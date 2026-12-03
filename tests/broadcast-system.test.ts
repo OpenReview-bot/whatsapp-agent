@@ -403,6 +403,38 @@ test('studio fails closed when model unavailable and does not persist a partial 
 });
 
 
+describe('Issue #134: audience filters apply before candidate truncation', () => {
+  test('an older sole stage match beyond the newest 500 chats is still returned', () => {
+    const memory = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+    const store = memory.getBroadcastStore();
+    const now = Date.now();
+    try {
+      for (let i = 0; i < 501; i++) {
+        seedConnectedChat(memory, `2010000${String(i).padStart(5, '0')}@s.whatsapp.net`, `Lead ${i}`, now - i * 1000);
+      }
+      // The oldest chat is the only customer-stage match, and genuinely dormant.
+      seedConnectedChat(memory, '201009999999@s.whatsapp.net', 'Dormant Customer', now - 3 * 86_400_000);
+      memory.updateDossierExtracts('201009999999@s.whatsapp.net', { stage: 'customer' });
+
+      const matches = store.findEligibleAudience({ stages: ['customer'] }, now);
+      expect(matches.map((m) => m.chatId)).toEqual(['201009999999@s.whatsapp.net']);
+
+      // A text query that only matches the oldest chat's history still finds it
+      // across keyset batches, while guards and caps stay effective.
+      const queried = store.findEligibleAudience({ query: 'dormant' }, now);
+      expect(queried.map((m) => m.chatId)).toEqual(['201009999999@s.whatsapp.net']);
+
+      const capped = store.findEligibleAudience({ limit: 3 }, now);
+      expect(capped).toHaveLength(3);
+
+      const dormantWindow = store.findEligibleAudience({ inactiveAtLeastDays: 1 }, now);
+      expect(dormantWindow.map((m) => m.chatId)).toEqual(['201009999999@s.whatsapp.net']);
+    } finally {
+      memory.close();
+    }
+  });
+});
+
 describe('Issue #135: integer listing limits at the store boundary', () => {
   test('listCampaigns normalizes fractional and non-finite limits instead of hitting SQLite with them', () => {
     const db = new Database(':memory:');
