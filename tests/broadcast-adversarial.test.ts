@@ -187,6 +187,67 @@ describe('Broadcast Adversarial & Red Behavioral Suite', () => {
     }
   });
 
+  test('a confirmed send survives a local history persistence failure', async () => {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+    const store = memoryStore.getBroadcastStore();
+    const now = Date.now();
+    seedConnectedChat(memoryStore, '201001111111@s.whatsapp.net', 'First', now - 1000);
+    const sends: string[] = [];
+    const diagnostic = spyOn(console, 'error').mockImplementation(() => {});
+    const orchestrator = new BroadcastOrchestrator({
+      store,
+      memoryStore,
+      composer: new BroadcastComposer(),
+      whatsappClient: {
+        getState: () => ({ state: 'connected', updatedAt: now }),
+        sendMessage: async (chatId) => {
+          sends.push(chatId);
+          return { messageId: 'confirmed-1' };
+        },
+        sendVoiceNote: async () => ({ messageId: 'voice' }),
+        sendRichMedia: async () => ({ messageId: 'media' }),
+      },
+      sleep: async () => {},
+    });
+    try {
+      const { campaign, recipients } = await orchestrator.createCampaign({
+        name: 'Confirmed send survives bookkeeping failure',
+        goal: 'Hello',
+        approvalMode: 'autonomous',
+        richContent: { kind: 'text', messageGoal: 'Hello' },
+        pacing: { minDelayMs: 0, maxDelayMs: 0 },
+      });
+      const recipient = recipients[0];
+      if (!recipient) throw new Error('expected a recipient');
+      const addMessage = spyOn(memoryStore, 'addMessage').mockImplementation(() => {
+        throw new Error('sqlite disk full');
+      });
+
+      await orchestrator.startDispatchInBackground(campaign.id);
+      addMessage.mockRestore();
+
+      // The transport confirmed acceptance: the recipient stays sent with its
+      // native id and timestamp, exactly one send happened, and the local
+      // failure is observable instead of rewriting delivery state.
+      const final = store.getRecipient(recipient.id);
+      expect(final?.status).toBe('sent');
+      expect(final?.providerMessageId).toBe('confirmed-1');
+      expect(final?.sentAt).not.toBeNull();
+      expect(sends).toEqual(['201001111111@s.whatsapp.net']);
+      expect(diagnostic).toHaveBeenCalledWith(JSON.stringify({
+        campaignId: campaign.id,
+        recipientId: recipient.id,
+        error: 'Error',
+        level: 'error',
+        event: 'broadcast_reconciliation_failed',
+      }));
+      expect(store.getCampaign(campaign.id)?.status).toBe('completed');
+    } finally {
+      diagnostic.mockRestore();
+      memoryStore.close();
+    }
+  });
+
   test('test_api_unknown_routes_return_404_json_never_html', async () => {
     const { app, memoryStore } = createTestApi();
     const res = await app.request('/api/broadcasts/non-existent-id');

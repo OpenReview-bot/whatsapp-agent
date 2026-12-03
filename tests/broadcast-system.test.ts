@@ -403,6 +403,52 @@ test('studio fails closed when model unavailable and does not persist a partial 
 });
 
 
+describe('Issue #131: monotonic recipient delivery state', () => {
+  test('a confirmed delivery cannot be downgraded to failed; the error is still recorded', () => {
+    const db = new Database(':memory:');
+    const store = new BroadcastStore(db);
+    const { recipients } = store.createCampaignWithRecipients(validCampaignInput(), [{
+      chatId: '201001112233@s.whatsapp.net',
+      contactName: 'Ahmed',
+      personalizedText: 'Hello Ahmed',
+      richContent: { kind: 'text', messageGoal: 'x' },
+      status: 'approved',
+    }]);
+    const recipient = recipients[0];
+    if (!recipient) throw new Error('expected a recipient');
+    const sentAt = Date.now();
+    const sent = store.updateRecipientDelivery(recipient.id, {
+      status: 'sent',
+      providerMessageId: 'native-1',
+      sentAt,
+      error: null,
+    });
+    expect(sent?.status).toBe('sent');
+
+    const fenced = store.updateRecipientDelivery(recipient.id, {
+      status: 'failed',
+      error: 'local bookkeeping exploded',
+    });
+    expect(fenced?.status).toBe('sent');
+    expect(fenced?.providerMessageId).toBe('native-1');
+    expect(fenced?.sentAt).toBe(sentAt);
+    expect(fenced?.error).toBe('local bookkeeping exploded');
+
+    // A genuine transport failure before any confirmation still marks failed.
+    const { recipients: second } = store.createCampaignWithRecipients(validCampaignInput(), [{
+      chatId: '201004445566@s.whatsapp.net',
+      contactName: 'Sara',
+      personalizedText: 'Hello Sara',
+      richContent: { kind: 'text', messageGoal: 'x' },
+      status: 'approved',
+    }]);
+    const unsent = second[0];
+    if (!unsent) throw new Error('expected a second recipient');
+    expect(store.updateRecipientDelivery(unsent.id, { status: 'failed', error: 'transport down' })?.status).toBe('failed');
+    db.close();
+  });
+});
+
 const validCampaignInput = () => ({
   name: 'Launch Week',
   goal: 'Invite customers to the launch',

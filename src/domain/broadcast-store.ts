@@ -69,6 +69,14 @@ export function isPacing(value: unknown): value is BroadcastPacingConfig {
       && typeof value.quietHours.timeZone === 'string'));
 }
 
+const CONFIRMED_DELIVERY_STATUSES: ReadonlySet<BroadcastRecipientStatus> = new Set([
+  'sent',
+  'delivered',
+  'read',
+  'replied',
+  'followed_up',
+]);
+
 const TRANSPORTS = ['auto', 'baileys', 'meta-cloud'] as const;
 const APPROVAL_MODES = ['preview_approve', 'autonomous'] as const;
 const CREATORS = ['owner', 'agent'] as const;
@@ -806,6 +814,12 @@ export class BroadcastStore {
   ): BroadcastRecipient | null {
     const current = this.getRecipient(recipientId);
     if (!current) return null;
+    // Monotonic delivery state: once the transport confirmed acceptance (sent
+    // or beyond), a later failure must not downgrade the recipient back to
+    // failed. The error detail is still recorded for reconciliation.
+    const status = patch.status === 'failed' && CONFIRMED_DELIVERY_STATUSES.has(current.status)
+      ? current.status
+      : patch.status;
     const now = Date.now();
     this.db.query(`
       UPDATE broadcast_recipients
@@ -822,7 +836,7 @@ export class BroadcastStore {
           updated_at = ?
       WHERE id = ?
     `).run(
-      patch.status,
+      status,
       patch.transportUsed ?? null,
       patch.providerMessageId ?? null,
       patch.sentAt ?? null,
