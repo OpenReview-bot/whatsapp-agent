@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 import { isRecord } from '../src/mcp/records';
 import { BroadcastComposer } from '../src/agent/broadcast-composer';
-import { BroadcastOrchestrator, type CreateBroadcastInput } from '../src/agent/broadcast-orchestrator';
+import { BroadcastOrchestrator } from '../src/agent/broadcast-orchestrator';
 import { registerBroadcastTools } from '../src/agent/broadcast-tools';
 import { ActionJournal, ToolRegistry } from '../src/agent/tools';
 import { BroadcastStore } from '../src/domain/broadcast-store';
@@ -416,8 +416,11 @@ const validCampaignInput = () => ({
   createdBy: 'owner' as const,
 });
 
-const countRows = (db: Database, table: string): number =>
-(db.query(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c;
+const countRows = (db: Database, table: string): number => {
+  const row: unknown = db.query(`SELECT COUNT(*) AS c FROM ${table}`).get();
+  if (!isRecord(row) || typeof row.c !== 'number') throw new Error('count query returned no numeric row');
+  return row.c;
+};
 
 describe('Issue #132: campaign config validation and atomic creation', () => {
   test('an invalid persisted record is rejected before any row is written', () => {
@@ -434,18 +437,24 @@ describe('Issue #132: campaign config validation and atomic creation', () => {
   test('campaign plus recipients commit atomically: a recipient-write failure leaves zero rows', () => {
     const db = new Database(':memory:');
     const store = new BroadcastStore(db);
-    const circular: Record<string, unknown> = {};
-    circular.self = circular;
     const recipients = [{
       chatId: '201001112233@s.whatsapp.net',
       contactName: 'Ahmed',
       personalizedText: 'Hello Ahmed',
-      richContent: { kind: 'text', messageGoal: 'x', injected: circular },
+      richContent: { kind: 'text' as const, messageGoal: 'x' },
       status: 'draft' as const,
     }];
+    const first = recipients[0];
+    if (!first) throw new Error('expected a recipient fixture');
+    Object.defineProperty(first.richContent, 'unserializable', {
+      enumerable: true,
+      get(): never {
+        throw new Error('recipient payload broke mid-transaction');
+      },
+    });
     expect(() => store.createCampaignWithRecipients(
       validCampaignInput(),
-      recipients as never,
+      recipients,
     )).toThrow();
     expect(countRows(db, 'broadcast_campaigns')).toBe(0);
     expect(countRows(db, 'broadcast_recipients')).toBe(0);
@@ -508,12 +517,21 @@ describe('Issue #132: campaign config validation and atomic creation', () => {
       defaultTransport: 'baileys',
       sleep: async () => {},
     });
-    await expect(orchestrator.createCampaign({
+    const badInput = {
       name: 'Bad Trigger',
       goal: 'goal',
-      richContent: { kind: 'text', messageGoal: 'hello' },
-      followUp: { enabled: true, triggerOn: 'whenever_they_feel' as 'read_no_reply' },
-    } satisfies CreateBroadcastInput)).rejects.toThrow(/follow-up/i);
+      richContent: { kind: 'text' as const, messageGoal: 'hello' },
+      followUp: { enabled: true, triggerOn: 'read_no_reply' as const },
+    };
+    (badInput.followUp as { triggerOn: string }).triggerOn = 'whenever_they_feel';
+    let orchestratorError: unknown;
+    try {
+      await orchestrator.createCampaign(badInput);
+    } catch (err) {
+      orchestratorError = err;
+    }
+    expect(orchestratorError).toBeInstanceOf(Error);
+    expect(orchestratorError instanceof Error ? orchestratorError.message : '').toMatch(/follow-up/i);
     expect(broadcastStore.listCampaigns()).toHaveLength(0);
     memoryStore.close();
   });
