@@ -125,19 +125,33 @@ Return ONLY valid JSON.`
 
   private deterministicPersonalize(contact: EligibleContact, messageGoal: string, isFollowUp = false): string {
     const firstName = contact.name === 'Unknown' ? '' : (contact.name.split(/\s+/)[0] || contact.name);
+    const known = Boolean(firstName) && firstName !== 'Unknown';
+
+    // A follow-up's messageGoal is a composition instruction
+    // ("<owner prompt>\nOriginal message: <verbatim>"), never ready-to-send
+    // copy. The deterministic fallback must produce deliberate customer-facing
+    // text in the instruction's language instead of echoing the instruction.
+    if (isFollowUp) {
+      const isArabic = /[\u0600-\u06FF]/.test(messageGoal);
+      const followUpText = isArabic
+        ? (known
+          ? `أهلاً ${firstName}، حبيت أطمن لو وصلك العرض اللي فات أو عندك أي استفسار؟`
+          : `أهلاً، حبيت أطمن لو وصلك العرض اللي فات أو عندك أي استفسار؟`)
+        : (known
+          ? `Hi ${firstName}, just checking in to see if you had any questions about my previous message.`
+          : `Hi there, just checking in to see if you had any questions about my previous message.`);
+      return scrubCredentials(followUpText);
+    }
+
     let text = messageGoal
       .replace(/\{\{\s*name\s*\}\}/gi, firstName)
       .replace(/\{\{\s*full_name\s*\}\}/gi, firstName ? contact.name : '')
       .replace(/\{\{\s*stage\s*\}\}/gi, contact.stage)
       .trim();
 
-    if (!text.toLowerCase().includes(firstName.toLowerCase()) && firstName && firstName !== 'Unknown') {
+    if (!text.toLowerCase().includes(firstName.toLowerCase()) && known) {
       const isArabic = /[\u0600-\u06FF]/.test(text);
-      if (isFollowUp) {
-        text = isArabic ? `أهلاً ${firstName}، حبيت أطمن لو وصلك العرض اللي فات أو عندك أي استفسار؟` : `Hi ${firstName}, just checking in to see if you had any questions about my previous message.`;
-      } else {
-        text = isArabic ? `أهلاً ${firstName}،\n${text}` : `Hi ${firstName},\n${text}`;
-      }
+      text = isArabic ? `أهلاً ${firstName}،\n${text}` : `Hi ${firstName},\n${text}`;
     }
     return scrubCredentials(text.replace(/\{\{[^{}]*\}\}/g, '').trim());
   }

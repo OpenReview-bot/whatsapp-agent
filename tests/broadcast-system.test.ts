@@ -403,6 +403,62 @@ test('studio fails closed when model unavailable and does not persist a partial 
 });
 
 
+const followUpFallbackContact = (name: string) => ({
+  chatId: '201001112233@s.whatsapp.net',
+  name,
+  stage: 'lead',
+  facts: [] as string[],
+  memories: [] as string[],
+  messageCount: 3,
+});
+const followUpInstruction = 'Check in politely about the catalog\nOriginal message: Here is our summer catalog with prices.';
+
+describe('Issue #137: follow-up fallback never sends composition instructions', () => {
+  const contact = followUpFallbackContact;
+  const instruction = followUpInstruction;
+
+  test('unknown-name, known-name, name-in-original, arabic, and provider-failure fallbacks are all customer-facing', async () => {
+    const composer = new BroadcastComposer();
+
+    const unknown = await composer.personalizeForContact(contact('Unknown'), instruction, { isFollowUp: true });
+    expect(unknown).not.toContain('Original message');
+    expect(unknown).not.toContain('Check in politely');
+    expect(unknown.length).toBeGreaterThan(0);
+
+    const known = await composer.personalizeForContact(contact('Ahmed'), instruction, { isFollowUp: true });
+    expect(known).toContain('Ahmed');
+    expect(known).not.toContain('Original message');
+
+    const nameInOriginal = await composer.personalizeForContact(
+      contact('Ahmed'),
+      'Follow up\nOriginal message: Hi Ahmed, here is the catalog.',
+      { isFollowUp: true },
+    );
+    expect(nameInOriginal).toContain('Ahmed');
+    expect(nameInOriginal).not.toContain('Original message');
+
+    const arabic = await composer.personalizeForContact(
+      contact('Unknown'),
+      'تابع مع العميل بلطف\nOriginal message: عرض الصيف متاح الآن',
+      { isFollowUp: true },
+    );
+    expect(arabic).not.toContain('Original message');
+    expect(/[\u0600-\u06FF]/.test(arabic)).toBe(true);
+
+    // Provider failure takes the same fallback path as an absent model.
+    const failing = new BroadcastComposer({
+      gemini: { generateContent: async () => { throw new Error('provider down'); } },
+    });
+    const onOutage = await failing.personalizeForContact(contact('Ahmed'), instruction, { isFollowUp: true });
+    expect(onOutage).toContain('Ahmed');
+    expect(onOutage).not.toContain('Original message');
+
+    // Non-follow-up deterministic behavior is unchanged.
+    const firstTouch = await composer.personalizeForContact(contact('Ahmed'), 'Here is our summer catalog.', {});
+    expect(firstTouch).toContain('summer catalog');
+  });
+});
+
 describe('Issue #134: audience filters apply before candidate truncation', () => {
   test('an older sole stage match beyond the newest 500 chats is still returned', () => {
     const memory = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
