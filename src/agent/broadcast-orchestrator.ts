@@ -157,7 +157,9 @@ export class BroadcastOrchestrator {
     if (input.signal?.aborted) throw new Error("Generation cancelled");
     const stillEligible = this.deps.store.findEligibleAudience({...resolvedFilter, chatIds: contacts.map(contact => contact.chatId), limit: 500}, this.now());
     if (stillEligible.length !== contacts.length) throw new Error('Audience changed during generation');
-    const campaign = this.deps.store.createCampaign({
+    // Atomic: parent campaign and recipients validate and commit together, so a
+    // rejected config or a recipient-write failure leaves zero rows behind.
+    const { campaign, recipients } = this.deps.store.createCampaignWithRecipients({
       name: input.name.trim() || 'Smart Broadcast',
       goal: input.goal.trim() || input.richContent.messageGoal,
       transport,
@@ -168,9 +170,7 @@ export class BroadcastOrchestrator {
       followUp,
       pacing,
       createdBy: input.createdBy ?? 'owner',
-    });
-
-    const recipients = this.deps.store.addRecipients(campaign.id, composedRecipients);
+    }, composedRecipients);
     const summary: BroadcastCampaignSummary = {
       ...campaign,
       stats: this.deps.store.getCampaignStats(campaign.id),

@@ -2,6 +2,29 @@ import type { Hono } from 'hono';
 import { isRecord } from '../domain/sqlite-values';
 import type { BroadcastOrchestrator, CreateBroadcastInput } from '../agent/broadcast-orchestrator';
 import { isAudienceFilter, isRichContent, type BroadcastStore } from '../domain/broadcast-store';
+import type { BroadcastFollowUpConfig, BroadcastPacingConfig } from '../domain/broadcast-types';
+
+// Boundary validation for optional partial configs: every present field must be
+// valid before the orchestrator normalizes it, so bad input never reaches a write.
+function isFollowUpInput(value: unknown): value is Partial<BroadcastFollowUpConfig> {
+  return isRecord(value)
+    && (value.enabled === undefined || typeof value.enabled === 'boolean')
+    && (value.delayMinutes === undefined || (typeof value.delayMinutes === 'number' && Number.isFinite(value.delayMinutes)))
+    && (value.maxFollowUps === undefined || (typeof value.maxFollowUps === 'number' && Number.isFinite(value.maxFollowUps)))
+    && (value.triggerOn === undefined || value.triggerOn === 'read_no_reply' || value.triggerOn === 'delivered_no_reply')
+    && (value.messagePrompt === undefined || typeof value.messagePrompt === 'string');
+}
+
+function isPacingInput(value: unknown): value is Partial<BroadcastPacingConfig> {
+  return isRecord(value)
+    && (value.minDelayMs === undefined || (typeof value.minDelayMs === 'number' && Number.isFinite(value.minDelayMs)))
+    && (value.maxDelayMs === undefined || (typeof value.maxDelayMs === 'number' && Number.isFinite(value.maxDelayMs)))
+    && (value.maxWindowMinutes === undefined || (typeof value.maxWindowMinutes === 'number' && Number.isInteger(value.maxWindowMinutes)))
+    && (value.quietHours === undefined || (isRecord(value.quietHours)
+      && typeof value.quietHours.from === 'number' && Number.isInteger(value.quietHours.from) && value.quietHours.from >= 0 && value.quietHours.from <= 23
+      && typeof value.quietHours.to === 'number' && Number.isInteger(value.quietHours.to) && value.quietHours.to >= 0 && value.quietHours.to <= 23
+      && typeof value.quietHours.timeZone === 'string'));
+}
 import type { BroadcastAudienceFilter } from '../domain/broadcast-types';
 
 export function registerBroadcastRoutes(
@@ -33,7 +56,7 @@ export function registerBroadcastRoutes(
 
   app.post('/api/broadcasts', async (c) => {
     const body = await c.req.json<CreateBroadcastInput>().catch(() => null);
-    if (!body || typeof body.name !== 'string' || !body.name.trim() || typeof body.goal !== 'string' || !body.goal.trim() || !isRichContent(body.richContent) || (body.audienceFilter !== undefined && !isAudienceFilter(body.audienceFilter)) || (body.audiencePrompt !== undefined && typeof body.audiencePrompt !== 'string') || (body.permissionConfirmed !== undefined && typeof body.permissionConfirmed !== 'boolean')) {
+    if (!body || typeof body.name !== 'string' || !body.name.trim() || typeof body.goal !== 'string' || !body.goal.trim() || !isRichContent(body.richContent) || (body.audienceFilter !== undefined && !isAudienceFilter(body.audienceFilter)) || (body.audiencePrompt !== undefined && typeof body.audiencePrompt !== 'string') || (body.permissionConfirmed !== undefined && typeof body.permissionConfirmed !== 'boolean') || (body.followUp !== undefined && !isFollowUpInput(body.followUp)) || (body.pacing !== undefined && !isPacingInput(body.pacing))) {
       return c.json({ error: 'Invalid broadcast payload: name and richContent.messageGoal are required' }, 400);
     }
     try {

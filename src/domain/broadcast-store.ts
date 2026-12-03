@@ -50,7 +50,7 @@ export function isRichContent(value: unknown): value is BroadcastRichContent {
         && (button.urlOrPayload === undefined || typeof button.urlOrPayload === 'string'))));
 }
 
-function isFollowUp(value: unknown): value is BroadcastFollowUpConfig {
+export function isFollowUp(value: unknown): value is BroadcastFollowUpConfig {
   return isRecord(value) && typeof value.enabled === 'boolean'
     && typeof value.delayMinutes === 'number' && Number.isFinite(value.delayMinutes)
     && typeof value.maxFollowUps === 'number' && Number.isFinite(value.maxFollowUps)
@@ -67,6 +67,47 @@ export function isPacing(value: unknown): value is BroadcastPacingConfig {
       && typeof value.quietHours.from === 'number' && Number.isInteger(value.quietHours.from) && value.quietHours.from >= 0 && value.quietHours.from <= 23
       && typeof value.quietHours.to === 'number' && Number.isInteger(value.quietHours.to) && value.quietHours.to >= 0 && value.quietHours.to <= 23
       && typeof value.quietHours.timeZone === 'string'));
+}
+
+const TRANSPORTS = ['auto', 'baileys', 'meta-cloud'] as const;
+const APPROVAL_MODES = ['preview_approve', 'autonomous'] as const;
+const CREATORS = ['owner', 'agent'] as const;
+
+type CampaignInsert = Omit<BroadcastCampaign, 'id' | 'createdAt' | 'updatedAt'> & { id?: string };
+type RecipientInsert = {
+  chatId: string;
+  contactName: string;
+  phoneNumber?: string;
+  personalizedText: string;
+  richContent: BroadcastRichContent;
+  status: BroadcastRecipientStatus;
+};
+
+/**
+ * Write-side validation mirroring the read-side decoder (mapCampaign). Runs
+ * BEFORE any persistence so an invalid record can never reach the tables.
+ */
+function assertValidCampaignInput(input: CampaignInsert): void {
+  if (typeof input.name !== 'string' || !input.name.trim()) throw new Error('Invalid broadcast campaign: name is required');
+  if (typeof input.goal !== 'string' || !input.goal.trim()) throw new Error('Invalid broadcast campaign: goal is required');
+  if (!(TRANSPORTS as readonly string[]).includes(input.transport)) throw new Error(`Invalid broadcast transport: ${input.transport}`);
+  if (!(APPROVAL_MODES as readonly string[]).includes(input.approvalMode)) throw new Error(`Invalid broadcast approval mode: ${input.approvalMode}`);
+  if (!(CAMPAIGN_STATUSES as readonly string[]).includes(input.status)) throw new Error(`Invalid broadcast campaign status: ${input.status}`);
+  if (!(CREATORS as readonly string[]).includes(input.createdBy)) throw new Error(`Invalid broadcast creator: ${input.createdBy}`);
+  if (!isAudienceFilter(input.audienceFilter)) throw new Error('Invalid broadcast audience filter');
+  if (!isRichContent(input.richContent)) throw new Error('Invalid broadcast rich content');
+  if (!isFollowUp(input.followUp)) throw new Error('Invalid broadcast follow-up configuration');
+  if (!isPacing(input.pacing)) throw new Error('Invalid broadcast pacing configuration');
+}
+
+function assertValidRecipientInputs(recipients: RecipientInsert[]): void {
+  for (const r of recipients) {
+    if (!r || typeof r.chatId !== 'string' || !r.chatId) throw new Error('Invalid broadcast recipient: chatId is required');
+    if (typeof r.contactName !== 'string') throw new Error('Invalid broadcast recipient: contactName is required');
+    if (typeof r.personalizedText !== 'string') throw new Error('Invalid broadcast recipient: personalizedText is required');
+    if (!(RECIPIENT_STATUSES as readonly string[]).includes(r.status)) throw new Error(`Invalid broadcast recipient status: ${r.status}`);
+    if (!isRichContent(r.richContent)) throw new Error('Invalid broadcast recipient rich content');
+  }
 }
 
 interface AudienceRow {
@@ -461,6 +502,9 @@ export class BroadcastStore {
   }
 
   createCampaign(input: Omit<BroadcastCampaign, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }): BroadcastCampaign {
+    // Validate against the read-side schema BEFORE writing: an invalid record
+    // must leave zero rows, not a persistent row the decoder later rejects.
+    assertValidCampaignInput(input);
     const now = Date.now();
     const id = input.id ?? randomUUID();
     this.db.query(`
@@ -502,10 +546,22 @@ export class BroadcastStore {
     const rows = this.db
       .query<unknown, [number]>('SELECT * FROM broadcast_campaigns ORDER BY created_at DESC LIMIT ?')
       .all(Math.min(Math.max(1, limit), 200));
-    return rows.map((row) => {
-      const campaign = this.mapCampaign(row);
-      return Object.assign(campaign, { stats: this.getCampaignStats(campaign.id) });
-    });
+    const campaigns: BroadcastCampaignSummary[] = [];
+    for (const row of rows) {
+      // A malformed pre-existing row must not break listing for every other
+      // campaign. It is surfaced loudly here and via findMalformedCampaigns().
+      try {
+        const campaign = this.mapCampaign(row);
+        campaigns.push(Object.assign(campaign, { stats: this.getCampaignStats(campaign.id) }));
+      } catch (err) {
+        let id = '(unreadable row)';
+        try {
+          id = readCampaignRow(row).id;
+        } catch { /* keep placeholder */ }
+        console.warn(`[BroadcastStore] Skipping malformed campaign ${id}:`, err instanceof Error ? err.message : err);
+      }
+    }
+    return campaigns;
   }
 
   updateCampaignStatus(campaignId: string, status: BroadcastCampaignStatus, timestamps?: { startedAt?: number; completedAt?: number }): BroadcastCampaign | null {
@@ -519,6 +575,101 @@ export class BroadcastStore {
       WHERE id = ?
     `).run(status, now, timestamps?.startedAt ?? null, timestamps?.completedAt ?? null, campaignId);
     return this.getCampaign(campaignId);
+  }
+
+  /**
+   * Atomic creation: the parent campaign and its recipients commit in a single
+   * transaction, after full write-side validation. A failure anywhere leaves
+   * neither campaign nor recipient rows.
+   */
+  createCampaignWithRecipients(
+    input: Omit<BroadcastCampaign, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
+    recipients: Array<{
+      chatId: string;
+      contactName: string;
+      phoneNumber?: string;
+      personalizedText: string;
+      richContent: BroadcastRichContent;
+      status: BroadcastRecipientStatus;
+    }>
+  ): { campaign: BroadcastCampaign; recipients: BroadcastRecipient[] } {
+    assertValidCampaignInput(input);
+    assertValidRecipientInputs(recipients);
+    const now = Date.now();
+    const id = input.id ?? randomUUID();
+    const insertCampaign = this.db.query(`
+      INSERT INTO broadcast_campaigns (
+        id, name, goal, transport, approval_mode, status,
+        audience_filter_json, rich_content_json, follow_up_json, pacing_json,
+        created_by, created_at, updated_at, started_at, completed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const insertRecipient = this.db.query(`
+      INSERT OR IGNORE INTO broadcast_recipients (
+        id, campaign_id, chat_id, contact_name, phone_number,
+        personalized_text, rich_content_json, status, follow_up_count,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+    `);
+    const tx = this.db.transaction(() => {
+      insertCampaign.run(
+        id,
+        input.name,
+        input.goal,
+        input.transport,
+        input.approvalMode,
+        input.status,
+        JSON.stringify(input.audienceFilter),
+        JSON.stringify(input.richContent),
+        JSON.stringify(input.followUp),
+        JSON.stringify(input.pacing),
+        input.createdBy,
+        now,
+        now,
+        input.startedAt ?? null,
+        input.completedAt ?? null
+      );
+      for (const r of recipients) {
+        insertRecipient.run(
+          randomUUID(),
+          id,
+          r.chatId,
+          r.contactName,
+          r.phoneNumber ?? null,
+          r.personalizedText,
+          JSON.stringify(r.richContent),
+          r.status,
+          now,
+          now
+        );
+      }
+    });
+    tx();
+    const campaign = this.getCampaign(id);
+    if (!campaign) throw new Error(`Failed to load created broadcast campaign ${id}`);
+    return { campaign, recipients: this.listRecipients(id) };
+  }
+
+  /**
+   * Explicit recovery surface for rows written before write-side validation
+   * existed: returns every persisted campaign the decoder rejects, with the
+   * reason. Rows are reported, never silently altered or deleted.
+   */
+  findMalformedCampaigns(): Array<{ id: string; error: string }> {
+    const rows = this.db.query('SELECT * FROM broadcast_campaigns').all();
+    const malformed: Array<{ id: string; error: string }> = [];
+    for (const row of rows) {
+      try {
+        this.mapCampaign(row);
+      } catch (err) {
+        let id = '(unreadable row)';
+        try {
+          id = readCampaignRow(row).id;
+        } catch { /* keep placeholder */ }
+        malformed.push({ id, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    return malformed;
   }
 
   addRecipients(

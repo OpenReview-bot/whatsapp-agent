@@ -1,10 +1,12 @@
+import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 import { isRecord } from '../src/mcp/records';
 import { BroadcastComposer } from '../src/agent/broadcast-composer';
-import { BroadcastOrchestrator } from '../src/agent/broadcast-orchestrator';
+import { BroadcastOrchestrator, type CreateBroadcastInput } from '../src/agent/broadcast-orchestrator';
 import { registerBroadcastTools } from '../src/agent/broadcast-tools';
 import { ActionJournal, ToolRegistry } from '../src/agent/tools';
+import { BroadcastStore } from '../src/domain/broadcast-store';
 import { MemoryStore } from '../src/domain/memory-store';
 import { registerBroadcastRoutes } from '../src/server/broadcast-routes';
 import { MetaCloudApi } from '../src/transport/meta-cloud-api';
@@ -398,4 +400,145 @@ test('studio fails closed when model unavailable and does not persist a partial 
     if(!contact)throw new Error('No contact');
     expect(await new BroadcastComposer().personalizeForContact(contact,'Hello {{name}}, here is the offer.',{templateOnly:true})).not.toContain('{{');
   }finally{memory.close();}
+});
+
+
+const validCampaignInput = () => ({
+  name: 'Launch Week',
+  goal: 'Invite customers to the launch',
+  transport: 'baileys' as const,
+  approvalMode: 'preview_approve' as const,
+  status: 'draft' as const,
+  audienceFilter: {},
+  richContent: { kind: 'text' as const, messageGoal: 'Invite customers to the launch' },
+  followUp: { enabled: false, delayMinutes: 120, maxFollowUps: 1, triggerOn: 'read_no_reply' as const, messagePrompt: 'Check in politely' },
+  pacing: { minDelayMs: 2500, maxDelayMs: 6500 },
+  createdBy: 'owner' as const,
+});
+
+const countRows = (db: Database, table: string): number =>
+(db.query(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c;
+
+describe('Issue #132: campaign config validation and atomic creation', () => {
+  test('an invalid persisted record is rejected before any row is written', () => {
+    const db = new Database(':memory:');
+    const store = new BroadcastStore(db);
+    const bad = validCampaignInput();
+    (bad.followUp as { triggerOn: string }).triggerOn = 'whenever_they_feel';
+    expect(() => store.createCampaign(bad)).toThrow(/follow-up/i);
+    expect(countRows(db, 'broadcast_campaigns')).toBe(0);
+    expect(store.listCampaigns()).toHaveLength(0);
+    db.close();
+  });
+
+  test('campaign plus recipients commit atomically: a recipient-write failure leaves zero rows', () => {
+    const db = new Database(':memory:');
+    const store = new BroadcastStore(db);
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    const recipients = [{
+      chatId: '201001112233@s.whatsapp.net',
+      contactName: 'Ahmed',
+      personalizedText: 'Hello Ahmed',
+      richContent: { kind: 'text', messageGoal: 'x', injected: circular },
+      status: 'draft' as const,
+    }];
+    expect(() => store.createCampaignWithRecipients(
+      validCampaignInput(),
+      recipients as never,
+    )).toThrow();
+    expect(countRows(db, 'broadcast_campaigns')).toBe(0);
+    expect(countRows(db, 'broadcast_recipients')).toBe(0);
+    db.close();
+  });
+
+  test('atomic creation persists parent and recipients together for valid input', () => {
+    const db = new Database(':memory:');
+    const store = new BroadcastStore(db);
+    const { campaign, recipients } = store.createCampaignWithRecipients(validCampaignInput(), [{
+      chatId: '201001112233@s.whatsapp.net',
+      contactName: 'Ahmed',
+      personalizedText: 'Hello Ahmed',
+      richContent: { kind: 'text' as const, messageGoal: 'Hello' },
+      status: 'draft' as const,
+    }]);
+    expect(countRows(db, 'broadcast_campaigns')).toBe(1);
+    expect(countRows(db, 'broadcast_recipients')).toBe(1);
+    expect(recipients[0]?.campaignId).toBe(campaign.id);
+    expect(store.listCampaigns().map(c => c.id)).toEqual([campaign.id]);
+    db.close();
+  });
+
+  test('a pre-existing malformed row is reported explicitly and never breaks listing', () => {
+    const db = new Database(':memory:');
+    const store = new BroadcastStore(db);
+    const good = store.createCampaign(validCampaignInput());
+    db.query(`INSERT INTO broadcast_campaigns (
+      id, name, goal, transport, approval_mode, status,
+      audience_filter_json, rich_content_json, follow_up_json, pacing_json,
+      created_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      'legacy-bad-row', 'Legacy', 'goal', 'baileys', 'preview_approve', 'draft',
+      '{}', '{"kind":"text","messageGoal":"x"}',
+      '{"enabled":true,"delayMinutes":30,"maxFollowUps":1,"triggerOn":"bogus","messagePrompt":"hi"}',
+      '{"minDelayMs":100,"maxDelayMs":200}', 'owner', 1, 1,
+    );
+    const listed = store.listCampaigns();
+    expect(listed.map(c => c.id)).toEqual([good.id]);
+    const malformed = store.findMalformedCampaigns();
+    expect(malformed.map(m => m.id)).toEqual(['legacy-bad-row']);
+    expect(() => store.getCampaign('legacy-bad-row')).toThrow(/follow-up/i);
+    db.close();
+  });
+
+  test('orchestrator createCampaign with an unsupported follow-up trigger persists nothing', async () => {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+    const broadcastStore = memoryStore.getBroadcastStore();
+    seedConnectedChat(memoryStore, '201001112233@s.whatsapp.net', 'Ahmed', Date.now() - 1000);
+    const orchestrator = new BroadcastOrchestrator({
+      store: broadcastStore,
+      memoryStore,
+      composer: new BroadcastComposer({ brandName: 'Fable' }),
+      whatsappClient: {
+        getState: () => ({ state: 'connected', updatedAt: Date.now() }),
+        sendMessage: async () => ({ messageId: 'wa-1' }),
+        sendVoiceNote: async () => ({ messageId: 'wa-2' }),
+        sendRichMedia: async () => ({ messageId: 'wa-3' }),
+      },
+      defaultTransport: 'baileys',
+      sleep: async () => {},
+    });
+    await expect(orchestrator.createCampaign({
+      name: 'Bad Trigger',
+      goal: 'goal',
+      richContent: { kind: 'text', messageGoal: 'hello' },
+      followUp: { enabled: true, triggerOn: 'whenever_they_feel' as 'read_no_reply' },
+    } satisfies CreateBroadcastInput)).rejects.toThrow(/follow-up/i);
+    expect(broadcastStore.listCampaigns()).toHaveLength(0);
+    memoryStore.close();
+  });
+
+  test('POST /api/broadcasts rejects invalid follow-up/pacing fields at the boundary with 400', async () => {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+    const broadcastStore = memoryStore.getBroadcastStore();
+    seedConnectedChat(memoryStore, '201001112233@s.whatsapp.net', 'Ahmed', Date.now() - 1000);
+    const orchestrator = new BroadcastOrchestrator({
+      store: broadcastStore,
+      memoryStore,
+      composer: new BroadcastComposer({ brandName: 'Fable' }),
+      defaultTransport: 'baileys',
+      sleep: async () => {},
+    });
+    const app = new Hono();
+    registerBroadcastRoutes(app, { store: broadcastStore, orchestrator });
+    const post = (payload: unknown) => app.request('/api/broadcasts', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    const base = { name: 'x', goal: 'g', richContent: { kind: 'text', messageGoal: 'hi' } };
+    expect((await post({ ...base, followUp: { triggerOn: 'whenever_they_feel' } })).status).toBe(400);
+    expect((await post({ ...base, followUp: { delayMinutes: 'soon' } })).status).toBe(400);
+    expect((await post({ ...base, pacing: { quietHours: { from: 25, to: 7, timeZone: 'Africa/Cairo' } } })).status).toBe(400);
+    expect(broadcastStore.listCampaigns()).toHaveLength(0);
+    memoryStore.close();
+  });
 });
