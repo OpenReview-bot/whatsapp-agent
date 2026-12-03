@@ -91,7 +91,8 @@ describe('Broadcast Adversarial & Red Behavioral Suite', () => {
           expect(campaign.status).toBe('approved');
         }
         await pacingStarted.promise;
-        expect(orchestrator.approveCampaign(campaign.id)?.status).toBe('approved');
+        expect(store.getCampaign(campaign.id)?.status).toBe('running');
+        expect(orchestrator.approveCampaign(campaign.id)?.status).toBe('running');
 
         pacing.reject(interruption);
         await new Promise<void>((resolve) => setImmediate(resolve));
@@ -108,13 +109,83 @@ describe('Broadcast Adversarial & Red Behavioral Suite', () => {
           expect.objectContaining({ chatId: sends[0], status: 'sent', providerMessageId: 'sent-1' }),
           expect.objectContaining({ status: 'approved' }),
         ]));
-        expect(store.getCampaign(campaign.id)?.status).toBe('approved');
+        expect(store.getCampaign(campaign.id)?.status).toBe('running');
       } finally {
         diagnostic.mockRestore();
         memoryStore.close();
       }
     },
   );
+
+  test('repeated approval during a running studio dispatch is idempotent and dispatch completes', async () => {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+    const store = memoryStore.getBroadcastStore();
+    const now = Date.now();
+    seedConnectedChat(memoryStore, '201001111111@s.whatsapp.net', 'First', now - 172800000);
+    seedConnectedChat(memoryStore, '201002222222@s.whatsapp.net', 'Second', now - 172800001);
+    const sends: string[] = [];
+    const pacing = Promise.withResolvers<void>();
+    const pacingStarted = Promise.withResolvers<void>();
+    const orchestrator = new BroadcastOrchestrator({
+      store,
+      memoryStore,
+      composer: new BroadcastComposer({
+        gemini: { generateContent: async () => ({ text: 'Reviewed offer.' }) },
+      }),
+      whatsappClient: {
+        getState: () => ({ state: 'connected', updatedAt: now }),
+        sendMessage: async (chatId) => {
+          sends.push(chatId);
+          return { messageId: `sent-${sends.length}` };
+        },
+        sendVoiceNote: async () => ({ messageId: 'voice' }),
+        sendRichMedia: async () => ({ messageId: 'media' }),
+      },
+      sleep: () => {
+        pacingStarted.resolve();
+        return pacing.promise;
+      },
+    });
+    try {
+      const { campaign, recipients } = await orchestrator.createCampaign({
+        name: 'Studio idempotent approval',
+        goal: 'Offer',
+        approvalMode: 'preview_approve',
+        permissionConfirmed: true,
+        audienceFilter: {
+          chatIds: ['201001111111@s.whatsapp.net', '201002222222@s.whatsapp.net'],
+          skipActiveHours: 24,
+        },
+        richContent: { kind: 'text', messageGoal: 'Offer', compositionMode: 'conversation' },
+        pacing: { minDelayMs: 1, maxDelayMs: 1 },
+      });
+      for (const recipient of recipients) {
+        expect(store.updateRecipientDraft(recipient.id, { status: 'approved' })?.status).toBe('approved');
+      }
+      expect(orchestrator.approveCampaign(campaign.id)?.status).toBe('approved');
+      await pacingStarted.promise;
+      expect(sends).toHaveLength(1);
+      expect(store.getCampaign(campaign.id)?.status).toBe('running');
+
+      // Repeated approval while dispatch is running must not rewrite state.
+      expect(orchestrator.approveCampaign(campaign.id)?.status).toBe('running');
+      expect(store.getCampaign(campaign.id)?.status).toBe('running');
+
+      pacing.resolve();
+      await orchestrator.startDispatchInBackground(campaign.id);
+
+      // Each reviewed recipient is sent exactly once and the campaign completes.
+      expect(sends).toHaveLength(2);
+      expect(new Set(sends)).toEqual(
+        new Set(['201001111111@s.whatsapp.net', '201002222222@s.whatsapp.net']),
+      );
+      const finalRecipients = store.listRecipients(campaign.id);
+      expect(finalRecipients.every((r) => r.status === 'sent')).toBe(true);
+      expect(store.getCampaign(campaign.id)?.status).toBe('completed');
+    } finally {
+      memoryStore.close();
+    }
+  });
 
   test('test_api_unknown_routes_return_404_json_never_html', async () => {
     const { app, memoryStore } = createTestApi();

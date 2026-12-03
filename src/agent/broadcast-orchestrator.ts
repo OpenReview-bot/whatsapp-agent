@@ -215,6 +215,13 @@ export class BroadcastOrchestrator {
     if (campaign.status === 'cancelled' || campaign.status === 'completed') {
       return { ...campaign, stats: this.deps.store.getCampaignStats(campaignId) };
     }
+    if (campaign.status === 'running' || campaign.status === 'approved') {
+      // Idempotent retry: the campaign already left draft review. Never rewrite its
+      // status, timestamps, or recipient approvals here. Ensure a dispatch owns it:
+      // a no-op while one is active, a resume after an interrupted dispatch.
+      this.launchDispatch(campaignId);
+      return { ...campaign, stats: this.deps.store.getCampaignStats(campaignId) };
+    }
     if (campaign.richContent.compositionMode && this.deps.store.getCampaignStats(campaignId).draft > 0) return null;
     this.deps.store.approveAllDraftRecipients(campaignId);
     const updated = this.deps.store.updateCampaignStatus(campaignId, 'approved', {startedAt: this.now()}) ?? campaign;
