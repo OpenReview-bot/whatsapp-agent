@@ -551,9 +551,12 @@ export class BroadcastStore {
   }
 
   listCampaigns(limit = 50): BroadcastCampaignSummary[] {
+    // Integer bounds at the store boundary: SQLite's bound LIMIT rejects
+    // fractional or non-finite values outright, so normalize before querying.
+    const bounded = Number.isFinite(limit) ? Math.min(Math.max(1, Math.trunc(limit)), 200) : 50;
     const rows = this.db
       .query<unknown, [number]>('SELECT * FROM broadcast_campaigns ORDER BY created_at DESC LIMIT ?')
-      .all(Math.min(Math.max(1, limit), 200));
+      .all(bounded);
     const campaigns: BroadcastCampaignSummary[] = [];
     for (const row of rows) {
       // A malformed pre-existing row must not break listing for every other

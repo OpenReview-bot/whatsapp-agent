@@ -248,6 +248,58 @@ describe('Broadcast Adversarial & Red Behavioral Suite', () => {
     }
   });
 
+  test('GET /api/broadcasts validates integer pagination limits before SQLite', async () => {
+    const { app, memoryStore } = createTestApi();
+    const store = memoryStore.getBroadcastStore();
+    for (let i = 0; i < 3; i++) {
+      store.createCampaign({
+        name: `Paginated ${i}`,
+        goal: 'goal',
+        transport: 'baileys',
+        approvalMode: 'preview_approve',
+        status: 'draft',
+        audienceFilter: {},
+        richContent: { kind: 'text', messageGoal: 'hello' },
+        followUp: { enabled: false, delayMinutes: 60, maxFollowUps: 1, triggerOn: 'read_no_reply', messagePrompt: 'check in' },
+        pacing: { minDelayMs: 1, maxDelayMs: 2 },
+        createdBy: 'owner',
+      });
+    }
+    try {
+      const absent = await app.request('/api/broadcasts');
+      expect(absent.status).toBe(200);
+
+      const valid = await app.request('/api/broadcasts?limit=2');
+      expect(valid.status).toBe(200);
+      const validBody: unknown = await valid.json();
+      if (!isRecord(validBody) || !Array.isArray(validBody.campaigns)) throw new Error('expected campaigns array');
+      expect(validBody.campaigns).toHaveLength(2);
+
+      const clamped = await app.request('/api/broadcasts?limit=5000');
+      expect(clamped.status).toBe(200);
+      const clampedBody: unknown = await clamped.json();
+      if (!isRecord(clampedBody) || !Array.isArray(clampedBody.campaigns)) throw new Error('expected campaigns array');
+      expect(clampedBody.campaigns).toHaveLength(3);
+
+      for (const bad of ['1.5', 'abc', '0', '-3', 'NaN', 'Infinity', '2e-1']) {
+        const res = await app.request(`/api/broadcasts?limit=${bad}`);
+        expect(res.status).toBe(400);
+        expect(res.headers.get('content-type') ?? '').toContain('application/json');
+        const body: unknown = await res.json();
+        if (!isRecord(body)) throw new Error('expected an error response object');
+        expect(typeof body.error).toBe('string');
+      }
+
+      // The audience endpoint shares the same boundary semantics.
+      const audBad = await app.request('/api/broadcasts/audience?limit=1.5');
+      expect(audBad.status).toBe(400);
+      const audOk = await app.request('/api/broadcasts/audience?limit=5');
+      expect(audOk.status).toBe(200);
+    } finally {
+      memoryStore.close();
+    }
+  });
+
   test('test_api_unknown_routes_return_404_json_never_html', async () => {
     const { app, memoryStore } = createTestApi();
     const res = await app.request('/api/broadcasts/non-existent-id');

@@ -27,13 +27,25 @@ function isPacingInput(value: unknown): value is Partial<BroadcastPacingConfig> 
 }
 import type { BroadcastAudienceFilter } from '../domain/broadcast-types';
 
+// Pagination limits must be positive integers before they reach SQLite's
+// bound LIMIT, which rejects fractional values with a datatype mismatch.
+// Absent parameter falls back to the default; present-but-invalid is a 400.
+// Integers above the store's cap are clamped there (currently 200).
+function parseLimitParam(raw: string | undefined, fallback: number): { ok: true; value: number } | { ok: false } {
+  if (raw === undefined || raw === '') return { ok: true, value: fallback };
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) return { ok: false };
+  return { ok: true, value };
+}
+
 export function registerBroadcastRoutes(
   app: Hono,
   deps: { store: BroadcastStore; orchestrator: BroadcastOrchestrator }
 ): void {
   app.get('/api/broadcasts', (c) => {
-    const limit = Number(c.req.query('limit') || '50');
-    const campaigns = deps.store.listCampaigns(Number.isFinite(limit) ? limit : 50);
+    const parsed = parseLimitParam(c.req.query('limit'), 50);
+    if (!parsed.ok) return c.json({ error: 'Invalid limit: expected a positive integer' }, 400);
+    const campaigns = deps.store.listCampaigns(parsed.value);
     return c.json({ campaigns });
   });
 
@@ -46,9 +58,10 @@ export function registerBroadcastRoutes(
 
   app.get('/api/broadcasts/audience', async (c) => {
     const query = c.req.query('query');
-    const limit = Number(c.req.query('limit') || '100');
+    const parsed = parseLimitParam(c.req.query('limit'), 100);
+    if (!parsed.ok) return c.json({ error: 'Invalid limit: expected a positive integer' }, 400);
     const result = await deps.orchestrator.previewAudience(
-      { ...(query ? { query } : {}), limit: Number.isFinite(limit) ? limit : 100 },
+      { ...(query ? { query } : {}), limit: parsed.value },
       query
     );
     return c.json(result);

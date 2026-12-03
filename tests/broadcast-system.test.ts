@@ -403,6 +403,20 @@ test('studio fails closed when model unavailable and does not persist a partial 
 });
 
 
+describe('Issue #135: integer listing limits at the store boundary', () => {
+  test('listCampaigns normalizes fractional and non-finite limits instead of hitting SQLite with them', () => {
+    const db = new Database(':memory:');
+    const store = new BroadcastStore(db);
+    store.createCampaign(validCampaignInput());
+    expect(store.listCampaigns(1.5)).toHaveLength(1);
+    expect(store.listCampaigns(Number.NaN)).toHaveLength(1);
+    expect(store.listCampaigns(Number.POSITIVE_INFINITY)).toHaveLength(1);
+    expect(store.listCampaigns(0.2)).toHaveLength(1);
+    expect(store.listCampaigns(1)).toHaveLength(1);
+    db.close();
+  });
+});
+
 describe('Issue #131: monotonic recipient delivery state', () => {
   test('a confirmed delivery cannot be downgraded to failed; the error is still recorded', () => {
     const db = new Database(':memory:');
