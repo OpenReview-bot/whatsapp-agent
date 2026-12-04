@@ -69,8 +69,14 @@ export function registerBroadcastRoutes(
 
   app.post('/api/broadcasts', async (c) => {
     const body = await c.req.json<CreateBroadcastInput>().catch(() => null);
-    if (!body || typeof body.name !== 'string' || !body.name.trim() || typeof body.goal !== 'string' || !body.goal.trim() || !isRichContent(body.richContent) || (body.audienceFilter !== undefined && !isAudienceFilter(body.audienceFilter)) || (body.audiencePrompt !== undefined && typeof body.audiencePrompt !== 'string') || (body.permissionConfirmed !== undefined && typeof body.permissionConfirmed !== 'boolean') || (body.followUp !== undefined && !isFollowUpInput(body.followUp)) || (body.pacing !== undefined && !isPacingInput(body.pacing))) {
+    if (!body || typeof body.name !== 'string' || !body.name.trim() || typeof body.goal !== 'string' || !body.goal.trim() || !isRichContent(body.richContent) || (body.audienceFilter !== undefined && !isAudienceFilter(body.audienceFilter)) || (body.audiencePrompt !== undefined && typeof body.audiencePrompt !== 'string') || (body.permissionConfirmed !== undefined && typeof body.permissionConfirmed !== 'boolean')) {
       return c.json({ error: 'Invalid broadcast payload: name and richContent.messageGoal are required' }, 400);
+    }
+    if (body.followUp !== undefined && !isFollowUpInput(body.followUp)) {
+      return c.json({ error: 'Invalid followUp configuration' }, 400);
+    }
+    if (body.pacing !== undefined && !isPacingInput(body.pacing)) {
+      return c.json({ error: 'Invalid pacing configuration' }, 400);
     }
     try {
       const created = await deps.orchestrator.createCampaign({...body,signal:c.req.raw.signal});

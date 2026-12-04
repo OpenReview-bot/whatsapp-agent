@@ -450,8 +450,56 @@ describe('Issue #137: follow-up fallback never sends composition instructions', 
       gemini: { generateContent: async () => { throw new Error('provider down'); } },
     });
     const onOutage = await failing.personalizeForContact(contact('Ahmed'), instruction, { isFollowUp: true });
-    expect(onOutage).toContain('Ahmed');
+    expect(onOutage).toBe(known);
     expect(onOutage).not.toContain('Original message');
+
+    // Transport-backed follow-up dispatch with no model still sends customer-facing text.
+    const memory = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+    const now = Date.now();
+    try {
+      seedConnectedChat(memory, '201009998877@s.whatsapp.net', 'Ahmed', now - 86_400_000);
+      const sentFollowUps: string[] = [];
+      const store = memory.getBroadcastStore();
+      const orchestrator = new BroadcastOrchestrator({
+        store,
+        composer: new BroadcastComposer({}),
+        memoryStore: memory,
+        defaultTransport: 'baileys',
+        whatsappClient: {
+          getState: () => ({ state: 'connected', updatedAt: now }),
+          sendMessage: async (_chatId: string, text: string) => {
+            sentFollowUps.push(text);
+            return { messageId: `msg-${sentFollowUps.length}` };
+          },
+          sendVoiceNote: async () => ({ messageId: 'voice-1' }),
+          sendRichMedia: async () => ({ messageId: 'media-1' }),
+        },
+        now: () => now,
+        sleep: async () => {},
+      });
+      const { campaign, recipients } = await orchestrator.createCampaign({
+        name: 'Follow-up fallback transport test',
+        goal: 'Offer',
+        transport: 'baileys',
+        approvalMode: 'preview_approve',
+        audienceFilter: { chatIds: ['201009998877@s.whatsapp.net'] },
+        richContent: { kind: 'text', messageGoal: 'Hi Ahmed, here is our offer.' },
+        followUp: { enabled: true, delayMinutes: 5, maxFollowUps: 1, triggerOn: 'read_no_reply', messagePrompt: 'Check in politely' },
+        pacing: { minDelayMs: 0, maxDelayMs: 0 },
+      });
+      const recipient = recipients[0];
+      if (!recipient) throw new Error('expected recipient');
+      store.updateCampaignStatus(campaign.id, 'running');
+      store.updateRecipientDelivery(recipient.id, { status: 'read', readAt: now - 10 * 60_000, nextFollowUpAt: now - 1000 });
+      await orchestrator.tickFollowUps();
+      expect(sentFollowUps.length).toBe(1);
+      expect(sentFollowUps[0]).toContain('Ahmed');
+      expect(sentFollowUps[0]).not.toContain('Check in politely');
+      expect(sentFollowUps[0]).not.toContain('Original message');
+      expect(store.getCampaign(campaign.id)?.status).toBe('running');
+    } finally {
+      memory.close();
+    }
 
     // Non-follow-up deterministic behavior is unchanged.
     const firstTouch = await composer.personalizeForContact(contact('Ahmed'), 'Here is our summer catalog.', {});

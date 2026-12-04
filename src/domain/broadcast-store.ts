@@ -598,23 +598,30 @@ export class BroadcastStore {
     // Integer bounds at the store boundary: SQLite's bound LIMIT rejects
     // fractional or non-finite values outright, so normalize before querying.
     const bounded = Number.isFinite(limit) ? Math.min(Math.max(1, Math.trunc(limit)), 200) : 50;
-    const rows = this.db
-      .query<unknown, [number]>('SELECT * FROM broadcast_campaigns ORDER BY created_at DESC LIMIT ?')
-      .all(bounded);
     const campaigns: BroadcastCampaignSummary[] = [];
-    for (const row of rows) {
-      // A malformed pre-existing row must not break listing for every other
-      // campaign. It is surfaced loudly here and via findMalformedCampaigns().
-      try {
-        const campaign = this.mapCampaign(row);
-        campaigns.push(Object.assign(campaign, { stats: this.getCampaignStats(campaign.id) }));
-      } catch (err) {
-        let id = '(unreadable row)';
+    let offset = 0;
+    while (campaigns.length < bounded) {
+      const rows = this.db
+        .query<unknown, [number, number]>('SELECT * FROM broadcast_campaigns ORDER BY created_at DESC LIMIT ? OFFSET ?')
+        .all(bounded, offset);
+      if (rows.length === 0) break;
+      offset += rows.length;
+      for (const row of rows) {
+        // A malformed pre-existing row must not break listing for every other
+        // campaign. It is surfaced loudly here and via findMalformedCampaigns().
         try {
-          id = readCampaignRow(row).id;
-        } catch { /* keep placeholder */ }
-        console.warn(`[BroadcastStore] Skipping malformed campaign ${id}:`, err instanceof Error ? err.message : err);
+          const campaign = this.mapCampaign(row);
+          campaigns.push(Object.assign(campaign, { stats: this.getCampaignStats(campaign.id) }));
+          if (campaigns.length >= bounded) break;
+        } catch (err) {
+          let id = '(unreadable row)';
+          try {
+            id = readCampaignRow(row).id;
+          } catch { /* keep placeholder */ }
+          console.warn(`[BroadcastStore] Skipping malformed campaign ${id}:`, err instanceof Error ? err.message : err);
+        }
       }
+      if (rows.length < bounded) break;
     }
     return campaigns;
   }
@@ -698,11 +705,11 @@ export class BroadcastStore {
           now
         );
       }
+      const loadedCampaign = this.getCampaign(id);
+      if (!loadedCampaign) throw new Error(`Failed to load created broadcast campaign ${id}`);
+      return { campaign: loadedCampaign, recipients: this.listRecipients(id) };
     });
-    tx();
-    const campaign = this.getCampaign(id);
-    if (!campaign) throw new Error(`Failed to load created broadcast campaign ${id}`);
-    return { campaign, recipients: this.listRecipients(id) };
+    return tx();
   }
 
   /**

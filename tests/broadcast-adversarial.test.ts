@@ -232,7 +232,8 @@ describe('Broadcast Adversarial & Red Behavioral Suite', () => {
       const final = store.getRecipient(recipient.id);
       expect(final?.status).toBe('sent');
       expect(final?.providerMessageId).toBe('confirmed-1');
-      expect(final?.sentAt).not.toBeNull();
+      expect(typeof final?.sentAt).toBe('number');
+      expect(Number.isFinite(final?.sentAt)).toBe(true);
       expect(sends).toEqual(['201001111111@s.whatsapp.net']);
       expect(diagnostic).toHaveBeenCalledWith(JSON.stringify({
         campaignId: campaign.id,
