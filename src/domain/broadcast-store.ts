@@ -523,7 +523,7 @@ export class BroadcastStore {
           memories,
           messageCount: row.msg_count,
           ...(lastActivity !== undefined ? { lastMessageAtMs: lastActivity } : {}),
-          ...(row.last_inbound_ts !== null ? { lastInboundAtMs: row.last_inbound_ts } : {}),
+          lastInboundAtMs: row.last_inbound_ts,
         });
 
         if (results.length >= limit) break;
