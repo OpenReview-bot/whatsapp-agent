@@ -1,0 +1,195 @@
+{"text": "how much is this one?", "label": "buy"}
+{"text": "I want to order two of these", "label": "buy"}
+{"text": "can I book a slot tomorrow?", "label": "buy"}
+{"text": "what's the shipping cost to Dubai?", "label": "buy"}
+{"text": "I'd like to buy the annual plan", "label": "buy"}
+{"text": "when will it arrive?", "label": "buy"}
+{"text": "any discount for bulk orders?", "label": "buy"}
+{"text": "send me the payment link please", "label": "buy"}
+{"text": "can I pay cash on delivery?", "label": "buy"}
+{"text": "what's the monthly subscription price?", "label": "buy"}
+{"text": "please confirm my order", "label": "buy"}
+{"text": "I need it today, it's urgent", "label": "buy"}
+{"text": "does it come with a warranty?", "label": "buy"}
+{"text": "what's the difference between the two? I want to pick one", "label": "buy"}
+{"text": "reserve a seat for me in the next course", "label": "buy"}
+{"text": "same order as last time please", "label": "buy"}
+{"text": "is it available in black?", "label": "buy"}
+{"text": "how much if I take three?", "label": "buy"}
+{"text": "can you send a quote for our company?", "label": "buy"}
+{"text": "do you offer installments?", "label": "buy"}
+{"text": "ok go ahead with the order", "label": "buy"}
+{"text": "what's the account number for the transfer?", "label": "buy"}
+{"text": "can you deliver it today?", "label": "buy"}
+{"text": "price of the full package?", "label": "buy"}
+{"text": "I'll take the new model", "label": "buy"}
+{"text": "can I return it if the size doesn't fit?", "label": "buy"}
+{"text": "add one more to my order", "label": "buy"}
+{"text": "is it in stock now?", "label": "buy"}
+{"text": "I want to order one for my brother too", "label": "buy"}
+{"text": "sign me up please", "label": "buy"}
+{"text": "how do I pay online?", "label": "buy"}
+{"text": "does the price include shipping?", "label": "buy"}
+{"text": "I'd like to try the service, what are the steps?", "label": "buy"}
+{"text": "how long does delivery to Riyadh take?", "label": "buy"}
+{"text": "I want three pieces", "label": "buy"}
+{"text": "send me the invoice", "label": "buy"}
+{"text": "is this authentic? want to be sure before I order", "label": "buy"}
+{"text": "do you have kids sizes?", "label": "buy"}
+{"text": "great, let's book it", "label": "buy"}
+{"text": "can I pick it up from the store?", "label": "buy"}
+{"text": "I want the gold package", "label": "buy"}
+{"text": "do you accept credit cards?", "label": "buy"}
+{"text": "put me down for one", "label": "buy"}
+{"text": "need it before Thursday", "label": "buy"}
+{"text": "how much per piece?", "label": "buy"}
+{"text": "deal, the price works for me", "label": "buy"}
+{"text": "I want to place a big order", "label": "buy"}
+{"text": "I'm ready to buy", "label": "buy"}
+{"text": "checkout link?", "label": "buy"}
+{"text": "what payment methods do you accept?", "label": "buy"}
+{"text": "no worries, take your time, it's fine", "label": "churn"}
+{"text": "I don't want it anymore", "label": "churn"}
+{"text": "cancel my order please", "label": "churn"}
+{"text": "that's way too expensive", "label": "churn"}
+{"text": "I'll think about it and get back to you", "label": "churn"}
+{"text": "maybe later", "label": "churn"}
+{"text": "found it cheaper elsewhere", "label": "churn"}
+{"text": "why is nobody answering?", "label": "churn"}
+{"text": "terrible service", "label": "churn"}
+{"text": "the order is a week late and no one responds", "label": "churn"}
+{"text": "I want a refund", "label": "churn"}
+{"text": "never dealing with you again", "label": "churn"}
+{"text": "I'll see and let you know", "label": "churn"}
+{"text": "thanks, I don't need it right now", "label": "churn"}
+{"text": "it's over my budget", "label": "churn"}
+{"text": "can't afford it at the moment", "label": "churn"}
+{"text": "the item arrived broken", "label": "churn"}
+{"text": "I'm fed up with the delays", "label": "churn"}
+{"text": "not sure it fits my needs", "label": "churn"}
+{"text": "let's leave it for another time", "label": "churn"}
+{"text": "I'm busy these days", "label": "churn"}
+{"text": "called three times with no reply", "label": "churn"}
+{"text": "cancel my subscription", "label": "churn"}
+{"text": "this is the third time this happens", "label": "churn"}
+{"text": "not convinced honestly", "label": "churn"}
+{"text": "I'll ask my wife and get back to you", "label": "churn"}
+{"text": "maybe next month", "label": "churn"}
+{"text": "this is a scam", "label": "churn"}
+{"text": "never mind", "label": "churn"}
+{"text": "I can't right now", "label": "churn"}
+{"text": "thanks, I'll reach out later", "label": "churn"}
+{"text": "your price is higher than the market", "label": "churn"}
+{"text": "didn't like the quality", "label": "churn"}
+{"text": "expected better than this", "label": "churn"}
+{"text": "sorry, I won't continue", "label": "churn"}
+{"text": "no thanks", "label": "churn"}
+{"text": "I'll check other shops first", "label": "churn"}
+{"text": "waiting since yesterday and nobody replied", "label": "churn"}
+{"text": "the order came incomplete", "label": "churn"}
+{"text": "really disappointed with the service", "label": "churn"}
+{"text": "can I get my money back?", "label": "churn"}
+{"text": "changed my mind", "label": "churn"}
+{"text": "let's postpone a bit", "label": "churn"}
+{"text": "not the right time", "label": "churn"}
+{"text": "let me think", "label": "churn"}
+{"text": "ok I'll see", "label": "churn"}
+{"text": "not needed", "label": "churn"}
+{"text": "unfortunately it doesn't work for me", "label": "churn"}
+{"text": "just looking, thanks", "label": "churn"}
+{"text": "please stop messaging me", "label": "churn"}
+{"text": "good morning", "label": "neutral"}
+{"text": "how are you?", "label": "neutral"}
+{"text": "got your message", "label": "neutral"}
+{"text": "thanks for the quick reply", "label": "neutral"}
+{"text": "my name is Sara", "label": "neutral"}
+{"text": "I'm from Cairo", "label": "neutral"}
+{"text": "ok", "label": "neutral"}
+{"text": "okay", "label": "neutral"}
+{"text": "sure", "label": "neutral"}
+{"text": "happy new year", "label": "neutral"}
+{"text": "Ramadan Kareem", "label": "neutral"}
+{"text": "all good thanks", "label": "neutral"}
+{"text": "received the order, thanks", "label": "neutral"}
+{"text": "the work was great", "label": "neutral"}
+{"text": "my son's name is Adam", "label": "neutral"}
+{"text": "I'll send the address in a bit", "label": "neutral"}
+{"text": "this is my other number", "label": "neutral"}
+{"text": "got it", "label": "neutral"}
+{"text": "good evening", "label": "neutral"}
+{"text": "one sec", "label": "neutral"}
+{"text": "alright", "label": "neutral"}
+{"text": "sent you the photo", "label": "neutral"}
+{"text": "just got home", "label": "neutral"}
+{"text": "it's so hot today", "label": "neutral"}
+{"text": "hello", "label": "neutral"}
+{"text": "hi there", "label": "neutral"}
+{"text": "thank you so much", "label": "neutral"}
+{"text": "bless you", "label": "neutral"}
+{"text": "yes it's me", "label": "neutral"}
+{"text": "who is this?", "label": "neutral"}
+{"text": "is this number correct?", "label": "neutral"}
+{"text": "ok noted", "label": "neutral"}
+{"text": "many thanks", "label": "neutral"}
+{"text": "here's my email", "label": "neutral"}
+{"text": "I've been your customer for years", "label": "neutral"}
+{"text": "saw your post", "label": "neutral"}
+{"text": "nice design", "label": "neutral"}
+{"text": "cool", "label": "neutral"}
+{"text": "appreciate it", "label": "neutral"}
+{"text": "hey", "label": "neutral"}
+{"text": "welcome", "label": "neutral"}
+{"text": "cheers", "label": "neutral"}
+{"text": "happy Eid", "label": "neutral"}
+{"text": "sent you the location", "label": "neutral"}
+{"text": "the parcel arrived", "label": "neutral"}
+{"text": "my daughter loved the gift", "label": "neutral"}
+{"text": "filled the form", "label": "neutral"}
+{"text": "registered, thanks", "label": "neutral"}
+{"text": "thanks a lot", "label": "neutral"}
+{"text": "sounds good", "label": "neutral"}
+{"text": "could you share your prices?", "label": "buy"}
+{"text": "I'm after one like the one in the picture", "label": "buy"}
+{"text": "please set up an order under the name Omar", "label": "buy"}
+{"text": "I'll go with this offer", "label": "buy"}
+{"text": "is the bag still around?", "label": "buy"}
+{"text": "do you ship to Giza?", "label": "buy"}
+{"text": "how does payment work with you?", "label": "buy"}
+{"text": "got anything in a bigger size?", "label": "buy"}
+{"text": "what's the total after the discount?", "label": "buy"}
+{"text": "can I get a spot next Tuesday?", "label": "buy"}
+{"text": "send over the catalog", "label": "buy"}
+{"text": "do you do home delivery?", "label": "buy"}
+{"text": "I need three before Eid", "label": "buy"}
+{"text": "hold it for me, don't sell it", "label": "buy"}
+{"text": "I'll transfer the deposit now", "label": "buy"}
+{"text": "no, I can't go on with you", "label": "churn"}
+{"text": "honestly the price doesn't work", "label": "churn"}
+{"text": "you've kept me waiting way too long", "label": "churn"}
+{"text": "give me a couple of days to think", "label": "churn"}
+{"text": "this won't help me now at all", "label": "churn"}
+{"text": "call me after Eid", "label": "churn"}
+{"text": "what I got doesn't look like the photo", "label": "churn"}
+{"text": "remove my number", "label": "churn"}
+{"text": "what are you waiting for to answer?", "label": "churn"}
+{"text": "this isn't for me", "label": "churn"}
+{"text": "your customer service is zero", "label": "churn"}
+{"text": "I'll look at other offers first", "label": "churn"}
+{"text": "ok thanks, I'll ping you if I need anything", "label": "churn"}
+{"text": "I don't need it any more", "label": "churn"}
+{"text": "I'm short on money this month", "label": "churn"}
+{"text": "hey everyone", "label": "neutral"}
+{"text": "just woke up", "label": "neutral"}
+{"text": "alright buddy", "label": "neutral"}
+{"text": "this is my nephew", "label": "neutral"}
+{"text": "texting you from another number", "label": "neutral"}
+{"text": "cheers guys", "label": "neutral"}
+{"text": "how are you all today?", "label": "neutral"}
+{"text": "hope you have a nice day", "label": "neutral"}
+{"text": "thanks dear", "label": "neutral"}
+{"text": "okie", "label": "neutral"}
+{"text": "yes I saw it", "label": "neutral"}
+{"text": "nice picture", "label": "neutral"}
+{"text": "long time no talk", "label": "neutral"}
+{"text": "you're welcome", "label": "neutral"}
+{"text": "ok it arrived", "label": "neutral"}

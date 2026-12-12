@@ -191,6 +191,7 @@ stateDiagram-v2
 - **`SalesAgent`** (`sales-agent.ts`): Evaluates `analyzeSalesSignals()` (zero-LLM Arabic/English buying signals, objections, discount requests, stage transitions) and active deals. Searches `SalesCatalogStore`, computes deterministic bundle pricing (`computeBundleOffer()` capping discounts at `maxAllowedDiscountPct` and flagging `requiresApproval`), pulls `BrandKnowledgeStore`, and generates structured JSON replies.
 - **`SalesPipelineStore`** (`pipeline-store.ts`): Persists `sales_deals` (`discovery | value_framing | objection_handling | closing | post_sale | lost`), `intentScore`, `recommendedSkus`, and `quotedTotalCents`.
 - **`predictive-scorer.ts`**: Zero-LLM heuristic computing `buyProbability` and `churnRisk` (`0..1`) → `'hot_lead' | 'churn_risk' | 'warm' | 'neutral'` with localized follow-up drafts, persisted by `ReflectionWorker` into `predictive_scores`.
+- **`lexicon/`**: Egyptian, Gulf, MSA and English phrase packs that turn each customer message into signed evidence for the scorer (a cue can add to one label and count against the other; negation and question form decide polarity). `bun run eval:intent-lexicon` prints a confusion matrix and macro F1 per dialect over `tests/fixtures/intent-dialect`, keeps the calibrated thresholds in `lexicon/thresholds.ts`, and reports a held-out set the packs were never tuned on.
 
 ### 6.3 Broadcast Engine (`src/agent/broadcast-orchestrator.ts` & `src/domain/broadcast-store.ts`)
 

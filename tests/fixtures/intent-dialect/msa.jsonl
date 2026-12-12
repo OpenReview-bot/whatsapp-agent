@@ -1,0 +1,195 @@
+{"text": "ما سعر هذا المنتج؟", "label": "buy"}
+{"text": "أرغب في طلب قطعتين", "label": "buy"}
+{"text": "أود حجز موعد غدا", "label": "buy"}
+{"text": "كم تكلفة الشحن إلى عمان؟", "label": "buy"}
+{"text": "أريد شراء الباقة السنوية", "label": "buy"}
+{"text": "متى يصل الطلب؟", "label": "buy"}
+{"text": "هل يوجد خصم على الكميات؟", "label": "buy"}
+{"text": "أرسل لي رابط الدفع من فضلك", "label": "buy"}
+{"text": "هل يمكن الدفع عند الاستلام؟", "label": "buy"}
+{"text": "كم قيمة الاشتراك الشهري؟", "label": "buy"}
+{"text": "أؤكد الطلب", "label": "buy"}
+{"text": "أحتاجه اليوم بشكل عاجل", "label": "buy"}
+{"text": "هل يشمل المنتج ضمانا؟", "label": "buy"}
+{"text": "ما الفرق بين النوعين؟ أريد الاختيار", "label": "buy"}
+{"text": "احجز لي مقعدا في الدورة", "label": "buy"}
+{"text": "أريد تكرار الطلب السابق", "label": "buy"}
+{"text": "هل يتوفر باللون الأسود؟", "label": "buy"}
+{"text": "كم السعر إذا اشتريت ثلاثا؟", "label": "buy"}
+{"text": "أطلب عرض سعر لشركتنا", "label": "buy"}
+{"text": "هل يتوفر التقسيط؟", "label": "buy"}
+{"text": "حسنا، أكمل الطلب", "label": "buy"}
+{"text": "ما رقم الحساب للتحويل؟", "label": "buy"}
+{"text": "هل يمكن التوصيل اليوم؟", "label": "buy"}
+{"text": "ما سعر الباقة الكاملة؟", "label": "buy"}
+{"text": "أرغب في اقتناء الطراز الجديد", "label": "buy"}
+{"text": "هل يمكن الاسترجاع إذا لم يناسبني المقاس؟", "label": "buy"}
+{"text": "أضف قطعة أخرى إلى طلبي", "label": "buy"}
+{"text": "هل هو متوفر الآن؟", "label": "buy"}
+{"text": "أريد الطلب لأخي أيضا", "label": "buy"}
+{"text": "سجلني من فضلك", "label": "buy"}
+{"text": "كيف أدفع إلكترونيا؟", "label": "buy"}
+{"text": "هل السعر يشمل الشحن؟", "label": "buy"}
+{"text": "أود تجربة الخدمة، ما الخطوات؟", "label": "buy"}
+{"text": "كم يستغرق التوصيل إلى جدة؟", "label": "buy"}
+{"text": "أريد ثلاث قطع", "label": "buy"}
+{"text": "أرسل لي الفاتورة", "label": "buy"}
+{"text": "هل المنتج أصلي؟ أريد التأكد قبل الطلب", "label": "buy"}
+{"text": "هل لديكم مقاسات للأطفال؟", "label": "buy"}
+{"text": "ممتاز، أريد الحجز", "label": "buy"}
+{"text": "هل يمكنني الاستلام من الفرع؟", "label": "buy"}
+{"text": "أريد الباقة الذهبية", "label": "buy"}
+{"text": "هل يمكن الدفع بالبطاقة؟", "label": "buy"}
+{"text": "ضعني على قائمة الطلبات", "label": "buy"}
+{"text": "أحتاجه قبل يوم الخميس", "label": "buy"}
+{"text": "كم سعر القطعة؟", "label": "buy"}
+{"text": "موافق على السعر", "label": "buy"}
+{"text": "أريد طلب كمية كبيرة", "label": "buy"}
+{"text": "أرغب في الاشتراك", "label": "buy"}
+{"text": "أود الشراء الآن", "label": "buy"}
+{"text": "ما هي طرق الدفع المتاحة؟", "label": "buy"}
+{"text": "حسنا، على راحتكم تماما", "label": "churn"}
+{"text": "لم أعد أرغب في الطلب", "label": "churn"}
+{"text": "ألغِ الطلب من فضلك", "label": "churn"}
+{"text": "السعر مرتفع جدا", "label": "churn"}
+{"text": "سأفكر وأعود إليك", "label": "churn"}
+{"text": "لاحقا إن شاء الله", "label": "churn"}
+{"text": "وجدت سعرا أرخص لدى منافس", "label": "churn"}
+{"text": "لماذا لا تردون؟", "label": "churn"}
+{"text": "الخدمة سيئة للغاية", "label": "churn"}
+{"text": "تأخر الطلب أسبوعا ولم يرد أحد", "label": "churn"}
+{"text": "أريد استرداد أموالي", "label": "churn"}
+{"text": "لن أتعامل معكم مرة أخرى", "label": "churn"}
+{"text": "سأرى وأخبرك", "label": "churn"}
+{"text": "شكرا لا أحتاج الآن", "label": "churn"}
+{"text": "الميزانية لا تسمح", "label": "churn"}
+{"text": "السعر فوق قدرتي", "label": "churn"}
+{"text": "وصل المنتج تالفا", "label": "churn"}
+{"text": "سئمت من التأخير", "label": "churn"}
+{"text": "لست متأكدا أنه يناسبني", "label": "churn"}
+{"text": "لنؤجلها لوقت آخر", "label": "churn"}
+{"text": "أنا مشغول هذه الفترة", "label": "churn"}
+{"text": "تواصلت ثلاث مرات دون رد", "label": "churn"}
+{"text": "ألغوا اشتراكي", "label": "churn"}
+{"text": "هذه ثالث مرة يحدث ذلك", "label": "churn"}
+{"text": "لست مقتنعا", "label": "churn"}
+{"text": "سأستشير عائلتي وأرد عليك", "label": "churn"}
+{"text": "ربما الشهر القادم", "label": "churn"}
+{"text": "هذا احتيال", "label": "churn"}
+{"text": "لا داعي للمتابعة", "label": "churn"}
+{"text": "لا أستطيع الآن", "label": "churn"}
+{"text": "شكرا، سأتواصل معكم لاحقا", "label": "churn"}
+{"text": "السعر أعلى من السوق", "label": "churn"}
+{"text": "لم يعجبني المستوى", "label": "churn"}
+{"text": "توقعت أفضل من ذلك", "label": "churn"}
+{"text": "آسف لن أكمل", "label": "churn"}
+{"text": "لا شكرا", "label": "churn"}
+{"text": "سأسأل في مكان آخر أولا", "label": "churn"}
+{"text": "أنتظر منذ أمس ولم يرد أحد", "label": "churn"}
+{"text": "وصل الطلب ناقصا", "label": "churn"}
+{"text": "أنا مستاء جدا من الخدمة", "label": "churn"}
+{"text": "هل يمكن إعادة المبلغ؟", "label": "churn"}
+{"text": "غيرت رأيي", "label": "churn"}
+{"text": "لنؤجل الأمر قليلا", "label": "churn"}
+{"text": "ليس الوقت مناسبا الآن", "label": "churn"}
+{"text": "دعني أفكر", "label": "churn"}
+{"text": "حسنا سأرى", "label": "churn"}
+{"text": "ليس ضروريا", "label": "churn"}
+{"text": "للأسف لا يناسبني", "label": "churn"}
+{"text": "خدمتكم مخيبة للآمال", "label": "churn"}
+{"text": "ألغيت فكرة الشراء", "label": "churn"}
+{"text": "صباح الخير", "label": "neutral"}
+{"text": "كيف حالك؟", "label": "neutral"}
+{"text": "وصلت الرسالة", "label": "neutral"}
+{"text": "شكرا على الرد", "label": "neutral"}
+{"text": "اسمي أحمد", "label": "neutral"}
+{"text": "أنا من القاهرة", "label": "neutral"}
+{"text": "حسنا", "label": "neutral"}
+{"text": "تمام", "label": "neutral"}
+{"text": "جيد", "label": "neutral"}
+{"text": "كل عام وأنتم بخير", "label": "neutral"}
+{"text": "رمضان كريم", "label": "neutral"}
+{"text": "الحمد لله بخير", "label": "neutral"}
+{"text": "استلمت الطلب، شكرا", "label": "neutral"}
+{"text": "العمل كان رائعا", "label": "neutral"}
+{"text": "ابني اسمه عمر", "label": "neutral"}
+{"text": "سأرسل العنوان بعد قليل", "label": "neutral"}
+{"text": "هذا رقمي الآخر", "label": "neutral"}
+{"text": "فهمت", "label": "neutral"}
+{"text": "مساء الخير", "label": "neutral"}
+{"text": "لحظة من فضلك", "label": "neutral"}
+{"text": "حاضر", "label": "neutral"}
+{"text": "أرسلت لك الصورة", "label": "neutral"}
+{"text": "وصلت إلى المنزل", "label": "neutral"}
+{"text": "الجو حار اليوم", "label": "neutral"}
+{"text": "السلام عليكم", "label": "neutral"}
+{"text": "وعليكم السلام", "label": "neutral"}
+{"text": "بارك الله فيك", "label": "neutral"}
+{"text": "أشكرك", "label": "neutral"}
+{"text": "نعم أنا", "label": "neutral"}
+{"text": "من معي؟", "label": "neutral"}
+{"text": "هل هذا الرقم صحيح؟", "label": "neutral"}
+{"text": "حسنا تم", "label": "neutral"}
+{"text": "ألف شكر", "label": "neutral"}
+{"text": "هذا بريدي الإلكتروني", "label": "neutral"}
+{"text": "أنا عميل لديكم منذ مدة", "label": "neutral"}
+{"text": "رأيت إعلانكم", "label": "neutral"}
+{"text": "التصميم جميل", "label": "neutral"}
+{"text": "تمام شكرا", "label": "neutral"}
+{"text": "جزاك الله خيرا", "label": "neutral"}
+{"text": "أهلا", "label": "neutral"}
+{"text": "مرحبا", "label": "neutral"}
+{"text": "شكرا جزيلا", "label": "neutral"}
+{"text": "عيد مبارك", "label": "neutral"}
+{"text": "أرسلت لك الموقع", "label": "neutral"}
+{"text": "وصل الطرد بحمد الله", "label": "neutral"}
+{"text": "أعجبت ابنتي الهدية", "label": "neutral"}
+{"text": "أكملت الاستمارة", "label": "neutral"}
+{"text": "تم التسجيل", "label": "neutral"}
+{"text": "أهلا وسهلا", "label": "neutral"}
+{"text": "خير إن شاء الله", "label": "neutral"}
+{"text": "هل يمكن معرفة الأسعار؟", "label": "buy"}
+{"text": "أبحث عن قطعة مثل التي في الصورة", "label": "buy"}
+{"text": "جهز طلبا باسم سالم من فضلك", "label": "buy"}
+{"text": "سآخذ هذا العرض", "label": "buy"}
+{"text": "هل ما زالت الحقيبة متاحة؟", "label": "buy"}
+{"text": "هل تصلون إلى الإسكندرية؟", "label": "buy"}
+{"text": "أود فهم آلية الدفع لديكم", "label": "buy"}
+{"text": "هل توجد مقاسات أكبر؟", "label": "buy"}
+{"text": "كم يصبح الثمن بعد الخصم؟", "label": "buy"}
+{"text": "هل يمكنني الحجز يوم الثلاثاء القادم؟", "label": "buy"}
+{"text": "أرسل الكتالوج", "label": "buy"}
+{"text": "هل لديكم خدمة توصيل للمنزل؟", "label": "buy"}
+{"text": "أحتاج ثلاث قطع قبل العيد", "label": "buy"}
+{"text": "احتفظ بها لي", "label": "buy"}
+{"text": "سأحول العربون الآن", "label": "buy"}
+{"text": "لا أستطيع الاستمرار معكم", "label": "churn"}
+{"text": "بصراحة السعر غير مناسب", "label": "churn"}
+{"text": "تأخرتم علي كثيرا", "label": "churn"}
+{"text": "امنحوني يومين للتفكير", "label": "churn"}
+{"text": "لا ينفعني هذا الآن إطلاقا", "label": "churn"}
+{"text": "تواصل معي بعد العيد", "label": "churn"}
+{"text": "ما وصلني لا يطابق الصورة", "label": "churn"}
+{"text": "احذفوا رقمي", "label": "churn"}
+{"text": "ماذا تنتظرون لتردوا؟", "label": "churn"}
+{"text": "هذا لا يخصني", "label": "churn"}
+{"text": "خدمة العملاء لديكم معدومة", "label": "churn"}
+{"text": "سأطلع على عروض أخرى أولا", "label": "churn"}
+{"text": "حسنا شكرا، سأتصل إن احتجت", "label": "churn"}
+{"text": "لم أعد بحاجة إليها", "label": "churn"}
+{"text": "لا أملك المال هذا الشهر", "label": "churn"}
+{"text": "مرحبا بالجميع", "label": "neutral"}
+{"text": "استيقظت للتو", "label": "neutral"}
+{"text": "حسنا يا صديقي", "label": "neutral"}
+{"text": "هذا ابن أخي", "label": "neutral"}
+{"text": "راسلتكم من رقم آخر", "label": "neutral"}
+{"text": "بارك الله فيكم", "label": "neutral"}
+{"text": "كيف حالكم اليوم؟", "label": "neutral"}
+{"text": "أتمنى لكم يوما جميلا", "label": "neutral"}
+{"text": "شكرا يا عزيزي", "label": "neutral"}
+{"text": "حسنا", "label": "neutral"}
+{"text": "نعم رأيته", "label": "neutral"}
+{"text": "صورتك جميلة", "label": "neutral"}
+{"text": "لم أراسلكم منذ زمن", "label": "neutral"}
+{"text": "على الرحب والسعة", "label": "neutral"}
+{"text": "تمام وصل", "label": "neutral"}

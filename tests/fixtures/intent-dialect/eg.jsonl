@@ -1,0 +1,195 @@
+{"text": "بكام الكيلو؟", "label": "buy"}
+{"text": "عايز اطلب اتنين من ده", "label": "buy"}
+{"text": "ابعتلي اللينك عشان ادفع", "label": "buy"}
+{"text": "السعر كام للقطعة الواحدة؟", "label": "buy"}
+{"text": "ممكن احجز ميعاد بكرة؟", "label": "buy"}
+{"text": "هاتلي واحد مقاس لارج", "label": "buy"}
+{"text": "التوصيل لحد امتى يوصل المعادي؟", "label": "buy"}
+{"text": "فيه عرض على الباقة السنوية؟", "label": "buy"}
+{"text": "تمام اكدلي الطلب", "label": "buy"}
+{"text": "عايزة اشتري الطقم ده", "label": "buy"}
+{"text": "الدفع كاش عند الاستلام ينفع؟", "label": "buy"}
+{"text": "لو طلبت النهارده يوصل امتى؟", "label": "buy"}
+{"text": "المنتج ده عليه ضمان؟", "label": "buy"}
+{"text": "كام سعر الشحن لاسكندرية؟", "label": "buy"}
+{"text": "يلا نبدأ، ابعتلي الفاتورة", "label": "buy"}
+{"text": "عاوز اخد الموديل الاسود", "label": "buy"}
+{"text": "متوفر لون تاني غير الابيض؟", "label": "buy"}
+{"text": "ينفع ادفع فودافون كاش؟", "label": "buy"}
+{"text": "احجزلي مكان في الكورس اللي جاي", "label": "buy"}
+{"text": "عايز اعمل اوردر لشركتي", "label": "buy"}
+{"text": "ايه الفرق بين الباقة الاساسية والبريميوم؟ عايز اختار", "label": "buy"}
+{"text": "احسبلي التمن لو اخدت تلاتة", "label": "buy"}
+{"text": "فين اقرب فرع اقدر استلم منه الطلب؟", "label": "buy"}
+{"text": "خلاص موافق على السعر، ابعت", "label": "buy"}
+{"text": "تقدر توصلهولي النهارده؟", "label": "buy"}
+{"text": "بكام الاشتراك الشهري؟", "label": "buy"}
+{"text": "انا عايز اطلب نفس الاوردر اللي فات", "label": "buy"}
+{"text": "مقاس ٤٢ موجود؟", "label": "buy"}
+{"text": "فيه تقسيط؟", "label": "buy"}
+{"text": "لو اخدت كمية فيه خصم؟", "label": "buy"}
+{"text": "ممكن تبعتلي صور للموديل ده عشان اطلب", "label": "buy"}
+{"text": "هاخد اتنين، الحساب كام؟", "label": "buy"}
+{"text": "ازاي ادفع اونلاين؟", "label": "buy"}
+{"text": "محتاج واحد بسرعة ضروري", "label": "buy"}
+{"text": "عايز احجز جلسة يوم السبت", "label": "buy"}
+{"text": "الكمية دي متاحة دلوقتي؟", "label": "buy"}
+{"text": "ابعتلي رقم الحساب احول", "label": "buy"}
+{"text": "هو ده اصلي؟ عايز اتأكد قبل ما اطلب", "label": "buy"}
+{"text": "فيه استرجاع لو المقاس مجاش مظبوط؟", "label": "buy"}
+{"text": "تمام كده، سجلني", "label": "buy"}
+{"text": "عايزة الباقة اللي بتلاتمية", "label": "buy"}
+{"text": "ممكن عرض سعر لعشرين قطعة؟", "label": "buy"}
+{"text": "هات واحد كمان مع الاوردر", "label": "buy"}
+{"text": "الاوردر ياخد قد ايه؟ محتاجه قبل الخميس", "label": "buy"}
+{"text": "حلو اوي، اطلبه ازاي؟", "label": "buy"}
+{"text": "ينفع استلم من المكتب بكرة الصبح؟", "label": "buy"}
+{"text": "السعر ده شامل الشحن؟", "label": "buy"}
+{"text": "عندكم مقاسات اطفال؟ عايز اجيب لابني", "label": "buy"}
+{"text": "اشحنهولي على العنوان ده", "label": "buy"}
+{"text": "نفسي اجرب الخدمة، ابدأ منين؟", "label": "buy"}
+{"text": "تمام براحتكم خالص", "label": "churn"}
+{"text": "خلاص مش عايز", "label": "churn"}
+{"text": "لغيلي الطلب لو سمحت", "label": "churn"}
+{"text": "غالي اوي بصراحة", "label": "churn"}
+{"text": "هفكر وارد عليك", "label": "churn"}
+{"text": "بعدين ان شاء الله", "label": "churn"}
+{"text": "لقيت ارخص عند حد تاني", "label": "churn"}
+{"text": "انتو مبتردوش ليه؟", "label": "churn"}
+{"text": "الخدمة وحشة جدا", "label": "churn"}
+{"text": "الاوردر اتأخر اسبوع ومحدش بيرد", "label": "churn"}
+{"text": "عايز فلوسي ترجع", "label": "churn"}
+{"text": "مش هتعامل معاكم تاني", "label": "churn"}
+{"text": "ربنا يسهل", "label": "churn"}
+{"text": "هشوف كده واقولك", "label": "churn"}
+{"text": "ماشي شكرا مش محتاج دلوقتي", "label": "churn"}
+{"text": "الميزانية مش هتسمح", "label": "churn"}
+{"text": "فوق طاقتي السعر ده", "label": "churn"}
+{"text": "المنتج وصل بايظ", "label": "churn"}
+{"text": "انا زهقت من التأخير", "label": "churn"}
+{"text": "مش متأكد انه هينفعني", "label": "churn"}
+{"text": "خليها وقت تاني", "label": "churn"}
+{"text": "مش فاضي الفترة دي", "label": "churn"}
+{"text": "كلمت ٣ مرات ومفيش رد", "label": "churn"}
+{"text": "الغي الاشتراك بتاعي", "label": "churn"}
+{"text": "دي تالت مرة يحصل كده", "label": "churn"}
+{"text": "مش مقتنع بصراحة", "label": "churn"}
+{"text": "هستشير جوزي وارد", "label": "churn"}
+{"text": "الشهر الجاي يمكن", "label": "churn"}
+{"text": "انتو نصابين", "label": "churn"}
+{"text": "خلاص بلاش", "label": "churn"}
+{"text": "مش هقدر دلوقتي", "label": "churn"}
+{"text": "شكرا، هبقى اكلمكم", "label": "churn"}
+{"text": "السعر عالي عن السوق", "label": "churn"}
+{"text": "مش عاجبني المستوى", "label": "churn"}
+{"text": "كنت متوقع احسن من كده", "label": "churn"}
+{"text": "معلش مش هكمل", "label": "churn"}
+{"text": "لا شكرا", "label": "churn"}
+{"text": "هسأل في مكان تاني الاول", "label": "churn"}
+{"text": "مفيش داعي خلاص", "label": "churn"}
+{"text": "مستني من امبارح ومحدش عبرني", "label": "churn"}
+{"text": "الطلب جه ناقص", "label": "churn"}
+{"text": "انا متضايق جدا من الخدمة", "label": "churn"}
+{"text": "ممكن ترجعولي الفلوس؟", "label": "churn"}
+{"text": "اسف، غيرت رأيي", "label": "churn"}
+{"text": "نأجلها شوية", "label": "churn"}
+{"text": "مش وقته دلوقتي", "label": "churn"}
+{"text": "خليني افكر", "label": "churn"}
+{"text": "ماشي هشوف", "label": "churn"}
+{"text": "مش لازم", "label": "churn"}
+{"text": "للأسف مش هينفع", "label": "churn"}
+{"text": "صباح الخير", "label": "neutral"}
+{"text": "ازيك يا فندم", "label": "neutral"}
+{"text": "تمام وصلت الرسالة", "label": "neutral"}
+{"text": "شكرا على الرد السريع", "label": "neutral"}
+{"text": "اسمي محمد", "label": "neutral"}
+{"text": "انا من المنصورة", "label": "neutral"}
+{"text": "ماشي", "label": "neutral"}
+{"text": "اوك", "label": "neutral"}
+{"text": "تمام", "label": "neutral"}
+{"text": "كل سنة وانتو طيبين", "label": "neutral"}
+{"text": "رمضان كريم", "label": "neutral"}
+{"text": "الحمد لله تمام", "label": "neutral"}
+{"text": "استلمت الاوردر، شكرا", "label": "neutral"}
+{"text": "الشغل كان حلو", "label": "neutral"}
+{"text": "ابني اسمه يوسف", "label": "neutral"}
+{"text": "هبعتلك العنوان كمان شوية", "label": "neutral"}
+{"text": "ده رقمي التاني", "label": "neutral"}
+{"text": "تمام فهمت", "label": "neutral"}
+{"text": "مساء الفل", "label": "neutral"}
+{"text": "ثواني", "label": "neutral"}
+{"text": "حاضر", "label": "neutral"}
+{"text": "بعتلك الصورة", "label": "neutral"}
+{"text": "انا وصلت البيت", "label": "neutral"}
+{"text": "الجو حر اوي النهارده", "label": "neutral"}
+{"text": "السلام عليكم", "label": "neutral"}
+{"text": "وعليكم السلام", "label": "neutral"}
+{"text": "تسلم ايدك", "label": "neutral"}
+{"text": "ربنا يخليك", "label": "neutral"}
+{"text": "ايوه انا", "label": "neutral"}
+{"text": "مين معايا؟", "label": "neutral"}
+{"text": "الرقم ده صح؟", "label": "neutral"}
+{"text": "اوكي تمام", "label": "neutral"}
+{"text": "الف شكر", "label": "neutral"}
+{"text": "ده الايميل بتاعي", "label": "neutral"}
+{"text": "انا عميل عندكم من زمان", "label": "neutral"}
+{"text": "شوفت البوست بتاعكم", "label": "neutral"}
+{"text": "حلو التصميم", "label": "neutral"}
+{"text": "تمام كده", "label": "neutral"}
+{"text": "جزاك الله خير", "label": "neutral"}
+{"text": "اهلا", "label": "neutral"}
+{"text": "تمام يا باشا", "label": "neutral"}
+{"text": "متشكر", "label": "neutral"}
+{"text": "عيد سعيد", "label": "neutral"}
+{"text": "بعتلك اللوكيشن", "label": "neutral"}
+{"text": "هو انتو فاتحين يوم الجمعة؟", "label": "neutral"}
+{"text": "الواد اتبسط بالهدية", "label": "neutral"}
+{"text": "خلصت الاستمارة", "label": "neutral"}
+{"text": "تمام اتسجلت", "label": "neutral"}
+{"text": "نورتونا", "label": "neutral"}
+{"text": "ان شاء الله خير", "label": "neutral"}
+{"text": "ممكن اعرف الاسعار؟", "label": "buy"}
+{"text": "عايز واحد زي اللي في الصورة", "label": "buy"}
+{"text": "لو سمحت جهزلي طلب باسم احمد", "label": "buy"}
+{"text": "انا هاخد العرض ده", "label": "buy"}
+{"text": "الشنطة دي لسه موجودة؟", "label": "buy"}
+{"text": "بيوصل الجيزة؟", "label": "buy"}
+{"text": "عايز افهم نظام الدفع عندكم", "label": "buy"}
+{"text": "فيه مقاسات اكبر من كده؟", "label": "buy"}
+{"text": "تمنها كام بعد الخصم؟", "label": "buy"}
+{"text": "اقدر احجز للتلات الجاي؟", "label": "buy"}
+{"text": "ابعتلي الكتالوج", "label": "buy"}
+{"text": "عندكم توصيل لحد البيت؟", "label": "buy"}
+{"text": "محتاج تلاتة قبل العيد", "label": "buy"}
+{"text": "خليهولي ومحدش ياخده", "label": "buy"}
+{"text": "اشتغلوا عليه وانا هحول العربون", "label": "buy"}
+{"text": "لا مش هقدر اكمل معاكم", "label": "churn"}
+{"text": "الصراحة ما ينفعش بالسعر ده", "label": "churn"}
+{"text": "اتأخرتوا عليا كتير", "label": "churn"}
+{"text": "سيبوني افكر يومين", "label": "churn"}
+{"text": "مش هينفعني دلوقتي خالص", "label": "churn"}
+{"text": "كلمني بعد العيد", "label": "churn"}
+{"text": "الحاجة اللي وصلتني مش زي الصورة", "label": "churn"}
+{"text": "شيلوا رقمي من عندكم", "label": "churn"}
+{"text": "مستنيين ايه عشان تردوا؟", "label": "churn"}
+{"text": "الحاجة دي مش ليا", "label": "churn"}
+{"text": "خدمة العملا عندكم صفر", "label": "churn"}
+{"text": "هاشوف عروض تانية الاول", "label": "churn"}
+{"text": "اوكي متشكر، لو احتجت هكلمكم", "label": "churn"}
+{"text": "مبقتش محتاجها", "label": "churn"}
+{"text": "الفلوس مش متوفرة معايا الشهر ده", "label": "churn"}
+{"text": "اهلا يا جماعة", "label": "neutral"}
+{"text": "انا لسه صاحي", "label": "neutral"}
+{"text": "تمام يا معلم", "label": "neutral"}
+{"text": "الواد ده ابن اخويا", "label": "neutral"}
+{"text": "بعتلكم الرسالة من رقم تاني", "label": "neutral"}
+{"text": "تسلموا", "label": "neutral"}
+{"text": "عاملين ايه النهارده؟", "label": "neutral"}
+{"text": "يا رب يكون يوم حلو", "label": "neutral"}
+{"text": "شكرا يا حبيبي", "label": "neutral"}
+{"text": "اوكيه", "label": "neutral"}
+{"text": "ايوه شوفت", "label": "neutral"}
+{"text": "صورتك حلوة", "label": "neutral"}
+{"text": "بقالي كتير مكلمتكمش", "label": "neutral"}
+{"text": "ماشي يا باشا", "label": "neutral"}
+{"text": "تمام كده وصل", "label": "neutral"}

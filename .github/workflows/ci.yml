@@ -34,6 +34,9 @@ jobs:
       - name: Run Backend Test Suite
         run: bun test
 
+      - name: Intent lexicon macro F1 per dialect (#293)
+        run: bun run eval:intent-lexicon --check
+
       - name: Check the tests left ./data untouched
         run: |
           if [ -e data ]; then

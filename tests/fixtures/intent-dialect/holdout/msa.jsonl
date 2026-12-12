@@ -1,0 +1,45 @@
+{"text": "متى تبدأ الدورة وكيف أسجل؟", "label": "buy"}
+{"text": "هل لديكم موعد متاح للقص يوم الأحد؟", "label": "buy"}
+{"text": "كم ثمن هذا الهاتف نقدا؟", "label": "buy"}
+{"text": "هل يمكن إصدار فاتورة باسم الشركة؟", "label": "buy"}
+{"text": "سآخذ الاثنين إذا منحتني سعرا جيدا", "label": "buy"}
+{"text": "هل يتوفر هذا الطقم بمقاس صغير؟", "label": "buy"}
+{"text": "أرسل تفاصيل الدفع وسأحول فورا", "label": "buy"}
+{"text": "أنا موافق، متى نبدأ؟", "label": "buy"}
+{"text": "أريد معرفة رسوم الكشف", "label": "buy"}
+{"text": "احجزوا لي طاولة لأربعة أشخاص", "label": "buy"}
+{"text": "هل تشحنون إلى أسوان؟", "label": "buy"}
+{"text": "هل يشمل المكيف التركيب؟", "label": "buy"}
+{"text": "جهزوا الطلب وسأمر لاستلامه", "label": "buy"}
+{"text": "هل يمكنني تجربة قطعة أولا؟", "label": "buy"}
+{"text": "أريد بدء الاشتراك من اليوم", "label": "buy"}
+{"text": "أشعر أن الأمر لا يستحق", "label": "churn"}
+{"text": "اشتريت من مكان آخر", "label": "churn"}
+{"text": "أنتم تخدعون الناس", "label": "churn"}
+{"text": "الدورة لم تكن مفيدة", "label": "churn"}
+{"text": "دعها الآن ونرى لاحقا", "label": "churn"}
+{"text": "المسألة ليست السعر، فقط لا أحتاجه", "label": "churn"}
+{"text": "المكيف يسرب الماء منذ التركيب", "label": "churn"}
+{"text": "ردكم متأخر جدا وغير لائق", "label": "churn"}
+{"text": "ألغوا حجزي", "label": "churn"}
+{"text": "أجلوا الموضوع إلى ما بعد رمضان", "label": "churn"}
+{"text": "لست مرتاحا لهذا التعامل", "label": "churn"}
+{"text": "لن أجدد الاشتراك", "label": "churn"}
+{"text": "أعيدوا لي المبلغ الذي دفعته", "label": "churn"}
+{"text": "سأرى إن احتجت", "label": "churn"}
+{"text": "هذا ليس ما طلبته إطلاقا", "label": "churn"}
+{"text": "صباح الورد", "label": "neutral"}
+{"text": "عذرا كنت نائما", "label": "neutral"}
+{"text": "عدت من العمل للتو", "label": "neutral"}
+{"text": "طعام الأمس كان لذيذا", "label": "neutral"}
+{"text": "الأمور على ما يرام", "label": "neutral"}
+{"text": "هل يوجد أحد؟", "label": "neutral"}
+{"text": "هذا اسم أختي", "label": "neutral"}
+{"text": "مبارك الفرع الجديد", "label": "neutral"}
+{"text": "شكرا على اهتمامكم", "label": "neutral"}
+{"text": "الحمد لله مرت بسلام", "label": "neutral"}
+{"text": "أرسلت لك رسالة صوتية", "label": "neutral"}
+{"text": "حسنا يا سيدي", "label": "neutral"}
+{"text": "لا بأس", "label": "neutral"}
+{"text": "أنا صديق أبي أحمد", "label": "neutral"}
+{"text": "حسنا إذن", "label": "neutral"}

@@ -1,8 +1,8 @@
 import type { Database } from 'bun:sqlite';
-import { analyzeSalesSignals } from './signal-detector';
+import { INTENT_CUES, extractIntentEvidence, sumEvidence, type IntentCue, type IntentEvidence, type LexiconDialect } from './lexicon';
 import type { ChatMessage, ChatSummary, ContactDossier } from '../domain/types';
 import { isRecord } from '../domain/sqlite-values';
-import { runMigrations } from '../persistence/sqlite/migrations';
+import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
 
 function parseJsonSafe(raw: string): unknown {
   try {
@@ -22,13 +22,37 @@ export interface PredictiveChatScore {
   churnRisk: number;
   classification: PredictiveClassification;
   factors: string[];
+  /** Signed evidence from the last five customer messages, for explaining the score. */
+  evidence: IntentEvidence[];
   suggestedFollowUp?: string;
   lastMessageAt: number;
   computedAt: number;
 }
 
-const FRUSTRATION_PATTERN =
-  /(?:مفيش\s*رد|فين\s*الرد|تأخير|مشكلة|سيء|زعلان|مش\s*هتعامل|خلاص\s*مش\s*عايز|الغاء|إلغاء|cancel|disappointed|frustrated|terrible|no\s*response|refund)/iu;
+/** The factor names the dashboard already shows, one per evidence cue. */
+const CUE_FACTORS: Readonly<Record<IntentCue, string>> = {
+  purchase_intent: 'ready_to_buy_signal',
+  price_inquiry: 'price_inquiry',
+  urgency: 'urgency_signal',
+  evaluation: 'active_evaluation',
+  assurance: 'active_evaluation',
+  soft_exit: 'hesitation_or_ghosting',
+  deferral: 'hesitation_or_ghosting',
+  price_objection: 'objection_too_expensive',
+  complaint: 'frustration_detected',
+  cancellation: 'frustration_detected',
+  trust_concern: 'objection_trust_concern',
+  competitor: 'objection_competitor_comparison'
+};
+
+/** One entry per cue and label across the window, taken from the newest message that has it. */
+function windowEvidence(texts: readonly string[]): IntentEvidence[] {
+  const byKey = new Map<string, IntentEvidence>();
+  for (const text of texts) {
+    for (const entry of extractIntentEvidence(text)) byKey.set(`${entry.cue}:${entry.label}`, entry);
+  }
+  return [...byKey.values()];
+}
 const ARABIC_CHAR_PATTERN = /[\u0600-\u06FF]/;
 
 function clamp01(value: number): number {
@@ -60,8 +84,9 @@ function buildFollowUpDraft(
 
 /**
  * Kumo-inspired Predictive Lead & Churn Scoring.
- * Computes buyProbability (0..1) and churnRisk (0..1) from recency, buying signals,
- * objections, and conversation momentum without LLM cost.
+ * Computes buyProbability (0..1) and churnRisk (0..1) from recency, signed
+ * dialect-aware evidence (see ./lexicon), and conversation momentum without
+ * LLM cost.
  */
 export function computePredictiveScore(input: {
   brandId?: string;
@@ -82,28 +107,17 @@ export function computePredictiveScore(input: {
   let churnScore = 0.1;
   const factors: string[] = [];
 
-  const recentContactText = contactMsgs.slice(-5).map((m) => m.text).join(' ');
-  const analysis = analyzeSalesSignals(recentContactText, 'discovery');
-
-  if (analysis.signals.includes('ready_to_buy')) {
-    buyScore += 0.48;
-    factors.push('ready_to_buy_signal');
+  const evidence = windowEvidence(contactMsgs.slice(-5).map((m) => m.text));
+  const intent = sumEvidence(evidence);
+  buyScore += intent.buy;
+  churnScore += intent.churn;
+  for (const entry of evidence) {
+    if (entry.sign === 1) factors.push(CUE_FACTORS[entry.cue]);
   }
-  if (analysis.signals.includes('price_inquiry')) {
-    buyScore += 0.25;
-    factors.push('price_inquiry');
-  }
-  if (analysis.signals.includes('urgency')) {
-    buyScore += 0.18;
-    factors.push('urgency_signal');
-  }
-  if (analysis.signals.includes('trust_check') || analysis.signals.includes('comparison')) {
-    buyScore += 0.12;
-    factors.push('active_evaluation');
-  }
+  const buyingEvidence = evidence.some((entry) => entry.label === 'buy' && entry.sign === 1);
 
   // Unanswered customer inquiry with buying intent -> Hot Lead opportunity
-  if (lastMsg && !lastMsg.isFromMe && analysis.isSalesRelevant && hoursSinceContact <= 48) {
+  if (lastMsg && !lastMsg.isFromMe && buyingEvidence && intent.buy > 0 && hoursSinceContact <= 48) {
     buyScore += 0.15;
     factors.push('awaiting_followup');
   }
@@ -114,19 +128,7 @@ export function computePredictiveScore(input: {
     factors.push(`stage_${input.dossier.stage}`);
   }
 
-  // Churn / Ghosting signals
-  if (FRUSTRATION_PATTERN.test(recentContactText)) {
-    churnScore += 0.45;
-    factors.push('frustration_detected');
-  }
-  if (analysis.signals.includes('ghosting_risk') || analysis.signals.includes('hesitation')) {
-    churnScore += 0.25;
-    factors.push('hesitation_or_ghosting');
-  }
-  if (analysis.objection) {
-    churnScore += 0.15;
-    factors.push(`objection_${analysis.objection}`);
-  }
+  // Churn from silence
   if (hoursSinceContact >= 72 && input.messages.length >= 2) {
     churnScore += 0.35;
     factors.push('inactive_72h_plus');
@@ -162,10 +164,36 @@ export function computePredictiveScore(input: {
     churnRisk,
     classification,
     factors: Array.from(new Set(factors)),
+    evidence,
     suggestedFollowUp: buildFollowUpDraft(classification, input.chat.name, arabic),
     lastMessageAt,
     computedAt: now
   };
+}
+
+const LEXICON_DIALECTS: readonly LexiconDialect[] = ['eg', 'gulf', 'msa', 'en'];
+
+function decodeEvidence(raw: unknown): IntentEvidence[] {
+  if (typeof raw !== 'string') return [];
+  const parsed = parseJsonSafe(raw);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((item: unknown): IntentEvidence[] => {
+    if (!isRecord(item)) return [];
+    const { label, sign, weight, phrase, cue, dialect } = item;
+    const knownCue = INTENT_CUES.find((value) => value === cue);
+    const knownDialect = LEXICON_DIALECTS.find((value) => value === dialect);
+    if (
+      (label !== 'buy' && label !== 'churn') ||
+      (sign !== 1 && sign !== -1) ||
+      typeof weight !== 'number' ||
+      typeof phrase !== 'string' ||
+      !knownCue ||
+      !knownDialect
+    ) {
+      return [];
+    }
+    return [{ label, sign, weight, phrase, cue: knownCue, dialect: knownDialect }];
+  });
 }
 
 function rowToPredictiveScore(row: unknown): PredictiveChatScore | undefined {
@@ -195,6 +223,7 @@ function rowToPredictiveScore(row: unknown): PredictiveChatScore | undefined {
     churnRisk: row.churn_risk,
     classification: cls,
     factors,
+    evidence: decodeEvidence(row.evidence_json),
     suggestedFollowUp: typeof row.suggested_followup === 'string' ? row.suggested_followup : undefined,
     lastMessageAt: row.last_message_at,
     computedAt: row.computed_at
@@ -222,20 +251,23 @@ export class PredictiveScoreStore {
       db.run(
         'CREATE INDEX IF NOT EXISTS idx_predictive_scores_rank ON predictive_scores(brand_id, classification, buy_probability DESC, churn_risk DESC);'
       );
+    } }, { version: 2, name: 'evidence', up: () => {
+      addColumnIfMissing(db, 'predictive_scores', 'evidence_json', "evidence_json TEXT NOT NULL DEFAULT '[]'");
     } }]);
   }
 
   upsert(score: PredictiveChatScore): void {
     this.db.run(
       `INSERT INTO predictive_scores
-        (brand_id, chat_id, chat_name, buy_probability, churn_risk, classification, factors_json, suggested_followup, last_message_at, computed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (brand_id, chat_id, chat_name, buy_probability, churn_risk, classification, factors_json, evidence_json, suggested_followup, last_message_at, computed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(brand_id, chat_id) DO UPDATE SET
          chat_name = excluded.chat_name,
          buy_probability = excluded.buy_probability,
          churn_risk = excluded.churn_risk,
          classification = excluded.classification,
          factors_json = excluded.factors_json,
+         evidence_json = excluded.evidence_json,
          suggested_followup = excluded.suggested_followup,
          last_message_at = excluded.last_message_at,
          computed_at = excluded.computed_at;`,
@@ -247,6 +279,7 @@ export class PredictiveScoreStore {
         score.churnRisk,
         score.classification,
         JSON.stringify(score.factors),
+        JSON.stringify(score.evidence),
         score.suggestedFollowUp ?? null,
         score.lastMessageAt,
         score.computedAt

@@ -60,6 +60,9 @@ const SHARED: Array<[string, (db: Database) => unknown]> = [
   ['memory.aspects', (db) => new AspectMemoryStore(db)],
 ];
 
+/** Stores that have moved past their baseline; every other store is at version 1. */
+const CURRENT_VERSION: Readonly<Record<string, number>> = { 'sales.predictive': 2 };
+
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -102,7 +105,7 @@ describe('every runtime store records its schema version (#248)', () => {
     try {
       open(db);
       open(db);
-      expect(readSchemaVersions(db)).toEqual([{ store, version: 1 }]);
+      expect(readSchemaVersions(db)).toEqual([{ store, version: CURRENT_VERSION[store] ?? 1 }]);
     } finally {
       db.close();
     }
