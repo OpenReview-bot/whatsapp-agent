@@ -1,13 +1,13 @@
 import type { Database } from 'bun:sqlite';
 import {mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
-import {resolveDataPath} from '../domain/data-dir';
 import {migrateOwnedDatabase} from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
+import { dataFilePath } from '../persistence/sqlite/data-files';
 
 export class ConnectorSettings {
  private db:Database;
- constructor({dbPath=resolveDataPath('agent-connectors.sqlite')}:{dbPath?:string}={}) {
+ constructor({dbPath=dataFilePath('connectors')}:{dbPath?:string}={}) {
   if(dbPath!==':memory:')mkdirSync(dirname(dbPath),{recursive:true});
   this.db=openDatabase(dbPath);
   migrateOwnedDatabase(this.db,'agent.connectors',[{version:1,name:'baseline',up:(db)=>{

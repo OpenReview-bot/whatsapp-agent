@@ -2,9 +2,9 @@ import type { Database } from 'bun:sqlite';
 import {mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {createHash} from 'node:crypto';
-import {resolveDataPath} from '../domain/data-dir';
 import {migrateOwnedDatabase} from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
+import { dataFilePath } from '../persistence/sqlite/data-files';
 
 export interface EvaluationRecord {
  brandId:string;
@@ -18,7 +18,7 @@ export interface EvaluationRecord {
 }
 export class QualityLoop {
  private db:Database;
- constructor({dbPath=resolveDataPath('agent-quality.sqlite')}:{dbPath?:string}={}) {
+ constructor({dbPath=dataFilePath('quality')}:{dbPath?:string}={}) {
   if(dbPath!==':memory:')mkdirSync(dirname(dbPath),{recursive:true});
   this.db=openDatabase(dbPath);
   migrateOwnedDatabase(this.db,'agent.quality',[{version:1,name:'baseline',up:(db)=>{

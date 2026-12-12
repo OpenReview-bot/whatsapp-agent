@@ -1,7 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { resolveDataPath } from '../domain/data-dir';
 import { addColumnIfMissing, migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { isMetaTemplateName } from '../domain/meta-template-name';
 import {
@@ -19,6 +18,7 @@ import {
   type SalesStage
 } from './types';
 import { openDatabase } from '../persistence/sqlite/datastore';
+import { dataFilePath } from '../persistence/sqlite/data-files';
 
 function safeParseSignals(raw: string): BuyingSignal[] {
   try {
@@ -92,7 +92,7 @@ export function defaultPlaybookConfig(brandId: string): SalesPlaybookConfig {
 export class SalesPipelineStore {
   private readonly db: Database;
 
-  constructor({ dbPath = resolveDataPath('sales-pipeline.sqlite') }: { dbPath?: string } = {}) {
+  constructor({ dbPath = dataFilePath('salesPipeline') }: { dbPath?: string } = {}) {
     if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
     this.db = openDatabase(dbPath);
     migrateOwnedDatabase(this.db, 'sales.pipeline', [{ version: 1, name: 'baseline', up: () => this.createBaselineSchema() }]);

@@ -15,6 +15,7 @@ import {
   requiredString,
   resolveBrandId,
 } from '../tool-registry';
+import { DATA_FILES, type DataFileId } from '../../persistence/sqlite/data-files';
 
 function isContextDomain(value: unknown): value is ContextDomain {
   return value === 'memory' || value === 'dossier' || value === 'fold' || value === 'experience';
@@ -37,8 +38,8 @@ async function recipientJid(ctx: McpToolContext, raw: string): Promise<string> {
   return ctx.whatsappClient.canonicalizeJid ? ctx.whatsappClient.canonicalizeJid(jid) : jid;
 }
 
-function resolveDbPath(ctx: McpToolContext, filename: string): string | undefined {
-  return ctx.dataDir ? join(ctx.dataDir, filename) : undefined;
+function resolveDbPath(ctx: McpToolContext, id: DataFileId): string | undefined {
+  return ctx.dataDir ? join(ctx.dataDir, DATA_FILES[id].file) : undefined;
 }
 
 function toPriority(raw: string | undefined): TaskPriorityLevel {
@@ -153,7 +154,7 @@ export const teamAndTaskMcpTools: McpToolDefinition[] = [
     handler: async (args, ctx) => {
       const action = requiredString(args.action, 'action');
       const brandId = resolveBrandId(args.brandId);
-      const engine = new TaskSwitchEngine({ dbPath: resolveDbPath(ctx, 'task-claims.sqlite') });
+      const engine = new TaskSwitchEngine({ dbPath: resolveDbPath(ctx, 'taskClaims') });
       try {
         if (action === 'claim') {
           const title = requiredString(args.title, 'title');
@@ -212,7 +213,7 @@ export const teamAndTaskMcpTools: McpToolDefinition[] = [
     },
     handler: async (args, ctx) => {
       const initiator = new ConversationInitiator({
-        dbPath: resolveDbPath(ctx, 'initiated-conversations.sqlite'),
+        dbPath: resolveDbPath(ctx, 'initiatedConversations'),
         // #246: through the send ledger, keyed by the initiation, never the raw socket.
         sendDirectMessage: async (chatId, text, initiationId) => {
           const { intent } = await ctx.getDelivery().sendText({
@@ -264,8 +265,8 @@ export const teamAndTaskMcpTools: McpToolDefinition[] = [
     },
     handler: async (args, ctx) => {
       const action = requiredString(args.action, 'action');
-      const consensus = new TeamConsensusEngine({ dbPath: resolveDbPath(ctx, 'team-consensus.sqlite') });
-      const taskEngine = new TaskSwitchEngine({ dbPath: resolveDbPath(ctx, 'task-claims.sqlite') });
+      const consensus = new TeamConsensusEngine({ dbPath: resolveDbPath(ctx, 'teamConsensus') });
+      const taskEngine = new TaskSwitchEngine({ dbPath: resolveDbPath(ctx, 'taskClaims') });
       try {
         if (action === 'propose') {
           return consensus.proposeDecision({

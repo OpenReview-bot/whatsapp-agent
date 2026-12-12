@@ -1,7 +1,6 @@
 import type {Hono, Context, Next} from 'hono';
 import { isAppOpenLocal, isAppOwnerSession } from '../server/dashboard-auth';
 import {createHash,timingSafeEqual} from 'node:crypto';
-import {join} from 'node:path';
 import {BrandKnowledgeStore} from './brand-knowledge';
 import {ActionJournal,ToolRegistry} from './tools';
 import {GoogleSheetsInventory} from './sheets-inventory';
@@ -27,6 +26,7 @@ import type { SalesFollowUpContactResolver } from '../sales/follow-up-routing';
 import { registerOfferLabTools } from './harness-tools';
 import { registerRufloHarnessTools } from './ruflo-harness-tools';
 import { TaskSwitchEngine } from './task-switch-engine';
+import { dataFilePath, existingDataFilePath, type DataFileId } from '../persistence/sqlite/data-files';
 
 const validBrand=(id:string)=>/^[A-Za-z0-9_-]{1,64}$/.test(id);
 const digest=(s:string)=>createHash('sha256').update(s).digest();
@@ -50,16 +50,18 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  /** Maps a chat JID to the identity directory's contact, where the transport keeps a directory. */
  directoryContactId?:(brandId:string,jid:string)=>string|undefined;
 }={}) {
- const path=(filename:string)=>dataDir===':memory:' ? ':memory:' : join(dataDir,filename);
- const knowledge=new BrandKnowledgeStore({dbPath:path('agent-knowledge.sqlite')});
- const journal=new ActionJournal({dbPath:path('agent-actions.sqlite')});
- const connectors=new ConnectorSettings({dbPath:path('agent-connectors.sqlite')});
- const customers=new CustomerContextStore({dbPath:path('agent-customer.sqlite')});
- const followups=new FollowUpStore({dbPath:path('agent-followups.sqlite')});
- const quality=new QualityLoop({dbPath:path('agent-quality.sqlite')});
- const salesCatalog=new SalesCatalogStore({dbPath:path('sales-catalog.sqlite')});
- const salesPipeline=new SalesPipelineStore({dbPath:path('sales-pipeline.sqlite')});
- const taskEngine=new TaskSwitchEngine({dbPath:path('task-claims.sqlite')});
+ const path=(id:DataFileId)=>dataFilePath(id,dataDir);
+ // A store built on its own before #247 may hold this data under its older file name.
+ const existing=(id:DataFileId)=>existingDataFilePath(id,dataDir);
+ const knowledge=new BrandKnowledgeStore({dbPath:existing('knowledge')});
+ const journal=new ActionJournal({dbPath:path('actions')});
+ const connectors=new ConnectorSettings({dbPath:path('connectors')});
+ const customers=new CustomerContextStore({dbPath:existing('customers')});
+ const followups=new FollowUpStore({dbPath:path('followups')});
+ const quality=new QualityLoop({dbPath:path('quality')});
+ const salesCatalog=new SalesCatalogStore({dbPath:path('salesCatalog')});
+ const salesPipeline=new SalesPipelineStore({dbPath:path('salesPipeline')});
+ const taskEngine=new TaskSwitchEngine({dbPath:path('taskClaims')});
  const documents=new DocumentExtractionService();
  const registry=new ToolRegistry(journal);
  const webScout=model ? new WebScout(model) : undefined;

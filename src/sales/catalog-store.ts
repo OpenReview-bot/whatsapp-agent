@@ -1,11 +1,11 @@
 import type { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { resolveDataPath } from '../domain/data-dir';
 import { isObjectionType, type BundleOfferCalculation, type CatalogItem, type ObjectionType } from './types';
 import { isRecord } from '../mcp/records';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
+import { dataFilePath } from '../persistence/sqlite/data-files';
 
 function normalizeSearchText(text: string): string {
   return text
@@ -78,7 +78,7 @@ function mapRow(row: RawCatalogRow): CatalogItem {
 export class SalesCatalogStore {
   private readonly db: Database;
 
-  constructor({ dbPath = resolveDataPath('sales-catalog.sqlite') }: { dbPath?: string } = {}) {
+  constructor({ dbPath = dataFilePath('salesCatalog') }: { dbPath?: string } = {}) {
     if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
     this.db = openDatabase(dbPath);
     migrateOwnedDatabase(this.db, 'sales.catalog', [{ version: 1, name: 'baseline', up: (db) => {

@@ -2,9 +2,9 @@ import type { Database } from 'bun:sqlite';
 import {mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {resolveDataPath} from '../domain/data-dir';
 import {migrateOwnedDatabase} from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
+import { existingDataFilePath } from '../persistence/sqlite/data-files';
 
 export interface CustomerFact {
  key:string;value:string;sourceMessageId:string;confidence:number;verifiedAt:number;expiresAt?:number;
@@ -14,7 +14,7 @@ export interface CustomerCase {
 }
 export class CustomerContextStore {
  private db:Database;
- constructor({dbPath=resolveDataPath('agent-customer-context.sqlite')}:{dbPath?:string}={}) {
+ constructor({dbPath=existingDataFilePath('customers')}:{dbPath?:string}={}) {
   if(dbPath!==':memory:')mkdirSync(dirname(dbPath),{recursive:true});
   this.db=openDatabase(dbPath);
   migrateOwnedDatabase(this.db,'agent.customer_context',[{version:1,name:'baseline',up:(db)=>{

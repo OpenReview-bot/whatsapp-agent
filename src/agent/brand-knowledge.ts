@@ -2,9 +2,9 @@ import type { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { resolveDataPath } from '../domain/data-dir';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
+import { existingDataFilePath } from '../persistence/sqlite/data-files';
 
 export type SourceAuthority = 'official' | 'working' | 'external';
 export type SourceType = 'text' | 'faq' | 'csv';
@@ -86,7 +86,7 @@ export class BrandKnowledgeStore {
   private db: Database;
   private embed?: EmbeddingProvider;
   constructor(options: {dbPath?: string; embed?: EmbeddingProvider} = {}) {
-    const path = options.dbPath ?? resolveDataPath('brand-knowledge.sqlite');
+    const path = options.dbPath ?? existingDataFilePath('knowledge');
     if (path !== ':memory:') mkdirSync(dirname(path), {recursive:true});
     this.db = openDatabase(path);
     this.embed = options.embed;

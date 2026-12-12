@@ -3,11 +3,11 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { defaultArabicNormalizer } from '../domain/arabic-normalizer';
-import { resolveDataPath } from '../domain/data-dir';
 import { isRecord } from '../domain/sqlite-values';
 import type { TeamRosterMember } from './team-coordinator/executive/ceo-settings';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
+import { dataFilePath } from '../persistence/sqlite/data-files';
 
 const TOKEN_RE = /[\w\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+/g;
 function tokenizeText(text: string): string[] {
@@ -157,7 +157,7 @@ function isInWorkingHours(hour: number, start: number, end: number): boolean {
 export class TaskSwitchEngine {
   private readonly db: Database;
 
-  constructor({ dbPath = resolveDataPath('task-claims.sqlite') }: { dbPath?: string } = {}) {
+  constructor({ dbPath = dataFilePath('taskClaims') }: { dbPath?: string } = {}) {
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), { recursive: true });
     }

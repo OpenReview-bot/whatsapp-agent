@@ -14,7 +14,6 @@ import { MetadataChangeLogBus } from '../agent/mcl-pipeline';
 import { InboundJobLedger, type InboundJob, type InboundMessageOptions } from './inbound-job-ledger';
 import { BroadcastStore } from './broadcast-store';
 import { CrmStore } from '../crm/crm-store';
-import { resolveDataPath } from './data-dir';
 import { scrubCredentials } from './learning-memory';
 import { validateReadOnlySql } from './sql-guardrail';
 import type {
@@ -29,6 +28,7 @@ import type {
 import { GROUP_POLICIES } from './types';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import { openDatabase } from '../persistence/sqlite/datastore';
+import { dataFilePath } from '../persistence/sqlite/data-files';
 
 const STATUS_RANK: Record<NonNullable<ChatMessage['status']>, number> = {
   pending: 0,
@@ -226,7 +226,7 @@ export class SqliteStore {
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
 
   constructor(options: SqliteStoreOptions = {}) {
-    this.dbPath = options.dbPath ?? resolveDataPath('fable_whatsapp.db');
+    this.dbPath = options.dbPath ?? dataFilePath('main');
     if (this.dbPath !== ':memory:') {
       const dir = dirname(this.dbPath);
       if (!existsSync(dir)) {

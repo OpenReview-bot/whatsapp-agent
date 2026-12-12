@@ -6,6 +6,7 @@ import type { SqliteStore } from './db';
 import { resolveDataPath } from './data-dir';
 import { ContinualHarnessStore } from './continual-harness';
 import { scrubCredentials } from './credential-scrubber';
+import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
 
 function errorCode(error: unknown): unknown {
   return typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
@@ -138,7 +139,7 @@ export class DualMemoryManager {
   private localNotebookTrusted = false;
 
   constructor(options: DualMemoryOptions = {}) {
-    this.storageDir = options.storageDir ?? resolveDataPath('learning');
+    this.storageDir = options.storageDir ?? resolveDataPath(DATA_DIRECTORIES.learning.dir);
     this.persistenceStore = options.persistenceStore;
     this.sqliteStore = options.sqliteStore;
     this.persistSqlite = options.persistSqlite ?? true;

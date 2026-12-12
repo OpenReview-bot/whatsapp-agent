@@ -9,6 +9,7 @@ import { formatDoctorReport, runDoctor, verifyBaileysPatch } from './doctor';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { McpClientManager } from './mcp/client-manager';
 import { collectSchemaStatus, formatSchemaStatus } from './persistence/sqlite/db-status';
+import { DATA_DIRECTORIES } from './persistence/sqlite/data-files';
 
 resolveRuntimeDatastore();
 
@@ -68,7 +69,7 @@ async function doctor(flags: string[]) {
     },
     sessionPaired: () => {
       try {
-        const creds = JSON.parse(readFileSync(join(dataDir, 'session', 'creds.json'), 'utf8'));
+        const creds = JSON.parse(readFileSync(join(dataDir, DATA_DIRECTORIES.session.dir, 'creds.json'), 'utf8'));
         return creds?.registered === true;
       } catch { return false; }
     },
@@ -177,7 +178,7 @@ async function simulate(rawArgs: string[]) {
 async function pair(phoneNumber?: string) {
   console.log('📱 [WhatsApp Pairing] Starting WhatsApp companion client...');
   const client = new WhatsAppSocketClient({
-    sessionDir: resolveDataPath('session'),
+    sessionDir: resolveDataPath(DATA_DIRECTORIES.session.dir),
     onStateChange: (state) => {
       if (state.state === 'qr_ready') {
         console.log('\n📷 [QR Code Ready] Open the Web UI at http://localhost:3000 to scan the QR code!\n');

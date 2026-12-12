@@ -3,9 +3,9 @@ import type { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { resolveDataPath } from '../domain/data-dir';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
+import { dataFilePath } from '../persistence/sqlite/data-files';
 
 export type ToolResult = {status:'confirmed'|'uncertain';output?:unknown;reason?:string;receiptId?:string};
 type ToolContext = {brandId:string;workflowId:string;idempotencyKey:string};
@@ -59,7 +59,7 @@ function conforms(value:unknown,schema:unknown,depth=0):boolean {
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
 export class ActionJournal {
   private db:Database;
-  constructor({dbPath=resolveDataPath('agent-actions.sqlite')}:{dbPath?:string}={}) {
+  constructor({dbPath=dataFilePath('actions')}:{dbPath?:string}={}) {
     if (dbPath!==':memory:') mkdirSync(dirname(dbPath),{recursive:true});
     this.db=openDatabase(dbPath);
     migrateOwnedDatabase(this.db, 'agent.actions', [{ version: 1, name: 'baseline', up: (db) => {

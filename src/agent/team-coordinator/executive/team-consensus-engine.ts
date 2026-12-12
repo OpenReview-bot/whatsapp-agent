@@ -2,12 +2,12 @@ import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { resolveDataPath } from '../../../domain/data-dir';
 import { isRecord } from '../../../domain/sqlite-values';
 import type { TaskClaimRecord } from '../../task-switch-engine';
 import type { CeoFollowUpThread, TeamRosterMember } from './ceo-settings';
 import { migrateOwnedDatabase } from '../../../persistence/sqlite/migrations';
 import { openDatabase } from '../../../persistence/sqlite/datastore';
+import { dataFilePath } from '../../../persistence/sqlite/data-files';
 
 export type ProposalStatus = 'open' | 'consensus_reached' | 'escalated_to_ceo';
 
@@ -129,7 +129,7 @@ function toProposal(row: ProposalRow): ConsensusProposal {
 export class TeamConsensusEngine {
   private readonly db: Database;
 
-  constructor({ dbPath = resolveDataPath('team-consensus.sqlite') }: { dbPath?: string } = {}) {
+  constructor({ dbPath = dataFilePath('teamConsensus') }: { dbPath?: string } = {}) {
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), { recursive: true });
     }

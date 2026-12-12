@@ -2,11 +2,11 @@ import type { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { scrubCredentials } from './learning-memory';
-import { resolveDataPath } from './data-dir';
 import { isRecord, readChoice, readSqliteRow, readSqliteNumber, readNullableSqliteNumber, readSqliteText, readNullableSqliteText } from './sqlite-values';
 import type { FactorWeightDelta, OpfDiagnostics, OpfFactorVector, WorldTransitionRecord } from '../ai/jepa-world-model';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
+import { dataFilePath } from '../persistence/sqlite/data-files';
 
 interface TransitionRow {
   id: string;
@@ -141,7 +141,7 @@ export class RsiLedger {
   private dbPath: string;
 
   constructor(options: { dbPath?: string } = {}) {
-    const dbPath = options.dbPath ?? resolveDataPath('rsi-ledger.sqlite');
+    const dbPath = options.dbPath ?? dataFilePath('rsiLedger');
     this.dbPath = dbPath;
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), { recursive: true });

@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import type { FablePatchSnapshot } from './fable-patch';
 import { isRecord } from './sqlite-values';
+import { STATE_FILES } from '../persistence/sqlite/data-files';
 
 const MAX_SNAPSHOTS = 10;
 
@@ -13,7 +14,7 @@ export class FablePatchSnapshotStore {
 
   private filePath(): string {
     if (!this.directory) throw new Error('Snapshot storage directory unavailable');
-    return join(this.directory, 'fable-patch-snapshots.json');
+    return join(this.directory, STATE_FILES.fablePatchSnapshots.file);
   }
 
   private readAll(): FablePatchSnapshot[] {

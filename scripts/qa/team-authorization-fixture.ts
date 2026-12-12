@@ -7,6 +7,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import { openDatabase } from '../../src/persistence/sqlite/datastore';
+import { DATA_FILES } from '../../src/persistence/sqlite/data-files';
 const dataDir=mkdtempSync(join(tmpdir(),'tc-auth-browser-')),token=crypto.randomUUID();
 const account='12025550100@s.whatsapp.net',phone='12025550123@s.whatsapp.net',lid='123456789@lid';
 let ev=new FakeSocketEvents(),sends=0;
@@ -32,7 +33,7 @@ const server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(req){
    await ev.emit('messages.upsert',{type:'notify',messages:[{key:{id:crypto.randomUUID(),remoteJid:lid,fromMe:false,remoteJidAlt:phone},messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:data.text}}]});
    return Response.json({ok:true});
   }
-  const db=openDatabase(join(dataDir,'fable_whatsapp.db'),{foreignKeys:true});
+  const db=openDatabase(join(dataDir,DATA_FILES.main.file),{foreignKeys:true});
   try{
    if(path.endsWith('/objective')&&req.method==='POST'){
     const project=db.query<{workspace_id:string;project_id:string},[]>('SELECT workspace_id,project_id FROM tc_host_projects').get();

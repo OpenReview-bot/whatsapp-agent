@@ -3,7 +3,7 @@ import type { Database } from 'bun:sqlite';
 import { addColumnIfMissing, migrateOwnedDatabase } from '../../../persistence/sqlite/migrations';
 import { isValidTimeZone } from '../../../domain/zoned-time';
 import { mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import { isRecord } from '../../../domain/sqlite-values';
 import {
   DEFAULT_EXECUTIVE_LOCALE, EXECUTIVE_LOCALES, isExecutiveLocale, validateTemplateOverrides,
@@ -14,6 +14,7 @@ import {
   type NotifyPolicy, type ReplyRouting, type ReplyRoutingReason
 } from './reply-triage';
 import { openDatabase } from '../../../persistence/sqlite/datastore';
+import { dataFilePath } from '../../../persistence/sqlite/data-files';
 
 export type ExecutiveExecutionMode = 'approval' | 'direct';
 export type FollowUpThreadState =
@@ -315,7 +316,7 @@ export class CeoExecutiveSettingsStore {
   private readonly db: Database;
 
   constructor(dataDir: string) {
-    const dbPath = dataDir === ':memory:' ? ':memory:' : join(dataDir, 'executive-ceo.sqlite');
+    const dbPath = dataFilePath('executive', dataDir);
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), { recursive: true });
     }

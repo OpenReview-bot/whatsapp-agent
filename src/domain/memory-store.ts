@@ -31,6 +31,7 @@ import type {
   ContactDossier,
   ContactStage
 } from './types';
+import { DATA_DIRECTORIES, DATA_FILES } from '../persistence/sqlite/data-files';
 
 export interface MemoryStoreOptions {
   dataDir?: string;
@@ -50,10 +51,10 @@ export class MemoryStore {
     const dbPath = options.dbPath ?? (
       this.dataDir === ':memory:'
         ? ':memory:'
-        : join(this.dataDir, 'fable_whatsapp.db')
+        : join(this.dataDir, DATA_FILES.main.file)
     );
 
-    this.assistantSettings = new AssistantSettingsStore(dbPath === ':memory:' ? undefined : join(dirname(dbPath),'assistant-config'));
+    this.assistantSettings = new AssistantSettingsStore(dbPath === ':memory:' ? undefined : join(dirname(dbPath),DATA_DIRECTORIES.assistantConfig.dir));
     this.sqlite = new SqliteStore({
       dbPath,
       brandId: options.brandId,

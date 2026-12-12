@@ -22,6 +22,7 @@ import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
 import { resolveDataPath } from '../domain/data-dir';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
+import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
 
 const VALID_PINO_LEVELS = new Set(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']);
 
@@ -228,7 +229,7 @@ export class WhatsAppSocketClient {
   private readonly mediaDownloader: (message: WAMessage) => Promise<Readable>;
 
   constructor(options: WhatsAppSocketOptions = {}) {
-    this.sessionDir = options.sessionDir ?? resolveDataPath('session');
+    this.sessionDir = options.sessionDir ?? resolveDataPath(DATA_DIRECTORIES.session.dir);
     this.audioTranscriber = options.audioTranscriber;
     this.onStateChange = options.onStateChange;
     this.onMessageCallback = options.onMessage;

@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { dirname } from 'node:path';
 import type { ChatMessage } from '../domain/types';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { BoundedPlanner, PlannerGoal, PlannerOutcome } from './bounded-planner';
@@ -9,6 +9,7 @@ import type { ToolRegistry } from './tools';
 import {ConversationQueueError} from './conversation-coordinator';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
+import { dataFilePath } from '../persistence/sqlite/data-files';
 
 type DecisionResult = Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>;
 type Env = Readonly<Record<string,string|undefined>>;
@@ -151,5 +152,5 @@ export function createInboundPlanner({planner,registry,dataDir,brandId,env=proce
   const policy=resolveInboundPlannerPolicy({env,brandId});
   if(!planner||!policy)return undefined;
   return new InboundPlanner({planner,registry,policy,
-    dbPath:dataDir===':memory:'?':memory:':join(dataDir,'inbound-planner.sqlite')});
+    dbPath:dataFilePath('inboundPlanner',dataDir)});
 }

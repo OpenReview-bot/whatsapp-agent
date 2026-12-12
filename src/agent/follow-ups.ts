@@ -2,9 +2,9 @@ import type { Database } from 'bun:sqlite';
 import {createHash} from 'node:crypto';
 import {dirname} from 'node:path';
 import {mkdirSync} from 'node:fs';
-import {resolveDataPath} from '../domain/data-dir';
 import {addColumnIfMissing,migrateOwnedDatabase} from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
+import { dataFilePath } from '../persistence/sqlite/data-files';
 
 export interface FollowUpInput {
  brandId:string;contactId:string;reason:string;dueAt:number;sourceWorkflowId:string;consentRef?:string;templateRef?:string;
@@ -25,7 +25,7 @@ export class FollowUpOptedOutError extends Error {
 }
 export class FollowUpStore {
  private db:Database;
- constructor({dbPath=resolveDataPath('agent-followups.sqlite')}:{dbPath?:string}={}) {
+ constructor({dbPath=dataFilePath('followups')}:{dbPath?:string}={}) {
   if(dbPath!==':memory:')mkdirSync(dirname(dbPath),{recursive:true});
   this.db=openDatabase(dbPath);
   migrateOwnedDatabase(this.db,'followups',[{version:1,name:'baseline',up:(db)=>{

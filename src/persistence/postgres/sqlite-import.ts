@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { createPgClient, migratePostgres, type PgClient, type PgTransaction } from './migrate';
 import { isSqlRow, readPgInteger, readSqlRow } from './sql-values';
 import { openReadOnlyDatabase } from '../sqlite/datastore';
+import { DATA_FILES, type DataFileId, type DataFileSpec } from '../sqlite/data-files';
 
 interface TableSpec {
   databaseFile: string;
@@ -14,41 +15,41 @@ interface TableSpec {
   addLegacyBrand?: boolean;
 }
 const table = (
-  databaseFile: string, name: string, columns: string[], primaryKey: string[], addLegacyBrand = false
-): TableSpec => ({ databaseFile, table: name, columns, primaryKey, addLegacyBrand });
+  file: DataFileId, name: string, columns: string[], primaryKey: string[], addLegacyBrand = false
+): TableSpec => ({ databaseFile: DATA_FILES[file].file, table: name, columns, primaryKey, addLegacyBrand });
 
 export const SQLITE_TABLES: readonly TableSpec[] = [
-  table('fable_whatsapp.db', 'chats',
+  table('main', 'chats',
     ['id','name','phone_number','unread_count','last_message','last_timestamp','is_group','agent_mode','avatar_url'], ['id'], true),
-  table('fable_whatsapp.db', 'messages',
+  table('main', 'messages',
     ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status'], ['id'], true),
-  table('fable_whatsapp.db', 'contact_dossiers',
+  table('main', 'contact_dossiers',
     ['chat_id','name','phone','stage','facts_json','commitments_json','preferred_tone','notes','updated_at'], ['chat_id'], true),
-  table('fable_whatsapp.db', 'drafts',
+  table('main', 'drafts',
     ['id','chat_id','incoming_message_id','incoming_text','proposed_reply','reasoning','confidence','status','created_at'], ['id'], true),
-  table('fable_whatsapp.db', 'contact_memories',
+  table('main', 'contact_memories',
     ['id','brand_id','jid','content','created_at'], ['id']),
-  table('agent-knowledge.sqlite', 'brand_sources',
+  table('knowledge', 'brand_sources',
     ['source_id','brand_id','type','locator','authority','locale','retired'], ['source_id']),
-  table('agent-knowledge.sqlite', 'brand_source_versions',
+  table('knowledge', 'brand_source_versions',
     ['version_id','source_id','hash','current','last_checked'], ['version_id']),
-  table('agent-knowledge.sqlite', 'knowledge_chunks',
+  table('knowledge', 'knowledge_chunks',
     ['id','source_id','version_id','content','location','embedding_json'], ['id']),
-  table('agent-actions.sqlite', 'agent_workflows',
+  table('actions', 'agent_workflows',
     ['workflow_id','brand_id','contact_id','goal','state','created_at','updated_at'], ['workflow_id']),
-  table('agent-actions.sqlite', 'agent_tool_runs',
+  table('actions', 'agent_tool_runs',
     ['brand_id','key','workflow_id','tool_name','input_hash','status','output_json','created_at','updated_at'], ['brand_id','key']),
-  table('agent-connectors.sqlite', 'brand_sheet_connectors',
+  table('connectors', 'brand_sheet_connectors',
     ['brand_id','sheet_id','gid','enabled','updated_at'], ['brand_id']),
-  table('agent-customer.sqlite', 'customer_facts',
+  table('customers', 'customer_facts',
     ['brand_id','contact_id','key','value','source_message_id','confidence','verified_at','expires_at'], ['brand_id','contact_id','key']),
-  table('agent-customer.sqlite', 'customer_cases',
+  table('customers', 'customer_cases',
     ['case_id','brand_id','contact_id','intent','source_message_id','status','provider_receipt_id','updated_at'], ['case_id']),
-  table('agent-followups.sqlite', 'engagement_triggers',
+  table('followups', 'engagement_triggers',
     ['trigger_id','brand_id','contact_id','reason','due_at','source_workflow_id','consent_ref','template_ref','status','receipt_id','updated_at'], ['trigger_id']),
-  table('agent-followups.sqlite', 'engagement_optouts',
+  table('followups', 'engagement_optouts',
     ['brand_id','contact_id','created_at'], ['brand_id','contact_id']),
-  table('agent-quality.sqlite', 'agent_evaluations',
+  table('quality', 'agent_evaluations',
     ['brand_id','scenario_id','intent','resolved','supported','missing_source','question_hash','created_at'], ['brand_id','scenario_id'])
 ];
 
@@ -182,17 +183,18 @@ function assertSourceTables(db: Database, filename: string): void {
   // version record and the rebuildable knowledge FTS5 virtual table/shadow tables are exempt.
   const unknown = [...found].filter(name =>
     !known.has(name) && !name.startsWith('sqlite_') && name !== 'schema_migrations' &&
-    !(filename === 'agent-knowledge.sqlite' &&
+    !(filename === DATA_FILES.knowledge.file &&
       (name === 'knowledge_fts' || name.startsWith('knowledge_fts_')))
   );
   if (unknown.length) {
     throw new Error(`Unaccounted SQLite tables in ${filename}: ${unknown.toSorted().join(', ')}; extend the PostgreSQL schema and importer before migration`);
   }
 }
-const SOURCE_ALIASES: Record<string, string> = {
-  'agent-knowledge.sqlite': 'brand-knowledge.sqlite',
-  'agent-customer.sqlite': 'agent-customer-context.sqlite'
-};
+/** A store's data under its older file name, from the data file registry. */
+const REGISTERED_FILES: readonly DataFileSpec[] = Object.values(DATA_FILES);
+const SOURCE_ALIASES: Record<string, string> = Object.fromEntries(
+  REGISTERED_FILES.flatMap((spec) => spec.legacyName ? [[spec.file, spec.legacyName] as const] : [])
+);
 function resolveSource(dataDir: string, file: string): ImportManifest['sources'][number] {
   const alias = SOURCE_ALIASES[file];
   const canonicalExists = existsSync(join(dataDir, file));

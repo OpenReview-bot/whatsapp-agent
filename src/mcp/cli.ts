@@ -1,4 +1,5 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
 
 async function createStandaloneRuntime() {
   // Keep datastore/provider modules out of the attached client's startup path.
@@ -24,7 +25,7 @@ async function createStandaloneRuntime() {
     moderatorAgent,
     channelMode: process.env.MCP_WHATSAPP_CHANNEL === 'none' ? 'none' : 'managed',
     createClient: (onStateChange) => new WhatsAppSocketClient({
-      sessionDir: resolveDataPath('session', dataDir),
+      sessionDir: resolveDataPath(DATA_DIRECTORIES.session.dir, dataDir),
       onStateChange: ({ qrDataUrl, pairingCode, error, ...state }) => {
         onStateChange({
           ...state,

@@ -1,0 +1,158 @@
+import { existsSync } from 'node:fs';
+import { resolveDataPath } from '../../domain/data-dir';
+
+/**
+ * #247 part 2: the one list of runtime data files. Every store resolves its file through
+ * `dataFilePath`, so a backup (#249), a privacy export and `db status` see the whole data directory,
+ * and a new store cannot add a file without adding it here (a test scans the sources).
+ *
+ * The files stay separate for now, as decided for #247: one registry rather than one database.
+ */
+export interface DataFileSpec {
+  /** File name inside the data directory. */
+  readonly file: string;
+  /** The module that creates the file and owns its schema. */
+  readonly owner: string;
+  /** What the file holds, in a few words. */
+  readonly holds: string;
+  /** The name the same data had when its store was built on its own, before #247. */
+  readonly legacyName?: string;
+}
+
+export const DATA_FILES = {
+  main: {
+    file: 'fable_whatsapp.db',
+    owner: 'src/domain/db.ts (SqliteStore, through MemoryStore), the CRM and the Team Coordinator',
+    holds: 'chats, messages, drafts, contact dossiers, the send and inbound ledgers, CRM, broadcasts, memory and Team Coordinator tables',
+  },
+  executive: {
+    file: 'executive-ceo.sqlite',
+    owner: 'src/agent/team-coordinator/executive/ceo-settings.ts',
+    holds: 'executive assistant settings, team threads and follow-ups, reply routing and mediation decisions',
+  },
+  teamConsensus: {
+    file: 'team-consensus.sqlite',
+    owner: 'src/agent/team-coordinator/executive/team-consensus-engine.ts',
+    holds: 'team proposals and votes',
+  },
+  knowledge: {
+    file: 'agent-knowledge.sqlite',
+    owner: 'src/agent/brand-knowledge.ts',
+    holds: 'brand sources and knowledge chunks',
+    legacyName: 'brand-knowledge.sqlite',
+  },
+  actions: {
+    file: 'agent-actions.sqlite',
+    owner: 'src/agent/tools.ts',
+    holds: 'agent workflows and tool runs',
+  },
+  connectors: {
+    file: 'agent-connectors.sqlite',
+    owner: 'src/agent/connector-settings.ts',
+    holds: 'brand sheet connectors',
+  },
+  customers: {
+    file: 'agent-customer.sqlite',
+    owner: 'src/agent/customer-context.ts',
+    holds: 'customer facts and cases',
+    legacyName: 'agent-customer-context.sqlite',
+  },
+  followups: {
+    file: 'agent-followups.sqlite',
+    owner: 'src/agent/follow-ups.ts',
+    holds: 'engagement triggers and opt-outs',
+  },
+  quality: {
+    file: 'agent-quality.sqlite',
+    owner: 'src/agent/quality-loop.ts',
+    holds: 'answer evaluations',
+  },
+  salesCatalog: {
+    file: 'sales-catalog.sqlite',
+    owner: 'src/sales/catalog-store.ts',
+    holds: 'the product catalog',
+  },
+  salesPipeline: {
+    file: 'sales-pipeline.sqlite',
+    owner: 'src/sales/pipeline-store.ts',
+    holds: 'sales deals and sales settings',
+  },
+  taskClaims: {
+    file: 'task-claims.sqlite',
+    owner: 'src/agent/task-switch-engine.ts',
+    holds: 'task claims and dependencies',
+  },
+  initiatedConversations: {
+    file: 'initiated-conversations.sqlite',
+    owner: 'src/agent/conversation-initiator.ts',
+    holds: 'conversations the agent started',
+  },
+  inboundPlanner: {
+    file: 'inbound-planner.sqlite',
+    owner: 'src/agent/inbound-planner.ts',
+    holds: 'planned inbound turns',
+  },
+  contactIdentity: {
+    file: 'contact-identity.sqlite',
+    owner: 'src/identity/contact-directory.ts',
+    holds: 'contacts, their aliases and merges',
+  },
+  rsiLedger: {
+    file: 'rsi-ledger.sqlite',
+    owner: 'src/domain/rsi-ledger.ts',
+    holds: 'self-improvement transitions and weights',
+  },
+} as const satisfies Record<string, DataFileSpec>;
+
+export type DataFileId = keyof typeof DATA_FILES;
+
+/** Directories of state that is not SQLite. */
+export const DATA_DIRECTORIES = {
+  session: { dir: 'session', holds: 'the WhatsApp session keys (Baileys); whoever has them can use the number' },
+  learning: { dir: 'learning', holds: 'the workbook and notebook of learned rules' },
+  assistantConfig: { dir: 'assistant-config', holds: 'the assistant persona and policy' },
+} as const;
+
+/** State files that are not SQLite, at the top of the data directory. */
+export const STATE_FILES = {
+  fablePatchSnapshots: { file: 'fable-patch-snapshots.json', holds: 'saved settings snapshots from Fable patches' },
+} as const;
+
+/** The path of a registered data file inside the data directory; `:memory:` stays in memory. */
+export function dataFilePath(id: DataFileId, dataDir?: string): string {
+  return resolveDataPath(DATA_FILES[id].file, dataDir);
+}
+
+const isDataFileId = (value: string): value is DataFileId => Object.hasOwn(DATA_FILES, value);
+const registered: Readonly<Record<DataFileId, DataFileSpec>> = DATA_FILES;
+
+/**
+ * Like `dataFilePath`, but a store that was built on its own before #247 may have written its data
+ * under its older name: while only that file exists, it stays in use. With both, neither is chosen
+ * silently, the same rule the PostgreSQL importer applies. The check runs when a store opens; two
+ * processes starting at the same moment on a data directory with only the older file can still
+ * disagree, so a backup or an import checks again.
+ */
+export function existingDataFilePath(id: DataFileId, dataDir?: string): string {
+  const path = dataFilePath(id, dataDir);
+  const { file, legacyName } = registered[id];
+  if (path === ':memory:' || !legacyName) return path;
+  const legacy = resolveDataPath(legacyName, dataDir);
+  if (!existsSync(legacy)) return path;
+  if (existsSync(path)) {
+    throw new Error(`Both ${file} and ${legacyName} exist in the data directory; inspect and consolidate them before starting`);
+  }
+  return legacy;
+}
+
+const BY_NAME = new Map<string, DataFileId>(
+  Object.keys(DATA_FILES).filter(isDataFileId).flatMap((id) => {
+    const { file, legacyName } = registered[id];
+    return (legacyName ? [file, legacyName] : [file]).map((name) => [name, id] as const);
+  })
+);
+
+/** The registry entry for a file given relative to the data directory, under its name or an older one. */
+export function registeredDataFile(relativePath: string): DataFileId | undefined {
+  return BY_NAME.get(relativePath);
+}

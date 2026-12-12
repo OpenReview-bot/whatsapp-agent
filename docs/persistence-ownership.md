@@ -25,6 +25,38 @@ One authoritative store per domain. Configuration can never silently switch owne
 5. Cutover path: when the S01 async migration lands, ownership moves per domain with a
    documented migration + rollback, never by environment side effect.
 
+## Data files
+
+`src/persistence/sqlite/data-files.ts` is the one list of runtime data files (#247). Every file name
+and state directory comes from it, and a test fails when a source or script file names one itself, so
+a backup, a privacy export and `db status` see the whole data directory. The files stay separate; the
+registry is what ties them together. A store built on its own keeps using its older file name while
+only that file exists, and refuses to start when both names exist.
+
+| File | Owner | Holds |
+| --- | --- | --- |
+| `fable_whatsapp.db` | `src/domain/db.ts` (SqliteStore, through MemoryStore), the CRM and the Team Coordinator | chats, messages, drafts, contact dossiers, the send and inbound ledgers, CRM, broadcasts, memory and Team Coordinator tables |
+| `executive-ceo.sqlite` | `src/agent/team-coordinator/executive/ceo-settings.ts` | executive assistant settings, team threads and follow-ups, reply routing and mediation decisions |
+| `team-consensus.sqlite` | `src/agent/team-coordinator/executive/team-consensus-engine.ts` | team proposals and votes |
+| `agent-knowledge.sqlite` (was `brand-knowledge.sqlite`) | `src/agent/brand-knowledge.ts` | brand sources and knowledge chunks |
+| `agent-actions.sqlite` | `src/agent/tools.ts` | agent workflows and tool runs |
+| `agent-connectors.sqlite` | `src/agent/connector-settings.ts` | brand sheet connectors |
+| `agent-customer.sqlite` (was `agent-customer-context.sqlite`) | `src/agent/customer-context.ts` | customer facts and cases |
+| `agent-followups.sqlite` | `src/agent/follow-ups.ts` | engagement triggers and opt-outs |
+| `agent-quality.sqlite` | `src/agent/quality-loop.ts` | answer evaluations |
+| `sales-catalog.sqlite` | `src/sales/catalog-store.ts` | the product catalog |
+| `sales-pipeline.sqlite` | `src/sales/pipeline-store.ts` | sales deals and sales settings |
+| `task-claims.sqlite` | `src/agent/task-switch-engine.ts` | task claims and dependencies |
+| `initiated-conversations.sqlite` | `src/agent/conversation-initiator.ts` | conversations the agent started |
+| `inbound-planner.sqlite` | `src/agent/inbound-planner.ts` | planned inbound turns |
+| `contact-identity.sqlite` | `src/identity/contact-directory.ts` | contacts, their aliases and merges |
+| `rsi-ledger.sqlite` | `src/domain/rsi-ledger.ts` | self-improvement transitions and weights |
+
+State that is not SQLite: `session/` (the WhatsApp session keys; whoever has them can use the
+number), `learning/` (workbook and notebook), `assistant-config/` (persona and policy) and
+`fable-patch-snapshots.json` (saved settings snapshots). The
+session lease (`session/.wa-session-owner/lease.sqlite`) is a lock, not data.
+
 ## Schema versions
 
 Every runtime SQLite store records its schema in a `schema_migrations` table inside the file it

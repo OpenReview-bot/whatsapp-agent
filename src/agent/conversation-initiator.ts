@@ -2,9 +2,9 @@ import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { resolveDataPath } from '../domain/data-dir';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
+import { dataFilePath } from '../persistence/sqlite/data-files';
 
 export type InitiationPurpose =
   | 'sales_outreach'
@@ -98,7 +98,7 @@ export class ConversationInitiator {
     dbPath?: string;
     sendDirectMessage: InitiationSender;
   }) {
-    const dbPath = deps.dbPath ?? resolveDataPath('initiated-conversations.sqlite');
+    const dbPath = deps.dbPath ?? dataFilePath('initiatedConversations');
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), { recursive: true });
     }

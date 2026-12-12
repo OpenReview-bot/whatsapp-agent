@@ -8,6 +8,7 @@ import { TeamPolicyStore, type TeamAuthority } from './policy-store';
 import { migrateCoordinatorSchema } from './schema';
 import { TeamInboundRouter } from './routing';
 import { openDatabase } from '../../persistence/sqlite/datastore';
+import { DATA_FILES } from '../../persistence/sqlite/data-files';
 
 export interface ShadowMetaSetup {
   syntheticTestOnly: true;
@@ -36,7 +37,7 @@ export class ShadowMetaIngress {
 
   constructor(dataDir: string, setup: ShadowMetaSetup, directory: ContactIdentityDirectory) {
     this.mapping = Object.freeze({ ...setup.mapping });
-    this.db = openDatabase(join(dataDir, 'fable_whatsapp.db'), { create: false, foreignKeys: true });
+    this.db = openDatabase(join(dataDir, DATA_FILES.main.file), { create: false, foreignKeys: true });
     try {
       this.ledger = new InboundJobLedger(this.db);
       migrateCoordinatorSchema(this.db);

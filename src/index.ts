@@ -64,6 +64,7 @@ import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
 import { McpClientManager } from './mcp/client-manager';
+import { DATA_DIRECTORIES, dataFilePath, DATA_FILES } from './persistence/sqlite/data-files';
 
 export async function createFableWhatsAppAgent(options: {
   port?: number;
@@ -127,7 +128,7 @@ export async function createFableWhatsAppAgent(options: {
   const geminiClient = createGeminiClient(process.env);
   const recipientDirectory = transportMode === 'meta-cloud'
     ? new ContactIdentityDirectory({
-      dbPath: dataDir === ':memory:' ? ':memory:' : join(dataDir, 'contact-identity.sqlite')
+      dbPath: dataFilePath('contactIdentity', dataDir)
     })
     : undefined;
   let proactiveScheduler: ProactiveEngagementScheduler | undefined;
@@ -169,7 +170,7 @@ export async function createFableWhatsAppAgent(options: {
 
   const learningBrandId = options.capabilityAutopilotBrandId ?? process.env.AGENT_AUTOPILOT_BRAND_ID ?? 'default';
   const dualMemoryManager = new DualMemoryManager({
-    storageDir: dataDir === ':memory:' ? resolveDataPath('learning') : join(dataDir, 'learning'),
+    storageDir: dataDir === ':memory:' ? resolveDataPath(DATA_DIRECTORIES.learning.dir) : join(dataDir, DATA_DIRECTORIES.learning.dir),
     persistenceStore: postgresLearningStore,
     sqliteStore: postgresLearningStore ? undefined : memoryStore.getSqliteStore(),
     persistSqlite: !postgresLearningStore,
@@ -178,7 +179,7 @@ export async function createFableWhatsAppAgent(options: {
   await dualMemoryManager.hydrateFromPersistence();
 
   const rsiLedger = new RsiLedger({
-    dbPath: dataDir === ':memory:' ? ':memory:' : join(dataDir, 'rsi-ledger.sqlite')
+    dbPath: dataFilePath('rsiLedger', dataDir)
   });
   const jepaWorldModel = new JepaWorldModel({
     initialWeights: rsiLedger.loadWorldWeights(learningBrandId)
@@ -602,7 +603,7 @@ export async function createFableWhatsAppAgent(options: {
   // constructs it, in any profile.
   if (runtimeProfile.baileysWrapperEnabled(transportMode)) {
     const socketOptions: Omit<WhatsAppSocketOptions,'socketFactory'|'authStateFactory'> = {
-    sessionDir: `${dataDir}/session`,
+    sessionDir: join(dataDir, DATA_DIRECTORIES.session.dir),
     audioTranscriber,
     onStateChange: (state) => {
       logEvent('info', 'whatsapp_state_changed', { state: state.state });
@@ -950,11 +951,11 @@ export async function createFableWhatsAppAgent(options: {
     if (dashboardToken.trim().length < 24) productionHost = { state: 'authentication_required' };
     else {
       try {
-        const configuredHost = new ProductionTeamCoordinatorHost(resolveDataPath('fable_whatsapp.db', dataDir));
+        const configuredHost = new ProductionTeamCoordinatorHost(dataFilePath('main', dataDir));
         productionHost = { state: 'configured', host: configuredHost };
         if(configuredHost.dashboardOwner&&whatsappClient&&transportMode==='baileys'){
           try{
-            participantAuthorization=new ProductionParticipantAuthorization(configuredHost,join(dataDir,'contact-identity.sqlite'),()=>whatsappClient?.getVerifiedReceivingAccount());
+            participantAuthorization=new ProductionParticipantAuthorization(configuredHost,join(dataDir,DATA_FILES.contactIdentity.file),()=>whatsappClient?.getVerifiedReceivingAccount());
             productionHost.authorization=participantAuthorization;
           }catch(error){logEvent('warn','team_participant_authorization_unavailable',{error:describeError(error)});}
         }
