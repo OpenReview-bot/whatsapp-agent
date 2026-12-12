@@ -56,6 +56,7 @@ import { RsiCycleOrchestrator } from './ai/rsi-loop';
 import { resolveRuntimeProfile, capabilityMatrix } from './runtime-profile';
 import { ReflectionWorker } from './agent/reflection-worker';
 import { PostgresLearningStore } from './persistence/postgres/learning-store';
+import { DataDirectoryUse } from './persistence/data-directory-use';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { isAbsolute, join } from 'node:path';
@@ -121,6 +122,9 @@ export async function createFableWhatsAppAgent(options: {
   logEvent('info', 'runtime_initializing');
 
   const sse = new SSEBroadcaster();
+  // #249: held from the first store open for the runtime's life, so a restore or a contact erasure
+  // waits for it to stop.
+  const dataDirectoryUse = DataDirectoryUse.share(dataDir);
   const memoryStore = new MemoryStore({ dataDir, brandId });
   const diagnostics = new DiagnosticsCore();
   // WA-AUDIT-01: one resolver decides the credential (GEMINI_PROVIDER) for server, CLI and MCP.
@@ -1086,6 +1090,7 @@ export async function createFableWhatsAppAgent(options: {
     ceoSettings.close();
     capabilities.close();
     await mcpClientManager.shutdown();
+    dataDirectoryUse.release();
   };
 
   const unregSchedulers = defaultLifecycle.register('schedulers', 'stop_ingestion', async () => {
@@ -1120,6 +1125,7 @@ export async function createFableWhatsAppAgent(options: {
     ceoSettings.close();
     capabilities.close();
     await mcpClientManager.shutdown();
+    dataDirectoryUse.release();
   });
 
   return {

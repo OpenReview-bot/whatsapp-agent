@@ -3,7 +3,7 @@ import { ModeratorAgent } from './ai/moderator-agent';
 import { createPointInTimeMemoryView, MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { WhatsAppSocketClient } from './transport/whatsapp-socket';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { formatDoctorReport, runDoctor, verifyBaileysPatch } from './doctor';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
@@ -12,6 +12,8 @@ import { collectSchemaStatus, formatSchemaStatus } from './persistence/sqlite/db
 import { DATA_DIRECTORIES } from './persistence/sqlite/data-files';
 import { createBackup, restoreBackup } from './persistence/backup';
 import { supportedSchemaVersions } from './persistence/supported-versions';
+import { eraseContact, exportContact, scrubLearningMirror } from './persistence/data-subject/data-subject';
+import { resolveLearningMirror } from './persistence/learning-mirror-config';
 
 resolveRuntimeDatastore();
 
@@ -240,7 +242,78 @@ function restore(options: string[]) {
   if (!manifest.includesSession) console.log('The backup had no WhatsApp session; pair the number again with: bun run cli pair');
 }
 
+function total(counts: Record<string, number>): number {
+  return Object.values(counts).reduce((sum, n) => sum + n, 0);
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+const CONTACT_USAGE = 'Usage: bun run cli contact export <phone> [--out <file>] | contact delete <phone> --yes';
+
+/** #249: one contact's data, exported to a private JSON file or erased with an audit row. */
+/** The first word after the action that is neither a flag nor the value of --out. */
+function contactPhone(options: string[]): string | undefined {
+  return options.slice(1).find((word, index, rest) => !word.startsWith('--') && rest[index - 1] !== '--out');
+}
+
+async function contact(options: string[]) {
+  const [action] = options;
+  const phone = contactPhone(options);
+  if (!phone || (action !== 'export' && action !== 'delete')) {
+    console.log(CONTACT_USAGE);
+    process.exitCode = 1;
+    return;
+  }
+  const dataDir = resolveDataDir();
+  if (action === 'export') {
+    const outFlag = options.indexOf('--out');
+    const out = outFlag >= 0 ? options[outFlag + 1] : undefined;
+    if (outFlag >= 0 && (!out || out.startsWith('--'))) {
+      console.log(CONTACT_USAGE);
+      process.exitCode = 1;
+      return;
+    }
+    const target = resolve(out ?? `contact-export-${Date.now()}.json`);
+    const result = exportContact({ dataDir, phone });
+    // 'wx' refuses an existing file; the export holds the contact's messages, so it is private.
+    writeFileSync(target, `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+    const rows = Object.values(result.tables).reduce((sum, tables) => sum + Object.values(tables).reduce((n, list) => n + list.length, 0), 0);
+    console.log(`Exported ${rows} rows about ${result.contact.phone} to ${target}`);
+    if (result.unclassified.length > 0) console.log(`Not checked (unknown tables): ${result.unclassified.join(', ')}`);
+    return;
+  }
+  if (!options.includes('--yes')) {
+    console.log(`This deletes every message, draft and record about ${phone} and cannot be undone. Run it again with --yes.`);
+    process.exitCode = 1;
+    return;
+  }
+  const result = eraseContact({ dataDir, phone });
+  console.log(`Deleted ${plural(total(result.removed), 'row')}. Took the text and number out of ${plural(total(result.wiped), 'sent message')}.`);
+  console.log(
+    `Removed ${plural(result.sessionFiles, 'session key file')}, edited ${plural(result.notebooks, 'notebook')}, cleared ${plural(total(result.cleared), 'shared record')}, kept ${plural(total(result.kept), 'opt-out')}.`
+  );
+  console.log(`Audit: erasure of contact ${result.contactHash.slice(0, 16)}... recorded.`);
+  if (result.unclassified.length > 0) console.log(`Not checked (unknown tables): ${result.unclassified.join(', ')}`);
+  const mirror = resolveLearningMirror();
+  if (mirror.mode === 'mirror' && mirror.databaseUrl) {
+    const { PostgresLearningStore } = await import('./persistence/postgres/learning-store');
+    const brandId = process.env.AGENT_AUTOPILOT_BRAND_ID ?? 'default';
+    const edited = await scrubLearningMirror(new PostgresLearningStore({ databaseUrl: mirror.databaseUrl }), [brandId], result.keys);
+    console.log(`Edited ${plural(edited, 'notebook')} in the Postgres learning mirror.`);
+  }
+}
+
 switch (command) {
+  case 'contact':
+    try {
+      await contact(args);
+    } catch (error) {
+      console.error(`contact ${args[0] ?? ''} failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
   case 'backup':
   case 'restore':
     try {
@@ -282,6 +355,10 @@ Usage:
   bun run cli backup [--out <folder>] [--no-session]
                                      Snapshot the data directory while the agent runs
   bun run cli restore <folder>       Restore a backup into an empty data directory
+  bun run cli contact export <phone> [--out <file>]
+                                     Export everything about one contact as JSON
+  bun run cli contact delete <phone> --yes
+                                     Erase one contact (stop the agent first)
   bun run dev                        Start full web server + agent engine
   bun run mcp                        Start Model Context Protocol stdio server
 `);

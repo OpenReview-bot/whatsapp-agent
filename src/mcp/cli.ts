@@ -1,6 +1,9 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
 
+/** The standalone runtime's share of its data directory, held until the process exits. */
+let dataDirectoryUse: { release(): void } | undefined;
+
 async function createStandaloneRuntime() {
   // Keep datastore/provider modules out of the attached client's startup path.
   const { createGeminiClient } = await import('../ai/provider-config');
@@ -13,6 +16,11 @@ async function createStandaloneRuntime() {
 
   resolveRuntimeDatastore();
   const dataDir = resolveDataDir();
+  const { DataDirectoryUse } = await import('../persistence/data-directory-use');
+  // #249: held for the process's life, so a restore or a contact erasure waits for it to stop.
+  // Kept in a module variable: an unreferenced handle would be closed by garbage collection.
+  dataDirectoryUse = DataDirectoryUse.share(dataDir);
+  process.once('exit', () => dataDirectoryUse?.release());
   const memoryStore = new MemoryStore({ dataDir });
   const geminiClient = createGeminiClient(process.env);
   const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore, { requirePersonaSetup: true });

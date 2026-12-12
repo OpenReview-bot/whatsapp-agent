@@ -1,0 +1,229 @@
+/**
+ * #249 part 2: every table the runtime creates, and what it holds about a contact. The data-subject
+ * service exports and erases a contact from this list, and a test scans the sources so a new table
+ * cannot ship without a line here.
+ */
+
+/** A column that holds a contact key: a chat or alias JID, a directory contact id, or a phone number. */
+export interface ContactColumn {
+  readonly name: string;
+  /** A phone number as typed (spaces, dashes, a leading +); compared by its digits. */
+  readonly phone?: true;
+}
+
+/** Rows found through a parent table's key, for tables that hold no contact key of their own. */
+export interface ParentLink {
+  readonly parent: string;
+  readonly parentKey: string;
+  readonly columns: readonly string[];
+  /** When keys are unique per brand only, the brand column both tables share. */
+  readonly brandColumn?: string;
+}
+
+/**
+ * Rows linked to the contact's rows through an edge table, and to nothing else: an order or a
+ * ticket the contact's message created. A row another contact also links to stays.
+ */
+export interface ExclusiveNeighbors {
+  readonly edges: string;
+  readonly ends: readonly [string, string];
+  readonly key: string;
+  readonly brandColumn: string;
+  /** Columns that may hold the contact's words on a row another contact also links to: cleared. */
+  readonly clearWhenShared: readonly string[];
+}
+
+/** Sends still waiting when the contact is erased: failed, with an event, so the outbox skips them. */
+export interface OpenSends {
+  readonly stateColumn: string;
+  readonly states: readonly string[];
+  readonly failedState: string;
+  readonly events: string;
+  /** Attempts still open on a failed send are closed, so nothing counts them as in flight. */
+  readonly attempts: string;
+}
+
+export type TableEntry =
+  /** Rows about the contact: exported, then deleted. */
+  | {
+      readonly kind: 'contact';
+      readonly columns?: readonly ContactColumn[];
+      readonly via?: readonly ParentLink[];
+      readonly neighbors?: ExclusiveNeighbors;
+      /**
+       * Directory rows kept when the contact opted out of follow-ups: the opt-out is keyed by the
+       * directory contact id, so the entry must stay for a returning number to find it.
+       */
+      readonly keepWhenOptedOut?: readonly string[];
+    }
+  /**
+   * The send ledger: rows stay so counts and delivery state hold, but the text goes and the chat
+   * and source ids become erasure markers.
+   */
+  | {
+      readonly kind: 'ledger';
+      readonly columns: readonly ContactColumn[];
+      readonly idColumn: string;
+      readonly keyColumn: string;
+      readonly sourceColumn: string;
+      readonly textColumns: readonly string[];
+      readonly open: OpenSends;
+    }
+  /** A brand-wide notebook stored as text, with one section per contact: only those sections go. */
+  | { readonly kind: 'notebook'; readonly textColumn: string; readonly typeColumn: string; readonly type: string }
+  /** Kept on purpose after an erasure, so the contact is never messaged again. Exported. */
+  | { readonly kind: 'suppression'; readonly columns: readonly ContactColumn[]; readonly reason: string }
+  /** Team Coordinator and executive assistant data: team members, not customers. */
+  | { readonly kind: 'team'; readonly reason: string }
+  /** Holds nothing about a contact. */
+  | { readonly kind: 'none'; readonly reason: string };
+
+const cols = (...names: string[]): ContactColumn[] => names.map((name) => ({ name }));
+const phone = (name: string): ContactColumn => ({ name, phone: true });
+const none = (reason: string): TableEntry => ({ kind: 'none', reason });
+const team = (reason: string): TableEntry => ({ kind: 'team', reason });
+
+export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
+  // fable_whatsapp.db: conversations
+  chats: { kind: 'contact', columns: [...cols('id'), phone('phone_number')] },
+  messages: { kind: 'contact', columns: cols('chat_id', 'sender') },
+  drafts: { kind: 'contact', columns: cols('chat_id') },
+  contact_dossiers: { kind: 'contact', columns: [...cols('chat_id'), phone('phone')] },
+  contact_memories: { kind: 'contact', columns: cols('jid') },
+  chat_pre_resolved_context: { kind: 'contact', columns: cols('chat_id') },
+  conversation_folds: { kind: 'contact', columns: cols('chat_id') },
+  conversation_fold_messages: { kind: 'contact', columns: cols('chat_id') },
+  conversation_fold_sources: {
+    kind: 'contact',
+    via: [{ parent: 'conversation_folds', parentKey: 'id', columns: ['tier_two_fold_id', 'source_fold_id'] }],
+  },
+  predictive_scores: { kind: 'contact', columns: cols('chat_id') },
+  experience_trajectories: { kind: 'contact', columns: cols('chat_id') },
+  learning_reflections: { kind: 'contact', columns: cols('chat_id') },
+  inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
+  inbound_job_events: { kind: 'contact', via: [{ parent: 'inbound_jobs', parentKey: 'id', columns: ['job_id'] }] },
+  send_intents: {
+    kind: 'ledger',
+    columns: cols('chat_id'),
+    idColumn: 'id',
+    keyColumn: 'chat_id',
+    sourceColumn: 'source_id',
+    textColumns: ['payload_json'],
+    open: {
+      stateColumn: 'state',
+      states: ['queued', 'attempting', 'uncertain'],
+      failedState: 'failed',
+      events: 'send_intent_events',
+      attempts: 'send_attempts',
+    },
+  },
+  send_attempts: none('timing and outcome of a send; the text lives on the send intent'),
+  send_intent_events: none('state changes of a send; the text lives on the send intent'),
+  // fable_whatsapp.db: memory
+  enterprise_memories: { kind: 'contact', columns: cols('scope_id') },
+  enterprise_memory_events: {
+    kind: 'contact',
+    columns: cols('scope_id'),
+    via: [{ parent: 'enterprise_memories', parentKey: 'id', columns: ['memory_id'] }],
+  },
+  memory_embeddings: { kind: 'contact', via: [{ parent: 'enterprise_memories', parentKey: 'id', columns: ['memory_id'] }] },
+  memory_entities: { kind: 'contact', columns: cols('scope_id') },
+  memory_relationships: { kind: 'contact', columns: cols('scope_id') },
+  memory_exclusive_relations: { kind: 'contact', columns: cols('scope_id') },
+  memory_graph_versions: { kind: 'contact', columns: cols('scope_id') },
+  entity_aspects: { kind: 'contact', columns: cols('entity_id') },
+  kg_entities: {
+    kind: 'contact',
+    columns: cols('external_key'),
+    neighbors: { edges: 'kg_edges', ends: ['source_id', 'target_id'], key: 'id', brandColumn: 'brand_id', clearWhenShared: ['summary'] },
+  },
+  kg_edges: {
+    kind: 'contact',
+    via: [{ parent: 'kg_entities', parentKey: 'id', columns: ['source_id', 'target_id'], brandColumn: 'brand_id' }],
+  },
+  experience_cases: none('task patterns learned across chats, with no chat id'),
+  learning_states: { kind: 'notebook', textColumn: 'content', typeColumn: 'state_type', type: 'notebook' },
+  // fable_whatsapp.db: CRM and broadcasts
+  crm_contact_tags: { kind: 'contact', columns: cols('chat_id') },
+  broadcast_recipients: { kind: 'contact', columns: [...cols('chat_id'), phone('phone_number')] },
+  broadcast_opt_outs: {
+    kind: 'suppression',
+    columns: cols('chat_id'),
+    reason: 'an opt-out must outlive the erasure, or the next campaign would message the contact again',
+  },
+  broadcast_campaigns: none('campaign settings'),
+  crm_api_keys: none('API keys'),
+  crm_automations: none('automation rules'),
+  crm_quick_replies: none('saved reply templates'),
+  crm_tags: none('tag names'),
+  crm_webhook_deliveries: none('webhook delivery results'),
+  crm_webhook_endpoints: none('webhook settings'),
+  data_subject_erasures: none('the erasure audit itself: a hashed number and a date'),
+  schema_migrations: none('schema versions'),
+  // agent-followups.sqlite
+  engagement_triggers: { kind: 'contact', columns: cols('contact_id') },
+  engagement_optouts: {
+    kind: 'suppression',
+    columns: cols('contact_id'),
+    reason: 'an opt-out must outlive the erasure, or a follow-up would message the contact again',
+  },
+  // agent-customer.sqlite
+  customer_facts: { kind: 'contact', columns: cols('contact_id') },
+  customer_cases: { kind: 'contact', columns: cols('contact_id') },
+  // agent-actions.sqlite
+  agent_workflows: { kind: 'contact', columns: cols('contact_id') },
+  agent_tool_runs: { kind: 'contact', via: [{ parent: 'agent_workflows', parentKey: 'workflow_id', columns: ['workflow_id'] }] },
+  // sales
+  sales_deals: { kind: 'contact', columns: cols('chat_id') },
+  sales_configs: none('sales settings'),
+  sales_catalog: none('the product catalog'),
+  // other stores
+  rsi_transitions: { kind: 'contact', columns: cols('chat_id') },
+  rsi_generations: none('self-improvement generations, with no chat id'),
+  rsi_world_weights: none('learned weights, with no chat id'),
+  task_claims: { kind: 'contact', columns: cols('chat_id') },
+  task_dependencies: { kind: 'contact', via: [{ parent: 'task_claims', parentKey: 'id', columns: ['task_id', 'depends_on_id'] }] },
+  initiated_conversations: { kind: 'contact', columns: cols('chat_id') },
+  inbound_planner_turns: { kind: 'contact', columns: cols('chat_id') },
+  agent_evaluations: none('answer evaluations, keyed by a question hash'),
+  brand_sheet_connectors: none('connector settings'),
+  brand_sources: none('brand knowledge sources'),
+  brand_source_versions: none('brand knowledge versions'),
+  knowledge_chunks: none('brand knowledge text'),
+  knowledge_fts: none('the search index over brand knowledge'),
+  // contact-identity.sqlite
+  identity_contacts: { kind: 'contact', columns: cols('id'), keepWhenOptedOut: ['id'] },
+  identity_aliases: { kind: 'contact', columns: cols('jid', 'contact_id'), keepWhenOptedOut: ['contact_id'] },
+  identity_direct_evidence: { kind: 'contact', columns: cols('jid') },
+  identity_merges: {
+    kind: 'contact',
+    columns: cols('primary_jid', 'related_jid', 'primary_contact_id', 'related_contact_id'),
+    keepWhenOptedOut: ['primary_contact_id', 'related_contact_id'],
+  },
+  identity_reviews: { kind: 'contact', columns: cols('first_jid', 'second_jid') },
+  // executive-ceo.sqlite and team-consensus.sqlite
+  ceo_executive_settings: team('the owner’s assistant settings'),
+  ceo_followup_threads: team('follow-ups with team members'),
+  ceo_pending_commands: team('commands from the owner to team members'),
+  ceo_reply_routing: team('how team replies were routed to the owner'),
+  executive_draft_edits: team('the owner’s edits to messages for team members'),
+  executive_preference_settings: team('the owner’s preferences'),
+  executive_preferences: team('the owner’s preferences'),
+  team_conflicts: team('conflicts between team members'),
+  team_mediation_decisions: team('mediation between team members'),
+  team_roster: team('the team roster'),
+  team_consensus_proposals: team('team votes'),
+  team_consensus_votes: team('team votes'),
+};
+
+/** Team Coordinator tables share a prefix; they hold workspace members and tasks, not customers. */
+const TEAM_COORDINATOR_PREFIX = 'tc_';
+/** SQLite keeps the search index over brand knowledge in shadow tables named after it. */
+const KNOWLEDGE_INDEX_PREFIX = 'knowledge_fts_';
+
+/** The entry for a table, or undefined for a table this build does not know. */
+export function inventoryEntry(table: string): TableEntry | undefined {
+  if (table.startsWith(TEAM_COORDINATOR_PREFIX)) return team('Team Coordinator workspace data');
+  if (table.startsWith(KNOWLEDGE_INDEX_PREFIX)) return none('the search index over brand knowledge');
+  return CONTACT_DATA_INVENTORY[table];
+}

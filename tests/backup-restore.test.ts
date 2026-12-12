@@ -9,6 +9,7 @@ import { createBackup, restoreBackup, verifyBackup } from '../src/persistence/ba
 import { DATA_DIRECTORIES, dataFilePath } from '../src/persistence/sqlite/data-files';
 import { collectSchemaStatus } from '../src/persistence/sqlite/db-status';
 import { SessionOwnership } from '../src/transport/session-ownership';
+import { DataDirectoryUse } from '../src/persistence/data-directory-use';
 import { probeEnvironment, supportedSchemaVersions } from '../src/persistence/supported-versions';
 
 const dirs: string[] = [];
@@ -478,3 +479,17 @@ describe('backup and restore: third review (#249)', () => {
     expect(statSync(premade).mode & 0o777).toBe(0o755);
   });
 });
+
+describe('backup and restore: runtimes on the target (#249)', () => {
+  it('refuses to restore while a runtime has the target directory open', () => {
+    const { source, archive } = archiveOf('backup-runtime');
+    const target = scratch('backup-runtime-dst-');
+    const runtime = DataDirectoryUse.share(target);
+    try {
+      expect(() => restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: () => supported(source) })).toThrow(/in use by a running agent/);
+    } finally {
+      runtime.release();
+    }
+  });
+});
+
