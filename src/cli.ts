@@ -3,13 +3,15 @@ import { ModeratorAgent } from './ai/moderator-agent';
 import { createPointInTimeMemoryView, MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { WhatsAppSocketClient } from './transport/whatsapp-socket';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { formatDoctorReport, runDoctor, verifyBaileysPatch } from './doctor';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { McpClientManager } from './mcp/client-manager';
 import { collectSchemaStatus, formatSchemaStatus } from './persistence/sqlite/db-status';
 import { DATA_DIRECTORIES } from './persistence/sqlite/data-files';
+import { createBackup, restoreBackup } from './persistence/backup';
+import { supportedSchemaVersions } from './persistence/supported-versions';
 
 resolveRuntimeDatastore();
 
@@ -192,7 +194,63 @@ async function pair(phoneNumber?: string) {
   await client.start(phoneNumber);
 }
 
+function appVersion(): string {
+  const pkg: unknown = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const version: unknown = typeof pkg === 'object' && pkg !== null ? Reflect.get(pkg, 'version') : undefined;
+  return typeof version === 'string' ? version : 'unknown';
+}
+
+/** #249: an online snapshot of the data directory into a new folder. */
+function backup(options: string[]) {
+  const outFlag = options.indexOf('--out');
+  const out = outFlag >= 0 ? options[outFlag + 1] : undefined;
+  if (outFlag >= 0 && (!out || out.startsWith('--'))) {
+    console.log('Usage: bun run cli backup [--out <folder>] [--no-session]');
+    process.exitCode = 1;
+    return;
+  }
+  const includeSession = !options.includes('--no-session');
+  // Milliseconds keep two backups started in the same second apart.
+  const stamp = new Date().toISOString().replaceAll(':', '-').replaceAll('.', '-');
+  if (!out) mkdirSync('backups', { recursive: true });
+  const outDir = resolve(out ?? join('backups', `wa-backup-${stamp}`));
+  const manifest = createBackup({ dataDir: resolveDataDir(), outDir, appVersion: appVersion(), includeSession });
+  const bytes = manifest.entries.reduce((sum, entry) => sum + entry.bytes, 0);
+  console.log(`Backed up ${manifest.entries.length} files (${bytes} bytes) to ${outDir}`);
+  if (!out) console.log('In a container, pass --out on a mounted volume, or the backup goes when the container does.');
+  if (manifest.entries.some((entry) => entry.path.startsWith(`data/${DATA_DIRECTORIES.session.dir}/`))) {
+    console.log('This backup holds the WhatsApp session keys: anyone who has it can use the number. Keep it private, or run with --no-session.');
+  }
+}
+
+/** #249: restore a backup folder into an empty data directory. */
+function restore(options: string[]) {
+  const archiveDir = options[0];
+  if (!archiveDir) {
+    console.log('Usage: bun run cli restore <backup folder>');
+    process.exitCode = 1;
+    return;
+  }
+  const dataDir = resolveDataDir();
+  const { files, manifest, uncheckedStores } = restoreBackup({ archiveDir, dataDir, supportedVersions: supportedSchemaVersions });
+  console.log(`Restored ${files} files from a ${manifest.appVersion} backup into ${dataDir}`);
+  if (uncheckedStores.length > 0) {
+    console.log(`Not checked before restore (opened on first use, checked then): ${uncheckedStores.join(', ')}`);
+  }
+  if (!manifest.includesSession) console.log('The backup had no WhatsApp session; pair the number again with: bun run cli pair');
+}
+
 switch (command) {
+  case 'backup':
+  case 'restore':
+    try {
+      if (command === 'backup') backup(args);
+      else restore(args);
+    } catch (error) {
+      console.error(`${command} failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
   case 'doctor':
     await doctor(args);
     break;
@@ -221,6 +279,9 @@ Usage:
   bun run cli simulate "<text>"      Test Gemini moderator response from CLI
   bun run cli pair [phone]           Initiate WhatsApp companion pairing
   bun run cli db status              Show the schema version of each data file
+  bun run cli backup [--out <folder>] [--no-session]
+                                     Snapshot the data directory while the agent runs
+  bun run cli restore <folder>       Restore a backup into an empty data directory
   bun run dev                        Start full web server + agent engine
   bun run mcp                        Start Model Context Protocol stdio server
 `);

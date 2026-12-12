@@ -126,6 +126,14 @@ export function dataFilePath(id: DataFileId, dataDir?: string): string {
 const isDataFileId = (value: string): value is DataFileId => Object.hasOwn(DATA_FILES, value);
 const registered: Readonly<Record<DataFileId, DataFileSpec>> = DATA_FILES;
 
+/** Every registered file id, in registry order. */
+export const DATA_FILE_IDS: readonly DataFileId[] = Object.keys(DATA_FILES).filter(isDataFileId);
+
+/** A registered file's entry, typed with its optional older name. */
+export function dataFileSpec(id: DataFileId): DataFileSpec {
+  return registered[id];
+}
+
 /**
  * Like `dataFilePath`, but a store that was built on its own before #247 may have written its data
  * under its older name: while only that file exists, it stays in use. With both, neither is chosen

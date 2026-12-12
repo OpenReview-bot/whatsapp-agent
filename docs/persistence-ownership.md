@@ -57,6 +57,32 @@ number), `learning/` (workbook and notebook), `assistant-config/` (persona and p
 `fable-patch-snapshots.json` (saved settings snapshots). The
 session lease (`session/.wa-session-owner/lease.sqlite`) is a lock, not data.
 
+## Backup and restore
+
+`bun run cli backup [--out <folder>] [--no-session]` writes a new folder while the agent keeps running:
+every registered data file copied with `VACUUM INTO` (one committed state, so a writer's open
+transaction stays out), the `learning` and `assistant-config` folders, the state files, and the
+WhatsApp session unless `--no-session` is given. The session's ownership lease
+(`session/.wa-session-owner`) is never copied. `manifest.json` lists every file with its size, its
+SHA-256 and, for a database, the schema version of each store inside it. The folder and its files are
+readable by this user only, because the session keys let whoever has them use the number. Files in a
+folder that change while it is copied (Baileys rotating keys) are copied again, and copies of files
+that went away are dropped, until a full look finds nothing new, so the session files in a backup come
+from one moment. A missing or empty data directory is refused. A backup that fails removes what it
+wrote and leaves a folder you made at its own mode. Without `--out` the backup goes to `backups/`
+under the working directory; in a container, pass `--out` on a mounted volume.
+
+`bun run cli restore <folder>` checks every checksum, refuses a data directory that already holds
+data (SQLite `-wal`, `-shm` and `-journal` files count), then refuses an archive whose schema is newer
+than this build. The versions come from the archived files themselves, compared with what a fresh
+runtime writes; that runtime starts in a child process with no `.env`, MCP config or transport
+settings. Stores the fresh runtime does not open are listed as not checked, and their own migrations
+check them on first open. Restore holds the session lease while it copies, never overwrites a file
+that appears in the meantime, and removes what it copied if it fails, so it can be run again. Paths
+in the manifest must be registered data files under the data directory, each store listed once;
+anything else is refused. Stop the agent before you restore: an agent opens its stores before it
+takes the session lease, and restore then fails rather than overwrite what the agent opened.
+
 ## Schema versions
 
 Every runtime SQLite store records its schema in a `schema_migrations` table inside the file it

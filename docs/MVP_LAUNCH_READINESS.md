@@ -40,7 +40,7 @@ This document distinguishes implemented features, verified tests, and work still
 - [ ] Connect a permitted WhatsApp business channel, recover from disconnect and verify inbound/outbound messages
 - [ ] Prove autonomous customer replies, escalation and owner takeover with real business scenarios
 - [ ] Preview realistic customer cases and confirm zero contact-data side effects
-- [ ] Verify backups, restore, export/delete of customer data and clear retention settings
+- [ ] Verify backups, restore, export/delete of customer data and clear retention settings (backup and restore: `bun run cli backup` / `restore`, see docs/persistence-ownership.md; export/delete still open, #249)
 - [ ] Check HTTPS, token rotation, rate controls, audit logs and multi-user roles before exposing publicly
 - [ ] Run Arabic RTL, English LTR, keyboard accessibility, mobile viewport and slow-network checks
 - [ ] Write installation, troubleshooting and upgrade guides for early business pilots
