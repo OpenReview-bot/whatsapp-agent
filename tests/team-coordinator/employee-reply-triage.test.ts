@@ -380,6 +380,10 @@ describe('reply routing schema (#306)', () => {
       // Undo the later migrations too (#295), since a database from before #306 had none of them.
       db.run('DROP TABLE team_mediation_decisions');
       db.run('ALTER TABLE ceo_executive_settings DROP COLUMN mediation_min_wait_minutes');
+      // ...and the owner preferences (#308).
+      db.run('DROP TABLE executive_draft_edits');
+      db.run('DROP TABLE executive_preferences');
+      db.run('DROP TABLE executive_preference_settings');
       db.run(`DELETE FROM schema_migrations WHERE store = 'executive' AND version >= 2`);
       db.close();
       const store = new CeoExecutiveSettingsStore(dir);
@@ -390,8 +394,8 @@ describe('reply routing schema (#306)', () => {
         store.close();
       }
       const check = new Database(join(dir, 'executive-ceo.sqlite'));
-      // Later migrations (#295) run on top of it too.
-      expect(readSchemaVersions(check)).toEqual([{ store: 'executive', version: 3 }]);
+      // Later migrations (#295, #308) run on top of it too.
+      expect(readSchemaVersions(check)).toEqual([{ store: 'executive', version: 4 }]);
       check.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });

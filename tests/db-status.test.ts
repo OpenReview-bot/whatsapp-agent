@@ -34,7 +34,7 @@ describe('db status (#248)', () => {
     const status = collectSchemaStatus(dir);
     expect(status).toEqual([
       { file: 'agent-connectors.sqlite', stores: [{ store: 'agent.connectors', version: 1 }] },
-      { file: 'executive-ceo.sqlite', stores: [{ store: 'executive', version: 3 }] },
+      { file: 'executive-ceo.sqlite', stores: [{ store: 'executive', version: 4 }] },
       { file: 'old-store.sqlite', stores: [] },
     ]);
     const text = formatSchemaStatus(dir, status);

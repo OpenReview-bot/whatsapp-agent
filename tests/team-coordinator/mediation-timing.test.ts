@@ -699,7 +699,9 @@ describe('executive schema 3 (#295)', () => {
   it('adds the mediation decisions table as migration 3', () => {
     const store = new CeoExecutiveSettingsStore(':memory:');
     try {
-      expect(readSchemaVersions(Reflect.get(store, 'db'))).toContainEqual({ store: 'executive', version: 3 });
+      // Version 3 or later: #308 adds migration 4 on top.
+      const executive = readSchemaVersions(Reflect.get(store, 'db')).find((entry) => entry.store === 'executive');
+      expect(executive?.version).toBeGreaterThanOrEqual(3);
       expect(store.getSettings().mediationMinWaitMinutes).toBe(0);
     } finally {
       store.close();

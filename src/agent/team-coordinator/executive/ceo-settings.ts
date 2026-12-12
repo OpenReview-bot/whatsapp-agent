@@ -1,6 +1,7 @@
 import type { DraftOutcome } from '../../../domain/send-ledger';
 import type { Database } from 'bun:sqlite';
 import { addColumnIfMissing, migrateOwnedDatabase } from '../../../persistence/sqlite/migrations';
+import { ExecutivePreferenceStore, OWNER_PREFERENCES_SCHEMA } from './owner-preferences';
 import { isValidTimeZone } from '../../../domain/zoned-time';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -314,6 +315,8 @@ function clampHour(value: unknown, fallback: number): number {
 
 export class CeoExecutiveSettingsStore {
   private readonly db: Database;
+  /** #308: the owner's preferences for messages to the team, in the same database. */
+  readonly preferences: ExecutivePreferenceStore;
 
   constructor(dataDir: string) {
     const dbPath = dataFilePath('executive', dataDir);
@@ -325,7 +328,9 @@ export class CeoExecutiveSettingsStore {
       { version: 1, name: 'baseline', up: () => this.createBaselineSchema() },
       { version: 2, name: 'reply_routing', up: (db) => db.exec(REPLY_ROUTING_SCHEMA) },
       { version: 3, name: 'mediation_timing', up: (db) => db.exec(MEDIATION_TIMING_SCHEMA) },
+      { version: 4, name: 'owner_preferences', up: (db) => db.exec(OWNER_PREFERENCES_SCHEMA) },
     ]);
+    this.preferences = new ExecutivePreferenceStore(this.db);
   }
 
   /** The schema as releases up to 1.9 created it; safe to run on any of their databases. */

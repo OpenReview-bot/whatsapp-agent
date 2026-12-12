@@ -218,7 +218,7 @@ export class FollowUpAutopilot {
         reasoning: `${label} لـ ${thread.employeeName ?? thread.chatId}`,
         confidence: 0.95,
         createdAt: nowMs,
-      });
+      }, step.kind);
       return true;
     }
     const logicalId = step.kind === 'nudge'

@@ -1,6 +1,6 @@
 import type { MemoryStore } from '../../../domain/memory-store';
 import type { CeoExecutiveSettingsStore } from './ceo-settings';
-import type { AgentDraft, ChatMessage } from '../../../domain/types';
+import type { AgentDraft, ChatMessage, ExecutiveDraftOrigin } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
 import { defaultArabicNormalizer } from '../../../domain/arabic-normalizer';
 
@@ -9,9 +9,16 @@ export interface ExecutiveDraftDeps {
   publishSse: (event: SSEEventType, data: unknown) => void;
 }
 
-/** Approval mode: an executive message waits on the dashboard for the CEO instead of going out. */
-export function saveExecutiveDraft(deps: ExecutiveDraftDeps, draft: Omit<AgentDraft, 'status'>): void {
-  const pending: AgentDraft = { ...draft, status: 'pending' };
+/**
+ * Approval mode: an executive message waits on the dashboard for the CEO instead of going out.
+ * #308: it carries its purpose and employee, so the CEO's edits teach the executive assistant.
+ */
+export function saveExecutiveDraft(
+  deps: ExecutiveDraftDeps,
+  draft: Omit<AgentDraft, 'status' | 'executive'>,
+  purpose: ExecutiveDraftOrigin['purpose'],
+): void {
+  const pending: AgentDraft = { ...draft, status: 'pending', executive: { purpose, employeeChatId: draft.chatId } };
   deps.memoryStore.saveDraft(pending);
   deps.publishSse('new_draft', pending);
   deps.publishSse('chat_updated', { chatId: pending.chatId });

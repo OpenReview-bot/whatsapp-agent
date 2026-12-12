@@ -8,8 +8,9 @@ import { isNotifyPolicy } from '../agent/team-coordinator/executive/reply-triage
 import type { ExecutiveRoomBindingStore } from '../agent/team-coordinator/executive/room-binding';
 import type { MemoryCurator } from '../agent/team-coordinator/learning/curator';
 import type { ExecutiveMemoryRepository } from '../agent/team-coordinator/learning/repository';
-import { MAX_MEDIATION_MIN_WAIT_MINUTES, type CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
+import { MAX_MEDIATION_MIN_WAIT_MINUTES, normalizePhoneDigits, type CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
 import { isRecord } from '../domain/sqlite-values';
+import { MAX_PREFERENCE_LENGTH } from '../agent/team-coordinator/executive/owner-preferences';
 
 export interface TeamCoordinatorExecutiveRoutesConfig {
   workspaceId: string;
@@ -82,6 +83,52 @@ export function registerCeoExecutiveSettingsRoutes(
     if (!store) return c.json({ error: 'disabled' }, 503);
     return undefined;
   };
+  // #308: the owner sees, writes and deletes every preference for messages to the team.
+  app.get(`${PREFIX}/preferences`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    c.header('Cache-Control', 'no-store');
+    return c.json({ learning: store.preferences.isLearning(), preferences: store.preferences.listPreferences() }, 200);
+  });
+
+  app.put(`${PREFIX}/preferences/learning`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    const body: unknown = await c.req.json().catch(() => undefined);
+    if (!isRecord(body) || typeof body.enabled !== 'boolean') return c.json({ error: 'invalid_request' }, 400);
+    store.preferences.setLearning(body.enabled);
+    return c.json({ learning: body.enabled }, 200);
+  });
+
+  app.put(`${PREFIX}/preferences`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    const body: unknown = await c.req.json().catch(() => undefined);
+    // Nothing reads a timing preference yet, so only tone and content are offered.
+    if (!isRecord(body) || (body.type !== 'tone' && body.type !== 'content') || typeof body.text !== 'string' ||
+      (body.employeeChatId !== undefined && body.employeeChatId !== null && typeof body.employeeChatId !== 'string')) {
+      return c.json({ error: 'invalid_request' }, 400);
+    }
+    const text = body.text.trim();
+    if (!text || text.length > MAX_PREFERENCE_LENGTH) return c.json({ error: 'invalid_preference_text' }, 400);
+    // One form for an employee, the chat id drafts and edits use, whatever the owner typed.
+    let employeeChatId: string | null = null;
+    if (typeof body.employeeChatId === 'string' && body.employeeChatId.trim()) {
+      const digits = normalizePhoneDigits(body.employeeChatId);
+      if (!digits) return c.json({ error: 'invalid_employee' }, 400);
+      employeeChatId = `${digits}@s.whatsapp.net`;
+    }
+    const preference = store.preferences.setPreference({ type: body.type, employeeChatId, text });
+    return c.json({ preference }, 200);
+  });
+
+  app.delete(`${PREFIX}/preferences/:id`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    if (!store.preferences.deletePreference(c.req.param('id'))) return c.json({ error: 'not_found' }, 404);
+    return c.json({ ok: true }, 200);
+  });
+
   app.get(`${PREFIX}/followups`,async c=>{
     const denied=await guard(c);if(denied||!store)return denied;
     c.header('Cache-Control','no-store');

@@ -41,6 +41,7 @@ import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes
 import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
 import { registerCeoExecutiveSettingsRoutes } from './team-coordinator-executive-routes';
 import type { CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
+import { recordDraftDecision } from '../agent/team-coordinator/executive/owner-preferences';
 import { UserMemoryManager } from '../domain/user-memory';
 import { handleGitHubWebhook } from './github-webhook';
 import { cleanWorkspaceData } from './workspace-cleaner';
@@ -890,24 +891,16 @@ export function createApiServer(deps: ApiDependencies): Hono {
     try {
       const approved = await getDelivery().approveDraft(draftId, replyText, 1, asVoice);
       if (!approved.result) return c.json({ error: 'Draft already processed' }, 409);
-      if (approved.created && deps.reflectionWorker) {
-        if (draft.proposedReply !== replyText) {
-          deps.reflectionWorker.recordModerationFeedback({
-            chatId: draft.chatId,
-            draftId,
-            feedbackType: 'edited',
-            originalReply: draft.proposedReply,
-            revisedReply: replyText,
-            humanNote: 'Operator revised draft prior to approval'
+      if (approved.created) {
+        // #308: an executive draft teaches the executive assistant, a customer draft the reply learning.
+        // The message has gone out; a learning failure is logged and never fails the approval.
+        try {
+          recordDraftDecision({
+            draft, outcome: 'approved', revisedReply: replyText,
+            reflectionWorker: deps.reflectionWorker, preferences: deps.ceoSettings?.preferences,
           });
-        } else {
-          deps.reflectionWorker.recordModerationFeedback({
-            chatId: draft.chatId,
-            draftId,
-            feedbackType: 'approved',
-            originalReply: draft.proposedReply,
-            humanNote: 'Operator approved draft as-is'
-          });
+        } catch (err: unknown) {
+          logEvent('warn', 'draft_learning_failed', { error: describeErrorDetail(err) });
         }
       }
       deps.sse.broadcast('draft_updated', {
@@ -937,14 +930,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
     deps.memoryStore.updateDraftStatus(draftId, 'rejected');
     deps.sse.broadcast('draft_updated', { draftId, status: 'rejected' });
 
-    if (deps.reflectionWorker && draft) {
-      deps.reflectionWorker.recordModerationFeedback({
-        chatId: draft.chatId,
-        draftId,
-        feedbackType: 'rejected',
-        originalReply: draft.proposedReply,
-        humanNote: 'Operator rejected draft'
-      });
+    if (draft) {
+      recordDraftDecision({ draft, outcome: 'rejected', reflectionWorker: deps.reflectionWorker, preferences: deps.ceoSettings?.preferences });
     }
 
     return c.json({ success: true, draftId });

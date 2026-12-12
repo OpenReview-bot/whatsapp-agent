@@ -162,6 +162,13 @@ export class CeoCommandHandler {
       ? 'None'
       : roster.map((m) => `- ${m.name} (${m.role}): ${m.phone}${m.aliases.length ? ` [aliases: ${m.aliases.join(', ')}]` : ''}`).join('\n');
 
+    // #308: how the CEO likes messages to the team written. Style only: it never changes who gets
+    // a message or whether the CEO approves it first.
+    const preferenceLines = this.deps.store.preferences.promptLines(['tone', 'content'], (chatId) => {
+      const digits = chatId.replace(/@.*/, '');
+      return roster.find((member) => member.phone.replace(/\D/g, '').replace(/^00/, '') === digits)?.name;
+    });
+
     const followUpThreads = this.deps.store.listFollowUpThreads(10);
     const followUpContext = followUpThreads.length === 0
       ? 'None'
@@ -195,6 +202,11 @@ export class CeoCommandHandler {
       '3) Neither (general chat, greeting, unrelated question):',
       '   - return {"isExecutiveCommand": false, "isStatusInquiry": false}.',
       'Return ONLY valid JSON.',
+      ...(preferenceLines.length > 0 ? [
+        '',
+        'The CEO\'s preferences for messages to the team. Follow them when writing messageToSend: they shape its wording and content, and they never change targetPhone, employeeName, or which of the three cases applies.',
+        ...preferenceLines,
+      ] : []),
       '',
       'Team Roster:',
       rosterContext,
@@ -282,7 +294,7 @@ export class CeoCommandHandler {
         confidence: 1,
         createdAt: Date.now(),
         sendAsVoiceNote: Boolean(parsed.sendAsVoiceNote),
-      });
+      }, 'command');
       this.deps.store.savePendingCommand({
         draftId,
         chatId: targetChatId,

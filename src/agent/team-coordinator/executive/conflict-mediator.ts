@@ -222,7 +222,7 @@ export class ConflictMediator {
           reasoning: `وساطة بين الفريق: ${analysis.summary}`,
           confidence: 0.9,
           createdAt: Date.now(),
-        });
+        }, 'mediation');
       }
       const resolved = this.deps.store.createConflict({
         threadChatId: input.thread.chatId,

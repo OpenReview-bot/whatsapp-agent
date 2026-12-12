@@ -7,6 +7,7 @@ import {
   optionalString,
   requiredString,
 } from '../tool-registry';
+import { recordDraftDecision } from '../../agent/team-coordinator/executive/owner-preferences';
 
 export const chatsExtendedTools: McpToolDefinition[] = [
   {
@@ -37,15 +38,10 @@ export const chatsExtendedTools: McpToolDefinition[] = [
       if (!draft) throw new Error(`Draft ${draftId} not found`);
       ctx.memoryStore.updateDraftStatus(draftId, 'rejected');
       ctx.sse?.broadcast('draft_updated', { draftId, status: 'rejected' });
-      if (ctx.reflectionWorker) {
-        ctx.reflectionWorker.recordModerationFeedback({
-          chatId: draft.chatId,
-          draftId,
-          feedbackType: 'rejected',
-          originalReply: draft.proposedReply,
-          humanNote: 'Operator rejected draft via MCP',
-        });
-      }
+      recordDraftDecision({
+        draft, outcome: 'rejected', reflectionWorker: ctx.reflectionWorker, preferences: ctx.ceoSettings?.preferences,
+        note: 'Operator rejected draft via MCP',
+      });
       return { success: true, draftId };
     },
   },
