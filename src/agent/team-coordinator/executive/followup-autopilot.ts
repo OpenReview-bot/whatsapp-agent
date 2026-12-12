@@ -86,11 +86,11 @@ export class FollowUpAutopilot {
     }
   }
 
-  async tick(): Promise<{ nudged: number; escalated: number; digestSent: boolean }> {
+  async tick(nowOverride?: number): Promise<{ nudged: number; escalated: number; digestSent: boolean }> {
     if (this.isTicking) return { nudged: 0, escalated: 0, digestSent: false };
     this.isTicking = true;
     try {
-      const nowMs = this.now();
+      const nowMs = nowOverride ?? this.now();
       startSentCommandFollowUps(this.deps);
       const settings = this.deps.store.getSettings();
       const messages = executiveMessages(settings.messageLocale, settings.messageTemplates);
@@ -110,6 +110,7 @@ export class FollowUpAutopilot {
         const { hour } = zonedSlot(nowMs, settings.timeZone);
         if (!isInsideQuietHours(hour, settings.quietStartHour, settings.quietEndHour)) {
           const threads = this.deps.store.listFollowUpThreads(50);
+          const dueNudgesByChat = new Map<string, CeoFollowUpThread[]>();
           for (const thread of threads) {
             if (thread.status !== 'active') continue;
             if (thread.state === 'sick_snoozed' || thread.state === 'escalated' || thread.state === 'completed') continue;
@@ -150,7 +151,7 @@ export class FollowUpAutopilot {
                 settings.executionMode, nowMs,
               );
               if (!delivered) continue;
-              this.deps.store.updateFollowUpThreadState(thread.chatId, {
+              this.deps.store.updateFollowUpThreadState(thread.id, {
                 checkInSentAt: nowMs,
                 missedCommitments: thread.missedCommitments + 1,
                 nextNudgeAt: null,
@@ -168,26 +169,65 @@ export class FollowUpAutopilot {
               continue;
             }
 
-            const nextNudgeNumber = thread.nudgeCount + 1;
-            const nextIntervalMin = intervals[nextNudgeNumber] ?? intervals[intervals.length - 1] ?? 180;
-            const delivered = await this.deliverToEmployee(
-              thread,
-              messages.nudge({ nudgeNumber: nextNudgeNumber, employeeName: thread.employeeName, task: thread.taskSummary }),
-              { kind: 'nudge', number: nextNudgeNumber },
-              settings.executionMode, nowMs,
-            );
-            // WA-AUDIT-03: an undelivered nudge keeps the thread due and never counts toward escalation.
-            if (!delivered) continue;
+            const list = dueNudgesByChat.get(thread.chatId) ?? [];
+            list.push(thread);
+            dueNudgesByChat.set(thread.chatId, list);
+          }
 
-            this.deps.store.updateFollowUpThreadState(thread.chatId, {
-              nudgeCount: nextNudgeNumber,
-              nextNudgeAt: nowMs + nextIntervalMin * 60_000,
-              etaAt: null,
-              deliveryFailureCount: 0,
-              lastDeliveryError: null,
-            }, nowMs);
-            this.deps.publishSse('chat_updated', { chatId: thread.chatId });
-            nudged++;
+          const intervals = settings.nudgeIntervalsMinutes;
+          for (const [chatId, group] of dueNudgesByChat.entries()) {
+            const firstThread = group[0];
+            if (!firstThread) continue;
+            if (group.length === 1) {
+              const thread = firstThread;
+              const nextNudgeNumber = thread.nudgeCount + 1;
+              const nextIntervalMin = intervals[nextNudgeNumber] ?? intervals[intervals.length - 1] ?? 180;
+              const delivered = await this.deliverToEmployee(
+                thread,
+                messages.nudge({ nudgeNumber: nextNudgeNumber, employeeName: thread.employeeName, task: thread.taskSummary }),
+                { kind: 'nudge', number: nextNudgeNumber },
+                settings.executionMode, nowMs,
+              );
+              if (!delivered) continue;
+
+              this.deps.store.updateFollowUpThreadState(thread.id, {
+                nudgeCount: nextNudgeNumber,
+                nextNudgeAt: nowMs + nextIntervalMin * 60_000,
+                etaAt: null,
+                deliveryFailureCount: 0,
+                lastDeliveryError: null,
+              }, nowMs);
+              this.deps.publishSse('chat_updated', { chatId: thread.chatId });
+              nudged++;
+            } else {
+              const rep = firstThread;
+              const maxNudgeCount = Math.max(...group.map((t) => t.nudgeCount));
+              const nextNudgeNumber = maxNudgeCount + 1;
+              const nextIntervalMin = intervals[nextNudgeNumber] ?? intervals[intervals.length - 1] ?? 180;
+              const employeeName = rep.employeeName ?? 'يا بطل';
+              const tasksList = group.map((t, idx) => `${idx + 1}. "${t.taskSummary}"`).join('\n');
+              const text = `أهلاً ${employeeName}، محتاجين تحديث سريع بخصوص المهام دي:\n${tasksList}\nطمنا وصلت لإيه فيهم؟`;
+
+              const delivered = await this.deliverToEmployee(
+                rep,
+                text,
+                { kind: 'nudge', number: nextNudgeNumber },
+                settings.executionMode, nowMs,
+              );
+              if (!delivered) continue;
+
+              for (const thread of group) {
+                this.deps.store.updateFollowUpThreadState(thread.id, {
+                  nudgeCount: thread.nudgeCount + 1,
+                  nextNudgeAt: nowMs + nextIntervalMin * 60_000,
+                  etaAt: null,
+                  deliveryFailureCount: 0,
+                  lastDeliveryError: null,
+                }, nowMs);
+                nudged++;
+              }
+              this.deps.publishSse('chat_updated', { chatId });
+            }
           }
         }
       }
@@ -230,7 +270,7 @@ export class FollowUpAutopilot {
     } catch (err: unknown) {
       const failures = thread.deliveryFailureCount + 1;
       const lastDeliveryError = describeError(err);
-      this.deps.store.updateFollowUpThreadState(thread.chatId, {
+      this.deps.store.updateFollowUpThreadState(thread.id, {
         deliveryFailureCount: failures,
         lastDeliveryError,
         nextNudgeAt: nowMs + NUDGE_RETRY_BACKOFF_MINUTES * 60_000,
@@ -253,7 +293,7 @@ export class FollowUpAutopilot {
     settings: CeoExecutiveSettings,
     nowMs: number,
   ): Promise<void> {
-    this.deps.store.updateFollowUpThreadState(thread.chatId, { state: 'escalated', nextNudgeAt: null }, nowMs);
+    this.deps.store.updateFollowUpThreadState(thread.id, { state: 'escalated', nextNudgeAt: null }, nowMs);
     const today = zonedSlot(nowMs, settings.timeZone).dateKey;
     const clock = (ms: number) => {
       const slot = zonedSlot(ms, settings.timeZone);
@@ -312,7 +352,7 @@ export class FollowUpAutopilot {
       const label = t.employeeName || t.chatId.replace(/@.*/, '');
       const etaSlot = t.state === 'eta_committed' && t.etaAt !== null ? zonedSlot(t.etaAt, settings.timeZone) : null;
       const eta = etaSlot ? ` · ⏱️ ${etaSlot.dateKey === dateKey ? etaSlot.hhmm : `${etaSlot.dateKey} ${etaSlot.hhmm}`}` : '';
-      const summary = summaries.get(t.chatId);
+      const summary = summaries.get(t.taskKey) ?? summaries.get(t.chatId);
       const latest = `${eta}${summary ? ` · ${summary}` : ''}`;
       if (t.status === 'completed' || t.state === 'done' as string) {
         done.push(`• ${label}: ${t.taskSummary}${latest}`);

@@ -204,6 +204,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // executive-ceo.sqlite and team-consensus.sqlite
   ceo_executive_settings: team('the owner’s assistant settings'),
   ceo_followup_threads: team('follow-ups with team members'),
+  ceo_followup_threads_v5: team('follow-ups with team members'),
   ceo_pending_commands: team('commands from the owner to team members'),
   ceo_reply_routing: team('how team replies were routed to the owner'),
   executive_draft_edits: team('the owner’s edits to messages for team members'),

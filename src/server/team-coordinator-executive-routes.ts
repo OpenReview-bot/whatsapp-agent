@@ -284,14 +284,14 @@ export function registerCeoExecutiveSettingsRoutes(
   app.post(`${PREFIX}/followups/:chatId/snooze`, async (c) => {
     const denied = await guard(c);
     if (denied || !store) return denied;
-    const chatId = c.req.param('chatId');
+    const idOrChatId = c.req.param('chatId');
     const body: unknown = await c.req.json().catch(() => undefined);
     if (!isRecord(body) || (body.hours !== undefined && (typeof body.hours !== 'number' || !Number.isInteger(body.hours) || body.hours < 1 || body.hours > 168))) return c.json({ error: 'invalid_snooze_hours' }, 400);
     const hours = typeof body.hours === 'number' ? body.hours : 24;
-    const thread = store.getFollowUpThread(chatId);
+    const thread = store.getFollowUpThread(idOrChatId);
     if (!thread) return c.json({ error: 'not_found' }, 404);
     if (thread.status !== 'active') return c.json({ error: 'followup_not_active' }, 409);
-    const updated = store.updateFollowUpThreadState(chatId, {
+    const updated = store.updateFollowUpThreadState(thread.id, {
       snoozedUntil: Date.now() + hours * 60 * 60_000,
     });
     if (!updated) return c.json({ error: 'not_found' }, 404);
@@ -301,8 +301,10 @@ export function registerCeoExecutiveSettingsRoutes(
   app.post(`${PREFIX}/followups/:chatId/complete`, async (c) => {
     const denied = await guard(c);
     if (denied || !store) return denied;
-    const chatId = c.req.param('chatId');
-    const updated = store.updateFollowUpThreadState(chatId, {
+    const idOrChatId = c.req.param('chatId');
+    const thread = store.getFollowUpThread(idOrChatId);
+    if (!thread) return c.json({ error: 'not_found' }, 404);
+    const updated = store.updateFollowUpThreadState(thread.id, {
       status: 'completed',
       state: 'completed',
       nextNudgeAt: null,

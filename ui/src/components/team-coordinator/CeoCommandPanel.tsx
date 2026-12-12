@@ -8,6 +8,8 @@ import {
 type ExecutionMode = 'approval' | 'direct';
 
 interface FollowUpThread {
+  id?: string;
+  taskKey?: string;
   chatId: string;
   employeeName: string | null;
   taskSummary: string;
@@ -51,6 +53,8 @@ function parseThreads(value: unknown): FollowUpThread[] {
   for (const item of value) {
     if (!isRecord(item) || typeof item.chatId !== 'string' || typeof item.taskSummary !== 'string') continue;
     result.push({
+      id: typeof item.id === 'string' ? item.id : undefined,
+      taskKey: typeof item.taskKey === 'string' ? item.taskKey : undefined,
       chatId: item.chatId,
       employeeName: typeof item.employeeName === 'string' ? item.employeeName : null,
       taskSummary: item.taskSummary,
@@ -395,7 +399,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     }
   };
 
-  const handleThreadAction = async (chatId: string, action: 'snooze' | 'complete') => {
+  const handleThreadAction = async (targetId: string, action: 'snooze' | 'complete') => {
     if (lock.current || (action === 'complete' && !window.confirm(tr('إغلاق هذه المتابعة؟','Complete this follow-up?')))) return;
     if (lock.current || loading || loadFailed) return;
     lock.current = true;
@@ -403,7 +407,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     setError(null);
     setNotice(null);
     try {
-      const res = await fetch(`${PREFIX}/followups/${encodeURIComponent(chatId)}/${action}`, {
+      const res = await fetch(`${PREFIX}/followups/${encodeURIComponent(targetId)}/${action}`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -660,8 +664,10 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
           {recordState}
           {visiblePage&&pageThreads.length === 0 && <p className="tc-state">{tr('لا توجد متابعات في هذه الحالة.', 'No follow-ups in this state.')}</p>}
           <ul className="tc-followup-list">
-            {pageThreads.map((thread) => (
-              <li key={thread.chatId} className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--wa-border)] py-1.5">
+            {pageThreads.map((thread) => {
+              const threadKey = thread.id || thread.taskKey || thread.chatId;
+              return (
+              <li key={threadKey} className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--wa-border)] py-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{thread.employeeName || thread.chatId.replace(/@.*/, '')}</span>
                   <span className="rounded-full border border-[var(--wa-border)] px-2 py-0.5">{thread.state}</span>
@@ -673,16 +679,17 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
                 </div>
                 {thread.status === 'active' && (
                   <div className="flex gap-1.5">
-                    <button type="button" disabled={saving} onClick={() => void handleThreadAction(thread.chatId, 'snooze')} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">
+                    <button type="button" disabled={saving} onClick={() => void handleThreadAction(threadKey, 'snooze')} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">
                       {tr('تأجيل 24س', 'Snooze 24h')}
                     </button>
-                    <button type="button" disabled={saving} onClick={() => void handleThreadAction(thread.chatId, 'complete')} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">
+                    <button type="button" disabled={saving} onClick={() => void handleThreadAction(threadKey, 'complete')} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">
                       {tr('إغلاق', 'Done')}
                     </button>
                   </div>
                 )}
               </li>
-            ))}
+              );
+            })}
           </ul>
           {pagination}
         </div>

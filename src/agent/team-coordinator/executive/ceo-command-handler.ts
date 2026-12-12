@@ -334,7 +334,10 @@ export class CeoCommandHandler {
   }
 
   private async handleStaffMessage(message: ChatMessage): Promise<DecisionResult | null> {
-    const thread = this.deps.store.getFollowUpThread(message.chatId);
+    const activeThreads = this.deps.store.listFollowUpThreadsForChat(message.chatId, 'active');
+    const thread = activeThreads.length > 0
+      ? this.selectTargetThread(activeThreads, message.text)
+      : this.deps.store.getFollowUpThread(message.chatId);
     if (thread?.status === 'active') {
       // A caption counts as the reply. A failure here must not hand the employee to the customer lanes.
       if (message.text.trim()) {
@@ -346,6 +349,26 @@ export class CeoCommandHandler {
     // A command draft to this chat that has not gone out yet already makes it a staff chat.
     const isStaff = this.deps.store.getRosterMemberByChatId(message.chatId)?.active || this.deps.store.hasPendingCommand(message.chatId);
     return isStaff ? staffTurn('executive_staff_message') : null;
+  }
+
+  private selectTargetThread(threads: CeoFollowUpThread[], text: string): CeoFollowUpThread | undefined {
+    const first = threads[0];
+    if (!first || threads.length <= 1) return first;
+    const normalized = text.toLowerCase();
+    let bestThread = first;
+    let bestScore = 0;
+    for (const t of threads) {
+      const words = t.taskSummary.toLowerCase().split(/\s+/).filter((w) => w.length > 2);
+      let score = 0;
+      for (const w of words) {
+        if (normalized.includes(w)) score++;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestThread = t;
+      }
+    }
+    return bestThread;
   }
 
   /** Returns whether the CEO's copy went out. */
@@ -397,7 +420,7 @@ export class CeoCommandHandler {
       const answered = thread.checkInSentAt !== null
         ? { state: 'replied' as const, etaAt: null, checkInSentAt: null, nextNudgeAt: now + firstInterval }
         : thread.state === 'pending' || thread.state === 'replied' ? { state: 'replied' as const, nextNudgeAt: null } : {};
-      this.deps.store.updateFollowUpThreadState(thread.chatId, { lastEmployeeReplyAt: now, ...answered }, now);
+      this.deps.store.updateFollowUpThreadState(thread.id || thread.chatId, { lastEmployeeReplyAt: now, ...answered }, now);
       const text = settings.notifyPolicy === 'all'
         ? verbatim('📩 رد جديد')
         : executiveMessages(settings.messageLocale).employeeReply({
@@ -444,7 +467,7 @@ export class CeoCommandHandler {
       nextNudgeAt = now + firstInterval;
     }
 
-    const updatedThread = this.deps.store.updateFollowUpThreadState(thread.chatId, {
+    const updatedThread = this.deps.store.updateFollowUpThreadState(thread.id || thread.chatId, {
       status: nextStatus,
       state: nextState,
       etaAt,

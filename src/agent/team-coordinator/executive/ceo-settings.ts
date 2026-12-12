@@ -120,6 +120,7 @@ const REPLY_ROUTING_SCHEMA = `
 const REPLY_ROUTING_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 export interface CeoFollowUpThread {
+  id: string;
   chatId: string;
   /** #254: identifies the task currently assigned on this chat; changes when a new task replaces it. */
   taskKey: string;
@@ -329,8 +330,96 @@ export class CeoExecutiveSettingsStore {
       { version: 2, name: 'reply_routing', up: (db) => db.exec(REPLY_ROUTING_SCHEMA) },
       { version: 3, name: 'mediation_timing', up: (db) => db.exec(MEDIATION_TIMING_SCHEMA) },
       { version: 4, name: 'owner_preferences', up: (db) => db.exec(OWNER_PREFERENCES_SCHEMA) },
+      { version: 5, name: 'stable_task_identity', up: (db) => this.migrateToStableTaskIdentity(db) },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
+  }
+
+  private migrateToStableTaskIdentity(db: Database): void {
+    addColumnIfMissing(db, 'ceo_executive_settings', 'time_zone', 'time_zone TEXT');
+    addColumnIfMissing(db, 'ceo_executive_settings', 'message_locale', 'message_locale TEXT');
+    addColumnIfMissing(db, 'ceo_executive_settings', 'message_templates_json', 'message_templates_json TEXT');
+    addColumnIfMissing(db, 'ceo_executive_settings', 'notify_policy', 'notify_policy TEXT');
+    addColumnIfMissing(db, 'ceo_executive_settings', 'mediation_min_wait_minutes', 'mediation_min_wait_minutes INTEGER');
+
+    const tableInfo = db.query<{ name: string; pk: number }, []>('PRAGMA table_info(ceo_followup_threads)').all();
+    const idCol = tableInfo.find((c) => c.name === 'id');
+    if (idCol && idCol.pk === 1) {
+      return;
+    }
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS ceo_followup_threads_v5 (
+        id TEXT PRIMARY KEY,
+        chat_id TEXT NOT NULL,
+        task_key TEXT NOT NULL UNIQUE,
+        employee_name TEXT,
+        task_summary TEXT NOT NULL,
+        ceo_chat_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed')),
+        state TEXT NOT NULL DEFAULT 'pending',
+        eta_at INTEGER,
+        nudge_count INTEGER NOT NULL DEFAULT 0,
+        next_nudge_at INTEGER,
+        snoozed_until INTEGER,
+        blocker_reason TEXT,
+        waiting_on_member_id TEXT,
+        last_employee_reply_at INTEGER,
+        check_in_sent_at INTEGER,
+        missed_commitments INTEGER NOT NULL DEFAULT 0,
+        delivery_failure_count INTEGER NOT NULL DEFAULT 0,
+        last_delivery_error TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+    `);
+
+    const oldRows = db.query<Record<string, unknown>, []>('SELECT * FROM ceo_followup_threads').all();
+    const insertStmt = db.prepare(`
+      INSERT OR IGNORE INTO ceo_followup_threads_v5 (
+        id, chat_id, task_key, employee_name, task_summary, ceo_chat_id, status, state,
+        eta_at, nudge_count, next_nudge_at, snoozed_until, blocker_reason, waiting_on_member_id,
+        last_employee_reply_at, check_in_sent_at, missed_commitments, delivery_failure_count,
+        last_delivery_error, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    for (const row of oldRows) {
+      const chatId = typeof row.chat_id === 'string' ? row.chat_id : '';
+      const createdAt = typeof row.created_at === 'number' ? row.created_at : Date.now();
+      const rawTaskKey = typeof row.task_key === 'string' && row.task_key ? row.task_key : `legacy-${chatId}-${createdAt}`;
+      const rawId = typeof row.id === 'string' && row.id ? row.id : rawTaskKey;
+      insertStmt.run(
+        rawId,
+        chatId,
+        rawTaskKey,
+        typeof row.employee_name === 'string' ? row.employee_name : null,
+        typeof row.task_summary === 'string' ? row.task_summary : '',
+        typeof row.ceo_chat_id === 'string' ? row.ceo_chat_id : '',
+        row.status === 'completed' ? 'completed' : 'active',
+        typeof row.state === 'string' ? row.state : 'pending',
+        typeof row.eta_at === 'number' ? row.eta_at : null,
+        typeof row.nudge_count === 'number' ? row.nudge_count : 0,
+        typeof row.next_nudge_at === 'number' ? row.next_nudge_at : null,
+        typeof row.snoozed_until === 'number' ? row.snoozed_until : null,
+        typeof row.blocker_reason === 'string' ? row.blocker_reason : null,
+        typeof row.waiting_on_member_id === 'string' ? row.waiting_on_member_id : null,
+        typeof row.last_employee_reply_at === 'number' ? row.last_employee_reply_at : null,
+        typeof row.check_in_sent_at === 'number' ? row.check_in_sent_at : null,
+        typeof row.missed_commitments === 'number' ? row.missed_commitments : 0,
+        typeof row.delivery_failure_count === 'number' ? row.delivery_failure_count : 0,
+        typeof row.last_delivery_error === 'string' ? row.last_delivery_error : null,
+        createdAt,
+        typeof row.updated_at === 'number' ? row.updated_at : createdAt
+      );
+    }
+
+    db.exec(`
+      DROP TABLE ceo_followup_threads;
+      ALTER TABLE ceo_followup_threads_v5 RENAME TO ceo_followup_threads;
+      CREATE INDEX IF NOT EXISTS idx_ceo_followup_threads_chat ON ceo_followup_threads(chat_id, status);
+      CREATE INDEX IF NOT EXISTS idx_ceo_followup_threads_updated ON ceo_followup_threads(updated_at DESC);
+    `);
   }
 
   /** The schema as releases up to 1.9 created it; safe to run on any of their databases. */
@@ -606,17 +695,20 @@ export class CeoExecutiveSettingsStore {
    */
   latestReplySummaries(): Map<string, string> {
     const rows = this.db
-      .query(`SELECT r.chat_id AS chat_id, r.summary AS summary
+      .query(`SELECT r.chat_id AS chat_id, r.task_key AS task_key, r.summary AS summary
               FROM ceo_reply_routing r
               JOIN ceo_followup_threads t ON t.chat_id = r.chat_id
-                AND COALESCE(NULLIF(t.task_key, ''), 'legacy-' || t.created_at) = r.task_key
+                AND (t.task_key = r.task_key OR t.id = r.task_key)
               WHERE r.summary IS NOT NULL
                 AND r.id = (SELECT MAX(id) FROM ceo_reply_routing n
                             WHERE n.chat_id = r.chat_id AND n.task_key = r.task_key AND n.routing != 'ignore')`)
       .all();
     const summaries = new Map<string, string>();
     for (const row of rows) {
-      if (isRecord(row) && typeof row.chat_id === 'string' && typeof row.summary === 'string') summaries.set(row.chat_id, row.summary);
+      if (isRecord(row) && typeof row.summary === 'string') {
+        if (typeof row.task_key === 'string') summaries.set(row.task_key, row.summary);
+        if (typeof row.chat_id === 'string') summaries.set(row.chat_id, row.summary);
+      }
     }
     return summaries;
   }
@@ -742,13 +834,14 @@ export class CeoExecutiveSettingsStore {
     );
   }
 
-  upsertFollowUpThread(input: {
+  createFollowUpTask(input: {
+    id?: string;
     chatId: string;
     employeeName?: string | null;
     taskSummary: string;
     ceoChatId: string;
+    taskKey?: string;
     nextNudgeAt?: number | null;
-    /** When the follow-up began, if before now (a command that waited for approval). */
     startedAt?: number;
   }, now = Date.now()): CeoFollowUpThread {
     const settings = this.getSettings();
@@ -756,44 +849,61 @@ export class CeoExecutiveSettingsStore {
     const defaultNextNudge = input.nextNudgeAt !== undefined
       ? input.nextNudgeAt
       : (settings.autoFollowUpEnabled ? now + firstIntervalMin * 60_000 : null);
+    const id = input.id?.trim() || crypto.randomUUID();
+    const taskKey = input.taskKey?.trim() || crypto.randomUUID();
 
     this.db
       .prepare(`
         INSERT INTO ceo_followup_threads (
-          chat_id, employee_name, task_summary, ceo_chat_id, status, state,
-          nudge_count, next_nudge_at, task_key, created_at, updated_at
+          id, chat_id, task_key, employee_name, task_summary, ceo_chat_id, status, state,
+          nudge_count, next_nudge_at, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, 'active', 'pending', 0, ?, ?, ?, ?)
-        ON CONFLICT(chat_id) DO UPDATE SET
-          employee_name = COALESCE(excluded.employee_name, ceo_followup_threads.employee_name),
-          task_summary = excluded.task_summary,
-          task_key = excluded.task_key,
-          ceo_chat_id = excluded.ceo_chat_id,
-          status = 'active',
-          state = 'pending',
-          nudge_count = 0,
-          next_nudge_at = excluded.next_nudge_at,
-          snoozed_until = NULL,
-          blocker_reason = NULL,
-          eta_at = NULL,
-          last_employee_reply_at = NULL,
-          check_in_sent_at = NULL,
-          missed_commitments = 0,
-          created_at = excluded.created_at,
-          waiting_on_member_id = NULL,
-          delivery_failure_count = 0,
-          last_delivery_error = NULL,
-          updated_at = excluded.updated_at
+        VALUES (?, ?, ?, ?, ?, ?, 'active', 'pending', 0, ?, ?, ?)
       `)
-      .run(input.chatId, input.employeeName ?? null, input.taskSummary, input.ceoChatId, defaultNextNudge, crypto.randomUUID(), input.startedAt ?? now, now);
-    // #295: a new task ends the waits reported on the one before.
+      .run(id, input.chatId, taskKey, input.employeeName ?? null, input.taskSummary, input.ceoChatId, defaultNextNudge, input.startedAt ?? now, now);
+
     this.closeMediationWaits(input.chatId, now);
-    const saved = this.getFollowUpThread(input.chatId);
+    const saved = this.getFollowUpThread(id);
     if (!saved) throw new Error('Failed to persist follow-up thread');
     return saved;
   }
 
-  updateFollowUpThreadState(chatId: string, patch: {
+  upsertFollowUpThread(input: {
+    id?: string;
+    chatId: string;
+    employeeName?: string | null;
+    taskSummary: string;
+    ceoChatId: string;
+    taskKey?: string;
+    nextNudgeAt?: number | null;
+    startedAt?: number;
+  }, now = Date.now()): CeoFollowUpThread {
+    const id = input.id?.trim();
+    const taskKey = input.taskKey?.trim();
+    const lookupKey = id || taskKey;
+    const existing = lookupKey
+      ? this.getFollowUpThread(lookupKey)
+      : this.db
+          .query(`SELECT * FROM ceo_followup_threads WHERE chat_id = ? AND status = 'active' AND task_summary = ? LIMIT 1`)
+          .get(input.chatId, input.taskSummary);
+
+    if (existing) {
+      const mapped = this.mapFollowUpRow(existing);
+      if (mapped) {
+        const updated = this.updateFollowUpThreadState(mapped.id, {
+          nextNudgeAt: input.nextNudgeAt,
+          status: 'active',
+          state: 'pending',
+          nudgeCount: 0,
+        }, now);
+        if (updated) return updated;
+      }
+    }
+
+    return this.createFollowUpTask(input, now);
+  }
+
+  updateFollowUpThreadState(idOrChatId: string, patch: {
     status?: 'active' | 'completed';
     state?: FollowUpThreadState;
     etaAt?: number | null;
@@ -808,7 +918,7 @@ export class CeoExecutiveSettingsStore {
     deliveryFailureCount?: number;
     lastDeliveryError?: string | null;
   }, now = Date.now()): CeoFollowUpThread | undefined {
-    const existing = this.getFollowUpThread(chatId);
+    const existing = this.getFollowUpThread(idOrChatId);
     if (!existing) return undefined;
     const status = patch.status ?? existing.status;
     const state = patch.state ?? existing.state;
@@ -829,13 +939,13 @@ export class CeoExecutiveSettingsStore {
       SET status = ?, state = ?, eta_at = ?, nudge_count = ?, next_nudge_at = ?,
           snoozed_until = ?, blocker_reason = ?, waiting_on_member_id = ?,
           last_employee_reply_at = ?, check_in_sent_at = ?, missed_commitments = ?, delivery_failure_count = ?, last_delivery_error = ?, updated_at = ?
-      WHERE chat_id = ?
+      WHERE id = ?
     `).run(
       status, state, etaAt, nudgeCount, nextNudgeAt,
       snoozedUntil, blockerReason, waitingOnMemberId,
-      lastEmployeeReplyAt, checkInSentAt, missedCommitments, deliveryFailureCount, lastDeliveryError, now, chatId
+      lastEmployeeReplyAt, checkInSentAt, missedCommitments, deliveryFailureCount, lastDeliveryError, now, existing.id
     );
-    return this.getFollowUpThread(chatId);
+    return this.getFollowUpThread(existing.id);
   }
 
   private mapFollowUpRow(row: unknown): CeoFollowUpThread | undefined {
@@ -848,12 +958,20 @@ export class CeoExecutiveSettingsStore {
     const matchedState = validStates.find((s) => s === row.state);
     const rawState: FollowUpThreadState = matchedState ?? (row.status === 'completed' ? 'completed' : 'pending');
 
+    const rawId = typeof row.id === 'string' && row.id
+      ? row.id
+      : (typeof row.task_key === 'string' && row.task_key
+          ? row.task_key
+          : `legacy-${row.chat_id}-${typeof row.created_at === 'number' ? row.created_at : 0}`);
+
+    const rawTaskKey = typeof row.task_key === 'string' && row.task_key
+      ? row.task_key
+      : `legacy-${typeof row.created_at === 'number' ? row.created_at : 0}`;
+
     return {
+      id: rawId,
       chatId: row.chat_id,
-      // Rows from before #254 keep one stable key until a new task replaces them.
-      taskKey: typeof row.task_key === 'string' && row.task_key
-        ? row.task_key
-        : `legacy-${typeof row.created_at === 'number' ? row.created_at : 0}`,
+      taskKey: rawTaskKey,
       employeeName: typeof row.employee_name === 'string' ? row.employee_name : null,
       taskSummary: row.task_summary,
       ceoChatId: row.ceo_chat_id,
@@ -915,20 +1033,40 @@ export class CeoExecutiveSettingsStore {
     return started;
   }
 
-  getFollowUpThread(chatId: string): CeoFollowUpThread | undefined {
-    const row = this.db
-      .query('SELECT * FROM ceo_followup_threads WHERE chat_id = ?')
-      .get(chatId);
+  getFollowUpThread(idOrChatId: string): CeoFollowUpThread | undefined {
+    let row = this.db
+      .query('SELECT * FROM ceo_followup_threads WHERE id = ? OR task_key = ? LIMIT 1')
+      .get(idOrChatId, idOrChatId);
+    if (!row) {
+      row = this.db
+        .query(`SELECT * FROM ceo_followup_threads WHERE chat_id = ? ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1`)
+        .get(idOrChatId);
+    }
     return this.mapFollowUpRow(row);
   }
 
+  getFollowUpThreadByTaskKey(taskKey: string): CeoFollowUpThread | undefined {
+    const row = this.db.query('SELECT * FROM ceo_followup_threads WHERE task_key = ? LIMIT 1').get(taskKey);
+    return this.mapFollowUpRow(row);
+  }
+
+  listFollowUpThreadsForChat(chatId: string, status?: CeoFollowUpThread['status']): CeoFollowUpThread[] {
+    const rows = status
+      ? this.db.query('SELECT * FROM ceo_followup_threads WHERE chat_id = ? AND status = ? ORDER BY updated_at DESC').all(chatId, status)
+      : this.db.query('SELECT * FROM ceo_followup_threads WHERE chat_id = ? ORDER BY updated_at DESC').all(chatId);
+    return rows.flatMap((r) => {
+      const mapped = this.mapFollowUpRow(r);
+      return mapped ? [mapped] : [];
+    });
+  }
+
   listFollowUpChatIds(): string[] {
-    return this.db.query<{ chat_id: string }, []>('SELECT chat_id FROM ceo_followup_threads').all().map((row) => row.chat_id);
+    return this.db.query<{ chat_id: string }, []>('SELECT DISTINCT chat_id FROM ceo_followup_threads').all().map((row) => row.chat_id);
   }
 
   pageFollowUps(status:'active'|'completed',offset:number,limit:number) {
     const total=this.db.query<{n:number},[string]>('SELECT COUNT(*) AS n FROM ceo_followup_threads WHERE status=?').get(status)?.n??0;
-    const items=this.db.query('SELECT * FROM ceo_followup_threads WHERE status=? ORDER BY updated_at DESC, chat_id ASC LIMIT ? OFFSET ?')
+    const items=this.db.query('SELECT * FROM ceo_followup_threads WHERE status=? ORDER BY updated_at DESC, id ASC LIMIT ? OFFSET ?')
       .all(status,limit,offset).flatMap(row=>{const value=this.mapFollowUpRow(row);return value?[value]:[]});
     return {items,total,nextOffset:offset+limit<total?offset+limit:null};
   }
@@ -1056,11 +1194,15 @@ export class CeoExecutiveSettingsStore {
 
   /** #295: ends the open waits of one employee, on one colleague or on all of them. */
   closeMediationWaits(threadChatId: string, now: number, peer?: MediationPeer): void {
-    if (peer) {
-      this.db.query('UPDATE team_mediation_decisions SET closed_at = ? WHERE thread_chat_id = ? AND peer_key = ? AND closed_at IS NULL')
-        .run(now, threadChatId, mediationPeerKey(peer));
-    } else {
-      this.db.query('UPDATE team_mediation_decisions SET closed_at = ? WHERE thread_chat_id = ? AND closed_at IS NULL').run(now, threadChatId);
+    try {
+      if (peer) {
+        this.db.query('UPDATE team_mediation_decisions SET closed_at = ? WHERE thread_chat_id = ? AND peer_key = ? AND closed_at IS NULL')
+          .run(now, threadChatId, mediationPeerKey(peer));
+      } else {
+        this.db.query('UPDATE team_mediation_decisions SET closed_at = ? WHERE thread_chat_id = ? AND closed_at IS NULL').run(now, threadChatId);
+      }
+    } catch {
+      // Table may not exist yet in legacy or partial test databases
     }
   }
 

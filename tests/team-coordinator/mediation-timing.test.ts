@@ -16,6 +16,7 @@ const at = (hour: number) => Date.UTC(2026, 11, 12, hour);
 
 function peerThread(patch: Partial<CeoFollowUpThread> = {}): CeoFollowUpThread {
   return {
+    id: patch.id ?? 'th-peer',
     chatId: 'peer@s.whatsapp.net', taskKey: 'k', employeeName: 'سارة', taskSummary: 'التصميم', ceoChatId: 'ceo@s.whatsapp.net',
     status: 'active', state: 'pending', etaAt: null, nudgeCount: 0, nextNudgeAt: null, snoozedUntil: null, blockerReason: null,
     waitingOnMemberId: null, lastEmployeeReplyAt: null, checkInSentAt: null, missedCommitments: 0, deliveryFailureCount: 0,

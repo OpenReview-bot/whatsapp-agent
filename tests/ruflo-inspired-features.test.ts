@@ -231,12 +231,14 @@ describe('Ruflo-Inspired Backend, AI Harness & Agentic Tools', () => {
 
       const deadlocks = consensus.detectDeadlocks([
         {
+          id: 'task-a',
           chatId: 'a@s.whatsapp.net', taskKey: 'task-a', employeeName: 'A', taskSummary: 'Task A', ceoChatId: 'ceo@s.whatsapp.net',
           status: 'active', state: 'blocked', etaAt: null, nudgeCount: 0, nextNudgeAt: null,
           snoozedUntil: null, blockerReason: 'waiting on B', waitingOnMemberId: 'member_b',
           lastEmployeeReplyAt: null, checkInSentAt: null, missedCommitments: 0, deliveryFailureCount: 0, lastDeliveryError: null, createdAt: 1, updatedAt: 1,
         },
         {
+          id: 'task-b',
           chatId: 'b@s.whatsapp.net', taskKey: 'task-b', employeeName: 'B', taskSummary: 'Task B', ceoChatId: 'ceo@s.whatsapp.net',
           status: 'active', state: 'blocked', etaAt: null, nudgeCount: 0, nextNudgeAt: null,
           snoozedUntil: null, blockerReason: 'waiting on A', waitingOnMemberId: 'member_a',
