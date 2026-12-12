@@ -29,6 +29,8 @@
     "security:audit": "bun run scripts/security-audit.ts",
     "baileys:watchdog": "bun run scripts/baileys-watchdog.ts",
     "baileys:watchdog:dry": "bun run scripts/baileys-watchdog.ts --dry-run",
+    "post-merge": "bun run scripts/post-merge.ts",
+    "post-merge:dry": "bun run scripts/post-merge.ts --dry-run",
     "gate": "no-mistakes axi",
     "gate:status": "no-mistakes status",
     "gate:doctor": "no-mistakes doctor",

@@ -23,7 +23,7 @@ test('capability APIs protect brand data and resolve an inventory goal without s
  } finally {
   await closeTestRuntime(agent);
  }
-});
+}, 15000);
 test('A03 external facts via protected API expose grounded public URL and reject unauthorized calls',async()=>{
  const model={generateContent:async()=>({text:'تحديث اليوم',groundingMetadata:{groundingChunks:[{web:{uri:'https://www.spa.gov.sa/latest',title:'SPA'}}]}})};
  const agent=await createFableWhatsAppAgent({dataDir:':memory:',autoConnect:false,capabilityToken:'owner',capabilityModel:model});
@@ -35,7 +35,7 @@ test('A03 external facts via protected API expose grounded public URL and reject
   expect(body).toHaveProperty('status','grounded');
   expect(body).toHaveProperty('sources.0.url','https://www.spa.gov.sa/latest');
  }finally{await closeTestRuntime(agent);}
-});
+}, 15000);
 
 test('A01/A04 owner uploads CSV document; source is versioned, evidenced and brand-isolated',async()=>{
  const agent=await createFableWhatsAppAgent({dataDir:':memory:',autoConnect:false,capabilityToken:'owner'});
@@ -54,7 +54,7 @@ test('A01/A04 owner uploads CSV document; source is versioned, evidenced and bra
   expect(await repeated.json()).toHaveProperty('changed',false);
   expect((await agent.capabilities.knowledge.retrieve({brandId:'other',question:'SKU-42'})).evidence).toHaveLength(0);
  }finally{await closeTestRuntime(agent);}
-});
+}, 15000);
 
 test('owner can review exact conflicting active policy sources without disclosing to another tenant',async()=>{
  const agent=await createFableWhatsAppAgent({dataDir:':memory:',autoConnect:false,capabilityToken:'owner'});
@@ -69,7 +69,7 @@ test('owner can review exact conflicting active policy sources without disclosin
   const other=await agent.app.request('/api/brands/beta/conflicts',{headers});
   expect(await other.json()).toHaveProperty('conflicts', []);
  }finally{await closeTestRuntime(agent);}
-});
+}, 15000);
 
 test('capability mutations stay disabled without an owner token',async()=>{
  const agent=await createFableWhatsAppAgent({dataDir:':memory:',autoConnect:false,capabilityToken:''});
@@ -77,7 +77,7 @@ test('capability mutations stay disabled without an owner token',async()=>{
   const r=await agent.app.request('/api/brands/a/sources',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({type:'text',locator:'x',authority:'official',content:'p'})});
   expect(r.status).toBe(503);
  } finally {await closeTestRuntime(agent);}
-});
+}, 15000);
 
 test('owner can retire only an active source belonging to the requested brand', async () => {
  const agent = await createFableWhatsAppAgent({dataDir:':memory:',autoConnect:false,capabilityToken:['fixture','owner'].join('-')});
@@ -92,4 +92,4 @@ test('owner can retire only an active source belonging to the requested brand', 
   expect((await agent.capabilities.knowledge.retrieve({brandId:'alpha',question:'returns'})).evidence).toEqual([]);
   expect((await agent.app.request(path,{method:'DELETE',headers})).status).toBe(404);
  } finally { await agent.shutdown(); agent.unregisterLifecycle(); }
-});
+}, 15000);

@@ -1,6 +1,6 @@
 [test]
 # changelog-site is a separate package with its own dependencies and test script
 # (`bun run changelog:site:test`); the root suite must pass after the root install alone.
-pathIgnorePatterns = ["changelog-site/**", "ui/**"]
+pathIgnorePatterns = ["changelog-site/**", "ui/**", "buck-out/**"]
 # Isolate DATA_DIR in a temp folder so the suite never writes into ./data (#255).
 preload = ["./tests/setup/isolate-data-dir.ts"]

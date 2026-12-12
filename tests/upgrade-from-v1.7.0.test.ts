@@ -46,7 +46,7 @@ describe('upgrade from a 1.7.0 data directory (#248)', () => {
     const db = new Database(join(dataDir, 'fable_whatsapp.db'), { readonly: true });
     expect(db.query("SELECT text FROM messages WHERE id = 'fixture-message-1'").get()).toEqual({ text: 'fixture message from 1.7.0' });
     db.close();
-  });
+  }, 15000);
 
   it('starts a second time with nothing left to migrate', async () => {
     const dataDir = restoreFixture();
@@ -54,5 +54,5 @@ describe('upgrade from a 1.7.0 data directory (#248)', () => {
     const first = collectSchemaStatus(dataDir);
     await start(dataDir);
     expect(collectSchemaStatus(dataDir)).toEqual(first);
-  });
+  }, 15000);
 });

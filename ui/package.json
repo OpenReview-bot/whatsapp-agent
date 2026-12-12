@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test:ui": "node --test tests/*.test.mjs",
+    "test:ui": "node --test --test-concurrency=10 tests/*.test.mjs",
     "astryx": "node node_modules/@astryxdesign/cli/clients/cli/bin/astryx.mjs",
     "shadcn": "shadcn",
     "preview": "vite preview"

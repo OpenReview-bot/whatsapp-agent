@@ -7,3 +7,7 @@ select = ["E", "F", "B", "S", "UP", "SIM", "RUF", "I", "BLE"]
 
 [tool.ruff.lint.per-file-ignores]
 "test_*.py" = ["S101"]
+
+[tool.pytest.ini_options]
+addopts = "-n auto --dist=loadscope"
+
