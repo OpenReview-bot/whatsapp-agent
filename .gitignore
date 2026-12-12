@@ -197,6 +197,8 @@ Thumbs.db
 docs/session-learnings/
 docs/superpowers/
 whatsapp-agent-runtime-spec-*/
+*-sprints/
+sprints/
 
 # Zero-Slop & Environment Hygiene
 agent-kernel/env-vault/
