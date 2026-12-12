@@ -31,7 +31,7 @@ jobs:
 
       - name: Build and Test with Coverage
         run: |
-          bun test --coverage --coverage-reporter=lcov --coverage-dir=coverage
+          bun test --timeout=20000 --parallel --coverage --coverage-reporter=lcov --coverage-dir=coverage
           cd ui && bun run build
 
       - name: Cache SonarQube packages

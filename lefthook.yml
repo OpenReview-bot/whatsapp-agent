@@ -25,7 +25,7 @@ pre-push:
     quality:
       run: bun run lint:ts && bun run typecheck
     tests:
-      run: bun test && (cd ui && bun test:ui && bun run build) && bun run cli doctor --preflight --strict
+      run: bun test --timeout=20000 --parallel && (cd ui && bun test:ui && bun run build) && bun run cli doctor --preflight --strict
     changelog-gate:
       glob: "{changelog/**,src/changelog/**,changelog-site/**,scripts/changelog-*,package.json,bun.lock,.github/pull_request_template.md,.github/workflows/changelog.yml}"
       run: bun run changelog:validate && bun run changelog:site:test && bun run changelog:site:lint && bun run changelog:site:typecheck

@@ -14,6 +14,7 @@ Autonomous engineering agent constitution for `whatsapp-agent`: a production Wha
 - **Zero Credentials & Dynamic Fixtures**: Never persist secrets/OTPs; construct dummy secrets dynamically in tests (`['sk', 'live', ...].join('-')`) to satisfy `BK-AI-SEC-001` ([FL-015](./failure-lessons/015-static-secret-scanner-test-fixtures.md)).
 - **Fail-Closed Model Fallback & Provider Factory**: Fail immediately on 401/403 auth errors; never switch models on auth failures. Resolve model providers via one canonical factory shared across server, CLI, MCP, and doctor ([FL-059](./failure-lessons/059-composition-root-provider-drift-from-deploy-contract.md)).
 - **Canonical Decision Parsing & Fail-Closed Fallback**: Parse all LLM turn outputs through one canonical decision schema (`parseModeratorDecision`), failing closed to human review with zero outbound message on parse errors ([FL-061](./failure-lessons/061-dual-model-parser-divergence-and-unparsed-autopilot-bypass.md)).
+- **Parallel Multi-Core Test Saturation**: All test suites must execute in multi-core parallel mode across all physical/logical CPU cores (`bun test --parallel`, `node --test --test-concurrency=true`, `pytest -n auto --dist=loadscope`, `bun run test:all`); serial test runs without worker saturation are strictly prohibited ([FL-071](./failure-lessons/071-parallel-multi-core-test-saturation-and-worker-isolation.md)).
 
 ### 3. Harness & Tooling Governance
 
@@ -74,8 +75,10 @@ Autonomous engineering agent constitution for `whatsapp-agent`: a production Wha
 - **Full Failure Lessons**: [`failure-lessons/`](./failure-lessons/README.md) | [`docs/session-learnings/AGENTS.md`](./docs/session-learnings/AGENTS.md)
 
 ## Verification Checklist
-- [x] `bun test` (backend test pyramid)
-- [x] `cd ui && bun test:ui` (UI SSR suite)
+
+- [x] `bun test --parallel` (backend test pyramid across all CPU cores)
+- [x] `cd ui && bun test:ui` (UI SSR suite with full thread concurrency)
+- [x] `bun run test:all` (unified multi-core parallel test orchestrator)
 - [x] `cd ui && bun run build` (Vite + TypeScript)
 - [x] `buck2 build //...` (Buck2 monorepo)
 - [x] `bun run security:audit` & `uvx pip-audit -r workers/media-python/requirements.txt`
@@ -83,6 +86,7 @@ Autonomous engineering agent constitution for `whatsapp-agent`: a production Wha
 
 <!-- gate0-preflight:start -->
 ## Gate 0 Preflight & Engineering Invariants
+
 1. **GitHub-First Remote Diff (GitHub >> Local >> GitHub)**: Run `git fetch && git diff HEAD..@{u} -- <file>` and `git pull --rebase` before blind edits. Details in `Failure-lessons/remote-diff-guard.md`.
 2. **Deterministic PreToolUse & Budget Placement**: Enforce `decision: deny` hooks and keep `AGENTS.md` `< 24 KB` ([FL-054](./failure-lessons/054-agents-md-rule-truncation-and-scoped-splitting.md)). Details in `Failure-lessons/passive-hook-weakness.md`.
 3. **Autonomous Capability Routing**: Infer domain and invoke native MCPs/skills without waiting for `@mentions`. Details in `Failure-lessons/autonomous-routing-discipline.md`.

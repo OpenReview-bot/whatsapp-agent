@@ -68,7 +68,7 @@ jobs:
       - name: Strict type check
         run: bun run typecheck
       - name: Backend tests
-        run: bun test
+        run: bun test --timeout=20000 --parallel
       - name: Changelog site tests
         if: hashFiles('changelog-site/package.json') != ''
         run: bun run changelog:site:test

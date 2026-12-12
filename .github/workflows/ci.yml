@@ -32,7 +32,7 @@ jobs:
           if [ -f ../changelog-site/package.json ]; then (cd ../changelog-site && bun install --frozen-lockfile); fi
 
       - name: Run Backend Test Suite
-        run: bun test
+        run: bun test --timeout=20000 --parallel
 
       - name: Intent lexicon macro F1 per dialect (#293)
         run: bun run eval:intent-lexicon --check

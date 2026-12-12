@@ -46,3 +46,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [068-inverted-default-policy-fallthrough-and-unregistered-intent-replies.md](068-inverted-default-policy-fallthrough-and-unregistered-intent-replies.md) - Inverted default policy fallthrough & unregistered intent auto-replies.
 - [069-ungated-whatsapp-group-processing-and-resource-exhaustion.md](069-ungated-whatsapp-group-processing-and-resource-exhaustion.md) - Ungated WhatsApp group processing & resource exhaustion.
 - [070-unversioned-sqlite-schema-evolution-and-silent-migration-failures.md](070-unversioned-sqlite-schema-evolution-and-silent-migration-failures.md) - Unversioned SQLite schema evolution & silent table migration failures.
+- [071-parallel-multi-core-test-saturation-and-worker-isolation.md](071-parallel-multi-core-test-saturation-and-worker-isolation.md) - Parallel multi-core test saturation & isolated worker concurrency.

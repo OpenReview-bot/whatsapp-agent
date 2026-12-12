@@ -74,6 +74,7 @@
 | FL-068 | [Inverted Default Policy Fallthrough & Unregistered Intent Auto-Replies](068-inverted-default-policy-fallthrough-and-unregistered-intent-replies.md) | AI / Policy Authorization & Fail-Closed Safety | Confirmed root cause | Fail-Closed Policy | `src/ai/policy-evaluator.ts`, `src/ai/moderator-agent.ts` |
 | FL-069 | [Ungated WhatsApp Group Processing & Resource Exhaustion](069-ungated-whatsapp-group-processing-and-resource-exhaustion.md) | Ingress / Resource Governance & Group Filtering | Confirmed root cause | Group Gate | `src/agent/group-reply-gate.ts`, `src/server/api.ts` |
 | FL-070 | [Unversioned SQLite Schema Evolution & Silent Table Migration Failures](070-unversioned-sqlite-schema-evolution-and-silent-migration-failures.md) | Database / Schema Versioning & DDL Safety | Confirmed root cause | Migrations Ledger | `src/domain/schema-migrations.ts`, `src/domain/db.ts` |
+| FL-071 | [Parallel Multi-Core Test Saturation & Isolated Worker Concurrency](071-parallel-multi-core-test-saturation-and-worker-isolation.md) | CI/CD / Multi-Core Test Concurrency & Worker Isolation | Confirmed root cause | Parallel Test Orchestrator | `scripts/test-parallel.ts`, `package.json`, `ui/package.json` |
 
 ---
 
@@ -154,3 +155,4 @@
 66. **Fail-Closed Intent Policy Invariant (FL-068)**: Agent permission and safety policies must fail closed; any unrecognized, novel, or unmapped intent must strictly default to holding the response for human review (`draft` / `human`).
 67. **Deterministic Group Pre-Ingress Invariant (FL-069)**: Group chats must evaluate a deterministic pre-ingress policy (`mentions_only`, `never`, `always`) before creating inbound jobs or invoking LLM inference, preventing token waste and unwanted bot interjections.
 68. **Versioned SQLite Schema Migration Invariant (FL-070)**: Embedded SQLite stores evolving across releases must track schema versions in a dedicated `schema_migrations` table with monotonic integer versions and fail closed on any DDL migration failure.
+69. **Multi-Core Parallel Test Saturation Invariant (FL-071)**: All test runners must execute in multi-core parallel mode across all physical/logical CPU cores (`bun test --parallel`, `node --test --test-concurrency=true`, `pytest -n auto --dist=loadscope`). Serial test runs without worker/thread saturation are strictly prohibited.

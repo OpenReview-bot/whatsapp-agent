@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "lint": "oxlint src tests",
     "typecheck": "tsc --noEmit",
-    "test:site": "bun test tests/*.test.tsx"
+    "test:site": "bun test --parallel tests/*.test.tsx"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
