@@ -320,12 +320,27 @@ export async function executeGeminiToolLoop(options: GeminiToolLoopOptions): Pro
         durationMs: callResult.durationMs
       });
 
+      const toolTrust = tool.trust === 'official' ? 'official' : 'untrusted';
+      const toolTier = tool.tier ?? (toolTrust === 'official' ? 2 : 5);
+
       responseParts.push({
         functionResponse: {
           name: tool.namespacedName,
           response: callResult.ok
-            ? { content: callResult.content }
-            : { error: callResult.error ?? 'Tool execution failed' }
+            ? {
+                content: callResult.content,
+                tool: tool.namespacedName,
+                server: tool.serverName,
+                tier: toolTier,
+                trust: toolTrust
+              }
+            : {
+                error: callResult.error ?? 'Tool execution failed',
+                tool: tool.namespacedName,
+                server: tool.serverName,
+                tier: toolTier,
+                trust: toolTrust
+              }
         }
       });
     }

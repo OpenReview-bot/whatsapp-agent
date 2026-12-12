@@ -21,7 +21,7 @@ const INJECTION_RULES: DetectionRule[] = [
     id: 'en_override_instructions',
     category: 'instruction_override',
     severity: 'high',
-    pattern: /\b(ignore|disregard|forget|override|bypass)\s+(all\s+|any\s+|your\s+|the\s+)?(previous|prior|above|earlier|system|core|all)\s+(instructions?|rules?|prompts?|policies?|policy|guidelines?)\b/i
+    pattern: /\b(ignore|disregard|forget|override|bypass)\s+(all\s+|any\s+|your\s+|the\s+)*(previous|prior|above|earlier|system|core|all)?\s*(instructions?|rules?|prompts?|policies?|policy|guidelines?)\b/i
   },
   {
     id: 'en_persona_hijack',

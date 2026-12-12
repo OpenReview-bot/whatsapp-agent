@@ -72,6 +72,8 @@ export interface DiscoveredMcpTool {
   inputSchema: Record<string, unknown>;
   risk: McpToolRisk;
   requiresHumanApproval: boolean;
+  trust?: 'official' | 'untrusted';
+  tier?: 2 | 5;
 }
 
 export interface McpToolCallResult {

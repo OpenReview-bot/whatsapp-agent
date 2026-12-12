@@ -91,9 +91,10 @@ describe('Continual Learning & Feedback Behavioral / Adversarial Suite', () => {
 
     expect(stub.calls.length).toBe(1);
     const sys = stub.calls[0]?.systemInstruction ?? '';
+    const userPrompt = stub.calls[0]?.prompt ?? '';
     expect(sys).toContain('منطقة الإسكندرية');
-    expect(sys).toContain('Customer in Alexandria prefers coastal pickup details first');
-    expect(sys).not.toContain('SECRET_CAIRO_ONLY_TACTIC_DO_NOT_LEAK');
+    expect(userPrompt).toContain('Customer in Alexandria prefers coastal pickup details first');
+    expect(sys + userPrompt).not.toContain('SECRET_CAIRO_ONLY_TACTIC_DO_NOT_LEAK');
 
     memoryStore.close();
   });

@@ -14,6 +14,7 @@ export type ToolDefinition<T = unknown> = {
   kind:'read'|'write';
   scope:string;
   description?:string;
+  trust?:'official'|'untrusted';
   parameters?:ToolObjectSchema;
   /** Optional provider response contract, checked before declaring success. */
   resultSchema?:ToolObjectSchema;
@@ -26,7 +27,7 @@ export interface ToolInvocation {
 }
 type RunRecord={brand_id:string;key:string;workflow_id:string;tool_name:string;input_hash:string;status:string;output_json:string|null;created_at:number};
 type ToolObjectSchema={type:'OBJECT';properties:Record<string,unknown>;required?:string[]};
-type RegisteredTool = Pick<ToolDefinition, 'name'|'kind'|'scope'|'description'|'parameters'|'resultSchema'> & {
+type RegisteredTool = Pick<ToolDefinition, 'name'|'kind'|'scope'|'description'|'parameters'|'resultSchema'|'trust'> & {
   prepare: (value: unknown, context: ToolContext) => {
     execute: () => Promise<unknown>;
     reconcile?: () => Promise<unknown>;
@@ -128,8 +129,8 @@ export class ToolRegistry {
   list(brandId:string):Array<{name:string;kind:'read'|'write';scope:string}> {
     return [...(this.tools.get(brandId)?.values() ?? [])].map(({name,kind,scope})=>({name,kind,scope}));
   }
-  listManifests(brandId:string):Array<{name:string;kind:'read'|'write';scope:string;description:string;parameters?:ToolDefinition['parameters']}> {
-    return [...(this.tools.get(brandId)?.values() ?? [])].map(({name,kind,scope,description,parameters})=>({name,kind,scope,description:description??name,parameters}));
+  listManifests(brandId:string):Array<{name:string;kind:'read'|'write';scope:string;description:string;parameters?:ToolDefinition['parameters'];trust?:'official'|'untrusted'}> {
+    return [...(this.tools.get(brandId)?.values() ?? [])].map(({name,kind,scope,description,parameters,trust})=>({name,kind,scope,description:description??name,parameters,trust}));
   }
   async run(invocation:ToolInvocation):Promise<ToolResult> {
     const tool=this.tools.get(invocation.brandId)?.get(invocation.toolName);
