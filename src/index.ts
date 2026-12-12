@@ -379,13 +379,16 @@ export async function createFableWhatsAppAgent(options: {
           sse.broadcast('new_draft', result.draftCreated);
         }
 
-        if (result.shouldSendImmediately && result.decision.replyText) {
+        // #333: an acknowledgement can be a reaction with no text; it is delivered on its own.
+        if (result.shouldSendImmediately && (result.decision.replyText || result.decision.suggestedReaction)) {
           await rateLimiter.enqueue(fusedMsg.chatId, async () => {
             const sendIntents = deferredServices.sendIntents;
             if (!sendIntents) throw new Error('SendIntentService not initialized');
 
             // 1. #329: the reaction is a ledgered send; it is recorded only after the transport accepted it.
             const emoji = result.decision.suggestedReaction;
+            // #333: true only when the ledger proves the reaction never left; an uncertain send may have arrived.
+            let reactionNotSent = false;
             if (emoji) {
               try {
                 const reaction = await sendIntents.sendReaction({
@@ -398,16 +401,25 @@ export async function createFableWhatsAppAgent(options: {
                   replyToMessageId: fusedMsg.id,
                   policyRevision: moderatorAgent.getPolicy().version
                 });
+                reactionNotSent = reaction.intent.state === 'failed';
                 if (reaction.intent.state !== 'accepted') {
                   logEvent('warn', 'reaction_delivery_pending', { state: reaction.intent.state });
                 }
               } catch (err) {
+                reactionNotSent = true;
                 logEvent('warn', 'reaction_delivery_failed', { error: describeError(err) });
               }
             }
 
+            // #333: an acknowledgement whose reaction could not be delivered is answered in a few words.
+            const replyText = result.decision.replyText
+              ?? (reactionNotSent ? result.decision.acknowledgement?.fallbackText ?? '' : '');
+            if (!replyText) {
+              sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+              return;
+            }
+
             // 2. Decide between Voice Note (PTT) vs Split Text Bubbles
-            const replyText = result.decision.replyText ?? '';
             if (result.decision.sendAsVoiceNote && voiceTransportReady) {
               const voiceResult = await sendIntents.sendVoice({
                 sourceKind: 'autopilot',
@@ -652,7 +664,7 @@ export async function createFableWhatsAppAgent(options: {
           chat: hashChatId(event.chatId), outcome: audio
         });
       }
-      await handleInboundMessage(message, {
+      await handleInboundMessage(event.quotedMessageId ? { ...message, replyToId: event.quotedMessageId } : message, {
         historical: false,
         // This callback is reached only after signature, WABA and phone-number checks.
         replyContext: event.replyContext ?? 'standalone',
@@ -673,7 +685,8 @@ export async function createFableWhatsAppAgent(options: {
         text: event.text,
         timestamp: event.timestampMs,
         isFromMe: false,
-        type: 'text'
+        type: 'text',
+        ...(event.quotedMessageId ? { replyToId: event.quotedMessageId } : {})
       }, {
         historical: false,
         // This callback is reached only after signature, WABA and phone-number checks.

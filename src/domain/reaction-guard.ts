@@ -46,6 +46,8 @@ const NEGATIVE = new RegExp(
   `(?<![\\p{L}\\p{N}])(?:${ARABIC_PREFIX}(?:${NEGATIVE_ARABIC.map(escape).join('|')})` +
   `|(?:${NEGATIVE_ENGLISH.map(escape).join('|')})(?:s|es|d|ed|led|ing|ling|ation|ations)?)(?![\\p{L}\\p{N}])`, 'iu'
 );
+/** True when the text mentions a complaint, a late or damaged order, money trouble, a cancellation or a loss. */
+export const mentionsTrouble = (text: string): boolean => NEGATIVE.test(text);
 /** A clear sign the customer is laughing; words for "joke" are left out because they are often negated. */
 const JOKE = /(?:ه{3,}|😂|🤣|😆|😅|(?<![\p{L}])(?:lol|lmao|haha+)(?![\p{L}]))/iu;
 

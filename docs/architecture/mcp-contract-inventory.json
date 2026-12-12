@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 114,
-      "toolListJsonBytes": 45674,
+      "toolListJsonBytes": 45737,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -220,7 +220,7 @@
         "funnelEngine"
       ],
       "count": 115,
-      "toolListJsonBytes": 46307,
+      "toolListJsonBytes": 46370,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -348,7 +348,7 @@
         "funnelEngine"
       ],
       "count": 115,
-      "toolListJsonBytes": 46307,
+      "toolListJsonBytes": 46370,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -474,7 +474,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 114,
-      "toolListJsonBytes": 45674,
+      "toolListJsonBytes": 45737,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -599,7 +599,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 114,
-      "toolListJsonBytes": 45674,
+      "toolListJsonBytes": 45737,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -5510,7 +5510,7 @@
       },
       "schema": {
         "name": "whatsapp_update_persona_settings",
-        "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, policy.defaultAction, policy.minConfidence, policy.rules).",
+        "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, policy.defaultAction, policy.minConfidence, policy.rules).",
         "inputSchema": {
           "type": "object",
           "properties": {

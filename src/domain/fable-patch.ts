@@ -570,6 +570,7 @@ export function getFablePatchJsonSchema(): Record<string, unknown> {
               minTypingDelayMs: { type: 'integer', minimum: 0, maximum: 60000 },
               maxTypingDelayMs: { type: 'integer', minimum: 0, maximum: 60000 },
               reactions: { enum: ['on', 'off'] },
+              acknowledgements: { enum: ['off', 'reaction_preferred', 'short_text_preferred'] },
             },
           },
           policy: {

@@ -69,11 +69,11 @@ export type MetaCloudWebhookEvent =
   | { kind: 'receipt'; chatId: string; nativeMessageId: string; status: 'sent' | 'delivered' | 'read' }
   | { kind: 'delivery_failed'; chatId: string; nativeMessageId: string }
   | { kind: 'inbound_text'; chatId: string; nativeMessageId: string; text: string; timestampMs: number;
-    replyContext?: 'quoted' | 'unknown' }
+    replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string }
   // #259: inbound audio, image, video and document messages. The media bytes stay
   // on Meta until the runtime downloads them with downloadMedia(mediaId).
   | { kind: 'inbound_media'; chatId: string; nativeMessageId: string; timestampMs: number;
-    media: MetaCloudInboundMedia; replyContext?: 'quoted' | 'unknown' }
+    media: MetaCloudInboundMedia; replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string }
   // WA-024: structurally valid content the transport does not support is surfaced
   // explicitly instead of being silently dropped.
   | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string };
@@ -645,18 +645,20 @@ export class MetaCloudApi {
           const replyContext = message && Object.hasOwn(message, 'context')
             ? typeof context?.id === 'string' && META_MESSAGE_ID.test(context.id) ? 'quoted' : 'unknown'
             : undefined;
+          // #333: the id of the message the customer replied to, so a quoted answer is read as one.
+          const quoted = replyContext === 'quoted' && typeof context?.id === 'string' ? { quotedMessageId: context.id } : {};
           const media = message ? parseInboundMedia(messageType, message) : null;
           if (media) {
             events.push({
               kind: 'inbound_media', chatId: `${messageFrom}@s.whatsapp.net`,
               nativeMessageId: messageId, timestampMs, media,
-              ...(replyContext ? { replyContext } : {})
+              ...(replyContext ? { replyContext } : {}), ...quoted
             });
           } else if (messageType === 'text' && typeof text?.body === 'string' && text.body) {
             events.push({
               kind: 'inbound_text', chatId: `${messageFrom}@s.whatsapp.net`,
               nativeMessageId: messageId, text: text.body, timestampMs,
-              ...(replyContext ? { replyContext } : {})
+              ...(replyContext ? { replyContext } : {}), ...quoted
             });
           } else {
             events.push({

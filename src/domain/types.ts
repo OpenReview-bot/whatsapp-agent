@@ -176,6 +176,23 @@ export interface AgentDecision {
   temporalEnvelope?: TemporalEnvelopeTrace;
   temporalAudit?: TemporalAuditTrace;
   securityAlert?: SecurityAlertTrace;
+  /** #333: set when a closing turn was answered by code with a reaction or a couple of words. */
+  acknowledgement?: AcknowledgementTrace;
+}
+
+/** #333: what kind of closing message the customer sent. */
+export type ClosingKind = 'thanks' | 'ok' | 'hold' | 'emoji_only';
+/** #333: how the owner wants closing messages answered; 'off' sends them to the model as before. */
+export type AcknowledgementPreference = 'off' | 'reaction_preferred' | 'short_text_preferred';
+export interface AcknowledgementTrace {
+  kind: ClosingKind;
+  /**
+   * 'none': the agent had already acknowledged, so the thread is left closed.
+   * 'held': the owner's acknowledgement rule sends nothing (ignore) or hands the chat to a person.
+   */
+  mode: 'reaction' | 'short_text' | 'none' | 'held';
+  /** With a reaction: the short text to send instead if the reaction cannot be delivered. */
+  fallbackText?: string;
 }
 
 export interface PolicyRule {
@@ -220,6 +237,8 @@ export interface ModeratorPersona {
   disclosure?: DisclosurePolicy;
   /** #329: the owner can turn emoji reactions off entirely; on by default. */
   reactions?: 'on' | 'off';
+  /** #333: answer thanks, "تمام", "ثواني" and friendly emoji without a model call; off by default. */
+  acknowledgements?: AcknowledgementPreference;
 }
 
 export type DisclosureMode = 'off' | 'first_message' | 'always_signature';

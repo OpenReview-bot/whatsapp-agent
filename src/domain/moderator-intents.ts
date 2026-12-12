@@ -8,5 +8,8 @@ export type ModeratorIntent = typeof MODERATOR_INTENTS[number];
 export const isModeratorIntent = (value: unknown): value is ModeratorIntent =>
   MODERATOR_INTENTS.some((intent) => intent === value);
 
-/** Intents a policy rule may name: every offered intent, or '*' for all of them. */
-export const POLICY_RULE_INTENTS: readonly string[] = [...MODERATOR_INTENTS, '*'];
+/** #333: closing turns answered in code; the model is not offered this intent. */
+export const ACKNOWLEDGEMENT_INTENT = 'acknowledgement';
+
+/** Intents a policy rule may name: every offered intent, acknowledgements, or '*' for all of them. */
+export const POLICY_RULE_INTENTS: readonly string[] = [...MODERATOR_INTENTS, ACKNOWLEDGEMENT_INTENT, '*'];

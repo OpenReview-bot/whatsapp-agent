@@ -13,7 +13,7 @@ const CONFIG = {
   webhookVerifyToken: 'integration-test-verify-token'
 };
 
-function signedInbound(messageId: string, phone: string, text: string): { body: string; signature: string } {
+function signedInbound(messageId: string, phone: string, text: string, quotedId?: string): { body: string; signature: string } {
   const body = JSON.stringify({
     object: 'whatsapp_business_account',
     entry: [{
@@ -28,7 +28,8 @@ function signedInbound(messageId: string, phone: string, text: string): { body: 
             from: phone,
             timestamp: String(Math.floor(Date.now() / 1000)),
             type: 'text',
-            text: { body: text }
+            text: { body: text },
+            ...(quotedId ? { context: { from: CONFIG.phoneNumberId, id: quotedId } } : {})
           }]
         }
       }]
@@ -89,6 +90,25 @@ describe('B2 Meta runtime composition', () => {
       expect((await status.json()).transportMode).toBe('meta-cloud');
       const connect = await agent.app.request('/api/connect', { method: 'POST', body: '{}' });
       expect(connect.status).toBe(409);
+    } finally {
+      await closeTestRuntime(agent);
+    }
+  });
+
+  test('keeps the id of the message a customer replied to (#333)', async () => {
+    const agent = await createFableWhatsAppAgent({
+      dataDir: ':memory:', autoConnect: false, capabilityAutopilotBrandId: 'store', transport: 'meta-cloud', metaCloud: { config: CONFIG }
+    });
+    const phone = '201011122333';
+    try {
+      const signed = signedInbound('wamid.runtime-quoted-1', phone, 'تمام', 'wamid.agent-question-1');
+      const accepted = await agent.app.request('/webhooks/meta', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-hub-signature-256': signed.signature },
+        body: signed.body
+      });
+      expect(accepted.status).toBe(200);
+      expect(agent.memoryStore.getMessage(phone + '@s.whatsapp.net', 'wamid.runtime-quoted-1')?.replyToId).toBe('wamid.agent-question-1');
     } finally {
       await closeTestRuntime(agent);
     }
