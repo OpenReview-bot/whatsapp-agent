@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.11.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.10.0...v1.11.0) (2026-12-12)
+
+
+### Features
+
+* **agent:** answer closing turns with a reaction or two words and no model call ([#387](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/387)) ([f294a71](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/f294a71c68e6c6050d7a306c1dae6fd04c34fa01))
+* **agent:** decide by rules when the mediator steps into a wait on a colleague ([#386](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/386)) ([b5a9fac](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/b5a9facc7c1987172ae492a7fc942693f98bea14))
+* **agent:** hold prices, discounts and promises in moderator replies for the owner ([#381](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/381)) ([81d57d6](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/81d57d69738ab98b5ad8f891c4899575506933e9))
+* **agent:** keep the owner's edits to executive drafts for the executive assistant ([#389](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/389)) ([4c69533](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/4c6953386f5359258396f06d3eb74a1ea1c3da9f))
+* **ci:** add automated post-merge guardian and failure lesson auditor ([#385](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/385)) ([66f3208](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/66f32083e25993c768660be38179fe54425eb428))
+* **ci:** monitor baileys upstream releases and dispatch agent directives ([#380](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/380)) ([874ee69](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/874ee69bfecde183fc6e7840e3a59a8e1189e39a))
+* **funnel:** score leads and churn from signed dialect evidence ([#293](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/293)) ([#390](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/390)) ([bde808a](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/bde808ab1b15a573f46c20f4b75c50c32f3ac7af))
+* **persistence:** back up and restore the data directory from the CLI ([#249](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/249)) ([#392](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/392)) ([828a60e](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/828a60e54654771bc668bb35c383f4eaeb3a5ed3))
+* **persistence:** version the Team Coordinator modules and test an upgrade from 1.7.0 ([#383](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/383)) ([d9e621a](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/d9e621a1453418846c531bac81064fbae9c1efb1))
+* **worker:** replan follow-ups from the customer's reply and widen opt-out ([#291](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/291)) ([#391](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/391)) ([1e3bdb8](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/1e3bdb8559e26a6fed0890a89c8dbe6a3fd7faa3))
+
+
+### Code Refactoring
+
+* **persistence:** name every runtime data file in one registry ([#388](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/388)) ([84fc1f5](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/84fc1f5c65ed61a2277640b7b113576c0879cb66))
+* **persistence:** open every SQLite connection through one datastore module ([#384](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/384)) ([5c0042a](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/5c0042ad49fa49c514445d1ab47958c3cb1a7d38))
+
 ## [1.10.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.9.2...v1.10.0) (2026-12-12)
 
 
