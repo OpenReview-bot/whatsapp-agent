@@ -1,4 +1,5 @@
-import {test,expect} from 'bun:test';
+import {describe,test,expect} from 'bun:test';
+import {Database} from 'bun:sqlite';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -50,4 +51,29 @@ test('reply cancels scheduled nudges; unrelated brand remains independent',()=>{
  expect(store.get(a)?.status).toBe('cancelled');
  expect(store.get(b)?.status).toBe('scheduled');
  store.close();
+});
+
+describe('follow-up store: opt-out phrase column (#291)', () => {
+  test('a database from before the column gains it and keeps its opt-outs', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'followups-v1-'));
+    const dbPath = join(dir, 'agent-followups.sqlite');
+    try {
+      const first = new FollowUpStore({ dbPath });
+      first.optOut('brand-a', 'contact-old');
+      first.close();
+      const raw = new Database(dbPath);
+      raw.run('ALTER TABLE engagement_optouts DROP COLUMN matched_phrase');
+      raw.run("DELETE FROM schema_migrations WHERE store = 'followups' AND version = 2");
+      raw.close();
+
+      const reopened = new FollowUpStore({ dbPath });
+      expect(reopened.isOptedOut('brand-a', 'contact-old')).toBe(true);
+      expect(reopened.optOutPhrase('brand-a', 'contact-old')).toBeUndefined();
+      reopened.applyReplyDisposition('brand-a', 'contact-new', { kind: 'opt_out', phrase: 'stop' });
+      expect(reopened.optOutPhrase('brand-a', 'contact-new')).toBe('stop');
+      reopened.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

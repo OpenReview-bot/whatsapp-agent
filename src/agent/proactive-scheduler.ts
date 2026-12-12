@@ -1,4 +1,7 @@
 import type { FollowUpEvaluation, FollowUpStore, FollowUpTrigger } from './follow-ups';
+import { classifyReplyForPendingActions } from './reply-replanning';
+
+const RETRY_DEFERRAL_MS = 15 * 60_000;
 
 /**
  * S01 must persist the template intent before an official Meta Cloud network call.
@@ -182,7 +185,7 @@ export class ProactiveEngagementScheduler {
           if (status === 'skipped') {
             if (this.deps.store.cancel(trigger.triggerId, decision.reason)) this.emit('engagement.skipped', trigger.triggerId);
           } else {
-            this.deps.store.deferUntil(trigger.triggerId, now + 15 * 60_000, decision.reason);
+            this.deps.store.deferUntil(trigger.triggerId, decision.until ?? now + RETRY_DEFERRAL_MS, decision.reason);
           }
           results.push({ triggerId: trigger.triggerId, status, reason: decision.reason });
           continue;
@@ -194,7 +197,7 @@ export class ProactiveEngagementScheduler {
           continue;
         }
       } catch {
-        this.deps.store.deferUntil(trigger.triggerId, now + 15 * 60_000, 'eligibility_unavailable');
+        this.deps.store.deferUntil(trigger.triggerId, now + RETRY_DEFERRAL_MS, 'eligibility_unavailable');
         results.push({ triggerId: trigger.triggerId, status: 'deferred', reason: 'eligibility_unavailable' });
         continue;
       }
@@ -215,7 +218,7 @@ export class ProactiveEngagementScheduler {
       });
       if (outcome.status === 'sent') this.emit('engagement.sent', trigger.triggerId);
       if (outcome.status === 'skipped' && this.deps.store.cancel(trigger.triggerId, outcome.reason ?? 'policy_denied')) this.emit('engagement.skipped', trigger.triggerId);
-      if (outcome.status === 'deferred') this.deps.store.deferUntil(trigger.triggerId, now + 15 * 60_000, outcome.reason ?? 'deferred');
+      if (outcome.status === 'deferred') this.deps.store.deferUntil(trigger.triggerId, outcome.until ?? now + RETRY_DEFERRAL_MS, outcome.reason ?? 'deferred');
       results.push({ triggerId: trigger.triggerId, status: outcome.status, reason: outcome.reason });
     }
     return results;
@@ -257,12 +260,23 @@ export class ProactiveEngagementScheduler {
   }
 
   /** Called by the inbound owner coordinator after brand/contact reconciliation. */
-  onCustomerMessage(input: { brandId: string; contactId: string; text: string }): void {
-    const normalized = input.text.normalize('NFKC').trim().toLocaleLowerCase('en');
-    const optsOut = new Set(['stop', 'unsubscribe', 'cancel updates', 'إلغاء الاشتراك', 'الغاء الاشتراك', 'وقف الرسائل', 'أوقف الرسائل', 'اوقف الرسائل']);
-    const affected = optsOut.has(normalized)
-      ? this.deps.store.optOut(input.brandId, input.contactId)
-      : this.deps.store.onCustomerReply(input.brandId, input.contactId);
+  onCustomerMessage(input: {
+    brandId: string;
+    contactId: string;
+    text: string;
+    /** When the customer sent it; a requested delay counts from here. */
+    now?: number;
+    /** When it reached us; an ask whose time has passed by then is stale. */
+    receivedAt?: number;
+    historical?: boolean;
+  }): void {
+    const classified = classifyReplyForPendingActions(input.text, input.now ?? Date.now());
+    // A message replayed from history still opts out or withdraws, but an old
+    // "call me tomorrow" says nothing about tomorrow from now.
+    // An ask that arrives after the time it named (a late webhook retry) is a plain reply.
+    const stale = classified.kind === 'reschedule' && (input.historical || classified.dueAt <= (input.receivedAt ?? Date.now()));
+    const disposition = stale ? { kind: 'keep_cancelled' as const, reason: 'customer_replied' as const } : classified;
+    const affected = this.deps.store.applyReplyDisposition(input.brandId, input.contactId, disposition);
     for (const triggerId of affected) this.emit('engagement.replied', triggerId);
   }
 }

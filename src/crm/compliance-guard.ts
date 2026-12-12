@@ -1,23 +1,6 @@
-export const META_SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
+import { detectOptOut } from '../agent/reply-replanning';
 
-const OPT_OUT_KEYWORDS = new Set([
-  'stop',
-  'stopall',
-  'unsubscribe',
-  'cancel',
-  'end',
-  'quit',
-  'optout',
-  'opt-out',
-  'berhenti',
-  'batal',
-  'keluar',
-  'توقف',
-  'ايقاف',
-  'إيقاف',
-  'الغاء',
-  'إلغاء',
-]);
+export const META_SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface ReplyWindowStatus {
   within24h: boolean;
@@ -69,16 +52,12 @@ export function getReplyWindowStatus(lastInboundAtMs: number, now: number = Date
 }
 
 /**
- * Detects exact-intent multilingual STOP / opt-out messages without false positives on longer sentences.
+ * Detects a STOP / opt-out message: a one-word opt-out with only politeness
+ * around it ("Stop please"), or an opt-out phrase anywhere ("بطلوا تبعتولي")
+ * that no negation governs. The rule lives in agent/reply-replanning.
  */
 export function isOptOutMessage(text: string): boolean {
-  const normalized = text
-    .trim()
-    .toLowerCase()
-    .replace(/[.!?؟,،]+$/g, '')
-    .trim();
-  if (!normalized) return false;
-  return OPT_OUT_KEYWORDS.has(normalized);
+  return detectOptOut(text) !== null;
 }
 
 /**
