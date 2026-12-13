@@ -3,7 +3,7 @@ import { SQL } from 'bun';
 
 const supabaseUrl = process.env.SUPABASE_URL || '';
 const supabaseKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || '';
-const databaseUrl = process.env.DATABASE_TRANSACTION_URL || process.env.DATABASE_URL || '';
+const databaseUrl = process.env.DATABASE_URL || process.env.DATABASE_TRANSACTION_URL || '';
 
 let cachedClient: SupabaseClient | null = null;
 let cachedSql: SQL | null = null;
@@ -75,6 +75,7 @@ export async function testDatabaseConnection() {
       throw new Error('Postgres returned an invalid version response');
     } catch (err: unknown) {
       results.error = `Postgres Wire error: ${err instanceof Error ? err.message : String(err)}`;
+      cachedSql = null;
       if (attempt < 3) {
         await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
       }

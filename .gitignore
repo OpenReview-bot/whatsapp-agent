@@ -105,6 +105,9 @@ __pycache__/
 htmlcov/
 .ruff_cache/
 .mypy_cache/
+.uv/
+uv.lock
+workers/media-python/uv.lock
 
 # Quality, Linter & Cache Tools
 # .qlty/.gitignore keeps tool caches local while allowing versioned configuration.
@@ -159,6 +162,8 @@ Thumbs.db
 
 # Agent Runtimes & Local Machine Artifacts
 .ai/
+.worktrees/
+**/.worktrees/
 /.worktrees/
 .agentic-tdd-work-order.md
 .aegis/
