@@ -30,13 +30,19 @@ async function hasTable(db: PGlite, name: string): Promise<boolean> {
 describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
   const table = hasTable;
 
-  test('migrations apply 001 and 002, are idempotent, and refuse a newer schema', async () => {
+  test('migrations apply 001, 002 and 003, are idempotent, and refuse a newer schema', async () => {
     const db = new PGlite();
     const first = await migratePostgres(pgClient(db));
-    expect(first).toEqual({ applied: true, version: 2 });
+    expect(first).toEqual({ applied: true, version: 3 });
     expect(await table(db, 'schema_migrations')).toBe(true);
     expect(await table(db, 'knowledge_chunks')).toBe(true);
     expect(await table(db, 'learning_states')).toBe(true);
+    expect(await table(db, 'conversation_lifecycle_events')).toBe(true);
+    const lifecycleColumns = await db.query<{ column_name: string }>(
+      "SELECT column_name FROM information_schema.columns WHERE table_schema = 'wa_agent' AND table_name = 'chats'",
+    );
+    expect(lifecycleColumns.rows.map((row) => row.column_name)).toContain('conversation_status');
+    expect(lifecycleColumns.rows.map((row) => row.column_name)).toContain('first_response_at');
     expect((await migratePostgres(pgClient(db))).applied).toBe(false);
     await db.query('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES (99, 1)');
     const error: unknown = await migratePostgres(pgClient(db)).catch((cause: unknown) => cause);

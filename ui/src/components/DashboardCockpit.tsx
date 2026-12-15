@@ -599,11 +599,11 @@ export function DashboardCockpit() {
     );
   };
 
-  const handleChangeStatus = async (status: ConversationStatus) => {
+  const handleChangeStatus = async (nextStatus: ConversationStatus) => {
     if (!selectedChatId) return;
-    await api.setConversationStatus(selectedChatId, status);
+    await api.setConversationStatus(selectedChatId, nextStatus);
     setChats((prev) =>
-      prev.map((c) => (c.id === selectedChatId ? { ...c, conversationStatus: status } : c))
+      prev.map((c) => (c.id === selectedChatId ? { ...c, conversationStatus: nextStatus } : c))
     );
   };
 

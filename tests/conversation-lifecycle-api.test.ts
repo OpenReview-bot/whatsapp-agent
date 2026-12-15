@@ -1,13 +1,10 @@
 import { afterEach, expect, test } from 'bun:test';
-import { VoiceSynthesizer } from '../src/ai/voice-synthesizer';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
-
-void VoiceSynthesizer;
 
 const stores: MemoryStore[] = [];
 const CHAT = '201000000001@s.whatsapp.net';
@@ -28,8 +25,27 @@ afterEach(() => {
   for (const store of stores.splice(0)) store.close();
 });
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 async function json(res: Response): Promise<Record<string, unknown>> {
-  return (await res.json()) as Record<string, unknown>;
+  const body: unknown = await res.json();
+  if (!isRecord(body)) throw new Error('Expected a JSON object response');
+  return body;
+}
+
+function records(value: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(value)) throw new Error('Expected a JSON array');
+  return value.map((item) => {
+    if (!isRecord(item)) throw new Error('Expected JSON objects in array');
+    return item;
+  });
+}
+
+function record(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) throw new Error('Expected a JSON object');
+  return value;
 }
 
 test('#419 chats list exposes lifecycle fields and filters by status/assignee/attention', async () => {
@@ -40,20 +56,20 @@ test('#419 chats list exposes lifecycle fields and filters by status/assignee/at
   memoryStore.assignConversation(CHAT, 'owner');
 
   const all = await json(await app.request('/api/chats'));
-  const chats = all.chats as Array<Record<string, unknown>>;
+  const chats = records(all.chats);
   expect(chats.length).toBe(2);
   expect(chats.find((c) => c.id === CHAT)?.conversationStatus).toBe('open');
   expect(chats.find((c) => c.id === CHAT)?.assignee).toBe('owner');
   expect(chats.find((c) => c.id === CHAT2)?.conversationStatus).toBe('resolved');
 
   const resolved = await json(await app.request('/api/chats?status=resolved'));
-  expect((resolved.chats as unknown[]).length).toBe(1);
+  expect(records(resolved.chats).length).toBe(1);
 
   const attention = await json(await app.request('/api/chats?needsAttention=1&unassigned=1'));
-  expect((attention.chats as unknown[]).length).toBe(0);
+  expect(records(attention.chats).length).toBe(0);
 
   const mine = await json(await app.request('/api/chats?assignee=owner'));
-  expect((mine.chats as unknown[]).length).toBe(1);
+  expect(records(mine.chats).length).toBe(1);
 
   const bad = await app.request('/api/chats?status=closed');
   expect(bad.status).toBe(400);
@@ -108,7 +124,7 @@ test('#419 lifecycle endpoint returns the chat and its audit events; overview ca
   memoryStore.setConversationStatus(CHAT, 'resolved');
 
   const lifecycle = await json(await app.request(`/api/chats/${encodeURIComponent(CHAT)}/lifecycle`));
-  const events = lifecycle.events as Array<Record<string, unknown>>;
+  const events = records(lifecycle.events);
   expect(events.some((e) => e.kind === 'first_inbound')).toBe(true);
   expect(events.some((e) => e.kind === 'first_response')).toBe(true);
   expect(events.some((e) => e.kind === 'status_changed')).toBe(true);
@@ -117,8 +133,7 @@ test('#419 lifecycle endpoint returns the chat and its audit events; overview ca
   expect(missing.status).toBe(404);
 
   const overview = await json(await app.request('/api/crm/overview'));
-  const conversations = (overview.overview as Record<string, unknown>).conversations as Record<string, unknown>;
-  expect(conversations).toBeDefined();
-  expect((conversations.statusCounts as Record<string, number>).resolved).toBe(1);
-  expect((conversations.firstResponse as Record<string, number>).averageMs).toBe(2000);
+  const conversations = record(record(overview.overview).conversations);
+  expect(record(conversations.statusCounts).resolved).toBe(1);
+  expect(record(conversations.firstResponse).averageMs).toBe(2000);
 });
