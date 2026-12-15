@@ -1,5 +1,6 @@
 import type { CreateBroadcastInput } from '../../agent/broadcast-orchestrator';
 import { isAudienceFilter, isRichContent } from '../../domain/broadcast-store';
+import { describeMetaTemplate } from '../../domain/meta-template-lifecycle';
 import { isTemplateVariableValuesByChatId } from '../../domain/template-variables';
 import {
   type McpToolDefinition,
@@ -141,6 +142,35 @@ export const broadcastTools: McpToolDefinition[] = [
       else throw new Error('action must be approve, pause, or cancel');
       if (!campaign) throw new Error(`Broadcast campaign ${id} not found`);
       return { campaign };
+    },
+  },
+  {
+    name: 'whatsapp_list_meta_templates',
+    description: 'List synced Meta message templates with normalized lifecycle status, sendability, and last-sync state.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      if (ctx.broadcastOrchestrator) return ctx.broadcastOrchestrator.listMetaTemplates();
+      // Read-only standalone mode has no orchestrator; read the synced store directly.
+      const templateStore = ctx.memoryStore.getMetaTemplateStore();
+      const sync = templateStore.getSyncState();
+      return {
+        templates: templateStore.listTemplates().map((record) => describeMetaTemplate(record, sync, Date.now())),
+        sync: sync ?? null,
+      };
+    },
+  },
+  {
+    name: 'whatsapp_sync_meta_templates',
+    description: 'Sync Meta message templates and their approval lifecycle from the WhatsApp Business Account.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const orchestrator = requireService(ctx.broadcastOrchestrator, 'Broadcast orchestrator');
+      const result = await orchestrator.syncMetaTemplates();
+      return { ...result, ...orchestrator.listMetaTemplates() };
     },
   },
   {

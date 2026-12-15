@@ -90,6 +90,21 @@ export function registerBroadcastRoutes(
     }
   });
 
+  // #417: synced Meta template lifecycle. Registered before /:id so
+  // "templates" is never read as a campaign id.
+  app.get('/api/broadcasts/templates', (c) => {
+    return c.json(deps.orchestrator.listMetaTemplates());
+  });
+
+  app.post('/api/broadcasts/templates/sync', async (c) => {
+    try {
+      const result = await deps.orchestrator.syncMetaTemplates();
+      return c.json({ ...result, ...deps.orchestrator.listMetaTemplates() });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'Meta template sync failed' }, 502);
+    }
+  });
+
   app.get('/api/broadcasts/:id', (c) => {
     const id = c.req.param('id');
     const campaign = deps.store.getCampaign(id);

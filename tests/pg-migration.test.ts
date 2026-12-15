@@ -63,7 +63,7 @@ describe('PostgreSQL migration contract', () => {
       store.saveMessage({id:'m-1',chatId:'123@s.whatsapp.net',sender:'123',text:'مرحبا',timestamp:1760000000000,isFromMe:false,type:'text'});
       store.close();
       // Exercise the original 16-table importer against its historical source contract.
-      // Current SQLite also creates S01, WA-005, learning, WCF, broadcast, and enterprise memory tables, all deliberately
+      // Current SQLite also creates S01, WA-005, learning, WCF, broadcast, Meta template lifecycle, and enterprise memory tables, all deliberately
       // excluded from this legacy fixture so the fingerprint assertion stays valid.
       const historical = new Database(join(data, 'fable_whatsapp.db'));
       historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
@@ -74,6 +74,7 @@ describe('PostgreSQL migration contract', () => {
         'learning_states', 'learning_reflections',
         'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
         'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+        'meta_templates', 'meta_template_sync_state',
         'memory_graph_versions', 'memory_exclusive_relations',
         'memory_relationships', 'memory_entities', 'enterprise_memories',
         'kg_edges', 'kg_entities', 'entity_aspects',

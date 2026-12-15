@@ -59,6 +59,8 @@ export interface BroadcastRichContent {
   templateLanguage?: string;
   templateHeaderMediaType?: 'image' | 'video' | 'document';
   templateHeaderMediaUrl?: string;
+  /** Binding for the {{1}} variable of a TEXT template header. */
+  templateHeaderVariable?: TemplateVariableBinding;
   templateButtons?: BroadcastTemplateButton[];
   /** Known Meta template body text (with {{1}} placeholders) used to validate the variable count. */
   templateBody?: string;

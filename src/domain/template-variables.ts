@@ -34,7 +34,7 @@ export class TemplateVariableError extends Error {
   readonly variableIndex?: number;
   readonly variableName?: string;
 
-  constructor(message: string, variable?: { index: number; name?: string }) {
+  constructor(message: string, variable?: { index?: number; name?: string }) {
     super(message);
     this.name = 'TemplateVariableError';
     this.variableIndex = variable?.index;
@@ -156,20 +156,59 @@ function contactFieldValue(field: TemplateContactField, contact: TemplateVariabl
   }
 }
 
-function normalizeParameter(value: string, index: number, name: string): string {
+function normalizeParameter(value: string, index: number, name: string, maxLength = MAX_TEMPLATE_PARAMETER_LENGTH): string {
   // Meta rejects template parameters containing newlines, tabs, or long
   // whitespace runs; collapse them instead of failing an otherwise good value.
   const normalized = value.replace(/\s+/g, ' ').trim();
   if (!normalized) {
     throw new TemplateVariableError(`Missing template variable ${variableLabel(index, name)}`, { index, name });
   }
-  if (normalized.length > MAX_TEMPLATE_PARAMETER_LENGTH) {
+  if (normalized.length > maxLength) {
     throw new TemplateVariableError(
-      `Template variable ${variableLabel(index, name)} exceeds ${MAX_TEMPLATE_PARAMETER_LENGTH} characters`,
+      `Template variable ${variableLabel(index, name)} exceeds ${maxLength} characters`,
       { index, name }
     );
   }
   return normalized;
+}
+
+/** A candidate value: whitespace-only counts as absent; overlong is an operator error. */
+function candidateParameter(
+  value: string | undefined, index: number, name: string, maxLength: number
+): string | undefined {
+  if (value === undefined || !value.replace(/\s+/g, ' ').trim()) return undefined;
+  return normalizeParameter(value, index, name, maxLength);
+}
+
+function isContactFieldName(name: string): name is TemplateContactField {
+  return (CONTACT_FIELDS as readonly string[]).includes(name);
+}
+
+/**
+ * Resolves one binding for one recipient. Precedence, highest first:
+ * explicit values (per-recipient values are merged over campaign values by
+ * the caller) beat contact fields — a contact binding can be overridden by
+ * an explicit value named for its field, and an explicit binding named for a
+ * contact field falls back to that field when no explicit value is set.
+ */
+function resolveBinding(
+  binding: TemplateVariableBinding,
+  index: number,
+  contact: TemplateVariableContact,
+  explicitValues: Record<string, string> | undefined,
+  maxLength: number,
+  missingMessage: (name: string) => string
+): string {
+  if (!isTemplateVariableBinding(binding)) {
+    throw new TemplateVariableError(`Invalid template variable binding {{${index}}}`, { index });
+  }
+  const name = binding.source === 'contact' ? binding.field : binding.name;
+  const explicit = candidateParameter(explicitValues?.[name], index, name, maxLength);
+  if (explicit !== undefined) return explicit;
+  const field = binding.source === 'contact' ? binding.field : isContactFieldName(name) ? name : undefined;
+  const fromContact = field ? candidateParameter(contactFieldValue(field, contact), index, name, maxLength) : undefined;
+  if (fromContact !== undefined) return fromContact;
+  throw new TemplateVariableError(missingMessage(name), { index, name });
 }
 
 /**
@@ -186,26 +225,78 @@ export function resolveTemplateBodyParameters(input: {
   const bindings = input.bindings ?? [];
   return bindings.map((binding, position) => {
     const index = position + 1;
-    if (!isTemplateVariableBinding(binding)) {
-      throw new TemplateVariableError(`Invalid template variable binding {{${index}}}`, { index });
-    }
-    if (binding.source === 'contact') {
-      const value = contactFieldValue(binding.field, input.contact);
-      if (value === undefined) {
-        throw new TemplateVariableError(
-          `Missing template variable ${variableLabel(index, binding.field)}`,
-          { index, name: binding.field }
-        );
-      }
-      return normalizeParameter(value, index, binding.field);
-    }
-    const value = input.explicitValues?.[binding.name];
-    if (value === undefined) {
-      throw new TemplateVariableError(
-        `Missing template variable ${variableLabel(index, binding.name)}`,
-        { index, name: binding.name }
-      );
-    }
-    return normalizeParameter(value, index, binding.name);
+    return resolveBinding(binding, index, input.contact, input.explicitValues, MAX_TEMPLATE_PARAMETER_LENGTH,
+      (name) => `Missing template variable ${variableLabel(index, name)}`);
   });
+}
+
+// Meta caps header text at 60 characters, so a header parameter must fit it.
+const MAX_HEADER_PARAMETER_LENGTH = 60;
+
+/** Resolves the single {{1}} variable of a TEXT template header. */
+export function resolveTemplateHeaderParameter(input: {
+  binding: TemplateVariableBinding;
+  contact: TemplateVariableContact;
+  explicitValues?: Record<string, string>;
+}): string {
+  return resolveBinding(input.binding, 1, input.contact, input.explicitValues, MAX_HEADER_PARAMETER_LENGTH,
+    (name) => `Missing template header variable ${variableLabel(1, name)}`);
+}
+
+const BUTTON_PLACEHOLDER = /^\{\{([a-z][a-z0-9_]{0,63})\}\}$/;
+
+/** The variable name when a button parameter is a {{name}} placeholder, else undefined. */
+export function templateButtonPlaceholderName(value: string | undefined): string | undefined {
+  return value?.match(BUTTON_PLACEHOLDER)?.[1];
+}
+
+/**
+ * Resolves a button URL suffix / quick-reply payload. A {{name}} placeholder
+ * binds per recipient (explicit value, then contact field); anything else is
+ * the literal parameter every recipient shares.
+ */
+export function resolveTemplateButtonParameter(input: {
+  value: string;
+  contact: TemplateVariableContact;
+  explicitValues?: Record<string, string>;
+}): string {
+  const name = templateButtonPlaceholderName(input.value);
+  if (name === undefined) return input.value;
+  const explicit = candidateParameter(input.explicitValues?.[name], 1, name, MAX_TEMPLATE_PARAMETER_LENGTH);
+  if (explicit !== undefined) return explicit;
+  const fromContact = isContactFieldName(name)
+    ? candidateParameter(contactFieldValue(name, input.contact), 1, name, MAX_TEMPLATE_PARAMETER_LENGTH)
+    : undefined;
+  if (fromContact !== undefined) return fromContact;
+  throw new TemplateVariableError(`Missing template button variable (${name})`, { name });
+}
+
+/**
+ * Rejects explicit values no binding references: a typo'd name would
+ * otherwise sit unused while its intended variable fails at dispatch.
+ */
+export function validateTemplateVariableValues(input: {
+  bindings?: readonly TemplateVariableBinding[];
+  headerVariable?: TemplateVariableBinding;
+  buttonValues?: readonly (string | undefined)[];
+  values?: Record<string, string>;
+}): void {
+  if (!input.values) return;
+  const referenced = new Set<string>();
+  const addBinding = (binding: TemplateVariableBinding | undefined) => {
+    if (!binding || !isTemplateVariableBinding(binding)) return;
+    referenced.add(binding.source === 'contact' ? binding.field : binding.name);
+  };
+  for (const binding of input.bindings ?? []) addBinding(binding);
+  addBinding(input.headerVariable);
+  for (const value of input.buttonValues ?? []) {
+    const name = templateButtonPlaceholderName(value);
+    if (name) referenced.add(name);
+  }
+  const extra = Object.keys(input.values).filter((name) => !referenced.has(name)).toSorted();
+  if (extra.length) {
+    throw new TemplateVariableError(
+      `Unknown template variable value(s): ${extra.join(', ')} — no template variable binding references them`
+    );
+  }
 }

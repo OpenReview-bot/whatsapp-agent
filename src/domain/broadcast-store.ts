@@ -47,6 +47,7 @@ export function isRichContent(value: unknown): value is BroadcastRichContent {
       'templateLanguage', 'templateHeaderMediaUrl', 'templateBody'].every(key => value[key] === undefined || typeof value[key] === 'string')
     && (value.templateVariables === undefined || (Array.isArray(value.templateVariables)
       && value.templateVariables.every(binding => isTemplateVariableBinding(binding))))
+    && (value.templateHeaderVariable === undefined || isTemplateVariableBinding(value.templateHeaderVariable))
     && (value.templateVariableValues === undefined || isTemplateVariableValues(value.templateVariableValues))
     && (value.templateHeaderMediaType === undefined || ['image', 'video', 'document'].some(kind => kind === value.templateHeaderMediaType))
     && (value.templateButtons === undefined || (Array.isArray(value.templateButtons)

@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 115 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 117 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
 - **Persistence, security and migration**: Chat, draft and capability runtime stores use SQLite WAL with sandboxed `DATA_DIR` test isolation. Hardened dashboard security headers (`CSP`, `HSTS`, `X-Frame-Options`), login failure rate-limiting, structured safe runtime logging, and PostgreSQL migration tooling. See [Implementation status](docs/IMPLEMENTATION_STATUS.md).
@@ -128,7 +128,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 115 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 117 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 | Tool | Parameters | Description |
 |---|---|---|
@@ -209,6 +209,8 @@ The MCP server exposes 115 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_create_broadcast` | `name: string`, `goal: string`, `richContent: object`, `audienceFilter?: object`, `audiencePrompt?: string`, `templateVariableValuesByChatId?: object`, `permissionConfirmed?: boolean` | Create and prepare a WhatsApp broadcast campaign with personalized or rich content. |
 | `whatsapp_control_broadcast` | `id: string`, `action: string` | Approve, pause, or cancel a broadcast campaign. |
 | `whatsapp_tick_broadcast_followups` | *(none)* | Run a follow-up check tick for active broadcast campaigns. |
+| `whatsapp_list_meta_templates` | *(none)* | List synced Meta message templates with normalized lifecycle status, sendability, and last-sync state. |
+| `whatsapp_sync_meta_templates` | *(none)* | Sync Meta message templates and their approval lifecycle from the WhatsApp Business Account. |
 | `whatsapp_get_sales_config` | `brandId?: string` | Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement). |
 | `whatsapp_update_sales_config` | `brandId?: string`, `enabled?: boolean`, `personaStyle?: string`, `dialect?: string`, `maxDiscountPct?: number`, `requireApprovalAboveCents?: number`, `autoFollowUpHours?: number`, `followUpTemplate?: string`, `valueProposition?: string`, `guaranteeStatement?: string` | Update Sales Agent playbook configuration for a brand. |
 | `whatsapp_list_sales_catalog` | `brandId?: string`, `query?: string` | List or search products in the brand sales catalog. |
@@ -250,6 +252,12 @@ The MCP server exposes 115 tools (`whatsapp_funnel_scatter_gather` is registered
 
 Graph history recorded before the version-history migration cannot be reconstructed reliably. The migration establishes a baseline at upgrade time; knowledge-cutoff queries before that baseline omit those legacy rows. The HTTP memory-graph endpoint also accepts the optional `asOf` and `knownAt` cutoffs. The legacy PostgreSQL importer does not yet support these durable graph tables and refuses databases containing them rather than silently dropping history.
 
+### Meta template lifecycle
+
+Meta Cloud template broadcasts are gated on Meta's approval lifecycle. Sync the WhatsApp Business Account's templates with `bun run cli templates sync`, `POST /api/broadcasts/templates/sync`, or the `whatsapp_sync_meta_templates` MCP tool; `GET /api/broadcasts/templates` and `whatsapp_list_meta_templates` report each template's normalized status (`approved`, `pending`, `rejected`, `paused`, `disabled`, `unknown`), sendability, and last-sync state, and `doctor` warns when the sync is missing, stale, or holding non-sendable templates. Provider statuses are normalized (`PENDING_REVIEW`/`IN_APPEAL` → `pending`, `LIMIT_EXCEEDED` → `paused`, unrecognized → `unknown`), `message_template_status_update` and quality webhooks update the stored status between syncs, and a complete sync marks templates Meta stopped returning as missing. Campaign creation and dispatch fail fast — pausing mid-campaign with recipients intact — when the synced status is not `approved`; templates with no sync record at all keep the pre-sync behavior until the first successful sync.
+
+Template body variables bind positionally (`templateVariables`, entry *i* binds `{{i+1}}`) from contact fields (`name`, `first_name`, `phone`, `stage`, `chat_id`) and explicit values, with precedence per-recipient (`templateVariableValuesByChatId`) over campaign (`templateVariableValues`) over contact field; empty values count as absent and fall through the chain. Variable counts are validated against the campaign's `templateBody` and the synced template body, header media/text variables (`templateHeaderMediaUrl`, `templateHeaderVariable`) and URL-button parameters (a `{{name}}` placeholder in `urlOrPayload` binds per recipient) are preflighted against the synced components, and explicit values no binding references are rejected at campaign creation. A recipient whose variables cannot be bound fails preflight with the variable named and receives nothing, while other recipients proceed.
+
 ## Command-line interface
 
 ```bash
@@ -265,6 +273,10 @@ bun run cli pair
 
 # Show the schema version of each SQLite data file (read-only, for support)
 bun run cli db status
+
+# Show or refresh synced Meta template approval statuses (Meta Cloud transport)
+bun run cli templates list
+bun run cli templates sync
 
 # Run PostgreSQL schema migrations
 bun run db:postgres --schema
