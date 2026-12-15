@@ -6,6 +6,7 @@ const MAX_BODY_BYTES = 4096;
 const PROTOCOL_VERSION = 1;
 const ATTACH_PATH = '/internal/runtime/v1/attach';
 const ATTACH_SCOPE = 'runtime:attach';
+const ATTACH_WRITE_SCOPE = 'runtime:attach:write';
 export const READ_MCP_PATH = '/internal/runtime/v1/mcp';
 export type RuntimeReadMcpHandler = (request: Request) => Promise<Response>;
 
@@ -14,6 +15,17 @@ export interface RuntimeAttachConfig {
   runtimeId: string;
   port: number;
   tls?: { cert: string; key: string };
+  /**
+   * #200: opt-in. An attached client may send and approve drafts through the owner's own delivery
+   * path. Off unless RUNTIME_ATTACH_WRITE=1, and never on a plaintext listener.
+   */
+  write?: boolean;
+}
+
+/** The tools an attach credential may call: reads only, unless the owner opted into writes. */
+export function runtimeAttachAllowedTools(write: boolean): ReadonlySet<string> {
+  const readOnly = ['whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_get_messages', 'whatsapp_search_chat_memory'];
+  return new Set(write ? [...readOnly, 'whatsapp_send_message', 'whatsapp_approve_draft'] : readOnly);
 }
 
 function validateConfig(config: RuntimeAttachConfig, allowEphemeral: boolean): void {
@@ -31,6 +43,7 @@ export function readRuntimeAttachConfig(env: Readonly<Record<string, string | un
   const keyFile = env.RUNTIME_ATTACH_KEY_FILE;
   if (token === undefined && runtimeId === undefined && port === undefined && certFile === undefined && keyFile === undefined) return undefined;
   const config: RuntimeAttachConfig = { token: token ?? '', runtimeId: runtimeId ?? '', port: Number(port ?? '') };
+  if (env.RUNTIME_ATTACH_WRITE === '1') config.write = true;
   validateConfig(config, false);
   if (config.token === env.AGENT_DASHBOARD_TOKEN || config.token === env.AGENT_CAPABILITIES_OWNER_TOKEN) {
     throw new Error('Runtime attach requires a separate credential');
@@ -40,6 +53,8 @@ export function readRuntimeAttachConfig(env: Readonly<Record<string, string | un
     if (!certFile || !keyFile) throw new Error('Runtime attach TLS requires both certificate and key files');
     config.tls = { cert: readFileSync(certFile, 'utf8'), key: readFileSync(keyFile, 'utf8') };
   }
+  // #200: a write grant is never carried on the plaintext listener.
+  if (config.write && !config.tls) throw new Error('Runtime attach writes require the pinned TLS listener');
   return config;
 }
 
@@ -126,10 +141,12 @@ export function startRuntimeAttachGateway(
       if (!isRecord(body) || Object.keys(body).length !== 3 ||
           typeof body.runtimeId !== 'string' || typeof body.protocolVersion !== 'number' ||
           typeof body.scope !== 'string') return denial(400, 'INVALID_ARGUMENT');
-      if (body.runtimeId !== runtimeId || body.scope !== ATTACH_SCOPE) return denial(403, 'FORBIDDEN');
+      const granted = body.scope === ATTACH_WRITE_SCOPE && config.write ? ATTACH_WRITE_SCOPE
+        : body.scope === ATTACH_SCOPE ? ATTACH_SCOPE : undefined;
+      if (body.runtimeId !== runtimeId || !granted) return denial(403, 'FORBIDDEN');
       if (body.protocolVersion !== PROTOCOL_VERSION) return denial(409, 'VERSION_MISMATCH');
       if (!isReady()) return denial(503, 'UNAVAILABLE');
-      return reply(200, { runtimeId, protocolVersion: PROTOCOL_VERSION, grants: [ATTACH_SCOPE] });
+      return reply(200, { runtimeId, protocolVersion: PROTOCOL_VERSION, grants: [granted] });
     },
   });
 }

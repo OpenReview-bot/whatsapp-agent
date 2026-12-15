@@ -40,12 +40,35 @@ describe('authenticated runtime attachment', () => {
     };
     const hostile = Bun.serve(hostileOptions);
     try {
-      const error: unknown = await verifyRuntimeAttach({ token, runtimeId, port: hostile.port, certificate: trusted.cert }).catch((reason: unknown) => reason);
+      const error: unknown = await verifyRuntimeAttach({ token, runtimeId, port: hostile.port, certificate: trusted.cert, write: false }).catch((reason: unknown) => reason);
       expect(error).toBeInstanceOf(Error);
       expect(requests).toBe(0);
     } finally {
       await hostile.stop(true);
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses the write grant an owner did not opt into, and grants it when they did', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wa-attach-write-'));
+    const tls = certificate(dir, 'owner');
+    const token = randomBytes(32).toString('base64url');
+    const runtimeId = randomUUID();
+    const readOnly = startRuntimeAttachGateway({ token, runtimeId, port: 0, tls });
+    try {
+      const config = { token, runtimeId, port: readOnly.port, certificate: tls.cert, write: true };
+      const refused: unknown = await verifyRuntimeAttach(config).catch((reason: unknown) => reason);
+      expect(refused).toMatchObject({ message: expect.stringContaining('FORBIDDEN') });
+    } finally {
+      await readOnly.stop(true);
+    }
+    const writable = startRuntimeAttachGateway({ token, runtimeId, port: 0, tls, write: true });
+    try {
+      expect(await verifyRuntimeAttach({ token, runtimeId, port: writable.port, certificate: tls.cert, write: true })).toBeUndefined();
+      // The read scope still works on the same owner.
+      expect(await verifyRuntimeAttach({ token, runtimeId, port: writable.port, certificate: tls.cert, write: false })).toBeUndefined();
+    } finally {
+      await writable.stop(true);
     }
   });
 
@@ -55,7 +78,7 @@ describe('authenticated runtime attachment', () => {
     const token = randomBytes(32).toString('base64url');
     const runtimeId = randomUUID();
     const owner = startRuntimeAttachGateway({ token, runtimeId, port: 0, tls });
-    const config = { token, runtimeId, port: owner.port, certificate: tls.cert };
+    const config = { token, runtimeId, port: owner.port, certificate: tls.cert, write: false };
     try {
       expect(await verifyRuntimeAttach(config)).toBeUndefined();
       const unauthorized: unknown = await verifyRuntimeAttach({ ...config, token: randomBytes(32).toString('base64url') }).catch((reason: unknown) => reason);

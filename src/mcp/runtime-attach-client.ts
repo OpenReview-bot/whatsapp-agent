@@ -12,6 +12,8 @@ export interface RuntimeAttachClientConfig {
   runtimeId: string;
   port: number;
   certificate: string;
+  /** #200: ask the owner runtime for the delivery tools, not just the reads. */
+  write: boolean;
 }
 
 export function readRuntimeAttachClientConfig(env: Readonly<Record<string, string | undefined>>): RuntimeAttachClientConfig {
@@ -23,7 +25,7 @@ export function readRuntimeAttachClientConfig(env: Readonly<Record<string, strin
     AGENT_CAPABILITIES_OWNER_TOKEN: env.AGENT_CAPABILITIES_OWNER_TOKEN,
   });
   if (!config || !env.RUNTIME_ATTACH_CA_FILE) throw new Error('Attach requires explicit runtime identity, port, token and pinned certificate file');
-  return { ...config, certificate: readFileSync(env.RUNTIME_ATTACH_CA_FILE, 'utf8') };
+  return { ...config, certificate: readFileSync(env.RUNTIME_ATTACH_CA_FILE, 'utf8'), write: config.write === true };
 }
 
 function attachFetch(config: RuntimeAttachClientConfig) {
@@ -71,10 +73,11 @@ function attachFailure(status: number): string {
 }
 
 export async function verifyRuntimeAttach(config: RuntimeAttachClientConfig): Promise<void> {
+  const scope = config.write ? 'runtime:attach:write' : 'runtime:attach';
   const response = await attachFetch(config)('https://127.0.0.1:' + config.port + '/internal/runtime/v1/attach', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ runtimeId: config.runtimeId, protocolVersion: 1, scope: 'runtime:attach' }),
+    body: JSON.stringify({ runtimeId: config.runtimeId, protocolVersion: 1, scope }),
   });
   if (!response.ok) throw new Error(attachFailure(response.status) + ': runtime attach rejected');
   const result: unknown = await response.json();
@@ -82,7 +85,7 @@ export async function verifyRuntimeAttach(config: RuntimeAttachClientConfig): Pr
     throw new Error('FORBIDDEN: runtime identity mismatch');
   }
   if (!('protocolVersion' in result) || result.protocolVersion !== 1) throw new Error('VERSION_MISMATCH: runtime protocol');
-  if (!('grants' in result) || !Array.isArray(result.grants) || result.grants.length !== 1 || result.grants[0] !== 'runtime:attach') {
+  if (!('grants' in result) || !Array.isArray(result.grants) || result.grants.length !== 1 || result.grants[0] !== scope) {
     throw new Error('FORBIDDEN: runtime grant mismatch');
   }
 }

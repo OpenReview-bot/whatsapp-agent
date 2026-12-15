@@ -36,7 +36,7 @@ import { registerTeamCoordinatorMutationRoutes, type TeamCoordinatorMutationConf
 import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
 import type { CapabilityEngine } from '../agent/capabilities-api';
 import { createMcpHttpHandler, registerMcpHttpRoute, type McpHttpRouteDeps } from '../mcp/http-endpoint';
-import type { RuntimeReadMcpHandler } from './runtime-attach';
+import { runtimeAttachAllowedTools, type RuntimeReadMcpHandler } from './runtime-attach';
 import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
 import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
 import { registerCeoExecutiveSettingsRoutes } from './team-coordinator-executive-routes';
@@ -1788,10 +1788,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
   registerMcpHttpRoute(app, { ...mcpDeps, isAuthorized: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c) });
   // The attach credential grants only core owner reads. Existing read-only annotations
   // also cover model calls, arbitrary SQL and administrative data; they are not grants.
+  // #200: an owner who opted into writes gets the two delivery tools as well; everything else stays read-only.
+  const attachWrite = process.env.RUNTIME_ATTACH_WRITE === '1';
   deps.registerRuntimeReadMcp?.(createMcpHttpHandler({
     ...mcpDeps,
-    readOnly: true,
-    allowedTools: new Set(['whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_get_messages', 'whatsapp_search_chat_memory']),
+    readOnly: !attachWrite,
+    allowedTools: new Set(runtimeAttachAllowedTools(attachWrite)),
   }));
 
   return app;
