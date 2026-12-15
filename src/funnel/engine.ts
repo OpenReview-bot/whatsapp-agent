@@ -1,3 +1,9 @@
+import {
+  checkOutboundUrlDeliverable,
+  reportSsrfBlock,
+  type DnsLookup,
+  type SsrfBlockReason,
+} from '../security/ssrf-guard';
 import { CircuitBreaker, HedgedRequestCancelled } from './circuit-breaker';
 import type { FunnelRegistry } from './registry';
 import type {
@@ -16,16 +22,37 @@ class TargetHttpError extends Error {
 export interface FableFunnelEngineOptions {
   registry: FunnelRegistry;
   fetcher?: typeof fetch;
+  /** DNS seam for the SSRF guard's metadata-resolution check (tests). */
+  lookupImpl?: DnsLookup;
+}
+
+class SsrfBlockedError extends Error {
+  constructor(readonly reason: SsrfBlockReason) {
+    super(`SSRF guard blocked funnel target (${reason})`);
+  }
+}
+
+/** Headers a dispatch caller must never override: they would re-target or corrupt the request. */
+const FORBIDDEN_DISPATCH_HEADERS = new Set(['host', 'content-length', 'connection']);
+
+function sanitizeDispatchHeaders(headers: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (!FORBIDDEN_DISPATCH_HEADERS.has(key.toLowerCase())) out[key] = value;
+  }
+  return out;
 }
 
 export class FableFunnelEngine {
   readonly registry: FunnelRegistry;
   private readonly fetcher: typeof fetch;
+  private readonly lookupImpl?: DnsLookup;
   private readonly circuitBreakers = new Map<string, CircuitBreaker>();
 
   constructor(options: FableFunnelEngineOptions) {
     this.registry = options.registry;
     this.fetcher = options.fetcher ?? fetch;
+    this.lookupImpl = options.lookupImpl;
   }
 
   private getCircuitBreaker(target: FunnelTarget, threshold?: number, cooldownMs?: number): CircuitBreaker {
@@ -249,13 +276,27 @@ export class FableFunnelEngine {
           }
         }
 
+        // Funnel targets are operator-registered internal backends, so
+        // private/loopback destinations are legitimate here — but
+        // cloud-metadata/link-local destinations never are, URL
+        // credentials are never needed, and only http(s) may leave.
+        const guard = await checkOutboundUrlDeliverable(urlObj.toString(), {
+          allowHttp: true,
+          blockMode: 'metadata-only',
+          lookupImpl: this.lookupImpl,
+        });
+        if (!guard.ok) {
+          reportSsrfBlock('funnel', guard.reason, urlObj.hostname);
+          throw new SsrfBlockedError(guard.reason);
+        }
+
         const httpMethod = target.method || (req.payload ? 'POST' : 'GET');
-        const headers: Record<string, string> = {
+        const headers: Record<string, string> = sanitizeDispatchHeaders({
           'Content-Type': 'application/json',
           'X-Funnel-Trace-Id': req.traceId || crypto.randomUUID(),
           ...target.headers,
           ...req.headers
-        };
+        });
 
         if (target.authHeader) {
           headers['Authorization'] = target.authHeader;
@@ -279,6 +320,9 @@ export class FableFunnelEngine {
             method: httpMethod,
             headers,
             body: req.payload && httpMethod !== 'GET' ? JSON.stringify(req.payload) : undefined,
+            // A target must not bounce the dispatch (and its auth
+            // header) to an unvalidated destination.
+            redirect: 'error',
             signal: controller.signal
           });
 
@@ -329,7 +373,7 @@ export class FableFunnelEngine {
         targetId: target.id,
         targetName: target.name,
         url: target.url,
-        statusCode: cancelled ? 499 : err instanceof TargetHttpError ? err.statusCode : isAbort ? 504 : 500,
+        statusCode: cancelled ? 499 : err instanceof SsrfBlockedError ? 403 : err instanceof TargetHttpError ? err.statusCode : isAbort ? 504 : 500,
         ...(cancelled ? { cancelled: true } : {}),
         durationMs,
         success: false,

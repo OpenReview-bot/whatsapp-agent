@@ -304,13 +304,23 @@ export class McpClientManager {
       throw new Error(`${server.transport} MCP server '${server.name}' requires 'url'`);
     }
     const parsedUrl = new URL(server.url);
-    const requestInit = server.headers ? { headers: server.headers } : undefined;
+    // MCP server URLs are operator configuration and local servers are
+    // legitimate, so private destinations stay allowed — but only
+    // http(s) without embedded credentials, and redirects are refused
+    // so JSON-RPC traffic (and its auth headers) cannot bounce.
+    if ((parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') ||
+        parsedUrl.username || parsedUrl.password) {
+      throw new Error(`MCP server '${server.name}' URL must use http(s) without credentials`);
+    }
+    const noRedirectFetch = (url: string | URL, init?: RequestInit) =>
+      fetch(url, { ...init, redirect: 'error' as const });
+    const requestInit = { ...(server.headers ? { headers: server.headers } : {}), redirect: 'error' as const };
 
     if (server.transport === 'sse') {
-      return new SSEClientTransport(parsedUrl, requestInit ? { requestInit } : undefined);
+      return new SSEClientTransport(parsedUrl, { requestInit, fetch: noRedirectFetch });
     }
 
-    return new StreamableHTTPClientTransport(parsedUrl, requestInit ? { requestInit } : undefined);
+    return new StreamableHTTPClientTransport(parsedUrl, { requestInit, fetch: noRedirectFetch });
   }
 
   async initialize(): Promise<void> {

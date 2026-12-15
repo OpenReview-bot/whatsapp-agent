@@ -8,6 +8,7 @@ import {
   isWebhookEvent,
   type WebhookDnsLookup,
 } from './webhook-dispatcher';
+import type { GuardedSender } from '../security/ssrf-guard';
 import type {
   ApiScope,
   AutomationAction,
@@ -711,7 +712,7 @@ export class CrmStore {
   async dispatchWebhookEvent(
     event: string,
     payload: Record<string, unknown>,
-    { endpointId, fetchImpl, lookupImpl }: { endpointId?: string; fetchImpl?: typeof fetch; lookupImpl?: WebhookDnsLookup } = {},
+    { endpointId, fetchImpl, lookupImpl, senderImpl }: { endpointId?: string; fetchImpl?: typeof fetch; lookupImpl?: WebhookDnsLookup; senderImpl?: GuardedSender } = {},
   ): Promise<WebhookDeliveryLog[]> {
     const rows = this.db
       .query<Record<string, unknown>, [string]>(
@@ -731,7 +732,7 @@ export class CrmStore {
         String(r.secret),
         event,
         payload,
-        { fetchImpl, lookupImpl },
+        { fetchImpl, lookupImpl, senderImpl },
       );
       const now = Date.now();
       const logId = randomUUID();

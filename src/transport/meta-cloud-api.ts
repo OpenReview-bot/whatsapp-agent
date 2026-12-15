@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { isMetaTemplateName } from '../domain/meta-template-name';
+import { checkOutboundUrl } from '../security/ssrf-guard';
 
 /**
  * Official Meta Cloud API transport. It does not own the S01 send ledger:
@@ -209,7 +210,8 @@ function validateMediaSource(source: unknown): MetaCloudMediaSource {
     throw new TypeError('Unsupported template parameter');
   }
   const { link, id, filename } = source;
-  const hasLink = typeof link === 'string' && /^https:\/\/\S{1,2040}$/.test(link);
+  const hasLink = typeof link === 'string' && link.length <= 2048 &&
+    checkOutboundUrl(link, { allowPrivate: false }).ok;
   const hasId = typeof id === 'string' && id.trim().length > 0 && id.length <= 256;
   if (!hasLink && !hasId) {
     throw new TypeError('Unsupported template parameter');
@@ -311,8 +313,12 @@ export class MetaCloudApi {
     if (!['image', 'video', 'document', 'audio'].includes(request.kind)) {
       throw new TypeError('Unsupported Meta rich media kind');
     }
-    if (typeof request.mediaUrl !== 'string' || !/^https:\/\/\S{1,2040}$/.test(request.mediaUrl)) {
-      throw new TypeError('Meta rich media requires an https:// URL');
+    // The link is fetched by Meta, not by this server, but it is still
+    // caller-influenced outbound data: require a public HTTPS URL with
+    // no credentials and no private/internal literal host.
+    if (typeof request.mediaUrl !== 'string' || request.mediaUrl.length > 2048 ||
+        !checkOutboundUrl(request.mediaUrl, { allowPrivate: false }).ok) {
+      throw new TypeError('Meta rich media requires a public https:// URL');
     }
     const mediaBody: Record<string, unknown> = { link: request.mediaUrl };
     if (request.kind !== 'audio' && typeof request.caption === 'string' && request.caption.trim()) {
@@ -442,6 +448,8 @@ export class MetaCloudApi {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify(body),
+        // The bearer token must never bounce to another host.
+        redirect: 'error',
         signal: AbortSignal.timeout(20_000)
       });
     } catch {
@@ -501,7 +509,8 @@ export class MetaCloudApi {
     } catch {
       throw new MetaCloudMediaError('Meta media lookup returned no usable URL', 'invalid');
     }
-    if (mediaUrl.protocol !== 'https:' || !isMetaMediaHost(mediaUrl.hostname)) {
+    if (mediaUrl.protocol !== 'https:' || mediaUrl.username || mediaUrl.password ||
+        !isMetaMediaHost(mediaUrl.hostname)) {
       throw new MetaCloudMediaError('Meta media URL is not on a Meta host', 'invalid');
     }
     let download: Response;

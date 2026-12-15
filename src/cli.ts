@@ -58,6 +58,7 @@ async function doctor(flags: string[]) {
       const key = process.env.GEMINI_API_KEY;
       if (!key) return false;
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}&pageSize=1`, {
+        redirect: 'error',
         signal: AbortSignal.timeout(8000)
       });
       return res.status === 200;

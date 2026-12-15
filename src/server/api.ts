@@ -1509,7 +1509,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!body || !body.method) {
       return c.json({ error: 'Invalid method configuration' }, 400);
     }
-    funnelEngine.registry.registerMethod(body);
+    try {
+      funnelEngine.registry.registerMethod(body);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'Invalid method configuration' }, 400);
+    }
     return c.json({ status: 'registered', method: body.method });
   });
 
