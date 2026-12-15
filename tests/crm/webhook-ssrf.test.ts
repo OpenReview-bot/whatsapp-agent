@@ -19,10 +19,9 @@ const explodingLookup: WebhookDnsLookup = async () => {
   throw new Error('lookup must not run for IP literals');
 };
 
-// Mirror fetch semantics: redirect: 'error' rejects on any 3xx, so a
-// bounce toward an internal host can never be followed.
-const redirectingFetch: typeof fetch = async (_url, init) => {
-  if (init?.redirect === 'error') throw new TypeError('fetch failed: redirect mode is set to error');
+// The guard drives fetch with redirect: 'manual' and judges every hop
+// itself; this endpoint tries to bounce the delivery to the metadata IP.
+const redirectingFetch: typeof fetch = async () => {
   return new Response(null, { status: 302, headers: { Location: 'https://169.254.169.254/latest/meta-data' } });
 };
 
@@ -213,7 +212,7 @@ describe('webhook SSRF DNS guard (#412)', () => {
     expect(fetchCalls).toBe(0);
   });
 
-  test('deliverWebhookEvent delivers to a public host with redirect following disabled', async () => {
+  test('deliverWebhookEvent delivers to a public host with manual redirect handling', async () => {
     let capturedInit: RequestInit | undefined;
     const fetchImpl: typeof fetch = async (_url, init) => {
       capturedInit = init;
@@ -226,15 +225,101 @@ describe('webhook SSRF DNS guard (#412)', () => {
     });
     expect(result.ok).toBe(true);
     expect(result.statusCode).toBe(200);
-    expect(capturedInit?.redirect).toBe('error');
+    // Redirects are handled by the guard hop-by-hop, never by fetch itself.
+    expect(capturedInit?.redirect).toBe('manual');
   });
 
-  test('deliverWebhookEvent fails the delivery when the endpoint redirects (redirect: error)', async () => {
+  test('deliverWebhookEvent fails the delivery when the endpoint redirects cross-origin', async () => {
     const result = await deliverWebhookEvent({ url: 'https://hooks.example.com/wa' }, SECRET, 'webhook.test', {}, {
       fetchImpl: redirectingFetch,
       lookupImpl: lookupReturning([PUBLIC_V4]),
       allowPrivate: false,
     });
     expect(result.ok).toBe(false);
+    expect(result.blockReason).toBe('redirect_blocked');
+  });
+
+  test('checkWebhookUrl rejects credentialed and encoded-IP URLs', () => {
+    for (const url of [
+      'https://user:pass@hooks.example.com/wa',
+      'https://2130706433/hook',
+      'https://0x7f000001/hook',
+      'https://router.home.arpa/hook',
+    ]) {
+      expect(checkWebhookUrl(url, { allowPrivate: false }).ok).toBe(false);
+    }
+    const credentialed = checkWebhookUrl('https://user:pass@hooks.example.com/wa', { allowPrivate: false });
+    expect(credentialed.ok).toBe(false);
+    if (!credentialed.ok) expect(credentialed.message).toContain('credentials');
+  });
+
+  test('deliverWebhookEvent follows a same-origin 307 after re-validating DNS', async () => {
+    const seen: string[] = [];
+    const fetchImpl: typeof fetch = async (url, init) => {
+      expect(init?.redirect).toBe('manual');
+      seen.push(String(url));
+      return String(url).endsWith('/wa')
+        ? new Response(null, { status: 307, headers: { Location: '/wa2' } })
+        : new Response('ok', { status: 200 });
+    };
+    let lookups = 0;
+    const countingLookup: WebhookDnsLookup = async () => {
+      lookups += 1;
+      return [PUBLIC_V4];
+    };
+    const result = await deliverWebhookEvent({ url: 'https://hooks.example.com/wa' }, SECRET, 'webhook.test', {}, {
+      fetchImpl,
+      lookupImpl: countingLookup,
+      allowPrivate: false,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.statusCode).toBe(200);
+    expect(seen).toEqual(['https://hooks.example.com/wa', 'https://hooks.example.com/wa2']);
+    expect(lookups).toBe(2);
+  });
+
+  test('deliverWebhookEvent blocks 301 and cross-origin 307 bounces', async () => {
+    for (const [status, location] of [
+      [301, '/wa2'],
+      [307, 'https://other.example.com/wa'],
+      [302, 'https://169.254.169.254/latest/meta-data'],
+    ] as const) {
+      const fetchImpl: typeof fetch = async () => new Response(null, { status, headers: { Location: location } });
+      const result = await deliverWebhookEvent({ url: 'https://hooks.example.com/wa' }, SECRET, 'webhook.test', {}, {
+        fetchImpl,
+        lookupImpl: lookupReturning([PUBLIC_V4]),
+        allowPrivate: false,
+      });
+      expect(result.ok).toBe(false);
+      expect(result.blockReason).toBe('redirect_blocked');
+    }
+  });
+
+  test('deliverWebhookEvent reports the DNS block reason category', async () => {
+    const result = await deliverWebhookEvent({ url: 'https://hooks.example.com/wa' }, SECRET, 'webhook.test', {}, {
+      fetchImpl: async () => new Response('ok', { status: 200 }),
+      lookupImpl: lookupReturning(['10.0.0.5']),
+      allowPrivate: false,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.blockReason).toBe('dns_private_address');
+  });
+
+  test('deliverWebhookEvent pins delivery to the validated addresses via senderImpl', async () => {
+    const received: { url: string; addresses: string[]; host: string }[] = [];
+    const result = await deliverWebhookEvent({ url: 'https://hooks.example.com/wa' }, SECRET, 'webhook.test', {}, {
+      lookupImpl: lookupReturning([PUBLIC_V4]),
+      allowPrivate: false,
+      senderImpl: async (req) => {
+        received.push({ url: req.url, addresses: req.addresses, host: req.host });
+        return {
+          status: 200,
+          headers: { get: () => null },
+          body: (async function* () {})(),
+        };
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(received).toEqual([{ url: 'https://hooks.example.com/wa', addresses: [PUBLIC_V4], host: 'hooks.example.com' }]);
   });
 });
