@@ -1035,9 +1035,12 @@ export class CeoExecutiveSettingsStore {
     const completedAt = status === 'completed'
       ? (existing.status === 'completed' ? existing.completedAt : now)
       : null;
+    // #302 review: a new escalation is a new decision, so an acknowledgement of the previous one no
+    // longer applies; without this a task that escalated twice stayed out of "needs your decision".
+    const reEscalated = state === 'escalated' && existing.state !== 'escalated';
     const ceoAckAt = status === 'completed'
       ? existing.ceoAckAt
-      : (patch.ceoAckAt !== undefined ? patch.ceoAckAt : existing.ceoAckAt);
+      : (patch.ceoAckAt !== undefined ? patch.ceoAckAt : (reEscalated ? null : existing.ceoAckAt));
 
     this.db.prepare(`
       UPDATE ceo_followup_threads

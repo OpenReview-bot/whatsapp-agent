@@ -66,6 +66,22 @@ describe('FollowUpAutopilot digest time window (#302)', () => {
     expect(digest).not.toContain('Q1 deck');
   });
 
+  // #302 review: acknowledging one escalation must not silence the next one. The employee replies,
+  // the thread leaves escalation, and a later escalation is a new decision for the CEO.
+  it('shows a task again when it escalates a second time after an acknowledgement', () => {
+    const store = makeStore();
+    const chatId = '201000000003@s.whatsapp.net';
+    store.upsertFollowUpThread({ chatId, employeeName: 'Omar', taskSummary: 'Vendor contract', ceoChatId: CEO_CHAT }, NOW - 2 * DAY);
+    store.updateFollowUpThreadState(chatId, { state: 'escalated', nextNudgeAt: null }, NOW - 2 * DAY);
+    expect(store.acknowledgeFollowUpThread(chatId, NOW - DAY)).toBe(true);
+    expect(store.listDigestWindow(NOW - DAY, NOW).open.map((thread) => thread.taskSummary)).not.toContain('Vendor contract');
+
+    store.updateFollowUpThreadState(chatId, { state: 'replied' }, NOW - 3_600_000);
+    store.updateFollowUpThreadState(chatId, { state: 'escalated', nextNudgeAt: null }, NOW - 1_800_000);
+
+    expect(store.listDigestWindow(NOW - DAY, NOW).open.map((thread) => thread.taskSummary)).toContain('Vendor contract');
+  });
+
   it('drops an escalation from "needs your decision" once the CEO acknowledges it', async () => {
     const store = makeStore();
     store.upsertFollowUpThread({ chatId: '201000000002@s.whatsapp.net', employeeName: 'Omar', taskSummary: 'Vendor contract', ceoChatId: CEO_CHAT }, NOW - 2 * DAY);
