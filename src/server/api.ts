@@ -664,7 +664,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       : new Map<string, number>();
 
     const outstanding: ChatMessage[] = outstandingIntents.map((intent): ChatMessage => {
-      return {
+      const message: ChatMessage = {
         id: `intent:${intent.id}`,
         sendIntentId: intent.id,
         chatId: intent.chatId,
@@ -676,12 +676,13 @@ export function createApiServer(deps: ApiDependencies): Hono {
         isFromMe: true,
         type: intent.actionKind === 'voice' ? 'audio' : 'text',
         replyToId: intent.replyToMessageId,
-        ...(intent.actionKind === 'interactive' && intent.interactive ? { interactive: intent.interactive } : {}),
         status: 'pending',
         deliveryState: intent.state === 'queued' || intent.state === 'attempting' || intent.state === 'uncertain' || intent.state === 'failed' ? intent.state : undefined,
         lastAttemptAt: lastAttemptMap.get(intent.id),
         nativeMessageId: intent.nativeMessageId
       };
+      if (intent.actionKind === 'interactive' && intent.interactive) message.interactive = intent.interactive;
+      return message;
     });
     messages.push(...outstanding);
     messages.sort((a, b) => a.timestamp - b.timestamp);
@@ -747,7 +748,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
     try {
       const result = await getDelivery().sendInteractive({
         sourceKind: 'ui',
-        sourceId: String(body.clientMutationId || c.req.header('Idempotency-Key') || crypto.randomUUID()),
+        sourceId: (typeof body.clientMutationId === 'string' && body.clientMutationId)
+          || c.req.header('Idempotency-Key') || crypto.randomUUID(),
         sourceRevision: Number(body.sourceRevision ?? 1),
         actionKind: 'interactive',
         chatId,

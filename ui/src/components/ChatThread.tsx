@@ -71,6 +71,19 @@ function isolatePhoneNumbers(text: string) {
   return parts;
 }
 
+interface ChoiceSlot { slot: string; title: string; description: string }
+
+const emptyChoiceSlots = (): ChoiceSlot[] => [
+  { slot: 'choice-slot-1', title: '', description: '' },
+  { slot: 'choice-slot-2', title: '', description: '' },
+  { slot: 'choice-slot-3', title: '', description: '' }
+];
+
+function choiceSlug(title: string, index: number): string {
+  const base = title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  return base ? `${base}_${index + 1}` : `choice_${index + 1}`;
+}
+
 function isMediaMarker(text:string,type:ChatMessage['type']) {
   return type==='image'?/^(?:📷\s*)?\[(?:صورة|image)\]$/i.test(text.trim()):
     type==='video'?/^(?:🎥\s*)?\[(?:فيديو|video)\]$/i.test(text.trim()):false;
@@ -93,8 +106,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
   const [showContextModal, setShowContextModal] = useState(false);
   const [showChoices, setShowChoices] = useState(false);
   const [choiceKind, setChoiceKind] = useState<'buttons' | 'list'>('buttons');
-  const [choiceTitles, setChoiceTitles] = useState<string[]>(['', '', '']);
-  const [choiceDescriptions, setChoiceDescriptions] = useState<string[]>(['', '', '']);
+  const [choiceSlots, setChoiceSlots] = useState<ChoiceSlot[]>(emptyChoiceSlots);
   const [choiceButtonLabel, setChoiceButtonLabel] = useState('');
   const [showQuickReplies, setShowQuickReplies] = useState(false);
   const [quickReplies, setQuickReplies] = useState<QuickReplyDto[]>([]);
@@ -186,25 +198,24 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
   // mirrors Meta's caps client-side; the server re-validates every field.
   const buildChoicePayload = (): InteractivePayload | null => {
     const body = inputText.trim();
-    const titles = choiceTitles.map((title) => title.trim()).filter(Boolean);
-    if (!body || body.length > 1024 || titles.length === 0) return null;
-    const slug = (title: string, index: number) => {
-      const base = title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-      return base ? `${base}_${index + 1}` : `choice_${index + 1}`;
-    };
+    const filled = choiceSlots
+      .map((slot) => ({ title: slot.title.trim(), description: slot.description.trim() }))
+      .filter((slot) => slot.title);
+    if (!body || body.length > 1024 || filled.length === 0) return null;
     if (choiceKind === 'buttons') {
-      if (titles.length > 3 || titles.some((title) => title.length > 20)) return null;
-      return { kind: 'buttons', body, buttons: titles.map((title, index) => ({ id: slug(title, index), title })) };
+      if (filled.length > 3 || filled.some((slot) => slot.title.length > 20)) return null;
+      return { kind: 'buttons', body, buttons: filled.map((slot, index) => ({ id: choiceSlug(slot.title, index), title: slot.title })) };
     }
     const buttonLabel = choiceButtonLabel.trim();
-    if (!buttonLabel || buttonLabel.length > 20 || titles.some((title) => title.length > 24)) return null;
+    if (!buttonLabel || buttonLabel.length > 20 || filled.some((slot) => slot.title.length > 24)) return null;
     return {
       kind: 'list', body, buttonLabel,
       sections: [{
-        rows: titles.map((title, index) => ({
-          id: slug(title, index), title,
-          ...(choiceDescriptions[index]?.trim() ? { description: choiceDescriptions[index].trim().slice(0, 72) } : {})
-        }))
+        rows: filled.map((slot, index) => {
+          const row: { id: string; title: string; description?: string } = { id: choiceSlug(slot.title, index), title: slot.title };
+          if (slot.description) row.description = slot.description.slice(0, 72);
+          return row;
+        })
       }]
     };
   };
@@ -222,8 +233,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
       await onSendInteractive(payload, replyingTo?.id, sendMutationId.current);
       sendMutationId.current = crypto.randomUUID();
       setInputText('');
-      setChoiceTitles(['', '', '']);
-      setChoiceDescriptions(['', '', '']);
+      setChoiceSlots(emptyChoiceSlots());
       setChoiceButtonLabel('');
       setReplyingTo(null);
       setShowChoices(false);
@@ -464,8 +474,8 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                         ? message.interactive.buttons.map((button) => (
                           <span key={button.id} className="wa-choice-chip" dir="auto">{button.title}</span>
                         ))
-                        : message.interactive.sections.map((section, sectionIndex) => (
-                          <div key={sectionIndex} className="wa-choice-section">
+                        : message.interactive.sections.map((section) => (
+                          <div key={section.rows.map((row) => row.id).join(',')} className="wa-choice-section">
                             {section.title && <strong dir="auto">{section.title}</strong>}
                             {section.rows.map((row) => (
                               <span key={row.id} className="wa-choice-chip" dir="auto">
@@ -616,10 +626,11 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                 ? tr('نص الرسالة في الصندوق هو السؤال. ستظهر الاختيارات كأزرار أو قائمة في واتساب.', 'The message box text is the question. Choices appear as buttons or a list in WhatsApp.')
                 : tr('نص الرسالة في الصندوق هو السؤال. ستُرسل الاختيارات كنص مرقّم يرد عليه العميل برقم أو بالاسم.', 'The message box text is the question. Choices are sent as numbered text the customer answers by number or name.')}
             </p>
-            <div className="wa-choices-kind" role="group" aria-label={tr('نوع الاختيارات', 'Choice type')}>
+            <fieldset className="wa-choices-kind">
+              <legend>{tr('نوع الاختيارات', 'Choice type')}</legend>
               <button type="button" className={choiceKind === 'buttons' ? 'is-active' : ''} onClick={() => setChoiceKind('buttons')}>{tr('أزرار رد', 'Reply buttons')}</button>
               <button type="button" className={choiceKind === 'list' ? 'is-active' : ''} onClick={() => setChoiceKind('list')}>{tr('قائمة', 'List')}</button>
-            </div>
+            </fieldset>
             {choiceKind === 'list' && (
               <input
                 className="wa-choices-input"
@@ -631,13 +642,13 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                 dir="auto"
               />
             )}
-            {choiceTitles.map((title, index) => (
-              <div key={index} className="wa-choices-row">
+            {choiceSlots.map((slot, index) => (
+              <div key={slot.slot} className="wa-choices-row">
                 <input
                   className="wa-choices-input"
-                  value={title}
+                  value={slot.title}
                   maxLength={choiceKind === 'buttons' ? 20 : 24}
-                  onChange={(event) => setChoiceTitles((titles) => titles.map((t, i) => i === index ? event.target.value : t))}
+                  onChange={(event) => setChoiceSlots((slots) => slots.map((s) => s.slot === slot.slot ? { ...s, title: event.target.value } : s))}
                   placeholder={choiceKind === 'buttons'
                     ? tr(`زر ${index + 1} (حتى 20 حرفاً)`, `Button ${index + 1} (up to 20 chars)`)
                     : tr(`اختيار ${index + 1} (حتى 24 حرفاً)`, `Choice ${index + 1} (up to 24 chars)`)}
@@ -647,9 +658,9 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                 {choiceKind === 'list' && (
                   <input
                     className="wa-choices-input"
-                    value={choiceDescriptions[index] ?? ''}
+                    value={slot.description}
                     maxLength={72}
-                    onChange={(event) => setChoiceDescriptions((descriptions) => descriptions.map((d, i) => i === index ? event.target.value : d))}
+                    onChange={(event) => setChoiceSlots((slots) => slots.map((s) => s.slot === slot.slot ? { ...s, description: event.target.value } : s))}
                     placeholder={tr('وصف اختياري', 'Optional description')}
                     aria-label={tr(`وصف الاختيار ${index + 1}`, `Choice ${index + 1} description`)}
                     dir="auto"

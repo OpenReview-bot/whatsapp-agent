@@ -8,6 +8,7 @@ import type { AutonomousOperator } from '../src/agent/autonomous-operator';
 import type { ModeratorAgent } from '../src/ai/moderator-agent';
 import type { MemoryStore } from '../src/domain/memory-store';
 import type { ChatMessage } from '../src/domain/types';
+import type { SalesTurnResult } from '../src/sales/sales-agent';
 
 const tapMsg: ChatMessage = {
   id: 'wamid.TAP1', chatId: '201010000000@s.whatsapp.net', sender: 'contact', text: 'SKU-42',
@@ -21,6 +22,19 @@ const tapMsg: ChatMessage = {
 const agentReply: Awaited<ReturnType<ModeratorAgent['processInboundMessage']>> = {
   decision: { action: 'reply', intent: 'interactive_selection', replyText: 'On it', confidence: 1, reasoning: 'tap', simulatedDelayMs: 0 },
   shouldSendImmediately: true
+};
+
+const salesReply: SalesTurnResult = {
+  decision: agentReply.decision,
+  shouldSendImmediately: true,
+  deal: {
+    brandId: 'shop_1', chatId: tapMsg.chatId, stage: 'discovery', intentScore: 0, detectedSignals: [],
+    recommendedSkus: [], discountAppliedPct: 0, nextBestAction: 'none', turnCount: 1, lastUpdatedAt: 1
+  },
+  analysis: {
+    isSalesRelevant: false, signals: [], intentDelta: 0,
+    recommendedStage: 'discovery', tactic: 'soft_followup_seed', requestedDiscountPct: 0
+  }
 };
 
 function fixtures() {
@@ -45,7 +59,7 @@ describe('#418 deterministic tap routing in the turn coordinator', () => {
       planner: { process: async () => { f.calls.push('planner'); return agentReply; } },
       salesAgent: {
         shouldHandleTurn: () => true,
-        handleTurn: async () => { f.calls.push('sales'); return agentReply as never; }
+        handleTurn: async () => { f.calls.push('sales'); return salesReply; }
       }
     });
     const result = await handler.processInboundMessage(tapMsg);
@@ -60,7 +74,10 @@ describe('#418 deterministic tap routing in the turn coordinator', () => {
     });
     await handler.processInboundMessage({
       ...tapMsg,
-      interactiveSelection: { ...tapMsg.interactiveSelection!, status: 'stale_prompt' }
+      interactiveSelection: {
+        status: 'stale_prompt', tapKind: 'button_reply', selectedId: 'sku_42',
+        selectedTitle: 'SKU-42', promptMessageId: 'wamid.P0'
+      }
     });
     expect(f.calls).toEqual(['operator']);
   });

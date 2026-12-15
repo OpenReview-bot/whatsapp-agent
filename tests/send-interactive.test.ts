@@ -34,6 +34,9 @@ const input = (overrides: Partial<SendInteractiveIntentInput> = {}): SendInterac
   ...overrides
 });
 
+const sentPrompt = (service: SendIntentService, sourceId: string) =>
+  service.sendInteractive(input({ sourceId }));
+
 describe('#418 interactive sends through the send ledger', () => {
   it('dispatches through the Meta interactive adapter and persists payload, native id and history', async () => {
     const memory = makeStore();
@@ -71,7 +74,7 @@ describe('#418 interactive sends through the send ledger', () => {
     const second = await service.sendInteractive(input());
     expect(second.intent.id).toBe(first.intent.id);
     expect(calls).toBe(1);
-    await expect(service.sendInteractive(input({
+    expect(service.sendInteractive(input({
       interactive: { ...buttons, buttons: [{ id: 'confirm', title: 'Yes!' }] }
     }))).rejects.toThrow(/conflict/i);
   });
@@ -99,7 +102,7 @@ describe('#418 interactive sends through the send ledger', () => {
       sendText: async () => ({ messageId: 'unused' }),
       sendInteractive: async () => ({ messageId: 'unused' })
     });
-    await expect(service.sendInteractive(input({
+    expect(service.sendInteractive(input({
       interactive: { kind: 'buttons', body: 'x', buttons: [] }
     }))).rejects.toThrow(/buttons/);
     expect(memory.getSendLedger().getBySource({
@@ -140,15 +143,11 @@ describe('#418 interactive sends through the send ledger', () => {
       sendText: async () => ({ messageId: 'unused' }),
       sendInteractive: async () => ({ messageId: 'unused' })
     });
-    await expect(service.sendInteractive(input({ sourceKind: 'autopilot' }))).rejects.toThrow(/chat mode/);
+    expect(service.sendInteractive(input({ sourceKind: 'autopilot' }))).rejects.toThrow(/chat mode/);
   });
 });
 
 describe('#418 prompt lookup and tap resolution through the ledger', () => {
-  async function sentPrompt(service: SendIntentService, sourceId: string) {
-    return service.sendInteractive(input({ sourceId }));
-  }
-
   it('resolves a tap against its originating prompt, then stale after a newer prompt', async () => {
     const memory = makeStore();
     let n = 0;

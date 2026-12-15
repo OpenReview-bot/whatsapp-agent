@@ -12,6 +12,8 @@ import {
   type InteractivePayload
 } from '../src/domain/interactive-message';
 
+const row = (n: number) => ({ id: `r${n}`, title: `R${n}` });
+
 const buttons: InteractivePayload = {
   kind: 'buttons',
   body: 'Confirm your order?',
@@ -82,7 +84,6 @@ describe('#418 interactive payload validation', () => {
   });
 
   test('enforces Meta caps for lists', () => {
-    const row = (n: number) => ({ id: `r${n}`, title: `R${n}` });
     expect(errorsOf({ kind: 'list', body: 'x', buttonLabel: '', sections: [{ rows: [row(1)] }] }).join(' ')).toMatch(/buttonLabel/);
     expect(errorsOf({ kind: 'list', body: 'x', buttonLabel: 'b'.repeat(21), sections: [{ rows: [row(1)] }] }).join(' ')).toMatch(/20/);
     expect(errorsOf({ kind: 'list', body: 'x', buttonLabel: 'Go', sections: [] }).join(' ')).toMatch(/sections/);
@@ -183,11 +184,11 @@ describe('#418 Meta interactive message builder', () => {
         action: { button: 'Choose', sections: [{ rows: [{ id: 'a', title: 'A' }] }] }
       }
     });
-    const withSections = buildMetaInteractiveMessage('201112223333', list) as { interactive: { action: { sections: unknown } } };
-    expect(withSections.interactive.action.sections).toEqual([
+    const withSections: unknown = buildMetaInteractiveMessage('201112223333', list);
+    expect(withSections).toMatchObject({ interactive: { action: { sections: [
       { title: 'Morning', rows: [{ id: 'slot_9', title: '09:00', description: 'First slot' }] },
       { title: 'Evening', rows: [{ id: 'slot_18', title: '18:00' }] }
-    ]);
+    ] } } });
   });
 });
 

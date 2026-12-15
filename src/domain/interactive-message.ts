@@ -58,7 +58,15 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Meta counts characters, not UTF-16 units; Arabic text and emoji must not overcount. */
-const charCount = (value: string): number => [...value].length;
+const charCount = (value: string): number => Array.from(value).length;
+
+const hasControlCharacter = (value: string): boolean => {
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+};
 
 class Validator {
   readonly errors: InteractiveValidationError[] = [];
@@ -92,7 +100,7 @@ class Validator {
 
   id(value: unknown, field: string, max: number): string | undefined {
     const id = this.text(value, field, max, true);
-    if (id !== undefined && /[\u0000-\u001f\u007f]/.test(id)) {
+    if (id !== undefined && hasControlCharacter(id)) {
       this.fail(field, 'must not contain control characters');
       return undefined;
     }

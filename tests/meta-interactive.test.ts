@@ -63,13 +63,19 @@ function envelope(messages: unknown[]) {
   };
 }
 
+function requestBody(calls: Array<{ init: RequestInit }>): unknown {
+  const body = calls[0]?.init.body;
+  if (typeof body !== 'string') throw new Error('Expected a JSON string request body');
+  return JSON.parse(body) as unknown;
+}
+
 describe('#418 Meta Cloud interactive send', () => {
   test('sends reply buttons inside the service window with the exact Meta shape', async () => {
     const { fetcher, calls } = fakeFetch();
     const sent = await client({ fetcher }).sendInteractive({ to: chatId, payload: buttons, lastInboundAtMs: fixedNow - 60_000 });
     expect(sent.messageId).toBe(nativeId);
     expect(calls).toHaveLength(1);
-    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+    expect(requestBody(calls)).toEqual({
       messaging_product: 'whatsapp',
       to: recipient,
       type: 'interactive',
@@ -92,10 +98,11 @@ describe('#418 Meta Cloud interactive send', () => {
       to: chatId, lastInboundAtMs: fixedNow - 60_000,
       payload: { kind: 'list', body: 'Pick', buttonLabel: 'Choose', sections: [{ title: 'Slots', rows: [{ id: 'a', title: 'A', description: 'First' }] }] }
     });
-    const body = JSON.parse(String(calls[0]?.init.body)) as { interactive: { type: string; action: unknown } };
-    expect(body.interactive.type).toBe('list');
-    expect(body.interactive.action).toEqual({
-      button: 'Choose', sections: [{ title: 'Slots', rows: [{ id: 'a', title: 'A', description: 'First' }] }]
+    expect(requestBody(calls)).toMatchObject({
+      interactive: {
+        type: 'list',
+        action: { button: 'Choose', sections: [{ title: 'Slots', rows: [{ id: 'a', title: 'A', description: 'First' }] }] }
+      }
     });
   });
 
@@ -105,7 +112,8 @@ describe('#418 Meta Cloud interactive send', () => {
       to: chatId, payload: buttons, lastInboundAtMs: fixedNow - 24 * 60 * 60 * 1000
     }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(MetaCloudNotSentError);
-    expect((error as Error).message).toMatch(/template/i);
+    if (!(error instanceof MetaCloudNotSentError)) throw new Error('Expected MetaCloudNotSentError');
+    expect(error.message).toMatch(/template/i);
     expect(calls).toHaveLength(0);
   });
 
@@ -113,10 +121,11 @@ describe('#418 Meta Cloud interactive send', () => {
     const { fetcher, calls } = fakeFetch();
     const error = await client({ fetcher }).sendInteractive({
       to: chatId, lastInboundAtMs: fixedNow - 60_000,
-      payload: { kind: 'buttons', body: 'x', buttons: [{ id: 'a', title: 't'.repeat(21) }] } as InteractivePayload
+      payload: { kind: 'buttons', body: 'x', buttons: [{ id: 'a', title: 't'.repeat(21) }] }
     }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(MetaCloudNotSentError);
-    expect((error as Error).message).toMatch(/title/);
+    if (!(error instanceof MetaCloudNotSentError)) throw new Error('Expected MetaCloudNotSentError');
+    expect(error.message).toMatch(/title/);
     expect(calls).toHaveLength(0);
     await rejects(client({ fetcher }).sendInteractive({
       to: 'not-a-number', payload: buttons, lastInboundAtMs: fixedNow - 60_000

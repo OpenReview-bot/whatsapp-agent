@@ -226,7 +226,8 @@
   box-shadow: 0 10px 28px rgb(19 26 21 / .12); z-index: 30; display: flex; flex-direction: column; gap: 8px;
 }
 .saas-shell .wa-choices-note { margin: 0; font-size: 12.5px; color: var(--fy-readable-muted); line-height: 1.6; }
-.saas-shell .wa-choices-kind { display: flex; gap: 6px; }
+.saas-shell .wa-choices-kind { display: flex; gap: 6px; border: 0; margin: 0; padding: 0; }
+.saas-shell .wa-choices-kind legend { font-size: 12.5px; color: var(--fy-readable-muted); padding: 0 0 4px; }
 .saas-shell .wa-choices-kind button { flex: 1; border: 1px solid var(--border); border-radius: 8px; background: transparent; padding: 7px 10px; font-size: 13px; color: var(--foreground); cursor: pointer; }
 .saas-shell .wa-choices-kind button.is-active { background: var(--muted); font-weight: 600; }
 .saas-shell .wa-choices-row { display: flex; flex-direction: column; gap: 4px; }

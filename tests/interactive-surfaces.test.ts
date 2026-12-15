@@ -27,43 +27,76 @@ const buttons: InteractivePayload = {
   buttons: [{ id: 'confirm', title: 'Confirm' }, { id: 'cancel', title: 'Cancel' }]
 };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function setupApi() {
+  const memory = makeStore();
+  const sent: InteractivePayload[] = [];
+  const sendIntents = new SendIntentService({
+    memoryStore: memory,
+    sendText: async () => ({ messageId: 'unused' }),
+    sendInteractive: async (_chatId, payload) => { sent.push(payload); return { messageId: 'wamid.API1' }; }
+  });
+  const app = createApiServer({
+    memoryStore: memory,
+    whatsappClient: new WhatsAppSocketClient(),
+    moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
+    sse: new SSEBroadcaster(),
+    sendIntents
+  });
+  return { app, sent, memory };
+}
+
+async function connectMcp(server: ReturnType<typeof createWhatsAppMcpServer>): Promise<Client> {
+  const client = new Client({ name: 'mcp-test-418', version: '1.0.0' });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  return client;
+}
+
+async function callMcpTool(client: Client, name: string, args: Record<string, unknown>): Promise<string> {
+  const response = CallToolResultSchema.parse(await client.callTool({ name, arguments: args }));
+  const item = response.content[0];
+  if (item?.type !== 'text') throw new Error('Expected MCP text content');
+  return item.text;
+}
+
+function setupMcp(readOnly = false) {
+  const memory = makeStore();
+  const texts: string[] = [];
+  const mockClient = new WhatsAppSocketClient();
+  mockClient.sendMessage = async (_chatId, text) => { texts.push(text); return { messageId: `baileys-${texts.length}` }; };
+  const server = createWhatsAppMcpServer({
+    memoryStore: memory,
+    whatsappClient: mockClient,
+    moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
+    readOnly
+  });
+  return { server, texts, memory };
+}
+
 describe('#418 dashboard API interactive route', () => {
-  function setup() {
-    const memory = makeStore();
-    const sent: InteractivePayload[] = [];
-    const sendIntents = new SendIntentService({
-      memoryStore: memory,
-      sendText: async () => ({ messageId: 'unused' }),
-      sendInteractive: async (_chatId, payload) => { sent.push(payload); return { messageId: 'wamid.API1' }; }
-    });
-    const app = createApiServer({
-      memoryStore: memory,
-      whatsappClient: new WhatsAppSocketClient(),
-      moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
-      sse: new SSEBroadcaster(),
-      sendIntents
-    });
-    return { app, sent, memory };
-  }
 
   it('sends a validated prompt and reports the delivery mode', async () => {
-    const { app, sent } = setup();
+    const { app, sent } = setupApi();
     const response = await app.request(`/api/chats/${encodeURIComponent(chatId)}/interactive`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ interactive: buttons, clientMutationId: 'api-418-1' })
     });
     expect(response.status).toBe(200);
-    const body = await response.json() as { success: boolean; state: string; deliveryMode: string; message?: { interactive?: unknown } };
-    expect(body.success).toBe(true);
-    expect(body.state).toBe('accepted');
-    expect(body.deliveryMode).toBe('interactive');
-    expect(body.message?.interactive).toEqual(buttons);
+    const body: unknown = await response.json();
+    expect(body).toMatchObject({ success: true, state: 'accepted', deliveryMode: 'interactive' });
+    if (!isRecord(body) || !isRecord(body.message)) throw new Error('Expected a message in the response');
+    expect(body.message.interactive).toEqual(buttons);
     expect(sent).toEqual([buttons]);
   });
 
   it('rejects an invalid payload with field errors and sends nothing', async () => {
-    const { app, sent } = setup();
+    const { app, sent } = setupApi();
     const response = await app.request(`/api/chats/${encodeURIComponent(chatId)}/interactive`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -73,13 +106,14 @@ describe('#418 dashboard API interactive route', () => {
       })
     });
     expect(response.status).toBe(400);
-    const body = await response.json() as { errors: string[] };
+    const body: unknown = await response.json();
+    if (!isRecord(body) || !Array.isArray(body.errors)) throw new Error('Expected field errors in the response');
     expect(body.errors.join(' ')).toMatch(/title/);
     expect(sent).toHaveLength(0);
   });
 
   it('the same mutation id replays to one send', async () => {
-    const { app, sent } = setup();
+    const { app, sent } = setupApi();
     const request = () => app.request(`/api/chats/${encodeURIComponent(chatId)}/interactive`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -92,42 +126,13 @@ describe('#418 dashboard API interactive route', () => {
 });
 
 describe('#418 MCP whatsapp_send_interactive', () => {
-  async function connect(server: ReturnType<typeof createWhatsAppMcpServer>): Promise<Client> {
-    const client = new Client({ name: 'mcp-test-418', version: '1.0.0' });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
-    return client;
-  }
-
-  async function callTool(client: Client, name: string, args: Record<string, unknown>): Promise<string> {
-    const response = CallToolResultSchema.parse(await client.callTool({ name, arguments: args }));
-    const item = response.content[0];
-    if (item?.type !== 'text') throw new Error('Expected MCP text content');
-    return item.text;
-  }
-
-  function setup(readOnly = false) {
-    const memory = makeStore();
-    const texts: string[] = [];
-    const mockClient = new WhatsAppSocketClient();
-    mockClient.sendMessage = async (_chatId, text) => { texts.push(text); return { messageId: `baileys-${texts.length}` }; };
-    const server = createWhatsAppMcpServer({
-      memoryStore: memory,
-      whatsappClient: mockClient,
-      moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
-      readOnly
-    });
-    return { server, texts, memory };
-  }
-
   it('is listed and sends numbered-text fallback through the ledger on Baileys', async () => {
-    const { server, texts, memory } = setup();
-    const client = await connect(server);
+    const { server, texts, memory } = setupMcp();
+    const client = await connectMcp(server);
     try {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name)).toContain('whatsapp_send_interactive');
-      const result: unknown = JSON.parse(await callTool(client, 'whatsapp_send_interactive', {
+      const result: unknown = JSON.parse(await callMcpTool(client, 'whatsapp_send_interactive', {
         chatId, interactive: buttons, mutationId: 'mcp-418-1'
       }));
       expect(result).toMatchObject({ state: 'accepted', deliveryMode: 'text_fallback' });
@@ -142,8 +147,8 @@ describe('#418 MCP whatsapp_send_interactive', () => {
   });
 
   it('rejects an invalid payload with field errors', async () => {
-    const { server, texts } = setup();
-    const client = await connect(server);
+    const { server, texts } = setupMcp();
+    const client = await connectMcp(server);
     try {
       const failure: unknown = await client.callTool({
         name: 'whatsapp_send_interactive',
@@ -158,8 +163,8 @@ describe('#418 MCP whatsapp_send_interactive', () => {
   });
 
   it('is unavailable in read-only MCP mode', async () => {
-    const { server } = setup(true);
-    const client = await connect(server);
+    const { server } = setupMcp(true);
+    const client = await connectMcp(server);
     try {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name)).not.toContain('whatsapp_send_interactive');

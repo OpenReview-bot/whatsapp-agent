@@ -1,3 +1,5 @@
+import type { InteractivePayload } from './types';
+
 export type ResponseContract<T> = (value: unknown) => value is T;
 
 type ContractOutput<T> = T extends ResponseContract<infer Value> ? Value : never;
@@ -73,7 +75,7 @@ const quotedMessage = fields({
 });
 const interactiveButton = fields({ id: string, title: string });
 const interactiveRow = fields({ id: string, title: string, description: optionalString });
-const interactivePayload = (value: unknown): value is import('./types').InteractivePayload => {
+const interactivePayload = (value: unknown): value is InteractivePayload => {
   if (!record(value) || typeof value.body !== 'string') return false;
   if (value.kind === 'buttons') return Array.isArray(value.buttons) && value.buttons.every(interactiveButton);
   if (value.kind === 'list') {
