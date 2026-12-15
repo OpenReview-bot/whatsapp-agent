@@ -85,6 +85,11 @@ const chatSummary = fields({
   id: string, name: string, phoneNumber: optionalString, unreadCount: number, lastMessage: optionalString,
   lastTimestamp: optionalNumber, isGroup: boolean, agentMode: oneOf('autopilot', 'copilot', 'human'),
   avatarUrl: optionalString, groupPolicy: optional(oneOf('all', 'assist', 'mentions_only', 'off')),
+  conversationStatus: optional(oneOf('open', 'pending', 'resolved')), assignee: optionalString,
+  statusChangedAt: optionalNumber, resolvedAt: optionalNumber, reopenedAt: optionalNumber,
+  reopenCount: optionalNumber, lifecycleVersion: optionalNumber, firstInboundAt: optionalNumber,
+  firstResponseAt: optionalNumber, firstResponseKind: optional(oneOf('human', 'agent', 'unknown')),
+  firstHumanResponseAt: optionalNumber,
 });
 
 const modelRouting = fields({
@@ -225,6 +230,15 @@ export const responseContracts = {
   status: fields({ status: string }),
   capabilities: fields({ capabilities: array(fields({ capability: string, enabled: boolean, reason: string })) }),
   chats: fields({ chats: array(chatSummary) }),
+  conversationLifecycle: fields({
+    chat: chatSummary,
+    events: array(fields({
+      id: string, chatId: string,
+      kind: oneOf('status_changed', 'reopened', 'assigned', 'unassigned', 'first_inbound', 'first_response', 'first_human_response'),
+      fromStatus: optional(oneOf('open', 'pending', 'resolved')), toStatus: optional(oneOf('open', 'pending', 'resolved')),
+      assignee: optionalString, actor: oneOf('owner', 'system', 'inbound', 'agent'), createdAt: number,
+    })),
+  }),
   chatMessages: fields({ messages: array(chatMessage) }),
   sendMessage: fields({ success: boolean, message: optional(chatMessage), state: string, intentId: string }),
   sendIntent: fields({ success: boolean, state: string, intentId: string }),

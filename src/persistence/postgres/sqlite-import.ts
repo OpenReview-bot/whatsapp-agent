@@ -20,7 +20,11 @@ const table = (
 
 export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'chats',
-    ['id','name','phone_number','unread_count','last_message','last_timestamp','is_group','agent_mode','avatar_url'], ['id'], true),
+    ['id','name','phone_number','unread_count','last_message','last_timestamp','is_group','agent_mode','avatar_url','group_policy',
+      'conversation_status','assignee','status_changed_at','resolved_at','reopened_at','reopen_count','lifecycle_version',
+      'first_inbound_at','first_response_at','first_response_kind','first_human_response_at'], ['id'], true),
+  table('main', 'conversation_lifecycle_events',
+    ['id','chat_id','kind','from_status','to_status','assignee','actor','created_at'], ['id'], true),
   table('main', 'messages',
     ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status'], ['id'], true),
   table('main', 'contact_dossiers',
@@ -98,7 +102,8 @@ function numericSafe(value: unknown): unknown {
   return value;
 }
 const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
-  chats: ['unread_count','last_timestamp','is_group'],
+  chats: ['unread_count','last_timestamp','is_group','status_changed_at','resolved_at','reopened_at','reopen_count','lifecycle_version','first_inbound_at','first_response_at','first_human_response_at'],
+  conversation_lifecycle_events: ['created_at'],
   messages: ['timestamp','is_from_me'],
   contact_dossiers: ['updated_at'],
   drafts: ['confidence','created_at'],
@@ -135,7 +140,14 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (!ALLOWED_TABLES.has(spec.table)) {
     throw new Error(`Table not allowed: ${spec.table}`);
   }
-  const columns = spec.columns.map(quoted).join(', ');
+  // A source file written before a column existed (e.g. pre-#419 lifecycle columns)
+  // reads that column as NULL instead of failing the whole import.
+  const existing = new Set(
+    db.query(`PRAGMA table_info(${quoted(spec.table)})`).all()
+      .map((value) => readSqlRow(value).name)
+      .filter((name): name is string => typeof name === 'string'),
+  );
+  const columns = spec.columns.map((col) => existing.has(col) ? quoted(col) : `NULL AS ${quoted(col)}`).join(', ');
   const keys = spec.primaryKey.map(quoted).join(', ');
   const selectQuery = `SELECT ${columns} FROM ${quoted(spec.table)} ORDER BY ${keys}`;
   for (const row of db.query(selectQuery).iterate()) yield readSqlRow(row);

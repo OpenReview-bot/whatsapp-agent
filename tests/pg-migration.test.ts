@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { readSqlRow } from '../src/persistence/postgres/sql-values';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SqliteStore } from '../src/domain/db';
@@ -34,11 +34,15 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(16);
+    expect(SQLITE_TABLES).toHaveLength(17);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(16);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(17);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
-    const statements = getMigrationStatements();
+    const statements = [
+      ...getMigrationStatements(),
+      ...getMigrationStatements(readFileSync(new URL('../src/persistence/postgres/migrations/002_learning_memory.sql', import.meta.url), 'utf8')),
+      ...getMigrationStatements(readFileSync(new URL('../src/persistence/postgres/migrations/003_conversation_lifecycle.sql', import.meta.url), 'utf8')),
+    ];
     for (const table of SQLITE_TABLES) {
       expect(statements.some(s => s.includes(`CREATE TABLE IF NOT EXISTS wa_agent.${table.table} `))).toBe(true);
     }
@@ -48,7 +52,7 @@ describe('PostgreSQL migration contract', () => {
 
   test('requires explicit brand ownership for legacy chat tables', () => {
     expect(SQLITE_TABLES.filter(t => t.addLegacyBrand).map(t => t.table).toSorted())
-      .toEqual(['chats', 'contact_dossiers', 'drafts', 'messages']);
+      .toEqual(['chats', 'contact_dossiers', 'conversation_lifecycle_events', 'drafts', 'messages']);
     fixture(root => {
       expect(() => inspectSqliteSources({ dataDir: root, legacyBrand: '' })).toThrow(/brand/i);
     });
@@ -322,7 +326,7 @@ class FakePg {
   }
 }
 
-test('offline import verifies all 16 tables and records a single successful fingerprint', async () => {
+test('offline import verifies all 17 tables and records a single successful fingerprint', async () => {
   await asyncFixture(async root => {
     const db = new Database(join(root, 'agent-quality.sqlite'));
     db.run('CREATE TABLE agent_evaluations(brand_id TEXT,scenario_id TEXT,intent TEXT,resolved INTEGER,supported INTEGER,missing_source TEXT,question_hash TEXT,created_at INTEGER)');

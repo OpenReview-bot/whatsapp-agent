@@ -77,7 +77,9 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
   // --- CRM Overview ---
   app.get('/api/crm/overview', (c) => {
     const dossiers = memoryStore.listDossiers();
-    return c.json({ overview: crmStore.getOverview(dossiers) });
+    return c.json({
+      overview: { ...crmStore.getOverview(dossiers), conversations: memoryStore.getConversationMetrics() },
+    });
   });
 
   // --- Contacts + Stages + Tags + CSV ---

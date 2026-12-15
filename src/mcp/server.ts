@@ -13,6 +13,7 @@ import { AiUsageLedger } from '../ai/usage-ledger';
 import { extendedMcpToolMap, extendedMcpTools } from './tools';
 import { jsonContent, type McpToolContext, type McpToolTransport } from './tool-registry';
 import { recordDraftDecision } from '../agent/team-coordinator/executive/owner-preferences';
+import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 
 const requiredString = (value: unknown, field: string): string => {
@@ -30,7 +31,8 @@ const READ_ONLY_TOOLS = new Set([
   'whatsapp_search_enterprise_memory', 'whatsapp_get_memory_graph',
   'whatsapp_get_chat_folds', 'whatsapp_decompress_fold', 'whatsapp_get_status',
   'whatsapp_get_context_status', 'whatsapp_get_current_time', 'whatsapp_check_temporal_freshness',
-  'whatsapp_get_crm_overview', 'whatsapp_list_quick_replies', 'whatsapp_list_tags', 'whatsapp_list_automations',
+  'whatsapp_get_crm_overview', 'whatsapp_get_conversation_metrics', 'whatsapp_get_conversation_lifecycle',
+  'whatsapp_list_quick_replies', 'whatsapp_list_tags', 'whatsapp_list_automations',
   'whatsapp_audit_key_transparency', 'whatsapp_check_reply_window', 'whatsapp_get_usage_summary', 'whatsapp_query_sql_readonly'
 ]);
 
@@ -84,7 +86,7 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
       tools: [
         {
           name: 'whatsapp_list_chats',
-          description: 'List recent WhatsApp chats, contacts, unread message counts, and current agent modes.',
+          description: 'List recent WhatsApp chats, contacts, unread message counts, current agent modes, and conversation lifecycle state (status, assignee, first-response times).',
           inputSchema: {
             type: 'object',
             properties: {
@@ -95,6 +97,23 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               unreadOnly: {
                 type: 'boolean',
                 description: 'Filter only chats with unread messages'
+              },
+              status: {
+                type: 'string',
+                enum: ['open', 'pending', 'resolved'],
+                description: 'Filter by conversation lifecycle status'
+              },
+              assignee: {
+                type: 'string',
+                description: 'Filter by assignee: owner or a roster member id'
+              },
+              unassigned: {
+                type: 'boolean',
+                description: 'Filter only chats with no assignee'
+              },
+              needsAttention: {
+                type: 'boolean',
+                description: 'Filter only open or pending chats (still need handling)'
               }
             }
           }
@@ -299,6 +318,47 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               }
             },
             required: ['chatId', 'mode']
+          }
+        },
+        {
+          name: 'whatsapp_set_conversation_status',
+          description: 'Set a conversation lifecycle status: open (needs handling), pending (parked, still handled), or resolved (done; a new customer message reopens it). Status is independent of agent mode. A resolved conversation must reopen to open before it can become pending.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              status: { type: 'string', enum: ['open', 'pending', 'resolved'], description: 'The lifecycle status to set' }
+            },
+            required: ['chatId', 'status']
+          }
+        },
+        {
+          name: 'whatsapp_assign_conversation',
+          description: 'Assign a conversation to the owner or a roster member (team-coordinator member id). Omit assignee or pass null to unassign.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              assignee: { type: 'string', description: 'owner or a roster member id; omit or null to unassign' }
+            },
+            required: ['chatId']
+          }
+        },
+        {
+          name: 'whatsapp_get_conversation_metrics',
+          description: 'Conversation lifecycle metrics: counts by status, unassigned/needs-attention totals, reopens, conversations awaiting a first response, and average/median first-response and first-human-response times.',
+          inputSchema: { type: 'object', properties: {} }
+        },
+        {
+          name: 'whatsapp_get_conversation_lifecycle',
+          description: 'Lifecycle state and audit trail (status changes, assignments, reopens, first inbound/response) for one conversation.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              limit: { type: 'number', description: 'Maximum audit events to return (default 50)' }
+            },
+            required: ['chatId']
           }
         },
         {
@@ -565,7 +625,15 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
       case 'whatsapp_list_chats': {
         const limit = Number(args?.limit ?? 20);
         const unreadOnly = Boolean(args?.unreadOnly ?? false);
-        let chats = deps.memoryStore.listChats();
+        const status = args?.status === undefined ? undefined : parseConversationStatus(args.status);
+        if (args?.status !== undefined && !status) throw new Error('status must be one of open, pending, resolved');
+        const assignee = args?.assignee === undefined ? undefined : requiredString(args.assignee, 'assignee');
+        if (assignee !== undefined && !isValidAssignee(assignee)) throw new Error('assignee must be owner or a roster member id');
+        let chats = deps.memoryStore.listChats({
+          status, assignee,
+          unassigned: Boolean(args?.unassigned ?? false) || undefined,
+          needsAttention: Boolean(args?.needsAttention ?? false) || undefined,
+        });
         if (unreadOnly) chats = chats.filter((c) => c.unreadCount > 0);
         return {
           content: [
@@ -809,6 +877,40 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         };
       }
 
+      case 'whatsapp_set_conversation_status': {
+        const chatId = requiredString(args?.chatId, 'chatId');
+        const status = parseConversationStatus(args?.status);
+        if (!status) throw new Error('status must be one of open, pending, resolved');
+        const result = deps.memoryStore.setConversationStatus(chatId, status);
+        if (!result.ok) {
+          throw new Error(result.reason === 'not_found' ? `Chat ${chatId} not found` : `Cannot move a ${result.from} conversation to ${result.to}`);
+        }
+        return { content: [{ type: 'text', text: JSON.stringify(result.chat, null, 2) }] };
+      }
+
+      case 'whatsapp_assign_conversation': {
+        const chatId = requiredString(args?.chatId, 'chatId');
+        const assignee = args?.assignee === undefined || args?.assignee === null ? null : requiredString(args.assignee, 'assignee');
+        const result = deps.memoryStore.assignConversation(chatId, assignee);
+        if (!result.ok) {
+          throw new Error(result.reason === 'not_found' ? `Chat ${chatId} not found` : 'assignee must be owner or a roster member id');
+        }
+        return { content: [{ type: 'text', text: JSON.stringify(result.chat, null, 2) }] };
+      }
+
+      case 'whatsapp_get_conversation_metrics': {
+        return { content: [{ type: 'text', text: JSON.stringify(deps.memoryStore.getConversationMetrics(), null, 2) }] };
+      }
+
+      case 'whatsapp_get_conversation_lifecycle': {
+        const chatId = requiredString(args?.chatId, 'chatId');
+        const chat = deps.memoryStore.getChat(chatId);
+        if (!chat) throw new Error(`Chat ${chatId} not found`);
+        const limit = Number(args?.limit ?? 50);
+        const events = deps.memoryStore.listLifecycleEvents(chatId, Number.isFinite(limit) ? limit : 50);
+        return { content: [{ type: 'text', text: JSON.stringify({ chat, events }, null, 2) }] };
+      }
+
       case 'whatsapp_approve_draft': {
         const draftId = requiredString(args?.draftId, 'draftId');
         let editedText = optionalString(args?.editedText, 'editedText') || undefined;
@@ -928,7 +1030,7 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
 
       case 'whatsapp_get_crm_overview': {
         const crm = deps.memoryStore.getCrmStore();
-        const overview = crm.getOverview(deps.memoryStore.listDossiers());
+        const overview = { ...crm.getOverview(deps.memoryStore.listDossiers()), conversations: deps.memoryStore.getConversationMetrics() };
         return { content: [{ type: 'text', text: JSON.stringify(overview, null, 2) }] };
       }
 

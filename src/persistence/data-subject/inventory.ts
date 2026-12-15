@@ -100,6 +100,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   predictive_scores: { kind: 'contact', columns: cols('chat_id') },
   experience_trajectories: { kind: 'contact', columns: cols('chat_id') },
   learning_reflections: { kind: 'contact', columns: cols('chat_id') },
+  // #419: lifecycle audit rows about one conversation (status, assignment, response times).
+  conversation_lifecycle_events: { kind: 'contact', columns: cols('chat_id') },
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
   inbound_job_events: { kind: 'contact', via: [{ parent: 'inbound_jobs', parentKey: 'id', columns: ['job_id'] }] },
   send_intents: {

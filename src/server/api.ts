@@ -16,8 +16,9 @@ import { resolveDataDir } from '../domain/data-dir';
 import { isValidReaction } from '../domain/send-ledger';
 import { SendIntentService } from '../domain/send-intent-service';
 import { isRecord } from '../domain/sqlite-values';
-import type { ChatMessage } from '../domain/types';
-import { GROUP_POLICIES } from '../domain/types';
+import type { ChatListFilter, ChatMessage } from '../domain/types';
+import { CONVERSATION_STATUSES, GROUP_POLICIES } from '../domain/types';
+import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { SSEBroadcaster } from './sse';
 import type { FableFunnelEngine } from '../funnel';
@@ -428,8 +429,23 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
   // Chats
   app.get('/api/chats', (c) => {
+    // #419: lifecycle filters so the cockpit can ask for what needs attention.
+    const filter: ChatListFilter = {};
+    const statusParam = c.req.query('status');
+    if (statusParam !== undefined) {
+      const status = parseConversationStatus(statusParam);
+      if (!status) return c.json({ error: `status must be one of ${CONVERSATION_STATUSES.join(', ')}` }, 400);
+      filter.status = status;
+    }
+    const assigneeParam = c.req.query('assignee');
+    if (assigneeParam !== undefined) {
+      if (!isValidAssignee(assigneeParam)) return c.json({ error: 'assignee must be owner or a roster member id' }, 400);
+      filter.assignee = assigneeParam;
+    }
+    if (c.req.query('unassigned') === '1') filter.unassigned = true;
+    if (c.req.query('needsAttention') === '1') filter.needsAttention = true;
     const scoreStore = deps.memoryStore.getPredictiveScoreStore();
-    const chats = deps.memoryStore.listChats().map((chat) => {
+    const chats = deps.memoryStore.listChats(filter).map((chat) => {
       const score = scoreStore.get('default', chat.id);
       if (!score) return chat;
       return Object.assign({}, chat, {
@@ -838,6 +854,64 @@ export function createApiServer(deps: ApiDependencies): Hono {
     deps.memoryStore.setGroupPolicy(chatId, policy);
     deps.sse.broadcast('chat_updated', { chatId, groupPolicy: policy });
     return c.json({ success: true, chatId, policy });
+  });
+
+  // #419: conversation lifecycle status (open|pending|resolved), orthogonal to agent mode.
+  app.post('/api/chats/:chatId/status', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    const body: unknown = await c.req.json().catch(() => null);
+    const status = parseConversationStatus(isRecord(body) ? body.status : undefined);
+    if (!status) return c.json({ error: `status must be one of ${CONVERSATION_STATUSES.join(', ')}` }, 400);
+    const result = deps.memoryStore.setConversationStatus(chatId, status);
+    if (!result.ok) {
+      if (result.reason === 'not_found') return c.json({ error: 'Chat not found' }, 404);
+      return c.json({ error: `Cannot move a ${result.from} conversation to ${result.to}`, from: result.from, to: result.to }, 409);
+    }
+    if (result.changed) {
+      deps.sse.broadcast('chat_updated', { chatId, conversationStatus: status });
+      const crm = deps.memoryStore.getCrmStore();
+      void crm.dispatchWebhookEvent('conversation.status_changed', { chatId, status });
+      if (result.reopened) void crm.dispatchWebhookEvent('conversation.reopened', { chatId, status });
+    }
+    return c.json({ success: true, chatId, status, chat: result.chat });
+  });
+
+  // #419: assignment to the owner or a roster member; null unassigns.
+  app.post('/api/chats/:chatId/assignee', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || !('assignee' in body) || (body.assignee !== null && typeof body.assignee !== 'string')) {
+      return c.json({ error: 'assignee must be owner, a roster member id, or null' }, 400);
+    }
+    const result = deps.memoryStore.assignConversation(chatId, body.assignee);
+    if (!result.ok) {
+      if (result.reason === 'not_found') return c.json({ error: 'Chat not found' }, 404);
+      return c.json({ error: 'assignee must be owner or a roster member id' }, 400);
+    }
+    if (result.changed) {
+      deps.sse.broadcast('chat_updated', { chatId, assignee: body.assignee });
+      void deps.memoryStore.getCrmStore().dispatchWebhookEvent('conversation.assigned', { chatId, assignee: body.assignee });
+    }
+    return c.json({ success: true, chatId, assignee: body.assignee, chat: result.chat });
+  });
+
+  // #419: lifecycle state plus its audit trail for one conversation.
+  app.get('/api/chats/:chatId/lifecycle', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    const chat = deps.memoryStore.getChat(chatId);
+    if (!chat) return c.json({ error: 'Chat not found' }, 404);
+    const limitParam = Number(c.req.query('limit') ?? 50);
+    const events = deps.memoryStore.listLifecycleEvents(chatId, Number.isFinite(limitParam) ? limitParam : 50);
+    return c.json({ chat, events });
   });
 
   app.post('/api/chats/:chatId/reaction', async (c) => {

@@ -598,6 +598,14 @@ export async function createFableWhatsAppAgent(options: {
       sse.broadcast('new_message', persisted.message);
       sse.broadcast('chat_updated', { chatId: msg.chatId });
     }
+    // #419: the guarded reopen already committed with the message, before automations
+    // or the coordinator see this turn; surface it to the cockpit and webhooks.
+    if (persisted.reopened) {
+      sse.broadcast('chat_updated', { chatId: msg.chatId, conversationStatus: 'open', reopened: true });
+      void memoryStore.getCrmStore().dispatchWebhookEvent('conversation.reopened', {
+        chatId: msg.chatId, messageId: msg.id,
+      }).catch((err) => logEvent('warn', 'conversation_reopened_webhook_failed', { error: describeErrorDetail(err) }));
+    }
 
     if (!eligible || !persisted.created || !persisted.job) return;
     // Claim before pushing: if the process dies while the message sits in the
