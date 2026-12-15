@@ -282,7 +282,9 @@ function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-async function listedDrafts(app: { request: (path: string) => Promise<Response> }): Promise<Array<Record<string, unknown>>> {
+type ApiApp = ReturnType<typeof import('../src/server/api').createApiServer>;
+
+async function listedDrafts(app: ApiApp): Promise<Array<Record<string, unknown>>> {
   const list = await app.request('/api/drafts');
   const body: unknown = await list.json();
   if (!isRecordValue(body) || !Array.isArray(body.drafts)) throw new Error('Expected drafts list');
