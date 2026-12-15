@@ -45,6 +45,8 @@ interface ExecutiveCatalog {
   digestBlocked: string;
   digestWaiting: string;
   digestNone: string;
+  /** #302 review: the line that says how many entries a section left out. */
+  digestMore: string;
   conflict: string;
   /** #306: what the CEO reads about an employee reply under the default policy; never the employee's words. */
   replyHeadline: string;
@@ -76,6 +78,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ متأخر / محتاج قرارك ({count}):',
     digestWaiting: '⏳ في الانتظار ({count}):',
     digestNone: '• لا يوجد',
+    digestMore: '• +{count} غيرها',
     conflict: 'تعارض',
     replyHeadline: '📩 {label} بخصوص "{task}":',
     replyDone: 'قال إن المهمة خلصت.',
@@ -104,6 +107,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ متأخر أو يحتاج قرارك ({count}):',
     digestWaiting: '⏳ بالانتظار ({count}):',
     digestNone: '• لا يوجد',
+    digestMore: '• +{count} غيرها',
     conflict: 'تعارض',
     replyHeadline: '📩 {label} بخصوص "{task}":',
     replyDone: 'يقول إن المهمة خلصت.',
@@ -132,6 +136,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ متأخر أو بانتظار قرارك ({count}):',
     digestWaiting: '⏳ قيد الانتظار ({count}):',
     digestNone: '• لا يوجد',
+    digestMore: '• +{count} غيرها',
     conflict: 'تعارض',
     replyHeadline: '📩 {label} بشأن "{task}":',
     replyDone: 'يفيد بأن المهمة أُنجزت.',
@@ -160,6 +165,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ Late or needs your decision ({count}):',
     digestWaiting: '⏳ Waiting ({count}):',
     digestNone: '• None',
+    digestMore: '• +{count} more',
     conflict: 'Conflict',
     replyHeadline: '📩 {label} on "{task}":',
     replyDone: 'Says the task is done.',
@@ -264,10 +270,12 @@ export interface EmployeeReplyFacts {
 export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveTemplateOverrides = {}): ExecutiveMessages {
   const catalog = CATALOG[locale];
   const template = (key: OverridableTemplateKey): string => overrides[key] ?? catalog[key];
-  const section = (title: string, lines: string[]): string[] => [
-    renderTemplate(title, { count: lines.length }),
-    lines.length ? lines.slice(0, 5).join('\n') : catalog.digestNone
-  ];
+  const section = (title: string, lines: string[]): string[] => {
+    const shown = lines.slice(0, 5);
+    const hidden = lines.length - shown.length;
+    const body = hidden > 0 ? [...shown, renderTemplate(catalog.digestMore, { count: hidden })] : shown;
+    return [renderTemplate(title, { count: lines.length }), body.length ? body.join('\n') : catalog.digestNone];
+  };
   return {
     nudge({ nudgeNumber, employeeName, task }) {
       const key: OverridableTemplateKey = nudgeNumber <= 1 ? 'nudge1' : nudgeNumber === 2 ? 'nudge2' : 'nudge3';
