@@ -745,6 +745,14 @@ ${formatUntrustedCustomerMessage(customerMessageText)}
           trace: `${routingTrace}${toolSummary}`,
           externalToolCalls: loopResult.toolTrace,
         });
+        // #334: the tool loop's answer is held to the same budget. It is not retried here: a second
+        // loop could call the tools again, so the overage is recorded for the owner instead.
+        if (parsedDecision.replyText) {
+          const toolLoopOver = checkBudget(parsedDecision.replyText, turnBudget);
+          if (!toolLoopOver.ok) {
+            parsedDecision.reasoning = `${parsedDecision.reasoning} [Turn budget: ${toolLoopOver.overWords} words over, ${toolLoopOver.extraQuestions} question(s) over, ${toolLoopOver.emoji} emoji over]`.trim();
+          }
+        }
       } else {
         const generate = (text: string) => executeWithModelFallback(
           fallbackModels,

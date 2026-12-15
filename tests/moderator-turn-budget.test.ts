@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { MemoryStore } from '../src/domain/memory-store';
+import { ActionJournal, ToolRegistry } from '../src/agent/tools';
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
 
@@ -90,6 +91,44 @@ describe('turn budget in the moderator (#334)', () => {
     const { agent, incoming, systemInstructions } = makeAgent([SHORT_REPLY]);
     await agent.processInboundMessage(incoming);
     expect(systemInstructions[0] ?? '').not.toContain('Include playful emojis');
+  });
+
+  it('records the overage on an answer that came back through the tool loop, without a second loop', async () => {
+    const memory = new MemoryStore({ dataDir: testDataDir('memory-budget-tools') });
+    const chatId = 'contact-tools@s.whatsapp.net';
+    memory.saveChat({ id: chatId, name: 'Customer', unreadCount: 0, lastTimestamp: Date.now(), isGroup: false, agentMode: 'autopilot' });
+    for (const [index, text] of ['بكام', 'الباقة كام', 'السعر'].entries()) {
+      memory.addMessage({ id: `h-${index}`, chatId, sender: chatId, text, timestamp: Date.now() - 60_000 + index, isFromMe: false, type: 'text' });
+    }
+    const client = new GeminiClient({ apiKey: 'test-key' });
+    let call = 0;
+    client.generateContent = async () => {
+      call += 1;
+      if (call === 1) {
+        return { text: '', functionCalls: [{ name: 'catalog_lookup', args: { sku: 'gold' } }] };
+      }
+      return {
+        text: JSON.stringify({ action: 'reply', intent: 'general_faq', replyText: LONG_REPLY, reasoning: 'answer', confidence: 0.95 })
+      };
+    };
+    const journal = new ActionJournal({ dbPath: ':memory:' });
+    const registry = new ToolRegistry(journal);
+    registry.register('default', {
+      name: 'catalog_lookup',
+      kind: 'read',
+      scope: 'catalog',
+      description: 'Look up a catalog item',
+      trust: 'official',
+      validate: (value): value is { sku: string } => typeof value === 'object' && value !== null,
+      execute: async () => ({ sku: 'gold', price_cents: 500_000, currency: 'EGP' })
+    });
+    const agent = new ModeratorAgent(client, memory, { toolRegistry: registry });
+    const result = await agent.processInboundMessage({
+      id: 'msg-tools', chatId, sender: chatId, text: 'السعر كام', timestamp: Date.now(), isFromMe: false, type: 'text'
+    });
+
+    expect(result.decision.replyText).toBe(LONG_REPLY);
+    expect(result.decision.reasoning).toContain('[Turn budget:');
   });
 
   it('does not retry a reply that already fits', async () => {
