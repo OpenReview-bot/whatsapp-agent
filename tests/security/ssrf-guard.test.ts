@@ -308,7 +308,7 @@ describe('guardedFetch redirect + pinning behavior', () => {
     const seenHeaders: Record<string, string>[] = [];
     const senderImpl: GuardedSender = async (req) => {
       seenHeaders.push(req.headers);
-      return req.url.includes('cdn.example.com')
+      return new URL(req.url).hostname === 'cdn.example.com'
         ? senderResponse(200, { body: 'img' })
         : senderResponse(302, { location: 'https://cdn.example.com/img.png' });
     };
