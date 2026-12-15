@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import { extractCommercialClaims, verifyCommercialClaims } from '../src/domain/commercial-claims';
+import { extractCommitments, extractCommercialClaims, verifyCommercialClaims } from '../src/domain/commercial-claims';
 
 // #318 / #320: prices and discounts in a reply are checked against the turn's evidence.
 const claims = (text: string) => extractCommercialClaims(text).map(({ kind, value }) => `${kind}:${value}`);
+const commitments = (text: string) => extractCommitments(text).map(({ commitment }) => commitment);
 
 describe('extractCommercialClaims (#318)', () => {
   const cases: Array<[string, string[]]> = [
@@ -58,6 +59,53 @@ describe('extractCommercialClaims (#318)', () => {
       expect(claims(text)).toEqual(expected);
     });
   }
+});
+
+// #320 acceptance: the extractor is measured, not spot-checked. Precision and recall are computed over
+// a fixture table and reported, so a change that starts inventing claims or missing them shows up here.
+describe('extractor precision and recall (#320)', () => {
+  it('reports precision and recall over the fixture table', () => {
+    const table: Array<[string, string[]]> = [
+      ['الباقة بـ 3000 جنيه', ['amount:3000']],
+      ['خصم 40% النهاردة', ['percent:40']],
+      ['السعر ٥٠٠٠ ج.م', ['amount:5000']],
+      ['the total is 4.5k EGP', ['amount:4500']],
+      ['كلمني على 01012345678', []],
+      ['ميعادك 15/12 الساعة 4.30', []],
+      ['عندنا 3 باقات', []],
+      ['ميزانيتك 4500', ['amount:4500']],
+      ['it costs 5000', ['amount:5000']],
+      ['Delivery costs just 50', ['amount:50']],
+    ];
+    let truePositives = 0;
+    let falsePositives = 0;
+    let falseNegatives = 0;
+    for (const [text, expected] of table) {
+      const found = extractCommercialClaims(text).map(({ kind, value }) => `${kind}:${value}`);
+      for (const claim of found) {
+        if (expected.includes(claim)) truePositives += 1;
+        else falsePositives += 1;
+      }
+      for (const claim of expected) {
+        if (!found.includes(claim)) falseNegatives += 1;
+      }
+    }
+    const precision = truePositives / (truePositives + falsePositives);
+    const recall = truePositives / (truePositives + falseNegatives);
+    console.log(`claim extractor: precision ${precision.toFixed(3)} recall ${recall.toFixed(3)} over ${table.length} replies`);
+    expect(precision).toBe(1);
+    expect(recall).toBe(1);
+  });
+
+  it('reads the four promise kinds, and not the ones a reply denies', () => {
+    expect(commitments('التوصيل مجاني')).toEqual(['free']);
+    expect(commitments('عندنا ضمان سنة')).toEqual(['guarantee']);
+    expect(commitments('الاسترجاع خلال أسبوع')).toEqual(['refund']);
+    expect(commitments('هيوصلك النهاردة')).toEqual(['same_day']);
+    expect(commitments('الشحن مش مجاني')).toEqual([]);
+    expect(commitments('بدون ضمان')).toEqual([]);
+    expect(commitments('free delivery and a two-year guarantee')).toEqual(['free', 'guarantee']);
+  });
 });
 
 describe('verifyCommercialClaims (#318)', () => {
