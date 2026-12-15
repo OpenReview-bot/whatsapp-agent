@@ -6,6 +6,7 @@ import { MemoryStore } from '../src/domain/memory-store';
 import type { ModeratorAgent } from '../src/ai/moderator-agent';
 import type { AutonomousOperator } from '../src/agent/autonomous-operator';
 import type { AgentDraft, AutomationTurnSignal, ChatMessage } from '../src/domain/types';
+import type { createApiServer } from '../src/server/api';
 
 const msg: ChatMessage = { id: 'inbound-max-1', chatId: '201010000001@s.whatsapp.net', sender: 'contact', text: 'price please', type: 'text', timestamp: 1, isFromMe: false };
 const reply: Awaited<ReturnType<ModeratorAgent['processInboundMessage']>> = {
@@ -282,7 +283,7 @@ function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-type ApiApp = ReturnType<typeof import('../src/server/api').createApiServer>;
+type ApiApp = ReturnType<typeof createApiServer>;
 
 async function listedDrafts(app: ApiApp): Promise<Array<Record<string, unknown>>> {
   const list = await app.request('/api/drafts');
