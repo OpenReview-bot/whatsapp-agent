@@ -31,6 +31,7 @@ import { ModeratorAgent } from './ai/moderator-agent';
 import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
+import { deliverBubbles } from './domain/bubble-delivery';
 import { planReplyBubbles } from './domain/reply-pacing';
 import { pacingDelays, planPacing } from './domain/pacing-plan';
 import { MemoryStore } from './domain/memory-store';
@@ -536,21 +537,19 @@ export async function createFableWhatsAppAgent(options: {
               policyRevision: moderatorAgent.getPolicy().version
             })));
 
-            await sendIntents.withLiveBatch(batch, async () => {
-              for (const [index, part] of batch.entries()) {
-                if (part.intent.state === 'queued') {
-                  const pause = index === 0 ? pacing.thinkMs
-                    : batch[index - 1]?.intent.state === 'queued' ? pacing.bubbles[index - 1]?.gapMs ?? 0 : 0;
-                  if (pause > 0) await Bun.sleep(pause);
-                }
-                const deliveryResult = await sendIntents.dispatch(part.intent.id);
-                if (!['accepted', 'delivered', 'read'].includes(deliveryResult.intent.state)) {
-                  logEvent('warn', 'reply_bubbles_stopped', { state: deliveryResult.intent.state });
-                  break;
-                }
-                sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
-              }
+            // #332: the reply keeps the chat until its last bubble is accepted. If the customer
+            // writes again mid-delivery, the rest of this reply is withdrawn instead of talking over.
+            const delivery = await deliverBubbles(batch, {
+              dispatch: (intentId) => sendIntents.dispatch(intentId),
+              supersede: (intentId, reason) => { memoryStore.getSendLedger().supersede(intentId, reason); },
+              latestInboundAt: () => memoryStore.latestInboundAt(fusedMsg.chatId),
+              answeredAt: fusedMsg.timestamp,
+              cancelOnNewMessage: moderatorAgent.getPersona().cancelOnNewMessage === 'never' ? 'never' : 'remaining_bubbles',
+              onAccepted: () => sse.broadcast('chat_updated', { chatId: fusedMsg.chatId }),
             });
+            if (delivery.stoppedAt) {
+              logEvent('warn', 'reply_bubbles_stopped', { state: delivery.stoppedAt, sent: delivery.sent.length, superseded: delivery.superseded.length });
+            }
           });
         }
 

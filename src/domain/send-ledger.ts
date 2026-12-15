@@ -8,7 +8,7 @@ import type { RecipientBinding } from '../identity/contact-directory';
 import { isTeamSendProvenance, isTeamTextInput, teamApprovalDigest,
   type TeamDeliveryVerifier, type TeamSendProvenance } from '../agent/team-coordinator/delivery';
 
-export type SendIntentState = 'queued' | 'attempting' | 'accepted' | 'delivered' | 'read' | 'uncertain' | 'failed';
+export type SendIntentState = 'queued' | 'attempting' | 'accepted' | 'delivered' | 'read' | 'uncertain' | 'failed' | 'superseded';
 /** States in which the transport has taken the message. */
 export const SENT_STATES: ReadonlySet<SendIntentState> = new Set(['accepted', 'delivered', 'read']);
 /** Where a draft's message stands: it may still go out, it went out, or it never will. */
@@ -205,7 +205,7 @@ function readNumber(row: Record<string, unknown>, column: string): number {
 
 const isSendState = (value: unknown): value is SendIntentState => {
   return value === 'queued' || value === 'attempting' || value === 'accepted' ||
-    value === 'delivered' || value === 'read' || value === 'uncertain' || value === 'failed';
+    value === 'delivered' || value === 'read' || value === 'uncertain' || value === 'failed' || value === 'superseded';
 };
 
 function readState(value: unknown): SendIntentState {
@@ -530,6 +530,21 @@ export class SendLedger {
     const row = this.db.prepare('SELECT * FROM send_intents WHERE batch_id=? AND batch_ordinal=? LIMIT 1')
       .get(intent.batchId, intent.batchOrdinal - 1);
     return row ? this.rowToIntent(row) : undefined;
+  }
+
+  /**
+   * #332: a bubble the customer's next message made pointless. Only a queued bubble can be withdrawn,
+   * so nothing already on the wire is ever claimed to have been stopped.
+   */
+  supersede(id: string, reason: string, now = Date.now()): SendIntent | undefined {
+    return this.atomic(() => {
+      const intent = this.getIntent(id);
+      if (!intent || intent.state !== 'queued') return undefined;
+      const changed = this.db.prepare(`UPDATE send_intents SET state='superseded', updated_at=? WHERE id=? AND state='queued'`).run(now, id);
+      if (changed.changes !== 1) return undefined;
+      this.event(id, 'queued', 'superseded', reason, now);
+      return this.getIntent(id);
+    });
   }
 
   failQueued(id: string, reason: string, now = Date.now()): SendIntent | undefined {
@@ -874,7 +889,7 @@ export class SendLedger {
     return this.atomic<PersistedSendSummary>(() => {
       const states: PersistedSendSummary['states'] = {
         queued: 0, attempting: 0, accepted: 0, delivered: 0,
-        read: 0, uncertain: 0, failed: 0
+        read: 0, uncertain: 0, failed: 0, superseded: 0
       };
       const rows = this.db.prepare('SELECT state, COUNT(*) AS count FROM send_intents GROUP BY state')
         .all().map(readRow);

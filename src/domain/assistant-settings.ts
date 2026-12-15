@@ -49,6 +49,7 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'maxReplyLatencyMs': return numeric(v,0,120000);
       case 'readReceipts': return typeof v === 'boolean';
       case 'constitution': return isConstitution(v);
+      case 'cancelOnNewMessage': return v === 'remaining_bubbles' || v === 'never';
       case 'temperature': return numeric(v,0,2);
       case 'minConfidence': return numeric(v,0,1);
       case 'simulateTypingDelay': return typeof v === 'boolean';

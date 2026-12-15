@@ -333,6 +333,7 @@ export interface ModeratorPersona {
   reactions?: 'on' | 'off';
   /** #333: answer thanks, "تمام", "ثواني" and friendly emoji without a model call; off by default. */
   acknowledgements?: AcknowledgementPreference;
+<<<<<<< HEAD
   /**
    * #335: what to do with assistant-style register. 'off' checks nothing, 'report' records the findings
    * on the decision and the draft, 'fix' also applies the safe edits. Default 'report'.
@@ -355,6 +356,10 @@ export interface RegisterFinding {
   kind: RegisterFindingKind;
   /** What was found, for the owner reading the draft; never the whole reply. */
   detail: string;
+=======
+  /** #332: whether a newer customer message withdraws the rest of a multi-bubble reply; default is yes. */
+  cancelOnNewMessage?: 'remaining_bubbles' | 'never';
+>>>>>>> 4253893 (feat(agent): withdraw the rest of a multi-bubble reply when the customer writes again (#332))
 }
 
 export type DisclosureMode = 'off' | 'first_message' | 'always_signature';

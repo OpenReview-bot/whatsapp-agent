@@ -633,6 +633,14 @@ export class SqliteStore {
     return next;
   }
 
+  /** #332: the newest inbound message time on a chat, or 0 when there is none. */
+  latestInboundAt(chatId: string): number {
+    const row = this.db.query<{ at: number | null }, [string]>(
+      'SELECT MAX(timestamp) AS at FROM messages WHERE chat_id = ? AND is_from_me = 0'
+    ).get(chatId);
+    return row?.at ?? 0;
+  }
+
   getMessages(chatId: string, limit = 50, asOfTimestamp?: number): ChatMessage[] {
     const hasCutoff = typeof asOfTimestamp === 'number' && Number.isFinite(asOfTimestamp);
     const rows = hasCutoff

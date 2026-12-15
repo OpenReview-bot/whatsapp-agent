@@ -88,6 +88,11 @@ export class MemoryStore {
     this.sqlite.addReaction(chatId, messageId, emoji);
   }
 
+  /** #332: the newest inbound message time on a chat, for turn-taking during delivery. */
+  latestInboundAt(chatId: string): number {
+    return this.sqlite.latestInboundAt(chatId);
+  }
+
   getMessages(chatId: string, limit = 20, asOfTimestamp?: number): ChatMessage[] {
     return this.sqlite.getMessages(chatId, limit, asOfTimestamp);
   }
