@@ -277,6 +277,18 @@ describe('#415 max: inbound automation dispatch outcomes', () => {
   });
 });
 
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function listedDrafts(app: { request: (path: string) => Promise<Response> }): Promise<Array<Record<string, unknown>>> {
+  const list = await app.request('/api/drafts');
+  const body: unknown = await list.json();
+  if (!isRecordValue(body) || !Array.isArray(body.drafts)) throw new Error('Expected drafts list');
+  return body.drafts.filter(isRecordValue);
+}
+
 describe('#415 max: draft API expiry surface', () => {
   it('approve of an expired held draft returns 410 and sends nothing; reject stays idempotent', async () => {
     const { ModeratorAgent } = await import('../src/ai/moderator-agent');
@@ -291,9 +303,8 @@ describe('#415 max: draft API expiry surface', () => {
       createdAt: 1000, expiresAt: 2000,
       hold: { kind: 'automation_standdown', reason: 'automation_already_replied', disposition: 'dispatched', ruleIds: ['rule-1'], heldAt: 1000, handoffNote: 'note' },
     });
-    const list = await app.request('/api/drafts');
-    const listed = (await list.json()) as { drafts: Array<{ id: string }> };
-    expect(listed.drafts.map((d) => d.id)).not.toContain('draft_api_exp');
+    const drafts = await listedDrafts(app);
+    expect(drafts.map((d) => d.id)).not.toContain('draft_api_exp');
     const approve = await app.request('/api/drafts/draft_api_exp/approve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     expect(approve.status).toBe(410);
     expect(store.getDraft('draft_api_exp')?.status).toBe('expired');
@@ -316,11 +327,11 @@ describe('#415 max: draft API expiry surface', () => {
       createdAt: Date.now(), expiresAt,
       hold: { kind: 'automation_standdown', reason: 'automation_dispatch_unknown', disposition: 'unknown', ruleIds: ['rule-9'], heldAt: Date.now(), handoffNote: 'held note' },
     });
-    const list = await app.request('/api/drafts');
-    const listed = (await list.json()) as { drafts: Array<{ id: string; expiresAt?: number; hold?: { ruleIds: string[]; reason: string } }> };
-    const found = listed.drafts.find((d) => d.id === 'draft_api_live');
+    const drafts = await listedDrafts(app);
+    const found = drafts.find((d) => d.id === 'draft_api_live');
     expect(found?.expiresAt).toBe(expiresAt);
-    expect(found?.hold?.ruleIds).toEqual(['rule-9']);
-    expect(found?.hold?.reason).toBe('automation_dispatch_unknown');
+    const hold = isRecordValue(found?.hold) ? found.hold : undefined;
+    expect(hold?.ruleIds).toEqual(['rule-9']);
+    expect(hold?.reason).toBe('automation_dispatch_unknown');
   });
 });
