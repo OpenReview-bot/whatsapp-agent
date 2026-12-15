@@ -20,6 +20,21 @@ const lookupReturning =
   async () =>
     addresses;
 
+const failingLookup: DnsLookup = async () => {
+  throw new Error('ENOTFOUND');
+};
+
+const loopSender: GuardedSender = async (req) =>
+  senderResponse(307, { location: req.url.endsWith('/a') ? '/b' : '/a' });
+
+const elsewhereSender: GuardedSender = async () => senderResponse(302, { location: '/elsewhere' });
+
+const nonArrayLookup: DnsLookup = async () => {
+  const holder: { value: string[] } = { value: [] };
+  holder.value = JSON.parse('"93.184.216.34"');
+  return holder.value;
+};
+
 function senderResponse(
   status: number,
   { location, body = '' }: { location?: string; body?: string } = {},
@@ -152,11 +167,7 @@ describe('checkOutboundUrl literal guard', () => {
 describe('checkOutboundUrlDeliverable DNS guard', () => {
   test('fails closed on DNS error, empty and non-array answers', async () => {
     const url = 'https://hooks.example.com/wa';
-    const failing: DnsLookup = async () => {
-      throw new Error('ENOTFOUND');
-    };
-    const nonArray = (async () => '93.184.216.34') as unknown as DnsLookup;
-    for (const lookupImpl of [failing, lookupReturning([]), nonArray]) {
+    for (const lookupImpl of [failingLookup, lookupReturning([]), nonArrayLookup]) {
       const res = await checkOutboundUrlDeliverable(url, { allowPrivate: false, lookupImpl });
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.reason).toBe('dns_resolution_failed');
@@ -256,8 +267,6 @@ describe('guardedFetch redirect + pinning behavior', () => {
   });
 
   test('redirect loops and hop overflow fail closed', async () => {
-    const loopSender: GuardedSender = async (req) =>
-      senderResponse(307, { location: req.url.endsWith('/a') ? '/b' : '/a' });
     const loop = await guardedFetch(
       'https://hooks.example.com/a',
       { method: 'POST', body: '{}' },
@@ -327,11 +336,10 @@ describe('guardedFetch redirect + pinning behavior', () => {
   });
 
   test('none policy rejects any redirect', async () => {
-    const senderImpl: GuardedSender = async () => senderResponse(302, { location: '/elsewhere' });
     const res = await guardedFetch(
       'https://hooks.example.com/wa',
       { method: 'POST', body: '{}' },
-      { ...baseOpts, senderImpl, redirectPolicy: 'none' },
+      { ...baseOpts, senderImpl: elsewhereSender, redirectPolicy: 'none' },
     );
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.reason).toBe('redirect_blocked');
@@ -362,7 +370,13 @@ describe('readBodyCapped + observability', () => {
         yield new Uint8Array(100);
       }
     })();
-    await expect(readBodyCapped(body, 250)).rejects.toThrow(/exceeds/);
+    let capError: unknown;
+    try {
+      await readBodyCapped(body, 250);
+    } catch (err) {
+      capError = err;
+    }
+    expect(capError instanceof Error && /exceeds/.test(capError.message)).toBe(true);
     expect(yielded).toBeLessThan(10);
   });
 
@@ -370,7 +384,7 @@ describe('readBodyCapped + observability', () => {
     const lines: string[] = [];
     reportSsrfBlock('webhook', 'dns_private_address', 'hooks.example.com', (line) => lines.push(line));
     expect(lines.length).toBe(1);
-    const parsed = JSON.parse(lines[0] ?? '{}') as Record<string, unknown>;
+    const parsed: Record<string, unknown> = JSON.parse(lines[0] ?? '{}');
     expect(parsed.event).toBe('ssrf_blocked');
     expect(parsed.surface).toBe('webhook');
     expect(parsed.reason).toBe('dns_private_address');

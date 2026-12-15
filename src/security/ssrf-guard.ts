@@ -330,7 +330,7 @@ export async function resolveOutboundAddresses(
   if (!Array.isArray(addresses) || addresses.length === 0 || !addresses.every((a) => typeof a === 'string')) {
     return blockMode === 'metadata-only' ? { ...check, addresses: [] } : blocked('dns_resolution_failed');
   }
-  const list = addresses as string[];
+  const list: string[] = addresses;
   if (blockMode === 'metadata-only') {
     if (list.some((address) => isMetadataOrLinkLocalIp(address))) return blocked('dns_metadata_address');
   } else if (list.some((address) => isPrivateOrReservedIp(address))) {
@@ -592,7 +592,7 @@ export async function guardedFetch(
   };
 
   let current = rawUrl;
-  let headers: Record<string, string> = { ...(init.headers ?? {}) };
+  let headers: Record<string, string> = { ...init.headers };
   const visited = new Set<string>();
 
   for (let hop = 0; ; hop++) {

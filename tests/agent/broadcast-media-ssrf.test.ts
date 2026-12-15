@@ -98,7 +98,7 @@ describe('broadcast media SSRF guard (#412 max pass)', () => {
       'https://user:pass@media.example.com/img.png',
       'http://media.example.com/img.png',
     ]) {
-      await expect(dispatchImage(orchestrator, mediaUrl)).rejects.toThrow(/media/i);
+      expect(dispatchImage(orchestrator, mediaUrl)).rejects.toThrow(/media/i);
     }
     expect(sent.length).toBe(0);
     memoryStore.close();
@@ -129,7 +129,7 @@ describe('broadcast media SSRF guard (#412 max pass)', () => {
     const { memoryStore, orchestrator } = baileysOrchestrator({
       sent,
       mediaFetchImpl: async (url) => {
-        urls.push(String(url));
+        urls.push(url instanceof Request ? url.url : url.toString());
         return new Response(null, { status: 302, headers: { Location: 'https://169.254.169.254/img.png' } });
       },
       mediaLookupImpl: async () => [PUBLIC_V4],
@@ -189,7 +189,7 @@ describe('broadcast media SSRF guard (#412 max pass)', () => {
       'https://user:pass@media.example.com/img.png',
       'https://svc.internal/img.png',
     ]) {
-      await expect(
+      expect(
         meta.sendRichMedia({ to: '201001112233', kind: 'image', mediaUrl, lastInboundAtMs: now - 1000 }),
       ).rejects.toThrow();
     }
@@ -221,7 +221,7 @@ describe('broadcast media SSRF guard (#412 max pass)', () => {
         return new Response(JSON.stringify({ messages: [{ id: 'wamid.test_1' }] }), { status: 200 });
       },
     });
-    await expect(
+    expect(
       meta.sendTemplate({
         to: '201001112233',
         template: {

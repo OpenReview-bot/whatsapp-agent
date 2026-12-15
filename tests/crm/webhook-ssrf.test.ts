@@ -257,8 +257,9 @@ describe('webhook SSRF DNS guard (#412)', () => {
     const seen: string[] = [];
     const fetchImpl: typeof fetch = async (url, init) => {
       expect(init?.redirect).toBe('manual');
-      seen.push(String(url));
-      return String(url).endsWith('/wa')
+      const href = url instanceof Request ? url.url : url.toString();
+      seen.push(href);
+      return href.endsWith('/wa')
         ? new Response(null, { status: 307, headers: { Location: '/wa2' } })
         : new Response('ok', { status: 200 });
     };

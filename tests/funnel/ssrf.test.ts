@@ -87,13 +87,13 @@ describe('funnel SSRF guard (#412 max pass)', () => {
   });
 
   test('dispatch cannot spoof the Host header to another virtual host', async () => {
-    let seenHeaders: Record<string, string> = {};
+    let seenHeaders = new Headers();
     const registry = new FunnelRegistry();
     registry.registerMethod(methodWith('http://wh1.internal/stock'));
     const engine = new FableFunnelEngine({
       registry,
       fetcher: async (_url, init) => {
-        seenHeaders = (init?.headers ?? {}) as Record<string, string>;
+        seenHeaders = new Headers(init?.headers);
         return new Response('{}', { status: 200 });
       },
       lookupImpl: async () => ['10.0.0.5'],
@@ -103,8 +103,8 @@ describe('funnel SSRF guard (#412 max pass)', () => {
       payload: {},
       headers: { Host: '169.254.169.254', 'Content-Length': '999', 'X-Trace': 'keep-me' },
     });
-    expect(seenHeaders.Host).toBeUndefined();
-    expect(seenHeaders['Content-Length']).toBeUndefined();
-    expect(seenHeaders['X-Trace']).toBe('keep-me');
+    expect(seenHeaders.get('host')).toBeNull();
+    expect(seenHeaders.get('content-length')).toBeNull();
+    expect(seenHeaders.get('x-trace')).toBe('keep-me');
   });
 });
