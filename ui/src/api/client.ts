@@ -344,7 +344,7 @@ export const api = {
       body: JSON.stringify({ interactive, replyToMessageId, clientMutationId: clientMutationId || crypto.randomUUID() })
     });
     return handleResponse(res, 'Failed to send interactive message', responseContracts.sendInteractive);
-  }
+  },
 
   async retrySendIntent(intentId: string, clientMutationId: string): Promise<{ success: boolean; state: string; intentId: string }> {
     const res = await fetch(`${BASE_URL}/send-intents/${encodeURIComponent(intentId)}/retry`, {
