@@ -881,6 +881,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
   });
 
   // Drafts
+  const toolApprovalsInFlight = new Set<string>();
+
   app.get('/api/drafts', (c) => {
     const drafts = deps.memoryStore.getPendingDrafts();
     return c.json({ drafts });
@@ -906,12 +908,21 @@ export function createApiServer(deps: ApiDependencies): Hono {
       if (!deps.mcpClientManager) {
         return c.json({ error: 'External MCP client manager is not configured to execute tool draft' }, 503);
       }
-      const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
-      if (!toolResult.ok) {
-        return c.json({ error: toolResult.error || 'External MCP tool execution failed', toolResult }, 502);
-      }
-      if (!replyText.trim()) {
-        replyText = draft.toolCall.proposedFollowUp?.trim() || `Done — executed ${draft.toolCall.toolName}.`;
+      // #200 review: the send ledger already makes a repeated approval idempotent, but the tool call
+      // sits before it, so two approvals arriving together ran a side-effecting tool twice. One runtime
+      // serves one data directory, so the approvals in flight for a draft are enough to run it once.
+      if (toolApprovalsInFlight.has(draftId)) return c.json({ error: 'Draft approval is already running' }, 409);
+      toolApprovalsInFlight.add(draftId);
+      try {
+        const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
+        if (!toolResult.ok) {
+          return c.json({ error: toolResult.error || 'External MCP tool execution failed', toolResult }, 502);
+        }
+        if (!replyText.trim()) {
+          replyText = draft.toolCall.proposedFollowUp?.trim() || `Done — executed ${draft.toolCall.toolName}.`;
+        }
+      } finally {
+        toolApprovalsInFlight.delete(draftId);
       }
     }
 
