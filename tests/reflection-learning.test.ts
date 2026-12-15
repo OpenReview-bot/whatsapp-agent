@@ -442,21 +442,11 @@ describe('Continuous Learning & Self-Correction Engine', () => {
         persistSqlite: false
       });
 
-      type FeedbackArg = Parameters<ReflectionWorker['recordModerationFeedback']>[0];
-      let recordedFeedback: FeedbackArg | undefined;
       const mockGemini = new GeminiClient({ apiKey: 'test-key' });
-      spyOn(mockGemini, 'generateContent').mockImplementation(async () => ({ text: '{}' }));
-
       const moderatorAgent = new ModeratorAgent(mockGemini, memoryStore);
       const reflectionWorker = new ReflectionWorker({
         memoryStore, memoryManager, reflectionEngine: new ReflectionEngine(mockGemini, memoryManager)
       });
-      spyOn(reflectionWorker, 'recordModerationFeedback').mockImplementation((feedback) => {
-        recordedFeedback = feedback;
-      });
-      spyOn(reflectionWorker, 'recordActivity').mockImplementation(() => {});
-      spyOn(reflectionWorker, 'reflectOnThread').mockResolvedValue(null);
-      spyOn(reflectionWorker, 'sweepColdThreads').mockResolvedValue({ evaluatedCount: 0, results: [] });
 
       const mockSocket = new WhatsAppSocketClient();
       spyOn(mockSocket, 'getState').mockReturnValue({ state: 'connected', updatedAt: Date.now() });
@@ -492,10 +482,12 @@ describe('Continuous Learning & Self-Correction Engine', () => {
       });
 
       expect(approveRes.status).toBe(200);
-      expect(recordedFeedback).toBeDefined();
-      expect(recordedFeedback?.feedbackType).toBe('edited');
-      expect(recordedFeedback?.originalReply).toBe('تمام أقدر أعملك تخفيض 30%');
-      expect(recordedFeedback?.revisedReply).toBe('للأسف الحد الأقصى للتخفيض 5% فقط');
+      const pendingFeedback = reflectionWorker.getPendingFeedback('201011112222@s.whatsapp.net');
+      expect(pendingFeedback.length).toBe(1);
+      expect(pendingFeedback[0]?.feedbackType).toBe('edited');
+      expect(pendingFeedback[0]?.originalReply).toBe('تمام أقدر أعملك تخفيض 30%');
+      expect(pendingFeedback[0]?.revisedReply).toBe('للأسف الحد الأقصى للتخفيض 5% فقط');
+      expect(reflectionWorker.getThreadActivity('201011112222@s.whatsapp.net')).toBeDefined();
     });
   });
 });

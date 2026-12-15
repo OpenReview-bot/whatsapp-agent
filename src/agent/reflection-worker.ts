@@ -93,6 +93,12 @@ export class ReflectionWorker {
     return record ? { ...record } : undefined;
   }
 
+  /** Read-only snapshot of pending moderation feedback for a thread. */
+  getPendingFeedback(chatId: string): ModerationFeedbackEvent[] {
+    const list = this.pendingFeedback.get(chatId);
+    return list ? [...list] : [];
+  }
+
   /**
    * Enqueues explicit human moderation feedback for the next reflection cycle.
    */

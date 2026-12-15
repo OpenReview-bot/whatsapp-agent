@@ -1,0 +1,350 @@
+{
+  "schema_version": 1,
+  "generated_at": 1773318000000,
+  "repository": "imMamdouhaboammar/whatsapp-agent",
+  "nodes": [
+    {
+      "id": "ui",
+      "name": "ui",
+      "kind": "frontend",
+      "path": "ui/src/App.tsx:15",
+      "description": "React 19 + Lobe UI admin cockpit"
+    },
+    {
+      "id": "src_server",
+      "name": "src/server",
+      "kind": "backend_api",
+      "path": "src/server/api.ts:141",
+      "description": "Hono HTTP REST API, SSE Broadcaster, and Webhook Receiver"
+    },
+    {
+      "id": "src_transport",
+      "name": "src/transport",
+      "kind": "transport",
+      "path": "src/transport/whatsapp-socket.ts:167",
+      "description": "WhatsApp socket client (Baileys) and Meta Cloud Graph API adapter"
+    },
+    {
+      "id": "src_agent",
+      "name": "src/agent",
+      "kind": "agent_orchestrator",
+      "path": "src/agent/turn-coordinator.ts:28",
+      "description": "Agent turn coordinator, policy gates, and CEO executive command engine"
+    },
+    {
+      "id": "src_ai",
+      "name": "src/ai",
+      "kind": "ai_inference",
+      "path": "src/ai/moderator-agent.ts:118",
+      "description": "Multi-model router, moderator agent, and offline reflection worker"
+    },
+    {
+      "id": "src_domain",
+      "name": "src/domain",
+      "kind": "core_domain",
+      "path": "src/domain/memory-store.ts:35",
+      "description": "Authoritative SQLite persistence, send intent ledger, rate limiting, and dual memory"
+    },
+    {
+      "id": "src_crm",
+      "name": "src/crm",
+      "kind": "crm_subsystem",
+      "path": "src/crm/crm-store.ts:93",
+      "description": "Contact pipelines, deal tracking, tags, and inbound keyword automations"
+    },
+    {
+      "id": "src_sales",
+      "name": "src/sales",
+      "kind": "sales_subsystem",
+      "path": "src/sales/sales-agent.ts:122",
+      "description": "Product catalog, pricing engine, and commercial claim verification"
+    },
+    {
+      "id": "src_identity",
+      "name": "src/identity",
+      "kind": "identity_resolver",
+      "path": "src/identity/contact-directory.ts:172",
+      "description": "Contact identity directory, phone normalization, and alias tracking"
+    },
+    {
+      "id": "src_mcp",
+      "name": "src/mcp",
+      "kind": "mcp_adapter",
+      "path": "src/mcp/client-manager.ts:204",
+      "description": "Model Context Protocol client and server tool adapters"
+    },
+    {
+      "id": "src_persistence",
+      "name": "src/persistence",
+      "kind": "persistence_infra",
+      "path": "src/persistence/sqlite/migrations.ts:41",
+      "description": "SQLite versioned migrations and optional Postgres mirror adapter"
+    },
+    {
+      "id": "src_observability",
+      "name": "src/observability",
+      "kind": "telemetry",
+      "path": "src/observability/safe-log.ts:39",
+      "description": "Sanitized structured logging and turn diagnostics core"
+    },
+    {
+      "id": "src_security",
+      "name": "src/security",
+      "kind": "security",
+      "path": "src/security/key-transparency.ts:59",
+      "description": "Key transparency verification and credential scrubbing"
+    },
+    {
+      "id": "src_founder",
+      "name": "src/founder",
+      "kind": "strategy",
+      "path": "src/founder/van-westendorp.ts:10",
+      "description": "Van Westendorp price analysis and buyer panel simulation"
+    },
+    {
+      "id": "src_funnel",
+      "name": "src/funnel",
+      "kind": "funnel_engine",
+      "path": "src/funnel/engine.ts:25",
+      "description": "Interactive marketing funnel engine and circuit breaker"
+    },
+    {
+      "id": "src_changelog",
+      "name": "src/changelog",
+      "kind": "changelog",
+      "path": "src/changelog/lifecycle.ts:190",
+      "description": "PR metadata correlation and release notes generator"
+    },
+    {
+      "id": "workers_media_python",
+      "name": "workers/media-python",
+      "kind": "subprocess_worker",
+      "path": "workers/media-python/document_worker.py:1",
+      "description": "Python document parser subprocess (PDF, XLSX, CSV)"
+    },
+    {
+      "id": "supabase",
+      "name": "supabase",
+      "kind": "postgres_ddl",
+      "path": "supabase/migrations/20261107000001_learning_memory_engine.sql:1",
+      "description": "PostgreSQL schema DDL for wa_agent mirror and vector extensions"
+    },
+    {
+      "id": "InteractiveFunnelEngine",
+      "name": "InteractiveFunnelEngine",
+      "kind": "dead_code_prototype",
+      "path": "InteractiveFunnelEngine/src/funnel/engine.ts:1",
+      "description": "Unwired standalone prototype with zero callers in active repository"
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "cf221735d093fb91e91562d8ee5a16e6",
+      "src": "ui",
+      "dst": "src_server",
+      "type": "calls",
+      "source": "ui/src/components/DashboardCockpit.tsx:368",
+      "evidence": "new EventSource('/api/events') and REST fetch"
+    },
+    {
+      "edge_id": "813176974a9891d7fede1fb66a2c671b",
+      "src": "src_server",
+      "dst": "src_transport",
+      "type": "calls",
+      "source": "src/server/meta-cloud-routes.ts:32",
+      "evidence": "MetaCloudApi webhook listener and status dispatcher"
+    },
+    {
+      "edge_id": "f8ddb14ad0f26ff2d2cca5506423122b",
+      "src": "src_server",
+      "dst": "src_agent",
+      "type": "calls",
+      "source": "src/server/api.ts:210",
+      "evidence": "Dispatches turn reviews, approvals, and executive commands"
+    },
+    {
+      "edge_id": "b46a85af9030400d5eb78b5f8a1fb62e",
+      "src": "src_server",
+      "dst": "src_domain",
+      "type": "calls",
+      "source": "src/server/api.ts:145",
+      "evidence": "Reads and writes chats, drafts, messages, and dual memory"
+    },
+    {
+      "edge_id": "ee73e438453f707d895106cd38d95a18",
+      "src": "src_server",
+      "dst": "src_crm",
+      "type": "calls",
+      "source": "src/server/api.ts:280",
+      "evidence": "Mounts CRM contact, pipeline, and automation management routes"
+    },
+    {
+      "edge_id": "46dc67f59531da10942d89cbe589e6a5",
+      "src": "src_server",
+      "dst": "src_sales",
+      "type": "calls",
+      "source": "src/server/api.ts:320",
+      "evidence": "Mounts sales catalog, deal pipeline, and quote routes"
+    },
+    {
+      "edge_id": "dbfa8b9c16b3b9660207686134d4e881",
+      "src": "src_server",
+      "dst": "src_founder",
+      "type": "calls",
+      "source": "src/server/founder-routes.ts:15",
+      "evidence": "Runs Van Westendorp pricing sensitivity simulations"
+    },
+    {
+      "edge_id": "c4130aa0ad3707f2ee2c74bcc1235db1",
+      "src": "src_transport",
+      "dst": "src_agent",
+      "type": "calls",
+      "source": "src/transport/whatsapp-socket.ts:240",
+      "evidence": "Dispatches inbound message socket events to turn coordinator"
+    },
+    {
+      "edge_id": "4da42f83389547a33ec32e94162c44ae",
+      "src": "src_transport",
+      "dst": "src_domain",
+      "type": "calls",
+      "source": "src/transport/whatsapp-socket.ts:275",
+      "evidence": "Records inbound messages and delivery receipts"
+    },
+    {
+      "edge_id": "e633745ee77a6a57de4e6682984caf14",
+      "src": "src_transport",
+      "dst": "src_ai",
+      "type": "calls",
+      "source": "src/transport/whatsapp-socket.ts:310",
+      "evidence": "Invokes AudioTranscriber on incoming voice notes"
+    },
+    {
+      "edge_id": "d5e4400be64d5b5096cb4730267669de",
+      "src": "src_agent",
+      "dst": "src_ai",
+      "type": "calls",
+      "source": "src/agent/turn-coordinator.ts:180",
+      "evidence": "Executes ModeratorAgent turn decision and reflection cycles"
+    },
+    {
+      "edge_id": "37748ef7ae3d3bf3d7e5a4cff7e13e99",
+      "src": "src_agent",
+      "dst": "src_domain",
+      "type": "calls",
+      "source": "src/agent/turn-coordinator.ts:135",
+      "evidence": "Reads chat history, contact dossiers, and send intents"
+    },
+    {
+      "edge_id": "e5e6f9614ef80f50719102f30090c627",
+      "src": "src_agent",
+      "dst": "src_identity",
+      "type": "calls",
+      "source": "src/agent/turn-coordinator.ts:85",
+      "evidence": "Resolves contact identities, JID aliases, and staff roster"
+    },
+    {
+      "edge_id": "38eaac202932d92fd47eda398511c322",
+      "src": "src_agent",
+      "dst": "src_sales",
+      "type": "calls",
+      "source": "src/agent/turn-coordinator.ts:260",
+      "evidence": "Evaluates commercial claims and catalog product availability"
+    },
+    {
+      "edge_id": "280b48fa8699398b6eedce0cdc7f6045",
+      "src": "src_agent",
+      "dst": "src_crm",
+      "type": "calls",
+      "source": "src/index.ts:321",
+      "evidence": "Executes runInboundAutomations on fused message bursts"
+    },
+    {
+      "edge_id": "5f11c874600d69e8bfb0b8a0ad962de2",
+      "src": "src_agent",
+      "dst": "workers_media_python",
+      "type": "calls",
+      "source": "src/agent/media-service.ts:14",
+      "evidence": "Spawns bounded document_worker.py process for PDF/XLSX"
+    },
+    {
+      "edge_id": "620398fb7f41397a8b451d39057358d9",
+      "src": "src_ai",
+      "dst": "src_domain",
+      "type": "calls",
+      "source": "src/ai/moderator-agent.ts:145",
+      "evidence": "Enriches turn prompts with context folds and dual memory rules"
+    },
+    {
+      "edge_id": "59744f8fcbd547d1c30b8a2c3ba66b7b",
+      "src": "src_ai",
+      "dst": "src_mcp",
+      "type": "calls",
+      "source": "src/ai/moderator-agent.ts:160",
+      "evidence": "Executes dynamic tool calls via McpClientManager"
+    },
+    {
+      "edge_id": "b6d02f011105729196b71b8a31f148e3",
+      "src": "src_crm",
+      "dst": "src_domain",
+      "type": "calls",
+      "source": "src/crm/crm-store.ts:95",
+      "evidence": "Persists CRM tables inside SQLite memory database"
+    },
+    {
+      "edge_id": "559a33b61ca5bf38c22188a50b59c8ce",
+      "src": "src_sales",
+      "dst": "src_domain",
+      "type": "calls",
+      "source": "src/sales/catalog-store.ts:80",
+      "evidence": "Stores products and deals in sales SQLite database"
+    },
+    {
+      "edge_id": "d13e22c1a1859d9bd55c6ff7b17d0971",
+      "src": "src_identity",
+      "dst": "src_domain",
+      "type": "calls",
+      "source": "src/identity/contact-directory.ts:180",
+      "evidence": "Stores identity contacts and alias evidence tables"
+    },
+    {
+      "edge_id": "c18d79ecaf9ae1ace0af342900cb9b4a",
+      "src": "src_domain",
+      "dst": "src_persistence",
+      "type": "calls",
+      "source": "src/domain/memory-store.ts:45",
+      "evidence": "Applies schema migrations via runMigrations"
+    },
+    {
+      "edge_id": "8d77579e40fb1b75e643209a78380c7f",
+      "src": "src_domain",
+      "dst": "src_security",
+      "type": "calls",
+      "source": "src/domain/credential-scrubber.ts:1",
+      "evidence": "Scrubs secrets and credentials before persisting memory"
+    },
+    {
+      "edge_id": "67cc5cb4936c898d198695752c31b5a9",
+      "src": "src_domain",
+      "dst": "src_observability",
+      "type": "calls",
+      "source": "src/domain/send-ledger.ts:120",
+      "evidence": "Emits diagnostic stage events and structured telemetry"
+    },
+    {
+      "edge_id": "0ed53c3b1784ce8f04fb8424104eb2eb",
+      "src": "src_persistence",
+      "dst": "supabase",
+      "type": "defines_schema",
+      "source": "src/persistence/postgres/migrations/002_learning_memory.sql:1",
+      "evidence": "Mirrors wa_agent schema to PostgreSQL"
+    },
+    {
+      "edge_id": "6e0f90e5c7944609e4d31ca3d7b10d2f",
+      "src": "InteractiveFunnelEngine",
+      "dst": "src_domain",
+      "type": "dead_dependency",
+      "source": "InteractiveFunnelEngine/src/funnel/engine.ts:1",
+      "evidence": "Uncalled orphaned prototype"
+    }
+  ]
+}
