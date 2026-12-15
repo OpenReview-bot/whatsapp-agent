@@ -45,6 +45,29 @@ Auth column: D = dashboard token, C = capability owner token, F = funnel key, S 
 2. Three credentials is a lot for an owner to manage. The README should say which one to set for which feature. Setting only `AGENT_DASHBOARD_TOKEN` leaves `/api/brands/*` and `/api/agent/*` returning 503.
 3. Dashboard sessions are in memory, so a restart signs everyone out. Acceptable for a single-owner tool.
 
+## Runtime attach
+
+An attached MCP client does not open a WhatsApp socket of its own. It negotiates with the running app on a
+loopback listener (`127.0.0.1`, `/internal/runtime/v1/attach`), presents a separate random token, and pins the
+listener's certificate, then proxies the owner's tools. Nothing is enabled unless `RUNTIME_ATTACH_TOKEN`,
+`RUNTIME_ATTACH_ID` and `RUNTIME_ATTACH_PORT` are all set, and the token may not be the dashboard or capability
+token.
+
+Two scopes exist:
+
+- **read** (`runtime:attach`): `whatsapp_get_status`, `whatsapp_list_chats`, `whatsapp_get_messages`,
+  `whatsapp_search_chat_memory`. This is what an attached client gets by default.
+- **write** (`runtime:attach:write`): the four reads plus `whatsapp_send_message` and
+  `whatsapp_approve_draft`. The owner process enables it only with `RUNTIME_ATTACH_WRITE=1`, and only on the
+  TLS listener: `RUNTIME_ATTACH_CERT_FILE` and `RUNTIME_ATTACH_KEY_FILE` must both be set, otherwise the
+  configuration is rejected at startup. The client asks for this scope with the same variable and fails
+  closed if the grant it gets back is not the one it asked for.
+
+A write-granted client sends through the owner's own delivery path, so the send ledger still applies: the
+caller's `mutationId` is the stable key, the same key with the same payload replays the same intent, and the
+same key with a changed payload is refused. No tool outside the two lists above is reachable through the
+attach credential, whatever the caller asks for.
+
 ## Environment variables (all names the code reads)
 
 | Group | Variables |
@@ -57,6 +80,7 @@ Auth column: D = dashboard token, C = capability owner token, F = funnel key, S 
 | Meta Cloud | `META_CLOUD_ACCESS_TOKEN`, `META_CLOUD_APP_SECRET`, `META_CLOUD_VERIFY_TOKEN`, `META_CLOUD_PHONE_NUMBER_ID`, `META_CLOUD_BUSINESS_ACCOUNT_ID`, `META_CLOUD_GRAPH_VERSION` |
 | Postgres / Supabase | `DATASTORE` (postgres fails closed), `DATABASE_URL`, `DATABASE_TRANSACTION_URL`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` |
 | Features | `CONTEXT_FOLD_ENABLED`, `AGENT_MEDIA_PYTHON` |
+| Runtime attach (an attached stdio MCP client reading and sending through the owner process; see [Runtime attach](#runtime-attach)) | `RUNTIME_ATTACH_TOKEN`, `RUNTIME_ATTACH_ID`, `RUNTIME_ATTACH_PORT`, `RUNTIME_ATTACH_CERT_FILE`, `RUNTIME_ATTACH_KEY_FILE` (server), `RUNTIME_ATTACH_CA_FILE` (client), `RUNTIME_ATTACH_WRITE` |
 | GitHub review app | `GITHUB_APP_WEBHOOK_SECRET` (the other `GITHUB_APP_*` and `SOURCERY_TOKEN` values are in `.env.example`) |
 
 Not read by the runtime despite being in `.env.example`: `DATA_DIR`, `GOOGLE_CLOUD_LOCATION` (the Gemini client takes its location only from a constructor option, default `global`).
