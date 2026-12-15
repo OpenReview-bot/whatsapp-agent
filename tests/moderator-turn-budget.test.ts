@@ -76,6 +76,22 @@ describe('turn budget in the moderator (#334)', () => {
     expect(result.decision.reasoning).toContain('[Turn budget:');
   });
 
+  it('opens a second bubble when the transport fused a burst of messages', async () => {
+    const single = makeAgent([SHORT_REPLY]);
+    await single.agent.processInboundMessage(single.incoming);
+    expect(single.systemInstructions[0]).toContain('1 فقاعة');
+
+    const burst = makeAgent([SHORT_REPLY]);
+    await burst.agent.processInboundMessage(burst.incoming, { burstSize: 3 });
+    expect(burst.systemInstructions[0]).toContain('2 فقاعة');
+  });
+
+  it('does not ask the playful style for emoji, which the budget owns', async () => {
+    const { agent, incoming, systemInstructions } = makeAgent([SHORT_REPLY]);
+    await agent.processInboundMessage(incoming);
+    expect(systemInstructions[0] ?? '').not.toContain('Include playful emojis');
+  });
+
   it('does not retry a reply that already fits', async () => {
     const { agent, incoming, calls } = makeAgent([SHORT_REPLY]);
     await agent.processInboundMessage(incoming);

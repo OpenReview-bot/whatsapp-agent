@@ -259,7 +259,7 @@ export class ModeratorAgent {
   /**
    * Processes an incoming message and determines the agent's decision and reply
    */
-  async processInboundMessage(message: ChatMessage, options: { dryRun?: boolean } = {}): Promise<{
+  async processInboundMessage(message: ChatMessage, options: { dryRun?: boolean; burstSize?: number } = {}): Promise<{
     decision: AgentDecision;
     draftCreated?: AgentDraft;
     shouldSendImmediately: boolean;
@@ -569,7 +569,9 @@ ${formatUntrustedCustomerMessage(customerMessageText)}
     // #334: how much this customer's own writing says a reply should be. The budget is numbers in the
     // prompt and a check on the finished text, never an adjective the model may read past.
     const customerStyle = buildCustomerStyleProfile(
-      history.filter((entry) => !entry.isFromMe && (entry.text ?? '').trim()).map((entry) => ({ text: entry.text ?? '' }))
+      history.filter((entry) => !entry.isFromMe && (entry.text ?? '').trim()).map((entry) => ({ text: entry.text ?? '' })),
+      // #334: the burst the transport fused into this turn, when it knows one.
+      options.burstSize && options.burstSize > 0 ? [options.burstSize] : undefined
     );
     const turnBudget = planTurnBudget(customerStyle, 'answer');
 
