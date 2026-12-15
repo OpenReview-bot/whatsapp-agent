@@ -42,6 +42,17 @@ describe('turn evidence from tool results (#320)', () => {
     expect(labels).toEqual([]);
   });
 
+  it('reads the catalog values inside an MCP content part, not only bare JSON text', () => {
+    // A real MCP server answers with parts: the structured result arrives as JSON inside a text part.
+    const { evidence, labels } = evidenceFromToolResults([
+      toolResult([{ type: 'text', text: JSON.stringify({ items: [{ sku: 'gold', price_cents: 500_000, currency: 'EGP' }] }) }]),
+    ]);
+
+    expect(evidence.amounts).toEqual([{ value: 5000, currency: 'EGP' }]);
+    expect(labels).toEqual([`${CATALOG}: 5000 EGP`]);
+    expect(commercialClaimGate('الباقة الذهبية بـ 5000 جنيه', evidence).unverified).toEqual([]);
+  });
+
   it('backs a price the catalog returned and still holds one it did not', () => {
     const { evidence } = evidenceFromToolResults([
       toolResult({ items: [{ sku: 'gold', price_cents: 500_000, currency: 'EGP' }] }),

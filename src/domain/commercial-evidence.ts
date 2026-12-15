@@ -30,10 +30,15 @@ const EMPTY: TurnClaimEvidence = { evidence: { amounts: [], percents: [] }, labe
 /** Tool content arrives as JSON text, an already-parsed value, or a wrapper with a text part. */
 function parseContent(content: unknown): unknown {
   if (typeof content !== 'string') return content;
-  const text = content.trim();
-  if (!text.startsWith('{') && !text.startsWith('[')) return undefined;
+  return maybeJson(content);
+}
+
+/** JSON that a tool wrapped in a string: a bare body, or the text part of an MCP content array. */
+function maybeJson(text: string): unknown {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return undefined;
   try {
-    return JSON.parse(text);
+    return JSON.parse(trimmed);
   } catch {
     return undefined;
   }
@@ -55,6 +60,14 @@ function collect(value: unknown, currency: string | undefined, found: Array<{ ke
       continue;
     }
     if (typeof field === 'string' && PRICE_KEY.test(key) && CURRENCY_CODES.test(field)) continue;
+    // An MCP server answers with content parts, so the structured result sits in a text field.
+    if (typeof field === 'string') {
+      const nested = maybeJson(field);
+      if (nested !== undefined) {
+        collect(nested, scope, found);
+        continue;
+      }
+    }
     collect(field, scope, found);
   }
 }
