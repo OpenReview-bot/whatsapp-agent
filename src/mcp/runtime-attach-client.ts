@@ -25,7 +25,16 @@ export function readRuntimeAttachClientConfig(env: Readonly<Record<string, strin
     AGENT_CAPABILITIES_OWNER_TOKEN: env.AGENT_CAPABILITIES_OWNER_TOKEN,
   });
   if (!config || !env.RUNTIME_ATTACH_CA_FILE) throw new Error('Attach requires explicit runtime identity, port, token and pinned certificate file');
-  return { ...config, certificate: readFileSync(env.RUNTIME_ATTACH_CA_FILE, 'utf8'), write: config.write === true };
+  // #200: the owner's opt-in is the same RUNTIME_ATTACH_WRITE switch on both sides. The client's own
+  // transport is pinned TLS by construction - it refuses to run without a pinned certificate file and
+  // refuses any origin but the loopback runtime - so the plaintext rule the reader enforces for the
+  // listener does not apply here. The runtime still decides the grant: it returns the write scope only
+  // when its own configuration allows writes.
+  return {
+    ...config,
+    certificate: readFileSync(env.RUNTIME_ATTACH_CA_FILE, 'utf8'),
+    write: env.RUNTIME_ATTACH_WRITE === '1'
+  };
 }
 
 function attachFetch(config: RuntimeAttachClientConfig) {

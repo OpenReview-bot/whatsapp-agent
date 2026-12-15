@@ -14,7 +14,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { SSEBroadcaster } from '../src/server/sse';
 import type { PairingState } from '../src/domain/types';
-import { verifyRuntimeAttach } from '../src/mcp/runtime-attach-client';
+import { readRuntimeAttachClientConfig, verifyRuntimeAttach } from '../src/mcp/runtime-attach-client';
 
 function certificate(dir: string, name: string) {
   const key = join(dir, name + '.key');
@@ -27,6 +27,26 @@ function certificate(dir: string, name: string) {
 }
 
 describe('authenticated runtime attachment', () => {
+  it('asks for the write grant the owner opted into through RUNTIME_ATTACH_WRITE (#200)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wa-attach-client-cfg-'));
+    try {
+      const caFile = join(dir, 'ca.pem');
+      writeFileSync(caFile, 'certificate');
+      const env = {
+        RUNTIME_ATTACH_TOKEN: randomBytes(32).toString('base64url'),
+        RUNTIME_ATTACH_ID: randomUUID(),
+        RUNTIME_ATTACH_PORT: '9876',
+        RUNTIME_ATTACH_CA_FILE: caFile
+      };
+      expect(readRuntimeAttachClientConfig(env).write).toBe(false);
+      // Only the explicit opt-in counts, the same rule the runtime applies to its own configuration.
+      expect(readRuntimeAttachClientConfig({ ...env, RUNTIME_ATTACH_WRITE: 'true' }).write).toBe(false);
+      expect(readRuntimeAttachClientConfig({ ...env, RUNTIME_ATTACH_WRITE: '1' }).write).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('verifies the pinned runtime certificate before disclosing the bearer credential', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'wa-attach-tls-'));
     const token = randomBytes(32).toString('base64url');
