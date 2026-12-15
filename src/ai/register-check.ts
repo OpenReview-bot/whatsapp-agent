@@ -40,7 +40,6 @@ const STOCK_PHRASES: ReadonlyArray<[string, RegExp]> = [
 
 const GREETING = /^\s*(?:أهلاً|أهلا|مرحباً|مرحبا|هلا|السلام\s+عليكم|hello|hi|hey)(?![\p{L}])/iu;
 const LIST_LINE = /^\s*(?:[•\-*]|\d{1,2}[.)])\s+\S/u;
-const HEADING_LINE = /^\s*\*\*[^*]+\*\*\s*:?\s*$/u;
 const LIST_REQUEST = /(?:الأسعار|اسعار|السعر|الخطوات|خطوات|ابعتلي\s+القائمة|القائمة|كل\s+الخيارات|الخيارات|قارن|مقارنة|list|lists|steps|prices?|options?|compare)/iu;
 /** A segment holding any of these carries a fact, so no safe edit may touch it. */
 const FACT_BEARING = /[\d٠-٩]|\b(?:EGP|SAR|AED|USD|EUR|GBP|جنيه|ريال|درهم|دولار|يورو)\b|https?:\/\/|www\./iu;
@@ -50,9 +49,23 @@ function isFactBearing(segment: string): boolean {
   return FACT_BEARING.test(segment);
 }
 
+/**
+ * The title of a line that is nothing but a bold title, or undefined. Written as plain string work on
+ * purpose: a reply is untrusted text, and a regex with nested quantifiers can be made to backtrack on it.
+ */
+function headingText(line: string): string | undefined {
+  let text = line.trim();
+  if (text.endsWith(':')) text = text.slice(0, -1).trimEnd();
+  if (text.length < 5 || !text.startsWith('**') || !text.endsWith('**')) return undefined;
+  const inner = text.slice(2, -2);
+  if (!inner || inner.includes('*')) return undefined;
+  const title = inner.trim();
+  return title ? title : undefined;
+}
+
 /** A line is only a heading when it is nothing but a bold title, and holds no fact. */
 function headingLines(reply: string): string[] {
-  return reply.split('\n').filter((line) => HEADING_LINE.test(line) && !isFactBearing(line));
+  return reply.split('\n').filter((line) => headingText(line) !== undefined && !isFactBearing(line));
 }
 
 function listLines(reply: string): string[] {
@@ -64,20 +77,42 @@ function dropHeadings(reply: string): string {
   return reply
     .split('\n')
     .map((line) => {
-      if (!HEADING_LINE.test(line) || isFactBearing(line)) return line;
-      return line.replace(/^\s*\*\*([^*]+)\*\*\s*:?\s*$/, '$1:').trim();
+      const title = headingText(line);
+      if (title === undefined || isFactBearing(line)) return line;
+      return `${title}:`;
     })
     .join('\n');
+}
+
+/**
+ * One line with an em dash or a semicolon replaced by a comma, keeping every other character in place.
+ * A semicolon only counts when whitespace follows it, as before; the scan never backtracks.
+ */
+function softenPunctuationInLine(line: string): string {
+  const out: string[] = [];
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index] ?? '';
+    const semicolonWithSpace = char === ';' && /\s/u.test(line[index + 1] ?? '');
+    if (char !== '—' && char !== '؛' && !semicolonWithSpace) {
+      out.push(char);
+      continue;
+    }
+    while (out.length > 0 && (out.at(-1) === ' ' || out.at(-1) === '\t')) out.pop();
+    out.push('،');
+    while (index + 1 < line.length && (line[index + 1] === ' ' || line[index + 1] === '\t')) index += 1;
+    if (index + 1 < line.length) out.push(' ');
+  }
+  return out.join('');
 }
 
 /** An em dash or a semicolon in an Arabic reply reads like a translated document, not a message. */
 function softenPunctuation(reply: string): string {
   if (!ARABIC.test(reply)) return reply;
   // The replacement swaps the punctuation and its spacing for a comma; every other character,
-  // including a number or a link, is left exactly where it was.
+  // including a number or a link, is left exactly where it was. The scan is linear on purpose.
   return reply
     .split('\n')
-    .map((line) => line.replace(/\s*—\s*/gu, '، ').replace(/\s*؛\s*/gu, '، ').replace(/;\s+/gu, '، '))
+    .map((line) => softenPunctuationInLine(line))
     .join('\n');
 }
 
