@@ -45,6 +45,46 @@ function client(options: {
   });
 }
 
+// #331: read receipts and the typing indicator are best-effort control calls: they never throw into the
+// reply path, and each is one POST to the same messages endpoint with its own body.
+/** The JSON body a captured call sent, or undefined when it sent none. */
+function bodyOf(call: { init: RequestInit } | undefined): unknown {
+  const body = call?.init.body;
+  return typeof body === 'string' ? JSON.parse(body) : undefined;
+}
+
+describe('pacing control calls (#331)', () => {
+  test('marks the customer message read with the status payload', async () => {
+    const { fetcher, calls } = fakeFetch(() => Response.json({ success: true }, { status: 200 }));
+    const api = client({ fetcher });
+    expect(await api.markRead(nativeId)).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(bodyOf(calls[0])).toEqual({ messaging_product: 'whatsapp', status: 'read', message_id: nativeId });
+  });
+
+  test('asks for a typing indicator for the recipient', async () => {
+    const { fetcher, calls } = fakeFetch(() => Response.json({ success: true }, { status: 200 }));
+    const api = client({ fetcher });
+    expect(await api.sendTypingIndicator(recipient)).toBe(true);
+    expect(bodyOf(calls[0])).toEqual({ messaging_product: 'whatsapp', to: recipient, typing_indicator: { type: 'text' } });
+  });
+
+  test('reports a refused control call instead of throwing, and never calls the provider for an empty id', async () => {
+    const { fetcher, calls } = fakeFetch(() => Response.json({ error: 'nope' }, { status: 400 }));
+    const api = client({ fetcher });
+    expect(await api.markRead(nativeId)).toBe(false);
+    expect(await api.sendTypingIndicator(recipient)).toBe(false);
+    expect(await api.markRead('   ')).toBe(false);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('reports a network failure instead of throwing', async () => {
+    const { fetcher } = fakeFetch(() => { throw new Error('offline'); });
+    const api = client({ fetcher });
+    expect(await api.markRead(nativeId)).toBe(false);
+  });
+});
+
 function signedWebhook(value: unknown, secret = config.appSecret, signature?: string) {
   const body = JSON.stringify(value);
   const computed = 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
