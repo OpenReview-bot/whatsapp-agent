@@ -7,13 +7,9 @@
  * Nothing here judges tone with a model, and no edit is allowed to touch a number, a currency word or a
  * link: those carry the commercial content that #320 verifies, so the check never rewrites them.
  */
-export type RegisterFindingKind = 'unrequested_list' | 'heading' | 'punctuation' | 'stock_phrase' | 'regreeting';
+import type { RegisterFinding } from '../domain/types';
 
-export interface RegisterFinding {
-  kind: RegisterFindingKind;
-  /** What was found, for the owner reading the draft; never the whole reply. */
-  detail: string;
-}
+export type { RegisterFinding, RegisterFindingKind } from '../domain/types';
 
 export interface RegisterCheckInput {
   reply: string;

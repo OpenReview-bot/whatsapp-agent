@@ -178,6 +178,8 @@ export interface AgentDecision {
   securityAlert?: SecurityAlertTrace;
   /** #333: set when a closing turn was answered by code with a reaction or a couple of words. */
   acknowledgement?: AcknowledgementTrace;
+  /** #335: what the register check found in the reply that goes out or waits as a draft. */
+  registerFindings?: RegisterFinding[];
 }
 
 /** #333: what kind of closing message the customer sent. */
@@ -239,6 +241,20 @@ export interface ModeratorPersona {
   reactions?: 'on' | 'off';
   /** #333: answer thanks, "تمام", "ثواني" and friendly emoji without a model call; off by default. */
   acknowledgements?: AcknowledgementPreference;
+  /**
+   * #335: what to do with assistant-style register. 'off' checks nothing, 'report' records the findings
+   * on the decision and the draft, 'fix' also applies the safe edits. Default 'report'.
+   */
+  registerCheck?: RegisterCheckMode;
+}
+
+export type RegisterCheckMode = 'off' | 'report' | 'fix';
+/** #335: what a finished reply reads like, found by code and never by a model. */
+export type RegisterFindingKind = 'unrequested_list' | 'heading' | 'punctuation' | 'stock_phrase' | 'regreeting';
+export interface RegisterFinding {
+  kind: RegisterFindingKind;
+  /** What was found, for the owner reading the draft; never the whole reply. */
+  detail: string;
 }
 
 export type DisclosureMode = 'off' | 'first_message' | 'always_signature';
