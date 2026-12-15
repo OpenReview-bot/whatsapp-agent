@@ -70,6 +70,7 @@ function resolveCookieSecurity(c: { req: { url: string; header: (name: string) =
 
 const appOwnerCheckers = new WeakMap<Hono, (context: Context) => boolean>();
 const appOpenLocal = new WeakSet<Hono>();
+const appLocalOwner = new WeakSet<Hono>();
 
 export function isAppOwnerSession(app: Hono, context: Context): boolean {
   return appOwnerCheckers.get(app)?.(context) ?? false;
@@ -77,6 +78,16 @@ export function isAppOwnerSession(app: Hono, context: Context): boolean {
 
 export function isAppOpenLocal(app: Hono): boolean {
   return appOpenLocal.has(app);
+}
+
+/**
+ * Single-user local mode: no dashboard token (so the server is bound to loopback, see
+ * assertSafeDashboardBind) and the operator opted in with AGENT_LOCAL_OWNER=true.
+ * Same-origin requests then act as the owner without a sign-in; the cross-origin guard
+ * in api.ts still refuses browser mutations from any other site.
+ */
+export function isAppLocalOwner(app: Hono): boolean {
+  return appLocalOwner.has(app);
 }
 
 export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
@@ -241,6 +252,7 @@ export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
   });
 
   if (!token) appOpenLocal.add(app);
+  if (!token && process.env.AGENT_LOCAL_OWNER === 'true') appLocalOwner.add(app);
   appOwnerCheckers.set(app, (context: Context) => {
     if (!token) return false;
     return verifiedOwners.has(context) || authenticated({

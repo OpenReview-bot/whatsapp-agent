@@ -65,12 +65,36 @@ function mapThinkingLevel(model: string, tier: OrchestratorTier): 'LOW' | 'MEDIU
   return 'MEDIUM';
 }
 
+function stripRoutingSuffix(reason: string): string {
+  const match = /\b(?:escalated|routed|fast-pathed) to [^\s]+$/.exec(reason);
+  if (!match) return reason;
+  let end = match.index;
+  while (end > 0 && (reason[end - 1] === ' ' || reason[end - 1] === '\t')) end--;
+  if (end > 0 && reason[end - 1] === ';') end--;
+  return reason.slice(0, end);
+}
+
 /**
- * Selects the optimal Gemini model and execution configuration for an inbound message.
+ * Routes an inbound turn. The tier, role and reason still describe the turn (and set the
+ * thinking level), but the model is always the one the owner chose in Settings: one unified
+ * model answers customers, the team and the CEO alike.
  */
 export function orchestrateModel(input: OrchestrationInput): OrchestrationDecision {
-  const start = performance.now();
   const personaModel = input.personaModel?.trim() || 'gemini-4-argon';
+  const routed = classifyTurn(input, personaModel);
+  if (routed.selectedModel === personaModel) return routed;
+  return {
+    ...routed,
+    selectedModel: personaModel,
+    thinkingLevel: mapThinkingLevel(personaModel, routed.tier),
+    fallbackChain: resolveModelChain(personaModel, process.env.GEMINI_FALLBACK_MODELS),
+    // The signal that classified the turn stays; the model it would once have picked does not.
+    reason: `${stripRoutingSuffix(routed.reason)}; answered by the Settings model ${personaModel}`,
+  };
+}
+
+function classifyTurn(input: OrchestrationInput, personaModel: string): OrchestrationDecision {
+  const start = performance.now();
 
   // 1. Honor explicit external Jev decision when active (not bypassed)
   if (input.jevDecision && !input.jevDecision.bypassed) {

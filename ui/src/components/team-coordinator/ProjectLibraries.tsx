@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {useLocale} from '../../locale-context';
+import {confirmDialog} from '../confirm';
 import {ExecutiveRoomPanel} from './ExecutiveRoomPanel';
 import {MemoryLibraryPanel,type MemoryLibraryRow} from './MemoryLibraryPanel';
 import {PlaybookLibraryPanel,type PlaybookSummaryRow} from './PlaybookLibraryPanel';
@@ -69,7 +70,7 @@ function LibraryPage({kind,projectId}:{kind:Kind;projectId:string}){
  },[projectId,kind,cursor,requestKey]);
  const refresh=()=>{setMutationError(false);setRevision(n=>n+1)};
  const act=async(key:string,action:'revoke'|'reverify',body:Record<string,unknown>)=>{
-  if(mutation.current||!window.confirm(action==='revoke'?tr('هل تريد إلغاء هذا السجل؟','Revoke this record?'):tr('تحقق من العضوية الحالية؟','Check current membership?')))return;
+  if(mutation.current||!(await confirmDialog(action==='revoke'?{title:tr('هل تريد إلغاء هذا السجل؟','Revoke this record?'),confirmLabel:tr('إلغاء السجل','Revoke'),tone:'danger'}:{title:tr('تحقق من العضوية الحالية؟','Check current membership?'),confirmLabel:tr('تحقق','Check'),tone:'default'}))||mutation.current)return;
   const c=new AbortController();mutation.current=c;setSaving(true);setMutationError(false);setNotice(false);
   try{
    const value=await json(base+'/'+kind+'/'+encodeURIComponent(key)+'/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:c.signal});

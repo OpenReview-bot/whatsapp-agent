@@ -402,6 +402,8 @@ export class BroadcastStore {
     const conditions: string[] = [
       'c.is_group = 0',
       "c.id NOT LIKE '%@g.us' AND c.id NOT LIKE '%@broadcast'",
+      // WhatsApp's own service account (welcome/security notices) is never a campaign recipient.
+      "c.id NOT IN ('0@s.whatsapp.net', '0@c.us')",
       'EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.is_from_me = 0)',
       '(SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.id) >= ?',
       'o.chat_id IS NULL',

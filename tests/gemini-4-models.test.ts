@@ -8,7 +8,7 @@ import {
   resolveModelChain,
   executeWithModelFallback
 } from '../src/ai/model-fallback';
-import { GeminiClient } from '../src/ai/gemini-client';
+import { GeminiClient, functionCallTurn, type ChatContent } from '../src/ai/gemini-client';
 import { ModeratorAgent, DEFAULT_MODERATOR_PERSONA } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 
@@ -135,6 +135,33 @@ describe('Gemini 4 Models Family Support', () => {
     }
   });
 
+  it('falls back from a model the Developer API retired (404) with an API key, but never on 403', async () => {
+    const calledModels: string[] = [];
+    const client = new GeminiClient({ apiKey: ['test', 'key'].join('-'), provider: 'api_key' });
+    const originalFetch = globalThis.fetch;
+    let denyAll = false;
+    globalThis.fetch = async (url) => {
+      const urlStr = url instanceof Request ? url.url : url instanceof URL ? url.href : url;
+      const model = urlStr.match(/models\/([^:]+):generateContent/)?.[1] ?? '';
+      calledModels.push(model);
+      if (denyAll) return Response.json({ error: { message: 'API key not valid' } }, { status: 403 });
+      if (model === 'gemini-4-argon') return Response.json({ error: { message: 'no longer available to new users' } }, { status: 404 });
+      return Response.json({ candidates: [{ content: { parts: [{ text: `from ${model}` }] } }] });
+    };
+    try {
+      const res = await client.generateContent([{ role: 'user', parts: [{ text: 'Hi' }] }], { model: 'gemini-4-argon' });
+      expect(calledModels).toEqual(['gemini-4-argon', 'gemini-3.8-flash']);
+      expect(res.text).toBe('from gemini-3.8-flash');
+      calledModels.length = 0;
+      denyAll = true;
+      const denied = await client.generateContent([{ role: 'user', parts: [{ text: 'Hi' }] }], { model: 'gemini-4-argon' }).then(() => null, (err: unknown) => err);
+      expect(String(denied)).toContain('403');
+      expect(calledModels).toEqual(['gemini-4-argon']);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it('supports Gemini 4 model in ModeratorPersona configuration', () => {
     expect(DEFAULT_MODERATOR_PERSONA.model).toBe('gemini-4-argon');
 
@@ -156,6 +183,63 @@ describe('Gemini 4 Models Family Support', () => {
       expect(agent.getPersona().model).toBe('gemini-4-hydrogen');
     } finally {
       memory.close();
+    }
+  });
+});
+
+describe('unified Settings model', () => {
+  it('answers every call with the Settings model, whatever a caller asked for, and follows Settings changes', async () => {
+    const client = new GeminiClient({ apiKey: ['test', 'key'].join('-'), provider: 'api_key' });
+    let settingsModel = 'gemini-4-neon';
+    client.setUnifiedModel(() => settingsModel);
+    const calls: Array<{ model: string; thinking: unknown }> = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const urlStr = url instanceof Request ? url.url : url instanceof URL ? url.href : url;
+      const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+      const thinking = typeof body === 'object' && body !== null && 'generationConfig' in body ? body.generationConfig : undefined;
+      calls.push({ model: urlStr.match(/models\/([^:]+):generateContent/)?.[1] ?? '', thinking });
+      return Response.json({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] });
+    };
+    try {
+      const ask = (model?: string) => client.generateContent([{ role: 'user', parts: [{ text: 'Hi' }] }], { model, thinkingConfig: { thinkingLevel: 'HIGH' } });
+      await ask('gemini-4-carbon');
+      await ask();
+      settingsModel = 'gemini-4-carbon';
+      await ask('gemini-3.8-flash');
+      expect(calls.map((call) => call.model)).toEqual(['gemini-4-neon', 'gemini-4-neon', 'gemini-4-carbon']);
+      // A thinking level picked for another model is not sent to the substituted one.
+      expect(calls[0]?.thinking).toBeUndefined();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe('thought signatures on tool calls', () => {
+  it('returns the signature with each function call and sends it back on the next turn', async () => {
+    const client = new GeminiClient({ apiKey: ['test', 'key'].join('-'), provider: 'api_key' });
+    const signature = ['sig', 'abc123'].join('-');
+    const bodies: unknown[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (_url, init) => {
+      bodies.push(typeof init?.body === 'string' ? JSON.parse(init.body) : null);
+      return bodies.length === 1
+        ? Response.json({ candidates: [{ content: { parts: [{ functionCall: { name: 'catalog_lookup', args: { q: 'price' } }, thoughtSignature: signature }] } }] })
+        : Response.json({ candidates: [{ content: { parts: [{ text: 'done' }] } }] });
+    };
+    try {
+      const history: ChatContent[] = [{ role: 'user', parts: [{ text: 'How much?' }] }];
+      const first = await client.generateContent(history, { model: 'gemini-4-neon' });
+      expect(first.functionCalls).toEqual([{ name: 'catalog_lookup', args: { q: 'price' }, thoughtSignature: signature }]);
+
+      history.push(functionCallTurn(first.functionCalls ?? []));
+      history.push({ role: 'user', parts: [{ functionResponse: { name: 'catalog_lookup', response: { price: 100 } } }] });
+      await client.generateContent(history, { model: 'gemini-4-neon' });
+      // Without the signature on the echoed call, Gemini answers 400 and the turn goes to human review.
+      expect(JSON.stringify(bodies[1])).toContain(`"thoughtSignature":"${signature}"`);
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 });

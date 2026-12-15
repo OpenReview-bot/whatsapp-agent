@@ -200,9 +200,10 @@ export function ModeratorDrawer({
                   <label className="wa-draft-edit">
                     <span>{tr('عدّل الرد قبل الإرسال', 'Edit before sending')}</span>
                     <textarea disabled={Boolean(workingDraftId)} dir="auto" value={editText} onChange={(event) => setEditText(event.target.value)} rows={4} />
+                    <small>{tr('افصل بين الرسائل بـ ||| عشان تتبعت كذا رسالة ورا بعض.', 'Separate messages with ||| to send them as consecutive bubbles.')}</small>
                   </label>
                 ) : (
-                  <p className="wa-proposed-reply" dir="auto">{draft.proposedReply}</p>
+                  <ReplyBubbles text={draft.proposedReply} />
                 )}
                 {draft.toolCall && <div className="wa-tool-approval-note"><strong>{tr('يتضمن تنفيذ أداة', 'Includes a tool action')}</strong><code dir="ltr">{draft.toolCall.namespacedName}</code></div>}
                 <div className="wa-draft-actions">
@@ -406,3 +407,16 @@ export function ModeratorDrawer({
   );
 }
 
+/** Shows a suggested reply the way WhatsApp will: one bubble per "|||"-separated part. */
+function ReplyBubbles({ text }: { text: string }) {
+  const { tr } = useLocale();
+  const parts = text.split('|||').map((part) => part.trim()).filter(Boolean);
+  if (parts.length < 2) return <p className="wa-proposed-reply" dir="auto">{text}</p>;
+  // A bubble's position plus its text is unique within one reply, even if two bubbles repeat.
+  const keyed = parts.map((part, position) => ({ part, key: `${position + 1}:${part}` }));
+  return (
+    <ol className="wa-proposed-bubbles" aria-label={tr(`${parts.length} رسائل متتالية`, `${parts.length} consecutive messages`)}>
+      {keyed.map(({ part, key }) => <li key={key} className="wa-proposed-reply" dir="auto">{part}</li>)}
+    </ol>
+  );
+}

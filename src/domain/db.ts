@@ -1068,6 +1068,57 @@ export class SqliteStore {
   }
 
   /**
+   * Fold one chat into another: the conversation a contact had under a WhatsApp LID before
+   * their phone number was known joins the chat under that number, so the owner sees one
+   * chat, not two. History, drafts, dossier, memories and per-chat context move; rows the
+   * target already has (same key) are kept as they are. Send and inbound ledgers keep the
+   * id they were written under: they are an audit trail, not the conversation.
+   * Returns false when there is nothing to merge.
+   */
+  mergeChat(fromId: string, toId: string): boolean {
+    if (!fromId || !toId || fromId === toId) return false;
+    const merge = this.db.transaction(() => {
+      const from = this.db.query('SELECT * FROM chats WHERE id = ?').get(fromId);
+      if (!isRecordValue(from)) return false;
+      const tables = new Set(this.db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all()
+        .map((row) => (isRecordValue(row) && typeof row.name === 'string' ? row.name : '')));
+      const moves: Array<[string, string]> = [
+        ['messages', 'chat_id'], ['messages', 'sender'], ['drafts', 'chat_id'],
+        ['conversation_folds', 'chat_id'], ['conversation_fold_messages', 'chat_id'],
+        ['contact_dossiers', 'chat_id'], ['contact_memories', 'jid'], ['learning_reflections', 'chat_id'],
+        ['chat_pre_resolved_context', 'chat_id'], ['predictive_scores', 'chat_id'],
+        ['experience_trajectories', 'chat_id'], ['crm_contact_tags', 'chat_id'], ['broadcast_opt_outs', 'chat_id'],
+      ];
+      for (const [table, column] of moves) {
+        if (!tables.has(table)) continue;
+        this.db.prepare(`UPDATE OR IGNORE ${table} SET ${column} = ? WHERE ${column} = ?`).run(toId, fromId);
+      }
+      const to = this.db.query('SELECT * FROM chats WHERE id = ?').get(toId);
+      if (!isRecordValue(to)) {
+        this.db.prepare('UPDATE chats SET id = ?, phone_number = COALESCE(phone_number, ?) WHERE id = ?')
+          .run(toId, `+${toId.replace(/@.*/, '')}`, fromId);
+        return true;
+      }
+      // The LID chat carries the name and the owner's settings; a number-only name never wins.
+      const fromName = typeof from.name === 'string' ? from.name : '';
+      const toName = typeof to.name === 'string' ? to.name : '';
+      const name = fromName && !/^\+?\d+$/.test(fromName) && (!toName || /^\+?\d+$/.test(toName)) ? fromName : toName;
+      const fromTs = typeof from.last_timestamp === 'number' ? from.last_timestamp : 0;
+      const toTs = typeof to.last_timestamp === 'number' ? to.last_timestamp : 0;
+      this.db.prepare(`
+        UPDATE chats SET name = ?, unread_count = COALESCE(unread_count, 0) + ?,
+          last_message = ?, last_timestamp = ?, agent_mode = COALESCE(?, agent_mode), avatar_url = COALESCE(avatar_url, ?)
+        WHERE id = ?
+      `).run(name, typeof from.unread_count === 'number' ? from.unread_count : 0,
+        lastMessageOf(toTs >= fromTs ? to : from), Math.max(fromTs, toTs),
+        typeof from.agent_mode === 'string' ? from.agent_mode : null, typeof from.avatar_url === 'string' ? from.avatar_url : null, toId);
+      this.db.prepare('DELETE FROM chats WHERE id = ?').run(fromId);
+      return true;
+    });
+    return merge();
+  }
+
+  /**
    * Clears messages and folds for a chat without removing the contact dossier or chat entry
    */
   clearChatMessages(chatId: string): boolean {
@@ -1279,4 +1330,12 @@ export class SqliteStore {
     }
     this.db.close();
   }
+}
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function lastMessageOf(row: Record<string, unknown>): string {
+  return typeof row.last_message === 'string' ? row.last_message : '';
 }

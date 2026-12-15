@@ -144,3 +144,46 @@ describe('WA-016 bounded transport identity map', () => {
     }
   });
 });
+
+describe('LID chats carry their phone number', () => {
+  it('uses the phone JID WhatsApp sends with a LID message when no stored mapping exists, and replies over the LID', async () => {
+    const { client, sock, cleanup } = await startedClient({});
+    try {
+      // No stored mapping for this LID: before, the chat stayed "…@lid" and the CEO was not recognised.
+      expect(await client.canonicalizeJid('133400000000001@lid')).toBe('133400000000001@lid');
+      expect(await client.canonicalizeJid('133400000000001@lid', '201000000077@s.whatsapp.net')).toBe('201000000077@s.whatsapp.net');
+      // A non-phone alt is ignored.
+      expect(await client.canonicalizeJid('133400000000002@lid', '133400000000003@lid')).toBe('133400000000002@lid');
+      await client.sendMessage('201000000077@s.whatsapp.net', 'ping', { simulatedDelayMs: 0 });
+      expect(sock.sent.at(-1)?.jid).toBe('133400000000001@lid');
+    } finally {
+      await client.disconnect();
+      cleanup();
+    }
+  });
+  it('matches a LID chat with no phone attached to a known CEO or team number by asking WhatsApp for its LID', async () => {
+    const { client, sock, cleanup } = await startedClient({});
+    const lookups: string[] = [];
+    Reflect.set(sock, 'signalRepository', { lidMapping: {
+      getPNForLID: async () => null,
+      getLIDForPN: async (pn: string) => {
+        lookups.push(pn);
+        return pn === '201000000077@s.whatsapp.net' ? '133400000000009@lid' : null;
+      },
+    } });
+    client.setKnownPhonesProvider(() => ['+201000000077', '+201000000088', '']);
+    try {
+      expect(await client.canonicalizeJid('133400000000009@lid')).toBe('201000000077@s.whatsapp.net');
+      expect(lookups).toEqual(['201000000077@s.whatsapp.net', '201000000088@s.whatsapp.net']);
+      // Learned once: the next message from that chat needs no lookup.
+      expect(await client.canonicalizeJid('133400000000009@lid')).toBe('201000000077@s.whatsapp.net');
+      expect(lookups.length).toBe(2);
+      // A stranger's LID stays a LID; lookups are throttled, not repeated per message.
+      expect(await client.canonicalizeJid('133400000000555@lid')).toBe('133400000000555@lid');
+      expect(lookups.length).toBe(2);
+    } finally {
+      await client.disconnect();
+      cleanup();
+    }
+  });
+});

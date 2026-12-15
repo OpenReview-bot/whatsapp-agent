@@ -14,6 +14,35 @@ describe('VoiceSynthesizer', () => {
     await rejects(synth.synthesizeVoice('Test'), /empty audioContent/);
   });
 
+  it('uses the Gemini Developer API with the API key, never gcloud or the Chirp fallback', async () => {
+    const requests: Array<{ url: string; headers: Headers; body: unknown }> = [];
+    const synth = new VoiceSynthesizer({
+      provider: 'api_key',
+      apiKey: 'local-test-key',
+      fetcher: async (url, init) => {
+        if (typeof init?.body !== 'string') throw new Error('Expected a JSON request body');
+        requests.push({ url, headers: new Headers(init.headers), body: JSON.parse(init.body) });
+        return Response.json({ error: { message: 'local simulated unavailability' } }, { status: 503 });
+      }
+    });
+    await rejects(synth.synthesizeVoice('أهلاً، الـ campaign ماشية تمام', {
+      id: 'yahya', name: 'Yahya', voice: 'Charon', model: 'gemini-3.8-flash-tts', style: 'Confident and warm', enabled: true
+    }), /Gemini TTS failed \(503\)/);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent');
+    expect(requests[0]?.headers.get('x-goog-api-key')).toBe('local-test-key');
+    expect(requests[0]?.headers.get('Authorization')).toBeNull();
+    expect(requests[0]?.body).toMatchObject({
+      contents: [{ parts: [{ speechMetadata: { style: 'Confident and warm' } }] }],
+      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { voice: 'Charon' } } }
+    });
+  });
+
+  it('refuses the API-key route without a key', async () => {
+    const synth = new VoiceSynthesizer({ provider: 'api_key', fetcher: async () => { throw new Error('no network expected'); } });
+    await rejects(synth.synthesizeVoice('Test'), /requires GEMINI_API_KEY/);
+  });
+
   it('initializes with default Egyptian/Arabic options', () => {
     const synth = new VoiceSynthesizer();
     expect(synth).toBeDefined();

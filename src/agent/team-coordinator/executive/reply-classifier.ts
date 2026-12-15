@@ -18,6 +18,10 @@ export interface ClassifiedEmployeeReply {
   ceoSummary: string | null;
   /** #306: true when the model failed or answered outside the contract; the intent is then a placeholder. */
   unreadable?: true;
+  /** True when the reply says nothing about the task (a question to the assistant, small talk). */
+  noTaskNews?: true;
+  /** True when the employee asks for the CEO's approval, decision or answer. */
+  asksCeo?: true;
 }
 
 const MAX_SUMMARY_LENGTH = 280;
@@ -61,7 +65,10 @@ function parseReplyJson(raw: string): ClassifiedEmployeeReply | null {
     const ceoSummary = typeof parsed.ceoSummary === 'string' && parsed.ceoSummary.trim()
       ? parsed.ceoSummary.trim().slice(0, MAX_SUMMARY_LENGTH)
       : null;
-    return { intent, etaMinutesFromNow: eta, blockerReason, peerNameOrRole, ceoSummary };
+    const result: ClassifiedEmployeeReply = { intent, etaMinutesFromNow: eta, blockerReason, peerNameOrRole, ceoSummary };
+    if (parsed.asksCeo === true) result.asksCeo = true;
+    else if (parsed.taskNews === false && intent === 'general_update' && eta === null) result.noTaskNews = true;
+    return result;
   } catch {
     return null;
   }
@@ -76,6 +83,8 @@ export async function classifyEmployeeReply(
     rosterNames: string[];
     /** The language the CEO reads, for ceoSummary. */
     ceoLanguage: string;
+    /** The last messages of the chat, oldest first, so a short reply is read in context. */
+    recentLines?: string[];
   }
 ): Promise<ClassifiedEmployeeReply> {
   const prompt = [
@@ -85,11 +94,14 @@ export async function classifyEmployeeReply(
     '- etaMinutesFromNow: positive integer if employee promised a time/deadline (e.g. "بعد ساعتين"=120, "بكرة"=1440), else null',
     '- blockerReason: short operational reason if blocked/sick/waiting, else null. For a health, family or other personal reason write only "personal reason".',
     '- peerNameOrRole: name or role of teammate they are waiting on if intent="waiting_on_peer", else null',
+    '- asksCeo: true when the employee asks for the CEO\'s approval, decision or answer, or asks you to ask or tell the CEO something (for example "ask the CEO if 5 days is fine"), else false. When true, ceoSummary states exactly what they ask the CEO.',
+    '- taskNews: false when the reply says nothing new about the task itself (for example a question to you such as "who are you?" or "did you tell the CEO?", small talk, or "let me know"), else true. When false, use intent "general_update" and ceoSummary null.',
     `- ceoSummary: one short line in ${input.ceoLanguage} telling the manager what the reply means for the task (status, new time, what is blocked and what decision is needed). Never quote the employee. Never mention health, family or other personal details; say only the effect, such as "unavailable today".`,
     '',
     `Known team roster: ${input.rosterNames.join(', ') || 'none'}`,
     `Employee: ${input.employeeLabel}`,
     `Task: ${input.taskSummary}`,
+    ...(input.recentLines?.length ? ['Recent conversation (oldest first, the reply is the last line):', ...input.recentLines] : []),
     `Reply: ${input.messageText}`,
   ].join('\n');
 

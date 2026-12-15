@@ -724,6 +724,33 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
   });
 
+  // Owner-sent voice note in the assistant's configured voice, through the same send ledger,
+  // rate limits and audit trail as the agent's own voice replies.
+  app.post('/api/chats/:chatId/voice', async (c) => {
+    if (!deps.voiceSynthesizer || !deps.whatsappClient) return c.json({ error: 'Voice notes are not available in this runtime' }, 503);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || typeof body.text !== 'string' || !body.text.trim() || body.text.length > 2000) {
+      return c.json({ error: 'Text (up to 2000 characters) is required' }, 400);
+    }
+    const sourceId = typeof body.clientMutationId === 'string' && body.clientMutationId.trim()
+      ? body.clientMutationId.slice(0, 128) : (c.req.header('Idempotency-Key') || crypto.randomUUID());
+    try {
+      const result = await getDelivery().sendVoice({
+        sourceKind: 'ui', sourceId, sourceRevision: 1, actionKind: 'voice', chatId, text: body.text,
+        replyToMessageId: typeof body.replyToMessageId === 'string' ? body.replyToMessageId : undefined,
+        policyRevision: 1,
+      });
+      const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
+      const payload = { success, intentId: result.intent.id, state: result.intent.state, message: result.message };
+      return c.json(payload, success ? 200 : 202);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return c.json({ error: msg }, error instanceof Error && error.name === 'SendIntentConflictError' ? 409 : 500);
+    }
+  });
+
   app.post('/api/chats/:chatId/stickers', async (c) => {
     if (!deps.whatsappClient || deps.transportMode === 'meta-cloud') {
       return c.json({ error: 'Sticker delivery requires Baileys transport' }, 503);

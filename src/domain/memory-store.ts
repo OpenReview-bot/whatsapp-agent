@@ -471,6 +471,11 @@ export class MemoryStore {
     return this.sqlite.deleteChat(chatId);
   }
 
+  /** Fold a chat known only by its WhatsApp LID into the chat under the contact's number. */
+  mergeChat(fromId: string, toId: string): boolean {
+    return this.sqlite.mergeChat(fromId, toId);
+  }
+
   clearChatMessages(chatId: string): boolean {
     return this.sqlite.clearChatMessages(chatId);
   }

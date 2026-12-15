@@ -8,7 +8,7 @@ import { executiveMessages, type ExecutiveMessages } from './message-templates';
 
 export interface FollowUpAutopilotDeps {
   store: CeoExecutiveSettingsStore;
-  memoryStore: Pick<MemoryStore, 'saveDraft' | 'getDraftOutcome'>;
+  memoryStore: Pick<MemoryStore, 'saveDraft' | 'getDraftOutcome'> & Partial<Pick<MemoryStore, 'getChat' | 'saveChat'>>;
   /** #254: logicalId names the message, so a retry of the same nudge or digest is not sent twice. */
   sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
   publishSse: (event: SSEEventType, data: unknown) => void;
@@ -96,6 +96,9 @@ export class FollowUpAutopilot {
       const messages = executiveMessages(settings.messageLocale, settings.messageTemplates);
       let nudged = 0;
       let escalated = 0;
+
+      // Reminders the CEO set go out at the time the CEO chose, quiet hours or not.
+      await this.deliverDueReminders(nowMs);
 
       // #295: a wait that is over goes back to the mediator outside quiet hours, whether or not
       // follow-up nudges are on, since mediation runs on every employee report.
@@ -316,6 +319,36 @@ export class FollowUpAutopilot {
     });
     await this.deps.sendDirectMessage(thread.ceoChatId, brief, `escalation:${thread.chatId}:${thread.taskKey}`)
       .catch((err: unknown) => logEvent('warn', 'executive_escalation_notify_failed', { error: describeError(err) }));
+  }
+
+  /**
+   * Opens the conversation with the CEO for each reminder that is due. Each reminder has a fixed
+   * logical ID, so a retry after a crash reuses the same ledger intent and is never sent twice.
+   */
+  private async deliverDueReminders(nowMs: number): Promise<number> {
+    let sent = 0;
+    for (const reminder of this.deps.store.reminders.listDue(nowMs)) {
+      // The CEO's chat must accept assistant-initiated sends; one first seen here is opened for them.
+      if (this.deps.memoryStore.getChat && this.deps.memoryStore.saveChat && !this.deps.memoryStore.getChat(reminder.ceoChatId)) {
+        const digits = reminder.ceoChatId.replace(/@.*/, '');
+        this.deps.memoryStore.saveChat({
+          id: reminder.ceoChatId, name: `+${digits}`, phoneNumber: `+${digits}`, unreadCount: 0,
+          lastMessage: '', lastTimestamp: nowMs, isGroup: false, agentMode: 'autopilot',
+        });
+      }
+      try {
+        await this.deps.sendDirectMessage(reminder.ceoChatId, reminder.message, `ceo_reminder:${reminder.id}`);
+        this.deps.store.reminders.markSent(reminder.id, nowMs);
+        this.deps.publishSse('chat_updated', { chatId: reminder.ceoChatId });
+        sent++;
+      } catch (err: unknown) {
+        const after = this.deps.store.reminders.recordFailedAttempt(reminder.id);
+        logEvent('warn', 'executive_reminder_send_failed', {
+          error: describeErrorDetail(err), gaveUp: after?.status === 'cancelled',
+        });
+      }
+    }
+    return sent;
   }
 
   private async maybeSendDailyDigest(nowMs: number): Promise<boolean> {

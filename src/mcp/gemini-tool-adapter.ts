@@ -1,4 +1,4 @@
-import type { ChatContent, GeminiClient, GeminiGenerateOptions } from '../ai/gemini-client';
+import { functionCallTurn, type ChatContent, type GeminiClient, type GeminiGenerateOptions } from '../ai/gemini-client';
 import { executeWithModelFallback, resolveModelChain } from '../ai/model-fallback';
 import { evaluateMcpToolPermission } from '../domain/permission-engine';
 import type { AgentMode } from '../domain/types';
@@ -206,10 +206,7 @@ export async function executeGeminiToolLoop(options: GeminiToolLoopOptions): Pro
       break;
     }
 
-    conversation.push({
-      role: 'model',
-      parts: calls.map((fc) => ({ functionCall: { name: fc.name, args: fc.args } }))
-    });
+    conversation.push(functionCallTurn(calls));
 
     const responseParts: Array<{ functionResponse: { name: string; response: unknown } }> = [];
 

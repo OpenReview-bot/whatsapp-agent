@@ -1,6 +1,7 @@
 export function validExecutivePhone(value: string) {
   const digits = value.replace(/\D/g, '').replace(/^00/, '');
-  return /^[+]?\d[\d ()-]*$/.test(value.trim()) && digits.length >= 8 && digits.length <= 15;
+  // A local trunk prefix (01…) never matches a WhatsApp ID: require the country code.
+  return /^[+]?\d[\d ()-]*$/.test(value.trim()) && digits.length >= 8 && digits.length <= 15 && !digits.startsWith('0');
 }
 
 export function parseSchedule(cadence: string, digest: string, quietStartHour: number, quietEndHour: number) {

@@ -157,12 +157,12 @@ describe('Ruflo-Inspired Backend, AI Harness & Agentic Tools', () => {
         {
           id: 'm1', name: 'Sara', role: 'Sales Lead', phone: '201000000001',
           chatId: '201000000001@s.whatsapp.net', aliases: ['sales', 'negotiation'],
-          workStartHour: 0, workEndHour: 24, active: true, updatedAt: Date.now(),
+          workStartHour: 0, workEndHour: 24, active: true, context: '', updatedAt: Date.now(),
         },
         {
           id: 'm3', name: 'Nour', role: 'Logistics Coordinator', phone: '201000000003',
           chatId: '201000000003@s.whatsapp.net', aliases: ['logistics', 'support'],
-          workStartHour: 0, workEndHour: 24, active: true, updatedAt: Date.now(),
+          workStartHour: 0, workEndHour: 24, active: true, context: '', updatedAt: Date.now(),
         },
       ];
       const recs = engine.recommendAssignee(roster, ['logistics', 'support']);

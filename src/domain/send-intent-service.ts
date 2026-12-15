@@ -7,6 +7,12 @@ import type { SendIntent, SendIntentInput, SendTemplateIntentInput, SendTemplate
 import { RecipientBindingChangedError } from '../identity/contact-directory';
 import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import type { DiagnosticsCore, DiagnosticStage, DiagnosticOutcome, ReceiptState } from '../observability/diagnostics-core';
+import { MessageSplitter } from './message-splitter';
+
+const draftSplitter = new MessageSplitter();
+const SENT_RESULT_STATES = new Set(['accepted', 'delivered', 'read']);
+/** Later bubbles of a split draft carry `<draftId>:part-N-of-M`; the draft itself is the prefix. */
+const draftIdOf = (sourceId: string) => sourceId.replace(/:part-\d+-of-\d+$/, '');
 
 export interface SendResult {
   intent: SendIntent;
@@ -401,7 +407,7 @@ export class SendIntentService {
       const accepted = ledger.accepted(intent.id, attempt.id, sent.messageId);
       if (!accepted) throw new Error('Send attempt state changed before acceptance could be persisted');
       this.observeStage(accepted, 'accepted', 'ok');
-      if (accepted.sourceKind === 'draft') this.options.memoryStore.updateDraftStatus(accepted.sourceId, 'sent');
+      if (accepted.sourceKind === 'draft') this.options.memoryStore.updateDraftStatus(draftIdOf(accepted.sourceId), 'sent');
       if (accepted.actionKind === 'reaction' && accepted.replyToMessageId) {
         this.options.memoryStore.addReaction(accepted.chatId, accepted.replyToMessageId, accepted.text);
         this.options.publish?.('message_reaction', { chatId: accepted.chatId, messageId: accepted.replyToMessageId, emoji: accepted.text });
@@ -503,15 +509,26 @@ export class SendIntentService {
       brandId: this.options.brandId ?? '',
       jid: draft.chatId
     });
+    const replyText = text?.trim() || draft.proposedReply;
+    // Text drafts go out as the same WhatsApp bubbles an autopilot reply would ("|||" markers,
+    // paragraphs, long replies); a voice note carries the whole reply as one recording.
+    const parts = asVoice ? undefined : draftSplitter.split(replyText);
     const claim = this.options.memoryStore.getSendLedger().approveDraft(
-      draftId, text?.trim() || draft.proposedReply, policyRevision, Date.now(),
-      asVoice ? 'voice' : 'text', recipientBinding
+      draftId, replyText, policyRevision, Date.now(),
+      asVoice ? 'voice' : 'text', recipientBinding, parts
     );
     if (!claim.intent) return { created: false };
     if (!claim.created) return { created: false, result: this.result(claim.intent) };
-    this.observeCreated(claim.intent);
-    const result = await this.dispatch(claim.intent.id);
-    if (result.intent.state === 'accepted') this.options.memoryStore.updateDraftStatus(draftId, 'sent');
+    const intents = claim.intents ?? [claim.intent];
+    for (const intent of intents) this.observeCreated(intent);
+    let result: SendResult | undefined;
+    for (const intent of intents) {
+      result = await this.dispatch(intent.id);
+      // A bubble that did not go out stops the rest, so the customer never sees later parts out of order.
+      if (!SENT_RESULT_STATES.has(result.intent.state)) break;
+    }
+    if (!result) return { created: false };
+    if (SENT_RESULT_STATES.has(result.intent.state)) this.options.memoryStore.updateDraftStatus(draftId, 'sent');
     return { created: true, result };
   }
 
@@ -539,7 +556,7 @@ export class SendIntentService {
     if (created) this.observeCreated(retry);
     const result = await this.dispatch(retry.id);
     if (['accepted', 'delivered', 'read'].includes(result.intent.state) && original.sourceKind === 'draft') {
-      this.options.memoryStore.updateDraftStatus(original.sourceId, 'sent');
+      this.options.memoryStore.updateDraftStatus(draftIdOf(original.sourceId), 'sent');
     }
     return result;
   }

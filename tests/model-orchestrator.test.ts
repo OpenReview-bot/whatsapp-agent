@@ -11,12 +11,12 @@ afterEach(() => {
 });
 
 describe('ModelOrchestrator', () => {
-  it('routes trivial Arabic and English greetings to gemini-4-hydrogen (fast_responder)', () => {
+  it('classifies trivial Arabic and English greetings as fast_responder on the Settings model', () => {
     const ar = orchestrateModel({
       message: { text: 'السلام عليكم', type: 'text' },
       personaModel: 'gemini-4-argon'
     });
-    expect(ar.selectedModel).toBe('gemini-4-hydrogen');
+    expect(ar.selectedModel).toBe('gemini-4-argon');
     expect(ar.tier).toBe('trivial');
     expect(ar.role).toBe('fast_responder');
     expect(ar.thinkingLevel).toBe('LOW');
@@ -26,19 +26,19 @@ describe('ModelOrchestrator', () => {
       message: { text: 'Thanks!', type: 'text' },
       personaModel: 'gemini-4-argon'
     });
-    expect(en.selectedModel).toBe('gemini-4-hydrogen');
+    expect(en.selectedModel).toBe('gemini-4-argon');
     expect(en.tier).toBe('trivial');
     expect(en.role).toBe('fast_responder');
   });
 
-  it('routes multimodal messages (image, video, untranscribed audio) to gemini-4-neon', () => {
+  it('classifies multimodal messages but answers them on the Settings model', () => {
     const img = orchestrateModel({
       message: { text: 'شوف الصورة دي', type: 'image' },
       personaModel: 'gemini-4-argon'
     });
-    expect(img.selectedModel).toBe('gemini-4-neon');
+    expect(img.selectedModel).toBe('gemini-4-argon');
     expect(img.role).toBe('multimodal_specialist');
-    expect(img.thinkingLevel).toBeUndefined();
+    expect(img.thinkingLevel).toBe('MEDIUM');
 
     const doc = orchestrateModel({
       message: { text: 'a'.repeat(350), type: 'document' },
@@ -49,7 +49,7 @@ describe('ModelOrchestrator', () => {
     expect(doc.tier).toBe('complex');
   });
 
-  it('escalates high-stakes disputes and financial complaints to gemini-4-carbon (deep_reasoner)', () => {
+  it('treats high-stakes disputes and financial complaints as deep reasoning on the Settings model', () => {
     const decision = orchestrateModel({
       message: {
         text: 'تم خصم المبلغ مرتين وعايز استرجاع فلوسي فوراً وإلا هقدم شكوى',
@@ -57,11 +57,11 @@ describe('ModelOrchestrator', () => {
       },
       personaModel: 'gemini-4-argon'
     });
-    expect(decision.selectedModel).toBe('gemini-4-carbon');
+    expect(decision.selectedModel).toBe('gemini-4-argon');
     expect(decision.tier).toBe('complex');
     expect(decision.role).toBe('deep_reasoner');
     expect(decision.thinkingLevel).toBe('HIGH');
-    expect(decision.fallbackChain[0]).toBe('gemini-4-carbon');
+    expect(decision.fallbackChain[0]).toBe('gemini-4-argon');
   });
 
   it('routes complex tool-heavy or long analytical messages to deep_reasoner', () => {
@@ -100,7 +100,7 @@ describe('ModelOrchestrator', () => {
         bypassed: false
       }
     });
-    expect(active.selectedModel).toBe('gemini-4-carbon');
+    expect(active.selectedModel).toBe('gemini-4-argon');
     expect(active.source).toBe('jev_external');
 
     const bypassed = orchestrateModel({
@@ -115,15 +115,15 @@ describe('ModelOrchestrator', () => {
         bypassed: true
       }
     });
-    expect(bypassed.selectedModel).toBe('gemini-4-hydrogen');
+    expect(bypassed.selectedModel).toBe('gemini-4-argon');
     expect(bypassed.source).toBe('orchestrator');
 
     const trace = toRoutingTrace(bypassed);
-    expect(trace.selectedModel).toBe('gemini-4-hydrogen');
+    expect(trace.selectedModel).toBe('gemini-4-argon');
     expect(trace.bypassed).toBe(false);
   });
 
-  it('integrates with ModeratorAgent to pick model and thinkingConfig dynamically', async () => {
+  it('integrates with ModeratorAgent: thinking level follows the turn, the model stays the Settings model', async () => {
     const memory = new MemoryStore({ dataDir: ':memory:' });
     stores.push(memory);
     const calls: Array<{ model?: string; thinkingLevel?: string }> = [];
@@ -155,8 +155,8 @@ describe('ModelOrchestrator', () => {
       type: 'text'
     };
     const res1 = await agent.processInboundMessage(greetingMsg, { dryRun: true });
-    expect(calls[0]).toEqual({ model: 'gemini-4-hydrogen', thinkingLevel: 'LOW' });
-    expect(res1.decision.modelRouting?.selectedModel).toBe('gemini-4-hydrogen');
+    expect(calls[0]).toEqual({ model: 'gemini-4-argon', thinkingLevel: 'LOW' });
+    expect(res1.decision.modelRouting?.selectedModel).toBe('gemini-4-argon');
 
     const disputeMsg: ChatMessage = {
       id: 'orch_msg_2',
@@ -168,7 +168,7 @@ describe('ModelOrchestrator', () => {
       type: 'text'
     };
     const res2 = await agent.processInboundMessage(disputeMsg, { dryRun: true });
-    expect(calls[1]).toEqual({ model: 'gemini-4-carbon', thinkingLevel: 'HIGH' });
-    expect(res2.decision.modelRouting?.selectedModel).toBe('gemini-4-carbon');
+    expect(calls[1]).toEqual({ model: 'gemini-4-argon', thinkingLevel: 'HIGH' });
+    expect(res2.decision.modelRouting?.selectedModel).toBe('gemini-4-argon');
   });
 });

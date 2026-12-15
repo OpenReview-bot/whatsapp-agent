@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowLeft, BookOpen, Link2, MessageSquare, Plus, RefreshCw, Search } from 'lucide-react';
 import { ApiError, brandBrainApi, type BrandScope, type BrandSourceInput } from '../api/client';
 import { useLocale } from '../locale-context';
+import { confirmDialog } from './confirm';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 
 type Snapshot = Awaited<ReturnType<typeof brandBrainApi.load>>;
@@ -87,11 +88,11 @@ export function BrandWorkspace({ scope, initial }: { scope: BrandScope; initial:
   const cancelEditor = () => { setEditor(null); setReplacing(false); requestAnimationFrame(() => addRef.current?.focus()); };
   const openTest = () => { changeView('test'); requestAnimationFrame(() => goalRef.current?.focus()); };
 
-  const save = (e: FormEvent) => {
+  const save = async (e: FormEvent) => {
     e.preventDefault();
     if (!editor || stale || !editor.locator.trim() || !editor.content.trim()) return;
     const input = {...editor,locator: replacing ? editor.locator : editor.locator.trim()};
-    if (!replacing && snapshot.sources.some(source => source.type === input.type && source.locator === input.locator) && !window.confirm(tr('يوجد مصدر بهذا الاسم والنوع. هل تريد استبدال محتواه؟', 'A source with this name and type exists. Replace its content?'))) return;
+    if (!replacing && snapshot.sources.some(source => source.type === input.type && source.locator === input.locator) && !(await confirmDialog({ title: tr('استبدال المصدر الموجود؟', 'Replace the existing source?'), description: tr('يوجد مصدر بهذا الاسم والنوع، وسيتم استبدال محتواه.', 'A source with this name and type exists; its content will be replaced.'), confirmLabel: tr('استبدال', 'Replace'), tone: 'danger' }))) return;
     void run(async () => {
       if (new TextEncoder().encode(input.content).byteLength > MAX_SOURCE_BYTES) throw new Error(tr('المحتوى يتجاوز 1 ميجابايت.', 'Content exceeds 1 MB.'));
       const result = await brandBrainApi.save(scope,input);

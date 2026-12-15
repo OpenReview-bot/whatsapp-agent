@@ -1,5 +1,5 @@
 import type {Hono, Context, Next} from 'hono';
-import { isAppOpenLocal, isAppOwnerSession } from '../server/dashboard-auth';
+import { isAppLocalOwner, isAppOpenLocal, isAppOwnerSession } from '../server/dashboard-auth';
 import {createHash,timingSafeEqual} from 'node:crypto';
 import {BrandKnowledgeStore} from './brand-knowledge';
 import {ActionJournal,ToolRegistry} from './tools';
@@ -90,7 +90,7 @@ export type CapabilityEngine=ReturnType<typeof createCapabilities>;
 
 export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine, token:string) {
  const auth=async(c:Context,next:Next)=>{
-  if(isAppOwnerSession(app,c)){await next();return undefined;}
+  if(isAppOwnerSession(app,c)||isAppLocalOwner(app)){await next();return undefined;}
   if(!token){
    if(isAppOpenLocal(app) && (c.req.method==='GET'||c.req.method==='HEAD'||c.req.method==='OPTIONS')){await next();return undefined;}
    return c.json({error:'Owner token is not configured'},503);

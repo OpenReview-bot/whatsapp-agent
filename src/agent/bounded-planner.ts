@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import type {ChatContent,GeminiClient} from '../ai/gemini-client';
+import {functionCallTurn,type ChatContent,type GeminiClient} from '../ai/gemini-client';
 import {clockTruth} from '../ai/temporal-guard';
 import type {ActionJournal,ToolRegistry} from './tools';
 import {ConversationCoordinator} from './conversation-coordinator';
@@ -139,7 +139,7 @@ export class BoundedPlanner {
        evidence.push({toolName:tool.name,kind:tool.kind,scope:tool.scope,output});
      }
      this.deps.journal.updateWorkflow(input.brandId,workflowId,'verifying');
-     history.push({role:'model',parts:[{functionCall:{name:call.name,args:call.args}}]});
+     history.push(functionCallTurn([call]));
      history.push({role:'user',parts:[{functionResponse:{
        name:call.name,response:{status:'confirmed',output:JSON.stringify(output??null).slice(0,6000)}
      }}]});

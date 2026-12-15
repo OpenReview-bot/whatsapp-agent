@@ -27,6 +27,12 @@ export interface VoiceSynthesizerOptions {
   ssmlGender?: 'MALE' | 'FEMALE';
   speakingRate?: number;
   vertexOnly?: boolean;
+  /**
+   * Credential route, mirroring GEMINI_PROVIDER: 'vertex' uses gcloud, 'api_key' uses GEMINI_API_KEY
+   * on the Gemini Developer API (no gcloud needed), 'auto' tries gcloud first and then the key.
+   */
+  provider?: 'vertex' | 'api_key' | 'auto';
+  apiKey?: string;
   /** Server-side test seam; production keeps Google Cloud credentials and global fetch. */
   authProvider?: () => Promise<{ token: string; project: string }>;
   fetcher?: (input: string, init?: RequestInit) => Promise<Response>;
@@ -38,6 +44,8 @@ export class VoiceSynthesizer {
   private ssmlGender: 'MALE' | 'FEMALE';
   private speakingRate: number;
   private readonly vertexOnly: boolean;
+  private readonly provider: 'vertex' | 'api_key' | 'auto';
+  private readonly apiKey?: string;
   private accessToken?: string;
   private tokenExpiresAt = 0;
   private project?: string;
@@ -50,6 +58,8 @@ export class VoiceSynthesizer {
     this.ssmlGender = options.ssmlGender ?? 'MALE';
     this.speakingRate = options.speakingRate ?? 1.0;
     this.vertexOnly = options.vertexOnly ?? process.env.GEMINI_PROVIDER === 'vertex';
+    this.provider = options.provider ?? (this.vertexOnly ? 'vertex' : 'auto');
+    this.apiKey = options.apiKey?.trim() || undefined;
     this.authProvider = options.authProvider;
     this.fetcher = options.fetcher ?? fetch;
   }
@@ -92,6 +102,18 @@ export class VoiceSynthesizer {
       const msg = err instanceof Error ? err.message : String(err);
       throw new Error(`Failed to retrieve gcloud credentials: ${msg}`, { cause: err });
     }
+  }
+
+  /** Picks the TTS credential route; 'auto' falls back to the API key only when gcloud is unusable. */
+  private async resolveTtsAuth(): Promise<{ token: string; project: string } | { apiKey: string }> {
+    if (this.provider === 'api_key') {
+      if (!this.apiKey) throw new Error('GEMINI_PROVIDER=api_key requires GEMINI_API_KEY for voice notes');
+      return { apiKey: this.apiKey };
+    }
+    if (this.provider === 'auto' && this.apiKey && !this.authProvider) {
+      try { return await this.getAuth(); } catch { return { apiKey: this.apiKey }; }
+    }
+    return this.getAuth();
   }
 
   /** Creates a persistent Google Cloud voice; never retries a billable create request. */
@@ -148,8 +170,7 @@ export class VoiceSynthesizer {
   private async synthesizeWithGeminiTts(
     text: string,
     voiceName: string,
-    token: string,
-    project: string,
+    auth: { token: string; project: string } | { apiKey: string },
     profile?: VoiceProfile
   ): Promise<Buffer> {
     // Normalize voice name to standard Gemini voice (kore, puck, fenrir, aoede, charon)
@@ -157,15 +178,22 @@ export class VoiceSynthesizer {
     const normalizedVoice = profile ? strippedVoice : strippedVoice.charAt(0).toUpperCase() + strippedVoice.slice(1);
     const ttsModel = profile?.model || process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts';
 
-    const url = `https://aiplatform.googleapis.com/v1/projects/${project}/locations/global/publishers/google/models/${ttsModel}:generateContent`;
+    // Vertex and the Gemini Developer API accept the same single-speaker body:
+    // a verbatim transcript, turn-level speechMetadata.style, and speechConfig.voiceConfig.voice.
+    const viaApiKey = 'apiKey' in auth;
+    const url = viaApiKey
+      ? `https://generativelanguage.googleapis.com/v1beta/models/${ttsModel}:generateContent`
+      : `https://aiplatform.googleapis.com/v1/projects/${auth.project}/locations/global/publishers/google/models/${ttsModel}:generateContent`;
     const res = await this.fetcher(url, {
       method: 'POST',
       signal: AbortSignal.timeout(60000),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`,
-        'x-goog-api-client': 'vertex-agent-studio-getcode/1'
-      },
+      headers: viaApiKey
+        ? { 'Content-Type': 'application/json', 'x-goog-api-key': auth.apiKey }
+        : {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${auth.token}`,
+            'x-goog-api-client': 'vertex-agent-studio-getcode/1'
+          },
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text, ...(profile?.style.trim() ? {speechMetadata:{style:profile.style.trim()}} : {}) }] }],
         generationConfig: {
@@ -201,12 +229,14 @@ export class VoiceSynthesizer {
    * Tries Gemini 3.8 Flash TTS first, and falls back gracefully to Chirp 3 HD if needed.
    */
   async synthesizeVoice(text: string, voiceNameOverride?: string | VoiceProfile): Promise<Buffer> {
-    const { token, project } = await this.getAuth();
+    const auth = await this.resolveTtsAuth();
 
     // Clean text of emojis or markdown markers that shouldn't be pronounced literally
     const cleanedText = text
       .replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F1E0}-\u{1F1FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '')
       .replace(/[*_~`#]/g, '')
+      // A "|||" bubble marker becomes a sentence break, so no TTS engine reads it aloud.
+      .replace(/\s*\|{3}\s*/g, '. ')
       .trim();
 
     if (!cleanedText) {
@@ -219,9 +249,10 @@ export class VoiceSynthesizer {
     // 1. Primary: Try Gemini 3.8 Flash TTS
     try {
       logEvent('info', 'voice_synthesis_started', { model: profile?.model || process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts' });
-      return await this.synthesizeWithGeminiTts(cleanedText, requestedVoice, token, project, profile);
+      return await this.synthesizeWithGeminiTts(cleanedText, requestedVoice, auth, profile);
     } catch (err: unknown) {
-      if (this.vertexOnly || profile || (err instanceof GeminiTtsError && (err.status === 401 || err.status === 403))) throw err;
+      // The Chirp 3 HD fallback needs Google Cloud credentials, which the API-key route does not have.
+      if (!('token' in auth) || this.vertexOnly || profile || (err instanceof GeminiTtsError && (err.status === 401 || err.status === 403))) throw err;
       logEvent('warn', 'voice_synthesis_fallback', { from: 'gemini-3.8-flash-tts', to: 'chirp3-hd', error: describeErrorDetail(err) });
     }
 
@@ -244,8 +275,8 @@ export class VoiceSynthesizer {
       method: 'POST',
       signal: AbortSignal.timeout(60000),
       headers: {
-        'Authorization': `Bearer ${token}`,
-        'X-Goog-User-Project': project,
+        'Authorization': `Bearer ${auth.token}`,
+        'X-Goog-User-Project': auth.project,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify(requestBody)

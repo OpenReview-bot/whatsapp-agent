@@ -37,6 +37,8 @@ interface ExecutiveCatalog {
   briefNoReply: string;
   briefBlocker: string;
   briefNeeded: string;
+  briefDeadlineChange: string;
+  briefDeadlineNeeded: string;
   briefDraftsOnly: string;
   digestTitle: string;
   digestDone: string;
@@ -65,6 +67,8 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     briefNoReply: 'مفيش رد من وقت ما المهمة اتبعتت الساعة {time}',
     briefBlocker: 'العائق اللي اتذكر: {reason}',
     briefNeeded: 'محتاج قرارك: مد الميعاد، أو تواصل مباشر، أو تحويل المهمة لحد تاني.',
+    briefDeadlineChange: '⏰ كان ملتزم بـ {from} ودلوقتي عايز {to}. الميعاد الأصلي ماشي لحد ما توافق.',
+    briefDeadlineNeeded: 'محتاج قرارك: توافق على الميعاد الجديد ولا يلتزم بالأصلي؟',
     escalationRepeatedMisses: '🚨 تصعيد متابعة: {label}، ميعاد "{task}" المتفق عليه عدى {count} مرات، وآخر ميعاد كان {eta}.',
     briefDraftsOnly: 'الرسايل للموظف كانت مسودات مستنية الموافقة في الداشبورد، فممكن ميكونش شافها.',
     digestTitle: '📊 ملخص المتابعة اليومي ({time}):',
@@ -91,6 +95,8 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     briefNoReply: 'ما فيه رد من وقت إرسال المهمة الساعة {time}',
     briefBlocker: 'العائق المذكور: {reason}',
     briefNeeded: 'نحتاج قرارك: تمديد الموعد، أو تواصل مباشر، أو تحويل المهمة لشخص ثاني.',
+    briefDeadlineChange: '⏰ كان ملتزم بـ {from} والحين يبي {to}. الموعد الأصلي قائم لين توافق.',
+    briefDeadlineNeeded: 'نحتاج قرارك: توافق على الموعد الجديد ولا يلتزم بالأصلي؟',
     escalationRepeatedMisses: '🚨 تصعيد متابعة: {label}، موعد "{task}" المتفق عليه فات {count} مرات، وآخر موعد كان {eta}.',
     briefDraftsOnly: 'الرسائل للموظف كانت مسودات تنتظر الموافقة في لوحة التحكم، فيمكن ما شافها.',
     digestTitle: '📊 ملخص المتابعة اليومي ({time}):',
@@ -117,6 +123,8 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     briefNoReply: 'لا رد منذ إرسال المهمة الساعة {time}',
     briefBlocker: 'العائق المذكور: {reason}',
     briefNeeded: 'المطلوب منك: تمديد الموعد، أو تواصل مباشر، أو إسناد المهمة لشخص آخر.',
+    briefDeadlineChange: '⏰ كان ملتزمًا بـ {from} ويطلب الآن {to}. يبقى الموعد الأصلي قائمًا حتى توافق.',
+    briefDeadlineNeeded: 'المطلوب منك: الموافقة على الموعد الجديد أو إلزامه بالموعد الأصلي.',
     escalationRepeatedMisses: '🚨 تصعيد متابعة: {label}، مضى الموعد المتفق عليه لـ "{task}" {count} مرات، وكان آخر موعد {eta}.',
     briefDraftsOnly: 'كانت الرسائل إلى الموظف مسودات تنتظر الموافقة في لوحة التحكم، فقد لا يكون اطلع عليها.',
     digestTitle: '📊 ملخص المتابعة اليومي ({time}):',
@@ -143,6 +151,8 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     briefNoReply: 'No reply since the task was sent at {time}',
     briefBlocker: 'Reported blocker: {reason}',
     briefNeeded: 'Needed from you: extend the deadline, contact them directly, or reassign the task.',
+    briefDeadlineChange: '⏰ Committed to {from}, now asking for {to}. The original deadline stands until you approve.',
+    briefDeadlineNeeded: 'Needed from you: approve the new deadline or hold them to the original one.',
     escalationRepeatedMisses: '🚨 Follow-up escalation: {label} has missed the agreed time for "{task}" {count} times; the latest was {eta}.',
     briefDraftsOnly: 'Messages to the employee were drafts waiting for approval on the dashboard, so they may not have seen them.',
     digestTitle: '📊 Daily follow-up summary ({time}):',
@@ -247,6 +257,8 @@ export interface EmployeeReplyFacts {
   summary: string | null;
   blocker: string | null;
   decisionNeeded: boolean;
+  /** Set when the employee asks to move a deadline they committed to. */
+  deadlineChange?: { from: string; to: string };
 }
 
 export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveTemplateOverrides = {}): ExecutiveMessages {
@@ -289,7 +301,7 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
         ...section(catalog.digestWaiting, waiting)
       ].join('\n');
     },
-    employeeReply({ label, task, kind, summary, blocker, decisionNeeded }) {
+    employeeReply({ label, task, kind, summary, blocker, decisionNeeded, deadlineChange }) {
       if (kind === 'absence') return renderTemplate(catalog.replyUnavailable, { label, task });
       const fallback = kind === 'done' ? catalog.replyDone
         : kind === 'waiting_on_peer' ? catalog.replyWaitingOnPeer
@@ -298,7 +310,8 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
       return [
         renderTemplate(catalog.replyHeadline, { label, task }),
         ...(body ? [body] : []),
-        ...(decisionNeeded ? [catalog.briefNeeded] : [])
+        ...(deadlineChange ? [renderTemplate(catalog.briefDeadlineChange, deadlineChange), catalog.briefDeadlineNeeded]
+          : decisionNeeded ? [catalog.briefNeeded] : [])
       ].join('\n');
     },
     conflictLabel: catalog.conflict

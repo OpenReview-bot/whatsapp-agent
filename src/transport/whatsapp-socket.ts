@@ -18,6 +18,7 @@ import type { Readable } from 'node:stream';
 import { readStreamWithCap, MediaTooLargeError } from '../agent/media-bounds';
 import pino from 'pino';
 import { SessionOwnership } from './session-ownership';
+import { isPairedCreds } from './paired-creds';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
 import { resolveDataPath } from '../domain/data-dir';
@@ -187,6 +188,53 @@ export class WhatsAppSocketClient {
   private static readonly MAX_TRANSPORT_JIDS = 1000;
   private rawMessages = new Map<string, WAMessage>();
   private transportJids = new Map<string, string>();
+  /** Phone JIDs whose LID the client looks up from WhatsApp when a LID chat is unknown. */
+  private knownPhonesProvider?: () => readonly string[];
+  private knownPhonesResolvedAt = 0;
+  private static readonly KNOWN_PHONES_REFRESH_MS = 60_000;
+  private static readonly MAX_KNOWN_PHONES = 60;
+
+  /**
+   * The numbers the business already knows (the CEO, the team roster). A message from one of
+   * them can arrive under a LID with no phone attached and no stored mapping; the client then
+   * asks WhatsApp for these numbers' LIDs and matches.
+   */
+  /** The LID a phone chat is reached over, once the client has learned it. */
+  lidFor(phoneChatId: string): string | undefined {
+    const transport = this.transportJids.get(phoneChatId);
+    return transport && directLidJid.test(jidNormalizedUser(transport)) ? jidNormalizedUser(transport) : undefined;
+  }
+
+  setKnownPhonesProvider(provider: () => readonly string[]): void {
+    this.knownPhonesProvider = provider;
+    this.knownPhonesResolvedAt = 0;
+  }
+
+  private async resolveLidFromKnownPhones(lid: string): Promise<string | undefined> {
+    const cached = this.transportJids.get(lid);
+    if (cached && directPhoneJid.test(cached)) return cached;
+    const mapping = this.sock?.signalRepository?.lidMapping;
+    const provider = this.knownPhonesProvider;
+    if (!mapping || !provider || Date.now() - this.knownPhonesResolvedAt < WhatsAppSocketClient.KNOWN_PHONES_REFRESH_MS) return undefined;
+    this.knownPhonesResolvedAt = Date.now();
+    const phones = [...new Set(provider().map((phone) => phone.replace(/\D/g, '')).filter((digits) => digits.length >= 8))]
+      .slice(0, WhatsAppSocketClient.MAX_KNOWN_PHONES);
+    let match: string | undefined;
+    for (const digits of phones) {
+      const phoneJid = `${digits}@s.whatsapp.net`;
+      try {
+        const found = await mapping.getLIDForPN(phoneJid);
+        const foundLid = found ? jidNormalizedUser(found) : undefined;
+        if (!foundLid || !directLidJid.test(foundLid)) continue;
+        this.boundedCacheSet(this.transportJids, phoneJid, foundLid, WhatsAppSocketClient.MAX_TRANSPORT_JIDS);
+        this.boundedCacheSet(this.transportJids, foundLid, phoneJid, WhatsAppSocketClient.MAX_TRANSPORT_JIDS);
+        if (foundLid === lid) match = phoneJid;
+      } catch (err) {
+        logEvent('warn', 'whatsapp_known_phone_lid_lookup_failed', { error: describeErrorDetail(err) });
+      }
+    }
+    return match;
+  }
 
   /**
    * WA-016: the ONLY way these caches grow. A cache set always enforces the documented
@@ -256,7 +304,7 @@ export class WhatsAppSocketClient {
   /** Trust the current authenticated socket, never a browser or parsed chat identity. */
   getVerifiedReceivingAccount(): string | undefined {
     const socket=this.sock;
-    if(this.currentState.state!=='connected'||!socket?.authState.creds.registered||!socket.user?.id)return undefined;
+    if(this.currentState.state!=='connected'||!isPairedCreds(socket?.authState.creds)||!socket?.user?.id)return undefined;
     const jid=jidNormalizedUser(socket.user.id);
     return directPhoneJid.test(jid)?jid:undefined;
   }
@@ -758,11 +806,23 @@ export class WhatsAppSocketClient {
   /**
    * Canonicalizes any WhatsApp JID (phone, companion device, or LID) into standard <phone>@s.whatsapp.net
    */
-  async canonicalizeJid(jid: string): Promise<string> {
+  /**
+   * Resolve a chat or sender to its phone JID. A LID-addressed message carries the phone
+   * JID WhatsApp paired with it (`remoteJidAlt` / `participantAlt`): use it first, since the
+   * stored LID mapping can be missing for a contact (the owner's own chat was). Without it
+   * the CEO, roster members and customers all show up as unknown `@lid` chats.
+   */
+  async canonicalizeJid(jid: string, altJid?: string | null): Promise<string> {
     if (!jid) return jid;
     const normalized = jidNormalizedUser(jid);
 
     if (normalized.endsWith('@lid')) {
+      const alt = altJid ? jidNormalizedUser(altJid) : undefined;
+      if (alt && directPhoneJid.test(alt)) {
+        this.boundedCacheSet(this.transportJids, alt, jid, WhatsAppSocketClient.MAX_TRANSPORT_JIDS);
+        this.boundedCacheSet(this.transportJids, jid, alt, WhatsAppSocketClient.MAX_TRANSPORT_JIDS);
+        return alt;
+      }
       try {
         const key = normalized.slice(0, -'@lid'.length) + '_reverse';
         const mapping = await this.authState?.keys?.get?.('lid-mapping', [key]);
@@ -773,6 +833,16 @@ export class WhatsAppSocketClient {
           this.boundedCacheSet(this.transportJids, jid, canonical, WhatsAppSocketClient.MAX_TRANSPORT_JIDS);
           return canonical;
         }
+        // Baileys' own LID store knows mappings learned this session that are not on disk yet.
+        const learned = await this.sock?.signalRepository?.lidMapping.getPNForLID(normalized);
+        const learnedPhone = learned ? jidNormalizedUser(learned) : undefined;
+        if (learnedPhone && directPhoneJid.test(learnedPhone)) {
+          this.boundedCacheSet(this.transportJids, learnedPhone, jid, WhatsAppSocketClient.MAX_TRANSPORT_JIDS);
+          this.boundedCacheSet(this.transportJids, jid, learnedPhone, WhatsAppSocketClient.MAX_TRANSPORT_JIDS);
+          return learnedPhone;
+        }
+        const known = await this.resolveLidFromKnownPhones(normalized);
+        if (known) return known;
       } catch (err) {
         logEvent('warn', 'whatsapp_lid_mapping_failed', { error: describeErrorDetail(err) });
       }
@@ -804,7 +874,7 @@ export class WhatsAppSocketClient {
     const key = raw.key;
     if (!key?.remoteJid) return null;
 
-    const chatId = await this.canonicalizeJid(key.remoteJid);
+    const chatId = await this.canonicalizeJid(key.remoteJid, key.remoteJidAlt);
     const rawMessage = raw.message;
     if (!rawMessage) return null;
 
@@ -840,7 +910,7 @@ export class WhatsAppSocketClient {
     const isFromMe = Boolean(key.fromMe);
     const sender = isFromMe
       ? this.sock?.user?.id || 'me'
-      : (key.participant ? await this.canonicalizeJid(key.participant) : chatId);
+      : (key.participant ? await this.canonicalizeJid(key.participant, key.participantAlt) : chatId);
 
     let type: ChatMessage['type'] = 'text';
     let text = '';

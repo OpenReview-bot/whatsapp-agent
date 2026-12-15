@@ -3,6 +3,7 @@ import type { Database } from 'bun:sqlite';
 import { addColumnIfMissing, migrateOwnedDatabase } from '../../../persistence/sqlite/migrations';
 import { ExecutivePreferenceStore, OWNER_PREFERENCES_SCHEMA } from './owner-preferences';
 import { isValidTimeZone } from '../../../domain/zoned-time';
+import { CEO_REMINDERS_SCHEMA, CeoReminderStore } from './ceo-reminders';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { isRecord } from '../../../domain/sqlite-values';
@@ -158,7 +159,23 @@ export interface TeamRosterMember {
   workStartHour: number;
   workEndHour: number;
   active: boolean;
+  /** Who this person is and what they own, in the owner's words; the assistant reads it when routing work. */
+  context: string;
   updatedAt: number;
+}
+
+/** Longest roster context kept per member. */
+export const MAX_ROSTER_CONTEXT = 2000;
+
+/**
+ * One prompt line for a roster member: name, role, phone, aliases and, cut to `maxContext`
+ * characters, what the owner wrote about who they are and what they are responsible for.
+ */
+export function describeRosterMember(member: TeamRosterMember, maxContext = 400): string {
+  const aliases = member.aliases.length ? ` [aliases: ${member.aliases.join(', ')}]` : '';
+  const context = member.context.replace(/\s+/g, ' ').trim();
+  const about = context ? ` — responsible for: ${context.length > maxContext ? `${context.slice(0, maxContext)}…` : context}` : '';
+  return `- [id: ${member.id}] ${member.name} (${member.role}): ${member.phone}${aliases}${about}`;
 }
 
 /** #295: the colleague an employee waits on: their roster chat, or only the name the employee gave. */
@@ -317,6 +334,8 @@ function clampHour(value: unknown, fallback: number): number {
 export class CeoExecutiveSettingsStore {
   private readonly db: Database;
   /** #308: the owner's preferences for messages to the team, in the same database. */
+  /** Things the CEO asked to come back to; the assistant opens the conversation when they are due. */
+  readonly reminders: CeoReminderStore;
   readonly preferences: ExecutivePreferenceStore;
 
   constructor(dataDir: string) {
@@ -331,8 +350,30 @@ export class CeoExecutiveSettingsStore {
       { version: 3, name: 'mediation_timing', up: (db) => db.exec(MEDIATION_TIMING_SCHEMA) },
       { version: 4, name: 'owner_preferences', up: (db) => db.exec(OWNER_PREFERENCES_SCHEMA) },
       { version: 5, name: 'stable_task_identity', up: (db) => this.migrateToStableTaskIdentity(db) },
+      { version: 6, name: 'ceo_reminders', up: (db) => db.exec(CEO_REMINDERS_SCHEMA) },
+      { version: 7, name: 'roster_context', up: (db) => this.addRosterContext(db) },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
+    this.reminders = new CeoReminderStore(this.db);
+  }
+
+  /** A database that never held a roster gets the table here, with the column already in it. */
+  private addRosterContext(db: Database): void {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS team_roster (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        chat_id TEXT NOT NULL UNIQUE,
+        aliases_json TEXT NOT NULL DEFAULT '[]',
+        work_start_hour INTEGER NOT NULL DEFAULT 9,
+        work_end_hour INTEGER NOT NULL DEFAULT 21,
+        active INTEGER NOT NULL DEFAULT 1,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+    `);
+    addColumnIfMissing(db, 'team_roster', 'context', "context TEXT NOT NULL DEFAULT ''");
   }
 
   private migrateToStableTaskIdentity(db: Database): void {
@@ -583,6 +624,11 @@ export class CeoExecutiveSettingsStore {
         if (!normalized) {
           throw new Error('Invalid CEO phone number (expected 8-15 digits)');
         }
+        // A local trunk prefix (01xxxxxxxxx) can never equal a WhatsApp ID, so the CEO would never
+        // be recognized; the number must carry its country code (+201xxxxxxxxx).
+        if (normalized.startsWith('0')) {
+          throw new Error('CEO phone number needs its country code, for example +201xxxxxxxxx');
+        }
         nextPhone = normalized;
       }
     }
@@ -741,9 +787,12 @@ export class CeoExecutiveSettingsStore {
     workStartHour?: number;
     workEndHour?: number;
     active?: boolean;
+    /** Omitted keeps the saved context; an empty string clears it. */
+    context?: string;
   }, now = Date.now()): TeamRosterMember {
     const digits = normalizePhoneDigits(input.phone);
     if (!digits) throw new Error('Invalid team member phone number');
+    if (digits.startsWith('0')) throw new Error('Team member phone number needs its country code, for example +201xxxxxxxxx');
     const name = input.name.trim();
     const role = input.role.trim() || 'team';
     if (!name) throw new Error('Team member name is required');
@@ -753,11 +802,32 @@ export class CeoExecutiveSettingsStore {
     const workStart = clampHour(input.workStartHour, 9);
     const workEnd = clampHour(input.workEndHour, 21);
     const active = input.active ?? true;
+    const context = input.context?.trim().slice(0, MAX_ROSTER_CONTEXT);
 
+    // Editing a member by id may change their number: update that row in place, unless the
+    // new number already belongs to someone else on the roster.
+    const editing = input.id?.trim() ? this.getRosterMemberById(input.id.trim()) : undefined;
+    if (editing) {
+      const holder = this.getRosterMemberByChatId(chatId);
+      if (holder && holder.id !== editing.id) throw new Error(`This number already belongs to ${holder.name} on the roster`);
+      this.db.prepare(`
+        UPDATE team_roster SET name = ?, role = ?, phone = ?, chat_id = ?, aliases_json = ?, work_start_hour = ?,
+          work_end_hour = ?, active = ?, context = ?, updated_at = ?
+        WHERE id = ?
+      `).run(name, role, `+${digits}`, chatId, JSON.stringify(input.aliases ? aliases : editing.aliases),
+        input.workStartHour === undefined ? editing.workStartHour : workStart,
+        input.workEndHour === undefined ? editing.workEndHour : workEnd,
+        active ? 1 : 0, context ?? editing.context, now, editing.id);
+      const updated = this.getRosterMemberById(editing.id);
+      if (!updated) throw new Error('Failed to save roster member');
+      return updated;
+    }
+
+    const existingContext = this.getRosterMemberByChatId(chatId)?.context ?? '';
     this.db
       .prepare(`
-        INSERT INTO team_roster (id, name, role, phone, chat_id, aliases_json, work_start_hour, work_end_hour, active, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO team_roster (id, name, role, phone, chat_id, aliases_json, work_start_hour, work_end_hour, active, context, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(chat_id) DO UPDATE SET
           name = excluded.name,
           role = excluded.role,
@@ -766,9 +836,10 @@ export class CeoExecutiveSettingsStore {
           work_start_hour = excluded.work_start_hour,
           work_end_hour = excluded.work_end_hour,
           active = excluded.active,
+          context = excluded.context,
           updated_at = excluded.updated_at
       `)
-      .run(id, name, role, `+${digits}`, chatId, JSON.stringify(aliases), workStart, workEnd, active ? 1 : 0, now);
+      .run(id, name, role, `+${digits}`, chatId, JSON.stringify(aliases), workStart, workEnd, active ? 1 : 0, context ?? existingContext, now);
 
     const saved = this.getRosterMemberByChatId(chatId);
     if (!saved) throw new Error('Failed to save roster member');
@@ -789,6 +860,7 @@ export class CeoExecutiveSettingsStore {
       workStartHour: clampHour(row.work_start_hour, 9),
       workEndHour: clampHour(row.work_end_hour, 21),
       active: row.active !== 0,
+      context: typeof row.context === 'string' ? row.context : '',
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
     };
   }
@@ -809,6 +881,10 @@ export class CeoExecutiveSettingsStore {
       if (mapped) list.push(mapped);
     }
     return list;
+  }
+
+  getRosterMemberById(id: string): TeamRosterMember | undefined {
+    return this.mapRosterRow(this.db.query('SELECT * FROM team_roster WHERE id = ?').get(id));
   }
 
   deleteRosterMember(id: string): boolean {
@@ -1261,7 +1337,7 @@ export class CeoExecutiveSettingsStore {
 
 const REPLY_ROUTINGS: readonly ReplyRouting[] = ['ignore', 'digest', 'notify', 'decide'];
 const REPLY_ROUTING_REASONS: readonly ReplyRoutingReason[] = [
-  'acknowledgement', 'completion_claim', 'absence', 'blocker', 'waiting_on_peer', 'new_time', 'progress_update', 'unreadable'
+  'acknowledgement', 'completion_claim', 'absence', 'blocker', 'waiting_on_peer', 'new_time', 'progress_update', 'no_task_news', 'deadline_extension', 'asks_ceo', 'unreadable'
 ];
 
 function toReplyRoutingRecord(row: unknown): ReplyRoutingRecord | null {

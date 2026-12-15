@@ -267,6 +267,8 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .wa-incoming-context p { margin: 0; font-size: 13px; color: var(--foreground); line-height: 1.65; overflow-wrap: anywhere; unicode-bidi: plaintext; }
 .wa-proposed-reply, .wa-draft-edit textarea { background: var(--muted); border: 1px solid var(--border); border-radius: 11px; padding: 15px 14px; font-size: 13px; line-height: 1.9; color: var(--wa-ink); width: 100%; overflow-wrap: anywhere; unicode-bidi: plaintext; }
 .wa-proposed-reply { margin: 0 0 12px; }
+.wa-proposed-bubbles { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.wa-proposed-bubbles .wa-proposed-reply { margin: 0; }
 .wa-draft-edit { display: flex; flex-direction: column; font-size: 11px; color: var(--wa-muted); gap: 7px; margin-bottom: 12px; }
 .wa-draft-edit textarea { resize: vertical; outline: 0; min-height: 90px; }
 .wa-draft-edit textarea:focus { border-color: var(--wa-green); }

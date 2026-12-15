@@ -28,6 +28,9 @@ export type ReplyRoutingReason =
   | 'waiting_on_peer'
   | 'new_time'
   | 'progress_update'
+  | 'no_task_news'
+  | 'deadline_extension'
+  | 'asks_ceo'
   | 'unreadable';
 
 const tokens = (text: string) => defaultArabicNormalizer.tokenizeForSearch(text);
@@ -38,7 +41,7 @@ const tokens = (text: string) => defaultArabicNormalizer.tokenizeForSearch(text)
 const ACK_WORDS = new Set([
   'ok', 'okay', 'okk', 'kk', 'thanks', 'thank', 'thx', 'ty', 'noted', 'np', 'alright', 'cool',
   'تمام', 'ماشي', 'حاضر', 'اوك', 'اوكي', 'طيب', 'شكرا', 'مشكور', 'مشكوره', 'تسلم', 'تسلمي', 'تسلمين',
-  'ابشر', 'زين', 'متشكر', 'متشكره', 'مرسي',
+  'ابشر', 'زين', 'متشكر', 'متشكره', 'مرسي', 'اوكاي', 'اوكيه', 'okey', 'okay',
 ].flatMap(tokens));
 const ACK_PHRASES = ['on it', 'will do', 'got it', 'يعطيك العافية', 'تسلم ايدك'].map(tokens);
 const FILLERS = new Set([

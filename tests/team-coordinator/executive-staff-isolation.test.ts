@@ -63,6 +63,8 @@ describe('executive staff chats stay out of the customer pipeline', () => {
     const f = fixture();
     try {
       f.store.upsertFollowUpThread({ chatId: EMPLOYEE, employeeName: 'Sara', taskSummary: 'Q1 deck', ceoChatId: CEO });
+      // A later update: the first answer to a CEO request reaches the CEO right away.
+      f.store.updateFollowUpThreadState(EMPLOYEE, { lastEmployeeReplyAt: Date.now() - 60_000 });
       const result = await f.handler.tryHandle(message(EMPLOYEE, 'working on it, will share tonight'));
       expect(result).toEqual({
         decision: expect.objectContaining({ action: 'ignore', intent: 'executive_employee_reply' }),

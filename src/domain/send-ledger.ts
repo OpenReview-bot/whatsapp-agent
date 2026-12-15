@@ -755,10 +755,15 @@ export class SendLedger {
     });
   }
 
+  /**
+   * Claims a pending draft and records its send in one transaction. A text draft with several
+   * `parts` becomes one ordered bubble batch: part 1 keeps the draft's source identity (so
+   * outcome and retry lookups are unchanged) and only part 1 quotes the customer's message.
+   */
   approveDraft(
     draftId: string, text: string, policyRevision: number, now = Date.now(),
-    actionKind: SendActionKind = 'text', recipientBinding?: RecipientBinding
-  ): { created: boolean; intent?: SendIntent } {
+    actionKind: SendActionKind = 'text', recipientBinding?: RecipientBinding, parts?: string[]
+  ): { created: boolean; intent?: SendIntent; intents?: SendIntent[] } {
     return this.atomic(() => {
       const result = this.db.prepare('SELECT id, chat_id, incoming_message_id, status FROM drafts WHERE id=?').get(draftId);
       if (result === null) return { created: false };
@@ -776,8 +781,19 @@ export class SendLedger {
         UPDATE drafts SET status='approved', proposed_reply=? WHERE id=? AND status='pending'
       `).run(text, draftId);
       if (updated.changes !== 1) return { created: false, intent: this.getBySource(identity) };
-      const intent = this.insertIntent(identity, now);
-      return { created: true, intent };
+      const bubbles = actionKind === 'text' ? (parts ?? []).filter((part) => part.trim()) : [];
+      if (bubbles.length < 2) {
+        const intent = this.insertIntent(identity, now);
+        return { created: true, intent, intents: [intent] };
+      }
+      const batchId = randomUUID();
+      const intents = bubbles.map((part, ordinal) => this.insertIntent({
+        ...identity,
+        sourceId: ordinal === 0 ? draftId : `${draftId}:part-${ordinal + 1}-of-${bubbles.length}`,
+        text: part,
+        replyToMessageId: ordinal === 0 ? identity.replyToMessageId : undefined,
+      }, now, { batchId, batchOrdinal: ordinal }));
+      return { created: true, intent: intents[0], intents };
     });
   }
 

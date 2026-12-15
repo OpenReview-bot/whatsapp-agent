@@ -42,6 +42,7 @@ import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
+import { isWhatsAppServiceChat } from './transport/service-chats';
 import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent } from './transport/meta-cloud-api';
 import { metaInboundMediaMessage } from './transport/meta-inbound-media';
 import { sharedMediaLimiter } from './agent/media-bounds';
@@ -152,7 +153,7 @@ export async function createFableWhatsAppAgent(options: {
   };
   const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient, { resolveFollowUpContact, directoryContactId });
   const audioTranscriber = new AudioTranscriber(geminiClient);
-  const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex'}) : undefined;
+  const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex', provider: modelProvider.provider, apiKey: process.env.GEMINI_API_KEY}) : undefined;
   const rateLimiter = new HumanRateLimiter();
 
   // WA-009: the Postgres learning mirror activates only through the explicit resolver.
@@ -226,6 +227,9 @@ export async function createFableWhatsAppAgent(options: {
     brandId: learningBrandId
   });
 
+  // One unified model: whatever the owner picks in Settings answers customers, the team and the CEO.
+  geminiClient.setUnifiedModel(() => moderatorAgent.getPersona().model);
+
   const inboundPlanner = createInboundPlanner({
     planner: capabilities.planner,
     registry: capabilities.registry,
@@ -273,6 +277,7 @@ export async function createFableWhatsAppAgent(options: {
     sendDirectVoiceMessage: executiveSenders.sendVoice,
     publishSse: (event, data) => sse.broadcast(event, data),
     conflictMediator,
+    assistantName: () => moderatorAgent.getPersona().name,
   });
   try {
     const retiredLeadDossiers = retireDelegatedLeadDossiers({ store: ceoSettings, memoryStore });
@@ -508,6 +513,20 @@ export async function createFableWhatsAppAgent(options: {
     if (!msg.text?.trim() && msg.type === 'text') return;
     if (msg.text === '[رسالة]') return;
 
+    // A contact first seen under a WhatsApp LID, now known by number: fold the old LID chat
+    // into this one so the dashboard shows a single conversation with its full history.
+    const lidChatId = whatsappClient?.lidFor?.(msg.chatId);
+    if (lidChatId && memoryStore.getChat(lidChatId)) {
+      try {
+        if (memoryStore.mergeChat(lidChatId, msg.chatId)) {
+          logEvent('info', 'lid_chat_merged', { chat: hashChatId(msg.chatId) });
+          sse.broadcast('chat_updated', { chatId: msg.chatId, mergedFrom: lidChatId });
+        }
+      } catch (err) {
+        logEvent('warn', 'lid_chat_merge_failed', { error: describeErrorDetail(err) });
+      }
+    }
+
     if (delivery?.historical === false && delivery.provenance) {
       const prior = memoryStore.getInboundJobLedger().getJob(InboundJobLedger.jobIdFor(msg.chatId, msg.id));
       if (prior?.provenance?.shadow || shadowIngress?.accept(
@@ -515,11 +534,15 @@ export async function createFableWhatsAppAgent(options: {
       )) return;
     }
 
-    if (!msg.isFromMe && !delivery?.historical) {
+    // WhatsApp's own service account (welcome and security notices) is stored so the owner
+    // sees it, but it is not a customer: no reply job, broadcast tracking or follow-up.
+    const fromWhatsAppService = isWhatsAppServiceChat(msg.chatId);
+
+    if (!msg.isFromMe && !delivery?.historical && !fromWhatsAppService) {
       deferredServices.broadcastOrchestrator?.onInboundMessage(msg.chatId, msg.text ?? '');
     }
 
-    if (!msg.isFromMe && recipientDirectory && brandId) {
+    if (!msg.isFromMe && !fromWhatsAppService && recipientDirectory && brandId) {
       const identity = recipientDirectory.observeAlias({ brandId, jid: msg.chatId });
       proactiveScheduler?.onCustomerMessage({
         brandId, contactId: identity.contactId, text: msg.text, historical: delivery?.historical === true,
@@ -531,7 +554,7 @@ export async function createFableWhatsAppAgent(options: {
     // WA-005: decide eligibility BEFORE the atomic persist so the message and
     // its response job commit together; historical and self traffic is stored
     // without a job, exactly as before.
-    let eligible = !msg.isFromMe && !delivery?.historical;
+    let eligible = !msg.isFromMe && !delivery?.historical && !fromWhatsAppService;
     if (eligible && transportMode === 'baileys') {
       const ownPhone = whatsappClient?.getState().connectedUser?.phone;
       if (ownPhone && msg.chatId.startsWith(ownPhone)) eligible = false;
@@ -643,6 +666,12 @@ export async function createFableWhatsAppAgent(options: {
     onMessage: handleInboundMessage
     };
     whatsappClient = new WhatsAppSocketClient(options.baileys ? {...socketOptions,...options.baileys} : socketOptions);
+    // The CEO and the team can write from a LID chat that carries no phone number; let the
+    // transport match those chats to the numbers saved in Settings and the Team tab.
+    whatsappClient.setKnownPhonesProvider(() => [
+      ceoSettings.getSettings().ceoPhone ?? '',
+      ...ceoSettings.listRoster(true).map((member) => member.phone),
+    ]);
   }
 
   const handleMetaEvent = async (event: MetaCloudWebhookEvent): Promise<void> => {

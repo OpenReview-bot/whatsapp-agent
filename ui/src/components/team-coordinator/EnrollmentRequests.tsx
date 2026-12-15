@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {useLocale} from '../../locale-context';
+import {confirmDialog} from '../confirm';
 import {teamAuthorizationApi,type Challenge} from '../../api/team-authorization';
 type Item={enrollmentId:string;projectId:string;displayName:string;e164:string;role:string;zone:string;status:'pending_consent'|'enrolled'|'declined'|'revoked'};
 type Page={items:Item[];nextCursor:string|null};
@@ -55,7 +56,7 @@ export function EnrollmentRequests({projectId}:{projectId:string}){
  const valid=!!name.trim()&&/^\+[1-9]\d{7,14}$/.test(phone.trim())&&!!role.trim()&&validZone;
  const mutate=async(action:'create'|'cancel',id?:string)=>{
   if(lock.current||!page||(action==='create'&&!valid))return;
-  if(action==='cancel'&&!window.confirm(tr('إلغاء طلب التسجيل؟','Cancel this enrollment request?')))return;
+  if(action==='cancel'&&(!(await confirmDialog({title:tr('إلغاء طلب التسجيل؟','Cancel this enrollment request?'),confirmLabel:tr('إلغاء الطلب','Cancel request'),tone:'danger'}))||lock.current))return;
   const c=new AbortController();lock.current=c;setBusy(true);setError('');setNotice('');
   try{
    const v=await request(action==='create'?base:base+'/'+id+'/cancel',{method:'POST',headers:{'Content-Type':'application/json'},signal:c.signal,
@@ -69,7 +70,7 @@ export function EnrollmentRequests({projectId}:{projectId:string}){
  };
  const createChallenge=async(id:string)=>{
   if(lock.current)return;
-  if(!window.confirm(tr('إنشاء رمز موافقة جديد يلغي الرمز السابق. متابعة؟','Generate a new consent challenge? This replaces any previous challenge.')))return;
+  if(!(await confirmDialog({title:tr('إنشاء رمز موافقة جديد؟','Generate a new consent challenge?'),description:tr('الرمز الجديد يلغي أي رمز سابق.','This replaces any previous challenge.'),confirmLabel:tr('إنشاء الرمز','Generate'),tone:'default'}))||lock.current)return;
   const c=new AbortController();lock.current=c;setBusy(true);setError('');setChallenge(null);
   try{const value=await teamAuthorizationApi.challenge(projectId,id,c.signal);if(!c.signal.aborted)setChallenge({id,value});}
   catch(e){if(!c.signal.aborted)setError(e instanceof Error&&'status' in e&&e.status===409?'identity':'mutation')}

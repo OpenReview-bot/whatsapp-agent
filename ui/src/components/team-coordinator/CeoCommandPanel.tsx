@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocale } from '../../locale-context';
+import { confirmDialog, confirmThen } from '../confirm';
+import { CeoRemindersPanel } from './CeoRemindersPanel';
 import {
   browserTimeZone, EXECUTIVE_MESSAGE_LOCALES, isMessageLocale, isNotifyPolicy, NOTIFY_POLICIES, parseSchedule, TEMPLATE_KEYS, TEMPLATE_VARIABLES,
   validExecutivePhone, validTemplateText, validTimeZone, type ExecutiveMessageLocale, type ExecutiveTemplateKey, type NotifyPolicy
@@ -30,7 +32,12 @@ interface RosterMember {
   chatId: string;
   workStartHour: number;
   workEndHour: number;
+  /** Who they are and what they are responsible for. */
+  context: string;
 }
+
+/** Matches the server's limit on a member's context. */
+const MAX_MEMBER_CONTEXT = 2000;
 
 interface TeamConflict {
   id: string;
@@ -83,6 +90,7 @@ function parseRoster(value: unknown): RosterMember[] {
       chatId: typeof item.chatId === 'string' ? item.chatId : '',
       workStartHour: typeof item.workStartHour === 'number' ? item.workStartHour : 9,
       workEndHour: typeof item.workEndHour === 'number' ? item.workEndHour : 21,
+      context: typeof item.context === 'string' ? item.context : '',
     });
   }
   return result;
@@ -140,6 +148,9 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
   const [memberName, setMemberName] = useState('');
   const [memberRole, setMemberRole] = useState('');
   const [memberPhone, setMemberPhone] = useState('');
+  const [memberContext, setMemberContext] = useState('');
+  const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
+  const memberNameRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -340,10 +351,10 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     en: tr('إنجليزي', 'English'),
   };
 
-  const handleAutopilotSave = (e: React.FormEvent) => {
+  const handleAutopilotSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!schedule) return;
-    if (autoFollowUp && !window.confirm(tr('تفعيل المتابعات التلقائية قد يؤدي إلى إرسال رسائل. هل تريد حفظ الجدولة؟','Automatic follow-ups may send messages. Save this schedule?'))) return;
+    if (autoFollowUp && !(await confirmDialog({ title: tr('حفظ جدولة المتابعات التلقائية؟','Save automatic follow-up schedule?'), description: tr('تفعيل المتابعات التلقائية قد يؤدي إلى إرسال رسائل.','Automatic follow-ups may send messages.'), confirmLabel: tr('حفظ الجدولة','Save schedule'), tone: 'danger' }))) return;
     void persistSettings({ autoFollowUpEnabled: autoFollowUp, ...schedule });
   };
 
@@ -360,7 +371,10 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
         method: 'PUT',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: memberName.trim(), role: memberRole.trim() || 'team', phone: memberPhone.trim() }),
+        body: JSON.stringify({
+          ...(editingMemberId ? { id: editingMemberId } : {}),
+          name: memberName.trim(), role: memberRole.trim() || 'team', phone: memberPhone.trim(), context: memberContext.trim(),
+        }),
       });
       const data: unknown = await res.json().catch(() => undefined);
       if (!res.ok) throw new Error(isRecord(data) && typeof data.error === 'string' ? data.error : `HTTP ${res.status}`);
@@ -369,7 +383,9 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
       setMemberName('');
       setMemberRole('');
       setMemberPhone('');
-      setNotice(tr('تمت إضافة العضو لدليل الفريق.', 'Team member saved.'));
+      setMemberContext('');
+      setNotice(editingMemberId ? tr('تم تحديث بيانات العضو.', 'Team member updated.') : tr('تمت إضافة العضو لدليل الفريق.', 'Team member saved.'));
+      setEditingMemberId(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : tr('تعذر حفظ العضو.', 'Failed to save member.'));
     } finally {
@@ -378,8 +394,26 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     }
   };
 
+  const startEditMember = (member: RosterMember) => {
+    setEditingMemberId(member.id);
+    setMemberName(member.name);
+    setMemberRole(member.role);
+    setMemberPhone(member.phone);
+    setMemberContext(member.context);
+    setNotice(null);
+    setError(null);
+    memberNameRef.current?.focus();
+  };
+  const cancelEditMember = () => {
+    setEditingMemberId(null);
+    setMemberName('');
+    setMemberRole('');
+    setMemberPhone('');
+    setMemberContext('');
+  };
+
   const handleDeleteRoster = async (id: string) => {
-    if (lock.current || !window.confirm(tr('إزالة هذا العضو من الدليل؟','Remove this member from the roster?'))) return;
+    if (lock.current || !(await confirmDialog({ title: tr('إزالة هذا العضو من الدليل؟','Remove this member from the roster?'), confirmLabel: tr('إزالة','Remove'), tone: 'danger' }))) return;
     if (lock.current || loading || loadFailed) return;
     lock.current = true;
     setSaving(true);
@@ -400,7 +434,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
   };
 
   const handleThreadAction = async (targetId: string, action: 'snooze' | 'complete') => {
-    if (lock.current || (action === 'complete' && !window.confirm(tr('إغلاق هذه المتابعة؟','Complete this follow-up?')))) return;
+    if (lock.current || (action === 'complete' && !(await confirmDialog({ title: tr('إغلاق هذه المتابعة؟','Complete this follow-up?'), confirmLabel: tr('إغلاق المتابعة','Complete'), tone: 'default' })))) return;
     if (lock.current || loading || loadFailed) return;
     lock.current = true;
     setSaving(true);
@@ -427,7 +461,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
   };
 
   const handleResolveConflict = async (id: string, resolution: string) => {
-    if (lock.current || !window.confirm(tr('اعتماد هذا القرار؟','Confirm this resolution?'))) return;
+    if (lock.current || !(await confirmDialog({ title: tr('اعتماد هذا القرار؟','Confirm this resolution?'), confirmLabel: tr('اعتماد','Confirm'), tone: 'default' }))) return;
     if (lock.current || loading || loadFailed) return;
     lock.current = true;
     setSaving(true);
@@ -515,7 +549,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
           <button
             type="button"
             aria-pressed={executionMode === 'direct'}
-            onClick={() => !saving && executionMode !== 'direct' && window.confirm(tr('الإرسال المباشر يسمح بتنفيذ الأوامر دون مراجعة المسودة. هل تريد تفعيله؟','Direct execution may send messages without draft approval. Enable it?')) && void persistSettings({ executionMode: 'direct' })}
+            onClick={() => { if (saving || executionMode === 'direct') return; confirmThen({ title: tr('تفعيل الإرسال المباشر؟','Enable direct execution?'), description: tr('الإرسال المباشر يسمح بتنفيذ الأوامر وإرسال الرسائل دون مراجعة المسودة.','Direct execution may send messages without draft approval.'), confirmLabel: tr('تفعيل','Enable'), tone: 'danger' }, () => { void persistSettings({ executionMode: 'direct' }); }); }}
             className={`min-h-10 rounded-md border px-3 text-sm font-medium ${
               executionMode === 'direct'
                 ? 'border-[var(--brand-primary)] bg-[var(--brand-primary)] text-[var(--bg-surface)]'
@@ -527,7 +561,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
         </fieldset>
       </div>
 
-      <form onSubmit={(e) => { e.preventDefault(); if (!phoneValid) return; if (!ceoPhone.trim() && savedPhone && !window.confirm(tr('إزالة رقم المدير؟','Clear the CEO number?'))) return; void persistSettings({ ceoPhone: ceoPhone.trim() || null }); }} className="tc-form">
+      <form onSubmit={async (e) => { e.preventDefault(); if (!phoneValid) return; if (!ceoPhone.trim() && savedPhone && !(await confirmDialog({ title: tr('إزالة رقم المدير؟','Clear the CEO number?'), confirmLabel: tr('إزالة','Clear'), tone: 'danger' }))) return; void persistSettings({ ceoPhone: ceoPhone.trim() || null }); }} className="tc-form">
         <label className="flex flex-col gap-1 text-sm">
           <span>{tr('رقم واتساب الـ CEO (بالكود الدولي)', 'CEO WhatsApp Number (with country code)')}</span>
           <input
@@ -544,7 +578,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
         <button type="submit" disabled={saving || !phoneValid} className="min-h-10 rounded-md border border-[var(--wa-border)] px-4 text-sm font-medium">
           {saving ? tr('جاري الحفظ...', 'Saving...') : tr('حفظ الرقم', 'Save Number')}
         </button>
-        {!phoneValid && <p className="tc-danger text-sm">{tr('أدخل رقمًا دوليًا صالحًا من 8 إلى 15 رقمًا.', 'Enter a valid international number with 8–15 digits.')}</p>}
+        {!phoneValid && <p className="tc-danger text-sm">{tr('أدخل الرقم بكود الدولة، مثلاً +201xxxxxxxxx (من 8 إلى 15 رقمًا).', 'Enter the number with its country code, e.g. +201xxxxxxxxx (8–15 digits).')}</p>}
         {savedPhone && <span className="text-sm text-[var(--wa-text-muted)]" dir="ltr">{tr('المفعّل:', 'Active:')} +{savedPhone}</span>}
       </form>
 
@@ -610,13 +644,22 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
       {section === 'team' && <div className="tc-section flex flex-col gap-3">
         <h3 className="text-base font-semibold">{tr('دليل الفريق (Team Roster)', 'Team Roster')} ({roster.length})</h3>
         <form onSubmit={(e) => void handleAddRoster(e)} className="tc-form">
-          <label className="flex flex-col gap-1 text-sm"><span>{tr('اسم العضو', 'Member name')}</span><input type="text" value={memberName} onChange={(e) => setMemberName(e.target.value)} aria-label={tr('اسم العضو', 'Member name')} placeholder={tr('الاسم', 'Name')} disabled={saving} className="min-h-10 w-36 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" /></label>
+          <label className="flex flex-col gap-1 text-sm"><span>{tr('اسم العضو', 'Member name')}</span><input ref={memberNameRef} type="text" value={memberName} onChange={(e) => setMemberName(e.target.value)} aria-label={tr('اسم العضو', 'Member name')} placeholder={tr('الاسم', 'Name')} disabled={saving} className="min-h-10 w-36 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" /></label>
           <label className="flex flex-col gap-1 text-sm"><span>{tr('الدور', 'Role')}</span><input type="text" value={memberRole} onChange={(e) => setMemberRole(e.target.value)} aria-label={tr('الدور', 'Role')} placeholder={tr('الدور', 'Role')} disabled={saving} className="min-h-10 w-36 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" /></label>
           <label className="flex flex-col gap-1 text-sm"><span>{tr('رقم العضو', 'Member phone')}</span><input type="tel" dir="ltr" value={memberPhone} aria-invalid={!!memberPhone.trim() && !validExecutivePhone(memberPhone) || undefined} onChange={(e) => setMemberPhone(e.target.value)} aria-label={tr('رقم العضو', 'Member phone')} placeholder="+20…" disabled={saving} className="min-h-10 w-40 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" /></label>
+          <label className="tc-member-context flex flex-col gap-1 text-sm">
+            <span>{tr('مين هو ومسؤول عن إيه', 'Who they are and what they own')}</span>
+            <textarea value={memberContext} onChange={(e) => setMemberContext(e.target.value)} maxLength={MAX_MEMBER_CONTEXT} rows={3} dir="auto" disabled={saving}
+              placeholder={tr('مثال: مسؤول الـ media buying لكل العملاء، بيتابع الـ campaigns على Meta و TikTok، وبيرجعله أي حاجة تخص الـ budget أو الـ ads.', 'e.g. Owns media buying for all clients, runs Meta and TikTok campaigns; anything about budgets or ads goes to them.')}
+              className="rounded-md border border-[var(--wa-border)] bg-transparent px-3 py-2 text-sm" />
+            <small className="text-[var(--wa-text-muted)]">{tr('يحيى بيستخدم الوصف ده عشان يعرف يوجّه الشغل والمتابعات للشخص الصح.', 'Yahya uses this to send work and follow-ups to the right person.')} <bdi>{memberContext.length}/{MAX_MEMBER_CONTEXT}</bdi></small>
+          </label>
           <button type="submit" disabled={saving || !memberName.trim() || !validExecutivePhone(memberPhone)} className="min-h-10 rounded-md border border-[var(--wa-border)] px-3 text-sm font-medium">
-            {tr('إضافة عضو', 'Add Member')}
+            {editingMemberId ? tr('حفظ التعديلات', 'Save changes') : tr('إضافة عضو', 'Add Member')}
           </button>
+          {editingMemberId && <button type="button" onClick={cancelEditMember} disabled={saving} className="min-h-10 rounded-md px-3 text-sm">{tr('إلغاء التعديل', 'Cancel edit')}</button>}
         </form>
+        {memberPhone.trim() && !validExecutivePhone(memberPhone) && <p className="tc-danger text-sm">{tr('أدخل الرقم بكود الدولة، مثلاً +201xxxxxxxxx.', 'Enter the number with its country code, e.g. +201xxxxxxxxx.')}</p>}
         {roster.length === 0 ? <p className="tc-state">{tr('لم تتم إضافة أعضاء بعد.', 'No roster members yet.')}</p> : (
           <ul className="tc-roster-list">
             {roster.map((m) => (
@@ -624,7 +667,13 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
                 <span className="font-medium">{m.name}</span>
                 <span className="text-[var(--wa-text-muted)]">({m.role})</span>
                 <span dir="ltr" className="text-[var(--wa-text-muted)]">{m.phone}</span>
-                <button type="button" onClick={() => void handleDeleteRoster(m.id)} disabled={saving} aria-label={tr('إزالة ', 'Remove ') + m.name} className="tc-danger tc-remove">{tr('إزالة','Remove')}</button>
+                <span className="tc-roster-actions">
+                  <button type="button" onClick={() => startEditMember(m)} disabled={saving} aria-label={tr('تعديل ', 'Edit ') + m.name} className="tc-remove">{tr('تعديل','Edit')}</button>
+                  <button type="button" onClick={() => void handleDeleteRoster(m.id)} disabled={saving} aria-label={tr('إزالة ', 'Remove ') + m.name} className="tc-danger tc-remove">{tr('إزالة','Remove')}</button>
+                </span>
+                {m.context
+                  ? <p className="tc-roster-context" dir="auto">{m.context}</p>
+                  : <p className="tc-roster-context tc-roster-context-empty">{tr('مفيش وصف لمسؤولياته لسه، اضغط تعديل وضيفه.', 'No responsibilities described yet; use Edit to add them.')}</p>}
               </li>
             ))}
           </ul>
@@ -656,6 +705,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
         </div>
       )}
 
+      {section === 'tasks' && <CeoRemindersPanel />}
       {(section === 'tasks' || section === 'reports') && (
         <div className="tc-section flex flex-col gap-3">
           <h3 className="text-sm font-semibold text-[var(--wa-text-muted)]">

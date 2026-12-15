@@ -24,6 +24,11 @@ export interface ContentPart {
   text?: string;
   functionCall?: {name:string;args?:Record<string,unknown>};
   functionResponse?: {name:string;response:unknown};
+  /**
+   * Opaque signature Gemini thinking models attach to a function call. A model turn sent
+   * back in history must carry it on the same part, or the API rejects the request (400).
+   */
+  thoughtSignature?: string;
   inlineData?: {
     mimeType: string;
     data: string; // Base64
@@ -38,6 +43,26 @@ export interface ChatContent {
 interface GeminiApiCandidatePart {
   text?: string;
   functionCall?: { name: string; args?: Record<string, unknown> };
+  thoughtSignature?: string;
+}
+
+/** A function call the model asked for, with the signature to echo back in history. */
+export interface GeminiFunctionCall {
+  name: string;
+  args: Record<string, unknown>;
+  thoughtSignature?: string;
+}
+
+/** The model turn to put back in history for these calls, signatures included. */
+export function functionCallTurn(calls: readonly GeminiFunctionCall[]): ChatContent {
+  return {
+    role: 'model',
+    parts: calls.map((call) => {
+      const part: ContentPart = { functionCall: { name: call.name, args: call.args } };
+      if (call.thoughtSignature) part.thoughtSignature = call.thoughtSignature;
+      return part;
+    }),
+  };
 }
 
 interface GeminiApiResponse {
@@ -56,6 +81,7 @@ interface GeminiApiResponse {
 
 function isCandidatePart(value: unknown): value is GeminiApiCandidatePart {
   if (!isRecord(value) || (value.text !== undefined && typeof value.text !== 'string')) return false;
+  if (value.thoughtSignature !== undefined && typeof value.thoughtSignature !== 'string') return false;
   const call = value.functionCall;
   return call === undefined || (isRecord(call) && typeof call.name === 'string' &&
     (call.args === undefined || isRecord(call.args)));
@@ -119,6 +145,8 @@ export class GeminiClient {
   private location = 'global';
   private accessToken?: string;
   private tokenExpiresAt = 0;
+
+  private unifiedModel?: () => string | undefined;
 
   constructor(options: { apiKey?: string; project?: string; location?: string; provider?: 'vertex' | 'api_key' | 'auto' } = {}) {
     const provider = options.provider ?? process.env.GEMINI_PROVIDER;
@@ -186,14 +214,26 @@ export class GeminiClient {
   /**
    * Generates content using either Gemini Developer API or Vertex AI
    */
+  /**
+   * Makes the owner's Settings model the only text model: every generateContent call uses what
+   * `resolver` returns (when it returns a model). Voice notes use their own TTS model.
+   */
+  setUnifiedModel(resolver: () => string | undefined): void {
+    this.unifiedModel = resolver;
+  }
+
   async generateContent(contents: ChatContent[], options: GeminiGenerateOptions = {}): Promise<{
     text: string;
     groundingMetadata?: { groundingChunks?: Array<{ web?: { uri?: string; title?: string } }> };
-    functionCalls?: Array<{name:string;args:Record<string,unknown>}>;
+    functionCalls?: GeminiFunctionCall[];
     usage?: { promptTokens?: number; candidatesTokens?: number };
   }> {
     const auth = await this.ensureAuth();
-    const model = options.model ?? 'gemini-4-argon';
+    // The owner's Settings model answers every conversation (customers, team, CEO) whatever
+    // model a caller asked for. A thinking level chosen for another model is dropped with it.
+    const unified = this.unifiedModel?.()?.trim();
+    const model = unified || options.model || 'gemini-4-argon';
+    const thinkingConfig = unified && options.model && options.model !== unified ? undefined : options.thinkingConfig;
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -224,14 +264,12 @@ export class GeminiClient {
     if (options.maxOutputTokens !== undefined) generationConfig.maxOutputTokens = options.maxOutputTokens;
     if (options.responseMimeType) generationConfig.responseMimeType = options.responseMimeType;
     if (options.responseSchema) generationConfig.responseSchema = options.responseSchema;
-    if (options.thinkingConfig) {
+    if (thinkingConfig) {
+      // Send only the camelCase field: the API treats thinkingConfig and
+      // thinking_config as one oneof and rejects a request that sets both (400).
       generationConfig.thinkingConfig = {
-        thinkingLevel: options.thinkingConfig.thinkingLevel,
-        thinkingBudget: options.thinkingConfig.thinkingBudget
-      };
-      generationConfig.thinking_config = {
-        thinking_level: options.thinkingConfig.thinkingLevel,
-        thinking_budget: options.thinkingConfig.thinkingBudget
+        thinkingLevel: thinkingConfig.thinkingLevel,
+        thinkingBudget: thinkingConfig.thinkingBudget
       };
     }
 
@@ -262,8 +300,10 @@ export class GeminiClient {
 
     let apiResult = await readGeminiResponse(await callApi(model));
 
-    // Fallback gracefully if model not yet enabled or rate limited on Vertex AI endpoint
-    if (!apiResult.ok && (apiResult.status === 404 || apiResult.status === 429) && auth.type === 'vertex') {
+    // Fall back when the model is not available (404) on either endpoint, e.g. a model the
+    // Developer API has retired for new keys, or when Vertex rate-limits it (429). Auth failures
+    // (401/403) never switch models.
+    if (!apiResult.ok && (apiResult.status === 404 || (apiResult.status === 429 && auth.type === 'vertex'))) {
       let fallbackModel = 'gemini-3.8-flash';
       if (model.includes('carbon')) {
         fallbackModel = 'gemini-4-argon';
@@ -301,7 +341,11 @@ export class GeminiClient {
     const textPart = parts.map((part) => part.text ?? '').join('');
     const functionCalls = parts
       .filter((part): part is GeminiApiCandidatePart & { functionCall: { name: string; args?: Record<string, unknown> } } => Boolean(part.functionCall))
-      .map((part) => ({ name: part.functionCall.name, args: part.functionCall.args ?? {} }));
+      .map((part): GeminiFunctionCall => {
+        const call: GeminiFunctionCall = { name: part.functionCall.name, args: part.functionCall.args ?? {} };
+        if (part.thoughtSignature) call.thoughtSignature = part.thoughtSignature;
+        return call;
+      });
     const usage = data.usageMetadata
       ? {
           promptTokens: data.usageMetadata.promptTokenCount,

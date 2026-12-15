@@ -59,7 +59,10 @@ export async function startManagedChannel<C extends ManagedChannelClient>(
   if (timer) clearTimeout(timer);
 
   if (!connected) {
-    log(`[MCP channel] Not connected after ${timeoutMs}ms (state: ${client.getState().state}). Send tools will report this state.`);
+    const { state, error } = client.getState();
+    const ownedElsewhere = error?.includes('already owned') === true;
+    log(`[MCP channel] Not connected after ${timeoutMs}ms (state: ${state}${error ? `, reason: ${error}` : ''}). Send tools will report this state.`
+      + (ownedElsewhere ? ' The main app holds this session: connect your MCP client to its /mcp endpoint instead, or use MCP_WHATSAPP_CHANNEL=none for read-only tools.' : ''));
   }
 
   return { client, connected, stop: () => client.disconnect() };

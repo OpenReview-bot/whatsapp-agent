@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App.tsx'
 import { LocaleProvider } from './i18n'
 import { OwnerAccessGate } from './components/OwnerAccessGate'
+import { ConfirmHost } from './components/confirm-dialog'
 import { Theme } from '@astryxdesign/core/theme'
 import { neutralTheme } from '@astryxdesign/theme-neutral/built'
 
@@ -16,6 +17,7 @@ createRoot(root).render(
         <OwnerAccessGate>
           <App />
         </OwnerAccessGate>
+        <ConfirmHost />
       </LocaleProvider>
     </Theme>
   </StrictMode>,

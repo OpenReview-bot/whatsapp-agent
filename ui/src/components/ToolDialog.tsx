@@ -47,16 +47,17 @@ export function ToolDialog({ title, description, onClose, children, footer, wide
 
 interface ConfirmActionProps {
   title: string;
-  description: string;
+  description?: string;
   confirmLabel: string;
+  tone?: 'danger' | 'default';
   onConfirm: () => void;
   onClose: () => void;
 }
 
-export function ConfirmAction({ title, description, confirmLabel, onConfirm, onClose }: ConfirmActionProps) {
+export function ConfirmAction({ title, description, confirmLabel, tone = 'danger', onConfirm, onClose }: ConfirmActionProps) {
   const { tr } = useLocale();
-  return <ToolDialog title={title} description={description} onClose={onClose} footer={<>
+  return <ToolDialog title={title} description={description} onClose={onClose} className="wa-confirm-dialog" footer={<>
     <button type="button" className="wa-tool-button" onClick={onClose}>{tr('إلغاء', 'Cancel')}</button>
-    <button type="button" className="wa-tool-button wa-tool-danger" onClick={onConfirm}>{confirmLabel}</button>
+    <button type="button" className={tone === 'danger' ? 'wa-tool-button wa-tool-danger' : 'wa-tool-button wa-tool-primary'} onClick={onConfirm}>{confirmLabel}</button>
   </>}><p className="wa-tool-note">{tr('لن يتم تنفيذ الإجراء قبل تأكيدك.', 'Nothing will change until you confirm.')}</p></ToolDialog>;
 }

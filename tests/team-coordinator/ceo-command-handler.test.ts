@@ -232,3 +232,37 @@ describe('CEO Executive Command Handler', () => {
     store.close();
   });
 });
+
+describe('CEO names a roster member in another script', () => {
+  it('sends to the member the router matched by roster id when the CEO writes the name in Arabic', async () => {
+    const store = new CeoExecutiveSettingsStore(':memory:');
+    store.updateSettings({ ceoPhone: '+201000000077', executionMode: 'direct' });
+    const member = store.upsertRosterMember({ name: 'mamdouh', role: 'content creator', phone: '+201000000088', context: 'mamdouh is the content creator' });
+    const memory = makeMemoryDouble();
+    const sent: Array<{ chatId: string; text: string }> = [];
+    let prompt = '';
+    const handler = new CeoCommandHandler({
+      store,
+      memoryStore: memory,
+      geminiClient: {
+        generateContent: async (contents) => {
+          prompt = JSON.stringify(contents);
+          // The model writes the name as the CEO did; only the roster id ties it to "mamdouh".
+          return { text: JSON.stringify({ isExecutiveCommand: true, employeeName: 'ممدوح', rosterMemberId: member.id, messageToSend: 'أهلاً يا ممدوح، وصلنا لإيه في بريزنتيشن الحسن؟' }) };
+        },
+      },
+      sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
+      publishSse: () => {},
+    });
+
+    const decision = await handler.tryHandle({
+      id: 'ar-1', chatId: '201000000077@s.whatsapp.net', sender: '201000000077@s.whatsapp.net',
+      text: 'اسأل ممدوح وصلنا لإيه في بريزنتيشن الحسن', timestamp: Date.now(), isFromMe: false, type: 'text',
+    });
+
+    expect(prompt).toContain(`[id: ${member.id}] mamdouh`);
+    expect(sent).toEqual([{ chatId: '201000000088@s.whatsapp.net', text: 'أهلاً يا ممدوح، وصلنا لإيه في بريزنتيشن الحسن؟' }]);
+    expect(decision?.decision.replyText).toContain('mamdouh');
+    store.close();
+  });
+});

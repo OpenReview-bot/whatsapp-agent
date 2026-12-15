@@ -3,6 +3,7 @@ import { ModeratorAgent } from './ai/moderator-agent';
 import { createPointInTimeMemoryView, MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { WhatsAppSocketClient } from './transport/whatsapp-socket';
+import { isPairedCreds } from './transport/paired-creds';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { formatDoctorReport, runDoctor, verifyBaileysPatch } from './doctor';
@@ -74,7 +75,7 @@ async function doctor(flags: string[]) {
     sessionPaired: () => {
       try {
         const creds = JSON.parse(readFileSync(join(dataDir, DATA_DIRECTORIES.session.dir, 'creds.json'), 'utf8'));
-        return creds?.registered === true;
+        return isPairedCreds(creds);
       } catch { return false; }
     },
     checkExternalMcp: async () => {
@@ -135,6 +136,7 @@ async function simulate(rawArgs: string[]) {
   const mcpManager = new McpClientManager();
   await mcpManager.initialize();
   const agent = new ModeratorAgent(gemini, memory, { mcpClientManager: mcpManager });
+  gemini.setUnifiedModel(() => agent.getPersona().model);
 
   const start = performance.now();
   let result;
@@ -344,6 +346,11 @@ switch (command) {
     }
     break;
   default:
+    // Help and no command succeed; a mistyped command must fail so scripts notice.
+    if (command && !['help', '--help', '-h'].includes(command)) {
+      console.error(`Unknown command: ${command}`);
+      process.exitCode = 1;
+    }
     console.log(`
 Fable Agentic WhatsApp CLI
 Usage:

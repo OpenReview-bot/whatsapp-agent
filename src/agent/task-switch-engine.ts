@@ -422,7 +422,8 @@ export class TaskSwitchEngine {
       if (!member.active) continue;
       if (options.unavailableChatIds?.has(member.chatId)) continue;
 
-      const memberText = [member.name, member.role, ...member.aliases].join(' ');
+      // What the owner wrote about the member's responsibilities counts as capabilities too.
+      const memberText = [member.name, member.role, ...member.aliases, member.context ?? ''].join(' ');
       const memberTokens = new Set(tokenizeText(memberText));
       let capMatches = 0;
       for (const req of reqTokens) {

@@ -8,7 +8,7 @@ import { isNotifyPolicy } from '../agent/team-coordinator/executive/reply-triage
 import type { ExecutiveRoomBindingStore } from '../agent/team-coordinator/executive/room-binding';
 import type { MemoryCurator } from '../agent/team-coordinator/learning/curator';
 import type { ExecutiveMemoryRepository } from '../agent/team-coordinator/learning/repository';
-import { MAX_MEDIATION_MIN_WAIT_MINUTES, normalizePhoneDigits, type CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
+import { MAX_MEDIATION_MIN_WAIT_MINUTES, MAX_ROSTER_CONTEXT, normalizePhoneDigits, type CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
 import { isRecord } from '../domain/sqlite-values';
 import { MAX_PREFERENCE_LENGTH } from '../agent/team-coordinator/executive/owner-preferences';
 
@@ -144,6 +144,20 @@ export function registerCeoExecutiveSettingsRoutes(
     return c.json(store.pageOpenConflicts(page.offset,page.limit));
   });
 
+  app.get(`${PREFIX}/reminders`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    c.header('Cache-Control', 'no-store');
+    return c.json({ reminders: store.reminders.listPending() }, 200);
+  });
+
+  app.post(`${PREFIX}/reminders/:id/cancel`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    if (!store.reminders.cancel(c.req.param('id'))) return c.json({ error: 'not_found' }, 404);
+    return c.json({ ok: true, reminders: store.reminders.listPending() }, 200);
+  });
+
   app.get(`${PREFIX}/ceo-settings`, async (c) => {
     const denied = await guard(c);
     if (denied || !store) return denied;
@@ -258,6 +272,9 @@ export function registerCeoExecutiveSettingsRoutes(
     if (!isRecord(body) || typeof body.name !== 'string' || typeof body.phone !== 'string' || !validPhone(body.phone)) {
       return c.json({ error: 'invalid_request' }, 400);
     }
+    if (body.context !== undefined && (typeof body.context !== 'string' || body.context.length > MAX_ROSTER_CONTEXT)) {
+      return c.json({ error: `context must be text up to ${MAX_ROSTER_CONTEXT} characters` }, 400);
+    }
     try {
       const member = store.upsertRosterMember({
         id: typeof body.id === 'string' ? body.id : undefined,
@@ -267,6 +284,7 @@ export function registerCeoExecutiveSettingsRoutes(
         aliases: Array.isArray(body.aliases) ? body.aliases.filter((a): a is string => typeof a === 'string') : undefined,
         workStartHour: typeof body.workStartHour === 'number' ? body.workStartHour : undefined,
         workEndHour: typeof body.workEndHour === 'number' ? body.workEndHour : undefined,
+        context: typeof body.context === 'string' ? body.context : undefined,
       });
       return c.json({ member, roster: store.listRoster() }, 200);
     } catch (err) {

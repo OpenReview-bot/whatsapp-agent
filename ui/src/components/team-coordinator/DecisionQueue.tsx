@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { useLocale } from '../../locale-context';
+import { confirmDialog } from '../confirm';
 
 export interface PendingApprovalItem {
   approvalId: string;
@@ -28,7 +29,7 @@ export function DecisionQueue({ approvals, onDecide }: DecisionQueueProps) {
     const currentNow = Date.now();
     setNow(currentNow);
     if (lock.current || item.expiresAt<=currentNow) return;
-    if(!window.confirm(decision==='approve'?tr('اعتماد هذا النص بالضبط؟ لا يؤكد الاعتماد الإرسال.','Approve this exact text? Approval does not confirm delivery.'):tr('رفض هذا الطلب؟','Reject this request?')))return;
+    if(!(await confirmDialog(decision==='approve'?{title:tr('اعتماد هذا النص بالضبط؟','Approve this exact text?'),description:tr('الاعتماد لا يؤكد الإرسال.','Approval does not confirm delivery.'),confirmLabel:tr('اعتماد','Approve'),tone:'default'}:{title:tr('رفض هذا الطلب؟','Reject this request?'),confirmLabel:tr('رفض','Reject'),tone:'danger'}))||lock.current)return;
     lock.current=true;
     setFailed(false);
     setBusyId(item.approvalId);

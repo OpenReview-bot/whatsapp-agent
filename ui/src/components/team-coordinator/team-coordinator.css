@@ -26,7 +26,11 @@
 .tc-executive input[type=checkbox] { accent-color:var(--brand-primary); }
 .tc-roster-list,.tc-followup-list { display:flex; flex-direction:column; gap:0; padding:0; list-style:none; }
 .tc-roster-row { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:12px 0; border-bottom:1px solid var(--border-subtle); overflow-wrap:anywhere; }
-.tc-roster-row button { margin-inline-start:auto; }
+.tc-roster-actions { display:flex; gap:8px; margin-inline-start:auto; }
+.tc-roster-context { flex-basis:100%; margin:0; font-size:13px; line-height:1.6; color:var(--text-secondary, var(--wa-text-muted)); white-space:pre-line; }
+.tc-roster-context-empty { font-style:italic; }
+.tc-member-context { flex:1 1 100%; }
+.tc-member-context textarea { width:100%; min-height:72px; resize:vertical; color:var(--text-primary); background:var(--bg-surface); }
 .tc-danger { color:var(--fy-danger-text); }
 .tc-page fieldset button[aria-pressed=true]:not(:disabled) { border-color:var(--brand-primary); background:var(--agent-bubble-bg); color:var(--brand-primary); }
 .tc-page :is(input,button,select):focus-visible { outline-color:var(--brand-primary); }

@@ -297,6 +297,18 @@ test('excludes outbound-only and timestamp-only chats and treats an empty select
   } finally {memory.close();}
 });
 
+test("never offers WhatsApp's own service account as a campaign recipient", () => {
+  const memory = new MemoryStore({dataDir:':memory:',dbPath:':memory:'});
+  try {
+    const now=Date.now();
+    seedConnectedChat(memory,'111@s.whatsapp.net','Genuine',now);
+    seedConnectedChat(memory,'0@s.whatsapp.net','WhatsApp',now);
+    const store=memory.getBroadcastStore();
+    expect(store.findEligibleAudience().map(c=>c.chatId)).toEqual(['111@s.whatsapp.net']);
+    expect(store.findEligibleAudience({chatIds:['0@s.whatsapp.net']})).toEqual([]);
+  } finally {memory.close();}
+});
+
 test('personalization uses only the selected contact history and explicit self-introduction', async () => {
   const memory=new MemoryStore({dataDir:':memory:',dbPath:':memory:'});
   try {

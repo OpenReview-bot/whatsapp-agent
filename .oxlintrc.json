@@ -15,6 +15,7 @@
   },
   "rules": {
     "eqeqeq": "error",
+    "no-alert": "error",
     "no-fallthrough": "error",
     "no-shadow": "error",
     "no-param-reassign": "error",
