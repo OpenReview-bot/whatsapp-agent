@@ -492,6 +492,11 @@ export class SendIntentService {
   async approveDraft(draftId: string, text?: string, policyRevision = 1, asVoice = false): Promise<{ created: boolean; result?: SendResult }> {
     const draft = this.options.memoryStore.getDraft(draftId);
     if (!draft) return { created: false };
+    // #415: an expired held draft never becomes a send, even if approval raced the sweep.
+    if (draft.status === 'expired' || (draft.status === 'pending' && draft.expiresAt !== undefined && draft.expiresAt <= Date.now())) {
+      if (draft.status === 'pending') this.options.memoryStore.updateDraftStatus(draftId, 'expired');
+      return { created: false };
+    }
     if (draft.status !== 'pending') {
       // Historical approvals are read-only acknowledgements, even if aliases changed.
       const existing = this.options.memoryStore.getSendLedger().approveDraft(

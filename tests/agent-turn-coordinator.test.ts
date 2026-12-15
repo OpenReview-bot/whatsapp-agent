@@ -11,7 +11,7 @@ const makeFixtures=(mode:'autopilot'|'copilot'|'human'='autopilot')=>{
  const calls:string[]=[];
  const drafts:AgentDraft[]=[];
  const moderator:Pick<ModeratorAgent,'processInboundMessage'>={processInboundMessage:async()=>{calls.push('moderator');return agentReply;}};
- const memory:Pick<MemoryStore,'getChat'|'saveDraft'>={getChat:(chatId)=>({id:chatId,name:'Test',lastMessage:'',lastTimestamp:1,unreadCount:0,isGroup:chatId.endsWith('@g.us'),agentMode:mode}),saveDraft:(draft)=>{drafts.push(draft);}};
+ const memory:Pick<MemoryStore,'getChat'|'saveDraft'|'getDraft'>={getChat:(chatId)=>({id:chatId,name:'Test',lastMessage:'',lastTimestamp:1,unreadCount:0,isGroup:chatId.endsWith('@g.us'),agentMode:mode}),saveDraft:(draft)=>{drafts.push(draft);},getDraft:(id)=>drafts.find((d)=>d.id===id)};
  const operator:Pick<AutonomousOperator,'resolve'>={resolve:async(input)=>{calls.push('operator:'+input.brandId);return {status:'answered',reply:'SKU-42 7 قطع',workflowId:'flow',evidence:[{kind:'provider',source:'inventory.lookup'}]};}};
  return {calls,drafts,moderator,memory,operator};
 };
@@ -53,7 +53,9 @@ describe('Live WhatsApp turn coordination',()=>{
    const result=await handler.processInboundMessage(msg,{automationReplied:true});
    expect(result.shouldSendImmediately).toBe(false);
    expect(result.decision.action).toBe('draft');
-   expect(result.decision.automationStandDown).toEqual({reason:'automation_already_replied',outcome:'draft'});
+   expect(result.decision.automationStandDown?.reason).toBe('automation_already_replied');
+   expect(result.decision.automationStandDown?.outcome).toBe('draft');
+   expect(result.decision.automationStandDown?.heldDraftId).toBe(result.draftCreated?.id ?? '');
    expect(result.decision.simulatedDelayMs).toBe(0);
    expect(result.draftCreated?.proposedReply).toBe('legacy');
    expect(f.drafts).toHaveLength(1);
@@ -85,7 +87,9 @@ describe('Live WhatsApp turn coordination',()=>{
    expect(result.shouldSendImmediately).toBe(false);
    expect(result.decision.action).toBe('ignore');
    expect(result.decision.suggestedReaction).toBeUndefined();
-   expect(result.decision.automationStandDown).toEqual({reason:'automation_already_replied',outcome:'suppressed'});
+   expect(result.decision.automationStandDown?.reason).toBe('automation_already_replied');
+   expect(result.decision.automationStandDown?.outcome).toBe('suppressed');
+   expect(result.decision.automationStandDown?.suppressedReaction).toBe(true);
    expect(result.draftCreated).toBeUndefined();
    expect(f.drafts).toHaveLength(0);
  });
@@ -97,7 +101,8 @@ describe('Live WhatsApp turn coordination',()=>{
    const result=await handler.processInboundMessage(msg,{automationReplied:true});
    expect(result.shouldSendImmediately).toBe(false);
    expect(result.draftCreated?.id).toBe('draft_existing');
-   expect(result.decision.automationStandDown).toBeUndefined();
+   expect(result.decision.automationStandDown?.alreadyHeld).toBe(true);
+   expect(result.decision.automationStandDown?.heldDraftId).toBe('draft_existing');
    expect(f.drafts).toHaveLength(0);
  });
 });

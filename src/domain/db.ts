@@ -172,6 +172,15 @@ function decodeMessage(value: unknown): ChatMessage {
   };
 }
 
+function decodeDraftHold(value: unknown): AgentDraft['hold'] {
+  if (!isRecord(value) || value.kind !== 'automation_standdown') return undefined;
+  if (value.reason !== 'automation_already_replied' && value.reason !== 'automation_dispatch_unknown') return undefined;
+  if (value.disposition !== 'dispatched' && value.disposition !== 'unknown') return undefined;
+  if (typeof value.heldAt !== 'number' || typeof value.handoffNote !== 'string') return undefined;
+  const ruleIds = Array.isArray(value.ruleIds) ? value.ruleIds.filter((id): id is string => typeof id === 'string') : [];
+  return { kind: 'automation_standdown', reason: value.reason, disposition: value.disposition, ruleIds, heldAt: value.heldAt, handoffNote: value.handoffNote };
+}
+
 function decodeDraft(value: unknown): AgentDraft {
   const row = sqliteRow(value);
   const toolCall = parseJson(optionalText(row, 'tool_call'));
@@ -183,8 +192,10 @@ function decodeDraft(value: unknown): AgentDraft {
     proposedReply: textColumn(row, 'proposed_reply'),
     reasoning: textColumn(row, 'reasoning'),
     confidence: numberColumn(row, 'confidence'),
-    status: enumColumn(row, 'status', 'pending', 'approved', 'rejected', 'sent'),
+    status: enumColumn(row, 'status', 'pending', 'approved', 'rejected', 'sent', 'expired'),
     createdAt: numberColumn(row, 'created_at'),
+    expiresAt: optionalNumber(row, 'expires_at') ?? undefined,
+    hold: decodeDraftHold(parseJson(optionalText(row, 'hold'))),
     toolCall: isPendingToolCall(toolCall) ? toolCall : undefined,
     executive: decodeExecutiveOrigin(parseJson(optionalText(row, 'executive')))
   };
@@ -289,6 +300,11 @@ export class SqliteStore {
           db.query(`UPDATE drafts SET executive = json_object('purpose', ?, 'employeeChatId', chat_id)
             WHERE executive IS NULL AND substr(id, 1, ?) = ?`).run(purpose, prefix.length, prefix);
         }
+      } },
+      // #415: held stand-down drafts carry why they are held and when they expire.
+      { version: 3, name: 'draft_hold_expiry', up: (db) => {
+        addColumnIfMissing(db, 'drafts', 'expires_at', 'expires_at INTEGER');
+        addColumnIfMissing(db, 'drafts', 'hold', 'hold TEXT');
       } },
     ]);
   }
@@ -775,12 +791,14 @@ export class SqliteStore {
   // --- Drafts ---
   saveDraft(draft: AgentDraft) {
     const stmt = this.db.prepare(`
-      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive)
-      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive)
+      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold)
+      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold)
       ON CONFLICT(id) DO UPDATE SET
         proposed_reply = excluded.proposed_reply,
         status = excluded.status,
-        tool_call = excluded.tool_call;
+        tool_call = excluded.tool_call,
+        expires_at = excluded.expires_at,
+        hold = excluded.hold;
     `);
 
     stmt.run({
@@ -794,7 +812,9 @@ export class SqliteStore {
       $status: draft.status,
       $created_at: draft.createdAt,
       $tool_call: draft.toolCall ? JSON.stringify(draft.toolCall) : null,
-      $executive: draft.executive ? JSON.stringify(draft.executive) : null
+      $executive: draft.executive ? JSON.stringify(draft.executive) : null,
+      $expires_at: draft.expiresAt ?? null,
+      $hold: draft.hold ? JSON.stringify(draft.hold) : null
     });
   }
 
@@ -803,7 +823,37 @@ export class SqliteStore {
     return row === null ? undefined : decodeDraft(row);
   }
 
+  /** #415: expire due held drafts; idempotent, returns the ids expired by this call. */
+  expirePendingDrafts(now: number = Date.now()): string[] {
+    const rows = this.db.query('SELECT id FROM drafts WHERE status = "pending" AND expires_at IS NOT NULL AND expires_at <= ?;').all(now);
+    const ids = rows.map((row) => textColumn(sqliteRow(row), 'id'));
+    if (ids.length > 0) {
+      this.db.run('UPDATE drafts SET status = "expired" WHERE status = "pending" AND expires_at IS NOT NULL AND expires_at <= ?;', [now]);
+    }
+    return ids;
+  }
+
+  /** #415: annotate a still-pending draft as held; a decided draft is never re-held. */
+  setDraftHold(id: string, hold: AgentDraft['hold'], expiresAt?: number): AgentDraft | undefined {
+    if (!hold) return undefined;
+    const changed = this.db.prepare(
+      'UPDATE drafts SET hold = ?, expires_at = ? WHERE id = ? AND status = "pending";'
+    ).run(JSON.stringify(hold), expiresAt ?? null, id);
+    return changed.changes === 1 ? this.getDraft(id) : undefined;
+  }
+
+  /** #415: a newer turn or an owner send supersedes earlier held drafts for the chat. */
+  expireHeldDraftsForChat(chatId: string, exceptId?: string): string[] {
+    const rows = this.db.query('SELECT id FROM drafts WHERE status = "pending" AND hold IS NOT NULL AND chat_id = ?;').all(chatId);
+    const ids = rows.map((row) => textColumn(sqliteRow(row), 'id')).filter((id) => id !== exceptId);
+    for (const id of ids) {
+      this.db.run('UPDATE drafts SET status = "expired" WHERE id = ? AND status = "pending";', [id]);
+    }
+    return ids;
+  }
+
   getPendingDrafts(chatId?: string): AgentDraft[] {
+    this.expirePendingDrafts();
     const rows = chatId
       ? this.db.query('SELECT * FROM drafts WHERE status = "pending" AND chat_id = ? ORDER BY created_at DESC;').all(chatId)
       : this.db.query('SELECT * FROM drafts WHERE status = "pending" ORDER BY created_at DESC;').all();
@@ -811,6 +861,8 @@ export class SqliteStore {
   }
 
   updateDraftStatus(id: string, status: AgentDraft['status'], newReply?: string): AgentDraft | undefined {
+    // An expired draft is terminal: later transitions never revive or rewrite it.
+    if (this.getDraft(id)?.status === 'expired') return this.getDraft(id);
     if (newReply) {
       this.db.run('UPDATE drafts SET status = ?, proposed_reply = ? WHERE id = ?;', [status, newReply, id]);
     } else {

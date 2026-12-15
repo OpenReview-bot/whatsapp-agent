@@ -95,7 +95,7 @@ describe('CRM Inbound Automations Runtime Wiring', () => {
     });
 
     try {
-      const deliveries: Array<{ automationReplied?: boolean } | undefined> = [];
+      const deliveries: Array<{ automationReplied?: boolean; automation?: { disposition: string } } | undefined> = [];
       agent.coordinator.processInboundMessage = async (_msg, delivery) => {
         deliveries.push(delivery);
         return {
@@ -153,7 +153,10 @@ describe('CRM Inbound Automations Runtime Wiring', () => {
 
       expect(deliveries).toHaveLength(2);
       expect(deliveries[0]?.automationReplied).toBe(true);
+      // No live transport in this harness: the dispatch is dispatched or unknown, never failed.
+      expect(['dispatched', 'unknown']).toContain(deliveries[0]?.automation?.disposition);
       expect(deliveries[1]?.automationReplied).toBe(false);
+      expect(deliveries[1]?.automation?.disposition).toBe('none');
     } finally {
       await agent.shutdown();
     }

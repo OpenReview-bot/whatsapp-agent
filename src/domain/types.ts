@@ -182,11 +182,59 @@ export interface AgentDecision {
   automationStandDown?: AutomationStandDownTrace;
 }
 
+/** #415: how one automation reply dispatch ended. 'unknown' may have reached the customer. */
+export type AutomationDispatchDisposition = 'dispatched' | 'unknown' | 'failed';
+
+export interface AutomationReplyDispatch {
+  ruleId?: string;
+  disposition: AutomationDispatchDisposition;
+  intentId?: string;
+  /** Raw send-intent state the disposition was classified from, when known. */
+  state?: string;
+}
+
+/**
+ * #415: the automation outcome for one inbound turn. 'dispatched' means at least one
+ * customer-visible reply went out; 'unknown' means none is proven sent but at least one
+ * may have arrived; 'failed' means every attempted reply provably never left.
+ */
+export interface AutomationTurnSignal {
+  disposition: 'none' | AutomationDispatchDisposition;
+  ruleIds: string[];
+  dispatches: AutomationReplyDispatch[];
+  dispatchedCount: number;
+  failedCount: number;
+  unknownCount: number;
+}
+
+/** #415: why a draft is being held instead of sent; #416 reuses this shape for cap handoffs. */
+export interface DraftHold {
+  kind: 'automation_standdown';
+  reason: 'automation_already_replied' | 'automation_dispatch_unknown';
+  disposition: 'dispatched' | 'unknown';
+  ruleIds: string[];
+  heldAt: number;
+  /** Deterministic internal note for the owner; no model call, bounded quote of the inbound. */
+  handoffNote: string;
+}
+
 /** #415: why no autopilot reply was sent after an automation reply. */
 export interface AutomationStandDownTrace {
-  reason: 'automation_already_replied';
+  reason: 'automation_already_replied' | 'automation_dispatch_unknown';
   /** 'draft': the reply is kept for owner approval. 'suppressed': nothing sendable remained (e.g. reaction-only). */
   outcome: 'draft' | 'suppressed';
+  disposition: 'dispatched' | 'unknown';
+  ruleIds: string[];
+  dispatchedCount: number;
+  failedCount: number;
+  unknownCount: number;
+  heldDraftId?: string;
+  expiresAt?: number;
+  /** True when the reply's reaction was dropped because the automation already answered. */
+  suppressedReaction?: boolean;
+  /** True when the turn was already held (copilot) and this trace only annotates that draft. */
+  alreadyHeld?: boolean;
+  handoffNote: string;
 }
 
 /** #333: what kind of closing message the customer sent. */
@@ -294,8 +342,12 @@ export interface AgentDraft {
   sendAsVoiceNote?: boolean;
   reasoning: string;
   confidence: number;
-  status: 'pending' | 'approved' | 'rejected' | 'sent';
+  status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';
   createdAt: number;
+  /** #415: held drafts expire at this time and can no longer be approved into a send. */
+  expiresAt?: number;
+  /** #415: set when the draft is held because an automation already answered the turn. */
+  hold?: DraftHold;
   modelRouting?: ModelRoutingTrace;
   toolCall?: PendingToolCall;
   /** #308: set on a message to an employee drafted by the executive assistant, never on a customer reply. */
