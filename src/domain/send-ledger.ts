@@ -547,6 +547,19 @@ export class SendLedger {
     });
   }
 
+  /**
+   * #332: bubbles withdrawn because the customer wrote again, since a point in time. The next turn
+   * reads this so its prompt can say what was never sent instead of repeating it.
+   */
+  recentSuperseded(chatId: string, sinceMs: number, limit = 10): SendIntent[] {
+    const rows = this.db.prepare(`
+      SELECT * FROM send_intents
+      WHERE chat_id = ? AND state = 'superseded' AND updated_at >= ?
+      ORDER BY updated_at ASC LIMIT ?
+    `).all(chatId, sinceMs, limit);
+    return rows.map((r) => this.rowToIntent(r));
+  }
+
   failQueued(id: string, reason: string, now = Date.now()): SendIntent | undefined {
     return this.atomic(() => {
       const intent = this.getIntent(id);
