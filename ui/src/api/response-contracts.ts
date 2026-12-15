@@ -47,6 +47,20 @@ const optionalNumber = optional(number);
 const connectedUser = fields({ id: string, name: optionalString, phone: optionalString });
 const connectionState = oneOf('disconnected', 'connecting', 'qr_ready', 'pairing_code_ready', 'connected', 'failed');
 
+// #413: Meta phone quality + messaging tier, or the classified reason it is unavailable.
+const metaPhoneHealth = fields({
+  qualityRating: optional(oneOf('GREEN', 'YELLOW', 'RED', 'UNKNOWN')),
+  messagingLimit: optional(nullable(fields({
+    kind: oneOf('tier', 'unlimited'),
+    perDay: optionalNumber,
+  }))),
+  displayPhoneNumber: optionalString,
+  unavailable: optional(boolean),
+  classification: optionalString,
+  summary: optionalString,
+  fbtraceId: optionalString,
+});
+
 const pairingStatus = fields({
   state: connectionState,
   qrDataUrl: optionalString,
@@ -55,12 +69,14 @@ const pairingStatus = fields({
   error: optionalString,
   pendingDraftsCount: number,
   updatedAt: number,
+  metaPhoneHealth: optional(metaPhoneHealth),
 });
 const disabledStatus = fields({
   state: oneOf('disabled'),
   transportMode: string,
   metaCloudConfigured: boolean,
   reason: string,
+  metaPhoneHealth: optional(metaPhoneHealth),
 });
 
 export function systemStatus(value: unknown): value is ReturnTypeFromStatus {

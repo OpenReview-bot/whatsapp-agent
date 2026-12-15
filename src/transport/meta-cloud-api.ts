@@ -1,5 +1,14 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { isMetaTemplateName } from '../domain/meta-template-name';
+import {
+  explainMetaError,
+  explainMetaHttpFailure,
+  parsePhoneHealth,
+  type MetaErrorExplanation,
+  type MetaPhoneHealth
+} from './meta-error';
+
+export type { MetaErrorExplanation, MetaPhoneHealth } from './meta-error';
 
 /**
  * Official Meta Cloud API transport. It does not own the S01 send ledger:
@@ -112,10 +121,38 @@ export class MetaCloudNotSentError extends Error {
 
 export class MetaCloudTransportError extends Error {
   readonly code = 'WHATSAPP_ACCEPTANCE_AMBIGUOUS';
-  constructor(message = 'Meta Cloud API acceptance could not be confirmed') {
+  /**
+   * #413: bounded, scrubbed Meta error explanation (code/subcode/fbtrace_id,
+   * classification, operator summary) when Meta returned an error envelope.
+   * The message stays free of raw provider bodies, tokens and user data.
+   */
+  readonly metaError?: MetaErrorExplanation;
+  constructor(message = 'Meta Cloud API acceptance could not be confirmed', metaError?: MetaErrorExplanation) {
     super(message);
     this.name = 'MetaCloudTransportError';
+    if (metaError) this.metaError = metaError;
   }
+}
+
+/** #413: operator-facing suffix quoting Meta's identifiers for support, from scrubbed fields only. */
+function metaErrorSuffix(explanation: MetaErrorExplanation): string {
+  const code = explanation.code !== undefined
+    ? `Meta code ${explanation.code}${explanation.subcode !== undefined ? `/${explanation.subcode}` : ''}`
+    : '';
+  const trace = explanation.fbtraceId ? `trace ${explanation.fbtraceId}` : '';
+  const parts = [code, trace].filter(Boolean);
+  return parts.length ? ` (${parts.join(', ')})` : '';
+}
+
+/** #413: explain a failed Graph response from its bounded body; unreadable bodies fall back to the HTTP status. */
+async function explainFailedResponse(response: Response): Promise<MetaErrorExplanation> {
+  let bodyText: string | undefined;
+  try {
+    bodyText = await response.text();
+  } catch {
+    bodyText = undefined;
+  }
+  return explainMetaHttpFailure(response.status, bodyText);
 }
 
 const SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -396,7 +433,13 @@ export class MetaCloudApi {
     } catch {
       throw new MetaCloudNotSentError('Meta media upload failed');
     }
-    if (!response.ok) throw new MetaCloudNotSentError(`Meta media upload returned HTTP ${response.status}`);
+    if (!response.ok) {
+      // #413: the upload is a send path too — explain the failure the same scrubbed way.
+      const explanation = await explainFailedResponse(response);
+      throw new MetaCloudNotSentError(
+        `Meta media upload returned HTTP ${response.status}: ${explanation.summary}${metaErrorSuffix(explanation)}`
+      );
+    }
     let id: unknown;
     try {
       id = record(await response.json())?.id;
@@ -450,7 +493,12 @@ export class MetaCloudApi {
     }
     if (!response.ok) {
       // Do not echo provider error bodies, tokens, arbitrary user data, or URL parameters.
-      throw new MetaCloudTransportError(`Meta Cloud API returned HTTP ${response.status}`);
+      // #413: surface only the bounded, scrubbed envelope fields as a classified explanation.
+      const explanation = await explainFailedResponse(response);
+      throw new MetaCloudTransportError(
+        `Meta Cloud API returned HTTP ${response.status}: ${explanation.summary}${metaErrorSuffix(explanation)}`,
+        explanation
+      );
     }
     let data: unknown;
     try {
@@ -537,6 +585,52 @@ export class MetaCloudApi {
     }
     const mimeType = typeof info?.mime_type === 'string' && MIME_TYPE.test(info.mime_type) ? info.mime_type : undefined;
     return { bytes: Buffer.concat(chunks, total), ...(mimeType ? { mimeType } : {}) };
+  }
+
+  /**
+   * #413: read the phone number's quality rating and messaging-limit tier —
+   * the health signal `doctor`, the status surface, and outbound budgeting
+   * (#257) consume. The tier lookup is best-effort (the field is not readable
+   * on every number); the quality lookup failing throws the classified
+   * explanation so callers can show "token expired" instead of a bare status.
+   */
+  async fetchPhoneHealth(): Promise<MetaPhoneHealth> {
+    const { graphVersion, phoneNumberId, accessToken } = this.options.config;
+    const headers = { Authorization: `Bearer ${accessToken}` };
+    const base = `https://graph.facebook.com/${graphVersion}/${phoneNumberId}`;
+    let response: Response;
+    try {
+      response = await this.fetcher(`${base}?fields=quality_rating,display_phone_number`, {
+        method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS)
+      });
+    } catch {
+      const explanation = explainMetaError({ httpStatus: 0 });
+      throw new MetaCloudTransportError(`Meta phone health lookup failed: ${explanation.summary}`, explanation);
+    }
+    if (!response.ok) {
+      const explanation = await explainFailedResponse(response);
+      throw new MetaCloudTransportError(
+        `Meta phone health lookup returned HTTP ${response.status}: ${explanation.summary}${metaErrorSuffix(explanation)}`,
+        explanation
+      );
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      throw new MetaCloudTransportError('Meta phone health lookup returned an unreadable body');
+    }
+    let limitBody: unknown;
+    try {
+      const limitResponse = await this.fetcher(`${base}?fields=whatsapp_business_manager_messaging_limit`, {
+        method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS)
+      });
+      if (limitResponse.ok) limitBody = await limitResponse.json();
+    } catch {
+      // Best-effort: an unreadable tier must not fail the quality signal.
+      limitBody = undefined;
+    }
+    return parsePhoneHealth(body, limitBody);
   }
 
   handleWebhookGet(request: Request): Response {

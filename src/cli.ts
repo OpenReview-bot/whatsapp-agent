@@ -7,6 +7,7 @@ import { isPairedCreds } from './transport/paired-creds';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { formatDoctorReport, runDoctor, verifyBaileysPatch } from './doctor';
+import { MetaCloudApi } from './transport/meta-cloud-api';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { McpClientManager } from './mcp/client-manager';
 import { collectSchemaStatus, formatSchemaStatus } from './persistence/sqlite/db-status';
@@ -78,6 +79,17 @@ async function doctor(flags: string[]) {
         return isPairedCreds(creds);
       } catch { return false; }
     },
+    // #413: verify Meta phone quality + messaging tier; doctor only calls this in meta-cloud mode.
+    metaPhoneHealth: async () => new MetaCloudApi({
+      config: {
+        graphVersion: process.env.META_CLOUD_GRAPH_VERSION ?? '',
+        phoneNumberId: process.env.META_CLOUD_PHONE_NUMBER_ID ?? '',
+        businessAccountId: process.env.META_CLOUD_BUSINESS_ACCOUNT_ID ?? '',
+        accessToken: process.env.META_CLOUD_ACCESS_TOKEN ?? '',
+        appSecret: process.env.META_CLOUD_APP_SECRET ?? '',
+        webhookVerifyToken: process.env.META_CLOUD_VERIFY_TOKEN ?? ''
+      }
+    }).fetchPhoneHealth(),
     checkExternalMcp: async () => {
       const mcp = new McpClientManager();
       try {

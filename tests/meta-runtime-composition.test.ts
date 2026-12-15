@@ -114,6 +114,33 @@ describe('B2 Meta runtime composition', () => {
     }
   });
 
+  test('exposes Meta phone quality and messaging tier on /api/status (#413)', async () => {
+    const healthFetch = Object.assign(async (url: RequestInfo | URL) => {
+      const target = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      return target.includes('whatsapp_business_manager_messaging_limit')
+        ? Response.json({ whatsapp_business_manager_messaging_limit: 'TIER_1K' })
+        : Response.json({ quality_rating: 'GREEN', display_phone_number: '+20 101 112 2233' });
+    }, { preconnect: () => {} });
+    const agent = await createFableWhatsAppAgent({
+      dataDir: ':memory:', autoConnect: false, capabilityAutopilotBrandId: 'store',
+      transport: 'meta-cloud', metaCloud: { config: CONFIG, fetch: healthFetch }
+    });
+    try {
+      const status = await agent.app.request('/api/status');
+      expect(status.status).toBe(200);
+      const payload: unknown = await status.json();
+      expect(payload).toMatchObject({
+        metaPhoneHealth: {
+          qualityRating: 'GREEN',
+          messagingLimit: { kind: 'tier', perDay: 1000 },
+          displayPhoneNumber: '+20 101 112 2233'
+        }
+      });
+    } finally {
+      await closeTestRuntime(agent);
+    }
+  });
+
   test('refuses Meta mode before initializing a transport when required account credentials are absent', async () => {
     const result = await createFableWhatsAppAgent({
       dataDir: ':memory:',

@@ -1,4 +1,6 @@
 import { resolveGeminiProviderConfig } from './ai/provider-config';
+import { formatMessagingLimit, type MetaPhoneHealth } from './transport/meta-error';
+import { MetaCloudTransportError } from './transport/meta-cloud-api';
 
 export type CheckLevel = 'pass' | 'warn' | 'fail';
 export interface DoctorCheck {
@@ -28,6 +30,8 @@ export interface DoctorProbes {
   verifyModelKey?: () => Promise<boolean>;
   /** Optional external MCP client health check (returns empty array when unconfigured). */
   checkExternalMcp?: () => Promise<Array<{ name: string; status: string; toolCount: number; lastError?: string }>>;
+  /** #413: reads Meta phone quality + messaging tier; only consulted in meta-cloud mode with complete variables. */
+  metaPhoneHealth?: () => Promise<MetaPhoneHealth>;
 }
 
 /**
@@ -154,6 +158,31 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
       add(missing.length === 0
         ? { id: 'transport', section: 'live', level: 'pass', label: 'Meta Cloud API variables are all set (not verified against Meta)' }
         : { id: 'transport', section: 'live', level: 'fail', label: 'Meta Cloud API is partially configured', detail: `Missing: ${missing.join(', ')}` });
+      // #413: variable presence is not health — verify quality rating and messaging tier against Meta.
+      if (missing.length === 0 && probes.metaPhoneHealth) {
+        try {
+          const health = await probes.metaPhoneHealth();
+          const tier = formatMessagingLimit(health.messagingLimit);
+          if (health.qualityRating === 'RED') {
+            add({ id: 'meta-phone-health', section: 'live', level: 'fail', label: `Meta phone quality RED, messaging tier ${tier}`, detail: 'Meta restricts sending at RED quality. Review Account quality in Meta Business Manager and reduce negative feedback before sending more.' });
+          } else if (health.qualityRating === 'YELLOW') {
+            add({ id: 'meta-phone-health', section: 'live', level: 'warn', label: `Meta phone quality YELLOW, messaging tier ${tier}`, detail: 'Quality is slipping: Meta may tighten the messaging tier. Watch blocks and spam reports.' });
+          } else if (health.qualityRating === 'GREEN') {
+            add({ id: 'meta-phone-health', section: 'live', level: 'pass', label: `Meta phone quality GREEN, messaging tier ${tier}` });
+          } else {
+            add({ id: 'meta-phone-health', section: 'live', level: 'warn', label: `Meta phone quality not reported, messaging tier ${tier}`, detail: 'Meta returned no quality rating for this number yet.' });
+          }
+        } catch (err) {
+          const explanation = err instanceof MetaCloudTransportError ? err.metaError : undefined;
+          add({
+            id: 'meta-phone-health', section: 'live', level: 'fail',
+            label: 'Meta phone health check failed',
+            detail: explanation
+              ? `${explanation.summary}${explanation.fbtraceId ? ` Trace id ${explanation.fbtraceId}.` : ''}`
+              : printable(err instanceof Error ? err.message : String(err))
+          });
+        }
+      }
     } else if (transport === 'baileys') {
       add(probes.sessionPaired()
         ? { id: 'transport', section: 'live', level: 'pass', label: 'Baileys session saved (connection not tested)' }

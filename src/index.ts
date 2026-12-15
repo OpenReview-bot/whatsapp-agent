@@ -1037,6 +1037,8 @@ export async function createFableWhatsAppAgent(options: {
     rsiOrchestrator,
     jepaWorldModel,
     transportMode,
+    // #413: phone quality + messaging tier on the status surface.
+    metaPhoneHealth: metaClient ? () => metaClient.fetchPhoneHealth() : undefined,
     runtimeProfile: runtimeProfile.name,
     capabilityMatrix: capabilityMatrix(runtimeProfile, transportMode),
     funnelDisabled: !runtimeProfile.funnelEnabled,

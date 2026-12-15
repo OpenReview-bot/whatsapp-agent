@@ -19,6 +19,8 @@ import { isRecord } from '../domain/sqlite-values';
 import type { ChatMessage } from '../domain/types';
 import { GROUP_POLICIES } from '../domain/types';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
+import type { MetaPhoneHealth } from '../transport/meta-error';
+import { MetaCloudTransportError } from '../transport/meta-cloud-api';
 import type { SSEBroadcaster } from './sse';
 import type { FableFunnelEngine } from '../funnel';
 import { createDefaultFunnelEngine } from '../funnel/default-engine';
@@ -129,6 +131,8 @@ export interface ApiDependencies {
   sendIntents?: SendIntentService;
   diagnostics?: DiagnosticsCore;
   transportMode?: 'baileys' | 'meta-cloud';
+  /** #413: Meta phone quality + messaging tier for the status surface (meta-cloud mode only). */
+  metaPhoneHealth?: () => Promise<MetaPhoneHealth>;
   dataDir?: string;
   mcpClientManager?: McpClientManager;
   broadcastOrchestrator?: BroadcastOrchestrator;
@@ -365,14 +369,56 @@ export function createApiServer(deps: ApiDependencies): Hono {
   app.get('/readyz', handleReadiness);
   app.get('/api/readyz', handleReadiness);
 
+  // #413: Meta phone health is polled with status, so cache it briefly and
+  // never block status on Graph: serve the stale cache while a refresh runs,
+  // and cap the first-ever wait. A failed lookup reports its classified
+  // explanation instead of failing status.
+  let metaHealthCache: { atMs: number; payload: unknown } | undefined;
+  let metaHealthInFlight: Promise<unknown> | undefined;
+  const refreshMetaHealth = (): Promise<unknown> => {
+    metaHealthInFlight ??= (async () => {
+      let payload: unknown;
+      try {
+        payload = await deps.metaPhoneHealth?.();
+      } catch (err) {
+        const explanation = err instanceof MetaCloudTransportError ? err.metaError : undefined;
+        payload = explanation
+          ? {
+            unavailable: true,
+            classification: explanation.classification,
+            summary: explanation.summary,
+            ...(explanation.fbtraceId ? { fbtraceId: explanation.fbtraceId } : {})
+          }
+          : { unavailable: true, classification: 'meta_side', summary: 'Meta phone health lookup failed.' };
+      }
+      metaHealthCache = { atMs: Date.now(), payload };
+      return payload;
+    })().finally(() => { metaHealthInFlight = undefined; });
+    return metaHealthInFlight;
+  };
+  const metaHealthPayload = async (): Promise<unknown> => {
+    if (deps.transportMode !== 'meta-cloud' || !deps.metaPhoneHealth) return undefined;
+    if (metaHealthCache && Date.now() - metaHealthCache.atMs < 60_000) return metaHealthCache.payload;
+    const refresh = refreshMetaHealth();
+    if (metaHealthCache) return metaHealthCache.payload;
+    return Promise.race([
+      refresh,
+      new Promise((resolve) => setTimeout(() => resolve({
+        unavailable: true, classification: 'meta_side', summary: 'Meta phone health lookup is still in progress.'
+      }), 2_500))
+    ]);
+  };
+
   // Status & Connection
-  app.get('/api/status', (c) => {
+  app.get('/api/status', async (c) => {
+    const metaPhoneHealth = await metaHealthPayload();
     if (!deps.whatsappClient) {
       return c.json({
         state: 'disabled',
         transportMode: deps.transportMode ?? 'baileys',
         metaCloudConfigured: deps.transportMode === 'meta-cloud',
-        reason: 'Baileys transport is not enabled in this runtime profile'
+        reason: 'Baileys transport is not enabled in this runtime profile',
+        ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
       });
     }
     const state = deps.whatsappClient.getState();
@@ -381,7 +427,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
       ...state,
       transportMode: deps.transportMode ?? 'baileys',
       metaCloudConfigured: deps.transportMode === 'meta-cloud',
-      pendingDraftsCount: pendingDrafts.length
+      pendingDraftsCount: pendingDrafts.length,
+      ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
     });
   });
 

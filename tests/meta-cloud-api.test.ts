@@ -1,7 +1,7 @@
 import { rejects } from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
-import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent } from '../src/transport/meta-cloud-api';
+import { MetaCloudApi, MetaCloudTransportError, type MetaCloudApiConfig, type MetaCloudWebhookEvent } from '../src/transport/meta-cloud-api';
 import { MemoryStore } from '../src/domain/memory-store';
 import { SendIntentService } from '../src/domain/send-intent-service';
 
@@ -384,6 +384,125 @@ describe('Meta Cloud API authenticated webhooks', () => {
     const result = await client().handleWebhookPost(request);
     expect(result.status).toBe(413);
     expect(canceled).toBe(true);
+  });
+});
+
+function transportFailure(error: unknown): MetaCloudTransportError {
+  if (!(error instanceof MetaCloudTransportError)) throw new Error('Expected MetaCloudTransportError');
+  return error;
+}
+
+describe('Meta Cloud API error explainer (#413)', () => {
+  const input = { to: recipient, text: 'Hi', lastInboundAtMs: fixedNow - 1_000 };
+
+  test('a 190 envelope surfaces code, subcode, trace and fix-config classification without echoing the raw message', async () => {
+    const { fetcher } = fakeFetch(() => Response.json({
+      error: {
+        message: 'Error validating access token: session secret detail',
+        type: 'OAuthException', code: 190, error_subcode: 463, fbtrace_id: 'trace-190'
+      }
+    }, { status: 400 }));
+    const failure = await client({ fetcher }).sendText(input).then(
+      () => { throw new Error('Expected send to fail'); },
+      (error: unknown) => error
+    );
+    expect(failure).toBeInstanceOf(MetaCloudTransportError);
+    const transportError = transportFailure(failure);
+    expect(transportError.code).toBe('WHATSAPP_ACCEPTANCE_AMBIGUOUS');
+    expect(transportError.metaError).toMatchObject({
+      code: 190, subcode: 463, fbtraceId: 'trace-190',
+      classification: 'fix_config', retryable: false, field: 'access_token'
+    });
+    expect(transportError.message).toContain('expired');
+    expect(transportError.message).toContain('trace-190');
+    expect(String(failure)).not.toContain('session secret detail');
+    expect(String(failure)).not.toContain(config.accessToken);
+  });
+
+  test('template-paused and rate-limit envelopes classify for the send path', async () => {
+    const paused = client({ fetcher: fakeFetch(() => Response.json({
+      error: { code: 132015, fbtrace_id: 'trace-paused' }
+    }, { status: 400 })).fetcher });
+    const pausedFailure = await paused.sendTemplate({
+      to: recipient, template: { name: 'order_update', languageCode: 'en_US' },
+      eligibility: { optedInAtMs: fixedNow - 1_000, approvedTemplate: true }
+    }).then(() => { throw new Error('Expected send to fail'); }, (error: unknown) => error);
+    expect(transportFailure(pausedFailure).metaError).toMatchObject({
+      code: 132015, classification: 'fix_config', field: 'template'
+    });
+
+    const limited = client({ fetcher: fakeFetch(() => Response.json({
+      error: { code: 131048 }
+    }, { status: 400 })).fetcher });
+    const limitedFailure = await limited.sendText(input).then(
+      () => { throw new Error('Expected send to fail'); }, (error: unknown) => error
+    );
+    expect(transportFailure(limitedFailure).metaError).toMatchObject({
+      code: 131048, classification: 'retryable', retryable: true
+    });
+  });
+
+  test('malformed error bodies fall back to HTTP-status classification and scrubbed details ride along', async () => {
+    const malformed = client({ fetcher: fakeFetch(() => new Response('{not json', { status: 502 })).fetcher });
+    const malformedFailure = await malformed.sendText(input).then(
+      () => { throw new Error('Expected send to fail'); }, (error: unknown) => error
+    );
+    expect(transportFailure(malformedFailure).metaError).toMatchObject({
+      httpStatus: 502, classification: 'retryable'
+    });
+
+    const withDetails = client({ fetcher: fakeFetch(() => Response.json({
+      error: {
+        code: 131026, fbtrace_id: 'trace-26',
+        error_data: { details: `Message undeliverable to ${recipient}` }
+      }
+    }, { status: 400 })).fetcher });
+    const detailsFailure = await withDetails.sendText(input).then(
+      () => { throw new Error('Expected send to fail'); }, (error: unknown) => error
+    );
+    const explained = transportFailure(detailsFailure).metaError;
+    expect(explained).toMatchObject({ code: 131026, classification: 'recipient', fbtraceId: 'trace-26' });
+    expect(explained?.details).toBeDefined();
+    expect(explained?.details).not.toContain(recipient);
+    expect(String(detailsFailure)).not.toContain(recipient);
+  });
+});
+
+describe('Meta Cloud API phone health (#413)', () => {
+  test('fetches quality rating and messaging tier for the configured number', async () => {
+    const { fetcher, calls } = fakeFetch((url) => url.includes('whatsapp_business_manager_messaging_limit')
+      ? Response.json({ whatsapp_business_manager_messaging_limit: 'TIER_10K' })
+      : Response.json({ quality_rating: 'YELLOW', display_phone_number: '+20 111 222 3333' }));
+    const health = await client({ fetcher }).fetchPhoneHealth();
+    expect(health).toEqual({
+      qualityRating: 'YELLOW',
+      messagingLimit: { kind: 'tier', perDay: 10_000 },
+      displayPhoneNumber: '+20 111 222 3333'
+    });
+    expect(calls[0]?.url).toContain(`/${phoneNumberId}?fields=quality_rating,display_phone_number`);
+    expect(new Headers(calls[0]?.init.headers).get('authorization')).toBe(`Bearer ${config.accessToken}`);
+  });
+
+  test('a failing tier lookup does not fail the health check', async () => {
+    const { fetcher } = fakeFetch((url) => url.includes('whatsapp_business_manager_messaging_limit')
+      ? Response.json({ error: { code: 100 } }, { status: 400 })
+      : Response.json({ quality_rating: 'GREEN' }));
+    expect(await client({ fetcher }).fetchPhoneHealth()).toEqual({
+      qualityRating: 'GREEN', messagingLimit: null
+    });
+  });
+
+  test('a rejected health lookup throws the classified explanation', async () => {
+    const { fetcher } = fakeFetch(() => Response.json({
+      error: { code: 190, error_subcode: 467, fbtrace_id: 'trace-health' }
+    }, { status: 400 }));
+    const failure = await client({ fetcher }).fetchPhoneHealth().then(
+      () => { throw new Error('Expected health lookup to fail'); }, (error: unknown) => error
+    );
+    expect(failure).toBeInstanceOf(MetaCloudTransportError);
+    expect(transportFailure(failure).metaError).toMatchObject({
+      code: 190, subcode: 467, fbtraceId: 'trace-health', classification: 'fix_config', field: 'access_token'
+    });
   });
 });
 
