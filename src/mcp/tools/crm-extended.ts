@@ -1,7 +1,7 @@
 import { isValidAction, isValidTrigger, parseStage } from '../../crm/crm-routes';
 import { normalizeApiScopes } from '../../crm/api-keys';
 import { interpolateTemplate } from '../../crm/automation-engine';
-import { normalizeWebhookEvents } from '../../crm/webhook-dispatcher';
+import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from '../../crm/webhook-dispatcher';
 import {
   canonicalizeChatId,
   type McpToolDefinition,
@@ -284,12 +284,15 @@ export const crmExtendedTools: McpToolDefinition[] = [
       required: ['url', 'events'],
     },
     handler: async (args, ctx) => {
-      const url = requiredString(args.url, 'url').trim();
+      const urlCheck = await checkWebhookUrlDeliverable(args.url);
+      if (!urlCheck.ok) {
+        throw new Error(urlCheck.message);
+      }
       const events = normalizeWebhookEvents(args.events);
       if (!events || events.length === 0) {
         throw new Error('events must be a non-empty array of valid webhook event names');
       }
-      const { endpoint, secret } = ctx.memoryStore.getCrmStore().createWebhook(url, events);
+      const { endpoint, secret } = ctx.memoryStore.getCrmStore().createWebhook(urlCheck.url, events);
       return {
         webhook: { id: endpoint.id, url: endpoint.url, events: endpoint.events, enabled: endpoint.enabled, createdAt: endpoint.createdAt },
         secretNote: 'Store this signing secret securely; it will not be shown again.',

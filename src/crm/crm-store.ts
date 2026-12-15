@@ -2,7 +2,12 @@ import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { ContactStage } from '../domain/types';
 import { extractApiKeyPrefix, generateScopedApiKey, isApiScope, verifyApiKeyHash } from './api-keys';
-import { deliverWebhookEvent, generateWebhookSecret, isWebhookEvent } from './webhook-dispatcher';
+import {
+  deliverWebhookEvent,
+  generateWebhookSecret,
+  isWebhookEvent,
+  type WebhookDnsLookup,
+} from './webhook-dispatcher';
 import type {
   ApiScope,
   AutomationAction,
@@ -706,7 +711,7 @@ export class CrmStore {
   async dispatchWebhookEvent(
     event: string,
     payload: Record<string, unknown>,
-    { endpointId, fetchImpl }: { endpointId?: string; fetchImpl?: typeof fetch } = {},
+    { endpointId, fetchImpl, lookupImpl }: { endpointId?: string; fetchImpl?: typeof fetch; lookupImpl?: WebhookDnsLookup } = {},
   ): Promise<WebhookDeliveryLog[]> {
     const rows = this.db
       .query<Record<string, unknown>, [string]>(
@@ -726,7 +731,7 @@ export class CrmStore {
         String(r.secret),
         event,
         payload,
-        fetchImpl,
+        { fetchImpl, lookupImpl },
       );
       const now = Date.now();
       const logId = randomUUID();
