@@ -252,7 +252,15 @@ export interface ModeratorPersona {
   reactions?: 'on' | 'off';
   /** #333: answer thanks, "تمام", "ثواني" and friendly emoji without a model call; off by default. */
   acknowledgements?: AcknowledgementPreference;
+  /**
+   * #320: what an unverified price, discount or promise does to a reply. 'enforce' (the default) holds
+   * it as a draft; 'warn_only' keeps the owner's reply going and records the claims on the draft and
+   * the decision. Only the owner can choose 'warn_only'.
+   */
+  claimGate?: ClaimGateMode;
 }
+
+export type ClaimGateMode = 'enforce' | 'warn_only';
 
 export type DisclosureMode = 'off' | 'first_message' | 'always_signature';
 export type IdentityQuestionResponse = 'answer_honestly' | 'handoff_to_human';

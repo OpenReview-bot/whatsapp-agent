@@ -13,7 +13,7 @@ afterEach(() => {
   for (const memory of memories.splice(0)) memory.close();
 });
 
-async function runTurn(replyText: string, inbound = 'عايز أعرف تفاصيل الباقة') {
+async function runTurn(replyText: string, inbound = 'عايز أعرف تفاصيل الباقة', persona: { claimGate?: 'enforce' | 'warn_only' } = {}) {
   const memory = new MemoryStore({ dbPath: ':memory:' });
   memories.push(memory);
   const gemini: Pick<GeminiClient, 'generateContent'> = {
@@ -21,7 +21,7 @@ async function runTurn(replyText: string, inbound = 'عايز أعرف تفاص�
       text: JSON.stringify({ action: 'reply', intent: 'general_faq', replyText, reasoning: 'answer', confidence: 0.95 }),
     }),
   };
-  const moderator = new ModeratorAgent(gemini, memory);
+  const moderator = new ModeratorAgent(gemini, memory, { persona });
   const message = { id: `m-${crypto.randomUUID()}`, chatId: CHAT, sender: CHAT, text: inbound, timestamp: Date.now(), isFromMe: false, isGroup: false, type: 'text' as const };
   memory.addMessage(message);
   memory.setChatMode(CHAT, 'autopilot');
@@ -63,6 +63,16 @@ describe('commercial-claim gate record (#320)', () => {
 
     const partly = commercialClaimGate('الباقة بـ 5000 جنيه بخصم 40%', evidence);
     expect(partly.unverified).toEqual(['40%']);
+  });
+
+  it('sends a priced reply only when the owner set warn_only, and still records the claims', async () => {
+    const held = await runTurn('الباقة الذهبية بخصم 30% النهاردة بس');
+    expect(held.decision.action).toBe('draft');
+
+    const warned = await runTurn('الباقة الذهبية بخصم 30% النهاردة بس', 'عايز أعرف تفاصيل الباقة', { claimGate: 'warn_only' });
+    expect(warned.decision.action).toBe('reply');
+    expect(warned.decision.claimGate?.unverified).toContain('30%');
+    expect(warned.decision.reasoning).toContain("owner's warning setting");
   });
 
   it('never backs a promise with an amount, since only an owner-approved value can', () => {

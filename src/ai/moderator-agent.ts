@@ -873,8 +873,11 @@ ${formatUntrustedCustomerMessage(customerMessageText)}
       // #320: the record travels with the decision and the draft, so the dashboard shows what held it.
       parsedDecision.claimGate = { ...claimGate, evidence: turnEvidence.labels };
       if (unbacked.length > 0) {
-        parsedDecision.reasoning = `${parsedDecision.reasoning} [Claim gate: ${unbacked.join(', ')} held for the owner to confirm]`.trim();
-        if (sendsText(finalAction)) finalAction = 'draft';
+        // 'warn_only' is the owner's explicit choice: the reply goes out and the claims are recorded.
+        const warnOnly = this.persona.claimGate === 'warn_only';
+        const outcome = warnOnly ? "sent with the owner's warning setting" : 'held for the owner to confirm';
+        parsedDecision.reasoning = `${parsedDecision.reasoning} [Claim gate: ${unbacked.join(', ')} ${outcome}]`.trim();
+        if (!warnOnly && sendsText(finalAction)) finalAction = 'draft';
       }
     }
     parsedDecision.action = finalAction;
