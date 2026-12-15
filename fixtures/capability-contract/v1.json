@@ -1,0 +1,11 @@
+{
+  "contractVersion": 1,
+  "capabilities": [
+    { "id": "sales", "version": 1, "requires": ["model", "registry"] },
+    { "id": "planner", "version": 1, "requires": ["model", "registry"] },
+    { "id": "operator", "version": 1, "requires": ["registry"] },
+    { "id": "web_scout", "version": 1, "requires": ["model"] },
+    { "id": "documents", "version": 1, "requires": [] },
+    { "id": "knowledge", "version": 1, "requires": [] }
+  ]
+}
