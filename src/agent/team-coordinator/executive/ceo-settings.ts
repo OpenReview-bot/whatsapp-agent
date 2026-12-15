@@ -39,6 +39,8 @@ export interface CeoExecutiveSettings {
   nudgeIntervalsMinutes: number[];
   digestTimes: string[];
   lastDigestSlot: string | null;
+  /** #302: when the last digest actually went out, so the next one reports only what changed since. */
+  lastDigestAt: number | null;
   /** IANA zone for quiet hours, working hours and digest times; null keeps the server's local clock. */
   timeZone: string | null;
   /** #268: language and dialect of nudges, escalations and the digest. */
@@ -145,6 +147,10 @@ export interface CeoFollowUpThread {
   deliveryFailureCount: number;
   /** Identifier-shaped summary of the last failed nudge send (no message content). */
   lastDeliveryError: string | null;
+  /** #302: when the task was completed; null while it is active or when it was reopened. */
+  completedAt: number | null;
+  /** #302: when the CEO acknowledged the escalation, so the digest stops asking for a decision. */
+  ceoAckAt: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -352,6 +358,7 @@ export class CeoExecutiveSettingsStore {
       { version: 5, name: 'stable_task_identity', up: (db) => this.migrateToStableTaskIdentity(db) },
       { version: 6, name: 'ceo_reminders', up: (db) => db.exec(CEO_REMINDERS_SCHEMA) },
       { version: 7, name: 'roster_context', up: (db) => this.addRosterContext(db) },
+      { version: 8, name: 'digest_window', up: (db) => this.addDigestWindowColumns(db) },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
     this.reminders = new CeoReminderStore(this.db);
@@ -374,6 +381,13 @@ export class CeoExecutiveSettingsStore {
       ) STRICT;
     `);
     addColumnIfMissing(db, 'team_roster', 'context', "context TEXT NOT NULL DEFAULT ''");
+  }
+
+  /** #302: a digest needs a window to report against, and an escalation needs a way to leave the list. */
+  private addDigestWindowColumns(db: Database): void {
+    addColumnIfMissing(db, 'ceo_executive_settings', 'last_digest_at', 'last_digest_at INTEGER');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'completed_at', 'completed_at INTEGER');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'ceo_ack_at', 'ceo_ack_at INTEGER');
   }
 
   private migrateToStableTaskIdentity(db: Database): void {
@@ -558,7 +572,7 @@ export class CeoExecutiveSettingsStore {
     const row = this.db
       .query(
         `SELECT ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
-                nudge_intervals_json, digest_times_json, last_digest_slot, time_zone,
+                nudge_intervals_json, digest_times_json, last_digest_slot, last_digest_at, time_zone,
                 message_locale, message_templates_json, notify_policy, mediation_min_wait_minutes, updated_at
          FROM ceo_executive_settings WHERE id = 1`
       )
@@ -573,6 +587,7 @@ export class CeoExecutiveSettingsStore {
         nudgeIntervalsMinutes: [...DEFAULT_NUDGE_INTERVALS],
         digestTimes: [...DEFAULT_DIGEST_TIMES],
         lastDigestSlot: null,
+        lastDigestAt: null,
         timeZone: null,
         messageLocale: DEFAULT_EXECUTIVE_LOCALE,
         messageTemplates: {},
@@ -590,6 +605,7 @@ export class CeoExecutiveSettingsStore {
       nudgeIntervalsMinutes: sanitizeNudgeIntervals(parseJsonArrayRaw(row.nudge_intervals_json) ?? DEFAULT_NUDGE_INTERVALS),
       digestTimes: sanitizeDigestTimes(parseJsonArrayRaw(row.digest_times_json) ?? DEFAULT_DIGEST_TIMES),
       lastDigestSlot: typeof row.last_digest_slot === 'string' ? row.last_digest_slot : null,
+      lastDigestAt: typeof row.last_digest_at === 'number' ? row.last_digest_at : null,
       timeZone: typeof row.time_zone === 'string' && isValidTimeZone(row.time_zone) ? row.time_zone : null,
       messageLocale: isExecutiveLocale(row.message_locale) ? row.message_locale : DEFAULT_EXECUTIVE_LOCALE,
       messageTemplates: parseStoredTemplates(row.message_templates_json),
@@ -608,6 +624,7 @@ export class CeoExecutiveSettingsStore {
     nudgeIntervalsMinutes?: number[];
     digestTimes?: string[];
     lastDigestSlot?: string | null;
+    lastDigestAt?: number | null;
     timeZone?: string | null;
     messageLocale?: string;
     messageTemplates?: unknown;
@@ -643,6 +660,7 @@ export class CeoExecutiveSettingsStore {
       ? sanitizeDigestTimes(input.digestTimes)
       : current.digestTimes;
     const nextDigestSlot = input.lastDigestSlot !== undefined ? input.lastDigestSlot : current.lastDigestSlot;
+    const nextDigestAt = input.lastDigestAt !== undefined ? input.lastDigestAt : current.lastDigestAt;
     let nextTimeZone = current.timeZone;
     if (input.timeZone !== undefined) {
       const zone = input.timeZone?.trim() ?? '';
@@ -681,10 +699,10 @@ export class CeoExecutiveSettingsStore {
       .prepare(`
         INSERT INTO ceo_executive_settings (
           id, ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
-          nudge_intervals_json, digest_times_json, last_digest_slot, time_zone,
+          nudge_intervals_json, digest_times_json, last_digest_slot, last_digest_at, time_zone,
           message_locale, message_templates_json, notify_policy, mediation_min_wait_minutes, updated_at
         )
-        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           ceo_phone = excluded.ceo_phone,
           execution_mode = excluded.execution_mode,
@@ -694,6 +712,7 @@ export class CeoExecutiveSettingsStore {
           nudge_intervals_json = excluded.nudge_intervals_json,
           digest_times_json = excluded.digest_times_json,
           last_digest_slot = excluded.last_digest_slot,
+          last_digest_at = excluded.last_digest_at,
           time_zone = excluded.time_zone,
           message_locale = excluded.message_locale,
           message_templates_json = excluded.message_templates_json,
@@ -710,6 +729,7 @@ export class CeoExecutiveSettingsStore {
         JSON.stringify(nextIntervals),
         JSON.stringify(nextDigestTimes),
         nextDigestSlot,
+        nextDigestAt,
         nextTimeZone,
         nextLocale,
         JSON.stringify(nextTemplates),
@@ -993,6 +1013,8 @@ export class CeoExecutiveSettingsStore {
     missedCommitments?: number;
     deliveryFailureCount?: number;
     lastDeliveryError?: string | null;
+    /** #302: only an explicit clear is allowed; completion time is stamped here, not by callers. */
+    ceoAckAt?: number | null;
   }, now = Date.now()): CeoFollowUpThread | undefined {
     const existing = this.getFollowUpThread(idOrChatId);
     if (!existing) return undefined;
@@ -1009,19 +1031,79 @@ export class CeoExecutiveSettingsStore {
     const missedCommitments = patch.missedCommitments ?? existing.missedCommitments;
     const deliveryFailureCount = patch.deliveryFailureCount ?? existing.deliveryFailureCount;
     const lastDeliveryError = patch.lastDeliveryError !== undefined ? patch.lastDeliveryError : existing.lastDeliveryError;
+    // #302: completion is stamped once, on the transition, and a reopened task forgets it.
+    const completedAt = status === 'completed'
+      ? (existing.status === 'completed' ? existing.completedAt : now)
+      : null;
+    const ceoAckAt = status === 'completed'
+      ? existing.ceoAckAt
+      : (patch.ceoAckAt !== undefined ? patch.ceoAckAt : existing.ceoAckAt);
 
     this.db.prepare(`
       UPDATE ceo_followup_threads
       SET status = ?, state = ?, eta_at = ?, nudge_count = ?, next_nudge_at = ?,
           snoozed_until = ?, blocker_reason = ?, waiting_on_member_id = ?,
-          last_employee_reply_at = ?, check_in_sent_at = ?, missed_commitments = ?, delivery_failure_count = ?, last_delivery_error = ?, updated_at = ?
+          last_employee_reply_at = ?, check_in_sent_at = ?, missed_commitments = ?, delivery_failure_count = ?, last_delivery_error = ?,
+          completed_at = ?, ceo_ack_at = ?, updated_at = ?
       WHERE id = ?
     `).run(
       status, state, etaAt, nudgeCount, nextNudgeAt,
       snoozedUntil, blockerReason, waitingOnMemberId,
-      lastEmployeeReplyAt, checkInSentAt, missedCommitments, deliveryFailureCount, lastDeliveryError, now, existing.id
+      lastEmployeeReplyAt, checkInSentAt, missedCommitments, deliveryFailureCount, lastDeliveryError,
+      completedAt, ceoAckAt, now, existing.id
     );
     return this.getFollowUpThread(existing.id);
+  }
+
+  /**
+   * #302: the CEO has seen this escalation. It leaves the digest's "needs your decision" list
+   * without closing the task, so the employee follow-up itself is untouched.
+   */
+  acknowledgeFollowUpThread(idOrChatId: string, now = Date.now()): boolean {
+    const existing = this.getFollowUpThread(idOrChatId);
+    if (!existing) return false;
+    this.db.prepare('UPDATE ceo_followup_threads SET ceo_ack_at = ?, updated_at = ? WHERE id = ?')
+      .run(now, now, existing.id);
+    return true;
+  }
+
+  /**
+   * #302: the nudge loop's own query. It returns every active thread whose next look is due, with no
+   * row cap, so older due work cannot be hidden behind newer rows. A thread waiting on its check-in
+   * answer carries no next nudge and is included on purpose: its window still has to be evaluated.
+   */
+  listDueFollowUps(now: number): CeoFollowUpThread[] {
+    const rows = this.db.query(
+      `SELECT * FROM ceo_followup_threads
+       WHERE status = 'active' AND ((next_nudge_at IS NOT NULL AND next_nudge_at <= ?) OR check_in_sent_at IS NOT NULL)
+       ORDER BY next_nudge_at IS NULL, next_nudge_at ASC, updated_at ASC`
+    ).all(now);
+    return rows.flatMap((row) => {
+      const mapped = this.mapFollowUpRow(row);
+      return mapped ? [mapped] : [];
+    });
+  }
+
+  /**
+   * #302: the digest's two lists. Completed work is limited to the window since the previous digest;
+   * open work is everything still active and not yet acknowledged by the CEO.
+   */
+  listDigestWindow(sinceMs: number, untilMs: number): { completed: CeoFollowUpThread[]; open: CeoFollowUpThread[] } {
+    const completedRows = this.db.query(
+      `SELECT * FROM ceo_followup_threads
+       WHERE status = 'completed' AND COALESCE(completed_at, updated_at) > ? AND COALESCE(completed_at, updated_at) <= ?
+       ORDER BY COALESCE(completed_at, updated_at) DESC`
+    ).all(sinceMs, untilMs);
+    const openRows = this.db.query(
+      `SELECT * FROM ceo_followup_threads
+       WHERE status = 'active' AND ceo_ack_at IS NULL
+       ORDER BY updated_at DESC`
+    ).all();
+    const mapped = (rows: unknown[]) => rows.flatMap((row) => {
+      const value = this.mapFollowUpRow(row);
+      return value ? [value] : [];
+    });
+    return { completed: mapped(completedRows), open: mapped(openRows) };
   }
 
   private mapFollowUpRow(row: unknown): CeoFollowUpThread | undefined {
@@ -1064,6 +1146,8 @@ export class CeoExecutiveSettingsStore {
       missedCommitments: typeof row.missed_commitments === 'number' ? row.missed_commitments : 0,
       deliveryFailureCount: typeof row.delivery_failure_count === 'number' ? row.delivery_failure_count : 0,
       lastDeliveryError: typeof row.last_delivery_error === 'string' ? row.last_delivery_error : null,
+      completedAt: typeof row.completed_at === 'number' ? row.completed_at : null,
+      ceoAckAt: typeof row.ceo_ack_at === 'number' ? row.ceo_ack_at : null,
       createdAt: typeof row.created_at === 'number' ? row.created_at : 0,
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
     };

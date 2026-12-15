@@ -331,6 +331,17 @@ export function registerCeoExecutiveSettingsRoutes(
     return c.json({ thread: updated, activeThreads: store.listFollowUpThreads() }, 200);
   });
 
+  // #302: the CEO has seen an escalation. It leaves the digest's decision list; the task stays open.
+  app.post(`${PREFIX}/followups/:chatId/acknowledge`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    const idOrChatId = c.req.param('chatId');
+    const thread = store.getFollowUpThread(idOrChatId);
+    if (!thread) return c.json({ error: 'not_found' }, 404);
+    store.acknowledgeFollowUpThread(thread.id);
+    return c.json({ thread: store.getFollowUpThread(thread.id), activeThreads: store.listFollowUpThreads() }, 200);
+  });
+
   app.get(`${PREFIX}/conflicts`, async (c) => {
     const denied = await guard(c);
     if (denied || !store) return denied;
