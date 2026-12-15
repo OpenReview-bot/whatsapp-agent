@@ -6,7 +6,8 @@ import type { SSEBroadcaster } from '../server/sse';
 import { hasApiScope, looksLikeScopedApiKey, normalizeApiScopes } from './api-keys';
 import { evaluateAutomations, interpolateTemplate } from './automation-engine';
 import type { CrmStore } from './crm-store';
-import { exportContactsToCsv, normalizePhoneToChatId, parseContactsCsv } from './csv';
+import { exportContactsToCsv, parseContactsCsv } from './csv';
+import { normalizePhoneToChatId, phoneVariantChatIds } from './phone';
 import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord } from './types';
 import { checkWebhookUrl, normalizeWebhookEvents } from './webhook-dispatcher';
 
@@ -146,8 +147,27 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     }
     const { rows, skipped } = parseContactsCsv(csv);
     let imported = 0;
+    const possibleDuplicates: Array<{ chatId: string; phone?: string; existingChatId: string }> = [];
+    const seenChatIds = new Set<string>();
     for (const row of rows) {
+      // Same canonical number twice in one file (any format): report, don't overwrite.
+      if (seenChatIds.has(row.chatId)) {
+        possibleDuplicates.push({ chatId: row.chatId, phone: row.phone, existingChatId: row.chatId });
+        continue;
+      }
+      seenChatIds.add(row.chatId);
       const existing = memoryStore.getDossier(row.chatId);
+      if (!existing) {
+        // A variant stored form (e.g. legacy trunk-0 JID) already holds this
+        // person: surface it instead of silently creating a second dossier.
+        const variantMatch = phoneVariantChatIds(row.phone ?? row.chatId)
+          .slice(1)
+          .find((variantChatId) => memoryStore.getDossier(variantChatId));
+        if (variantMatch) {
+          possibleDuplicates.push({ chatId: row.chatId, phone: row.phone, existingChatId: variantMatch });
+          continue;
+        }
+      }
       memoryStore.saveDossier({
         chatId: row.chatId,
         name: row.name,
@@ -165,7 +185,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       imported += 1;
     }
     deps.sse?.broadcast('dossier_updated', { imported });
-    return c.json({ imported, skipped });
+    return c.json({ imported, skipped, possibleDuplicates });
   });
 
   // --- Tags ---
@@ -461,6 +481,22 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       return c.json({ error: { code: 'bad_request', message: 'Valid phone or chatId is required' } }, 400);
     }
     const existing = memoryStore.getDossier(normalized.chatId);
+    if (!existing) {
+      const variantMatch = phoneVariantChatIds(normalized.phone ?? normalized.chatId)
+        .slice(1)
+        .map((variantChatId) => memoryStore.getDossier(variantChatId))
+        .find((dossier) => dossier);
+      if (variantMatch) {
+        return c.json(
+          {
+            data: { ...variantMatch, tags: crmStore.getContactTags(variantMatch.chatId).map((t) => t.name) },
+            possibleDuplicate: true,
+            existingChatId: variantMatch.chatId,
+          },
+          200,
+        );
+      }
+    }
     const stageCandidate = parseStage(isRecord(body) ? body.stage : undefined);
     const dossier: ContactDossier = {
       chatId: normalized.chatId,
