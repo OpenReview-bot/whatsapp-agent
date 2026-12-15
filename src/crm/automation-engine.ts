@@ -1,10 +1,13 @@
 import type { ContactDossier, ContactStage } from '../domain/types';
+import type { InteractiveSelection } from '../domain/interactive-message';
 import type { AutomationAction, AutomationRule } from './types';
 
 export interface AutomationEvalInput {
   event: 'inbound_message' | 'new_contact' | 'stage_changed';
   text?: string;
   toStage?: ContactStage;
+  /** #418: tap resolution for this inbound turn, when the customer tapped a choice. */
+  selection?: InteractiveSelection;
 }
 
 export interface AutomationMatch {
@@ -61,6 +64,14 @@ export function matchesRule(rule: AutomationRule, input: AutomationEvalInput): b
   }
 
   if (input.event !== 'inbound_message') return false;
+
+  // #418: only a matched tap is a deterministic selection; stale, expired and
+  // unknown taps must never fire the action a fresh tap would.
+  if (trigger.type === 'interactive_selection') {
+    if (input.selection?.status !== 'matched') return false;
+    return !trigger.selectionIds?.length || trigger.selectionIds.includes(input.selection.selectedId);
+  }
+
   const rawText = (input.text ?? '').slice(0, MAX_EVAL_TEXT_LEN).trim();
   if (!rawText) return false;
 

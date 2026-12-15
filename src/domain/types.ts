@@ -1,3 +1,5 @@
+import type { InteractivePayload, InteractiveSelection } from './interactive-message';
+
 export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
 export type PolicyEffect = 'allow' | 'require_approval' | 'deny';
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
@@ -71,6 +73,10 @@ export interface ChatMessage {
   deliveryState?: 'queued' | 'attempting' | 'uncertain' | 'failed';
   lastAttemptAt?: number;
   nativeMessageId?: string;
+  /** #418: outbound interactive prompt this message carried, when it offered choices. */
+  interactive?: InteractivePayload;
+  /** #418: inbound tap resolution, when the customer answered a prompt by tapping. */
+  interactiveSelection?: InteractiveSelection;
 }
 
 export interface ChatSummary {
@@ -178,6 +184,10 @@ export interface AgentDecision {
   securityAlert?: SecurityAlertTrace;
   /** #333: set when a closing turn was answered by code with a reaction or a couple of words. */
   acknowledgement?: AcknowledgementTrace;
+  /** #418: reply buttons/list to offer with this reply; replyText carries the prompt body. */
+  interactive?: InteractivePayload;
+  /** #418: the matched tap this turn answers, when the customer tapped a choice. */
+  interactiveSelection?: InteractiveSelection;
 }
 
 /** #333: what kind of closing message the customer sent. */
@@ -283,6 +293,8 @@ export interface AgentDraft {
   incomingText: string;
   proposedReply: string;
   sendAsVoiceNote?: boolean;
+  /** #418: interactive prompt held with the draft; approval sends it as choices, not plain text. */
+  interactive?: InteractivePayload;
   reasoning: string;
   confidence: number;
   status: 'pending' | 'approved' | 'rejected' | 'sent';

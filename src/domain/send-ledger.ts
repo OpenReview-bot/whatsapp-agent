@@ -1,4 +1,5 @@
 import { decodeStickerBase64 } from '../agent/media-bounds';
+import { validateInteractivePayload, type InteractivePayload } from './interactive-message';
 import { isRecord } from './sqlite-values';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
@@ -20,8 +21,8 @@ export interface PersistedSendSummary {
   states: Record<SendIntentState, number>;
   oldestUncertainAgeMs: number;
 }
-export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction';
-const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction'];
+export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'interactive';
+const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'interactive'];
 const isSendActionKind = (value: unknown): value is SendActionKind => SEND_ACTION_KINDS.some((kind) => kind === value);
 
 /** #329: a reaction carries one emoji (no spaces, Meta's 32-unit limit) and the message it reacts to. */
@@ -63,7 +64,14 @@ export interface SendIntentInput {
   recipientBinding?: RecipientBinding;
   template?: SendTemplatePayload;
   templateEligibility?: SendTemplateEligibility;
+  /** #418: validated reply-button/list payload; required for interactive intents. */
+  interactive?: InteractivePayload;
   team?: TeamSendProvenance;
+}
+
+export interface SendInteractiveIntentInput extends SendIntentInput {
+  actionKind: 'interactive';
+  interactive: InteractivePayload;
 }
 
 export interface SendTemplateIntentInput extends SendIntentInput {
@@ -174,6 +182,11 @@ const payloadHash = (input: SendIntentInput): string => {
       input.templateEligibility ?? null, input.expiresAt ?? null);
   }
   if (input.actionKind === 'sticker') parts.push(input.stickerBase64);
+  if (input.actionKind === 'interactive') {
+    // Hash the normalized payload so a replay that only differs in padding is the same intent.
+    const validated = validateInteractivePayload(input.interactive);
+    parts.push(validated.ok ? validated.value : input.interactive ?? null);
+  }
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 };
 
@@ -320,8 +333,12 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team } = data;
+    const { text, stickerBase64, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, interactive, team } = data;
+    const validatedInteractive = actionKind === 'interactive' ? validateInteractivePayload(interactive) : undefined;
     if (typeof text !== 'string' ||
+        (actionKind === 'interactive'
+          ? (!validatedInteractive?.ok || validatedInteractive.value.body !== text)
+          : interactive !== undefined) ||
         (stickerBase64 !== undefined && typeof stickerBase64 !== 'string') ||
         (actionKind === 'sticker' ? (sourceKind !== 'ui' || !decodeStickerBase64(stickerBase64)) : stickerBase64 !== undefined) ||
         (replyToMessageId !== undefined && typeof replyToMessageId !== 'string') ||
@@ -344,6 +361,7 @@ export class SendLedger {
       actionKind,
       chatId: readText(row, 'chat_id'),
       text, stickerBase64, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility,
+      ...(validatedInteractive?.ok ? { interactive: validatedInteractive.value } : {}),
       ...(isTeamSendProvenance(team) ? { team } : {}),
       policyRevision: readNumber(row, 'policy_revision'),
       expiresAt: row.expires_at === null ? undefined : readNumber(row, 'expires_at'),
@@ -364,6 +382,27 @@ export class SendLedger {
 
   getIntent(id: string): SendIntent | undefined {
     const row = this.db.prepare('SELECT * FROM send_intents WHERE id = ? LIMIT 1').get(id);
+    return row ? this.rowToIntent(row) : undefined;
+  }
+
+  /** #418: the intent behind a provider message id, for tap-to-prompt resolution. */
+  getByNativeMessageId(chatId: string, nativeMessageId: string): SendIntent | undefined {
+    if (!chatId || !nativeMessageId) return undefined;
+    const row = this.db.prepare(`
+      SELECT * FROM send_intents WHERE chat_id=? AND native_message_id=?
+      ORDER BY created_at DESC LIMIT 1
+    `).get(chatId, nativeMessageId);
+    return row ? this.rowToIntent(row) : undefined;
+  }
+
+  /** #418: the newest interactive prompt the transport accepted for a chat. */
+  latestInteractivePrompt(chatId: string): SendIntent | undefined {
+    const row = this.db.prepare(`
+      SELECT * FROM send_intents
+      WHERE chat_id=? AND action_kind='interactive' AND native_message_id IS NOT NULL
+        AND state IN ('accepted', 'delivered', 'read')
+      ORDER BY created_at DESC, updated_at DESC LIMIT 1
+    `).get(chatId);
     return row ? this.rowToIntent(row) : undefined;
   }
 
@@ -400,6 +439,19 @@ export class SendLedger {
     } else if (input.template || input.templateEligibility) {
       throw new Error('Template data requires a template intent');
     }
+    let normalizedInteractive: InteractivePayload | undefined;
+    if (input.actionKind === 'interactive') {
+      const validated = validateInteractivePayload(input.interactive);
+      if (!validated.ok) {
+        throw new Error(`Invalid interactive payload: ${validated.errors.map((e) => `${e.field}: ${e.message}`).join('; ')}`);
+      }
+      if (input.text !== validated.value.body) {
+        throw new Error('Interactive intent text must be the prompt body');
+      }
+      normalizedInteractive = validated.value;
+    } else if (input.interactive !== undefined) {
+      throw new Error('Interactive payload requires an interactive intent');
+    }
     if (!Number.isSafeInteger(input.sourceRevision) || !Number.isSafeInteger(input.policyRevision)) {
       throw new Error('Invalid send intent revision');
     }
@@ -419,6 +471,7 @@ export class SendLedger {
         recipientBinding: input.recipientBinding,
         template: input.template,
         templateEligibility: input.templateEligibility,
+        interactive: normalizedInteractive,
         team: input.team
       }),
       input.policyRevision, now, now, input.expiresAt ?? null, batch?.batchId ?? null, batch?.batchOrdinal ?? null
@@ -762,7 +815,8 @@ export class SendLedger {
    */
   approveDraft(
     draftId: string, text: string, policyRevision: number, now = Date.now(),
-    actionKind: SendActionKind = 'text', recipientBinding?: RecipientBinding, parts?: string[]
+    actionKind: SendActionKind = 'text', recipientBinding?: RecipientBinding, parts?: string[],
+    interactive?: InteractivePayload
   ): { created: boolean; intent?: SendIntent; intents?: SendIntent[] } {
     return this.atomic(() => {
       const result = this.db.prepare('SELECT id, chat_id, incoming_message_id, status FROM drafts WHERE id=?').get(draftId);
@@ -771,8 +825,10 @@ export class SendLedger {
       const identity: SendIntentInput = {
         sourceKind: 'draft', sourceId: draftId, sourceRevision: 1,
         actionKind, chatId: readText(row, 'chat_id'),
-        text, replyToMessageId: readText(row, 'incoming_message_id'), policyRevision,
-        recipientBinding
+        text: actionKind === 'interactive' && interactive ? interactive.body : text,
+        replyToMessageId: readText(row, 'incoming_message_id'), policyRevision,
+        recipientBinding,
+        ...(actionKind === 'interactive' && interactive ? { interactive } : {})
       };
       if (readText(row, 'status') !== 'pending') {
         return { created: false, intent: this.getBySource(identity) };

@@ -11,5 +11,8 @@ export const isModeratorIntent = (value: unknown): value is ModeratorIntent =>
 /** #333: closing turns answered in code; the model is not offered this intent. */
 export const ACKNOWLEDGEMENT_INTENT = 'acknowledgement';
 
-/** Intents a policy rule may name: every offered intent, acknowledgements, or '*' for all of them. */
-export const POLICY_RULE_INTENTS: readonly string[] = [...MODERATOR_INTENTS, ACKNOWLEDGEMENT_INTENT, '*'];
+/** #418: a matched interactive tap; the selection id is the intent, never a model guess. */
+export const INTERACTIVE_SELECTION_INTENT = 'interactive_selection';
+
+/** Intents a policy rule may name: every offered intent, code-answered intents, or '*' for all of them. */
+export const POLICY_RULE_INTENTS: readonly string[] = [...MODERATOR_INTENTS, ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, '*'];

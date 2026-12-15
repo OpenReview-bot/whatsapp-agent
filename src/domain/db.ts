@@ -1,4 +1,5 @@
 import { isRecord } from './sqlite-values';
+import { isInteractiveSelection, validateInteractivePayload, type InteractivePayload, type InteractiveSelection } from './interactive-message';
 import { EXECUTIVE_DRAFT_PURPOSES } from './types';
 import type { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -152,6 +153,21 @@ function decodeChat(value: unknown): ChatSummary {
   };
 }
 
+/** #418: interactive prompt/selection persisted beside a message; invalid JSON reads as absent. */
+function decodeInteractive(value: unknown): { interactive?: InteractivePayload; interactiveSelection?: InteractiveSelection } {
+  if (!isRecord(value)) return {};
+  const validated = value.payload === undefined ? undefined : validateInteractivePayload(value.payload);
+  return {
+    ...(validated?.ok ? { interactive: validated.value } : {}),
+    ...(isInteractiveSelection(value.selection) ? { interactiveSelection: value.selection } : {})
+  };
+}
+
+function encodeInteractive(msg: ChatMessage): string | null {
+  if (!msg.interactive && !msg.interactiveSelection) return null;
+  return JSON.stringify({ payload: msg.interactive, selection: msg.interactiveSelection });
+}
+
 function decodeMessage(value: unknown): ChatMessage {
   const row = sqliteRow(value);
   const quote = parseJson(optionalText(row, 'quoted_json'));
@@ -168,19 +184,22 @@ function decodeMessage(value: unknown): ChatMessage {
     quotedMessage: isQuotedMessage(quote) ? quote : undefined,
     reactions: stringArray(parseJson(optionalText(row, 'reactions_json'))),
     transcription: optionalText(row, 'transcription'),
-    status: row.status === null ? undefined : enumColumn(row, 'status', 'pending', 'sent', 'delivered', 'read')
+    status: row.status === null ? undefined : enumColumn(row, 'status', 'pending', 'sent', 'delivered', 'read'),
+    ...decodeInteractive(parseJson(optionalText(row, 'interactive_json')))
   };
 }
 
 function decodeDraft(value: unknown): AgentDraft {
   const row = sqliteRow(value);
   const toolCall = parseJson(optionalText(row, 'tool_call'));
+  const interactive = decodeInteractive(parseJson(optionalText(row, 'interactive_json'))).interactive;
   return {
     id: textColumn(row, 'id'),
     chatId: textColumn(row, 'chat_id'),
     incomingMessageId: textColumn(row, 'incoming_message_id'),
     incomingText: textColumn(row, 'incoming_text'),
     proposedReply: textColumn(row, 'proposed_reply'),
+    ...(interactive ? { interactive } : {}),
     reasoning: textColumn(row, 'reasoning'),
     confidence: numberColumn(row, 'confidence'),
     status: enumColumn(row, 'status', 'pending', 'approved', 'rejected', 'sent'),
@@ -289,6 +308,11 @@ export class SqliteStore {
           db.query(`UPDATE drafts SET executive = json_object('purpose', ?, 'employeeChatId', chat_id)
             WHERE executive IS NULL AND substr(id, 1, ?) = ?`).run(purpose, prefix.length, prefix);
         }
+      } },
+      // #418: interactive prompts and tap selections persist beside their messages and drafts.
+      { version: 3, name: 'interactive_messages', up: (db) => {
+        addColumnIfMissing(db, 'messages', 'interactive_json', 'interactive_json TEXT');
+        addColumnIfMissing(db, 'drafts', 'interactive_json', 'interactive_json TEXT');
       } },
     ]);
   }
@@ -525,15 +549,16 @@ export class SqliteStore {
     const stmt = this.db.prepare(`
       INSERT INTO messages (
         id, chat_id, sender, sender_name, text, timestamp, is_from_me,
-        type, reply_to_id, quoted_json, reactions_json, transcription, status
+        type, reply_to_id, quoted_json, reactions_json, transcription, status, interactive_json
       ) VALUES (
         $id, $chat_id, $sender, $sender_name, $text, $timestamp, $is_from_me,
-        $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status
+        $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $interactive_json
       )
       ON CONFLICT(id) DO UPDATE SET
         reactions_json = excluded.reactions_json,
         status = excluded.status,
-        transcription = COALESCE(excluded.transcription, messages.transcription);
+        transcription = COALESCE(excluded.transcription, messages.transcription),
+        interactive_json = COALESCE(excluded.interactive_json, messages.interactive_json);
     `);
 
     stmt.run({
@@ -549,7 +574,8 @@ export class SqliteStore {
       $quoted_json: msg.quotedMessage ? JSON.stringify(msg.quotedMessage) : null,
       $reactions_json: msg.reactions && msg.reactions.length > 0 ? JSON.stringify(msg.reactions) : null,
       $transcription: msg.transcription ?? null,
-      $status: messageStatus ?? null
+      $status: messageStatus ?? null,
+      $interactive_json: encodeInteractive(msg)
     });
 
     // Automatically update or create chat summary
@@ -775,12 +801,13 @@ export class SqliteStore {
   // --- Drafts ---
   saveDraft(draft: AgentDraft) {
     const stmt = this.db.prepare(`
-      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive)
-      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive)
+      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, interactive_json)
+      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $interactive_json)
       ON CONFLICT(id) DO UPDATE SET
         proposed_reply = excluded.proposed_reply,
         status = excluded.status,
-        tool_call = excluded.tool_call;
+        tool_call = excluded.tool_call,
+        interactive_json = excluded.interactive_json;
     `);
 
     stmt.run({
@@ -794,7 +821,8 @@ export class SqliteStore {
       $status: draft.status,
       $created_at: draft.createdAt,
       $tool_call: draft.toolCall ? JSON.stringify(draft.toolCall) : null,
-      $executive: draft.executive ? JSON.stringify(draft.executive) : null
+      $executive: draft.executive ? JSON.stringify(draft.executive) : null,
+      $interactive_json: draft.interactive ? JSON.stringify({ payload: draft.interactive }) : null
     });
   }
 

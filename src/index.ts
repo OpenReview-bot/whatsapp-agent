@@ -33,6 +33,7 @@ import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
 import type { SendIntent } from './domain/send-ledger';
+import { validateInteractivePayload } from './domain/interactive-message';
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
@@ -317,8 +318,19 @@ export async function createFableWhatsAppAgent(options: {
         isFromMe: false,
         type: 'text',
         replyToId: burst.replyToId,
-        quotedMessage: burst.quotedMessage
+        quotedMessage: burst.quotedMessage,
+        ...(burst.interactiveSelection ? { interactiveSelection: burst.interactiveSelection } : {})
       };
+
+      // #418: a typed answer to the latest prompt (Baileys numbered fallback, or
+      // a typed number on Meta) resolves to the same deterministic selection a
+      // native tap would, before automations or the moderator see the turn.
+      if (!fusedMsg.interactiveSelection) {
+        const textSelection = deferredServices.sendIntents?.resolveInteractiveTextReply(
+          fusedMsg.chatId, fusedMsg.text ?? '', fusedMsg.timestamp
+        );
+        if (textSelection) fusedMsg.interactiveSelection = textSelection;
+      }
 
       logEvent('info', 'burst_fused', describeBurst(fusedMsg));
 
@@ -335,6 +347,25 @@ export async function createFableWhatsAppAgent(options: {
             chatId: fusedMsg.chatId,
             text: fusedMsg.text ?? '',
             isNewContact,
+            selection: fusedMsg.interactiveSelection,
+            sendInteractive: async (targetChatId, payload) => {
+              const sendIntents = deferredServices.sendIntents;
+              if (!sendIntents) return;
+              const replyIdx = ++autoReplyIndex;
+              await rateLimiter.enqueue(targetChatId, async () => {
+                await sendIntents.sendInteractive({
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:automation-interactive:${replyIdx}`,
+                  sourceRevision: 1,
+                  actionKind: 'interactive',
+                  chatId: targetChatId,
+                  text: payload.body,
+                  interactive: payload,
+                  policyRevision: moderatorAgent.getPolicy().version
+                });
+                sse.broadcast('chat_updated', { chatId: targetChatId });
+              });
+            },
             sendText: async (targetChatId, text) => {
               const sendIntents = deferredServices.sendIntents;
               if (!sendIntents) return;
@@ -427,6 +458,31 @@ export async function createFableWhatsAppAgent(options: {
             if (!replyText) {
               sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
               return;
+            }
+
+            // #418: an offered prompt goes out as choices (native on Meta,
+            // numbered text on Baileys), with the final reply text as its body.
+            if (result.decision.interactive) {
+              const validated = validateInteractivePayload({ ...result.decision.interactive, body: replyText });
+              if (validated.ok) {
+                const interactiveResult = await sendIntents.sendInteractive({
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:interactive`,
+                  sourceRevision: 1,
+                  actionKind: 'interactive',
+                  chatId: fusedMsg.chatId,
+                  text: validated.value.body,
+                  interactive: validated.value,
+                  replyToMessageId: fusedMsg.id,
+                  policyRevision: moderatorAgent.getPolicy().version
+                });
+                if (!['accepted', 'delivered', 'read'].includes(interactiveResult.intent.state)) {
+                  logEvent('warn', 'interactive_delivery_pending', { state: interactiveResult.intent.state });
+                }
+                sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+                return;
+              }
+              logEvent('warn', 'interactive_prompt_dropped', { reason: 'final reply text broke Meta caps; sending text' });
             }
 
             // 2. Decide between Voice Note (PTT) vs Split Text Bubbles
@@ -715,6 +771,38 @@ export async function createFableWhatsAppAgent(options: {
       });
       return;
     }
+    if (event.kind === 'interactive_tap') {
+      // #418: a redelivered tap is already stored; its durable job (or its
+      // completion) owns the turn, so resolution must not run twice.
+      if (memoryStore.getMessage(event.chatId, event.nativeMessageId)) return;
+      const selection = sendIntents.resolveInteractiveTap(
+        event.chatId, event.tap, event.contextMessageId, event.timestampMs
+      );
+      logEvent('info', 'meta_interactive_tap', {
+        chat: hashChatId(event.chatId), status: selection.status, selectionId: selection.selectedId
+      });
+      await handleInboundMessage({
+        id: event.nativeMessageId,
+        chatId: event.chatId,
+        sender: event.chatId,
+        text: selection.selectedTitle,
+        timestamp: event.timestampMs,
+        isFromMe: false,
+        type: 'text',
+        interactiveSelection: selection,
+        ...(event.contextMessageId ? { replyToId: event.contextMessageId } : {})
+      }, {
+        historical: false,
+        replyContext: event.replyContext ?? 'standalone',
+        provenance: brandId ? {
+          provider: 'meta-cloud',
+          providerMessageId: event.nativeMessageId,
+          transportAccountId: metaConfig.phoneNumberId,
+          brandId
+        } : undefined
+      });
+      return;
+    }
     if (event.kind === 'inbound_text') {
       await handleInboundMessage({
         id: event.nativeMessageId,
@@ -854,6 +942,10 @@ export async function createFableWhatsAppAgent(options: {
       return metaClient.sendText({ to: chatId, text, lastInboundAtMs: lastInboundAtMs(chatId) });
     },
     sendReaction: sendChatReaction,
+    // #418: native choices on Meta Cloud; Baileys keeps the numbered-text fallback.
+    sendInteractive: metaClient
+      ? (chatId, payload) => metaClient.sendInteractive({ to: chatId, payload, lastInboundAtMs: lastInboundAtMs(chatId) })
+      : undefined,
     sendSticker: transportMode === 'baileys' && whatsappClient
       ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
       : undefined,

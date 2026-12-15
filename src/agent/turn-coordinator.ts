@@ -117,6 +117,12 @@ export class AgentTurnCoordinator {
     return { decision, draftCreated, shouldSendImmediately: false };
   }
   private async process(message:ChatMessage):Promise<DecisionResult>{
+    // #418: a matched tap already carries its deterministic intent. Command
+    // parsing, planning, sales and operator lanes must not reinterpret the
+    // tapped title as free text; the moderator answers the selection itself.
+    if (message.interactiveSelection?.status === 'matched' && !message.isFromMe) {
+      return this.deps.moderator.processInboundMessage(message);
+    }
     if (this.deps.ceoCommand && !message.isFromMe) {
       try {
         const ceoDecision = await this.deps.ceoCommand.tryHandle(message);

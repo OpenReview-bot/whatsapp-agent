@@ -14,6 +14,7 @@ import { selectVoiceProfile, VoiceCreationError, type VoiceSynthesizer } from '.
 import type { MemoryStore } from '../domain/memory-store';
 import { resolveDataDir } from '../domain/data-dir';
 import { isValidReaction } from '../domain/send-ledger';
+import { renderInteractiveSummary, validateInteractivePayload } from '../domain/interactive-message';
 import { SendIntentService } from '../domain/send-intent-service';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatMessage } from '../domain/types';
@@ -668,11 +669,14 @@ export function createApiServer(deps: ApiDependencies): Hono {
         sendIntentId: intent.id,
         chatId: intent.chatId,
         sender: 'me',
-        text: intent.text,
+        text: intent.actionKind === 'interactive' && intent.interactive
+          ? renderInteractiveSummary(intent.interactive)
+          : intent.text,
         timestamp: intent.createdAt,
         isFromMe: true,
         type: intent.actionKind === 'voice' ? 'audio' : 'text',
         replyToId: intent.replyToMessageId,
+        ...(intent.actionKind === 'interactive' && intent.interactive ? { interactive: intent.interactive } : {}),
         status: 'pending',
         deliveryState: intent.state === 'queued' || intent.state === 'attempting' || intent.state === 'uncertain' || intent.state === 'failed' ? intent.state : undefined,
         lastAttemptAt: lastAttemptMap.get(intent.id),
@@ -714,6 +718,51 @@ export function createApiServer(deps: ApiDependencies): Hono {
         intentId: result.intent.id,
         state: result.intent.state,
         message: result.message,
+        needsReconciliation: result.intent.state === 'uncertain'
+      };
+      return success ? c.json(payload) : c.json(payload, 202);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const name = error instanceof Error ? error.name : '';
+      return c.json({ error: msg }, name === 'SendIntentConflictError' ? 409 : 500);
+    }
+  });
+
+  // #418: owner-sent reply buttons/list through the same send ledger. Meta Cloud
+  // delivers native choices; Baileys delivers the numbered-text fallback.
+  app.post('/api/chats/:chatId/interactive', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body)) return c.json({ error: 'Interactive payload is required' }, 400);
+    const validated = validateInteractivePayload(body.interactive);
+    if (!validated.ok) {
+      return c.json({
+        error: 'Invalid interactive payload',
+        errors: validated.errors.map((e) => `${e.field}: ${e.message}`)
+      }, 400);
+    }
+    try {
+      const result = await getDelivery().sendInteractive({
+        sourceKind: 'ui',
+        sourceId: String(body.clientMutationId || c.req.header('Idempotency-Key') || crypto.randomUUID()),
+        sourceRevision: Number(body.sourceRevision ?? 1),
+        actionKind: 'interactive',
+        chatId,
+        text: validated.value.body,
+        interactive: validated.value,
+        replyToMessageId: typeof body.replyToMessageId === 'string' ? body.replyToMessageId : undefined,
+        policyRevision: 1
+      });
+      const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
+      const payload = {
+        success,
+        intentId: result.intent.id,
+        state: result.intent.state,
+        message: result.message,
+        deliveryMode: result.interactiveDelivery,
         needsReconciliation: result.intent.state === 'uncertain'
       };
       return success ? c.json(payload) : c.json(payload, 202);

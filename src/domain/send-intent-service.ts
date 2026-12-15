@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto';
 import type { TeamDeliveryVerifier } from '../agent/team-coordinator/delivery';
 import type { MemoryStore } from './memory-store';
 import type { ChatMessage } from './types';
-import type { SendIntent, SendIntentInput, SendTemplateIntentInput, SendTemplatePayload } from './send-ledger';
+import type { SendIntent, SendIntentInput, SendInteractiveIntentInput, SendTemplateIntentInput, SendTemplatePayload } from './send-ledger';
+import {
+  parseInteractiveTextReply, renderInteractiveFallbackText, renderInteractiveSummary,
+  resolveInteractiveTap, validateInteractivePayload,
+  type InteractivePayload, type InteractiveSelection, type InteractiveTap
+} from './interactive-message';
 import { RecipientBindingChangedError } from '../identity/contact-directory';
 import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import type { DiagnosticsCore, DiagnosticStage, DiagnosticOutcome, ReceiptState } from '../observability/diagnostics-core';
@@ -17,6 +22,8 @@ const draftIdOf = (sourceId: string) => sourceId.replace(/:part-\d+-of-\d+$/, ''
 export interface SendResult {
   intent: SendIntent;
   message?: ChatMessage;
+  /** #418: how an interactive prompt reached the customer; absent for other actions. */
+  interactiveDelivery?: 'interactive' | 'text_fallback';
 }
 
 type SendText = (
@@ -26,6 +33,8 @@ type SendText = (
 ) => Promise<{ messageId: string }>;
 
 type SendReaction = (chatId: string, targetMessageId: string, emoji: string) => Promise<{ messageId: string }>;
+
+type SendInteractive = (chatId: string, payload: InteractivePayload) => Promise<{ messageId: string }>;
 
 type SendVoice = (
   chatId: string,
@@ -99,6 +108,8 @@ export class SendIntentService {
     sendVoice?: SendVoice;
     sendSticker?: SendVoice;
     sendReaction?: SendReaction;
+    /** #418: native interactive adapter (Meta Cloud). Absent means numbered-text fallback. */
+    sendInteractive?: SendInteractive;
     sendTemplate?: (input: MetaTemplateTransportRequest) => Promise<{ messageId: string }>;
     verifyTemplateEligibility?: (intent: SendIntent, now: number) => Promise<VerifiedTemplateAuthorization>;
     verifyTeamDelivery?: TeamDeliveryVerifier;
@@ -155,6 +166,75 @@ export class SendIntentService {
     const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient(input));
     if (created) this.observeCreated(intent);
     return this.dispatch(intent.id);
+  }
+
+  /**
+   * #418: sends reply buttons or a list through the ledger like every outbound.
+   * Meta Cloud delivers native choices; without the adapter the same validated
+   * payload goes out as numbered text the customer can answer deterministically.
+   */
+  async sendInteractive(input: SendInteractiveIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'interactive' || input.sourceKind === 'team') {
+      throw new Error('Interactive delivery requires a non-team interactive intent');
+    }
+    const validated = validateInteractivePayload(input.interactive);
+    if (!validated.ok) {
+      throw new Error(`Invalid interactive payload: ${validated.errors.map((e) => `${e.field}: ${e.message}`).join('; ')}`);
+    }
+    this.requireAutopilotMode(input);
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
+      ...input, text: validated.value.body, interactive: validated.value
+    }));
+    if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
+  /**
+   * #418: resolves a Meta tap against the prompt it names. The originating
+   * prompt is the ledger intent behind the tapped message; a tap naming an
+   * older prompt than the latest one is stale and must not act.
+   */
+  resolveInteractiveTap(chatId: string, tap: InteractiveTap, contextMessageId: string | undefined, nowMs: number): InteractiveSelection {
+    const ledger = this.options.memoryStore.getSendLedger();
+    const latest = ledger.latestInteractivePrompt(chatId);
+    const originating = contextMessageId ? ledger.getByNativeMessageId(chatId, contextMessageId) : undefined;
+    const promptIntent = originating?.actionKind === 'interactive' && originating.interactive
+      ? originating
+      : !contextMessageId ? latest : undefined;
+    return resolveInteractiveTap({
+      tap,
+      prompt: promptIntent?.interactive ? {
+        intentId: promptIntent.id,
+        nativeMessageId: promptIntent.nativeMessageId,
+        payload: promptIntent.interactive,
+        sentAtMs: promptIntent.updatedAt,
+        isLatest: latest?.id === promptIntent.id
+      } : null,
+      contextMessageId,
+      nowMs
+    });
+  }
+
+  /**
+   * #418: a plain text answer to the latest prompt (the Baileys fallback, or a
+   * typed number on Meta) resolves to the same deterministic selection a tap
+   * would. Unmatched or expired prompts leave the text to ordinary handling.
+   */
+  resolveInteractiveTextReply(chatId: string, text: string, nowMs: number): InteractiveSelection | undefined {
+    const latest = this.options.memoryStore.getSendLedger().latestInteractivePrompt(chatId);
+    if (!latest?.interactive) return undefined;
+    const choice = parseInteractiveTextReply(text, latest.interactive);
+    if (!choice) return undefined;
+    const selection = resolveInteractiveTap({
+      tap: { tapKind: 'text_fallback', selectedId: choice.id, selectedTitle: choice.title },
+      prompt: {
+        intentId: latest.id, nativeMessageId: latest.nativeMessageId,
+        payload: latest.interactive, sentAtMs: latest.updatedAt, isLatest: true
+      },
+      contextMessageId: latest.nativeMessageId,
+      nowMs
+    });
+    return selection.status === 'matched' ? selection : undefined;
   }
 
   async sendTemplate(input: SendTemplateIntentInput): Promise<SendResult> {
@@ -377,6 +457,21 @@ export class SendIntentService {
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendReaction(destination, intent.replyToMessageId, intent.text);
+      } else if (intent.actionKind === 'interactive') {
+        if (!intent.interactive) throw new Error('Interactive payload unavailable');
+        const destination = this.destinationFor(intent);
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) {
+          return this.result(this.requireIntent(intent.id));
+        }
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        // Meta Cloud sends native choices; Baileys sends the same choices as
+        // numbered text, which resolveInteractiveTextReply parses back.
+        sent = this.options.sendInteractive
+          ? await this.options.sendInteractive(destination, intent.interactive)
+          : await this.options.sendText(destination, renderInteractiveFallbackText(intent.interactive), {
+              replyToMessageId: intent.replyToMessageId
+            });
       } else if (intent.actionKind === 'template') {
         const policy = await this.verifyTemplate(intent, Date.now());
         const destination = this.destinationFor(intent);
@@ -430,6 +525,18 @@ export class SendIntentService {
       const explicitPreNetwork = !whatsappCallMayHaveStarted ||
         (typeof error === 'object' && error !== null && 'code' in error &&
           (error.code === 'WHATSAPP_NOT_CONNECTED' || error.code === 'WHATSAPP_NOT_SENT'));
+      if (explicitPreNetwork && intent.actionKind === 'interactive' &&
+          typeof error === 'object' && error !== null && 'code' in error && error.code === 'WHATSAPP_NOT_SENT') {
+        // A prompt the transport proved unsent (closed window, invalid payload)
+        // is terminal: retrying seconds later cannot reopen the window, and a
+        // stale prompt arriving late would offer choices out of context. A
+        // disconnected fallback transport (WHATSAPP_NOT_CONNECTED) still retries.
+        const failed = ledger.failAttempt(intent.id, attempt.id, 'interactive_not_sent');
+        if (failed) {
+          this.notify(failed);
+          return this.result(failed);
+        }
+      }
       if (explicitPreNetwork && intent.actionKind === 'reaction') {
         // A reaction that missed its moment is worse than none: never queue it for later.
         const failed = ledger.failAttempt(intent.id, attempt.id, 'reaction_not_sent');
@@ -496,7 +603,8 @@ export class SendIntentService {
       // Historical approvals are read-only acknowledgements, even if aliases changed.
       const existing = this.options.memoryStore.getSendLedger().approveDraft(
         draftId, text?.trim() || draft.proposedReply, policyRevision, Date.now(),
-        asVoice ? 'voice' : 'text'
+        asVoice ? 'voice' : draft.interactive ? 'interactive' : 'text', undefined, undefined,
+        !asVoice ? draft.interactive : undefined
       );
       return { created: false, result: existing.intent ? this.result(existing.intent) : undefined };
     }
@@ -510,12 +618,19 @@ export class SendIntentService {
       jid: draft.chatId
     });
     const replyText = text?.trim() || draft.proposedReply;
+    // #418: a draft holding an interactive prompt approves as choices, with the
+    // owner's edited text as the prompt body. An edit that breaks Meta's caps
+    // falls back to a plain text draft rather than failing the approval.
+    const interactive = !asVoice && draft.interactive
+      ? validateInteractivePayload({ ...draft.interactive, body: replyText })
+      : undefined;
+    const interactivePayload = interactive?.ok ? interactive.value : undefined;
     // Text drafts go out as the same WhatsApp bubbles an autopilot reply would ("|||" markers,
     // paragraphs, long replies); a voice note carries the whole reply as one recording.
-    const parts = asVoice ? undefined : draftSplitter.split(replyText);
+    const parts = asVoice || interactivePayload ? undefined : draftSplitter.split(replyText);
     const claim = this.options.memoryStore.getSendLedger().approveDraft(
       draftId, replyText, policyRevision, Date.now(),
-      asVoice ? 'voice' : 'text', recipientBinding, parts
+      asVoice ? 'voice' : interactivePayload ? 'interactive' : 'text', recipientBinding, parts, interactivePayload
     );
     if (!claim.intent) return { created: false };
     if (!claim.created) return { created: false, result: this.result(claim.intent) };
@@ -547,6 +662,7 @@ export class SendIntentService {
       actionKind: original.actionKind,
       chatId: original.chatId,
       text: original.text,
+      interactive: original.interactive,
       stickerBase64: original.stickerBase64,
       replyToMessageId: original.replyToMessageId,
       policyRevision: original.policyRevision,
@@ -577,7 +693,12 @@ export class SendIntentService {
   }
 
   private result(intent: SendIntent): SendResult {
-    if (!intent.nativeMessageId || intent.sourceKind === 'team' || intent.actionKind === 'reaction') return { intent };
+    const interactiveDelivery = intent.actionKind === 'interactive'
+      ? (this.options.sendInteractive ? 'interactive' as const : 'text_fallback' as const)
+      : undefined;
+    if (!intent.nativeMessageId || intent.sourceKind === 'team' || intent.actionKind === 'reaction') {
+      return { intent, ...(interactiveDelivery ? { interactiveDelivery } : {}) };
+    }
     let message = this.options.memoryStore.getMessage(intent.chatId, intent.nativeMessageId);
     if (!message) {
       message = this.options.memoryStore.addMessage({
@@ -588,12 +709,15 @@ export class SendIntentService {
           ? `🎵 [رسالة صوتية صادرة: ${intent.text}]`
           : intent.actionKind === 'template'
             ? `[Meta template: ${intent.template?.name ?? 'approved'}]`
-            : intent.text,
+            : intent.actionKind === 'interactive' && intent.interactive
+              ? renderInteractiveSummary(intent.interactive)
+              : intent.text,
         transcription: intent.actionKind === 'voice' ? intent.text : undefined,
         timestamp: intent.updatedAt,
         isFromMe: true,
         type: intent.actionKind === 'voice' ? 'audio' : 'text',
         replyToId: intent.replyToMessageId,
+        ...(intent.actionKind === 'interactive' && intent.interactive ? { interactive: intent.interactive } : {}),
         status: intent.state === 'read' ? 'read' : intent.state === 'delivered' ? 'delivered' : 'sent'
       });
       this.options.publish?.('new_message', message);
@@ -605,7 +729,7 @@ export class SendIntentService {
       this.observeReceipt(caughtUp, caughtUp.state === 'read' ? 'read' : 'delivered');
       this.notify(caughtUp);
     }
-    return { intent: caughtUp ?? intent, message };
+    return { intent: caughtUp ?? intent, message, ...(interactiveDelivery ? { interactiveDelivery } : {}) };
   }
 
   /** Metrics are advisory and must never change the persisted send result. */

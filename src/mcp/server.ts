@@ -4,6 +4,7 @@ import {
   ListToolsRequestSchema
 } from '@modelcontextprotocol/sdk/types.js';
 import { SendIntentService } from '../domain/send-intent-service';
+import { validateInteractivePayload } from '../domain/interactive-message';
 import { UserMemoryManager } from '../domain/user-memory';
 import { buildTemporalEnvelope, clockTruth } from '../ai/temporal-guard';
 import { isRecord, isStringRecord } from './records';
@@ -272,6 +273,68 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               }
             },
             required: ['chatId', 'messageId', 'emoji']
+          }
+        },
+        {
+          name: 'whatsapp_send_interactive',
+          description: 'Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys sends numbered text the customer can answer by number, title, or id). Taps return as deterministic interactive_selection intents.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: {
+                type: 'string',
+                description: 'WhatsApp Chat JID'
+              },
+              interactive: {
+                type: 'object',
+                description: 'Buttons: {kind:"buttons", body, header?, footer?, buttons:[{id, title}]} (1-3 buttons, title ≤20 chars, body ≤1024). List: {kind:"list", body, buttonLabel, sections:[{title?, rows:[{id, title, description?}]}]} (≤10 rows total, row title ≤24). Ids must be unique.',
+                properties: {
+                  kind: { type: 'string', enum: ['buttons', 'list'] },
+                  body: { type: 'string' },
+                  header: { type: 'string' },
+                  footer: { type: 'string' },
+                  buttons: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: { id: { type: 'string' }, title: { type: 'string' } },
+                      required: ['id', 'title']
+                    }
+                  },
+                  buttonLabel: { type: 'string' },
+                  sections: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        title: { type: 'string' },
+                        rows: {
+                          type: 'array',
+                          items: {
+                            type: 'object',
+                            properties: {
+                              id: { type: 'string' }, title: { type: 'string' }, description: { type: 'string' }
+                            },
+                            required: ['id', 'title']
+                          }
+                        }
+                      },
+                      required: ['rows']
+                    }
+                  }
+                },
+                required: ['kind', 'body']
+              },
+              replyToMessageId: {
+                type: 'string',
+                description: 'Optional ID of the message to quote/reply to'
+              },
+              mutationId: {
+                type: 'string',
+                description: 'Stable mutation ID for safe retries of this send action'
+              }
+            },
+            required: ['chatId', 'interactive']
           }
         },
         {
@@ -763,6 +826,42 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
             text: JSON.stringify({
               intentId: result.intent.id,
               state: result.intent.state,
+              needsReconciliation: result.intent.state === 'uncertain'
+            })
+          }]
+        };
+      }
+
+      case 'whatsapp_send_interactive': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const validated = validateInteractivePayload(args?.interactive);
+        if (!validated.ok) {
+          throw new Error(`Invalid interactive payload: ${validated.errors.map((e) => `${e.field}: ${e.message}`).join('; ')}`);
+        }
+        const replyToMessageId = optionalString(args?.replyToMessageId, 'replyToMessageId') || undefined;
+        const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const result = await getDelivery().sendInteractive({
+          sourceKind: 'mcp',
+          sourceId: mutationId,
+          sourceRevision: 1,
+          actionKind: 'interactive',
+          chatId,
+          text: validated.value.body,
+          interactive: validated.value,
+          replyToMessageId,
+          policyRevision: 1
+        });
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              intentId: result.intent.id,
+              state: result.intent.state,
+              messageId: result.intent.nativeMessageId ?? null,
+              deliveryMode: result.interactiveDelivery ?? null,
               needsReconciliation: result.intent.state === 'uncertain'
             })
           }]

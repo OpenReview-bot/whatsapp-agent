@@ -11,6 +11,8 @@ export interface FusedBurst {
   lastMessageId: string;
   quotedMessage?: QuotedMessageInfo;
   replyToId?: string;
+  /** #418: the newest tap resolution in the burst, so a tap turn stays deterministic. */
+  interactiveSelection?: ChatMessage['interactiveSelection'];
 }
 
 export interface BurstAccumulatorOptions {
@@ -146,6 +148,8 @@ export class BurstAccumulator {
       }
     }
 
+    const interactiveSelection = [...messages].reverse().find((m) => m.interactiveSelection)?.interactiveSelection;
+
     const burst: FusedBurst = {
       chatId,
       messages,
@@ -155,7 +159,8 @@ export class BurstAccumulator {
       timestamp: lastMsg.timestamp,
       lastMessageId: lastMsg.id,
       quotedMessage,
-      replyToId
+      replyToId,
+      ...(interactiveSelection ? { interactiveSelection } : {})
     };
 
     const callback = (async () => {

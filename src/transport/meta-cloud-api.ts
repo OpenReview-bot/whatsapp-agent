@@ -1,5 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { isMetaTemplateName } from '../domain/meta-template-name';
+import {
+  buildMetaInteractiveMessage, parseMetaInteractiveTap, validateInteractivePayload,
+  type InteractivePayload, type InteractiveTap
+} from '../domain/interactive-message';
 
 /**
  * Official Meta Cloud API transport. It does not own the S01 send ledger:
@@ -65,6 +69,12 @@ export interface MetaCloudReactionRequest {
   emoji: string;
   lastInboundAtMs: number;
 }
+/** #418: reply buttons or a list, sent as Meta's interactive message type inside the service window. */
+export interface MetaCloudInteractiveRequest {
+  to: string;
+  payload: InteractivePayload;
+  lastInboundAtMs: number;
+}
 export type MetaCloudWebhookEvent =
   | { kind: 'receipt'; chatId: string; nativeMessageId: string; status: 'sent' | 'delivered' | 'read' }
   | { kind: 'delivery_failed'; chatId: string; nativeMessageId: string }
@@ -74,6 +84,11 @@ export type MetaCloudWebhookEvent =
   // on Meta until the runtime downloads them with downloadMedia(mediaId).
   | { kind: 'inbound_media'; chatId: string; nativeMessageId: string; timestampMs: number;
     media: MetaCloudInboundMedia; replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string }
+  // #418: the customer tapped a reply button or list row. The selection id is a
+  // deterministic intent signal; contextMessageId names the prompt they tapped.
+  | { kind: 'interactive_tap'; chatId: string; nativeMessageId: string; timestampMs: number;
+    tap: InteractiveTap; contextMessageId?: string;
+    replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string }
   // WA-024: structurally valid content the transport does not support is surfaced
   // explicitly instead of being silently dropped.
   | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string };
@@ -365,6 +380,23 @@ export class MetaCloudApi {
     });
   }
 
+  /**
+   * #418: sends reply buttons or a list. Interactive messages are free-form, so
+   * they need the same proven service window as text; outside it the caller must
+   * use an approved template instead. Validation failures prove nothing was sent.
+   */
+  async sendInteractive(request: MetaCloudInteractiveRequest): Promise<MetaCloudSendAccepted> {
+    const to = recipientNumber(request.to);
+    this.assertServiceWindow(request.lastInboundAtMs,
+      'interactive messages; outside the 24-hour window send an approved template instead');
+    const validated = validateInteractivePayload(request.payload);
+    if (!validated.ok) {
+      const detail = validated.errors.map((error) => `${error.field}: ${error.message}`).join('; ').slice(0, 512);
+      throw new MetaCloudNotSentError(`Invalid interactive message: ${detail}`);
+    }
+    return this.send(buildMetaInteractiveMessage(to, validated.value));
+  }
+
   private assertServiceWindow(lastInboundAtMs: number, what: string): void {
     const now = this.now();
     if (!validTimestamp(lastInboundAtMs, now) || now - lastInboundAtMs >= SERVICE_WINDOW_MS) {
@@ -648,7 +680,15 @@ export class MetaCloudApi {
           // #333: the id of the message the customer replied to, so a quoted answer is read as one.
           const quoted = replyContext === 'quoted' && typeof context?.id === 'string' ? { quotedMessageId: context.id } : {};
           const media = message ? parseInboundMedia(messageType, message) : null;
-          if (media) {
+          const tap = message ? parseMetaInteractiveTap(message) : null;
+          if (tap) {
+            events.push({
+              kind: 'interactive_tap', chatId: `${messageFrom}@s.whatsapp.net`,
+              nativeMessageId: messageId, timestampMs, tap,
+              ...(replyContext === 'quoted' && typeof context?.id === 'string' ? { contextMessageId: context.id } : {}),
+              ...(replyContext ? { replyContext } : {}), ...quoted
+            });
+          } else if (media) {
             events.push({
               kind: 'inbound_media', chatId: `${messageFrom}@s.whatsapp.net`,
               nativeMessageId: messageId, timestampMs, media,

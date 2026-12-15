@@ -11,6 +11,7 @@ export type TransportFeature =
   | 'reactions'
   | 'voice-notes'
   | 'inbound-media'
+  | 'interactive'
   | 'group-messaging';
 
 export interface TransportFeatureRow {
@@ -27,6 +28,7 @@ const BAILEYS_FEATURES: TransportFeatureRow[] = [
   { feature: 'reactions', supported: true, reason: 'Baileys reaction messages' },
   { feature: 'voice-notes', supported: true, reason: 'Baileys voice-note upload pipeline' },
   { feature: 'inbound-media', supported: true, reason: 'Baileys parses and downloads media messages' },
+  { feature: 'interactive', supported: false, reason: 'Baileys has no native reply buttons or lists; interactive prompts fall back to numbered text choices' },
   { feature: 'group-messaging', supported: true, reason: 'Baileys group addressing' }
 ];
 
@@ -38,6 +40,7 @@ const META_CLOUD_FEATURES: TransportFeatureRow[] = [
   { feature: 'reactions', supported: true, reason: 'Meta reaction messages inside the 24-hour service window' },
   { feature: 'voice-notes', supported: true, reason: 'synthesized OGG/Opus uploaded to the Meta media endpoint and sent by media ID' },
   { feature: 'inbound-media', supported: true, reason: 'voice notes are downloaded by media ID and transcribed; image, video and document arrive with their caption, as on Baileys' },
+  { feature: 'interactive', supported: true, reason: 'Cloud API interactive reply-button and list messages inside the 24-hour service window; taps return as deterministic selections' },
   { feature: 'group-messaging', supported: false, reason: 'Meta transport addresses verified direct phone numbers only' }
 ];
 
