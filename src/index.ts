@@ -32,6 +32,7 @@ import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
 import { deliverBubbles } from './domain/bubble-delivery';
+import type { DecisionResult } from './agent/turn-coordinator';
 import { planReplyBubbles } from './domain/reply-pacing';
 import { pacingDelays, planPacing } from './domain/pacing-plan';
 import { MemoryStore } from './domain/memory-store';
@@ -400,6 +401,7 @@ export async function createFableWhatsAppAgent(options: {
       }
 
       try {
+<<<<<<< HEAD
         // #334: the burst size is what the reply shape needs; the fused text alone hides it.
         const result = await coordinator.processInboundMessage(fusedMsg, {
           automation: automationSignal,
@@ -546,12 +548,133 @@ export async function createFableWhatsAppAgent(options: {
               answeredAt: fusedMsg.timestamp,
               cancelOnNewMessage: moderatorAgent.getPersona().cancelOnNewMessage === 'never' ? 'never' : 'remaining_bubbles',
               onAccepted: () => sse.broadcast('chat_updated', { chatId: fusedMsg.chatId }),
+=======
+
+        // #332: everything the customer can see happens inside the turn's own chat lock, so the
+        // next turn is not decided while these bubbles are still going out.
+        const deliverDecision = async (result: DecisionResult) => {
+            // Broadcast thought & reasoning to live UI
+            sse.broadcast('agent_thought', {
+              chatId: fusedMsg.chatId,
+              messageId: fusedMsg.id,
+              decision: result.decision
+>>>>>>> 69377d6 (feat(agent): hold the chat through delivery, not just the model turn (#332))
             });
-            if (delivery.stoppedAt) {
-              logEvent('warn', 'reply_bubbles_stopped', { state: delivery.stoppedAt, sent: delivery.sent.length, superseded: delivery.superseded.length });
+
+            if (result.decision.securityAlert?.detected) {
+              logEvent('warn', 'security_prompt_injection_detected', {
+                chat: hashChatId(fusedMsg.chatId),
+                categories: result.decision.securityAlert.categories.join(',')
+              });
+              sse.broadcast('security_alert', {
+                chatId: fusedMsg.chatId,
+                messageId: fusedMsg.id,
+                ...result.decision.securityAlert
+              });
+              sse.broadcast('chat_updated', { chatId: fusedMsg.chatId, agentMode: 'human' });
             }
-          });
-        }
+
+            if (result.draftCreated) {
+              logEvent('info', 'draft_created', { chat: hashChatId(fusedMsg.chatId) });
+              sse.broadcast('new_draft', result.draftCreated);
+            }
+
+            // #333: an acknowledgement can be a reaction with no text; it is delivered on its own.
+            if (result.shouldSendImmediately && (result.decision.replyText || result.decision.suggestedReaction)) {
+              await rateLimiter.enqueue(fusedMsg.chatId, async () => {
+                const sendIntents = deferredServices.sendIntents;
+                if (!sendIntents) throw new Error('SendIntentService not initialized');
+
+                // 1. #329: the reaction is a ledgered send; it is recorded only after the transport accepted it.
+                const emoji = result.decision.suggestedReaction;
+                // #333: true only when the ledger proves the reaction never left; an uncertain send may have arrived.
+                let reactionNotSent = false;
+                if (emoji) {
+                  try {
+                    const reaction = await sendIntents.sendReaction({
+                      sourceKind: 'autopilot',
+                      sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:reaction`,
+                      sourceRevision: 1,
+                      actionKind: 'reaction',
+                      chatId: fusedMsg.chatId,
+                      text: emoji,
+                      replyToMessageId: fusedMsg.id,
+                      policyRevision: moderatorAgent.getPolicy().version
+                    });
+                    reactionNotSent = reaction.intent.state === 'failed';
+                    if (reaction.intent.state !== 'accepted') {
+                      logEvent('warn', 'reaction_delivery_pending', { state: reaction.intent.state });
+                    }
+                  } catch (err) {
+                    reactionNotSent = true;
+                    logEvent('warn', 'reaction_delivery_failed', { error: describeError(err) });
+                  }
+                }
+
+                // #333: an acknowledgement whose reaction could not be delivered is answered in a few words.
+                const replyText = result.decision.replyText
+                  ?? (reactionNotSent ? result.decision.acknowledgement?.fallbackText ?? '' : '');
+                if (!replyText) {
+                  sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+                  return;
+                }
+
+                // 2. Decide between Voice Note (PTT) vs Split Text Bubbles
+                if (result.decision.sendAsVoiceNote && voiceTransportReady) {
+                  const voiceResult = await sendIntents.sendVoice({
+                    sourceKind: 'autopilot',
+                    sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:voice`,
+                    sourceRevision: 1,
+                    actionKind: 'voice',
+                    chatId: fusedMsg.chatId,
+                    text: replyText,
+                    replyToMessageId: fusedMsg.id,
+                    policyRevision: moderatorAgent.getPolicy().version
+                  });
+                  if (voiceResult.intent.state !== 'accepted') {
+                    logEvent('warn', 'voice_delivery_pending', { state: voiceResult.intent.state });
+                  }
+                  sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+                  return;
+                }
+
+                // Natural multi-bubble human splitting for text replies
+                const bubbles = planReplyBubbles(replyText, moderatorAgent.getPersona(), fusedMsg.id);
+                logEvent('info', 'auto_reply_started', { bubbles: bubbles.length });
+
+                // WA-015: commit every bubble durably as one batch BEFORE the first dispatch.
+                // A crash mid-replay resumes from the ledger instead of re-splitting, and the
+                // predecessor gate keeps bubbles strictly ordered across retries.
+                const batch = await sendIntents.createTextBatch(bubbles.map((bubble, i) => ({
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:part-${i + 1}-of-${bubbles.length}`,
+                  sourceRevision: 1,
+                  actionKind: 'text' as const,
+                  chatId: fusedMsg.chatId,
+                  text: bubble.text,
+                  replyToMessageId: i === 0 ? fusedMsg.id : undefined,
+                  simulatedDelayMs: bubble.simulatedDelayMs,
+                  policyRevision: moderatorAgent.getPolicy().version
+                })));
+
+                // #332: the reply keeps the chat until its last bubble is accepted. If the customer
+                // writes again mid-delivery, the rest of this reply is withdrawn instead of talking over.
+                const delivery = await deliverBubbles(batch, {
+                  dispatch: (intentId) => sendIntents.dispatch(intentId),
+                  supersede: (intentId, reason) => { memoryStore.getSendLedger().supersede(intentId, reason); },
+                  latestInboundAt: () => memoryStore.latestInboundAt(fusedMsg.chatId),
+                  answeredAt: fusedMsg.timestamp,
+                  cancelOnNewMessage: moderatorAgent.getPersona().cancelOnNewMessage === 'never' ? 'never' : 'remaining_bubbles',
+                  onAccepted: () => sse.broadcast('chat_updated', { chatId: fusedMsg.chatId }),
+                });
+                if (delivery.stoppedAt) {
+                  logEvent('warn', 'reply_bubbles_stopped', { state: delivery.stoppedAt, sent: delivery.sent.length, superseded: delivery.superseded.length });
+                }
+              });
+            }
+        };
+
+        const result = await coordinator.processInboundMessage(fusedMsg, undefined, deliverDecision);
 
         // WA-005: the turn's durable jobs are done once the decision executed.
         // A fail-closed rejection means the turn NEVER processed: release the
