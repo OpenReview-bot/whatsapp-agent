@@ -352,6 +352,7 @@ export class CeoExecutiveSettingsStore {
       { version: 5, name: 'stable_task_identity', up: (db) => this.migrateToStableTaskIdentity(db) },
       { version: 6, name: 'ceo_reminders', up: (db) => db.exec(CEO_REMINDERS_SCHEMA) },
       { version: 7, name: 'roster_context', up: (db) => this.addRosterContext(db) },
+      { version: 8, name: 'followup_dispositions', up: (db) => this.addFollowUpDispositions(db) },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
     this.reminders = new CeoReminderStore(this.db);
@@ -374,6 +375,51 @@ export class CeoExecutiveSettingsStore {
       ) STRICT;
     `);
     addColumnIfMissing(db, 'team_roster', 'context', "context TEXT NOT NULL DEFAULT ''");
+  }
+
+  /** #289: every due nudge records the one decision taken, so the CEO can see why one never arrived. */
+  private addFollowUpDispositions(db: Database): void {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS followup_dispositions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        thread_id TEXT NOT NULL,
+        due_at INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('send', 'wait', 'revise', 'withdraw')),
+        reason TEXT NOT NULL,
+        until_at INTEGER,
+        decided_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS idx_followup_dispositions_thread ON followup_dispositions(thread_id, decided_at DESC);
+    `);
+  }
+
+  /** #289: one row per due event; the same due time is decided once, however often the tick runs. */
+  recordFollowUpDisposition(input: {
+    threadId: string; dueAt: number; kind: 'send' | 'wait' | 'revise' | 'withdraw';
+    reason: string; untilAt?: number | null;
+  }, now = Date.now()): void {
+    this.db.prepare(`INSERT INTO followup_dispositions (thread_id, due_at, kind, reason, until_at, decided_at)
+                     VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(input.threadId, input.dueAt, input.kind, input.reason, input.untilAt ?? null, now);
+  }
+
+  listFollowUpDispositions(threadId: string, limit = 5): Array<{
+    threadId: string; dueAt: number; kind: 'send' | 'wait' | 'revise' | 'withdraw'; reason: string; untilAt: number | null; decidedAt: number;
+  }> {
+    return this.db.query(`SELECT * FROM followup_dispositions WHERE thread_id = ? ORDER BY decided_at DESC, id DESC LIMIT ?`)
+      .all(threadId, limit)
+      .flatMap((row) => {
+        if (!isRecord(row) || typeof row.thread_id !== 'string') return [];
+        const kind: 'send' | 'wait' | 'revise' | 'withdraw' = row.kind === 'wait' || row.kind === 'revise' || row.kind === 'withdraw' ? row.kind : 'send';
+        return [{
+          threadId: row.thread_id,
+          dueAt: typeof row.due_at === 'number' ? row.due_at : 0,
+          kind,
+          reason: typeof row.reason === 'string' ? row.reason : '',
+          untilAt: typeof row.until_at === 'number' ? row.until_at : null,
+          decidedAt: typeof row.decided_at === 'number' ? row.decided_at : 0,
+        }];
+      });
   }
 
   private migrateToStableTaskIdentity(db: Database): void {
@@ -1000,7 +1046,8 @@ export class CeoExecutiveSettingsStore {
     const state = patch.state ?? existing.state;
     const etaAt = patch.etaAt !== undefined ? patch.etaAt : existing.etaAt;
     const nudgeCount = patch.nudgeCount ?? existing.nudgeCount;
-    const nextNudgeAt = patch.nextNudgeAt !== undefined ? patch.nextNudgeAt : existing.nextNudgeAt;
+    // #289: a completed task has nothing left to nudge, whatever the caller passed.
+    const nextNudgeAt = status === 'completed' ? null : (patch.nextNudgeAt !== undefined ? patch.nextNudgeAt : existing.nextNudgeAt);
     const snoozedUntil = patch.snoozedUntil !== undefined ? patch.snoozedUntil : existing.snoozedUntil;
     const blockerReason = patch.blockerReason !== undefined ? patch.blockerReason : existing.blockerReason;
     const waitingOnMemberId = patch.waitingOnMemberId !== undefined ? patch.waitingOnMemberId : existing.waitingOnMemberId;

@@ -4,11 +4,13 @@ import type { SSEEventType } from '../../../server/sse';
 import { describeError, describeErrorDetail, logEvent } from '../../../observability/safe-log';
 import type { CeoExecutiveSettings, CeoExecutiveSettingsStore, CeoFollowUpThread, ExecutiveExecutionMode } from './ceo-settings';
 import { isInsideWorkingHours, zonedSlot } from '../../../domain/zoned-time';
+import { decideDueNudge } from './nudge-disposition';
 import { executiveMessages, type ExecutiveMessages } from './message-templates';
 
 export interface FollowUpAutopilotDeps {
   store: CeoExecutiveSettingsStore;
-  memoryStore: Pick<MemoryStore, 'saveDraft' | 'getDraftOutcome'> & Partial<Pick<MemoryStore, 'getChat' | 'saveChat'>>;
+  memoryStore: Pick<MemoryStore, 'saveDraft' | 'getDraftOutcome'> &
+    Partial<Pick<MemoryStore, 'getChat' | 'saveChat' | 'getMessages'>>;
   /** #254: logicalId names the message, so a retry of the same nudge or digest is not sent twice. */
   sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
   publishSse: (event: SSEEventType, data: unknown) => void;
@@ -21,6 +23,8 @@ export interface FollowUpAutopilotDeps {
 export const MAX_DIGEST_ATTEMPTS_PER_SLOT = 3;
 /** A nudge that could not be delivered is retried after this delay without counting as a nudge. */
 export const NUDGE_RETRY_BACKOFF_MINUTES = 15;
+/** #289: a nudge waits while the employee or the CEO wrote this recently. */
+export const NUDGE_QUIET_WINDOW_MINUTES = 30;
 /** After a missed commitment, how long the private check-in waits for an answer before the CEO is told. */
 export const CHECK_IN_WINDOW_MINUTES = 60;
 /** #303: missed agreed times that get a private check-in; the next miss goes to the CEO. */
@@ -114,6 +118,8 @@ export class FollowUpAutopilot {
         if (!isInsideQuietHours(hour, settings.quietStartHour, settings.quietEndHour)) {
           const threads = this.deps.store.listFollowUpThreads(50);
           const dueNudgesByChat = new Map<string, CeoFollowUpThread[]>();
+          // #289: the decision taken for each due thread, read again when its message is built.
+          const dispositions = new Map<string, ReturnType<FollowUpAutopilot['dueDisposition']>>();
           for (const thread of threads) {
             if (thread.status !== 'active') continue;
             if (thread.state === 'sick_snoozed' || thread.state === 'escalated' || thread.state === 'completed') continue;
@@ -165,6 +171,26 @@ export class FollowUpAutopilot {
               continue;
             }
 
+            // #289: a due nudge is decided from the thread and the conversation before anything is sent.
+            const disposition = this.dueDisposition(thread, nowMs);
+            dispositions.set(thread.id, disposition);
+            this.deps.store.recordFollowUpDisposition({
+              threadId: thread.id,
+              dueAt: thread.nextNudgeAt ?? nowMs,
+              kind: disposition.kind,
+              reason: disposition.reason,
+              untilAt: disposition.kind === 'wait' ? disposition.until : null,
+            }, nowMs);
+            if (disposition.kind === 'withdraw') {
+              this.deps.store.updateFollowUpThreadState(thread.id, { nextNudgeAt: null }, nowMs);
+              this.deps.publishSse('chat_updated', { chatId: thread.chatId });
+              continue;
+            }
+            if (disposition.kind === 'wait') {
+              this.deps.store.updateFollowUpThreadState(thread.id, { nextNudgeAt: disposition.until }, nowMs);
+              continue;
+            }
+
             const intervals = settings.nudgeIntervalsMinutes;
             if (thread.nudgeCount >= intervals.length) {
               await this.escalate(thread, { kind: 'nudges_exhausted' }, messages, settings, nowMs);
@@ -185,9 +211,12 @@ export class FollowUpAutopilot {
               const thread = firstThread;
               const nextNudgeNumber = thread.nudgeCount + 1;
               const nextIntervalMin = intervals[nextNudgeNumber] ?? intervals[intervals.length - 1] ?? 180;
+              const decision = dispositions.get(thread.id);
               const delivered = await this.deliverToEmployee(
                 thread,
-                messages.nudge({ nudgeNumber: nextNudgeNumber, employeeName: thread.employeeName, task: thread.taskSummary }),
+                decision?.kind === 'revise'
+                  ? messages.nudgeAboutBlocker({ employeeName: thread.employeeName, task: thread.taskSummary, blocker: decision.blocker })
+                  : messages.nudge({ nudgeNumber: nextNudgeNumber, employeeName: thread.employeeName, task: thread.taskSummary }),
                 { kind: 'nudge', number: nextNudgeNumber },
                 settings.executionMode, nowMs,
               );
@@ -240,6 +269,22 @@ export class FollowUpAutopilot {
     } finally {
       this.isTicking = false;
     }
+  }
+
+  /** #289: the decision for one due nudge, from the thread and what was said on the chat. */
+  private dueDisposition(thread: CeoFollowUpThread, nowMs: number) {
+    const read = this.deps.memoryStore.getMessages;
+    const messages = read ? read.call(this.deps.memoryStore, thread.chatId, 20) : [];
+    const employee = messages.filter((message) => !message.isFromMe).map((message) => ({ at: message.timestamp, text: message.text }));
+    const ceo = messages.filter((message) => message.isFromMe).map((message) => ({ at: message.timestamp }));
+    return decideDueNudge({
+      thread,
+      scanRevision: thread.updatedAt,
+      now: nowMs,
+      recentEmployeeMessages: employee,
+      recentCeoMessages: ceo,
+      quietWindowMs: NUDGE_QUIET_WINDOW_MINUTES * 60_000,
+    });
   }
 
   /** Sends a private message to the employee, or drafts it in approval mode. False when the send failed. */

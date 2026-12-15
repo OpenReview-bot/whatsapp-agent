@@ -631,6 +631,12 @@ export class CeoCommandHandler {
       nextNudgeAt = now + firstInterval;
     }
 
+    // #289: a reply never freezes the follow-up. Whatever the employee said, an active task gets a
+    // later look; without this, "شغال عليها" left the thread silent for good.
+    if (nextStatus === 'active' && nextNudgeAt === null && nextState !== 'sick_snoozed') {
+      nextNudgeAt = now + firstInterval;
+    }
+
     const updatedThread = this.deps.store.updateFollowUpThreadState(thread.id || thread.chatId, {
       status: nextStatus,
       state: nextState,
