@@ -1,5 +1,6 @@
 import type { CreateBroadcastInput } from '../../agent/broadcast-orchestrator';
 import { isAudienceFilter, isRichContent } from '../../domain/broadcast-store';
+import { isTemplateVariableValuesByChatId } from '../../domain/template-variables';
 import {
   type McpToolDefinition,
   optionalBoolean,
@@ -83,6 +84,7 @@ export const broadcastTools: McpToolDefinition[] = [
         richContent: { type: 'object', description: 'BroadcastRichContent object (must include messageGoal)' },
         audienceFilter: { type: 'object', description: 'Optional BroadcastAudienceFilter' },
         audiencePrompt: { type: 'string', description: 'Optional natural-language audience selector' },
+        templateVariableValuesByChatId: { type: 'object', description: 'Optional explicit Meta template variable values per recipient chat ID, by binding name' },
         permissionConfirmed: { type: 'boolean', description: 'Whether opt-in/permission is confirmed' },
       },
       required: ['name', 'goal', 'richContent'],
@@ -99,6 +101,10 @@ export const broadcastTools: McpToolDefinition[] = [
       if (audienceFilter && !isAudienceFilter(audienceFilter)) {
         throw new Error('Invalid audienceFilter');
       }
+      const templateVariableValuesByChatId = optionalRecord(args.templateVariableValuesByChatId, 'templateVariableValuesByChatId');
+      if (templateVariableValuesByChatId && !isTemplateVariableValuesByChatId(templateVariableValuesByChatId)) {
+        throw new Error('Invalid templateVariableValuesByChatId');
+      }
       const input: CreateBroadcastInput = {
         name,
         goal,
@@ -106,6 +112,7 @@ export const broadcastTools: McpToolDefinition[] = [
         audienceFilter,
         audiencePrompt: optionalString(args.audiencePrompt, 'audiencePrompt'),
         permissionConfirmed: optionalBoolean(args.permissionConfirmed, 'permissionConfirmed'),
+        templateVariableValuesByChatId,
       };
       return orchestrator.createCampaign(input);
     },

@@ -15,6 +15,11 @@ import type {
   EligibleContact,
 } from '../domain/broadcast-types';
 import type { MemoryStore } from '../domain/memory-store';
+import {
+  isTemplateVariableValuesByChatId,
+  resolveTemplateBodyParameters,
+  validateTemplateVariableCount,
+} from '../domain/template-variables';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import type { MetaCloudApi, MetaCloudTemplateComponent } from '../transport/meta-cloud-api';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
@@ -32,6 +37,8 @@ export interface CreateBroadcastInput {
   audiencePrompt?: string;
   audienceFilter?: BroadcastAudienceFilter;
   richContent: BroadcastRichContent;
+  /** Explicit Meta template variable values per recipient chat, merged over richContent.templateVariableValues. */
+  templateVariableValuesByChatId?: Record<string, Record<string, string>>;
   followUp?: Partial<BroadcastFollowUpConfig>;
   pacing?: Partial<BroadcastPacingConfig>;
   createdBy?: 'owner' | 'agent';
@@ -99,6 +106,12 @@ export class BroadcastOrchestrator {
     recipients: BroadcastRecipient[];
   }> {
     if (input.signal?.aborted) throw new Error("Generation cancelled");
+    // #417: a binding/body count mismatch dooms every recipient, so fail the
+    // campaign here instead of failing each recipient at dispatch.
+    validateTemplateVariableCount(input.richContent.templateBody, input.richContent.templateVariables);
+    if (input.templateVariableValuesByChatId !== undefined && !isTemplateVariableValuesByChatId(input.templateVariableValuesByChatId)) {
+      throw new Error('Invalid template variable values');
+    }
     const { resolvedFilter, contacts } = await this.previewAudience(input.audienceFilter, input.audiencePrompt);
     if (!contacts.length || (input.richContent.compositionMode && input.audienceFilter?.chatIds && new Set(input.audienceFilter.chatIds).size !== contacts.length)) throw new Error('No eligible audience or selection changed');
     if (input.richContent.compositionMode && (input.approvalMode === 'autonomous' || !input.permissionConfirmed || !input.audienceFilter?.chatIds?.length)) throw new Error('Explicit permission, selection and review required');
@@ -144,12 +157,16 @@ export class BroadcastOrchestrator {
         input.richContent.messageGoal || input.goal,
         { kind: input.richContent.kind, history, summaries: this.deps.store.getConversationSummaries(contact.chatId), brandContext, brief: input.richContent.brief, requireAI: input.richContent.compositionMode === 'conversation', templateOnly: input.richContent.compositionMode === 'template', signal: input.signal }
       );
+      const templateVariableValues = {
+        ...input.richContent.templateVariableValues,
+        ...input.templateVariableValuesByChatId?.[contact.chatId],
+      };
       composedRecipients.push({
         chatId: contact.chatId,
         contactName: contact.name,
         phoneNumber: contact.phoneNumber,
         personalizedText,
-        richContent: { ...input.richContent, messageGoal: personalizedText, personalization: {nameSource: contact.nameSource ?? "unknown", historyCount: history.length, brandSources: brandContext.length, nameConfidence: contact.nameConfidence, lastSnippet: contact.lastSnippet} },
+        richContent: { ...input.richContent, messageGoal: personalizedText, ...(Object.keys(templateVariableValues).length ? { templateVariableValues } : {}), personalization: {nameSource: contact.nameSource ?? "unknown", historyCount: history.length, brandSources: brandContext.length, nameConfidence: contact.nameConfidence, lastSnippet: contact.lastSnippet} },
         status: initialRecipientStatus,
       });
     }
@@ -503,7 +520,28 @@ export class BroadcastOrchestrator {
           parameters: [headerParam],
         });
       }
-      if (text.trim()) {
+      if (richContent.templateVariables !== undefined || richContent.templateBody !== undefined) {
+        // #417 preflight: resolve every ordered {{n}} binding before the
+        // network call. A missing variable throws here, so dispatch marks
+        // this recipient failed with the variable named and sends nothing.
+        const parameters = resolveTemplateBodyParameters({
+          bindings: richContent.templateVariables,
+          templateBody: richContent.templateBody,
+          contact: {
+            name: audience?.name ?? recipient.contactName,
+            phoneNumber: audience?.phoneNumber ?? recipient.phoneNumber,
+            stage: audience?.stage,
+            chatId: recipient.chatId,
+          },
+          explicitValues: richContent.templateVariableValues,
+        });
+        if (parameters.length) {
+          components.push({
+            type: 'body',
+            parameters: parameters.map((parameter) => ({ type: 'text' as const, text: parameter })),
+          });
+        }
+      } else if (text.trim()) {
         components.push({
           type: 'body',
           parameters: [{ type: 'text', text: text.slice(0, 1024) }],
@@ -668,7 +706,7 @@ export class BroadcastOrchestrator {
           campaign,
           recipient,
           followUpText,
-          { kind: campaign.richContent.kind === 'template' ? 'template' : 'text', messageGoal: followUpText, templateName: campaign.richContent.templateName, templateLanguage: campaign.richContent.templateLanguage }
+          { kind: campaign.richContent.kind === 'template' ? 'template' : 'text', messageGoal: followUpText, templateName: campaign.richContent.templateName, templateLanguage: campaign.richContent.templateLanguage, templateBody: campaign.richContent.templateBody, templateVariables: campaign.richContent.templateVariables, templateVariableValues: recipient.richContent.templateVariableValues }
         );
       } catch (err) {
         // Transport failure on the follow-up: record it, keep the confirmed

@@ -2,7 +2,8 @@ import { isRecord } from '../mcp/records';
 import type { BroadcastOrchestrator } from './broadcast-orchestrator';
 import type { BroadcastStore } from '../domain/broadcast-store';
 import type { ToolRegistry } from './tools';
-import type { BroadcastRichKind } from '../domain/broadcast-types';
+import type { BroadcastRichKind, TemplateVariableBinding } from '../domain/broadcast-types';
+import { isTemplateVariableBinding, isTemplateVariableValues } from '../domain/template-variables';
 
 export function registerBroadcastTools(
   registry: ToolRegistry,
@@ -54,6 +55,9 @@ export function registerBroadcastTools(
         kind: { type: 'STRING', enum: ['text', 'image', 'video', 'document', 'voice_note', 'template'] },
         mediaUrl: { type: 'STRING' },
         templateName: { type: 'STRING' },
+        templateBody: { type: 'STRING' },
+        templateVariables: { type: 'ARRAY', items: { type: 'OBJECT' } },
+        templateVariableValues: { type: 'OBJECT' },
         approvalMode: { type: 'STRING', enum: ['preview_approve', 'autonomous'] },
         followUpEnabled: { type: 'BOOLEAN' },
       },
@@ -66,6 +70,9 @@ export function registerBroadcastTools(
       kind?: BroadcastRichKind;
       mediaUrl?: string;
       templateName?: string;
+      templateBody?: string;
+      templateVariables?: TemplateVariableBinding[];
+      templateVariableValues?: Record<string, string>;
       approvalMode?: 'preview_approve' | 'autonomous';
       followUpEnabled?: boolean;
     } => isRecord(value) && typeof value.name === 'string' && typeof value.goal === 'string' &&
@@ -74,6 +81,10 @@ export function registerBroadcastTools(
         value.kind === 'document' || value.kind === 'voice_note' || value.kind === 'template') &&
       (value.mediaUrl === undefined || typeof value.mediaUrl === 'string') &&
       (value.templateName === undefined || typeof value.templateName === 'string') &&
+      (value.templateBody === undefined || typeof value.templateBody === 'string') &&
+      (value.templateVariables === undefined || (Array.isArray(value.templateVariables) &&
+        value.templateVariables.every((binding) => isTemplateVariableBinding(binding)))) &&
+      (value.templateVariableValues === undefined || isTemplateVariableValues(value.templateVariableValues)) &&
       (value.approvalMode === undefined || value.approvalMode === 'preview_approve' || value.approvalMode === 'autonomous') &&
       (value.followUpEnabled === undefined || typeof value.followUpEnabled === 'boolean'),
     execute: async (input) => {
@@ -87,6 +98,9 @@ export function registerBroadcastTools(
           messageGoal: input.goal,
           ...(input.mediaUrl ? { mediaUrl: input.mediaUrl } : {}),
           ...(input.templateName ? { templateName: input.templateName, templateLanguage: 'en_US' } : {}),
+          ...(input.templateBody ? { templateBody: input.templateBody } : {}),
+          ...(input.templateVariables ? { templateVariables: input.templateVariables } : {}),
+          ...(input.templateVariableValues ? { templateVariableValues: input.templateVariableValues } : {}),
         },
         followUp: { enabled: input.followUpEnabled ?? false },
         createdBy: 'agent',

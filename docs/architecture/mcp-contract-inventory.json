@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 114,
-      "toolListJsonBytes": 45737,
+      "toolListJsonBytes": 45891,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -220,7 +220,7 @@
         "funnelEngine"
       ],
       "count": 115,
-      "toolListJsonBytes": 46370,
+      "toolListJsonBytes": 46524,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -348,7 +348,7 @@
         "funnelEngine"
       ],
       "count": 115,
-      "toolListJsonBytes": 46370,
+      "toolListJsonBytes": 46524,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -474,7 +474,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 114,
-      "toolListJsonBytes": 45737,
+      "toolListJsonBytes": 45891,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -599,7 +599,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 114,
-      "toolListJsonBytes": 45737,
+      "toolListJsonBytes": 45891,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -1687,6 +1687,10 @@
             "audiencePrompt": {
               "type": "string",
               "description": "Optional natural-language audience selector"
+            },
+            "templateVariableValuesByChatId": {
+              "type": "object",
+              "description": "Optional explicit Meta template variable values per recipient chat ID, by binding name"
             },
             "permissionConfirmed": {
               "type": "boolean",

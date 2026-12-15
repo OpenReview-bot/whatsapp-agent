@@ -206,7 +206,7 @@ The MCP server exposes 115 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_list_broadcasts` | `limit?: number` | List WhatsApp broadcast campaigns with status and delivery counts. |
 | `whatsapp_get_broadcast` | `id: string` | Get details, delivery stats, and recipients for a specific broadcast campaign. |
 | `whatsapp_preview_broadcast_audience` | `filter?: object`, `audiencePrompt?: string` | Preview matching recipients for a broadcast audience filter or natural-language audience prompt. |
-| `whatsapp_create_broadcast` | `name: string`, `goal: string`, `richContent: object`, `audienceFilter?: object`, `audiencePrompt?: string`, `permissionConfirmed?: boolean` | Create and prepare a WhatsApp broadcast campaign with personalized or rich content. |
+| `whatsapp_create_broadcast` | `name: string`, `goal: string`, `richContent: object`, `audienceFilter?: object`, `audiencePrompt?: string`, `templateVariableValuesByChatId?: object`, `permissionConfirmed?: boolean` | Create and prepare a WhatsApp broadcast campaign with personalized or rich content. |
 | `whatsapp_control_broadcast` | `id: string`, `action: string` | Approve, pause, or cancel a broadcast campaign. |
 | `whatsapp_tick_broadcast_followups` | *(none)* | Run a follow-up check tick for active broadcast campaigns. |
 | `whatsapp_get_sales_config` | `brandId?: string` | Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement). |

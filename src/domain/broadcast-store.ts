@@ -16,6 +16,7 @@ import type {
   EligibleContact,
 } from './broadcast-types';
 import { isRecord, isStringArray, readChoice, readSqliteRow, readSqliteText, readSqliteNumber, readNullableSqliteNumber, readNullableSqliteText } from './sqlite-values';
+import { isTemplateVariableBinding, isTemplateVariableValues } from './template-variables';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import { runMigrations } from '../persistence/sqlite/migrations';
 
@@ -43,7 +44,10 @@ export function isRichContent(value: unknown): value is BroadcastRichContent {
     && (value.brief === undefined || (isRecord(value.brief) && typeof value.brief.cta === 'string' && typeof value.brief.tone === 'string' && typeof value.brief.constraints === 'string' && typeof value.brief.useBrandKnowledge === 'boolean'))
     && (value.personalization === undefined || (isRecord(value.personalization) && typeof value.personalization.nameSource === 'string' && typeof value.personalization.historyCount === 'number' && typeof value.personalization.brandSources === 'number' && (value.personalization.nameConfidence === undefined || typeof value.personalization.nameConfidence === 'number') && (value.personalization.lastSnippet === undefined || typeof value.personalization.lastSnippet === 'string')))
     && ['mediaUrl', 'mediaBase64', 'mimeType', 'fileName', 'templateName',
-      'templateLanguage', 'templateHeaderMediaUrl'].every(key => value[key] === undefined || typeof value[key] === 'string')
+      'templateLanguage', 'templateHeaderMediaUrl', 'templateBody'].every(key => value[key] === undefined || typeof value[key] === 'string')
+    && (value.templateVariables === undefined || (Array.isArray(value.templateVariables)
+      && value.templateVariables.every(binding => isTemplateVariableBinding(binding))))
+    && (value.templateVariableValues === undefined || isTemplateVariableValues(value.templateVariableValues))
     && (value.templateHeaderMediaType === undefined || ['image', 'video', 'document'].some(kind => kind === value.templateHeaderMediaType))
     && (value.templateButtons === undefined || (Array.isArray(value.templateButtons)
       && value.templateButtons.every(button => isRecord(button)

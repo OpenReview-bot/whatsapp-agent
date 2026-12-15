@@ -11,6 +11,23 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { registerBroadcastRoutes } from '../src/server/broadcast-routes';
 import { MetaCloudApi } from '../src/transport/meta-cloud-api';
 
+function templateBodyParams(bodies: Array<Record<string, unknown>>, to: string): string[] {
+  const payload = bodies.find((body) => body.to === to);
+  if (!payload || !isRecord(payload.template) || !Array.isArray(payload.template.components)) {
+    throw new Error(`Expected a template payload for ${to}`);
+  }
+  const bodyComponent = payload.template.components.find(
+    (component) => isRecord(component) && component.type === 'body'
+  );
+  if (!isRecord(bodyComponent) || !Array.isArray(bodyComponent.parameters)) {
+    throw new Error(`Expected body parameters for ${to}`);
+  }
+  return bodyComponent.parameters.map((parameter) => {
+    if (!isRecord(parameter) || typeof parameter.text !== 'string') throw new Error('Expected text parameters');
+    return parameter.text;
+  });
+}
+
 function seedConnectedChat(store: MemoryStore, chatId: string, name: string, lastInboundAtMs: number) {
   store.saveChat({
     id: chatId,
@@ -765,6 +782,185 @@ describe('Issue #132: campaign config validation and atomic creation', () => {
     expect((await post({ ...base, followUp: { delayMinutes: 'soon' } })).status).toBe(400);
     expect((await post({ ...base, pacing: { quietHours: { from: 25, to: 7, timeZone: 'Africa/Cairo' } } })).status).toBe(400);
     expect(broadcastStore.listCampaigns()).toHaveLength(0);
+    memoryStore.close();
+  });
+});
+
+describe('Issue #417 slice 1: ordered Meta template variables', () => {
+  const NOW = 1_700_000_000_000;
+  const AHMED = '201001112233@s.whatsapp.net';
+  const SARA = '201007778899@s.whatsapp.net';
+
+  function metaHarness() {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+    const broadcastStore = memoryStore.getBroadcastStore();
+    seedConnectedChat(memoryStore, AHMED, 'Ahmed Ali', NOW - 48 * 60 * 60 * 1000);
+    seedConnectedChat(memoryStore, SARA, 'Sara Hassan', NOW - 48 * 60 * 60 * 1000);
+    const bodies: Array<Record<string, unknown>> = [];
+    const metaClient = new MetaCloudApi({
+      config: {
+        graphVersion: 'v21.0',
+        phoneNumberId: '123456789',
+        accessToken: ['meta', 'token', 'test'].join('-'),
+        appSecret: ['app', 'secret', 'test'].join('-'),
+        webhookVerifyToken: 'verify-token',
+      },
+      now: () => NOW,
+      fetch: async (_url, init) => {
+        if (typeof init?.body !== 'string') throw new Error('Expected a JSON transport payload');
+        const body: unknown = JSON.parse(init.body);
+        if (!isRecord(body)) throw new Error('Expected a transport payload object');
+        bodies.push(body);
+        return new Response(JSON.stringify({ messages: [{ id: `wamid.test_${bodies.length}` }] }), { status: 200 });
+      },
+    });
+    const orchestrator = new BroadcastOrchestrator({
+      store: broadcastStore,
+      memoryStore,
+      composer: new BroadcastComposer(),
+      metaClient,
+      defaultTransport: 'meta-cloud',
+      now: () => NOW,
+      sleep: async () => {},
+    });
+    return { memoryStore, broadcastStore, bodies, orchestrator };
+  }
+
+  const templateRichContent = {
+    kind: 'template' as const,
+    messageGoal: 'Order update',
+    templateName: 'order_update',
+    templateLanguage: 'en_US',
+    templateBody: 'Hi {{1}}, order {{2}} total {{3}} EGP',
+    templateVariables: [
+      { source: 'contact' as const, field: 'first_name' as const },
+      { source: 'explicit' as const, name: 'order_id' },
+      { source: 'explicit' as const, name: 'amount' },
+    ],
+  };
+
+  test('binds ordered {{n}} variables from contact fields and per-recipient explicit values', async () => {
+    const { memoryStore, broadcastStore, bodies, orchestrator } = metaHarness();
+    const created = await orchestrator.createCampaign({
+      name: 'Order updates',
+      goal: 'Order update',
+      transport: 'meta-cloud',
+      approvalMode: 'autonomous',
+      richContent: templateRichContent,
+      templateVariableValuesByChatId: {
+        [AHMED]: { order_id: 'A-100', amount: '250' },
+        [SARA]: { order_id: 'S-200', amount: '480' },
+      },
+      pacing: { minDelayMs: 0, maxDelayMs: 0 },
+    });
+    await orchestrator.startDispatchInBackground(created.campaign.id);
+
+    expect(bodies).toHaveLength(2);
+    expect(templateBodyParams(bodies, '201001112233')).toEqual(['Ahmed', 'A-100', '250']);
+    expect(templateBodyParams(bodies, '201007778899')).toEqual(['Sara', 'S-200', '480']);
+    expect(broadcastStore.listRecipients(created.campaign.id).map((r) => r.status)).toEqual(['sent', 'sent']);
+    expect(broadcastStore.getCampaign(created.campaign.id)?.status).toBe('completed');
+    memoryStore.close();
+  });
+
+  test('preflight fails only the recipient with a named missing variable and sends nothing to them', async () => {
+    const { memoryStore, broadcastStore, bodies, orchestrator } = metaHarness();
+    const created = await orchestrator.createCampaign({
+      name: 'Order updates',
+      goal: 'Order update',
+      transport: 'meta-cloud',
+      approvalMode: 'autonomous',
+      richContent: templateRichContent,
+      templateVariableValuesByChatId: {
+        [AHMED]: { order_id: 'A-100', amount: '250' },
+        [SARA]: { order_id: 'S-200' },
+      },
+      pacing: { minDelayMs: 0, maxDelayMs: 0 },
+    });
+    await orchestrator.startDispatchInBackground(created.campaign.id);
+
+    expect(bodies.map((body) => body.to)).toEqual(['201001112233']);
+    const recipients = broadcastStore.listRecipients(created.campaign.id);
+    const sara = recipients.find((r) => r.chatId === SARA);
+    expect(sara?.status).toBe('failed');
+    expect(sara?.error).toContain('{{3}}');
+    expect(sara?.error).toContain('amount');
+    expect(recipients.find((r) => r.chatId === AHMED)?.status).toBe('sent');
+    expect(broadcastStore.getCampaign(created.campaign.id)?.status).toBe('completed');
+    memoryStore.close();
+  });
+
+  test('rejects a campaign whose bindings do not match the known template body variable count', async () => {
+    const { memoryStore, broadcastStore, orchestrator } = metaHarness();
+    let createError: unknown;
+    try {
+      await orchestrator.createCampaign({
+        name: 'Broken template',
+        goal: 'Order update',
+        transport: 'meta-cloud',
+        richContent: {
+          ...templateRichContent,
+          templateVariables: templateRichContent.templateVariables.slice(0, 2),
+        },
+        pacing: { minDelayMs: 0, maxDelayMs: 0 },
+      });
+    } catch (err) {
+      createError = err;
+    }
+    expect(createError).toBeInstanceOf(Error);
+    expect(createError instanceof Error ? createError.message : '').toMatch(/\{\{3\}\}/);
+    expect(broadcastStore.listCampaigns()).toHaveLength(0);
+    memoryStore.close();
+  });
+
+  test('keeps the legacy single body parameter when no template variables are configured', async () => {
+    const { memoryStore, broadcastStore, bodies, orchestrator } = metaHarness();
+    const created = await orchestrator.createCampaign({
+      name: 'Legacy template',
+      goal: 'Hello there',
+      transport: 'meta-cloud',
+      approvalMode: 'autonomous',
+      richContent: {
+        kind: 'template',
+        messageGoal: 'Hello there',
+        templateName: 'catalog_update',
+        templateLanguage: 'en_US',
+      },
+      pacing: { minDelayMs: 0, maxDelayMs: 0 },
+    });
+    await orchestrator.startDispatchInBackground(created.campaign.id);
+
+    const ahmed = broadcastStore.listRecipients(created.campaign.id).find((r) => r.chatId === AHMED);
+    if (!ahmed) throw new Error('Expected the Ahmed recipient');
+    expect(templateBodyParams(bodies, '201001112233')).toEqual([ahmed.personalizedText]);
+    memoryStore.close();
+  });
+
+  test('POST /api/broadcasts validates template variable fields at the boundary with 400', async () => {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+    const broadcastStore = memoryStore.getBroadcastStore();
+    seedConnectedChat(memoryStore, AHMED, 'Ahmed Ali', NOW - 1000);
+    const orchestrator = new BroadcastOrchestrator({
+      store: broadcastStore,
+      memoryStore,
+      composer: new BroadcastComposer(),
+      defaultTransport: 'baileys',
+      now: () => NOW,
+      sleep: async () => {},
+    });
+    const app = new Hono();
+    registerBroadcastRoutes(app, { store: broadcastStore, orchestrator });
+    const post = (payload: unknown) => app.request('/api/broadcasts', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    const base = { name: 'x', goal: 'g', richContent: templateRichContent };
+    expect((await post({ ...base, templateVariableValuesByChatId: { [AHMED]: { amount: 5 } } })).status).toBe(400);
+    expect((await post({
+      ...base,
+      richContent: { ...templateRichContent, templateVariables: [{ source: 'contact', field: 'shoe_size' }] },
+    })).status).toBe(400);
+    expect(broadcastStore.listCampaigns()).toHaveLength(0);
+    expect((await post({ ...base, templateVariableValuesByChatId: { [AHMED]: { order_id: 'A-1', amount: '9' } } })).status).toBe(201);
     memoryStore.close();
   });
 });

@@ -2,6 +2,7 @@ import type { Hono } from 'hono';
 import { isRecord } from '../domain/sqlite-values';
 import type { BroadcastOrchestrator, CreateBroadcastInput } from '../agent/broadcast-orchestrator';
 import { isAudienceFilter, isRichContent, type BroadcastStore } from '../domain/broadcast-store';
+import { isTemplateVariableValuesByChatId } from '../domain/template-variables';
 import type { BroadcastFollowUpConfig, BroadcastPacingConfig } from '../domain/broadcast-types';
 
 // Boundary validation for optional partial configs: every present field must be
@@ -77,6 +78,9 @@ export function registerBroadcastRoutes(
     }
     if (body.pacing !== undefined && !isPacingInput(body.pacing)) {
       return c.json({ error: 'Invalid pacing configuration' }, 400);
+    }
+    if (body.templateVariableValuesByChatId !== undefined && !isTemplateVariableValuesByChatId(body.templateVariableValuesByChatId)) {
+      return c.json({ error: 'Invalid template variable values' }, 400);
     }
     try {
       const created = await deps.orchestrator.createCampaign({...body,signal:c.req.raw.signal});
