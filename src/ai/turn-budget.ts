@@ -54,15 +54,19 @@ function wordsFor(style: CustomerStyle, ceilings: BudgetCeilings): number {
  * repairs ask nothing: a question there is a salesperson's tic, not a conversation.
  */
 export function planTurnBudget(style: CustomerStyle, move: TurnMove, ceilings: BudgetCeilings = DEFAULT_CEILINGS): TurnBudget {
-  const maxWords = wordsFor(style, ceilings);
+  // A chat with no customer message to measure yet has no budget to impose: the persona ceilings are
+  // the only limit, otherwise a first reply would be squeezed to a dozen words on no evidence.
+  const known = style.sampleSize > 0;
+  const maxWords = known ? wordsFor(style, ceilings) : ceilings.maxWords;
   const burst = style.messagesPerBurst ?? 1;
   const wantsSecondBubble = style.medianWords > 6 || burst > 1;
   return {
     maxWords,
-    maxBubbles: Math.max(1, Math.min(ceilings.maxBubbles, wantsSecondBubble ? 2 : 1)),
+    maxBubbles: known ? Math.max(1, Math.min(ceilings.maxBubbles, wantsSecondBubble ? 2 : 1)) : ceilings.maxBubbles,
     maxQuestions: move === 'closing' || move === 'venting' || move === 'repair' ? 0 : 1,
-    emoji: style.emojiPerMessage > 0 ? 'at_most_one' : 'none',
-    englishTerms: style.latinTokenShare > 0 ? 'customer_used' : 'none'
+    // With nothing measured yet there is no evidence the customer avoids either, so neither is policed.
+    emoji: !known || style.emojiPerMessage > 0 ? 'at_most_one' : 'none',
+    englishTerms: !known || style.latinTokenShare > 0 ? 'customer_used' : 'none'
   };
 }
 

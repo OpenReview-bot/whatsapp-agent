@@ -9,6 +9,16 @@ const style = (texts: string[], bursts?: number[]) =>
   buildCustomerStyleProfile(texts.map((text) => ({ text })), bursts);
 
 describe('planTurnBudget (#334)', () => {
+  it('imposes no budget on a chat with no customer message to measure yet', () => {
+    const empty = buildCustomerStyleProfile([]);
+    expect(planTurnBudget(empty, 'answer')).toMatchObject({
+      maxWords: DEFAULT_CEILINGS.maxWords,
+      maxBubbles: DEFAULT_CEILINGS.maxBubbles,
+      emoji: 'at_most_one',
+      englishTerms: 'customer_used'
+    });
+  });
+
   it('gives a customer who writes three words one bubble and about a dozen words', () => {
     const budget = planTurnBudget(style(['بكام', 'الباقة كام', 'السعر']), 'answer');
     expect(budget.maxBubbles).toBe(1);

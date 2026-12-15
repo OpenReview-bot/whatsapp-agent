@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'bun:test';
+import { ModeratorAgent } from '../src/ai/moderator-agent';
+import { GeminiClient } from '../src/ai/gemini-client';
+import { MemoryStore } from '../src/domain/memory-store';
+import type { ChatMessage } from '../src/domain/types';
+import { testDataDir } from './helpers/test-data-dir';
+
+// #334: the budget is given to the model as numbers and checked on the finished reply. A reply over
+// budget gets one shortening retry; a reply still over is sent as written, with the overage recorded.
+
+const LONG_REPLY = 'الباقة الشهرية فيها كل المميزات اللي محتاجها وكمان الضمان والتركيب والتوصيل مجاني لكل المحافظات والمدن في مصر';
+const SHORT_REPLY = 'الباقة 5000 جنيه، تحب أبعتلك التفاصيل؟';
+
+function makeAgent(replies: string[]) {
+  const memory = new MemoryStore({ dataDir: testDataDir('memory-budget') });
+  const client = new GeminiClient({ apiKey: 'test-key' });
+  const prompts: string[] = [];
+  const systemInstructions: string[] = [];
+  let call = 0;
+  client.generateContent = async (contents: unknown, options?: { systemInstruction?: string }) => {
+    prompts.push(JSON.stringify(contents));
+    systemInstructions.push(options?.systemInstruction ?? '');
+    const reply = replies[Math.min(call, replies.length - 1)] ?? replies[0] ?? '';
+    call += 1;
+    return {
+      text: JSON.stringify({ action: 'reply', intent: 'general_faq', replyText: reply, reasoning: 'answer', confidence: 0.95 })
+    };
+  };
+  const agent = new ModeratorAgent(client, memory);
+  memory.saveChat({ id: 'contact-budget@s.whatsapp.net', name: 'Customer', unreadCount: 0, lastTimestamp: Date.now(), isGroup: false, agentMode: 'autopilot' });
+  // A customer who writes three words: the budget for this chat is one bubble and twelve words.
+  const history: ChatMessage[] = ['بكام', 'الباقة كام', 'السعر'].map((text, index) => ({
+    id: `h-${index}`,
+    chatId: 'contact-budget@s.whatsapp.net',
+    sender: 'contact-budget@s.whatsapp.net',
+    text,
+    timestamp: Date.now() - 60_000 + index,
+    isFromMe: false,
+    type: 'text'
+  }));
+  const incoming: ChatMessage = {
+    id: 'msg-budget',
+    chatId: 'contact-budget@s.whatsapp.net',
+    sender: 'contact-budget@s.whatsapp.net',
+    text: 'السعر كام',
+    timestamp: Date.now(),
+    isFromMe: false,
+    type: 'text'
+  };
+  for (const entry of history) memory.addMessage(entry);
+  return { agent, incoming, prompts, systemInstructions, calls: () => call };
+}
+
+describe('turn budget in the moderator (#334)', () => {
+  it('gives the model the budget as numbers', async () => {
+    const { agent, incoming, systemInstructions } = makeAgent([SHORT_REPLY]);
+    await agent.processInboundMessage(incoming);
+    const instruction = systemInstructions[0] ?? '';
+    expect(instruction).toContain('12 كلمة بالكتير');
+    expect(instruction).toContain('1 فقاعة');
+    expect(instruction).toContain('من غير');
+  });
+
+  it('retries once when the reply is over budget, and sends the shorter answer', async () => {
+    const { agent, incoming, calls } = makeAgent([LONG_REPLY, SHORT_REPLY]);
+    const result = await agent.processInboundMessage(incoming);
+    expect(calls()).toBe(2);
+    expect(result.decision.replyText).toBe(SHORT_REPLY);
+  });
+
+  it('keeps the first answer when the retry is still over budget, and records the overage', async () => {
+    const { agent, incoming, calls } = makeAgent([LONG_REPLY, LONG_REPLY]);
+    const result = await agent.processInboundMessage(incoming);
+    expect(calls()).toBe(2);
+    expect(result.decision.replyText).toBe(LONG_REPLY);
+    expect(result.decision.reasoning).toContain('[Turn budget:');
+  });
+
+  it('does not retry a reply that already fits', async () => {
+    const { agent, incoming, calls } = makeAgent([SHORT_REPLY]);
+    await agent.processInboundMessage(incoming);
+    expect(calls()).toBe(1);
+  });
+});
