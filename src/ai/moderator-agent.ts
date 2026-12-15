@@ -32,6 +32,7 @@ import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
 import { commercialClaimGate } from '../domain/commercial-claims';
+import { evidenceFromToolResults, type TurnToolResult } from '../domain/commercial-evidence';
 import { isModeratorDecision, parseModeratorDecision, startsWithFence, UNPARSEABLE_INTENT, type ModeratorOutput, type ParsedModeratorOutput } from './moderator-decision';
 import {
   formatUntrustedCustomerMessage,
@@ -589,6 +590,11 @@ ${formatUntrustedCustomerMessage(customerMessageText)}
       : [];
     const harnessToolNames = new Set(harnessTools.map((t) => t.namespacedName));
     const externalTools = [...mcpTools, ...harnessTools];
+    // #320: what an official tool returned in this turn, and only that, may back a commercial claim.
+    const toolTrust = new Map<string, 'official' | 'untrusted'>(
+      externalTools.map((tool) => [tool.namespacedName, tool.trust === 'official' ? 'official' : 'untrusted'])
+    );
+    const turnToolResults: TurnToolResult[] = [];
 
     // Route inbound turn with optional external Jev router, then orchestrate local model selection
     let jevDecision: RoutingDecision | undefined;
@@ -640,17 +646,31 @@ ${formatUntrustedCustomerMessage(customerMessageText)}
                   idempotencyKey: `${message.id}:${toolCallSeq}:${namespacedName}`,
                   input: args
                 });
+                const callOk = result.status === 'confirmed';
+                turnToolResults.push({
+                  namespacedName,
+                  trust: toolTrust.get(namespacedName) ?? 'untrusted',
+                  ok: callOk,
+                  content: result.output
+                });
                 return {
-                  ok: result.status === 'confirmed',
+                  ok: callOk,
                   content: result.output !== undefined ? JSON.stringify(result.output) : undefined,
-                  error: result.status === 'confirmed' ? undefined : (result.reason ?? `Tool status: ${result.status}`),
+                  error: callOk ? undefined : (result.reason ?? `Tool status: ${result.status}`),
                   durationMs: Date.now() - startedAt
                 };
               }
               if (!mcp) {
                 return { ok: false, content: null, error: `Tool '${namespacedName}' is unavailable`, durationMs: 0 };
               }
-              return mcp.callTool(namespacedName, args, callerCtx);
+              const called = await mcp.callTool(namespacedName, args, callerCtx);
+              turnToolResults.push({
+                namespacedName,
+                trust: toolTrust.get(namespacedName) ?? 'untrusted',
+                ok: called.ok && called.isError !== true,
+                content: called.content
+              });
+              return called;
             }
           },
           tools: externalTools,
@@ -843,11 +863,15 @@ ${formatUntrustedCustomerMessage(customerMessageText)}
     // #320: a price, a discount or a promise waits for the owner until owner-approved values exist.
     // A code check with no model call, on the model's own words (the disclosure line is added below);
     // it only ever lowers a send to a draft.
-    const claimGate = parsedDecision.replyText ? commercialClaimGate(parsedDecision.replyText) : undefined;
+    // #320: evidence is only what an official tool returned in this turn; nothing else backs a claim.
+    const turnEvidence = evidenceFromToolResults(turnToolResults);
+    const claimGate = parsedDecision.replyText
+      ? commercialClaimGate(parsedDecision.replyText, turnEvidence.evidence)
+      : undefined;
     const unbacked = claimGate?.unverified ?? [];
     if (claimGate && claimGate.claims.length > 0 && finalAction !== 'human' && finalAction !== 'ignore') {
       // #320: the record travels with the decision and the draft, so the dashboard shows what held it.
-      parsedDecision.claimGate = claimGate;
+      parsedDecision.claimGate = { ...claimGate, evidence: turnEvidence.labels };
       if (unbacked.length > 0) {
         parsedDecision.reasoning = `${parsedDecision.reasoning} [Claim gate: ${unbacked.join(', ')} held for the owner to confirm]`.trim();
         if (sendsText(finalAction)) finalAction = 'draft';
