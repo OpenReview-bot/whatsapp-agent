@@ -32,7 +32,7 @@ export class AgentTurnCoordinator {
     this.turnTimeoutMs = options.turnTimeoutMs ?? 45_000;
     this.queue = new ExecutionQueue({ timeoutMs: this.turnTimeoutMs, maxKeys: options.maxChats ?? 1000 });
   }
-  async processInboundMessage(message:ChatMessage,delivery?:{historical?:boolean;replayed?:boolean}):Promise<DecisionResult>{
+  async processInboundMessage(message:ChatMessage,delivery?:{historical?:boolean;replayed?:boolean;automationReplied?:boolean}):Promise<DecisionResult>{
     if(delivery?.historical||delivery?.replayed)return {
       decision:{action:'ignore',intent:'replay',reasoning:'Historical or replayed inbound message',confidence:1,simulatedDelayMs:0},
       shouldSendImmediately:false
@@ -61,7 +61,7 @@ export class AgentTurnCoordinator {
     // A timed-out Promise is not a cancelled operation: an expired turn keeps
     // exclusive ownership of the chat so no successor can overlap its late
     // tool writes, and its eventual result is discarded rather than published.
-    const processPromise = this.process(message);
+    const processPromise = this.process(message, delivery?.automationReplied ?? false);
     void processPromise.then(() => release(), () => release());
 
     let turnTimer: ReturnType<typeof setTimeout> | undefined;
@@ -116,7 +116,7 @@ export class AgentTurnCoordinator {
     }
     return { decision, draftCreated, shouldSendImmediately: false };
   }
-  private async process(message:ChatMessage):Promise<DecisionResult>{
+  private async process(message:ChatMessage,automationReplied:boolean):Promise<DecisionResult>{
     if (this.deps.ceoCommand && !message.isFromMe) {
       try {
         const ceoDecision = await this.deps.ceoCommand.tryHandle(message);
@@ -125,6 +125,49 @@ export class AgentTurnCoordinator {
         // Non-executive or failed parse falls through to normal chat handling.
       }
     }
+    return this.standDownAfterAutomation(message, await this.processCustomerTurn(message), automationReplied);
+  }
+  /**
+   * #415: a deterministic automation already replied to this inbound, so the moderator
+   * stands down instead of double-texting the customer. A would-be autopilot reply is
+   * kept as a copilot draft; a reaction-only reply is suppressed. Results that would
+   * not send anyway (draft/ignore/human) pass through untouched. If the draft cannot
+   * be saved the reply is still held; it never falls through to an immediate send.
+   */
+  private standDownAfterAutomation(message:ChatMessage,result:DecisionResult,automationReplied:boolean):DecisionResult{
+    if(!automationReplied||!result.shouldSendImmediately)return result;
+    const decision:AgentDecision={...result.decision,simulatedDelayMs:0,
+      reasoning:`${result.decision.reasoning} [stood down: an automation already replied to this message]`};
+    if(!decision.replyText){
+      logEvent('info','automation_standdown',{chat:hashChatId(message.chatId),outcome:'suppressed'});
+      return {decision:{...decision,action:'ignore',suggestedReaction:undefined,sendAsVoiceNote:false,
+        automationStandDown:{reason:'automation_already_replied',outcome:'suppressed'}},shouldSendImmediately:false};
+    }
+    const held:AgentDecision={...decision,action:'draft',
+      automationStandDown:{reason:'automation_already_replied',outcome:'draft'}};
+    logEvent('info','automation_standdown',{chat:hashChatId(message.chatId),outcome:'draft'});
+    if(!this.deps.memory.saveDraft)return {decision:held,shouldSendImmediately:false};
+    const draftCreated:AgentDraft={
+      id:`draft_standdown_${crypto.randomUUID()}`,
+      chatId:message.chatId,
+      incomingMessageId:message.id,
+      incomingText:message.text??'',
+      proposedReply:held.replyText??'',
+      sendAsVoiceNote:held.sendAsVoiceNote,
+      reasoning:held.reasoning,
+      confidence:held.confidence,
+      status:'pending',
+      createdAt:Date.now()
+    };
+    try{
+      this.deps.memory.saveDraft(draftCreated);
+    }catch(err:unknown){
+      logEvent('warn','automation_standdown_draft_save_failed',{error:describeError(err)});
+      return {decision:held,shouldSendImmediately:false};
+    }
+    return {decision:held,draftCreated,shouldSendImmediately:false};
+  }
+  private async processCustomerTurn(message:ChatMessage):Promise<DecisionResult>{
     const activeMode=this.deps.memory.getChat(message.chatId)?.agentMode??'autopilot';
     if(this.deps.planner&&activeMode==='autopilot'&&!message.isFromMe&&message.type==='text'&&
        !message.chatId.endsWith('@g.us')){

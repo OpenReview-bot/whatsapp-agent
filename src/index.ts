@@ -326,6 +326,9 @@ export async function createFableWhatsAppAgent(options: {
 
       const isNewContact = newContactChats.delete(fusedMsg.chatId);
       const crmStore = memoryStore.getCrmStore();
+      // #415: set only when an automation reply actually dispatched, so the moderator
+      // stands down instead of double-texting; tag/stage-only automations never set it.
+      let automationReplied = false;
       if (crmStore.listAutomations().some((rule) => rule.enabled)) {
         try {
           let autoReplyIndex = 0;
@@ -340,7 +343,7 @@ export async function createFableWhatsAppAgent(options: {
               if (!sendIntents) return;
               const replyIdx = ++autoReplyIndex;
               await rateLimiter.enqueue(targetChatId, async () => {
-                await sendIntents.sendText({
+                const sent = await sendIntents.sendText({
                   sourceKind: 'autopilot',
                   sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:automation:${replyIdx}`,
                   sourceRevision: 1,
@@ -349,6 +352,8 @@ export async function createFableWhatsAppAgent(options: {
                   text,
                   policyRevision: moderatorAgent.getPolicy().version
                 });
+                // A terminally failed intent never reached the customer; the moderator may still answer.
+                if (sent.intent.state !== 'failed') automationReplied = true;
                 sse.broadcast('chat_updated', { chatId: targetChatId });
               });
             }
@@ -362,7 +367,7 @@ export async function createFableWhatsAppAgent(options: {
       }
 
       try {
-        const result = await coordinator.processInboundMessage(fusedMsg);
+        const result = await coordinator.processInboundMessage(fusedMsg, { automationReplied });
 
         // Broadcast thought & reasoning to live UI
         sse.broadcast('agent_thought', {
@@ -387,6 +392,12 @@ export async function createFableWhatsAppAgent(options: {
         if (result.draftCreated) {
           logEvent('info', 'draft_created', { chat: hashChatId(fusedMsg.chatId) });
           sse.broadcast('new_draft', result.draftCreated);
+        }
+
+        // #415: the stand-down rides the agent_thought decision above; refresh the chat
+        // row too so the cockpit shows why no autopilot reply followed the automation's.
+        if (result.decision.automationStandDown) {
+          sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
         }
 
         // #333: an acknowledgement can be a reaction with no text; it is delivered on its own.

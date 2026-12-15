@@ -3,16 +3,17 @@ import {AgentTurnCoordinator} from '../src/agent/turn-coordinator';
 import type {AutonomousOperator} from '../src/agent/autonomous-operator';
 import type {ModeratorAgent} from '../src/ai/moderator-agent';
 import type {MemoryStore} from '../src/domain/memory-store';
-import type {ChatMessage} from '../src/domain/types';
+import type {AgentDraft,ChatMessage} from '../src/domain/types';
 
 const msg:ChatMessage={id:'inbound1',chatId:'201010000000@s.whatsapp.net',sender:'contact',text:'كم مخزون SKU-42?',type:'text',timestamp:1,isFromMe:false};
 const agentReply:Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>={decision:{action:'reply',intent:'general_faq',replyText:'legacy',confidence:1,reasoning:'base',simulatedDelayMs:0},shouldSendImmediately:true};
 const makeFixtures=(mode:'autopilot'|'copilot'|'human'='autopilot')=>{
  const calls:string[]=[];
+ const drafts:AgentDraft[]=[];
  const moderator:Pick<ModeratorAgent,'processInboundMessage'>={processInboundMessage:async()=>{calls.push('moderator');return agentReply;}};
- const memory:Pick<MemoryStore,'getChat'>={getChat:(chatId)=>({id:chatId,name:'Test',lastMessage:'',lastTimestamp:1,unreadCount:0,isGroup:chatId.endsWith('@g.us'),agentMode:mode})};
+ const memory:Pick<MemoryStore,'getChat'|'saveDraft'>={getChat:(chatId)=>({id:chatId,name:'Test',lastMessage:'',lastTimestamp:1,unreadCount:0,isGroup:chatId.endsWith('@g.us'),agentMode:mode}),saveDraft:(draft)=>{drafts.push(draft);}};
  const operator:Pick<AutonomousOperator,'resolve'>={resolve:async(input)=>{calls.push('operator:'+input.brandId);return {status:'answered',reply:'SKU-42 7 قطع',workflowId:'flow',evidence:[{kind:'provider',source:'inventory.lookup'}]};}};
- return {calls,moderator,memory,operator};
+ return {calls,drafts,moderator,memory,operator};
 };
 describe('Live WhatsApp turn coordination',()=>{
  it('uses verified provider result for explicitly enabled brand on Autopilot only',async()=>{
@@ -44,5 +45,59 @@ describe('Live WhatsApp turn coordination',()=>{
    f.calls.length=0;
    await handler.processInboundMessage({...msg,chatId:'a@g.us'});
    expect(f.calls).toEqual(['moderator']);
+ });
+ // #415: a deterministic automation reply wins the turn; the moderator must not double-text.
+ it('stands the moderator down to a draft when an automation already replied',async()=>{
+   const f=makeFixtures();
+   const handler=new AgentTurnCoordinator({moderator:f.moderator,memory:f.memory,operator:f.operator,brandId:'shop_1',enabled:false});
+   const result=await handler.processInboundMessage(msg,{automationReplied:true});
+   expect(result.shouldSendImmediately).toBe(false);
+   expect(result.decision.action).toBe('draft');
+   expect(result.decision.automationStandDown).toEqual({reason:'automation_already_replied',outcome:'draft'});
+   expect(result.decision.simulatedDelayMs).toBe(0);
+   expect(result.draftCreated?.proposedReply).toBe('legacy');
+   expect(f.drafts).toHaveLength(1);
+   expect(f.drafts[0]?.incomingMessageId).toBe(msg.id);
+ });
+ it('stands down the verified operator reply too',async()=>{
+   const f=makeFixtures();
+   const handler=new AgentTurnCoordinator({moderator:f.moderator,memory:f.memory,operator:f.operator,brandId:'shop_1',enabled:true});
+   const result=await handler.processInboundMessage(msg,{automationReplied:true});
+   expect(result.shouldSendImmediately).toBe(false);
+   expect(result.draftCreated?.proposedReply).toBe('SKU-42 7 قطع');
+   expect(f.drafts).toHaveLength(1);
+ });
+ it('leaves autopilot unchanged when no automation replied',async()=>{
+   const f=makeFixtures();
+   const handler=new AgentTurnCoordinator({moderator:f.moderator,memory:f.memory,operator:f.operator,brandId:'shop_1',enabled:false});
+   const result=await handler.processInboundMessage(msg,{automationReplied:false});
+   expect(result.shouldSendImmediately).toBe(true);
+   expect(result.decision.action).toBe('reply');
+   expect(result.decision.automationStandDown).toBeUndefined();
+   expect(result.draftCreated).toBeUndefined();
+   expect(f.drafts).toHaveLength(0);
+ });
+ it('suppresses a reaction-only reply without creating an empty draft',async()=>{
+   const f=makeFixtures();
+   f.moderator.processInboundMessage=async()=>({decision:{action:'reply',intent:'acknowledgement',suggestedReaction:'👍',confidence:1,reasoning:'closing',simulatedDelayMs:0},shouldSendImmediately:true});
+   const handler=new AgentTurnCoordinator({moderator:f.moderator,memory:f.memory,operator:f.operator,brandId:'shop_1',enabled:false});
+   const result=await handler.processInboundMessage(msg,{automationReplied:true});
+   expect(result.shouldSendImmediately).toBe(false);
+   expect(result.decision.action).toBe('ignore');
+   expect(result.decision.suggestedReaction).toBeUndefined();
+   expect(result.decision.automationStandDown).toEqual({reason:'automation_already_replied',outcome:'suppressed'});
+   expect(result.draftCreated).toBeUndefined();
+   expect(f.drafts).toHaveLength(0);
+ });
+ it('does not double-draft a result already held for review',async()=>{
+   const f=makeFixtures();
+   const held:Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>={decision:{action:'draft',intent:'general_faq',replyText:'held',confidence:0.5,reasoning:'copilot',simulatedDelayMs:0},draftCreated:{id:'draft_existing',chatId:msg.chatId,incomingMessageId:msg.id,incomingText:msg.text??'',proposedReply:'held',reasoning:'copilot',confidence:0.5,status:'pending',createdAt:1},shouldSendImmediately:false};
+   f.moderator.processInboundMessage=async()=>held;
+   const handler=new AgentTurnCoordinator({moderator:f.moderator,memory:f.memory,operator:f.operator,brandId:'shop_1',enabled:false});
+   const result=await handler.processInboundMessage(msg,{automationReplied:true});
+   expect(result.shouldSendImmediately).toBe(false);
+   expect(result.draftCreated?.id).toBe('draft_existing');
+   expect(result.decision.automationStandDown).toBeUndefined();
+   expect(f.drafts).toHaveLength(0);
  });
 });

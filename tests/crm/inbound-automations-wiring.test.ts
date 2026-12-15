@@ -79,4 +79,83 @@ describe('CRM Inbound Automations Runtime Wiring', () => {
       await agent.shutdown();
     }
   });
+
+  // #415: the turn must learn whether an automation already replied, so the moderator stands down.
+  test('threads automationReplied into the turn only when an automation sent a reply', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'crm-auto-standdown-'));
+    tempDirs.push(dataDir);
+
+    const agent = await createFableWhatsAppAgent({
+      dataDir,
+      autoConnect: false,
+      port: 0,
+      capabilityModel: {
+        generateContent: async () => ({ text: '{}' }),
+      },
+    });
+
+    try {
+      const deliveries: Array<{ automationReplied?: boolean } | undefined> = [];
+      agent.coordinator.processInboundMessage = async (_msg, delivery) => {
+        deliveries.push(delivery);
+        return {
+          decision: {
+            action: 'ignore',
+            intent: 'test_stub',
+            reasoning: 'test stub',
+            confidence: 1,
+            simulatedDelayMs: 0,
+          },
+          shouldSendImmediately: false,
+        };
+      };
+
+      const crm = agent.memoryStore.getCrmStore();
+      crm.createAutomation({
+        name: 'Price list auto-reply',
+        trigger: { type: 'keyword_contains', keywords: ['price'] },
+        actions: [{ type: 'send_text', text: 'Here is our price list.' }],
+        enabled: true,
+      });
+      crm.createAutomation({
+        name: 'Tag VIP inquiries',
+        trigger: { type: 'keyword_contains', keywords: ['vip'] },
+        actions: [{ type: 'add_tag', tagName: 'vip' }],
+        enabled: true,
+      });
+
+      const chatId = '201001112244@s.whatsapp.net';
+      // Production ingress creates the chat before the burst runs; mirror that here.
+      agent.memoryStore.setChatMode(chatId, 'autopilot');
+      agent.burstAccumulator.push({
+        id: 'msg-auto-price',
+        chatId,
+        sender: chatId,
+        senderName: 'Test Lead',
+        text: 'What is the price?',
+        timestamp: Date.now(),
+        isFromMe: false,
+        type: 'text',
+      });
+      await agent.burstAccumulator.flush(chatId);
+
+      agent.burstAccumulator.push({
+        id: 'msg-auto-vip',
+        chatId,
+        sender: chatId,
+        senderName: 'Test Lead',
+        text: 'I am a vip customer',
+        timestamp: Date.now(),
+        isFromMe: false,
+        type: 'text',
+      });
+      await agent.burstAccumulator.flush(chatId);
+
+      expect(deliveries).toHaveLength(2);
+      expect(deliveries[0]?.automationReplied).toBe(true);
+      expect(deliveries[1]?.automationReplied).toBe(false);
+    } finally {
+      await agent.shutdown();
+    }
+  });
 });

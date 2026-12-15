@@ -178,6 +178,15 @@ export interface AgentDecision {
   securityAlert?: SecurityAlertTrace;
   /** #333: set when a closing turn was answered by code with a reaction or a couple of words. */
   acknowledgement?: AcknowledgementTrace;
+  /** #415: set when a deterministic automation already replied this turn and the moderator stood down. */
+  automationStandDown?: AutomationStandDownTrace;
+}
+
+/** #415: why no autopilot reply was sent after an automation reply. */
+export interface AutomationStandDownTrace {
+  reason: 'automation_already_replied';
+  /** 'draft': the reply is kept for owner approval. 'suppressed': nothing sendable remained (e.g. reaction-only). */
+  outcome: 'draft' | 'suppressed';
 }
 
 /** #333: what kind of closing message the customer sent. */
