@@ -303,6 +303,11 @@ export class SqliteStore {
             WHERE executive IS NULL AND substr(id, 1, ?) = ?`).run(purpose, prefix.length, prefix);
         }
       } },
+      // #320: a database whose baseline already ran keeps its drafts table, so the claim gate column
+      // has to arrive as its own step or every draft read and write fails on an upgraded install.
+      { version: 3, name: 'draft_claim_gate', up: (db) => {
+        addColumnIfMissing(db, 'drafts', 'claim_gate', 'claim_gate TEXT');
+      } },
     ]);
   }
 
