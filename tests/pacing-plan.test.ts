@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { DEFAULT_PACING, planPacing } from '../src/domain/pacing-plan';
+import { DEFAULT_PACING, pacingDelays, planPacing } from '../src/domain/pacing-plan';
 
 // #331: one timeline per turn. The acceptance cases from the issue are the first two.
 
@@ -66,6 +66,18 @@ describe('reply pacing plan (#331)', () => {
   it('marks read only when the owner wants receipts', () => {
     expect(planPacing({ inboundChars: 20, bubbles: [{ chars: 20 }], elapsedSinceBurstMs: 0 }).readAtMs).toBe(0);
     expect(planPacing({ inboundChars: 20, bubbles: [{ chars: 20 }], elapsedSinceBurstMs: 0, settings: { readReceipts: false } }).readAtMs).toBe(-1);
+  });
+
+  it('leaves settings the caller does not hold at their defaults', () => {
+    const plan = planPacing({ inboundChars: 20, bubbles: [{ chars: 20 }], elapsedSinceBurstMs: 0, settings: { charsPerSecond: undefined } });
+    expect(plan.bubbles[0]?.typingMs).toBe(800);
+    expect(plan.readAtMs).toBe(0);
+  });
+
+  it('gives the send path one typing wait per bubble', () => {
+    const plan = planPacing({ inboundChars: 20, bubbles: [{ chars: 20 }, { chars: 40 }], elapsedSinceBurstMs: 0 });
+    expect(pacingDelays([{ text: 'a' }, { text: 'b' }], plan)).toEqual([plan.bubbles[0]?.typingMs ?? -1, plan.bubbles[1]?.typingMs ?? -1]);
+    expect(pacingDelays([{ text: 'a' }], plan)).toEqual([plan.bubbles[0]?.typingMs ?? -1]);
   });
 
   it('is deterministic for the same inputs', () => {

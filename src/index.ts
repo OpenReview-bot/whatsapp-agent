@@ -29,6 +29,7 @@ import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
 import { planReplyBubbles } from './domain/reply-pacing';
+import { pacingDelays, planPacing } from './domain/pacing-plan';
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
@@ -450,8 +451,30 @@ export async function createFableWhatsAppAgent(options: {
             }
 
             // Natural multi-bubble human splitting for text replies
-            const bubbles = planReplyBubbles(replyText, moderatorAgent.getPersona(), fusedMsg.id);
-            logEvent('info', 'auto_reply_started', { bubbles: bubbles.length });
+            const replyPersona = moderatorAgent.getPersona();
+            const bubbles = planReplyBubbles(replyText, replyPersona, fusedMsg.id);
+            // #331: one timeline for the turn. The model's own time counts toward the think pause, the
+            // typing wait per bubble comes from the plan, and the whole thing stays under the owner's
+            // ceiling. The customer's message is marked read before the first indicator.
+            const pacing = planPacing({
+              inboundChars: (fusedMsg.text ?? '').length,
+              bubbles: bubbles.map((bubble) => ({ chars: bubble.text.length })),
+              elapsedSinceBurstMs: Math.max(0, Date.now() - fusedMsg.timestamp),
+              settings: {
+                charsPerSecond: replyPersona.charsPerSecond,
+                maxReplyLatencyMs: replyPersona.maxReplyLatencyMs,
+                readReceipts: replyPersona.readReceipts,
+                simulateTypingDelay: replyPersona.simulateTypingDelay
+              }
+            });
+            const typingDelays = pacingDelays(bubbles, pacing);
+            if (pacing.readAtMs >= 0 && whatsappClient) {
+              const reader = whatsappClient;
+              void reader.markRead(fusedMsg.chatId, fusedMsg.id).catch((err: unknown) => {
+                logEvent('warn', 'read_receipt_failed', { error: describeError(err) });
+              });
+            }
+            logEvent('info', 'auto_reply_started', { bubbles: bubbles.length, pacingMs: pacing.totalMs });
 
             // WA-015: commit every bubble durably as one batch BEFORE the first dispatch.
             // A crash mid-replay resumes from the ledger instead of re-splitting, and the
@@ -464,7 +487,7 @@ export async function createFableWhatsAppAgent(options: {
               chatId: fusedMsg.chatId,
               text: bubble.text,
               replyToMessageId: i === 0 ? fusedMsg.id : undefined,
-              simulatedDelayMs: bubble.simulatedDelayMs,
+              simulatedDelayMs: typingDelays[i] ?? bubble.simulatedDelayMs,
               policyRevision: moderatorAgent.getPolicy().version
             })));
 

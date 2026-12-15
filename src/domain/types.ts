@@ -246,6 +246,12 @@ export interface ModeratorPersona {
    * on the decision and the draft, 'fix' also applies the safe edits. Default 'report'.
    */
   registerCheck?: RegisterCheckMode;
+  /** #331: typing speed the indicator imitates, in characters per second. */
+  charsPerSecond?: number;
+  /** #331: the whole pacing plan never runs longer than this. */
+  maxReplyLatencyMs?: number;
+  /** #331: mark the customer's message read before the agent types. */
+  readReceipts?: boolean;
 }
 
 export type RegisterCheckMode = 'off' | 'report' | 'fix';

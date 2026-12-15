@@ -62,8 +62,20 @@ const clamp = (value: number, low: number, high: number) => Math.max(low, Math.m
  * both; a long reply types longer, up to the per-bubble bound; and the whole thing is cut to the ceiling
  * by shrinking typing first, because the customer noticing a cut indicator is worse than a short one.
  */
+/** The typing wait for each bubble, in order, ready for the send path. */
+export function pacingDelays(bubbles: ReadonlyArray<unknown>, plan: PacingPlan): number[] {
+  return bubbles.map((_, index) => plan.bubbles[index]?.typingMs ?? 0);
+}
+
 export function planPacing(input: PacingInput): PacingPlan {
-  const settings: PacingSettings = { ...DEFAULT_PACING, ...input.settings };
+  // A caller that holds only some of the settings leaves the rest at their defaults; a spread would let
+  // an explicit undefined overwrite a default with nothing.
+  const settings: PacingSettings = {
+    charsPerSecond: input.settings?.charsPerSecond ?? DEFAULT_PACING.charsPerSecond,
+    maxReplyLatencyMs: input.settings?.maxReplyLatencyMs ?? DEFAULT_PACING.maxReplyLatencyMs,
+    readReceipts: input.settings?.readReceipts ?? DEFAULT_PACING.readReceipts,
+    simulateTypingDelay: input.settings?.simulateTypingDelay ?? DEFAULT_PACING.simulateTypingDelay
+  };
   const readAtMs = settings.readReceipts ? 0 : -1;
   if (!settings.simulateTypingDelay) {
     return { readAtMs, thinkMs: 0, bubbles: input.bubbles.map(() => ({ typingMs: 0, gapMs: 0 })), totalMs: readAtMs < 0 ? 0 : 0 };
