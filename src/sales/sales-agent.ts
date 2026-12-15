@@ -5,7 +5,7 @@ import type { FollowUpStore } from '../agent/follow-ups';
 import type { AgentDecision, AgentMode, ChatMessage, ContactStage } from '../domain/types';
 import type { SalesCatalogStore } from './catalog-store';
 import type { SalesPipelineStore } from './pipeline-store';
-import { extractCommercialClaims, verifyCommercialClaims, type ClaimEvidence } from '../domain/commercial-claims';
+import { commercialClaimGate, verifyCommercialClaims, extractCommercialClaims, type ClaimEvidence } from '../domain/commercial-claims';
 import { analyzeSalesSignals } from './signal-detector';
 import { proactiveDeliveryOff, scheduleSalesFollowUp, type SalesFollowUpContactResolver } from './follow-up-routing';
 import { describeError, logEvent } from '../observability/safe-log';
@@ -238,10 +238,13 @@ export class SalesAgent {
 
     const offerItems = (offer?.skus ?? []).map((sku) => this.deps.catalog.getItem(brandId, sku))
       .filter((item): item is CatalogItem => item !== undefined);
+    const evidence = offerEvidence([...catalogItems, ...offerItems], offer);
     const unverifiedClaims = verifyCommercialClaims(
       extractCommercialClaims(replyText),
-      offerEvidence([...catalogItems, ...offerItems], offer)
+      evidence
     );
+    // #320: the same record the moderator keeps, with the offer and catalog values that backed a claim.
+    const claimGate = commercialClaimGate(replyText, evidence);
     const holdForOwner = requiresApproval || unparseable || unverifiedClaims.length > 0;
     const finalAction: AgentDecision['action'] =
       agentMode === 'human' ? 'ignore' : agentMode === 'copilot' || holdForOwner ? 'draft' : 'reply';
@@ -315,7 +318,8 @@ export class SalesAgent {
         ].join(' '),
         confidence: 0.9,
         simulatedDelayMs: 1200,
-        contactStage: CONTACT_STAGE_MAP[nextStage]
+        contactStage: CONTACT_STAGE_MAP[nextStage],
+        claimGate: claimGate.claims.length > 0 ? claimGate : undefined
       },
       shouldSendImmediately: finalAction === 'reply' && agentMode === 'autopilot',
       deal,

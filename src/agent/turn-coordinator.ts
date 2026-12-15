@@ -106,7 +106,8 @@ export class AgentTurnCoordinator {
       reasoning: decision.reasoning,
       confidence: decision.confidence,
       status: 'pending',
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      claimGate: decision.claimGate
     };
     try {
       this.deps.memory.saveDraft(draftCreated);

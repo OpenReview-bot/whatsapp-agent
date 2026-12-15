@@ -178,6 +178,19 @@ export interface AgentDecision {
   securityAlert?: SecurityAlertTrace;
   /** #333: set when a closing turn was answered by code with a reaction or a couple of words. */
   acknowledgement?: AcknowledgementTrace;
+  /** #320: the commercial claims a reply states and which of them nothing in the turn backs up. */
+  claimGate?: ClaimGateTrace;
+}
+
+/**
+ * #320: what the code check read out of a reply before it was sent. `claims` is every price,
+ * percentage and promise found; `unverified` is the subset the turn's evidence does not hold;
+ * `evidence` names what was allowed to back a claim, so the owner can see why one passed.
+ */
+export interface ClaimGateTrace {
+  claims: string[];
+  unverified: string[];
+  evidence: string[];
 }
 
 /** #333: what kind of closing message the customer sent. */
@@ -291,6 +304,8 @@ export interface AgentDraft {
   toolCall?: PendingToolCall;
   /** #308: set on a message to an employee drafted by the executive assistant, never on a customer reply. */
   executive?: ExecutiveDraftOrigin;
+  /** #320: kept with the draft so the dashboard can show what held it. */
+  claimGate?: ClaimGateTrace;
 }
 
 /** #308: why the executive assistant drafts a message to an employee. */

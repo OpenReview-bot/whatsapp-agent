@@ -31,7 +31,7 @@ import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
 import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
-import { unbackedCommercialClaims } from '../domain/commercial-claims';
+import { commercialClaimGate } from '../domain/commercial-claims';
 import { isModeratorDecision, parseModeratorDecision, startsWithFence, UNPARSEABLE_INTENT, type ModeratorOutput, type ParsedModeratorOutput } from './moderator-decision';
 import {
   formatUntrustedCustomerMessage,
@@ -843,10 +843,15 @@ ${formatUntrustedCustomerMessage(customerMessageText)}
     // #320: a price, a discount or a promise waits for the owner until owner-approved values exist.
     // A code check with no model call, on the model's own words (the disclosure line is added below);
     // it only ever lowers a send to a draft.
-    const unbacked = parsedDecision.replyText ? unbackedCommercialClaims(parsedDecision.replyText) : [];
-    if (unbacked.length > 0 && finalAction !== 'human' && finalAction !== 'ignore') {
-      parsedDecision.reasoning = `${parsedDecision.reasoning} [Claim gate: ${unbacked.join(', ')} held for the owner to confirm]`.trim();
-      if (sendsText(finalAction)) finalAction = 'draft';
+    const claimGate = parsedDecision.replyText ? commercialClaimGate(parsedDecision.replyText) : undefined;
+    const unbacked = claimGate?.unverified ?? [];
+    if (claimGate && claimGate.claims.length > 0 && finalAction !== 'human' && finalAction !== 'ignore') {
+      // #320: the record travels with the decision and the draft, so the dashboard shows what held it.
+      parsedDecision.claimGate = claimGate;
+      if (unbacked.length > 0) {
+        parsedDecision.reasoning = `${parsedDecision.reasoning} [Claim gate: ${unbacked.join(', ')} held for the owner to confirm]`.trim();
+        if (sendsText(finalAction)) finalAction = 'draft';
+      }
     }
     parsedDecision.action = finalAction;
 
@@ -901,7 +906,8 @@ ${formatUntrustedCustomerMessage(customerMessageText)}
         confidence: parsedDecision.confidence,
         status: 'pending',
         createdAt: Date.now(),
-        modelRouting: routing
+        modelRouting: routing,
+        claimGate: parsedDecision.claimGate
       };
       if (!options.dryRun) this.memoryStore.saveDraft(draftCreated);
       shouldSendImmediately = false;

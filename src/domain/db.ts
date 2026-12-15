@@ -1,5 +1,5 @@
 import { isRecord } from './sqlite-values';
-import { EXECUTIVE_DRAFT_PURPOSES } from './types';
+import { EXECUTIVE_DRAFT_PURPOSES, type ClaimGateTrace } from './types';
 import type { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -186,7 +186,8 @@ function decodeDraft(value: unknown): AgentDraft {
     status: enumColumn(row, 'status', 'pending', 'approved', 'rejected', 'sent'),
     createdAt: numberColumn(row, 'created_at'),
     toolCall: isPendingToolCall(toolCall) ? toolCall : undefined,
-    executive: decodeExecutiveOrigin(parseJson(optionalText(row, 'executive')))
+    executive: decodeExecutiveOrigin(parseJson(optionalText(row, 'executive'))),
+    claimGate: decodeClaimGate(parseJson(optionalText(row, 'claim_gate')))
   };
 }
 
@@ -194,6 +195,18 @@ function decodeDraft(value: unknown): AgentDraft {
 const LEGACY_EXECUTIVE_DRAFT_IDS: ReadonlyArray<[string, ExecutiveDraftOrigin['purpose']]> = [
   ['ceo_draft_', 'command'], ['autopilot_nudge_', 'nudge'], ['autopilot_check_in_', 'check_in'], ['conflict_auto:', 'mediation'],
 ];
+
+function stringList(field: unknown): string[] | undefined {
+  return Array.isArray(field) && field.every((entry) => typeof entry === 'string') ? field : undefined;
+}
+
+function decodeClaimGate(value: unknown): ClaimGateTrace | undefined {
+  if (!isRecord(value)) return undefined;
+  const claims = stringList(value.claims);
+  const unverified = stringList(value.unverified);
+  const evidence = stringList(value.evidence);
+  return claims && unverified && evidence ? { claims, unverified, evidence } : undefined;
+}
 
 function decodeExecutiveOrigin(value: unknown): ExecutiveDraftOrigin | undefined {
   if (!isRecord(value) || typeof value.employeeChatId !== 'string') return undefined;
@@ -361,6 +374,7 @@ export class SqliteStore {
       );
     `);
     addColumnIfMissing(this.db, 'drafts', 'tool_call', 'tool_call TEXT');
+    addColumnIfMissing(this.db, 'drafts', 'claim_gate', 'claim_gate TEXT');
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_drafts_pending ON drafts(status, created_at DESC);`);
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_drafts_chat_status ON drafts(chat_id, status, created_at DESC);`);
 
@@ -775,12 +789,13 @@ export class SqliteStore {
   // --- Drafts ---
   saveDraft(draft: AgentDraft) {
     const stmt = this.db.prepare(`
-      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive)
-      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive)
+      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, claim_gate)
+      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $claim_gate)
       ON CONFLICT(id) DO UPDATE SET
         proposed_reply = excluded.proposed_reply,
         status = excluded.status,
-        tool_call = excluded.tool_call;
+        tool_call = excluded.tool_call,
+        claim_gate = excluded.claim_gate;
     `);
 
     stmt.run({
@@ -794,7 +809,8 @@ export class SqliteStore {
       $status: draft.status,
       $created_at: draft.createdAt,
       $tool_call: draft.toolCall ? JSON.stringify(draft.toolCall) : null,
-      $executive: draft.executive ? JSON.stringify(draft.executive) : null
+      $executive: draft.executive ? JSON.stringify(draft.executive) : null,
+      $claim_gate: draft.claimGate ? JSON.stringify(draft.claimGate) : null
     });
   }
 

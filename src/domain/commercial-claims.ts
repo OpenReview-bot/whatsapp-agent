@@ -3,6 +3,8 @@
  * before an automatic send. The extractor errs towards finding a claim: a false positive
  * holds a reply for the owner, a false negative sends a wrong price.
  */
+import type { ClaimGateTrace } from './types';
+
 export interface CommercialClaim {
   kind: 'amount' | 'percent';
   /** Amounts in major units (5000 for 5,000 EGP); percents as 0 to 100. */
@@ -184,14 +186,32 @@ const DISCOUNT_WORDING = /خصم|تخفيض|discount|(?<![\p{L}])off(?![\p{L}])/
  * budget reads, and often acts, as a price the owner never set.
  */
 export function unbackedCommercialClaims(replyText: string): string[] {
+  return commercialClaimGate(replyText).unverified;
+}
+
+/**
+ * #320: the same check, keeping both halves so the owner can see what was read and what held it.
+ * The moderator path has no owner-approved values yet, so it passes no evidence and every claim is
+ * unverified; a caller that holds catalog or offer evidence passes it and only the rest is held.
+ */
+export function commercialClaimGate(replyText: string, evidence?: ClaimEvidence): ClaimGateTrace {
   const discounting = DISCOUNT_WORDING.test(replyText);
-  const claims = extractCommercialClaims(replyText);
-  const inWords = claims.some((claim) => claim.kind === 'amount') ? undefined : CURRENCY_WORD.exec(replyText)?.[0].trim();
-  return [
-    ...claims
-      .filter((claim) => claim.kind === 'amount' || claim.value !== 100 || discounting)
-      .map((claim) => claim.text),
-    ...(inWords ? [inWords] : []),
-    ...extractCommitments(replyText).map((promise) => promise.text),
-  ];
+  const amounts = extractCommercialClaims(replyText)
+    .filter((claim) => claim.kind === 'amount' || claim.value !== 100 || discounting);
+  const inWords = amounts.some((claim) => claim.kind === 'amount') ? undefined : CURRENCY_WORD.exec(replyText)?.[0].trim();
+  const promises = extractCommitments(replyText).map((promise) => promise.text);
+  const claims = [...amounts.map((claim) => claim.text), ...(inWords ? [inWords] : []), ...promises];
+  if (claims.length === 0) return { claims: [], unverified: [], evidence: [] };
+  // With no evidence every claim waits; a promise waits either way, since only an owner-approved
+  // value can back one and no caller supplies those yet.
+  const unverified = evidence
+    ? [...verifyCommercialClaims(amounts, evidence).map((claim) => claim.text), ...(inWords ? [inWords] : []), ...promises]
+    : claims;
+  return {
+    claims,
+    unverified,
+    evidence: evidence
+      ? [...evidence.amounts.map((amount) => `${amount.value} ${amount.currency}`), ...evidence.percents.map((percent) => `${percent}%`)]
+      : [],
+  };
 }
