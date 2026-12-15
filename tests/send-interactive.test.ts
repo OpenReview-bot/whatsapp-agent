@@ -200,6 +200,33 @@ describe('#418 prompt lookup and tap resolution through the ledger', () => {
       .toBe('expired_prompt');
   });
 
+  it('approving a draft that holds a prompt sends choices, with the edited text as body', async () => {
+    const memory = makeStore();
+    memory.addMessage({
+      id: 'in-1', chatId, sender: chatId, text: 'I want to order', timestamp: Date.now(),
+      isFromMe: false, type: 'text'
+    });
+    memory.saveDraft({
+      id: 'draft-418', chatId, incomingMessageId: 'in-1', incomingText: 'I want to order',
+      proposedReply: buttons.body, interactive: buttons, reasoning: 'offer choices',
+      confidence: 0.9, status: 'pending', createdAt: Date.now()
+    });
+    // The prompt survives the draft round-trip through SQLite.
+    expect(memory.getDraft('draft-418')?.interactive).toEqual(buttons);
+    const sent: InteractivePayload[] = [];
+    const service = new SendIntentService({
+      memoryStore: memory,
+      sendText: async () => { throw new Error('text must not run'); },
+      sendInteractive: async (_to, payload) => { sent.push(payload); return { messageId: 'wamid.DRAFT1' }; }
+    });
+    const approved = await service.approveDraft('draft-418', 'Confirm this order, please?');
+    expect(approved.created).toBe(true);
+    expect(approved.result?.intent.actionKind).toBe('interactive');
+    expect(approved.result?.intent.state).toBe('accepted');
+    expect(sent).toEqual([{ ...buttons, body: 'Confirm this order, please?' }]);
+    expect(memory.getDraft('draft-418')?.status).toBe('sent');
+  });
+
   it('persists an inbound tap selection on the stored message', async () => {
     const memory = makeStore();
     const service = new SendIntentService({

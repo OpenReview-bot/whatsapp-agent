@@ -71,6 +71,23 @@ type ReturnTypeFromStatus = ContractOutput<typeof pairingStatus> | ContractOutpu
 const quotedMessage = fields({
   id: string, sender: string, senderName: optionalString, text: string, type: optionalString,
 });
+const interactiveButton = fields({ id: string, title: string });
+const interactiveRow = fields({ id: string, title: string, description: optionalString });
+const interactivePayload = (value: unknown): value is import('./types').InteractivePayload => {
+  if (!record(value) || typeof value.body !== 'string') return false;
+  if (value.kind === 'buttons') return Array.isArray(value.buttons) && value.buttons.every(interactiveButton);
+  if (value.kind === 'list') {
+    return typeof value.buttonLabel === 'string' && Array.isArray(value.sections) &&
+      value.sections.every((section) => record(section) && Array.isArray(section.rows) && section.rows.every(interactiveRow));
+  }
+  return false;
+};
+const interactiveSelection = fields({
+  status: oneOf('matched', 'unknown_selection', 'stale_prompt', 'expired_prompt', 'no_prompt'),
+  tapKind: oneOf('button_reply', 'list_reply', 'template_button', 'text_fallback'),
+  selectedId: string, selectedTitle: string, selectedDescription: optionalString,
+  promptMessageId: optionalString, promptIntentId: optionalString,
+});
 const chatMessage = fields({
   id: string, chatId: string, sender: string, senderName: optionalString, text: string,
   timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other'),
@@ -79,6 +96,7 @@ const chatMessage = fields({
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')), sendIntentId: optionalString,
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
   lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
+  interactive: optional(interactivePayload), interactiveSelection: optional(interactiveSelection),
 });
 
 const chatSummary = fields({
@@ -105,6 +123,7 @@ const agentDraft = fields({
   sendAsVoiceNote: optional(boolean), reasoning: string, confidence: number,
   status: oneOf('pending', 'approved', 'rejected', 'sent'), createdAt: number,
   modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall),
+  interactive: optional(interactivePayload),
 });
 const dossier = fields({
   chatId: string, name: string, phone: optionalString,
@@ -227,6 +246,10 @@ export const responseContracts = {
   chats: fields({ chats: array(chatSummary) }),
   chatMessages: fields({ messages: array(chatMessage) }),
   sendMessage: fields({ success: boolean, message: optional(chatMessage), state: string, intentId: string }),
+  sendInteractive: fields({
+    success: boolean, message: optional(chatMessage), state: string, intentId: string,
+    deliveryMode: optional(oneOf('interactive', 'text_fallback')),
+  }),
   sendIntent: fields({ success: boolean, state: string, intentId: string }),
   success: fields({ success: boolean }),
   drafts: fields({ drafts: array(agentDraft) }),

@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 115 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 116 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
 - **Persistence, security and migration**: Chat, draft and capability runtime stores use SQLite WAL with sandboxed `DATA_DIR` test isolation. Hardened dashboard security headers (`CSP`, `HSTS`, `X-Frame-Options`), login failure rate-limiting, structured safe runtime logging, and PostgreSQL migration tooling. See [Implementation status](docs/IMPLEMENTATION_STATUS.md).
@@ -128,7 +128,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 115 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 116 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 | Tool | Parameters | Description |
 |---|---|---|
@@ -144,6 +144,7 @@ The MCP server exposes 115 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_decompress_fold` | `chatId: string`, `foldId: string`, `aroundMessageId?: string`, `offset?: number`, `limit?: number` | Inspect raw messages behind a fold; optionally inspect only a referenced message and two neighbors on each side. |
 | `whatsapp_send_message` | `chatId: string`, `text: string`, `replyToMessageId?: string`, `mutationId?: string` | Send a WhatsApp message or reply to a contact as a human moderator with realistic typing delay. |
 | `whatsapp_send_reaction` | `chatId: string`, `messageId: string`, `emoji: string`, `mutationId?: string` | React to a WhatsApp message with an emoji (e.g. 👍, ❤️, 🙏, 😂). |
+| `whatsapp_send_interactive` | `chatId: string`, `interactive: object`, `replyToMessageId?: string`, `mutationId?: string` | Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys numbered-text fallback). Taps return as deterministic `interactive_selection` intents. |
 | `whatsapp_get_status` | *(none)* | Check WhatsApp companion device connection status, authenticated account phone number, and pending moderator drafts. |
 | `whatsapp_set_chat_mode` | `chatId: string`, `mode: string` | Set the agent operation mode for a specific chat: autopilot (AI replies automatically), copilot (AI prepares drafts for human approval), or human (AI disabled). |
 | `whatsapp_approve_draft` | `draftId: string`, `editedText?: string` | Approve and send a pending AI moderator draft reply to the contact. |

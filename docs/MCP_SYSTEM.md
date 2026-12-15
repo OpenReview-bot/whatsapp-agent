@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 115 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 116 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -13,7 +13,7 @@ This document specifies the technical architecture and the complete inventory of
 
 ## Tool Catalog by Functional Domain
 
-### Core Messaging, Connection & System (31 tools)
+### Core Messaging, Connection & System (32 tools)
 
 Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and key transparency.
 
@@ -47,6 +47,7 @@ Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and 
 | `whatsapp_search_enterprise_memory` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. | **scopeId***, **query***, scope, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_send_message` | Send a WhatsApp message or reply to a contact as a human moderator with realistic typing delay. | **chatId***, **text***, replyToMessageId, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_send_reaction` | React to a WhatsApp message with an emoji (e.g. 👍, ❤️, 🙏, 😂). | **chatId***, **messageId***, **emoji***, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_send_interactive` | Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys numbered-text fallback). Taps return as deterministic interactive_selection intents. | **chatId***, **interactive***, replyToMessageId, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_set_chat_mode` | Set the agent operation mode for a specific chat: autopilot (AI replies automatically), copilot (AI prepares drafts for human approval), or human (AI disabled). | **chatId***, **mode*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_set_chat_style` | Configure conversational persona and tone for a specific contact: professional, casual, playful, assertive, or empathetic. | **chatId***, **style*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_toggle_automation` | Enable or disable a CRM automation rule by id. | **id***, **enabled*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |

@@ -1,9 +1,9 @@
 import { Fragment, memo, useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
-import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
+import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, FileText, Image, Layers, ListChecks, MessageCircle, Mic, MoreHorizontal, MousePointerClick, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
 import { Gemini } from '@lobehub/icons';
 import { ChatAvatar } from './ChatAvatar';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from './ui/dropdown-menu';
-import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus, GroupPolicy } from '../api/types';
+import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus, GroupPolicy, InteractivePayload } from '../api/types';
 import { api } from '../api/client';
 import { crmApi, type QuickReplyDto } from '../api/crm';
 import { useLocale, type Language } from '../locale-context';
@@ -15,6 +15,10 @@ interface ChatThreadProps {
   messages: ChatMessage[];
   pendingDraftCount?: number;
   onSendMessage: (text: string, replyToMessageId?: string, clientMutationId?: string) => Promise<void>;
+  /** #418: sends reply buttons/a list; absent hides the choices composer. */
+  onSendInteractive?: (interactive: InteractivePayload, replyToMessageId?: string, clientMutationId?: string) => Promise<void>;
+  /** #418: true when the transport sends native choices (Meta Cloud); false means numbered-text fallback. */
+  interactiveNative?: boolean;
   onRetrySendIntent: (intentId: string, clientMutationId: string) => Promise<void>;
   onSendReaction: (messageId: string, emoji: string) => Promise<void>;
   /** WA-024: false when the active transport cannot send reactions. */
@@ -72,7 +76,7 @@ function isMediaMarker(text:string,type:ChatMessage['type']) {
     type==='video'?/^(?:🎥\s*)?\[(?:فيديو|video)\]$/i.test(text.trim()):false;
 }
 
-export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true }: ChatThreadProps) {
+export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onSendInteractive, interactiveNative = false, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true }: ChatThreadProps) {
   const { language, tr, direction } = useLocale();
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
@@ -87,6 +91,11 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
   const [actionLoading, setActionLoading] = useState(false);
   const [contextStatus, setContextStatus] = useState<ContextBudgetStatus | null>(null);
   const [showContextModal, setShowContextModal] = useState(false);
+  const [showChoices, setShowChoices] = useState(false);
+  const [choiceKind, setChoiceKind] = useState<'buttons' | 'list'>('buttons');
+  const [choiceTitles, setChoiceTitles] = useState<string[]>(['', '', '']);
+  const [choiceDescriptions, setChoiceDescriptions] = useState<string[]>(['', '', '']);
+  const [choiceButtonLabel, setChoiceButtonLabel] = useState('');
   const [showQuickReplies, setShowQuickReplies] = useState(false);
   const [quickReplies, setQuickReplies] = useState<QuickReplyDto[]>([]);
   const [loadingQuickReplies, setLoadingQuickReplies] = useState(false);
@@ -168,6 +177,58 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
       setReplyingTo(null);
     } catch {
       setError(tr('تعذّر إرسال الرسالة. حاول مرة تانية', 'Could not send the message. Try again'));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  // #418: the choices composer reuses the message box as the prompt body and
+  // mirrors Meta's caps client-side; the server re-validates every field.
+  const buildChoicePayload = (): InteractivePayload | null => {
+    const body = inputText.trim();
+    const titles = choiceTitles.map((title) => title.trim()).filter(Boolean);
+    if (!body || body.length > 1024 || titles.length === 0) return null;
+    const slug = (title: string, index: number) => {
+      const base = title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+      return base ? `${base}_${index + 1}` : `choice_${index + 1}`;
+    };
+    if (choiceKind === 'buttons') {
+      if (titles.length > 3 || titles.some((title) => title.length > 20)) return null;
+      return { kind: 'buttons', body, buttons: titles.map((title, index) => ({ id: slug(title, index), title })) };
+    }
+    const buttonLabel = choiceButtonLabel.trim();
+    if (!buttonLabel || buttonLabel.length > 20 || titles.some((title) => title.length > 24)) return null;
+    return {
+      kind: 'list', body, buttonLabel,
+      sections: [{
+        rows: titles.map((title, index) => ({
+          id: slug(title, index), title,
+          ...(choiceDescriptions[index]?.trim() ? { description: choiceDescriptions[index].trim().slice(0, 72) } : {})
+        }))
+      }]
+    };
+  };
+
+  const handleSendInteractive = async () => {
+    if (!onSendInteractive || sending) return;
+    const payload = buildChoicePayload();
+    if (!payload) {
+      setError(tr('راجع نص السؤال والاختيارات: أزرار بحد أقصى 3 وعنوان 20 حرفاً، أو قائمة بعنوان زر وصفوف حتى 24 حرفاً', 'Check the question and choices: up to 3 buttons with 20-char titles, or a list with a button label and rows up to 24 chars'));
+      return;
+    }
+    setSending(true);
+    setError('');
+    try {
+      await onSendInteractive(payload, replyingTo?.id, sendMutationId.current);
+      sendMutationId.current = crypto.randomUUID();
+      setInputText('');
+      setChoiceTitles(['', '', '']);
+      setChoiceDescriptions(['', '', '']);
+      setChoiceButtonLabel('');
+      setReplyingTo(null);
+      setShowChoices(false);
+    } catch {
+      setError(tr('تعذّر إرسال الاختيارات. حاول مرة تانية', 'Could not send the choices. Try again'));
     } finally {
       setSending(false);
     }
@@ -396,7 +457,34 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                   </>}
                   {message.type === 'document' && <div className="wa-document-note"><FileText size={20} /><span>{tr('مستند مرفق', 'Attached document')}</span></div>}
                   {(message.type==='image'||message.type==='video')&&!message.mediaUrl&&<div className="wa-media-placeholder">{message.type==='image'?<Image size={24}/>:<Video size={24}/>}<div><strong>{message.type==='image'?tr('صورة','Image'):tr('فيديو','Video')}</strong><small>{tr('المعاينة غير متاحة','Preview unavailable')}</small></div></div>}
-                  {message.type !== 'audio' && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.text)}</p>}
+                  {message.type !== 'audio' && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.interactive ? message.interactive.body : message.text)}</p>}
+                  {message.interactive && (
+                    <div className="wa-interactive-choices" aria-label={tr('الاختيارات المعروضة', 'Offered choices')}>
+                      {message.interactive.kind === 'buttons'
+                        ? message.interactive.buttons.map((button) => (
+                          <span key={button.id} className="wa-choice-chip" dir="auto">{button.title}</span>
+                        ))
+                        : message.interactive.sections.map((section, sectionIndex) => (
+                          <div key={sectionIndex} className="wa-choice-section">
+                            {section.title && <strong dir="auto">{section.title}</strong>}
+                            {section.rows.map((row) => (
+                              <span key={row.id} className="wa-choice-chip" dir="auto">
+                                {row.title}{row.description ? <small>{row.description}</small> : null}
+                              </span>
+                            ))}
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                  {message.interactiveSelection && (
+                    <div className="wa-selection-chip" dir="auto">
+                      <MousePointerClick size={13} aria-hidden="true" />
+                      <span>{tr('اختيار العميل', 'Customer choice')}: {message.interactiveSelection.selectedTitle}</span>
+                      {message.interactiveSelection.status !== 'matched' && (
+                        <small>{tr('اختيار قديم أو غير معروف، لم يُنفذ تلقائياً', 'Stale or unknown choice, not acted on automatically')}</small>
+                      )}
+                    </div>
+                  )}
                   {isOutbound && message.deliveryState && (
                     <div className={'wa-delivery-status is-' + message.deliveryState} role={message.deliveryState === 'uncertain' ? 'alert' : 'status'}>
                       {message.deliveryState === 'uncertain' || message.deliveryState === 'failed' ? <AlertCircle size={15} aria-hidden="true" /> : <Clock3 size={15} aria-hidden="true" />}
@@ -470,6 +558,19 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
           >
             <Zap size={18} />
           </button>
+          {onSendInteractive && (
+            <button
+              type="button"
+              className="wa-icon-button"
+              onClick={() => { setShowChoices((open) => !open); setShowQuickReplies(false); }}
+              aria-label={tr('إرسال اختيارات قابلة للضغط', 'Send tappable choices')}
+              title={tr('اختيارات قابلة للضغط', 'Tappable choices')}
+              aria-expanded={showChoices}
+              aria-controls={showChoices ? "wa-choices-panel" : undefined}
+            >
+              <ListChecks size={18} />
+            </button>
+          )}
           <textarea
             ref={composerInputRef}
             rows={1}
@@ -504,6 +605,63 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
             <Send size={18} /><span className="wa-send-label">{tr('إرسال', 'Send')}</span>
           </button>
         </div>
+        {showChoices && onSendInteractive && (
+          <section id="wa-choices-panel" className="wa-choices-panel" aria-label={tr('إرسال اختيارات قابلة للضغط', 'Send tappable choices')}>
+            <header className="wa-quick-replies-header">
+              <strong>{tr('اختيارات قابلة للضغط', 'Tappable choices')}</strong>
+              <button type="button" className="wa-icon-button" onClick={() => setShowChoices(false)} aria-label={tr('إغلاق', 'Close')}><X size={16} /></button>
+            </header>
+            <p className="wa-choices-note">
+              {interactiveNative
+                ? tr('نص الرسالة في الصندوق هو السؤال. ستظهر الاختيارات كأزرار أو قائمة في واتساب.', 'The message box text is the question. Choices appear as buttons or a list in WhatsApp.')
+                : tr('نص الرسالة في الصندوق هو السؤال. ستُرسل الاختيارات كنص مرقّم يرد عليه العميل برقم أو بالاسم.', 'The message box text is the question. Choices are sent as numbered text the customer answers by number or name.')}
+            </p>
+            <div className="wa-choices-kind" role="group" aria-label={tr('نوع الاختيارات', 'Choice type')}>
+              <button type="button" className={choiceKind === 'buttons' ? 'is-active' : ''} onClick={() => setChoiceKind('buttons')}>{tr('أزرار رد', 'Reply buttons')}</button>
+              <button type="button" className={choiceKind === 'list' ? 'is-active' : ''} onClick={() => setChoiceKind('list')}>{tr('قائمة', 'List')}</button>
+            </div>
+            {choiceKind === 'list' && (
+              <input
+                className="wa-choices-input"
+                value={choiceButtonLabel}
+                maxLength={20}
+                onChange={(event) => setChoiceButtonLabel(event.target.value)}
+                placeholder={tr('عنوان زر فتح القائمة (حتى 20 حرفاً)', 'List button label (up to 20 chars)')}
+                aria-label={tr('عنوان زر فتح القائمة', 'List button label')}
+                dir="auto"
+              />
+            )}
+            {choiceTitles.map((title, index) => (
+              <div key={index} className="wa-choices-row">
+                <input
+                  className="wa-choices-input"
+                  value={title}
+                  maxLength={choiceKind === 'buttons' ? 20 : 24}
+                  onChange={(event) => setChoiceTitles((titles) => titles.map((t, i) => i === index ? event.target.value : t))}
+                  placeholder={choiceKind === 'buttons'
+                    ? tr(`زر ${index + 1} (حتى 20 حرفاً)`, `Button ${index + 1} (up to 20 chars)`)
+                    : tr(`اختيار ${index + 1} (حتى 24 حرفاً)`, `Choice ${index + 1} (up to 24 chars)`)}
+                  aria-label={tr(`اختيار ${index + 1}`, `Choice ${index + 1}`)}
+                  dir="auto"
+                />
+                {choiceKind === 'list' && (
+                  <input
+                    className="wa-choices-input"
+                    value={choiceDescriptions[index] ?? ''}
+                    maxLength={72}
+                    onChange={(event) => setChoiceDescriptions((descriptions) => descriptions.map((d, i) => i === index ? event.target.value : d))}
+                    placeholder={tr('وصف اختياري', 'Optional description')}
+                    aria-label={tr(`وصف الاختيار ${index + 1}`, `Choice ${index + 1} description`)}
+                    dir="auto"
+                  />
+                )}
+              </div>
+            ))}
+            <button type="button" className="wa-send-button wa-choices-send" disabled={sending || !buildChoicePayload()} onClick={() => void handleSendInteractive()}>
+              <Send size={16} /><span>{tr('إرسال الاختيارات', 'Send choices')}</span>
+            </button>
+          </section>
+        )}
         {showQuickReplies && (
           <section id="wa-quick-replies" className="wa-quick-replies" aria-label={tr('الردود السريعة', 'Quick replies')}>
             <header className="wa-quick-replies-header">

@@ -7,7 +7,7 @@ import { api } from '../api/client';
 import { ChatRequestCoordinator } from '../lib/chat-request-coordinator';
 import { DashboardSync, type SyncHealth } from '../lib/dashboard-sync';
 import { featureEnabled, type CapabilityRow } from '../lib/capabilities';
-import type { AgentDraft, AgentMode, ChatMessage, GroupPolicy, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus } from '../api/types';
+import type { AgentDraft, AgentMode, ChatMessage, GroupPolicy, ChatSummary, InteractivePayload, ModeratorPersona, PolicyConfig, SystemStatus } from '../api/types';
 import { ChatList } from './ChatList';
 import { BrandBrainPage } from './BrandBrainPage';
 import { BroadcastPage } from './BroadcastPage';
@@ -577,6 +577,18 @@ export function DashboardCockpit() {
     if (res.state === 'failed') throw new Error('Send failed before reaching WhatsApp');
   };
 
+  // #418: tappable choices through the same ledger; native on Meta Cloud,
+  // numbered-text fallback on Baileys (the API reports the delivery mode).
+  const handleSendInteractive = async (interactive: InteractivePayload, replyToMessageId?: string, clientMutationId?: string) => {
+    if (!selectedChatId) return;
+    const chatId = selectedChatId;
+    const res = await api.sendInteractiveMessage(chatId, interactive, replyToMessageId, clientMutationId);
+    const latest = await api.getMessages(chatId);
+    if (selectedChatIdRef.current !== chatId) return;
+    setMessages(latest.messages);
+    if (res.state === 'failed') throw new Error('Send failed before reaching WhatsApp');
+  };
+
   const handleRetrySendIntent = async (intentId: string, clientMutationId: string) => {
     if (!selectedChatId) return;
     const chatId = selectedChatId;
@@ -926,7 +938,7 @@ export function DashboardCockpit() {
           )}
       <div className={'wa-workspace ' + (mobileView === 'list' ? 'is-list-view' : 'is-chat-view') + (!inspectorExpanded ? ' is-inspector-collapsed' : '')}>
         <ChatList chats={chats} selectedChatId={selectedChatId} pendingDraftChatIds={pendingDraftChatIds} onSelectChat={selectChat} />
-        <ChatThread key={selectedChatId || 'empty'} chat={selectedChat} messages={messages} pendingDraftCount={pendingDraftChatIds.filter(id => id === selectedChatId).length} reactionsEnabled={featureEnabled(capabilityRows, 'feature:reactions', true)} onSendMessage={handleSendMessage} onRetrySendIntent={handleRetrySendIntent} onSendReaction={handleSendReaction} onChangeMode={handleChangeMode} onChangeGroupPolicy={handleChangeGroupPolicy} onBack={() => setMobileView('list')} onOpenInspector={() => openInspector('assistant')} onDeleteChat={handleDeleteChat} onClearMessages={handleClearChatMessages} />
+        <ChatThread key={selectedChatId || 'empty'} chat={selectedChat} messages={messages} pendingDraftCount={pendingDraftChatIds.filter(id => id === selectedChatId).length} reactionsEnabled={featureEnabled(capabilityRows, 'feature:reactions', true)} onSendMessage={handleSendMessage} onSendInteractive={handleSendInteractive} interactiveNative={featureEnabled(capabilityRows, 'feature:interactive', false)} onRetrySendIntent={handleRetrySendIntent} onSendReaction={handleSendReaction} onChangeMode={handleChangeMode} onChangeGroupPolicy={handleChangeGroupPolicy} onBack={() => setMobileView('list')} onOpenInspector={() => openInspector('assistant')} onDeleteChat={handleDeleteChat} onClearMessages={handleClearChatMessages} />
         <aside id="wa-agent-panel" className={'wa-agent-shell ' + (inspectorOpen ? 'is-open' : '')} aria-label={tr('لوحة المساعد الذكي', 'AI assistant panel')} aria-hidden={!inspectorVisible} inert={!inspectorVisible}>
           <button type="button" className="wa-inspector-close wa-icon-button" onClick={() => { closeInspector(); document.querySelector<HTMLButtonElement>('.wa-header-agent-trigger')?.focus(); }} aria-label={tr('إغلاق لوحة المساعد', 'Close assistant panel')}><X size={20} /></button>
           <ModeratorDrawer key={(selectedChatId || 'none') + inspectorView} view={inspectorView} assistantTab={assistantTab} onAssistantTabChange={setAssistantTab} drafts={drafts} latestThought={latestThought} persona={persona} selectedChatId={selectedChatId} selectedChatMode={selectedChat?.agentMode} onSelectChat={selectChat} onApproveDraft={handleApproveDraft} onRejectDraft={handleRejectDraft} />

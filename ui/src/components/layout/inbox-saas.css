@@ -211,6 +211,28 @@
   box-shadow: 0 10px 28px rgb(19 26 21 / .12);
   z-index: 30;
 }
+/* #418: interactive choices rendering + composer panel */
+.saas-shell .wa-interactive-choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.saas-shell .wa-choice-section { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.saas-shell .wa-choice-section > strong { font-size: 12px; color: var(--fy-readable-muted); }
+.saas-shell .wa-choice-chip { display: inline-flex; flex-direction: column; gap: 1px; border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 12.5px; background: var(--card); color: var(--foreground); }
+.saas-shell .wa-choice-chip small { font-size: 11.5px; color: var(--fy-readable-muted); }
+.saas-shell .wa-selection-chip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; font-size: 12.5px; color: var(--foreground); }
+.saas-shell .wa-selection-chip small { font-size: 11.5px; color: var(--fy-readable-muted); }
+.saas-shell .wa-choices-panel {
+  position: absolute; inset-inline-start: 16px; bottom: 100%; margin-bottom: 8px;
+  width: min(380px, calc(100% - 32px)); max-height: min(420px, 60vh); overflow-y: auto;
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px;
+  box-shadow: 0 10px 28px rgb(19 26 21 / .12); z-index: 30; display: flex; flex-direction: column; gap: 8px;
+}
+.saas-shell .wa-choices-note { margin: 0; font-size: 12.5px; color: var(--fy-readable-muted); line-height: 1.6; }
+.saas-shell .wa-choices-kind { display: flex; gap: 6px; }
+.saas-shell .wa-choices-kind button { flex: 1; border: 1px solid var(--border); border-radius: 8px; background: transparent; padding: 7px 10px; font-size: 13px; color: var(--foreground); cursor: pointer; }
+.saas-shell .wa-choices-kind button.is-active { background: var(--muted); font-weight: 600; }
+.saas-shell .wa-choices-row { display: flex; flex-direction: column; gap: 4px; }
+.saas-shell .wa-choices-input { width: 100%; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--foreground); padding: 8px 10px; font-size: 13px; }
+.saas-shell .wa-choices-input:focus { border-color: var(--ring); outline: 0; }
+.saas-shell .wa-choices-send { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; }
 .saas-shell .wa-quick-replies-header { display: flex; justify-content: space-between; align-items: center; padding: 2px 8px; font-size: 14px; border-bottom: 1px solid var(--border); }
 .saas-shell .wa-quick-replies p { padding: 12px; margin: 0; font-size: 13px; color: var(--fy-readable-muted); }
 .saas-shell .wa-quick-reply-item { display: flex; flex-direction: column; gap: 4px; width: 100%; border: 0; border-radius: 7px; background: transparent; padding: 10px; text-align: start; color: var(--foreground); }
