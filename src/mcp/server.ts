@@ -1,3 +1,4 @@
+import { normalizePhoneToChatId } from '../crm/phone';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import {
   CallToolRequestSchema,
@@ -713,9 +714,13 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         if (!text.trim()) throw new Error('Message text is required');
         const replyToMessageId = optionalString(args?.replyToMessageId, 'replyToMessageId') || undefined;
         const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const normalizedChatId = requestedChatId.includes('@')
+          ? requestedChatId
+          : normalizePhoneToChatId(requestedChatId)?.chatId;
+        if (!normalizedChatId) throw new Error('chatId must be a WhatsApp JID or a valid phone number');
         const chatId = deps.whatsappClient.canonicalizeJid
-          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
-          : requestedChatId;
+          ? await deps.whatsappClient.canonicalizeJid(normalizedChatId)
+          : normalizedChatId;
         const result = await getDelivery().sendText({
           sourceKind: 'mcp',
           sourceId: mutationId,

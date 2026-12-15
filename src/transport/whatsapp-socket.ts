@@ -24,6 +24,7 @@ import type { ChatMessage, PairingState } from '../domain/types';
 import { resolveDataPath } from '../domain/data-dir';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
+import { canonicalizeParticipantJid, samePhoneIdentity } from '../crm/phone';
 
 const VALID_PINO_LEVELS = new Set(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']);
 
@@ -848,8 +849,9 @@ export class WhatsAppSocketClient {
       }
     }
 
-    this.boundedCacheSet(this.transportJids, normalized, jid, WhatsAppSocketClient.MAX_TRANSPORT_JIDS);
-    return normalized;
+    const canonical = directPhoneJid.test(normalized) ? canonicalizeParticipantJid(normalized) : normalized;
+    this.boundedCacheSet(this.transportJids, canonical, jid, WhatsAppSocketClient.MAX_TRANSPORT_JIDS);
+    return canonical;
   }
 
   /**
@@ -990,7 +992,8 @@ export class WhatsAppSocketClient {
       ? await this.sock?.signalRepository?.lidMapping.getLIDForPN(jidNormalizedUser(ownPhoneJid))
       : undefined);
     const ownIds = new Set([ownPhoneJid, ownLid].flatMap((id) => (id ? [jidNormalizedUser(id)] : [])));
-    const isOwnJid = (jid: string | null | undefined) => Boolean(jid) && ownIds.has(jidNormalizedUser(jid ?? ''));
+    const isOwnJid = (jid: string | null | undefined) =>
+      Boolean(jid) && (ownIds.has(jidNormalizedUser(jid ?? '')) || [...ownIds].some((own) => samePhoneIdentity(jid ?? '', own)));
     const mentionsMe = (contextInfo?.mentionedJid ?? []).some(isOwnJid);
     const quotesMe = Boolean(replyToId) && isOwnJid(contextInfo?.participant);
 

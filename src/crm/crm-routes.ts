@@ -7,7 +7,9 @@ import { hasApiScope, looksLikeScopedApiKey, normalizeApiScopes } from './api-ke
 import { evaluateAutomations, interpolateTemplate } from './automation-engine';
 import type { CrmStore } from './crm-store';
 import { exportContactsToCsv, parseContactsCsv } from './csv';
-import { normalizePhoneToChatId, phoneVariantChatIds } from './phone';
+import { applyPhoneBackfill } from './contact-backfill';
+import { applyContactMerge, ContactMergeError, findDuplicateGroups, planContactMerge } from './contact-merge';
+import { canonicalizePhoneDigits, normalizePhoneToChatId, phoneSearchMatches, phoneVariantChatIds, samePhoneIdentity } from './phone';
 import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord } from './types';
 import { checkWebhookUrl, normalizeWebhookEvents } from './webhook-dispatcher';
 
@@ -72,6 +74,14 @@ export interface CrmRoutesDeps {
   getDelivery?: () => SendIntentService;
 }
 
+function mergeErrorResponse(c: Context, err: unknown) {
+  if (err instanceof ContactMergeError) {
+    const status = err.code === 'not_found' ? 404 : err.code === 'ambiguous' ? 409 : 400;
+    return c.json({ error: err.message, code: err.code }, status);
+  }
+  return c.json({ error: err instanceof Error ? err.message : 'Contact merge failed' }, 400);
+}
+
 export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
   const { crmStore, memoryStore } = deps;
 
@@ -97,7 +107,8 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         if (tagMatchChatIds && !tagMatchChatIds.has(d.chatId)) return false;
         if (search) {
           const hay = `${d.name} ${d.phone ?? ''} ${d.chatId}`.toLowerCase();
-          if (!hay.includes(search)) return false;
+          const phoneMatch = phoneSearchMatches(search, d.chatId) || (d.phone ? phoneSearchMatches(search, d.phone) : false);
+          if (!hay.includes(search) && !phoneMatch) return false;
         }
         return true;
       })
@@ -147,12 +158,23 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     }
     const { rows, skipped } = parseContactsCsv(csv);
     let imported = 0;
-    const possibleDuplicates: Array<{ chatId: string; phone?: string; existingChatId: string }> = [];
+    const possibleDuplicates: Array<{ chatId: string; phone?: string; existingChatId: string; reason: string }> = [];
     const seenChatIds = new Set<string>();
+    // Existing dossiers by canonical digits (chat id first, then phone field),
+    // so a contact stored under a non-phone JID still matches by its number.
+    const existingByDigits = new Map<string, string>();
+    for (const dossier of memoryStore.listAllDossiers()) {
+      const chatDigits = canonicalizePhoneDigits(dossier.chatId);
+      if (chatDigits && !existingByDigits.has(chatDigits)) existingByDigits.set(chatDigits, dossier.chatId);
+    }
+    for (const dossier of memoryStore.listAllDossiers()) {
+      const phoneDigits = dossier.phone ? canonicalizePhoneDigits(dossier.phone) : null;
+      if (phoneDigits && !existingByDigits.has(phoneDigits)) existingByDigits.set(phoneDigits, dossier.chatId);
+    }
     for (const row of rows) {
       // Same canonical number twice in one file (any format): report, don't overwrite.
       if (seenChatIds.has(row.chatId)) {
-        possibleDuplicates.push({ chatId: row.chatId, phone: row.phone, existingChatId: row.chatId });
+        possibleDuplicates.push({ chatId: row.chatId, phone: row.phone, existingChatId: row.chatId, reason: 'in_file' });
         continue;
       }
       seenChatIds.add(row.chatId);
@@ -164,7 +186,13 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
           .slice(1)
           .find((variantChatId) => memoryStore.getDossier(variantChatId));
         if (variantMatch) {
-          possibleDuplicates.push({ chatId: row.chatId, phone: row.phone, existingChatId: variantMatch });
+          possibleDuplicates.push({ chatId: row.chatId, phone: row.phone, existingChatId: variantMatch, reason: 'variant_chat_id' });
+          continue;
+        }
+        const rowDigits = canonicalizePhoneDigits(row.phone ?? row.chatId);
+        const phoneFieldMatch = rowDigits ? existingByDigits.get(rowDigits) : undefined;
+        if (phoneFieldMatch && phoneFieldMatch !== row.chatId) {
+          possibleDuplicates.push({ chatId: row.chatId, phone: row.phone, existingChatId: phoneFieldMatch, reason: 'phone_field' });
           continue;
         }
       }
@@ -186,6 +214,78 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     }
     deps.sse?.broadcast('dossier_updated', { imported });
     return c.json({ imported, skipped, possibleDuplicates });
+  });
+
+  // --- Contact dedupe: duplicates, merge, backfill (#414) ---
+
+  app.get('/api/crm/contacts/duplicates', (c) => {
+    return c.json({ groups: findDuplicateGroups(memoryStore) });
+  });
+
+  app.get('/api/crm/contacts/merges', (c) => {
+    const rawLimit = Number(c.req.query('limit') ?? 100);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(1, Math.trunc(rawLimit)), 500) : 100;
+    return c.json({ merges: crmStore.listContactMerges(limit) });
+  });
+
+  app.post('/api/crm/contacts/merge/preview', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const sourceChatId = typeof body?.sourceChatId === 'string' ? body.sourceChatId : '';
+    if (!sourceChatId) return c.json({ error: 'sourceChatId is required' }, 400);
+    try {
+      const plan = planContactMerge(memoryStore, crmStore, {
+        sourceChatId,
+        survivorChatId: typeof body?.survivorChatId === 'string' ? body.survivorChatId : undefined,
+      });
+      return c.json({ ...plan, dryRun: true });
+    } catch (err) {
+      return mergeErrorResponse(c, err);
+    }
+  });
+
+  app.post('/api/crm/contacts/merge', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const sourceChatId = typeof body?.sourceChatId === 'string' ? body.sourceChatId : '';
+    if (!sourceChatId) return c.json({ error: 'sourceChatId is required' }, 400);
+    if (body?.confirm !== true) {
+      return c.json({ error: 'confirm: true is required to apply a merge; use /merge/preview for a dry run' }, 400);
+    }
+    try {
+      const result = applyContactMerge(memoryStore, crmStore, {
+        sourceChatId,
+        survivorChatId: typeof body?.survivorChatId === 'string' ? body.survivorChatId : undefined,
+        acknowledgeAmbiguous: body?.acknowledgeAmbiguous === true,
+        idempotencyKey: typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
+        actor: typeof body?.actor === 'string' ? body.actor : 'dashboard',
+      });
+      deps.sse?.broadcast('dossier_updated', { chatId: result.survivorChatId, mergedFrom: result.sourceChatId });
+      return c.json({
+        merged: !result.alreadyMerged,
+        alreadyMerged: result.alreadyMerged,
+        survivorChatId: result.survivorChatId,
+        sourceChatId: result.sourceChatId,
+        contact: result.dossier ? { ...result.dossier, tags: result.tags } : null,
+        audit: result.audit,
+      });
+    } catch (err) {
+      return mergeErrorResponse(c, err);
+    }
+  });
+
+  app.post('/api/crm/contacts/backfill', async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const dryRun = body?.dryRun !== false;
+    if (!dryRun && body?.confirm !== true) {
+      return c.json({ error: 'confirm: true is required to apply the backfill' }, 400);
+    }
+    const report = applyPhoneBackfill(memoryStore, crmStore, {
+      dryRun,
+      batchSize: typeof body?.batchSize === 'number' ? body.batchSize : undefined,
+      cursor: typeof body?.cursor === 'string' ? body.cursor : undefined,
+      actor: typeof body?.actor === 'string' ? body.actor : 'dashboard',
+    });
+    if (!dryRun && report.renamed > 0) deps.sse?.broadcast('dossier_updated', { backfillRenamed: report.renamed });
+    return c.json(report);
   });
 
   // --- Tags ---
@@ -462,13 +562,21 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     const auth = authenticateV1(c, 'contacts:read');
     if (!auth.ok) return auth.res;
     const tag = c.req.query('tag')?.trim();
+    const phoneQuery = c.req.query('phone')?.trim();
+    let phoneDigits: string | null = null;
+    if (phoneQuery) {
+      phoneDigits = canonicalizePhoneDigits(phoneQuery);
+      if (!phoneDigits) {
+        return c.json({ error: { code: 'bad_request', message: 'Valid phone is required' } }, 400);
+      }
+    }
     const tagIds = tag ? new Set(crmStore.listChatIdsByTag(tag)) : null;
     const tagsMap = crmStore.listAllContactTagNames();
-    const contacts = memoryStore
-      .listDossiers()
+    const contacts = (phoneDigits ? memoryStore.listAllDossiers() : memoryStore.listDossiers())
       .filter((d) => !tagIds || tagIds.has(d.chatId))
+      .filter((d) => !phoneDigits || samePhoneIdentity(`${phoneDigits}@s.whatsapp.net`, d.chatId) || (d.phone ? samePhoneIdentity(`${phoneDigits}@s.whatsapp.net`, d.phone) : false))
       .map((d) => Object.assign({}, d, { tags: tagsMap.get(d.chatId) ?? [] }));
-    return c.json({ data: contacts });
+    return c.json(phoneDigits ? { data: contacts, canonicalChatId: `${phoneDigits}@s.whatsapp.net` } : { data: contacts });
   });
 
   app.post('/api/v1/contacts', async (c) => {
@@ -492,6 +600,20 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
             data: { ...variantMatch, tags: crmStore.getContactTags(variantMatch.chatId).map((t) => t.name) },
             possibleDuplicate: true,
             existingChatId: variantMatch.chatId,
+          },
+          200,
+        );
+      }
+      const phoneFieldMatch = memoryStore
+        .listAllDossiers()
+        .find((d) => d.chatId !== normalized.chatId && d.phone && samePhoneIdentity(normalized.chatId, d.phone));
+      if (phoneFieldMatch) {
+        return c.json(
+          {
+            data: { ...phoneFieldMatch, tags: crmStore.getContactTags(phoneFieldMatch.chatId).map((t) => t.name) },
+            possibleDuplicate: true,
+            ambiguous: true,
+            existingChatId: phoneFieldMatch.chatId,
           },
           200,
         );
@@ -557,6 +679,12 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       policyRevision: 1,
     });
     void crmStore.dispatchWebhookEvent('message.sent', { chatId: normalized.chatId, text, status: result.intent.state });
-    return c.json({ data: result }, 200);
+    const variantHeld = phoneVariantChatIds(normalized.phone ?? normalized.chatId)
+      .slice(1)
+      .find((variantChatId) => memoryStore.getDossier(variantChatId) || memoryStore.getChat(variantChatId));
+    return c.json(
+      variantHeld ? { data: result, possibleDuplicateExistingChatId: variantHeld } : { data: result },
+      200,
+    );
   });
 }

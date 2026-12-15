@@ -18,6 +18,7 @@ import type {
 import { isRecord, isStringArray, readChoice, readSqliteRow, readSqliteText, readSqliteNumber, readNullableSqliteNumber, readNullableSqliteText } from './sqlite-values';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import { runMigrations } from '../persistence/sqlite/migrations';
+import { canonicalizeParticipantJid } from '../crm/phone';
 
 function decodeJson<T>(raw: string, guard: (value: unknown) => value is T, field: string): T {
   const value: unknown = JSON.parse(raw);
@@ -388,7 +389,7 @@ export class BroadcastStore {
     const limit = Math.min(Math.max(1, Math.trunc(filter.limit ?? (filter.chatIds ? 500 : 100))), 500);
 
     if (filter.chatIds?.length === 0) return [];
-    const selected = filter.chatIds?.length ? JSON.stringify(filter.chatIds) : null;
+    const selected = filter.chatIds?.length ? JSON.stringify(filter.chatIds.map((id) => canonicalizeParticipantJid(id))) : null;
     const stages = filter.stages?.length ? JSON.stringify(filter.stages.map((s) => s.toLowerCase())) : null;
     const queryTerms = filter.query?.trim()
       ? filter.query.toLowerCase().split(/\s+/).filter((t) => t.length >= 2)

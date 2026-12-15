@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { isMetaTemplateName } from '../domain/meta-template-name';
+import { canonicalizePhoneDigits } from '../crm/phone';
 
 /**
  * Official Meta Cloud API transport. It does not own the S01 send ledger:
@@ -174,7 +175,8 @@ function recipientNumber(value: string): string {
   const fromJid = value.match(CLOUD_JID);
   const phone = fromJid?.[1] ?? value;
   if (!PHONE_NUMBER.test(phone)) throw new TypeError('Meta recipient must be a verified direct phone number');
-  return phone;
+  // A legacy variant chat id must still route to the canonical number.
+  return canonicalizePhoneDigits(phone) ?? phone;
 }
 
 function validTimestamp(value: number, now: number): boolean {
@@ -650,19 +652,19 @@ export class MetaCloudApi {
           const media = message ? parseInboundMedia(messageType, message) : null;
           if (media) {
             events.push({
-              kind: 'inbound_media', chatId: `${messageFrom}@s.whatsapp.net`,
+              kind: 'inbound_media', chatId: `${canonicalizePhoneDigits(messageFrom) ?? messageFrom}@s.whatsapp.net`,
               nativeMessageId: messageId, timestampMs, media,
               ...(replyContext ? { replyContext } : {}), ...quoted
             });
           } else if (messageType === 'text' && typeof text?.body === 'string' && text.body) {
             events.push({
-              kind: 'inbound_text', chatId: `${messageFrom}@s.whatsapp.net`,
+              kind: 'inbound_text', chatId: `${canonicalizePhoneDigits(messageFrom) ?? messageFrom}@s.whatsapp.net`,
               nativeMessageId: messageId, text: text.body, timestampMs,
               ...(replyContext ? { replyContext } : {}), ...quoted
             });
           } else {
             events.push({
-              kind: 'unsupported_content', chatId: `${messageFrom}@s.whatsapp.net`,
+              kind: 'unsupported_content', chatId: `${canonicalizePhoneDigits(messageFrom) ?? messageFrom}@s.whatsapp.net`,
               nativeMessageId: messageId, messageType
             });
           }
@@ -672,7 +674,7 @@ export class MetaCloudApi {
           const status = record(rawStatus);
           if (typeof status?.id !== 'string' || !META_MESSAGE_ID.test(status.id) ||
               typeof status.recipient_id !== 'string' || !PHONE_NUMBER.test(status.recipient_id)) continue;
-          const chatId = `${status.recipient_id}@s.whatsapp.net`;
+          const chatId = `${canonicalizePhoneDigits(status.recipient_id) ?? status.recipient_id}@s.whatsapp.net`;
           if (status.status === 'sent' || status.status === 'delivered' || status.status === 'read') {
             events.push({ kind: 'receipt', chatId, nativeMessageId: status.id, status: status.status });
           } else if (status.status === 'failed') {
