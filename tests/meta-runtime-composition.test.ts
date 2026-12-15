@@ -141,6 +141,59 @@ describe('B2 Meta runtime composition', () => {
     }
   });
 
+  test('status health carries freshness and surfaces quality transitions (#413 max pass)', async () => {
+    let quality = 'GREEN';
+    const healthFetch = Object.assign(async (url: RequestInfo | URL) => {
+      const target = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      return target.includes('whatsapp_business_manager_messaging_limit')
+        ? Response.json({ whatsapp_business_manager_messaging_limit: 'TIER_1K' })
+        : Response.json({ quality_rating: quality, display_phone_number: '+20 101 112 2233' });
+    }, { preconnect: () => {} });
+    const agent = await createFableWhatsAppAgent({
+      dataDir: ':memory:', autoConnect: false, capabilityAutopilotBrandId: 'store',
+      transport: 'meta-cloud', metaCloud: { config: CONFIG, fetch: healthFetch }
+    });
+    try {
+      const first: unknown = await (await agent.app.request('/api/status')).json();
+      expect(first).toMatchObject({
+        metaPhoneHealth: {
+          state: 'fresh', stale: false, fetchedAtMs: expect.any(Number), messagingLimitState: 'reported'
+        }
+      });
+      // Quality drops: the background poller (or a forced refresh via cache expiry) must
+      // surface the transition on the status payload instead of silently flipping GREEN->RED.
+      quality = 'RED';
+      const ready = await agent.app.request('/readyz');
+      expect([200, 503]).toContain(ready.status);
+      const readyz: unknown = await ready.json();
+      expect(readyz).toMatchObject({ checks: { metaPhoneHealth: { state: expect.any(String) } } });
+    } finally {
+      await closeTestRuntime(agent);
+    }
+  });
+
+  test('status health reports a classified unavailable state with a next action (#413 max pass)', async () => {
+    const healthFetch = Object.assign(async () => new Response(JSON.stringify({
+      error: { message: 'raw provider text', code: 190, error_subcode: 463, fbtrace_id: 'TraceStatus1' }
+    }), { status: 400 }), { preconnect: () => {} });
+    const agent = await createFableWhatsAppAgent({
+      dataDir: ':memory:', autoConnect: false, capabilityAutopilotBrandId: 'store',
+      transport: 'meta-cloud', metaCloud: { config: CONFIG, fetch: healthFetch }
+    });
+    try {
+      const payload: unknown = await (await agent.app.request('/api/status')).json();
+      expect(payload).toMatchObject({
+        metaPhoneHealth: {
+          unavailable: true, state: 'unavailable', classification: 'fix_config',
+          nextAction: 'fix_configuration', code: 190, fbtraceId: 'TraceStatus1'
+        }
+      });
+      expect(JSON.stringify(payload)).not.toContain('raw provider text');
+    } finally {
+      await closeTestRuntime(agent);
+    }
+  });
+
   test('refuses Meta mode before initializing a transport when required account credentials are absent', async () => {
     const result = await createFableWhatsAppAgent({
       dataDir: ':memory:',

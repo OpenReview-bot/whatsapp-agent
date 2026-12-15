@@ -19,7 +19,7 @@ import { isRecord } from '../domain/sqlite-values';
 import type { ChatMessage } from '../domain/types';
 import { GROUP_POLICIES } from '../domain/types';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
-import type { MetaPhoneHealth } from '../transport/meta-error';
+import { diffPhoneHealth, type MetaHealthTransition, type MetaPhoneHealth } from '../transport/meta-error';
 import { MetaCloudTransportError } from '../transport/meta-cloud-api';
 import type { SSEBroadcaster } from './sse';
 import type { FableFunnelEngine } from '../funnel';
@@ -133,6 +133,19 @@ export interface ApiDependencies {
   transportMode?: 'baileys' | 'meta-cloud';
   /** #413: Meta phone quality + messaging tier for the status surface (meta-cloud mode only). */
   metaPhoneHealth?: () => Promise<MetaPhoneHealth>;
+  /**
+   * #413: called when the Meta phone-health observation changes meaningfully
+   * (quality/tier transition, lookup outage or recovery). The runtime wires
+   * this to its operator surfaces; the API also logs and exposes the last
+   * transition on /api/status regardless.
+   */
+  onMetaPhoneHealthTransition?: (event: {
+    transitions: MetaHealthTransition[];
+    health: MetaPhoneHealth | 'unavailable';
+    atMs: number;
+  }) => void;
+  /** #413: background Meta health poll interval; defaults to 5 minutes. Tests may raise it. */
+  metaPhoneHealthPollMs?: number;
   dataDir?: string;
   mcpClientManager?: McpClientManager;
   broadcastOrchestrator?: BroadcastOrchestrator;
@@ -346,8 +359,15 @@ export function createApiServer(deps: ApiDependencies): Hono {
     // WA-010: readiness must reflect the serving channel, not the datastore
     // alone. Baileys serves only when connected; meta-cloud is a stateless
     // webhook channel, so mode configuration is the readiness signal and
-    // outbound credential validity is enforced per send.
-    const channelReady = transportMode === 'meta-cloud' ? true : state.state === 'connected';
+    // outbound credential validity is enforced per send. #413: a RED Meta
+    // quality rating means Meta restricts sending, so the channel is not
+    // ready; stale or unavailable health stays ready but is named below.
+    if (transportMode === 'meta-cloud' && deps.metaPhoneHealth
+      && (!metaHealthCache || Date.now() - metaHealthCache.atMs >= META_HEALTH_TTL_MS)) {
+      void refreshMetaHealth();
+    }
+    const metaQualityRed = transportMode === 'meta-cloud' && lastGoodMetaHealth?.qualityRating === 'RED';
+    const channelReady = transportMode === 'meta-cloud' ? !metaQualityRed : state.state === 'connected';
     const isReady = dbOk && channelReady;
 
     const payload = {
@@ -359,7 +379,14 @@ export function createApiServer(deps: ApiDependencies): Hono {
           mode: transportMode,
           state: state.state,
           ready: channelReady
-        }
+        },
+        ...(transportMode === 'meta-cloud' ? {
+          metaPhoneHealth: {
+            state: metaHealthCache ? (metaHealthCache.ok ? (Date.now() - metaHealthCache.atMs < META_HEALTH_TTL_MS ? 'fresh' : 'stale') : 'unavailable') : 'pending',
+            ...(lastGoodMetaHealth ? { qualityRating: lastGoodMetaHealth.qualityRating } : {}),
+            ...(lastMetaHealthTransition ? { lastTransition: lastMetaHealthTransition } : {})
+          }
+        } : {})
       },
       timestamp: Date.now()
     };
@@ -369,45 +396,123 @@ export function createApiServer(deps: ApiDependencies): Hono {
   app.get('/readyz', handleReadiness);
   app.get('/api/readyz', handleReadiness);
 
-  // #413: Meta phone health is polled with status, so cache it briefly and
-  // never block status on Graph: serve the stale cache while a refresh runs,
-  // and cap the first-ever wait. A failed lookup reports its classified
-  // explanation instead of failing status.
-  let metaHealthCache: { atMs: number; payload: unknown } | undefined;
-  let metaHealthInFlight: Promise<unknown> | undefined;
-  const refreshMetaHealth = (): Promise<unknown> => {
-    metaHealthInFlight ??= (async () => {
-      let payload: unknown;
+  // #413: Meta phone health is an operator signal with explicit freshness.
+  // A background poller keeps it current without depending on status polls;
+  // every refresh is diffed against the last good observation so quality or
+  // tier degradation surfaces as a transition (log + hook + status payload)
+  // instead of silently flipping. Stale, pending and unavailable are named
+  // states — never presented as healthy. Status never blocks on Graph:
+  // serve the cache while a refresh runs and cap the first-ever wait.
+  const META_HEALTH_TTL_MS = 60_000;
+  let metaHealthCache: { atMs: number; payload: Record<string, unknown>; ok: boolean } | undefined;
+  let metaHealthInFlight: Promise<Record<string, unknown>> | undefined;
+  let lastGoodMetaHealth: MetaPhoneHealth | undefined;
+  let lastMetaHealthTransition: { atMs: number; kinds: string[]; severity: string; summary: string } | undefined;
+  const recordMetaHealthTransitions = (next: MetaPhoneHealth | 'unavailable'): void => {
+    const transitions = diffPhoneHealth(lastGoodMetaHealth, next);
+    if (next !== 'unavailable') lastGoodMetaHealth = next;
+    if (!transitions.length) return;
+    const atMs = Date.now();
+    const severity = transitions.some((t) => t.severity === 'critical') ? 'critical'
+      : transitions.some((t) => t.severity === 'warn') ? 'warn' : 'info';
+    lastMetaHealthTransition = {
+      atMs,
+      kinds: transitions.map((t) => t.kind),
+      severity,
+      summary: transitions.map((t) => t.summary).join(' ')
+    };
+    logEvent(severity === 'info' ? 'info' : 'warn', 'meta_phone_health_transition', {
+      kinds: lastMetaHealthTransition.kinds.join(','),
+      severity,
+      quality: next === 'unavailable' ? 'unavailable' : next.qualityRating
+    });
+    try {
+      deps.onMetaPhoneHealthTransition?.({ transitions, health: next, atMs });
+    } catch {
+      // A broken operator hook must not break health reporting.
+    }
+  };
+  const refreshMetaHealth = (): Promise<Record<string, unknown>> => {
+    metaHealthInFlight ??= (async (): Promise<Record<string, unknown>> => {
+      const atMs = Date.now();
+      let payload: Record<string, unknown>;
+      let ok = false;
       try {
-        payload = await deps.metaPhoneHealth?.();
+        const health = await deps.metaPhoneHealth?.();
+        if (!health) throw new Error('Meta phone health probe is not configured');
+        recordMetaHealthTransitions(health);
+        ok = true;
+        payload = {
+          ...health,
+          state: 'fresh',
+          stale: false,
+          fetchedAtMs: atMs,
+          ...(lastMetaHealthTransition ? { lastTransition: lastMetaHealthTransition } : {})
+        };
       } catch (err) {
+        recordMetaHealthTransitions('unavailable');
         const explanation = err instanceof MetaCloudTransportError ? err.metaError : undefined;
         payload = explanation
           ? {
             unavailable: true,
+            state: 'unavailable',
+            stale: false,
+            fetchedAtMs: atMs,
             classification: explanation.classification,
             summary: explanation.summary,
-            ...(explanation.fbtraceId ? { fbtraceId: explanation.fbtraceId } : {})
+            nextAction: explanation.nextAction,
+            ...(explanation.code !== undefined ? { code: explanation.code } : {}),
+            ...(explanation.subcode !== undefined ? { subcode: explanation.subcode } : {}),
+            ...(explanation.fbtraceId ? { fbtraceId: explanation.fbtraceId } : {}),
+            ...(explanation.details ? { details: explanation.details } : {}),
+            ...(lastGoodMetaHealth ? {
+              lastKnown: {
+                qualityRating: lastGoodMetaHealth.qualityRating,
+                messagingLimit: lastGoodMetaHealth.messagingLimit
+              }
+            } : {}),
+            ...(lastMetaHealthTransition ? { lastTransition: lastMetaHealthTransition } : {})
           }
-          : { unavailable: true, classification: 'meta_side', summary: 'Meta phone health lookup failed.' };
+          : {
+            unavailable: true, state: 'unavailable', stale: false, fetchedAtMs: atMs,
+            classification: 'meta_side', nextAction: 'contact_meta_support',
+            summary: 'Meta phone health lookup failed.'
+          };
       }
-      metaHealthCache = { atMs: Date.now(), payload };
+      metaHealthCache = { atMs, payload, ok };
       return payload;
     })().finally(() => { metaHealthInFlight = undefined; });
     return metaHealthInFlight;
   };
   const metaHealthPayload = async (): Promise<unknown> => {
     if (deps.transportMode !== 'meta-cloud' || !deps.metaPhoneHealth) return undefined;
-    if (metaHealthCache && Date.now() - metaHealthCache.atMs < 60_000) return metaHealthCache.payload;
+    if (metaHealthCache && Date.now() - metaHealthCache.atMs < META_HEALTH_TTL_MS) return metaHealthCache.payload;
     const refresh = refreshMetaHealth();
-    if (metaHealthCache) return metaHealthCache.payload;
+    if (metaHealthCache) {
+      // Serving past the TTL while a refresh runs: say so, and say how old it is.
+      return {
+        ...metaHealthCache.payload,
+        stale: true,
+        ...(metaHealthCache.ok ? { state: 'stale' } : {})
+      };
+    }
     return Promise.race([
       refresh,
       new Promise((resolve) => setTimeout(() => resolve({
-        unavailable: true, classification: 'meta_side', summary: 'Meta phone health lookup is still in progress.'
+        unavailable: true, state: 'pending', stale: true,
+        classification: 'meta_side', nextAction: 'wait_and_retry',
+        summary: 'Meta phone health lookup is still in progress.'
       }), 2_500))
     ]);
   };
+  if (deps.transportMode === 'meta-cloud' && deps.metaPhoneHealth) {
+    // No fetch at construction: the first observation comes from the first
+    // status/readiness poll or the first interval tick, so embedding the API
+    // (tests, tooling) never touches the network by itself.
+    const pollMs = deps.metaPhoneHealthPollMs ?? 5 * 60_000;
+    const poller = setInterval(() => { void refreshMetaHealth(); }, pollMs);
+    (poller as { unref?: () => void }).unref?.();
+  }
 
   // Status & Connection
   app.get('/api/status', async (c) => {

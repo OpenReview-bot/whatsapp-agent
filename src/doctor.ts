@@ -1,5 +1,5 @@
 import { resolveGeminiProviderConfig } from './ai/provider-config';
-import { formatMessagingLimit, type MetaPhoneHealth } from './transport/meta-error';
+import { formatMessagingLimit, metaNextActionText, type MetaPhoneHealth } from './transport/meta-error';
 import { MetaCloudTransportError } from './transport/meta-cloud-api';
 
 export type CheckLevel = 'pass' | 'warn' | 'fail';
@@ -163,14 +163,20 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         try {
           const health = await probes.metaPhoneHealth();
           const tier = formatMessagingLimit(health.messagingLimit);
+          // #413: a failed tier lookup is a named warning, never a silent pass.
+          const tierNote = health.messagingLimitState === 'unavailable'
+            ? ` The messaging tier lookup failed${health.messagingLimitUnavailable ? `: ${health.messagingLimitUnavailable.summary}${health.messagingLimitUnavailable.fbtraceId ? ` Trace id ${health.messagingLimitUnavailable.fbtraceId}.` : ''}` : ''} ${health.messagingLimitUnavailable ? metaNextActionText(health.messagingLimitUnavailable.nextAction) : ''}`.trim()
+            : '';
           if (health.qualityRating === 'RED') {
-            add({ id: 'meta-phone-health', section: 'live', level: 'fail', label: `Meta phone quality RED, messaging tier ${tier}`, detail: 'Meta restricts sending at RED quality. Review Account quality in Meta Business Manager and reduce negative feedback before sending more.' });
+            add({ id: 'meta-phone-health', section: 'live', level: 'fail', label: `Meta phone quality RED, messaging tier ${tier}`, detail: `Meta restricts sending at RED quality. Review Account quality in Meta Business Manager and reduce negative feedback before sending more.${tierNote ? ` ${tierNote}` : ''}` });
           } else if (health.qualityRating === 'YELLOW') {
-            add({ id: 'meta-phone-health', section: 'live', level: 'warn', label: `Meta phone quality YELLOW, messaging tier ${tier}`, detail: 'Quality is slipping: Meta may tighten the messaging tier. Watch blocks and spam reports.' });
+            add({ id: 'meta-phone-health', section: 'live', level: 'warn', label: `Meta phone quality YELLOW, messaging tier ${tier}`, detail: `Quality is slipping: Meta may tighten the messaging tier. Watch blocks and spam reports.${tierNote ? ` ${tierNote}` : ''}` });
           } else if (health.qualityRating === 'GREEN') {
-            add({ id: 'meta-phone-health', section: 'live', level: 'pass', label: `Meta phone quality GREEN, messaging tier ${tier}` });
+            add(health.messagingLimitState === 'unavailable'
+              ? { id: 'meta-phone-health', section: 'live', level: 'warn', label: `Meta phone quality GREEN, messaging tier unavailable`, detail: tierNote }
+              : { id: 'meta-phone-health', section: 'live', level: 'pass', label: `Meta phone quality GREEN, messaging tier ${tier}` });
           } else {
-            add({ id: 'meta-phone-health', section: 'live', level: 'warn', label: `Meta phone quality not reported, messaging tier ${tier}`, detail: 'Meta returned no quality rating for this number yet.' });
+            add({ id: 'meta-phone-health', section: 'live', level: 'warn', label: `Meta phone quality not reported, messaging tier ${tier}`, detail: `Meta returned no quality rating for this number yet.${tierNote ? ` ${tierNote}` : ''}` });
           }
         } catch (err) {
           const explanation = err instanceof MetaCloudTransportError ? err.metaError : undefined;
@@ -178,7 +184,7 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
             id: 'meta-phone-health', section: 'live', level: 'fail',
             label: 'Meta phone health check failed',
             detail: explanation
-              ? `${explanation.summary}${explanation.fbtraceId ? ` Trace id ${explanation.fbtraceId}.` : ''}`
+              ? `${explanation.summary} ${metaNextActionText(explanation.nextAction)}${explanation.details ? ` Meta detail: ${explanation.details}` : ''}${explanation.fbtraceId ? ` Trace id ${explanation.fbtraceId}.` : ''}`
               : printable(err instanceof Error ? err.message : String(err))
           });
         }

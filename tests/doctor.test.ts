@@ -82,19 +82,19 @@ describe('doctor', () => {
       AGENT_AUTOPILOT_BRAND_ID: 'brand'
     };
     const green = await runDoctor(base({
-      env, metaPhoneHealth: async () => ({ qualityRating: 'GREEN', messagingLimit: { kind: 'tier', perDay: 1000 } })
+      env, metaPhoneHealth: async () => ({ qualityRating: 'GREEN', messagingLimit: { kind: 'tier', perDay: 1000 }, messagingLimitState: 'reported' })
     }));
     expect(green.checks.find((c) => c.id === 'meta-phone-health')).toMatchObject({ level: 'pass' });
     expect(green.checks.find((c) => c.id === 'meta-phone-health')?.label).toContain('1,000/day');
     expect(green.exitCode).toBe(0);
 
     const yellow = await runDoctor(base({
-      env, metaPhoneHealth: async () => ({ qualityRating: 'YELLOW', messagingLimit: { kind: 'unlimited' } })
+      env, metaPhoneHealth: async () => ({ qualityRating: 'YELLOW', messagingLimit: { kind: 'unlimited' }, messagingLimitState: 'reported' })
     }));
     expect(yellow.checks.find((c) => c.id === 'meta-phone-health')?.level).toBe('warn');
 
     const red = await runDoctor(base({
-      env, metaPhoneHealth: async () => ({ qualityRating: 'RED', messagingLimit: null })
+      env, metaPhoneHealth: async () => ({ qualityRating: 'RED', messagingLimit: null, messagingLimitState: 'not_reported' })
     }));
     expect(red.checks.find((c) => c.id === 'meta-phone-health')?.level).toBe('fail');
     expect(red.exitCode).toBe(1);
@@ -159,5 +159,36 @@ describe('doctor', () => {
     expect(r.warnings).toBe(1);
     expect(r.exitCode).toBe(1);
     expect((await runDoctor(base({ uiBuilt: () => false }))).exitCode).toBe(0);
+  });
+});
+
+
+describe('doctor Meta health failure semantics (#413 max pass)', () => {
+  const env = {
+    WHATSAPP_TRANSPORT: 'meta-cloud',
+    META_CLOUD_GRAPH_VERSION: 'v24.0', META_CLOUD_PHONE_NUMBER_ID: '123456789',
+    META_CLOUD_BUSINESS_ACCOUNT_ID: '987654321', META_CLOUD_ACCESS_TOKEN: 'token',
+    META_CLOUD_APP_SECRET: 'secret', META_CLOUD_VERIFY_TOKEN: 'verify', AGENT_AUTOPILOT_BRAND_ID: 'brand'
+  };
+
+  it('GREEN quality with an unavailable tier lookup warns instead of passing silently', async () => {
+    const r = await runDoctor(base({
+      env,
+      metaPhoneHealth: async () => ({
+        qualityRating: 'GREEN', messagingLimit: null, messagingLimitState: 'unavailable',
+        messagingLimitUnavailable: { classification: 'fix_config', summary: 'The access token is not allowed to perform this action.', nextAction: 'fix_configuration', fbtraceId: 'Trace9' }
+      })
+    }));
+    const check = r.checks.find((c) => c.id === 'meta-phone-health');
+    expect(check?.level).toBe('warn');
+    expect(check?.detail).toContain('tier');
+    expect(check?.detail).toContain('Trace9');
+  });
+
+  it('RED quality detail carries the next action', async () => {
+    const r = await runDoctor(base({ env, metaPhoneHealth: async () => ({ qualityRating: 'RED', messagingLimit: { kind: 'tier', perDay: 250 }, messagingLimitState: 'reported' }) }));
+    const check = r.checks.find((c) => c.id === 'meta-phone-health');
+    expect(check?.level).toBe('fail');
+    expect(check?.detail).toContain('Account quality');
   });
 });

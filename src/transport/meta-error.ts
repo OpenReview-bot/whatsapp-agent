@@ -43,6 +43,39 @@ export interface MetaErrorExplanation extends MetaErrorInfo {
   field: MetaErrorField;
   /** Actionable, operator-facing text generated from the code mapping — never the raw provider message. */
   summary: string;
+  /** The one next step for the operator, consistent across CLI/API/UI. */
+  nextAction: MetaNextAction;
+  /**
+   * Whether this failure proves Meta did not accept the message ('rejected':
+   * Meta answered with an error, so nothing was created), cannot prove it
+   * ('ambiguous': no usable answer — the message may exist), or is not about
+   * message acceptance at all ('not_applicable': reads, delivery receipts).
+   * Only 'rejected' may ever drive an automatic resend.
+   */
+  acceptance: 'rejected' | 'ambiguous' | 'not_applicable';
+}
+
+/** The operator's next step for a Meta failure. */
+export type MetaNextAction =
+  | 'wait_and_retry'
+  | 'fix_configuration'
+  | 'fix_recipient'
+  | 'check_template'
+  | 'contact_meta_support'
+  | 'verify_before_resending';
+
+const NEXT_ACTION_TEXT: Record<MetaNextAction, string> = {
+  wait_and_retry: 'Wait, then retry — nothing needs changing first.',
+  fix_configuration: 'Fix the Meta configuration named above, then retry.',
+  fix_recipient: 'Fix or replace the recipient, then retry.',
+  check_template: 'Check the template in WhatsApp Manager, then retry.',
+  contact_meta_support: 'Quote the code and trace id to Meta support.',
+  verify_before_resending: 'Verify in WhatsApp Manager whether the message was sent before resending — resending blindly can duplicate it.'
+};
+
+/** One-line operator guidance for a next action, shared by CLI, API and UI. */
+export function metaNextActionText(action: MetaNextAction): string {
+  return NEXT_ACTION_TEXT[action];
 }
 
 export type MetaQualityRating = 'GREEN' | 'YELLOW' | 'RED' | 'UNKNOWN';
@@ -55,6 +88,20 @@ export interface MetaPhoneHealth {
   qualityRating: MetaQualityRating;
   messagingLimit: MetaMessagingLimit | null;
   displayPhoneNumber?: string;
+  /**
+   * How the tier signal resolved: Meta reported it, Meta did not report it for
+   * this number, or the lookup itself failed. A failed lookup is never
+   * presented as a merely unknown tier.
+   */
+  messagingLimitState: 'reported' | 'not_reported' | 'unavailable';
+  /** The classified tier-lookup failure, present only when messagingLimitState is 'unavailable'. */
+  messagingLimitUnavailable?: {
+    classification: MetaErrorClassification;
+    summary: string;
+    nextAction: MetaNextAction;
+    code?: number;
+    fbtraceId?: string;
+  };
 }
 
 const MAX_DETAILS_LENGTH = 200;
@@ -129,7 +176,7 @@ const PERMISSION_HINT =
   '(Business Settings → System Users → Add assets → WhatsApp accounts). Then generate a new token.';
 
 const RATE_LIMIT_CODES = new Set([4, 17, 32, 613, 80007, 130429, 131048, 131056]);
-const TEMPORARY_CODES = new Set([1, 2, 131000, 131016, 133004, 133016, 131053]);
+const TEMPORARY_CODES = new Set([1, 2, 131000, 131016, 133004, 133016, 131053, 130472, 131057]);
 
 const TEMPLATE_SUMMARIES: Record<number, string> = {
   132000: 'The template parameter count does not match the approved template. Check the variables sent with this template.',
@@ -161,7 +208,21 @@ export function explainMetaError(info: MetaErrorInfo): MetaErrorExplanation {
     classification,
     retryable: classification === 'retryable',
     field,
-    summary
+    summary,
+    nextAction: field === 'template'
+      ? 'check_template'
+      : classification === 'retryable'
+        ? 'wait_and_retry'
+        : classification === 'fix_config'
+          ? 'fix_configuration'
+          : classification === 'recipient'
+            ? 'fix_recipient'
+            : 'contact_meta_support',
+    // A parsed error envelope, or a refusal status (400/401/403/404/429),
+    // proves Meta created no message. A bare 5xx or no answer at all does not.
+    acceptance: code !== undefined || [400, 401, 403, 404, 429].includes(httpStatus)
+      ? 'rejected'
+      : 'ambiguous'
   });
 
   if (code === undefined && httpStatus === 0) {
@@ -191,6 +252,10 @@ export function explainMetaError(info: MetaErrorInfo): MetaErrorExplanation {
     return build('fix_config', 'phone_number_id',
       'Meta cannot find the configured Phone Number ID, or the business that owns the access token does not own it. ' +
       'Copy META_CLOUD_PHONE_NUMBER_ID exactly from Meta → WhatsApp → API Setup and check the token was generated inside the same Business portfolio.');
+  }
+  if (code === 133005 || code === 133006) {
+    return build('fix_config', 'phone_number_id',
+      'Two-step verification for this phone number is not set up correctly. Set or reset the two-step verification PIN in WhatsApp Manager, then retry.');
   }
   if (code === 133010) {
     return build('fix_config', 'phone_number_id',
@@ -278,16 +343,27 @@ export function parseMessagingLimit(raw: unknown): MetaMessagingLimit | null {
   return Number.isSafeInteger(perDay) && perDay > 0 ? { kind: 'tier', perDay } : null;
 }
 
-/** Combine the quality/display body and the (best-effort) messaging-limit body into one health signal. */
-export function parsePhoneHealth(body: unknown, limitBody?: unknown): MetaPhoneHealth {
+/** Combine the quality/display body and the messaging-limit outcome into one health signal. */
+export function parsePhoneHealth(body: unknown, limitBody?: unknown, limitError?: MetaErrorExplanation): MetaPhoneHealth {
   const health = isRecord(body) ? body : {};
   const limit = isRecord(limitBody) ? limitBody : health;
   const displayPhoneNumber = typeof health.display_phone_number === 'string' && health.display_phone_number.trim()
     ? health.display_phone_number.slice(0, 32)
     : undefined;
+  const messagingLimit = parseMessagingLimit(limit.whatsapp_business_manager_messaging_limit);
   return {
     qualityRating: parseQualityRating(health.quality_rating),
-    messagingLimit: parseMessagingLimit(limit.whatsapp_business_manager_messaging_limit),
+    messagingLimit,
+    messagingLimitState: limitError ? 'unavailable' : messagingLimit ? 'reported' : 'not_reported',
+    ...(limitError ? {
+      messagingLimitUnavailable: {
+        classification: limitError.classification,
+        summary: limitError.summary,
+        nextAction: limitError.nextAction,
+        ...(limitError.code !== undefined ? { code: limitError.code } : {}),
+        ...(limitError.fbtraceId ? { fbtraceId: limitError.fbtraceId } : {})
+      }
+    } : {}),
     ...(displayPhoneNumber ? { displayPhoneNumber } : {})
   };
 }
@@ -295,4 +371,130 @@ export function parsePhoneHealth(body: unknown, limitBody?: unknown): MetaPhoneH
 export function formatMessagingLimit(limit: MetaMessagingLimit | null): string {
   if (!limit) return 'unknown tier';
   return limit.kind === 'unlimited' ? 'unlimited' : `${limit.perDay.toLocaleString('en-US')}/day`;
+}
+
+
+/**
+ * The send was issued but Meta's answer cannot prove acceptance or rejection
+ * (network failure, unreadable body, missing message id). The message may
+ * exist: callers must hold it as uncertain and never resend automatically.
+ */
+export function ambiguousAcceptanceExplanation(httpStatus: number): MetaErrorExplanation {
+  return {
+    httpStatus,
+    classification: 'meta_side',
+    retryable: false,
+    field: null,
+    summary: 'Meta Cloud API acceptance could not be confirmed: the request was issued but no usable answer came back, so the message may already have been sent.',
+    nextAction: 'verify_before_resending',
+    acceptance: 'ambiguous'
+  };
+}
+
+export type MetaRetryContext = 'send' | 'pre_send' | 'read';
+export interface MetaRetryDecision {
+  action: 'retry' | 'fail_fast' | 'hold_uncertain';
+  reason: string;
+}
+
+/**
+ * Decide what a caller may do after a Meta failure, from the classified
+ * explanation alone. Duplicate-send safety is structural here: a 'send'
+ * failure retries only when Meta provably rejected the message, permanent
+ * rejections fail fast instead of burning attempts, and anything ambiguous
+ * holds as uncertain. 'pre_send' failures (media upload, local validation)
+ * are proven not sent by construction, so only permanence decides. 'read'
+ * failures (health/media GETs) are idempotent: retry unless permanent.
+ * Retries stay bounded by each caller's existing attempt cap and backoff.
+ */
+export function metaRetryDecision(explanation: MetaErrorExplanation, context: MetaRetryContext): MetaRetryDecision {
+  const permanent = explanation.classification === 'fix_config' || explanation.classification === 'recipient';
+  if (context === 'send' && explanation.acceptance !== 'rejected') {
+    return { action: 'hold_uncertain', reason: 'Meta acceptance is unproven; resending could duplicate the message.' };
+  }
+  if (permanent) {
+    return { action: 'fail_fast', reason: `Permanent ${explanation.classification} failure; retrying unchanged will fail the same way.` };
+  }
+  return { action: 'retry', reason: explanation.classification === 'retryable'
+    ? 'Meta rejected the request as transient; a bounded retry is safe.'
+    : 'Meta provably did not accept the message; a bounded retry is safe.' };
+}
+
+/**
+ * Explain the `errors` array of a failed-delivery status webhook. Only the
+ * bounded code and scrubbed details are read; the provider title/message
+ * text is never carried. Returns undefined when no usable code is present.
+ */
+export function explainMetaStatusErrors(errors: unknown): MetaErrorExplanation | undefined {
+  if (!Array.isArray(errors)) return undefined;
+  for (const entry of errors) {
+    if (!isRecord(entry)) continue;
+    const code = boundedCode(entry.code);
+    if (code === undefined) continue;
+    const details = scrubDetails(isRecord(entry.error_data) ? entry.error_data.details : undefined);
+    return {
+      ...explainMetaError({ httpStatus: 0, code, ...(details ? { details } : {}) }),
+      acceptance: 'not_applicable'
+    };
+  }
+  return undefined;
+}
+
+export interface MetaHealthTransition {
+  kind: 'quality_degraded' | 'quality_improved' | 'quality_unknown' | 'tier_changed'
+    | 'tier_unavailable' | 'tier_recovered' | 'became_unavailable' | 'recovered';
+  severity: 'info' | 'warn' | 'critical';
+  summary: string;
+}
+
+const QUALITY_RANK: Record<MetaQualityRating, number> = { GREEN: 3, YELLOW: 2, RED: 1, UNKNOWN: 0 };
+
+function tierPerDay(limit: MetaMessagingLimit | null): number {
+  if (!limit) return 0;
+  return limit.kind === 'unlimited' ? Number.POSITIVE_INFINITY : limit.perDay;
+}
+
+/**
+ * Diff two phone-health observations into operator-meaningful transitions.
+ * `prev` undefined means no successful observation yet; `next` 'unavailable'
+ * means the health lookup itself failed. Pure: callers own alerting.
+ */
+export function diffPhoneHealth(
+  prev: MetaPhoneHealth | undefined,
+  next: MetaPhoneHealth | 'unavailable'
+): MetaHealthTransition[] {
+  if (next === 'unavailable') {
+    return prev
+      ? [{ kind: 'became_unavailable', severity: 'warn', summary: 'Meta phone health lookup started failing; the last known quality and tier may be stale.' }]
+      : [];
+  }
+  if (!prev) {
+    return [{ kind: 'recovered', severity: 'info', summary: `Meta phone health is readable again: quality ${next.qualityRating}, tier ${formatMessagingLimit(next.messagingLimit)}.` }];
+  }
+  const transitions: MetaHealthTransition[] = [];
+  if (next.qualityRating === 'UNKNOWN' && prev.qualityRating !== 'UNKNOWN') {
+    transitions.push({ kind: 'quality_unknown', severity: 'warn', summary: `Meta stopped reporting a quality rating (was ${prev.qualityRating}); treat sending headroom as unknown.` });
+  } else if (QUALITY_RANK[next.qualityRating] < QUALITY_RANK[prev.qualityRating]) {
+    transitions.push({
+      kind: 'quality_degraded',
+      severity: next.qualityRating === 'RED' ? 'critical' : 'warn',
+      summary: `Meta phone quality degraded ${prev.qualityRating} -> ${next.qualityRating}; Meta tightens sending at lower quality.`
+    });
+  } else if (QUALITY_RANK[next.qualityRating] > QUALITY_RANK[prev.qualityRating]) {
+    transitions.push({ kind: 'quality_improved', severity: 'info', summary: `Meta phone quality improved ${prev.qualityRating} -> ${next.qualityRating}.` });
+  }
+  if (next.messagingLimitState === 'unavailable' && prev.messagingLimitState !== 'unavailable') {
+    transitions.push({ kind: 'tier_unavailable', severity: 'warn', summary: 'The messaging-tier lookup started failing; the tier is unknown, not unchanged.' });
+  } else if (next.messagingLimitState !== 'unavailable' && prev.messagingLimitState === 'unavailable') {
+    transitions.push({ kind: 'tier_recovered', severity: 'info', summary: `The messaging-tier lookup recovered: tier ${formatMessagingLimit(next.messagingLimit)}.` });
+  } else if (next.messagingLimitState === 'reported' && prev.messagingLimitState === 'reported'
+    && tierPerDay(next.messagingLimit) !== tierPerDay(prev.messagingLimit)) {
+    const decreased = tierPerDay(next.messagingLimit) < tierPerDay(prev.messagingLimit);
+    transitions.push({
+      kind: 'tier_changed',
+      severity: decreased ? 'warn' : 'info',
+      summary: `Meta messaging tier ${decreased ? 'dropped' : 'rose'} ${formatMessagingLimit(prev.messagingLimit)} -> ${formatMessagingLimit(next.messagingLimit)}.`
+    });
+  }
+  return transitions;
 }

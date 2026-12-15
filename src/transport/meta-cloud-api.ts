@@ -1,14 +1,19 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { isMetaTemplateName } from '../domain/meta-template-name';
 import {
+  ambiguousAcceptanceExplanation,
   explainMetaError,
   explainMetaHttpFailure,
+  explainMetaStatusErrors,
   parsePhoneHealth,
   type MetaErrorExplanation,
   type MetaPhoneHealth
 } from './meta-error';
 
-export type { MetaErrorExplanation, MetaPhoneHealth } from './meta-error';
+export type {
+  MetaErrorExplanation, MetaHealthTransition, MetaNextAction, MetaPhoneHealth, MetaRetryDecision
+} from './meta-error';
+export { diffPhoneHealth, metaNextActionText, metaRetryDecision } from './meta-error';
 
 /**
  * Official Meta Cloud API transport. It does not own the S01 send ledger:
@@ -76,7 +81,7 @@ export interface MetaCloudReactionRequest {
 }
 export type MetaCloudWebhookEvent =
   | { kind: 'receipt'; chatId: string; nativeMessageId: string; status: 'sent' | 'delivered' | 'read' }
-  | { kind: 'delivery_failed'; chatId: string; nativeMessageId: string }
+  | { kind: 'delivery_failed'; chatId: string; nativeMessageId: string; metaError?: MetaErrorExplanation }
   | { kind: 'inbound_text'; chatId: string; nativeMessageId: string; text: string; timestampMs: number;
     replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string }
   // #259: inbound audio, image, video and document messages. The media bytes stay
@@ -101,9 +106,12 @@ export interface MetaCloudDownloadedMedia { bytes: Buffer; mimeType?: string }
 
 /** A media download failed. The message never carries URLs, tokens or provider bodies. */
 export class MetaCloudMediaError extends Error {
-  constructor(message: string, readonly reason: 'too_large' | 'unavailable' | 'invalid') {
+  /** #413: classified Meta explanation when a Graph call (the media lookup) failed. */
+  readonly metaError?: MetaErrorExplanation;
+  constructor(message: string, readonly reason: 'too_large' | 'unavailable' | 'invalid', metaError?: MetaErrorExplanation) {
     super(message);
     this.name = 'MetaCloudMediaError';
+    if (metaError) this.metaError = metaError;
   }
 }
 
@@ -113,9 +121,12 @@ export class MetaCloudMediaError extends Error {
  */
 export class MetaCloudNotSentError extends Error {
   readonly code = 'WHATSAPP_NOT_SENT';
-  constructor(message: string) {
+  /** #413: classified Meta explanation when a Graph call failed before the message call. */
+  readonly metaError?: MetaErrorExplanation;
+  constructor(message: string, metaError?: MetaErrorExplanation) {
     super(message);
     this.name = 'MetaCloudNotSentError';
+    if (metaError) this.metaError = metaError;
   }
 }
 
@@ -431,13 +442,17 @@ export class MetaCloudApi {
         signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS)
       });
     } catch {
-      throw new MetaCloudNotSentError('Meta media upload failed');
+      // The upload precedes the message call, so non-acceptance is proven even
+      // though Meta never answered; the explanation drives retry vs fail-fast.
+      const explanation = explainMetaError({ httpStatus: 0 });
+      throw new MetaCloudNotSentError(`Meta media upload failed: ${explanation.summary}`, explanation);
     }
     if (!response.ok) {
       // #413: the upload is a send path too — explain the failure the same scrubbed way.
       const explanation = await explainFailedResponse(response);
       throw new MetaCloudNotSentError(
-        `Meta media upload returned HTTP ${response.status}: ${explanation.summary}${metaErrorSuffix(explanation)}`
+        `Meta media upload returned HTTP ${response.status}: ${explanation.summary}${metaErrorSuffix(explanation)}`,
+        explanation
       );
     }
     let id: unknown;
@@ -489,7 +504,7 @@ export class MetaCloudApi {
       });
     } catch {
       // A network failure after issuing a request cannot establish non-acceptance.
-      throw new MetaCloudTransportError();
+      throw new MetaCloudTransportError(undefined, ambiguousAcceptanceExplanation(0));
     }
     if (!response.ok) {
       // Do not echo provider error bodies, tokens, arbitrary user data, or URL parameters.
@@ -504,12 +519,12 @@ export class MetaCloudApi {
     try {
       data = await response.json();
     } catch {
-      throw new MetaCloudTransportError();
+      throw new MetaCloudTransportError(undefined, ambiguousAcceptanceExplanation(response.status));
     }
     const firstMessage = safeArray(record(data)?.messages)[0];
     const id = record(firstMessage)?.id;
     if (typeof id !== 'string' || !META_MESSAGE_ID.test(id)) {
-      throw new MetaCloudTransportError();
+      throw new MetaCloudTransportError(undefined, ambiguousAcceptanceExplanation(response.status));
     }
     return { messageId: id };
   }
@@ -530,9 +545,17 @@ export class MetaCloudApi {
         method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS)
       });
     } catch {
-      throw new MetaCloudMediaError('Meta media lookup failed', 'unavailable');
+      const explanation = explainMetaError({ httpStatus: 0 });
+      throw new MetaCloudMediaError(`Meta media lookup failed: ${explanation.summary}`, 'unavailable', explanation);
     }
-    if (!lookup.ok) throw new MetaCloudMediaError(`Meta media lookup returned HTTP ${lookup.status}`, 'unavailable');
+    if (!lookup.ok) {
+      // The lookup is a Graph call: explain it like every other Meta surface.
+      const explanation = await explainFailedResponse(lookup);
+      throw new MetaCloudMediaError(
+        `Meta media lookup returned HTTP ${lookup.status}: ${explanation.summary}${metaErrorSuffix(explanation)}`,
+        'unavailable', explanation
+      );
+    }
     let info: Record<string, unknown> | null;
     try {
       info = record(await lookup.json());
@@ -618,19 +641,28 @@ export class MetaCloudApi {
     try {
       body = await response.json();
     } catch {
-      throw new MetaCloudTransportError('Meta phone health lookup returned an unreadable body');
+      const explanation = explainMetaError({ httpStatus: response.status });
+      throw new MetaCloudTransportError(
+        `Meta phone health lookup returned an unreadable body: ${explanation.summary}`, explanation
+      );
     }
     let limitBody: unknown;
+    let limitError: MetaErrorExplanation | undefined;
     try {
       const limitResponse = await this.fetcher(`${base}?fields=whatsapp_business_manager_messaging_limit`, {
         method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS)
       });
-      if (limitResponse.ok) limitBody = await limitResponse.json();
+      if (limitResponse.ok) {
+        limitBody = await limitResponse.json();
+      } else {
+        // The tier is best-effort for availability, never for honesty: a failed
+        // lookup is reported as unavailable, not as a silently unknown tier.
+        limitError = await explainFailedResponse(limitResponse);
+      }
     } catch {
-      // Best-effort: an unreadable tier must not fail the quality signal.
-      limitBody = undefined;
+      limitError = explainMetaError({ httpStatus: 0 });
     }
-    return parsePhoneHealth(body, limitBody);
+    return parsePhoneHealth(body, limitBody, limitError);
   }
 
   handleWebhookGet(request: Request): Response {
@@ -771,7 +803,13 @@ export class MetaCloudApi {
             events.push({ kind: 'receipt', chatId, nativeMessageId: status.id, status: status.status });
           } else if (status.status === 'failed') {
             // Failure carries no S01 delivery success transition and must be handled separately.
-            events.push({ kind: 'delivery_failed', chatId, nativeMessageId: status.id });
+            // #413: Meta's status errors explain the failure (window closed, undeliverable,
+            // template problem) — carry the bounded, scrubbed classification, never raw text.
+            const metaError = explainMetaStatusErrors(status.errors);
+            events.push({
+              kind: 'delivery_failed', chatId, nativeMessageId: status.id,
+              ...(metaError ? { metaError } : {})
+            });
           }
         }
         if (events.length > MAX_WEBHOOK_EVENTS) {

@@ -1,12 +1,19 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import {
+  ambiguousAcceptanceExplanation,
+  diffPhoneHealth,
   explainMetaError,
   explainMetaHttpFailure,
+  explainMetaStatusErrors,
   formatMessagingLimit,
+  metaNextActionText,
+  metaRetryDecision,
   parseMessagingLimit,
   parseMetaErrorEnvelope,
   parsePhoneHealth,
-  parseQualityRating
+  parseQualityRating,
+  type MetaPhoneHealth
 } from '../src/transport/meta-error';
 
 describe('Meta error envelope parsing (#413)', () => {
@@ -168,11 +175,12 @@ describe('Meta phone health parsing (#413)', () => {
     expect(health).toEqual({
       qualityRating: 'GREEN',
       messagingLimit: { kind: 'tier', perDay: 1000 },
+      messagingLimitState: 'reported',
       displayPhoneNumber: '+20 111 222 3333'
     });
-    expect(parsePhoneHealth(null)).toEqual({ qualityRating: 'UNKNOWN', messagingLimit: null });
+    expect(parsePhoneHealth(null)).toEqual({ qualityRating: 'UNKNOWN', messagingLimit: null, messagingLimitState: 'not_reported' });
     expect(parsePhoneHealth({ quality_rating: 'RED' })).toEqual({
-      qualityRating: 'RED', messagingLimit: null
+      qualityRating: 'RED', messagingLimit: null, messagingLimitState: 'not_reported'
     });
   });
 
@@ -181,5 +189,136 @@ describe('Meta phone health parsing (#413)', () => {
     expect(formatMessagingLimit({ kind: 'tier', perDay: 250 })).toBe('250/day');
     expect(formatMessagingLimit({ kind: 'unlimited' })).toBe('unlimited');
     expect(formatMessagingLimit(null)).toBe('unknown tier');
+  });
+});
+
+
+const explain = (code: number, httpStatus = 400) => explainMetaError({ httpStatus, code });
+
+describe('Meta next action + acceptance + retry decision (#413 max pass)', () => {
+
+  test('every classification carries a consistent operator next action', () => {
+    expect(explain(190).nextAction).toBe('fix_configuration');
+    expect(explain(132015).nextAction).toBe('check_template');
+    expect(explain(131026).nextAction).toBe('fix_recipient');
+    expect(explain(130429).nextAction).toBe('wait_and_retry');
+    expect(explain(999999).nextAction).toBe('contact_meta_support');
+    expect(metaNextActionText('fix_configuration')).toContain('configuration');
+    expect(metaNextActionText('wait_and_retry')).toContain('retry');
+    expect(metaNextActionText('verify_before_resending')).toContain('Verify');
+  });
+
+  test('acceptance distinguishes a proven Meta rejection from an ambiguous outcome', () => {
+    expect(explain(190).acceptance).toBe('rejected');
+    expect(explainMetaHttpFailure(429, 'not json').acceptance).toBe('rejected');
+    expect(explainMetaHttpFailure(503, 'not json').acceptance).toBe('ambiguous');
+    expect(explainMetaHttpFailure(500, JSON.stringify({ error: { code: 131000 } })).acceptance).toBe('rejected');
+    const ambiguous = ambiguousAcceptanceExplanation(0);
+    expect(ambiguous.acceptance).toBe('ambiguous');
+    expect(ambiguous.retryable).toBe(false);
+    expect(ambiguous.nextAction).toBe('verify_before_resending');
+    expect(ambiguous.summary).toContain('could not be confirmed');
+  });
+
+  test('retry decision: never resend an ambiguous send, fail fast on permanent rejections', () => {
+    expect(metaRetryDecision(ambiguousAcceptanceExplanation(0), 'send').action).toBe('hold_uncertain');
+    expect(metaRetryDecision(explainMetaHttpFailure(503, ''), 'send').action).toBe('hold_uncertain');
+    expect(metaRetryDecision(explain(190), 'send').action).toBe('fail_fast');
+    expect(metaRetryDecision(explain(131026), 'send').action).toBe('fail_fast');
+    expect(metaRetryDecision(explain(132015), 'send').action).toBe('fail_fast');
+    expect(metaRetryDecision(explain(130429), 'send').action).toBe('retry');
+    expect(metaRetryDecision(explain(131000, 500), 'send').action).toBe('retry');
+    expect(metaRetryDecision(explain(999999), 'send').action).toBe('retry');
+    // Pre-send (media upload) failures are proven not sent: permanent errors still fail fast.
+    expect(metaRetryDecision(explain(190), 'pre_send').action).toBe('fail_fast');
+    expect(metaRetryDecision(explain(131000, 500), 'pre_send').action).toBe('retry');
+    expect(metaRetryDecision(explain(190), 'read').action).toBe('fail_fast');
+    expect(metaRetryDecision(explain(130429), 'read').action).toBe('retry');
+  });
+
+  test('new classification coverage: experiment hold, maintenance, two-step verification', () => {
+    expect(explain(130472).classification).toBe('retryable');
+    expect(explain(131057).classification).toBe('retryable');
+    expect(explain(133005).classification).toBe('fix_config');
+    expect(explain(133005).field).toBe('phone_number_id');
+    expect(explain(133006).classification).toBe('fix_config');
+  });
+});
+
+describe('Meta webhook status errors (#413 max pass)', () => {
+  test('explains a failed-delivery status error without carrying raw provider text', () => {
+    const explanation = explainMetaStatusErrors([{
+      code: 131026,
+      title: 'Message undeliverable',
+      message: 'raw provider text mentioning 201112223333 and SECRETTOKENVALUE',
+      error_data: { details: 'Recipient 201112223333 is not reachable, token SECRETTOKENVALUE1234567890abcdef' }
+    }]);
+    expect(explanation?.code).toBe(131026);
+    expect(explanation?.classification).toBe('recipient');
+    expect(explanation?.nextAction).toBe('fix_recipient');
+    expect(explanation?.acceptance).toBe('not_applicable');
+    const serialized = JSON.stringify(explanation);
+    expect(serialized).not.toContain('201112223333');
+    expect(serialized).not.toContain('SECRETTOKENVALUE');
+    expect(serialized).not.toContain('raw provider text');
+  });
+
+  test('absent or malformed status errors explain to undefined', () => {
+    expect(explainMetaStatusErrors(undefined)).toBeUndefined();
+    expect(explainMetaStatusErrors([])).toBeUndefined();
+    expect(explainMetaStatusErrors([{ title: 'no code' }])).toBeUndefined();
+    expect(explainMetaStatusErrors('nope')).toBeUndefined();
+  });
+});
+
+const health = (qualityRating: MetaPhoneHealth['qualityRating'], perDay?: number): MetaPhoneHealth => ({
+  qualityRating,
+  messagingLimit: perDay === undefined ? null : { kind: 'tier', perDay },
+  messagingLimitState: perDay === undefined ? 'not_reported' : 'reported'
+});
+
+describe('Meta phone health transitions + tier failure semantics (#413 max pass)', () => {
+
+  test('tier lookup failure is explicit, not silently unknown', () => {
+    const tierError = explainMetaError({ httpStatus: 403, code: 190, fbtraceId: 'Trace123' });
+    const parsed = parsePhoneHealth({ quality_rating: 'GREEN' }, undefined, tierError);
+    expect(parsed.messagingLimit).toBeNull();
+    expect(parsed.messagingLimitState).toBe('unavailable');
+    expect(parsed.messagingLimitUnavailable?.classification).toBe('fix_config');
+    expect(parsed.messagingLimitUnavailable?.fbtraceId).toBe('Trace123');
+    expect(parsePhoneHealth({ quality_rating: 'GREEN' }).messagingLimitState).toBe('not_reported');
+    expect(parsePhoneHealth({ quality_rating: 'GREEN' }, { whatsapp_business_manager_messaging_limit: 'TIER_1K' }).messagingLimitState).toBe('reported');
+  });
+
+  test('diff detects degradation, tier drops, outage and recovery', () => {
+    expect(diffPhoneHealth(health('GREEN', 1000), health('GREEN', 1000))).toEqual([]);
+    const degraded = diffPhoneHealth(health('GREEN', 1000), health('YELLOW', 1000));
+    expect(degraded.map((t) => t.kind)).toEqual(['quality_degraded']);
+    expect(degraded[0]?.severity).toBe('warn');
+    const red = diffPhoneHealth(health('YELLOW', 1000), health('RED', 250));
+    expect(red.map((t) => t.kind)).toEqual(['quality_degraded', 'tier_changed']);
+    expect(red[0]?.severity).toBe('critical');
+    expect(red[1]?.severity).toBe('warn');
+    expect(diffPhoneHealth(health('RED', 250), health('GREEN', 1000)).map((t) => t.kind))
+      .toEqual(['quality_improved', 'tier_changed']);
+    expect(diffPhoneHealth(health('GREEN', 1000), health('UNKNOWN', 1000)).map((t) => t.kind)).toEqual(['quality_unknown']);
+    expect(diffPhoneHealth(health('GREEN', 1000), 'unavailable').map((t) => t.kind)).toEqual(['became_unavailable']);
+    expect(diffPhoneHealth(undefined, health('GREEN', 1000)).map((t) => t.kind)).toEqual(['recovered']);
+    const tierGone = diffPhoneHealth(health('GREEN', 1000), {
+      qualityRating: 'GREEN', messagingLimit: null, messagingLimitState: 'unavailable',
+      messagingLimitUnavailable: { classification: 'meta_side', summary: 'x', nextAction: 'contact_meta_support' }
+    });
+    expect(tierGone.map((t) => t.kind)).toEqual(['tier_unavailable']);
+  });
+});
+
+describe('raw provider passthrough regression (#413 max pass)', () => {
+  test('Graph error bodies are read only through the bounded explainer', () => {
+    const source = readFileSync(new URL('../src/transport/meta-cloud-api.ts', import.meta.url), 'utf8');
+    const textReads = source.match(/\.text\(\)/g) ?? [];
+    expect(textReads.length).toBe(1);
+    expect(source).toContain('explainFailedResponse');
+    expect(source).not.toMatch(/bodyText[^)]*\$\{/);
+    expect(source).not.toContain('error.message');
   });
 });

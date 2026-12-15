@@ -16,7 +16,8 @@ import type {
 } from '../domain/broadcast-types';
 import type { MemoryStore } from '../domain/memory-store';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
-import type { MetaCloudApi, MetaCloudTemplateComponent } from '../transport/meta-cloud-api';
+import { MetaCloudNotSentError, MetaCloudTransportError, type MetaCloudApi, type MetaCloudTemplateComponent } from '../transport/meta-cloud-api';
+import { metaRetryDecision } from '../transport/meta-error';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { BroadcastComposer } from './broadcast-composer';
 
@@ -331,14 +332,42 @@ export class BroadcastOrchestrator {
       try {
         sent = await this.sendToRecipient(latestCampaign, recipient, recipient.personalizedText, recipient.richContent);
       } catch (err) {
-        // Transport failure: the message was not accepted, mark it failed.
+        // #413: a classified Meta failure decides the recipient's fate. A proven
+        // rejection that may succeed later re-queues the recipient and pauses
+        // the campaign (never hammer a throttled tier recipient by recipient);
+        // an ambiguous outcome keeps the recipient queued for operator
+        // reconciliation instead of claiming a failure that may have sent;
+        // permanent rejections and non-Meta failures fail as before. Error
+        // text is the scrubbed classifier summary, never a raw provider body.
         const errorMsg = err instanceof Error ? err.message : String(err);
-        const failed = this.deps.store.updateRecipientDelivery(recipient.id, {
-          status: this.deps.store.isOptedOut(recipient.chatId) ? 'opted_out' : 'failed',
-          error: errorMsg,
-        });
-        if (failed) this.deps.publish?.('broadcast_recipient_updated', failed);
-        this.publishCampaign(campaignId);
+        const metaError = err instanceof MetaCloudTransportError || err instanceof MetaCloudNotSentError
+          ? err.metaError : undefined;
+        const decision = metaError
+          ? metaRetryDecision(metaError, err instanceof MetaCloudNotSentError ? 'pre_send' : 'send')
+          : undefined;
+        if (decision?.action === 'retry') {
+          const requeued = this.deps.store.updateRecipientDelivery(recipient.id, {
+            status: this.deps.store.isOptedOut(recipient.chatId) ? 'opted_out' : 'approved',
+            error: `${errorMsg} The campaign paused; this recipient retries when it resumes.`,
+          });
+          if (requeued) this.deps.publish?.('broadcast_recipient_updated', requeued);
+          this.deps.store.updateCampaignStatus(campaignId, 'paused');
+          this.publishCampaign(campaignId);
+        } else if (decision?.action === 'hold_uncertain' || (!decision && err instanceof MetaCloudTransportError)) {
+          const held = this.deps.store.updateRecipientDelivery(recipient.id, {
+            status: 'queued',
+            error: 'Meta acceptance could not be confirmed for this recipient. Verify in WhatsApp Manager before resending; resending blindly can duplicate the message.',
+          });
+          if (held) this.deps.publish?.('broadcast_recipient_updated', held);
+          this.publishCampaign(campaignId);
+        } else {
+          const failed = this.deps.store.updateRecipientDelivery(recipient.id, {
+            status: this.deps.store.isOptedOut(recipient.chatId) ? 'opted_out' : 'failed',
+            error: errorMsg,
+          });
+          if (failed) this.deps.publish?.('broadcast_recipient_updated', failed);
+          this.publishCampaign(campaignId);
+        }
       }
 
       if (sent) {

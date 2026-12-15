@@ -768,3 +768,62 @@ describe('Issue #132: campaign config validation and atomic creation', () => {
     memoryStore.close();
   });
 });
+
+
+const metaErrorBody = (code: number) => JSON.stringify({
+  error: { message: 'raw provider text SECRETTOKENVALUE', code, fbtrace_id: 'TraceB1' }
+});
+
+async function runMetaCampaign(fetchImpl: (url: string) => Response | Promise<Response>) {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+    const broadcastStore = memoryStore.getBroadcastStore();
+    const now = 1_700_000_000_000;
+    seedConnectedChat(memoryStore, '201001112233@s.whatsapp.net', 'Recent User', now - 60 * 60 * 1000);
+    const metaClient = new MetaCloudApi({
+      config: {
+        graphVersion: 'v21.0', phoneNumberId: '123456789',
+        accessToken: ['meta', 'token', 'test'].join('-'), appSecret: ['app', 'secret', 'test'].join('-'),
+        webhookVerifyToken: 'verify-token'
+      },
+      now: () => now,
+      fetch: Object.assign(async (url: RequestInfo | URL) => fetchImpl(url instanceof Request ? url.url : url.toString()), { preconnect: () => {} })
+    });
+    const orchestrator = new BroadcastOrchestrator({
+      store: broadcastStore, memoryStore, composer: new BroadcastComposer(),
+      metaClient, defaultTransport: 'meta-cloud', now: () => now, sleep: async () => {}
+    });
+    const created = await orchestrator.createCampaign({
+      name: 'Meta failure handling', goal: 'Catalog update', transport: 'meta-cloud',
+      approvalMode: 'autonomous',
+      richContent: { kind: 'text', messageGoal: 'Catalog update' },
+      pacing: { minDelayMs: 0, maxDelayMs: 0 }
+    });
+    await orchestrator.startDispatchInBackground(created.campaign.id);
+    const recipient = broadcastStore.listRecipients(created.campaign.id)[0];
+    const campaign = broadcastStore.getCampaign(created.campaign.id);
+    memoryStore.close();
+    return { recipient, campaign };
+}
+
+describe('broadcast Meta failure handling (#413 max pass)', () => {
+  test('permanent Meta rejection fails the recipient with the classified summary', async () => {
+    const { recipient } = await runMetaCampaign(() => new Response(metaErrorBody(190), { status: 400 }));
+    expect(recipient?.status).toBe('failed');
+    expect(recipient?.error).toContain('access token');
+    expect(recipient?.error).not.toContain('SECRETTOKENVALUE');
+  });
+
+  test('retryable Meta rejection re-queues the recipient and pauses the campaign instead of hammering Meta', async () => {
+    const { recipient, campaign } = await runMetaCampaign(() => new Response(metaErrorBody(130429), { status: 400 }));
+    expect(recipient?.status).toBe('approved');
+    expect(recipient?.error).toContain('rate-limiting');
+    expect(campaign?.status).toBe('paused');
+  });
+
+  test('ambiguous Meta outcome never marks the recipient failed (duplicate-send safety)', async () => {
+    const { recipient, campaign } = await runMetaCampaign(() => { throw new Error('socket reset'); });
+    expect(recipient?.status).toBe('queued');
+    expect(recipient?.error).toContain('could not be confirmed');
+    expect(campaign?.status).toBe('paused');
+  });
+});
