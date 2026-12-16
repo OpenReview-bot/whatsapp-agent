@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { commercialClaimGate } from '../src/domain/commercial-claims';
-import { evidenceFromToolResults, type TurnToolResult } from '../src/domain/commercial-evidence';
+import { evidenceFromToolResults, isOfficialHarnessTool, type TurnToolResult } from '../src/domain/commercial-evidence';
 
 // #320, from Sourcery's "Promises always held": a promise waits for the owner unless an official fact
 // from this turn allows it. Before this, every promise was held however well the turn backed it, so a
@@ -67,5 +67,25 @@ describe('a promise backed by an official fact is not held (#320)', () => {
     const { evidence } = evidenceFromToolResults([official({ free_shipping: true })]);
     const gate = commercialClaimGate('الشحن مجاني', evidence);
     expect(gate.evidence.join(' ')).toContain('free');
+  });
+});
+
+describe('a tool that declares its trust is believed (#320)', () => {
+  it('does not let a name prefix overrule an untrusted manifest', () => {
+    // Sourcery's "Tool trust is misclassified": a tool that says it is untrusted was still treated as
+    // official because its name began with catalog_.
+    expect(isOfficialHarnessTool({ name: 'catalog_get_price', trust: 'untrusted' })).toBe(false);
+    expect(isOfficialHarnessTool({ name: 'brand_facts', trust: 'untrusted' })).toBe(false);
+  });
+
+  it('believes a manifest that declares itself official, whatever its name', () => {
+    expect(isOfficialHarnessTool({ name: 'get_product', trust: 'official' })).toBe(true);
+  });
+
+  it('falls back to the name prefix only when the manifest says nothing', () => {
+    expect(isOfficialHarnessTool({ name: 'catalog_get_price' })).toBe(true);
+    expect(isOfficialHarnessTool({ name: 'inventory_check' })).toBe(true);
+    expect(isOfficialHarnessTool({ name: 'brand_lookup' })).toBe(true);
+    expect(isOfficialHarnessTool({ name: 'web_scrape' })).toBe(false);
   });
 });

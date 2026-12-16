@@ -161,3 +161,15 @@ export function evidenceFromToolResults(results: readonly TurnToolResult[]): Tur
   if (amounts.length === 0 && percents.length === 0 && commitments.size === 0) return EMPTY;
   return { evidence: { amounts, percents, commitments: [...commitments] }, labels };
 }
+
+/** Names that mark an older harness tool as official when its manifest does not say. */
+const OFFICIAL_PREFIXES = ['catalog_', 'inventory_', 'brand_'];
+
+/**
+ * #320: whether a harness tool's results may back a commercial claim. A manifest that declares its
+ * trust is believed; the name prefix is only a fallback for manifests written before trust existed.
+ */
+export function isOfficialHarnessTool(manifest: { name: string; trust?: 'official' | 'untrusted' }): boolean {
+  if (manifest.trust !== undefined) return manifest.trust === 'official';
+  return OFFICIAL_PREFIXES.some((prefix) => manifest.name.startsWith(prefix));
+}

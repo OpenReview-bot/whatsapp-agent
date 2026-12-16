@@ -32,7 +32,7 @@ import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
 import { commercialClaimGate } from '../domain/commercial-claims';
-import { evidenceFromToolResults, type TurnToolResult } from '../domain/commercial-evidence';
+import { evidenceFromToolResults, isOfficialHarnessTool, type TurnToolResult } from '../domain/commercial-evidence';
 import { isModeratorDecision, parseModeratorDecision, startsWithFence, UNPARSEABLE_INTENT, type ModeratorOutput, type ParsedModeratorOutput } from './moderator-decision';
 import {
   formatUntrustedCustomerMessage,
@@ -574,7 +574,7 @@ ${formatUntrustedCustomerMessage(customerMessageText)}
       : [];
     const harnessTools: DiscoveredMcpTool[] = agentMode !== 'human' && this.toolRegistry
       ? this.toolRegistry.listManifests(this.brandId ?? 'default').map((t) => {
-          const isOfficial = t.trust === 'official' || t.name.startsWith('catalog_') || t.name.startsWith('inventory_') || t.name.startsWith('brand_');
+          const isOfficial = isOfficialHarnessTool(t);
           return {
             namespacedName: t.name,
             serverName: 'harness',
