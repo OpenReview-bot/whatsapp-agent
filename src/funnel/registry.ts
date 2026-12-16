@@ -1,4 +1,3 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { checkOutboundUrl } from '../security/ssrf-guard';
 import type { FunnelMethodConfig, FunnelTarget } from './types';
 
@@ -16,15 +15,21 @@ const VALID_MODES = new Set(['ALL_SETTLED', 'FIRST_SUCCESS', 'QUORUM']);
 const VALID_TARGET_METHODS = new Set(['GET', 'POST', 'PUT']);
 
 /**
- * Ephemeral keyed digest for constant-time comparison, mirroring
- * dashboard-auth's digest-compare: both sides are digested at
- * compare time under a per-process random HMAC key and no digest is
- * ever stored (these are high-entropy API keys checked against
- * in-memory config, not passwords at rest).
+ * Constant-time key equality (#446): XOR-accumulates over a fixed
+ * minimum window so the comparison time reveals neither the match
+ * position nor (for keys up to the window) the configured length.
+ * Hash-free by design — nothing derived from a key is ever stored.
  */
-const compareKey = randomBytes(32);
-function keyDigest(key: string): Buffer {
-  return createHmac('sha256', compareKey).update(key, 'utf8').digest();
+const KEY_COMPARE_MIN_WINDOW = 256;
+function constantTimeKeyEqual(candidate: string, configured: string): boolean {
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(configured, 'utf8');
+  const window = Math.max(a.length, b.length, KEY_COMPARE_MIN_WINDOW);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < window; i++) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return diff === 0;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -201,18 +206,18 @@ export class FunnelRegistry {
   }
 
   /**
-   * Timing-safe key check (#446): digest the candidate and every
-   * configured key at compare time and compare with timingSafeEqual,
-   * accumulating the result so neither key length nor match position
-   * leaks through timing. Fails closed when no keys are configured.
+   * Timing-safe key check (#446): constant-time compare against
+   * every configured key, accumulating the result so neither match
+   * position nor key content leaks through timing. Fails closed
+   * when no keys are configured.
    */
   validateKey(key?: string): boolean {
     if (!key || typeof key !== 'string') return false;
     if (this.apiKeys.size === 0) return false;
-    const candidate = keyDigest(key.trim());
+    const candidate = key.trim();
     let matched = false;
     for (const configured of this.apiKeys) {
-      if (timingSafeEqual(candidate, keyDigest(configured))) matched = true;
+      if (constantTimeKeyEqual(candidate, configured)) matched = true;
     }
     return matched;
   }
