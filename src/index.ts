@@ -384,9 +384,11 @@ export async function createFableWhatsAppAgent(options: {
       }
 
       try {
+        // #334: the burst size is what the reply shape needs; the fused text alone hides it.
         const result = await coordinator.processInboundMessage(fusedMsg, {
           automation: automationSignal,
-          automationReplied: shouldStandDown(automationSignal)
+          automationReplied: shouldStandDown(automationSignal),
+          burstSize: burst.messages.length
         });
 
         // Broadcast thought & reasoning to live UI
