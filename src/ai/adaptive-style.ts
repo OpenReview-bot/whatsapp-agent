@@ -31,7 +31,9 @@ const STYLE_DEFINITIONS: StyleDefinition[] = [
       /(?:بلاش|متكنش|مش|بدون|لا|مفيش\s+داعي)\s+(?:[\p{L}]+\s+){0,3}(?:هزار|ضحك|استظراف)/iu,
     ],
     directive:
-      "Style: playful. Use cheerful, witty, and humorous language. Include playful emojis and a warm, lighthearted spirit without sacrificing factual truth.",
+      // #334: emoji come from the turn budget, never from a style switch, so this directive asks for the
+      // wording and leaves the emoji decision to the numbers measured from the customer.
+      "Style: playful. Use cheerful, witty, and humorous language with a warm, lighthearted spirit without sacrificing factual truth.",
   },
   {
     style: "professional",
