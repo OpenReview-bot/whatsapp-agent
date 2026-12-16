@@ -1,6 +1,30 @@
 import { describe, expect, it } from 'bun:test';
 import { normalizePhoneToChatId, parseContactsCsv } from '../../src/crm/csv';
-import { configuredCallingCode, normalizePhone, phoneVariants } from '../../src/crm/phone-normalization';
+import { configuredCallingCode, findDuplicateContact, normalizePhone, phoneVariants } from '../../src/crm/phone-normalization';
+import { MemoryStore } from '../../src/domain/memory-store';
+import { createApiServer } from '../../src/server/api';
+import { SSEBroadcaster } from '../../src/server/sse';
+import { ModeratorAgent } from '../../src/ai/moderator-agent';
+
+function createTestStore(): MemoryStore {
+  return new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+}
+
+function createTestApp(store: MemoryStore) {
+  return createApiServer({
+    memoryStore: store,
+    moderatorAgent: new ModeratorAgent({ generateContent: async () => { throw new Error('Unexpected Gemini call'); } }, store),
+    sse: new SSEBroadcaster()
+  });
+}
+
+async function readJsonObject(res: Response): Promise<Record<string, unknown>> {
+  const value: unknown = await res.json();
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('Expected JSON object');
+  }
+  return Object.fromEntries(Object.entries(value));
+}
 
 // #414: one number, one contact. The same person written as 010…, +2010…, 002010… and 2010… must
 // land on the same reachable JID, and a JID the transport already addressed must not be rewritten.
@@ -70,5 +94,52 @@ describe('CSV import files both spellings under one contact (#414)', () => {
 
   it('still skips a row that is not a number', () => {
     expect(normalizePhoneToChatId('not a number')).toBeNull();
+  });
+});
+
+describe('a second spelling of a known contact is reported, not filed again (#414)', () => {
+  const existing = [
+    { chatId: '201012345678@s.whatsapp.net', name: 'Sara' },
+    { chatId: '201099998877@s.whatsapp.net', name: 'Omar' }
+  ];
+
+  it('matches the international form against the stored JID', () => {
+    expect(findDuplicateContact('+201012345678', existing)?.name).toBe('Sara');
+  });
+
+  it('matches a legacy dossier filed under an unreachable local id', () => {
+    expect(findDuplicateContact('01012345678', [{ chatId: '01012345678@s.whatsapp.net', name: 'Sara legacy' }])?.name).toBe('Sara legacy');
+  });
+
+  it('does not call a different number a duplicate', () => {
+    expect(findDuplicateContact('010123456789', existing)).toBeNull();
+    expect(findDuplicateContact('not a number', existing)).toBeNull();
+  });
+
+  it('reports the duplicate from the import route instead of creating a second contact', async () => {
+    const store = createTestStore();
+    // Filed before #414, under the unreachable local id the old importer produced.
+    store.saveDossier({
+      chatId: '01012345678@s.whatsapp.net',
+      name: 'Sara',
+      phone: '+01012345678',
+      stage: 'lead',
+      facts: [],
+      commitments: [],
+      updatedAt: Date.now()
+    });
+    const app = createTestApp(store);
+    const res = await app.request('/api/crm/contacts/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ csv: 'phone,name\n01012345678,Sara local\n+201099998877,Omar\n' })
+    });
+    expect(res.status).toBe(200);
+    const body = await readJsonObject(res);
+    expect(body.imported).toBe(1);
+    expect(body.duplicates).toEqual([
+      { chatId: '201012345678@s.whatsapp.net', existingChatId: '01012345678@s.whatsapp.net', existingName: 'Sara' }
+    ]);
+    expect(store.listDossiers()).toHaveLength(2);
   });
 });

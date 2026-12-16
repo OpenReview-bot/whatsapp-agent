@@ -7,13 +7,13 @@
  * contacts, and neither could be messaged.
  *
  * Rules, in order:
- * - a JID (`…@s.whatsapp.net`, `…@lid`) is passed through untouched: the transport already addressed it;
+ * - a JID (`…@s.whatsapp.net`, `…@lid`) keeps the id the transport gave it, but its local part is read
+ *   as the same number, so a legacy `010…@s.whatsapp.net` still matches the person it means;
  * - a leading `00` international prefix is dropped;
  * - a leading trunk `0` with no country code becomes the default calling code (`20` for Egypt unless set);
  * - the result must be 7 to 15 digits, the E.164 range.
  *
- * `variants` is how a caller finds the same person spelled another way; it never includes the number
- * itself twice.
+ * `variants` is how a caller finds the same person spelled another way; it never repeats the number.
  */
 
 export const DEFAULT_CALLING_CODE = '20';
@@ -40,28 +40,38 @@ function sanitizeCallingCode(value: string | undefined): string {
   return digits || DEFAULT_CALLING_CODE;
 }
 
+/** The number behind any spelling: `00` dropped, trunk `0` given the calling code, E.164 length checked. */
+export function canonicalDigitsOf(input: string | null | undefined, callingCode: string = DEFAULT_CALLING_CODE): string | null {
+  const raw = (input ?? '').trim();
+  if (!raw) return null;
+  const local = raw.includes('@') ? raw.split('@')[0] ?? '' : raw;
+  let digits = local.replace(/\D/g, '');
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  } else if (digits.startsWith('0')) {
+    digits = `${sanitizeCallingCode(callingCode)}${digits.slice(1)}`;
+  }
+  if (digits.length < MIN_PHONE_DIGITS || digits.length > MAX_PHONE_DIGITS) return null;
+  return digits;
+}
+
 export function normalizePhone(input: string | null | undefined, options: PhoneNormalizationOptions = {}): NormalizedPhone | null {
   const trimmed = (input ?? '').trim();
   if (!trimmed) return null;
   const callingCode = sanitizeCallingCode(options.defaultCallingCode);
 
   if (trimmed.includes('@')) {
-    const digits = trimmed.split('@')[0]?.replace(/\D/g, '') ?? '';
-    if (digits.length < MIN_PHONE_DIGITS || digits.length > MAX_PHONE_DIGITS) {
-      // A JID is passed through even when its local part is not a plain number, so the caller keeps
-      // whatever the transport gave it; only a recognisable number gets a display form.
-      return { digits, chatId: trimmed, phone: digits ? `+${digits}` : '', variants: [] };
+    const digits = canonicalDigitsOf(trimmed, callingCode);
+    if (!digits) {
+      // A JID that is not a phone number (a lid, for example) keeps its id and gets no display number.
+      const raw = trimmed.split('@')[0]?.replace(/\D/g, '') ?? '';
+      return { digits: raw, chatId: trimmed, phone: '', variants: [] };
     }
     return { digits, chatId: trimmed, phone: `+${digits}`, variants: phoneVariants(digits, callingCode) };
   }
 
-  let digits = trimmed.replace(/\D/g, '');
-  if (digits.startsWith('00')) {
-    digits = digits.slice(2);
-  } else if (digits.startsWith('0')) {
-    digits = `${callingCode}${digits.slice(1)}`;
-  }
-  if (digits.length < MIN_PHONE_DIGITS || digits.length > MAX_PHONE_DIGITS) return null;
+  const digits = canonicalDigitsOf(trimmed, callingCode);
+  if (!digits) return null;
   return {
     digits,
     chatId: `${digits}@s.whatsapp.net`,
@@ -81,4 +91,28 @@ export function phoneVariants(digits: string, callingCode: string = DEFAULT_CALL
 /** The calling code a deployment uses, overridable for a non-Egyptian workspace. */
 export function configuredCallingCode(env: Record<string, string | undefined> = process.env): string {
   return sanitizeCallingCode(env.WHATSAPP_DEFAULT_CALLING_CODE);
+}
+
+export interface ExistingContact {
+  chatId: string;
+  name?: string;
+}
+
+/**
+ * The stored contact that already is this number under another spelling, or null. A dossier filed
+ * under a legacy unreachable id (`010…@s.whatsapp.net`) is still the same person, so the comparison
+ * is on the canonical number, not on the id string.
+ */
+export function findDuplicateContact(
+  input: string | null | undefined,
+  existing: readonly ExistingContact[],
+  options: PhoneNormalizationOptions = {}
+): ExistingContact | null {
+  const callingCode = sanitizeCallingCode(options.defaultCallingCode);
+  const digits = canonicalDigitsOf(input, callingCode);
+  if (!digits) return null;
+  for (const contact of existing) {
+    if (canonicalDigitsOf(contact.chatId, callingCode) === digits) return contact;
+  }
+  return null;
 }

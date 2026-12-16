@@ -11,6 +11,7 @@ import type { CrmStore } from './crm-store';
 import { exportContactsToCsv, normalizePhoneToChatId, parseContactsCsv } from './csv';
 import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord } from './types';
 import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from './webhook-dispatcher';
+import { configuredCallingCode, findDuplicateContact } from './phone-normalization';
 
 const VALID_STAGES: readonly ContactStage[] = [
   'lead',
@@ -165,7 +166,15 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     }, async () => {
       const { rows, skipped } = parseContactsCsv(csv);
       let imported = 0;
+      // #414: a number already on file under another spelling is reported, not filed twice.
+      const duplicates: Array<{ chatId: string; existingChatId: string; existingName: string | null }> = [];
+      const onFile = memoryStore.listDossiers();
       for (const row of rows) {
+        const duplicate = findDuplicateContact(row.chatId, onFile, { defaultCallingCode: configuredCallingCode() });
+        if (duplicate && duplicate.chatId !== row.chatId) {
+          duplicates.push({ chatId: row.chatId, existingChatId: duplicate.chatId, existingName: duplicate.name ?? null });
+          continue;
+        }
         const existing = memoryStore.getDossier(row.chatId);
         memoryStore.saveDossier({
           chatId: row.chatId,
@@ -184,7 +193,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         imported += 1;
       }
       deps.sse?.broadcast('dossier_updated', { imported });
-      return { status: 200, body: { imported, skipped } };
+      return { status: 200, body: { imported, skipped, duplicates } };
     });
     return respondIdempotent(c, outcome, 'dashboard');
   });
