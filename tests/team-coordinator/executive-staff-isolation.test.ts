@@ -143,6 +143,8 @@ describe('executive staff chats stay out of the customer pipeline', () => {
   it.each(['direct', 'approval'] as const)('creates a %s-mode delegation chat without a lead dossier', async (executionMode) => {
     const f = fixture([delegation]);
     try {
+      // #447: command targets resolve through the roster or a CEO-written number.
+      f.store.upsertRosterMember({ name: 'Sara', role: 'Designer', phone: '+201111104875' });
       f.store.updateSettings({ executionMode });
       await f.handler.tryHandle(message(CEO, 'follow up with Sara on the Q1 deck'));
       expect(f.memory.chats.has(EMPLOYEE)).toBe(true);
@@ -155,6 +157,7 @@ describe('executive staff chats stay out of the customer pipeline', () => {
   it('leaves an existing customer chat and dossier exactly as they were', async () => {
     const f = fixture([delegation]);
     try {
+      f.store.upsertRosterMember({ name: 'Sara', role: 'Designer', phone: '+201111104875' });
       const chat: ChatSummary = { id: EMPLOYEE, name: 'Sara', lastMessage: '', lastTimestamp: 1, unreadCount: 0, isGroup: false, agentMode: 'autopilot' };
       const dossier: ContactDossier = { chatId: EMPLOYEE, name: 'Sara', stage: 'customer', facts: ['buys monthly'], commitments: [], notes: 'VIP', updatedAt: 1 };
       f.memory.chats.set(EMPLOYEE, chat);

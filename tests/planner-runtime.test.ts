@@ -137,7 +137,7 @@ test('A05 waiting-provider workflow can reconcile a prior ambiguous write after 
   const dir = mkdtempSync(join(tmpdir(), 'planner-resume-'));
   const path = join(dir, 'actions.sqlite');
   let sends = 0;
-  const request = { brandId: 'brand', contactId: 'customer', goal: 'open support ticket', workflowId: 'stable-1', allowedScopes: ['tickets:write'], allowWrites: true };
+  const request = { brandId: 'brand', contactId: 'customer', goal: 'open support ticket', workflowId: 'stable-1', allowedScopes: ['tickets:write'], allowWrites: true, lane: 'owner' as const };
   try {
     const journal = new ActionJournal({ dbPath: path });
     const registry = new ToolRegistry(journal);

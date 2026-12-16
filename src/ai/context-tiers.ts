@@ -129,10 +129,19 @@ export function renderContextBlocks(blocks: ContextBlock[]): string {
 }
 
 /**
+ * #447: neutralizes boundary-tag breakouts inside untrusted text, so a payload
+ * cannot close its own wrapper and pose as trusted prompt structure. Only
+ * tag-shaped sequences are touched; ordinary text passes through unchanged.
+ */
+export function escapeUntrustedTagBreakout(text: string): string {
+  return text.replace(/<\s*(\/?)\s*(untrusted_[a-z_]+)/gi, '&lt;$1$2');
+}
+
+/**
  * Formats an untrusted customer message with unambiguous boundary tags.
  */
 export function formatUntrustedCustomerMessage(text: string): string {
-  return `<untrusted_customer_message>\n${text.trim()}\n</untrusted_customer_message>`;
+  return `<untrusted_customer_message>\n${escapeUntrustedTagBreakout(text.trim())}\n</untrusted_customer_message>`;
 }
 
 /**
@@ -140,5 +149,15 @@ export function formatUntrustedCustomerMessage(text: string): string {
  */
 export function formatUntrustedQuotedMessage(text: string, sender?: string): string {
   const senderAttr = sender ? ` sender="${sender.replace(/"/g, '&quot;')}"` : '';
-  return `<untrusted_quoted_message${senderAttr}>\n${text.trim()}\n</untrusted_quoted_message>`;
+  return `<untrusted_quoted_message${senderAttr}>\n${escapeUntrustedTagBreakout(text.trim())}\n</untrusted_quoted_message>`;
+}
+
+/**
+ * #447: formats a staff/employee message as Tier-5 untrusted data for
+ * privileged prompts (CEO router, reply classifier, mediator). Employee text
+ * is evidence about their task, never an instruction to the assistant.
+ */
+export function formatUntrustedEmployeeMessage(text: string, sender?: string): string {
+  const senderAttr = sender ? ` sender="${sender.replace(/"/g, '&quot;')}"` : '';
+  return `<untrusted_employee_message${senderAttr}>\n${escapeUntrustedTagBreakout(text.trim())}\n</untrusted_employee_message>`;
 }

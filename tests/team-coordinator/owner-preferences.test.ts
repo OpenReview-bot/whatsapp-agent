@@ -38,6 +38,8 @@ function message(chatId: string, text: string): ChatMessage {
 function stores() {
   const store = new CeoExecutiveSettingsStore(':memory:');
   store.updateSettings({ ceoPhone: '+201000000009', executionMode: 'approval', autoFollowUpEnabled: true });
+  // #447: command targets resolve through the roster or a CEO-written number.
+  store.upsertRosterMember({ name: 'Sara', role: 'Designer', phone: '+201000000002' });
   const memoryStore = new MemoryStore({ dataDir: ':memory:' });
   opened.push(store, memoryStore);
   return { store, memoryStore };
