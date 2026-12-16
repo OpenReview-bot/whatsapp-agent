@@ -16,6 +16,8 @@ export function registerOfferLabTools(registry: ToolRegistry, brandId: string): 
   registry.register(brandId, {
     name: 'offer_lab.analyze_unit_economics',
     kind: 'read',
+    // #439: internal margins and break-even analysis; never in a customer turn.
+    customerLane: 'excluded',
     scope: 'offer_lab:read',
     description: 'Compute deterministic unit economics, contribution margin, break-even, and payback for an offer before pitching.',
     parameters: {
@@ -45,6 +47,8 @@ export function registerOfferLabTools(registry: ToolRegistry, brandId: string): 
   registry.register(brandId, {
     name: 'offer_lab.simulate_buyer_panel',
     kind: 'read',
+    // #439: internal pricing simulation; never in a customer turn.
+    customerLane: 'excluded',
     scope: 'offer_lab:read',
     description: 'Simulate a 20-persona buyer panel and Van Westendorp price sensitivity for an offer pitch.',
     parameters: {
