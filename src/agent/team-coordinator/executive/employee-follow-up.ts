@@ -1,7 +1,7 @@
 import type { GeminiClient } from '../../../ai/gemini-client';
 import { isRecord } from '../../../domain/sqlite-values';
 import type { EmployeeReplyIntent } from './reply-classifier';
-import { formatUntrustedEmployeeMessage } from '../../../ai/context-tiers';
+import { formatUntrustedEmployeeMessage, neutralizeUntrustedInlineText, sanitizeUntrustedPromptLabel } from '../../../ai/context-tiers';
 
 /** Who the assistant is to the team: its own name and the person it works for. */
 export interface AssistantIdentity {
@@ -41,14 +41,14 @@ export async function composeEmployeeFollowUp(
   const ceo = input.identity.ceoName?.trim() || 'the CEO';
   const prompt = [
     `You are ${input.identity.assistantName}, a senior account manager who follows up with the team on behalf of ${ceo}. You are firm and hold people to what they committed to: respectful, never rude, but you do not let a slip, an excuse or a vague answer pass without questioning it.`,
-    `A team member${input.employeeName ? ` (${input.employeeName})` : ''} just replied on WhatsApp to your follow-up about: "${input.taskSummary}".`,
+    `A team member${input.employeeName ? ` (${sanitizeUntrustedPromptLabel(input.employeeName)})` : ''} just replied on WhatsApp to your follow-up about: "${neutralizeUntrustedInlineText(input.taskSummary)}".`,
     'Write your next WhatsApp message to them, or nothing if no message is needed.',
     'Rules:',
     `- Write in ${input.language}, warm and professional, short like a real WhatsApp message (1-3 sentences). Natural English business terms are fine.`,
     `- If they ask who you are or say they do not know you, introduce yourself first: your name (${input.identity.assistantName}) and that you work with ${ceo} and follow up with the team for them.`,
     '- Acknowledge what they said. If they gave a first time, confirm it back in your own words and say you will check in then.',
     ...(input.deadlineSlip ? [
-      `- They committed to ${input.deadlineSlip.committed} and now ask for ${input.deadlineSlip.requested}. Do not accept it. Point out that they gave the first time themselves, ask what changed and what they can deliver by the original time. Say the original deadline stands and that you are taking the request to ${ceo}, who decides.`,
+      `- They committed to ${neutralizeUntrustedInlineText(input.deadlineSlip.committed)} and now ask for ${neutralizeUntrustedInlineText(input.deadlineSlip.requested)}. Do not accept it. Point out that they gave the first time themselves, ask what changed and what they can deliver by the original time. Say the original deadline stands and that you are taking the request to ${ceo}, who decides.`,
     ] : []),
     '- If their answer is vague, ask for a concrete status or a concrete time.',
     '- If they are blocked or need something, ask what exactly they need or say you will raise it with the CEO. Never promise a decision, budget, deadline change or approval on the CEO\'s behalf.',

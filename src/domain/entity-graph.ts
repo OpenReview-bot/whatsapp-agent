@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { scrubCredentials } from './learning-memory';
+import { neutralizeUntrustedInlineText } from '../ai/context-tiers';
 import { isRecord } from './sqlite-values';
 import type { ChatMessage } from './types';
 import { runMigrations } from '../persistence/sqlite/migrations';
@@ -483,11 +484,12 @@ export class EntityGraphStore {
 
 export function formatBounded1HopContext(ctx: Bounded1HopContext): string {
   const lines: string[] = [];
+  // #444: graph summaries/facts derive from customer conversations; neutralize.
   if (ctx.preResolvedSummary) {
-    lines.push(`[1-Hop Entity Graph]: ${ctx.preResolvedSummary}`);
+    lines.push(`[1-Hop Entity Graph]: ${neutralizeUntrustedInlineText(ctx.preResolvedSummary)}`);
   }
   if (ctx.latestFacts.length > 0) {
-    lines.push(`[Latest ${ctx.latestFacts.length} Facts]: ${ctx.latestFacts.join(' ; ')}`);
+    lines.push(`[Latest ${ctx.latestFacts.length} Facts]: ${ctx.latestFacts.map((f) => neutralizeUntrustedInlineText(f)).join(' ; ')}`);
   }
   return lines.join('\n');
 }
