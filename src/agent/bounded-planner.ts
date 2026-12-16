@@ -13,6 +13,12 @@ export interface PlannerGoal {
  allowedScopes:string[];
  allowWrites?:boolean;
  maxSteps?:number;
+ /**
+  * #439: 'customer' when the goal came from a customer message and the reply goes
+  * back to that customer; reads are then scoped to contactId. Defaults to
+  * 'customer' (fail closed) — owner-authenticated callers opt into 'owner'.
+  */
+ lane?:'customer'|'owner';
 }
 export interface PlannerEvidence {
  toolName:string;
@@ -63,8 +69,13 @@ export class BoundedPlanner {
      return {status,reply,workflowId,evidence};
    };
    const granted=new Set(input.allowedScopes);
+   // #439: a customer-lane planner has no approval hold, so only reads proven
+   // chat-scoped or public-catalog are declared; approval/excluded/unclassified
+   // reads stay owner-lane only even when their scope was granted.
+   const customerLane=input.lane!=='owner';
    const declarations=this.deps.registry.listManifests(input.brandId)
-     .filter(t=>granted.has(t.scope)&&(t.kind==='read'||input.allowWrites===true)&&t.parameters);
+     .filter(t=>granted.has(t.scope)&&(t.kind==='read'||input.allowWrites===true)&&t.parameters&&
+       (!customerLane||t.kind!=='read'||t.customerLane==='chat_scoped'||t.customerLane==='public_catalog'));
    const tools=new Map<string,(typeof declarations)[number]>();
    for(const def of declarations) {
      const name=alias(def.name);
@@ -118,9 +129,13 @@ export class BoundedPlanner {
      try{
        result=await this.deps.registry.run({
          brandId:input.brandId,workflowId,toolName:tool.name,
-         input:call.args,idempotencyKey
+         input:call.args,idempotencyKey,
+         // #439: execution-time scoping backs the declaration filter.
+         ...(customerLane?{customerChatId:input.contactId}:{})
        });
      }catch(err){
+       if(err instanceof Error&&/Customer lane scope refusal/.test(err.message))
+         return end('blocked','الطلب ده محتاج بيانات مش متاحة للمحادثة دي؛ لم يتم تنفيذ العملية.');
        if(err instanceof Error&&/Invalid tool (manifest arguments|arguments)/.test(err.message))
          return end('needs_customer_detail','البيانات المطلوبة لتنفيذ الخدمة غير مكتملة أو غير مصرح بها.');
        return end('waiting_provider','تعذر التحقق من نتيجة الخدمة عند المزوّد حاليًا؛ لم يتم تأكيد التنفيذ.');

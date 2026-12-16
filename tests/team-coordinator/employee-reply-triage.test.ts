@@ -398,8 +398,8 @@ describe('reply routing schema (#306)', () => {
         store.close();
       }
       const check = new Database(join(dir, 'executive-ceo.sqlite'));
-      // Later migrations (#295, #308, #250, CEO reminders, roster context, follow-up dispositions) run on top of it too.
-      expect(readSchemaVersions(check)).toEqual([{ store: 'executive', version: 8 }]);
+      // Later migrations (#295, #308, #250, CEO reminders, roster context, digest window, follow-up dispositions) run on top of it too.
+      expect(readSchemaVersions(check)).toEqual([{ store: 'executive', version: 9 }]);
       check.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });

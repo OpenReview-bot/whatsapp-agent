@@ -30,6 +30,8 @@ export const CHECK_IN_WINDOW_MINUTES = 60;
 /** #303: missed agreed times that get a private check-in; the next miss goes to the CEO. */
 export const MAX_PRIVATE_CHECK_INS = 2;
 const REACHABLE_STEP_MINUTES = 5;
+/** #302: with no previous digest recorded, the first one reports the last day. */
+const DIGEST_WINDOW_FALLBACK_MS = 24 * 60 * 60_000;
 
 function isInsideQuietHours(hour: number, quietStart: number, quietEnd: number): boolean {
   if (quietStart === quietEnd) return false;
@@ -116,12 +118,12 @@ export class FollowUpAutopilot {
         // WA-AUDIT-05: wall-clock hours come from the workspace zone, not the server's TZ.
         const { hour } = zonedSlot(nowMs, settings.timeZone);
         if (!isInsideQuietHours(hour, settings.quietStartHour, settings.quietEndHour)) {
-          const threads = this.deps.store.listFollowUpThreads(50);
+          // #302: the due query replaces the capped "50 newest rows" list, which hid older due work.
+          const threads = this.deps.store.listDueFollowUps(nowMs);
           const dueNudgesByChat = new Map<string, CeoFollowUpThread[]>();
           // #289: the decision taken for each due thread, read again when its message is built.
           const dispositions = new Map<string, ReturnType<FollowUpAutopilot['dueDisposition']>>();
           for (const thread of threads) {
-            if (thread.status !== 'active') continue;
             if (thread.state === 'sick_snoozed' || thread.state === 'escalated' || thread.state === 'completed') continue;
             if (thread.snoozedUntil && nowMs < thread.snoozedUntil) continue;
 
@@ -469,9 +471,11 @@ export class FollowUpAutopilot {
     }
     if (!matchedSlot || settings.lastDigestSlot === matchedSlot) return false;
 
-    const threads = this.deps.store.listFollowUpThreads(50);
+    // #302: report only what changed since the previous digest, and only what still waits on the CEO.
+    const windowStart = settings.lastDigestAt ?? nowMs - DIGEST_WINDOW_FALLBACK_MS;
+    const { completed, open } = this.deps.store.listDigestWindow(windowStart, nowMs);
     const conflicts = this.deps.store.listConflicts(20).filter((c) => c.status === 'escalated_to_ceo' || c.status === 'open');
-    if (threads.length === 0 && conflicts.length === 0) {
+    if (completed.length === 0 && open.length === 0 && conflicts.length === 0) {
       this.deps.store.updateSettings({ lastDigestSlot: matchedSlot }, nowMs);
       return false;
     }
@@ -482,15 +486,18 @@ export class FollowUpAutopilot {
 
     // #306: replies kept for the digest show here as the classifier's summary and the agreed time.
     const summaries = this.deps.store.latestReplySummaries();
-    for (const t of threads) {
+    for (const t of completed) {
+      const label = t.employeeName || t.chatId.replace(/@.*/, '');
+      const summary = summaries.get(t.taskKey) ?? summaries.get(t.chatId);
+      done.push(`• ${label}: ${t.taskSummary}${summary ? ` · ${summary}` : ''}`);
+    }
+    for (const t of open) {
       const label = t.employeeName || t.chatId.replace(/@.*/, '');
       const etaSlot = t.state === 'eta_committed' && t.etaAt !== null ? zonedSlot(t.etaAt, settings.timeZone) : null;
       const eta = etaSlot ? ` · ⏱️ ${etaSlot.dateKey === dateKey ? etaSlot.hhmm : `${etaSlot.dateKey} ${etaSlot.hhmm}`}` : '';
       const summary = summaries.get(t.taskKey) ?? summaries.get(t.chatId);
       const latest = `${eta}${summary ? ` · ${summary}` : ''}`;
-      if (t.status === 'completed' || t.state === 'done' as string) {
-        done.push(`• ${label}: ${t.taskSummary}${latest}`);
-      } else if (t.state === 'blocked' || t.state === 'sick_snoozed' || t.state === 'escalated') {
+      if (t.state === 'blocked' || t.state === 'sick_snoozed' || t.state === 'escalated') {
         // The summary usually restates the blocker, so the line shows one or the other.
         const why = summary ? '' : t.blockerReason ? ` · ${t.blockerReason}` : '';
         blocked.push(`• ${label} (${t.state}): ${t.taskSummary}${why}${latest}`);
@@ -524,7 +531,7 @@ export class FollowUpAutopilot {
       return false;
     }
     this.digestAttempts = null;
-    this.deps.store.updateSettings({ lastDigestSlot: matchedSlot }, nowMs);
+    this.deps.store.updateSettings({ lastDigestSlot: matchedSlot, lastDigestAt: nowMs }, nowMs);
     return true;
   }
 }

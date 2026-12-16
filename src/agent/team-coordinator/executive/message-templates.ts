@@ -21,6 +21,17 @@ export const OVERRIDABLE_TEMPLATE_VARIABLES = {
 export type OverridableTemplateKey = keyof typeof OVERRIDABLE_TEMPLATE_VARIABLES;
 export type ExecutiveTemplateOverrides = Partial<Record<OverridableTemplateKey, string>>;
 export const MAX_TEMPLATE_LENGTH = 500;
+/** WhatsApp / Meta Cloud text message ceiling; digests are capped at or below this length. */
+export const MAX_DIGEST_LENGTH = 4096;
+const MAX_DIGEST_LINE_LENGTH = 240;
+
+function capDigestLine(line: string): string {
+  return line.length <= MAX_DIGEST_LINE_LENGTH ? line : `${line.slice(0, MAX_DIGEST_LINE_LENGTH - 1)}…`;
+}
+
+function capDigestBody(text: string): string {
+  return text.length <= MAX_DIGEST_LENGTH ? text : `${text.slice(0, MAX_DIGEST_LENGTH - 1)}…`;
+}
 
 interface ExecutiveCatalog {
   fallbackName: string;
@@ -48,6 +59,8 @@ interface ExecutiveCatalog {
   digestBlocked: string;
   digestWaiting: string;
   digestNone: string;
+  /** #302 review: the line that says how many entries a section left out. */
+  digestMore: string;
   conflict: string;
   /** #306: what the CEO reads about an employee reply under the default policy; never the employee's words. */
   replyHeadline: string;
@@ -80,6 +93,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ متأخر / محتاج قرارك ({count}):',
     digestWaiting: '⏳ في الانتظار ({count}):',
     digestNone: '• لا يوجد',
+    digestMore: '• +{count} غيرها',
     conflict: 'تعارض',
     replyHeadline: '📩 {label} بخصوص "{task}":',
     replyDone: 'قال إن المهمة خلصت.',
@@ -109,6 +123,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ متأخر أو يحتاج قرارك ({count}):',
     digestWaiting: '⏳ بالانتظار ({count}):',
     digestNone: '• لا يوجد',
+    digestMore: '• +{count} غيرها',
     conflict: 'تعارض',
     replyHeadline: '📩 {label} بخصوص "{task}":',
     replyDone: 'يقول إن المهمة خلصت.',
@@ -138,6 +153,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ متأخر أو بانتظار قرارك ({count}):',
     digestWaiting: '⏳ قيد الانتظار ({count}):',
     digestNone: '• لا يوجد',
+    digestMore: '• +{count} غيرها',
     conflict: 'تعارض',
     replyHeadline: '📩 {label} بشأن "{task}":',
     replyDone: 'يفيد بأن المهمة أُنجزت.',
@@ -167,6 +183,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ Late or needs your decision ({count}):',
     digestWaiting: '⏳ Waiting ({count}):',
     digestNone: '• None',
+    digestMore: '• +{count} more',
     conflict: 'Conflict',
     replyHeadline: '📩 {label} on "{task}":',
     replyDone: 'Says the task is done.',
@@ -273,10 +290,12 @@ export interface EmployeeReplyFacts {
 export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveTemplateOverrides = {}): ExecutiveMessages {
   const catalog = CATALOG[locale];
   const template = (key: OverridableTemplateKey): string => overrides[key] ?? catalog[key];
-  const section = (title: string, lines: string[]): string[] => [
-    renderTemplate(title, { count: lines.length }),
-    lines.length ? lines.slice(0, 5).join('\n') : catalog.digestNone
-  ];
+  const section = (title: string, lines: string[]): string[] => {
+    const shown = lines.slice(0, 5).map(capDigestLine);
+    const hidden = lines.length - shown.length;
+    const body = hidden > 0 ? [...shown, renderTemplate(catalog.digestMore, { count: hidden })] : shown;
+    return [renderTemplate(title, { count: lines.length }), body.length ? body.join('\n') : catalog.digestNone];
+  };
   return {
     nudge({ nudgeNumber, employeeName, task }) {
       const key: OverridableTemplateKey = nudgeNumber <= 1 ? 'nudge1' : nudgeNumber === 2 ? 'nudge2' : 'nudge3';
@@ -303,7 +322,7 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
       ].join('\n');
     },
     digest({ time, done, blocked, waiting }) {
-      return [
+      return capDigestBody([
         renderTemplate(catalog.digestTitle, { time }),
         '',
         ...section(catalog.digestDone, done),
@@ -311,7 +330,7 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
         ...section(catalog.digestBlocked, blocked),
         '',
         ...section(catalog.digestWaiting, waiting)
-      ].join('\n');
+      ].join('\n'));
     },
     employeeReply({ label, task, kind, summary, blocker, decisionNeeded, deadlineChange }) {
       if (kind === 'absence') return renderTemplate(catalog.replyUnavailable, { label, task });

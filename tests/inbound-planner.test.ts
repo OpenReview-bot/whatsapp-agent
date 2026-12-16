@@ -22,7 +22,7 @@ function makeFixture(dbPath=':memory:',messages?:Array<{text?:string;functionCal
   const registry=new ToolRegistry(journal);
   const calls:string[]=[];
   registry.register('shop',{
-    name:'order.lookup',kind:'read',scope:'orders:read',
+    name:'order.lookup',kind:'read',customerLane:'chat_scoped',scopeToChat:(input)=>input,scope:'orders:read',
     parameters:{type:'OBJECT',properties:{orderId:{type:'STRING'}},required:['orderId']},
     resultSchema:{type:'OBJECT',properties:{orderId:{type:'STRING'},status:{type:'STRING'}},required:['orderId','status']},
     validate:(v):v is {orderId:string}=>typeof v==='object'&&v!==null&&'orderId' in v&&typeof v.orderId==='string',
