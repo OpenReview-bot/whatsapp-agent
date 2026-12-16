@@ -33,7 +33,7 @@ export class AgentTurnCoordinator {
     this.turnTimeoutMs = options.turnTimeoutMs ?? 45_000;
     this.queue = new ExecutionQueue({ timeoutMs: this.turnTimeoutMs, maxKeys: options.maxChats ?? 1000 });
   }
-  async processInboundMessage(message:ChatMessage,delivery?:{historical?:boolean;replayed?:boolean}):Promise<DecisionResult>{
+  async processInboundMessage(message:ChatMessage,delivery?:{historical?:boolean;replayed?:boolean;burstSize?:number}):Promise<DecisionResult>{
     if(delivery?.historical||delivery?.replayed)return {
       decision:{action:'ignore',intent:'replay',reasoning:'Historical or replayed inbound message',confidence:1,simulatedDelayMs:0},
       shouldSendImmediately:false
@@ -62,7 +62,7 @@ export class AgentTurnCoordinator {
     // A timed-out Promise is not a cancelled operation: an expired turn keeps
     // exclusive ownership of the chat so no successor can overlap its late
     // tool writes, and its eventual result is discarded rather than published.
-    const processPromise = this.process(message);
+    const processPromise = this.process(message, delivery?.burstSize);
     void processPromise.then(() => release(), () => release());
 
     let turnTimer: ReturnType<typeof setTimeout> | undefined;
@@ -140,7 +140,7 @@ export class AgentTurnCoordinator {
     }
     return {decision,shouldSendImmediately:false};
   }
-  private async process(message:ChatMessage):Promise<DecisionResult>{
+  private async process(message:ChatMessage,burstSize?:number):Promise<DecisionResult>{
     if (this.deps.ceoCommand && !message.isFromMe) {
       try {
         const ceoDecision = await this.deps.ceoCommand.tryHandle(message);
@@ -179,7 +179,7 @@ export class AgentTurnCoordinator {
     const readOnlyStock=/\bSKU[-_][A-Za-z0-9_-]{1,80}\b/i.test(message.text??'');
     const permitted=this.deps.enabled && validBrand && activeMode==='autopilot' &&
       !message.isFromMe && message.type==='text' && !message.chatId.endsWith('@g.us') && readOnlyStock;
-    if(!permitted || !this.deps.brandId)return this.deps.moderator.processInboundMessage(message);
+    if(!permitted || !this.deps.brandId)return this.deps.moderator.processInboundMessage(message, burstSize ? { burstSize } : undefined);
     try{
       const resolved=await this.deps.operator.resolve({
         brandId:this.deps.brandId,contactId:message.chatId,text:message.text,

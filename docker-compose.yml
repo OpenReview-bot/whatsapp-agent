@@ -39,6 +39,8 @@ services:
       - DATA_DIR=/app/data
       - AGENT_DASHBOARD_TOKEN=${AGENT_DASHBOARD_TOKEN:?Set AGENT_DASHBOARD_TOKEN in .env (min 24 chars, see .env.example)}
       - AGENT_ALLOWED_ORIGINS=${AGENT_ALLOWED_ORIGINS:-}
+      - AGENT_ALLOWED_HOSTS=${AGENT_ALLOWED_HOSTS:-}
+      - AGENT_TRUSTED_PROXY=${AGENT_TRUSTED_PROXY:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env (see .env.example)}
       # The slim image ships no gcloud, so the container authenticates with the API key.
       - GEMINI_PROVIDER=${GEMINI_PROVIDER:-api_key}

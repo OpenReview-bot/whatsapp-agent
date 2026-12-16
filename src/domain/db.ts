@@ -14,6 +14,7 @@ import { ExperienceEvolutionLedger } from './experience-ledger';
 import { MetadataChangeLogBus } from '../agent/mcl-pipeline';
 import { InboundJobLedger, type InboundJob, type InboundMessageOptions } from './inbound-job-ledger';
 import { BroadcastStore } from './broadcast-store';
+import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
 import { scrubCredentials } from './learning-memory';
 import { validateReadOnlySql } from './sql-guardrail';
@@ -249,6 +250,7 @@ export class SqliteStore {
   private aspectMemory: AspectMemoryStore;
   private experienceLedger: ExperienceEvolutionLedger;
   private broadcastStore: BroadcastStore;
+  private metaTemplateStore: MetaTemplateStore;
   private crmStore: CrmStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
 
@@ -274,6 +276,7 @@ export class SqliteStore {
       this.aspectMemory = new AspectMemoryStore(this.db, { mclBus: this.mclBus });
       this.experienceLedger = new ExperienceEvolutionLedger(this.db);
       this.broadcastStore = new BroadcastStore(this.db, options.brandId);
+      this.metaTemplateStore = new MetaTemplateStore(this.db);
       this.crmStore = new CrmStore(this.db, options.brandId);
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
@@ -1024,6 +1027,10 @@ export class SqliteStore {
 
   getBroadcastStore(): BroadcastStore {
     return this.broadcastStore;
+  }
+
+  getMetaTemplateStore(): MetaTemplateStore {
+    return this.metaTemplateStore;
   }
 
   getCrmStore(): CrmStore {

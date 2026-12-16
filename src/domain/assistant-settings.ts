@@ -44,6 +44,7 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'reactions': return v === 'on' || v === 'off';
       case 'acknowledgements': return v === 'off' || v === 'reaction_preferred' || v === 'short_text_preferred';
       case 'claimGate': return v === 'enforce' || v === 'warn_only';
+      case 'registerCheck': return v === 'off' || v === 'report' || v === 'fix';
       case 'temperature': return numeric(v,0,2);
       case 'minConfidence': return numeric(v,0,1);
       case 'simulateTypingDelay': return typeof v === 'boolean';

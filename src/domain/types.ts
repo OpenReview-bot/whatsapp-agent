@@ -180,6 +180,20 @@ export interface AgentDecision {
   acknowledgement?: AcknowledgementTrace;
   /** #320: the commercial claims a reply states and which of them nothing in the turn backs up. */
   claimGate?: ClaimGateTrace;
+  /** #335: what the register check found in the reply that goes out or waits as a draft. */
+  registerFindings?: RegisterFinding[];
+  /** #324: what the reply actually sounds like, for the drift indicator. */
+  styleMetrics?: StyleMetrics;
+}
+
+/** #324: a deterministic read of a reply's voice. */
+export interface StyleMetrics {
+  words: number;
+  characters: number;
+  /** Dialect markers found, in order of appearance. */
+  dialectMarkers: string[];
+  /** Formal openers found anywhere in the reply; any of them is a register slip. */
+  formalOpeners: string[];
 }
 
 /**
@@ -258,6 +272,20 @@ export interface ModeratorPersona {
    * the decision. Only the owner can choose 'warn_only'.
    */
   claimGate?: ClaimGateMode;
+  /**
+   * #335: what to do with assistant-style register. 'off' checks nothing, 'report' records the findings
+   * on the decision and the draft, 'fix' also applies the safe edits. Default 'report'.
+   */
+  registerCheck?: RegisterCheckMode;
+}
+
+export type RegisterCheckMode = 'off' | 'report' | 'fix';
+/** #335: what a finished reply reads like, found by code and never by a model. */
+export type RegisterFindingKind = 'unrequested_list' | 'heading' | 'punctuation' | 'stock_phrase' | 'regreeting';
+export interface RegisterFinding {
+  kind: RegisterFindingKind;
+  /** What was found, for the owner reading the draft; never the whole reply. */
+  detail: string;
 }
 
 export type ClaimGateMode = 'enforce' | 'warn_only';

@@ -333,6 +333,12 @@ export type BroadcastRecipientStatus =
   | 'failed'
   | 'opted_out';
 
+export interface TemplateVariableBindingSummary {
+  source: 'contact' | 'explicit';
+  field?: string;
+  name?: string;
+}
+
 export interface BroadcastRichContent {
   kind: BroadcastRichKind;
   messageGoal: string;
@@ -347,7 +353,38 @@ export interface BroadcastRichContent {
   templateLanguage?: string;
   templateHeaderMediaType?: 'image' | 'video' | 'document';
   templateHeaderMediaUrl?: string;
+  templateHeaderVariable?: TemplateVariableBindingSummary;
   templateButtons?: Array<{ type: 'url' | 'quick_reply'; text: string; urlOrPayload?: string }>;
+  templateBody?: string;
+  templateVariables?: TemplateVariableBindingSummary[];
+  templateVariableValues?: Record<string, string>;
+}
+
+export interface MetaTemplateSummary {
+  name: string;
+  language: string;
+  status: 'approved' | 'pending' | 'rejected' | 'paused' | 'disabled' | 'unknown';
+  providerStatus: string;
+  providerId?: string;
+  category?: string;
+  qualityScore?: string;
+  rejectedReason?: string;
+  bodyVariableCount?: number;
+  headerFormat?: string;
+  headerVariableCount?: number;
+  lastSyncedAt: number;
+  missingSince?: number;
+  sendable: boolean;
+  stale: boolean;
+  blockReason: string | null;
+}
+
+export interface MetaTemplateSyncState {
+  lastSyncAt: number;
+  lastSyncComplete: boolean;
+  templateCount: number;
+  lastError?: string;
+  lastErrorAt?: number;
 }
 
 export interface BroadcastCampaignStats {

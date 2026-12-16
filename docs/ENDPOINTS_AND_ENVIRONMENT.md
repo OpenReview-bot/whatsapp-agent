@@ -50,7 +50,7 @@ Auth column: D = dashboard token, C = capability owner token, F = funnel key, S 
 | Group | Variables |
 | --- | --- |
 | Server | `PORT`, `HOST`, `WHATSAPP_TRANSPORT` (baileys default, meta-cloud). State lives in `./data` and the Baileys session in `./data/session`; `DATA_DIR` appears in `.env.example` but no runtime code reads it. |
-| Access | `AGENT_DASHBOARD_TOKEN`, `AGENT_CAPABILITIES_OWNER_TOKEN`, `AGENT_CAPABILITY_TOKEN`, `FUNNEL_API_KEY`, `AGENT_ALLOWED_ORIGINS`, `AGENT_LOCAL_OWNER` (single-user loopback mode; honoured only without a dashboard token) |
+| Access | `AGENT_DASHBOARD_TOKEN`, `AGENT_CAPABILITIES_OWNER_TOKEN`, `AGENT_CAPABILITY_TOKEN`, `FUNNEL_API_KEY`, `AGENT_ALLOWED_ORIGINS`, `AGENT_ALLOWED_HOSTS` (pinned Host values; other non-loopback Hosts are rejected with 403), `AGENT_TRUSTED_PROXY` (honor forwarded host/proto headers; requires a 24+ char dashboard token), `AGENT_LOCAL_OWNER` (single-user loopback mode; honoured only without a dashboard token) |
 | Models (the Settings persona model answers every text call; see `docs/features/2026-12-copilot-upgrades.md`) | `GEMINI_API_KEY`, `GEMINI_PROVIDER`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`, `GEMINI_FOLD_MODEL`, `GEMINI_REFLECTION_MODEL`, `GEMINI_TRANSCRIBE_MODEL`, `GOOGLE_CLOUD_PROJECT`, `GCP_PROJECT`, `TYPESAFE_API_KEY`, `TYPESAFE_BASE_URL` |
 | Router | `JEV_ROUTER_ENABLED`, `JEV_EXTERNAL_ROUTING_ALLOWED`, `JEV_CONFIDENCE_THRESHOLD`, `JEV_ROUTER_TIMEOUT_MS` |
 | Planner | `AGENT_PLANNER_ALLOW_WRITES`, `AGENT_PLANNER_ALLOWED_SCOPES`, `AGENT_PLANNER_BRAND_ID`, `AGENT_PLANNER_INBOUND`, `AGENT_PLANNER_MAX_STEPS`, `AGENT_AUTOPILOT_BRAND_ID`, `AGENT_CAPABILITIES_AUTOPILOT` |

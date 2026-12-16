@@ -192,6 +192,8 @@ export const brandBrainTools: McpToolDefinition[] = [
         contactId,
         goal,
         allowedScopes,
+        // #439: owner MCP surface; owner reads keep their granted scopes.
+        lane: 'owner',
         ...(typeof context?.workflowId === 'string' ? { workflowId: context.workflowId } : {}),
         ...(typeof context?.allowWrites === 'boolean' ? { allowWrites: context.allowWrites } : {}),
         ...(typeof context?.maxSteps === 'number' ? { maxSteps: context.maxSteps } : {}),

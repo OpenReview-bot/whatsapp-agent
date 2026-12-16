@@ -28,6 +28,8 @@ function catalogRegistry(catalog: unknown): ToolRegistry {
     name: 'catalog_lookup',
     kind: 'read',
     scope: 'sales',
+    // #439: a customer-lane turn may only execute public-catalog reads.
+    customerLane: 'public_catalog',
     description: 'Look up the price of a package',
     trust: 'official',
     validate: (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null,
