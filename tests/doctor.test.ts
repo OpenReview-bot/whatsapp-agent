@@ -95,6 +95,28 @@ describe('doctor', () => {
     expect(r.checks.find((c) => c.id === 'transport')?.label).not.toContain('\n');
   });
 
+  it('reports host-pinning configuration problems (#442)', async () => {
+    const strong = ['doctor', 'owner', 'token', 'with', 'adequate', 'entropy'].join('-');
+    const proxyNoToken = await runDoctor(base({ env: { GEMINI_API_KEY: 'k', AGENT_TRUSTED_PROXY: 'true' } }));
+    expect(proxyNoToken.checks.find((c) => c.id === 'host-pinning')?.level).toBe('fail');
+    expect(proxyNoToken.exitCode).toBe(1);
+
+    const proxyNoHost = await runDoctor(base({ env: { GEMINI_API_KEY: 'k', AGENT_TRUSTED_PROXY: 'true', AGENT_DASHBOARD_TOKEN: strong } }));
+    expect(proxyNoHost.checks.find((c) => c.id === 'host-pinning')?.level).toBe('warn');
+
+    const exposedNoHost = await runDoctor(base({ env: { GEMINI_API_KEY: 'k', HOST: '0.0.0.0', AGENT_DASHBOARD_TOKEN: strong } }));
+    expect(exposedNoHost.checks.find((c) => c.id === 'host-pinning')?.level).toBe('warn');
+
+    const invalid = await runDoctor(base({ env: { GEMINI_API_KEY: 'k', AGENT_ALLOWED_HOSTS: 'not a host!' } }));
+    expect(invalid.checks.find((c) => c.id === 'host-pinning')?.level).toBe('fail');
+
+    const configured = await runDoctor(base({ env: { GEMINI_API_KEY: 'k', HOST: '0.0.0.0', AGENT_DASHBOARD_TOKEN: strong, AGENT_ALLOWED_ORIGINS: 'https://wa.example.com' } }));
+    expect(configured.checks.find((c) => c.id === 'host-pinning')?.level).toBe('pass');
+
+    const local = await runDoctor(base());
+    expect(local.checks.find((c) => c.id === 'host-pinning')?.level).toBe('pass');
+  });
+
   it('rejects an unknown transport and an exposed host without a strong token', async () => {
     const a = await runDoctor(base({ env: { GEMINI_API_KEY: 'k', WHATSAPP_TRANSPORT: 'carrier-pigeon' } }));
     expect(a.exitCode).toBe(1);
