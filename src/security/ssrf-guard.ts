@@ -204,10 +204,89 @@ export type SsrfBlockReason =
 /** Resolves a hostname to all of its addresses; injectable for tests. */
 export type DnsLookup = (hostname: string) => Promise<string[]>;
 
-const defaultDnsLookup: DnsLookup = async (hostname) => {
+const DEFAULT_DNS_TIMEOUT_MS = 5_000;
+const DEFAULT_DNS_MAX_CONCURRENCY = 8;
+const DEFAULT_DNS_MAX_QUEUE = 64;
+
+export interface BoundedDnsLookupOptions {
+  timeoutMs?: number;
+  maxConcurrency?: number;
+  maxQueue?: number;
+}
+
+/**
+ * Wraps a DNS lookup with a per-call deadline and bounded concurrency/queue
+ * so stalled resolvers or bursts cannot accumulate unbounded pending work.
+ */
+export function createBoundedDnsLookup(
+  rawLookup: DnsLookup,
+  options: BoundedDnsLookupOptions = {},
+): DnsLookup {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_DNS_TIMEOUT_MS;
+  const maxConcurrency = Math.max(1, options.maxConcurrency ?? DEFAULT_DNS_MAX_CONCURRENCY);
+  const maxQueue = Math.max(0, options.maxQueue ?? DEFAULT_DNS_MAX_QUEUE);
+  let active = 0;
+  const waiters: Array<() => void> = [];
+
+  const release = () => {
+    const next = waiters.shift();
+    if (next) {
+      next();
+    } else {
+      active -= 1;
+    }
+  };
+
+  return async (hostname: string): Promise<string[]> => {
+    const startedAt = Date.now();
+    if (active < maxConcurrency) {
+      active += 1;
+    } else {
+      if (waiters.length >= maxQueue) {
+        throw new Error('DNS lookup concurrency queue full');
+      }
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const onGrant = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          const idx = waiters.indexOf(onGrant);
+          if (idx >= 0) waiters.splice(idx, 1);
+          reject(new Error('DNS lookup timed out waiting for slot'));
+        }, timeoutMs);
+        waiters.push(onGrant);
+      });
+    }
+
+    const remainingMs = Math.max(1, timeoutMs - (Date.now() - startedAt));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const lookupPromise = rawLookup(hostname);
+      // Prevent unhandled rejection if timeout settles first and lookup later rejects.
+      lookupPromise.catch(() => undefined);
+      return await Promise.race([
+        lookupPromise,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('DNS lookup timed out')), remainingMs);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      release();
+    }
+  };
+}
+
+const defaultDnsLookup: DnsLookup = createBoundedDnsLookup(async (hostname) => {
   const results = await lookup(hostname, { all: true, verbatim: true });
   return results.map((r) => r.address);
-};
+});
 
 export interface OutboundUrlOptions {
   /** Test/local mode: allow plain HTTP and private destinations. Credentials stay blocked. */

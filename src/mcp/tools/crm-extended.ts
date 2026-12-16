@@ -278,7 +278,7 @@ export const crmExtendedTools: McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        url: { type: 'string', description: 'HTTPS/HTTP webhook target URL' },
+        url: { type: 'string', description: 'HTTPS webhook target URL' },
         events: { type: 'array', items: { type: 'string' }, description: 'Subscribed webhook event names' },
       },
       required: ['url', 'events'],

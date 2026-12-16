@@ -7,17 +7,17 @@ import {
   type WebhookDnsLookup,
 } from '../../src/crm/webhook-dispatcher';
 
+import { createBoundedDnsLookup } from '../../src/security/ssrf-guard';
+
 const SECRET = ['test', 'webhook', 'secret'].join('-');
 const PUBLIC_V4 = '93.184.216.34';
 
 const lookupReturning =
-  (addresses: string[]): WebhookDnsLookup =>
-  async () =>
-    addresses;
-
-const explodingLookup: WebhookDnsLookup = async () => {
-  throw new Error('lookup must not run for IP literals');
-};
+  (addresses: string[], expectedHost = 'hooks.example.com'): WebhookDnsLookup =>
+  async (hostname) => {
+    expect(hostname).toBe(expectedHost);
+    return addresses;
+  };
 
 // The guard drives fetch with redirect: 'manual' and judges every hop
 // itself; this endpoint tries to bounce the delivery to the metadata IP.
@@ -173,13 +173,55 @@ describe('webhook SSRF DNS guard (#412)', () => {
   });
 
   test('checkWebhookUrlDeliverable classifies IP literals without a DNS lookup', async () => {
+    let lookupCalls = 0;
+    const trackingLookup: WebhookDnsLookup = async () => {
+      lookupCalls += 1;
+      throw new Error('lookup must not run for IP literals');
+    };
     expect(
-      (await checkWebhookUrlDeliverable(`https://${PUBLIC_V4}/hook`, { allowPrivate: false, lookupImpl: explodingLookup }))
+      (await checkWebhookUrlDeliverable(`https://${PUBLIC_V4}/hook`, { allowPrivate: false, lookupImpl: trackingLookup }))
         .ok,
     ).toBe(true);
     expect(
-      (await checkWebhookUrlDeliverable('https://127.0.0.1/hook', { allowPrivate: false, lookupImpl: explodingLookup })).ok,
+      (await checkWebhookUrlDeliverable('https://127.0.0.1/hook', { allowPrivate: false, lookupImpl: trackingLookup })).ok,
     ).toBe(false);
+    expect(lookupCalls).toBe(0);
+  });
+
+  test('createBoundedDnsLookup enforces deadline and concurrency cap', async () => {
+    const stalled = createBoundedDnsLookup(
+      () => new Promise<string[]>(() => undefined),
+      { timeoutMs: 25, maxConcurrency: 1, maxQueue: 1 },
+    );
+    let timeoutErr: unknown;
+    try {
+      await stalled('hooks.example.com');
+    } catch (err) {
+      timeoutErr = err;
+    }
+    expect(timeoutErr).toBeInstanceOf(Error);
+    expect(timeoutErr instanceof Error ? timeoutErr.message : '').toMatch(/timed out/i);
+
+    let inFlight = 0;
+    let peak = 0;
+    const bounded = createBoundedDnsLookup(
+      async () => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        inFlight -= 1;
+        return [PUBLIC_V4];
+      },
+      { timeoutMs: 500, maxConcurrency: 2, maxQueue: 4 },
+    );
+    const results = await Promise.all([
+      bounded('a.example.com'),
+      bounded('b.example.com'),
+      bounded('c.example.com'),
+      bounded('d.example.com'),
+    ]);
+    expect(peak).toBeLessThanOrEqual(2);
+    expect(results).toEqual([[PUBLIC_V4], [PUBLIC_V4], [PUBLIC_V4], [PUBLIC_V4]]);
   });
 
   test('deliverWebhookEvent refuses delivery when DNS resolves private and never calls fetch', async () => {
