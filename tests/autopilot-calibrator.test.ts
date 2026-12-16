@@ -5,6 +5,7 @@ import {
   calibrateThreshold,
   editRatio,
   effectiveThreshold,
+  outcomeFromDraft,
   wilsonLowerBound,
   type DraftOutcome
 } from '../src/domain/autopilot-calibrator';
@@ -137,5 +138,41 @@ describe('per-intent calibration (#297)', () => {
       options
     );
     expect(effectiveThreshold(calibrated, 'general_faq', 0.75)).toBeGreaterThan(0.75);
+  });
+});
+
+describe('one row from one decided draft (#297)', () => {
+  it('has no row while the draft is still pending', () => {
+    expect(outcomeFromDraft('general_faq', 0.9, { proposedReply: 'a', status: 'pending' })).toBeUndefined();
+  });
+
+  it('counts an approval with the same text as untouched', () => {
+    const decided = outcomeFromDraft('general_faq', 0.9, { proposedReply: 'الرد', finalText: 'الرد', status: 'approved' });
+    expect(decided).toEqual({ intent: 'general_faq', modelConfidence: 0.9, outcome: 'accepted_as_is', editRatio: 0 });
+  });
+
+  it('counts an approval with different text as an edit, with how far it moved', () => {
+    const decided = outcomeFromDraft('general_faq', 0.9, { proposedReply: 'hello world', finalText: 'hello there', status: 'approved' });
+    expect(decided?.outcome).toBe('accepted_edited');
+    expect(decided?.editRatio).toBeCloseTo(5 / 11, 5);
+  });
+
+  it('counts a rejection as a full rewrite', () => {
+    const decided = outcomeFromDraft('general_faq', 0.9, { proposedReply: 'الرد', status: 'rejected' });
+    expect(decided?.outcome).toBe('rejected');
+    expect(decided?.editRatio).toBe(1);
+  });
+
+  it('treats a sent draft with no recorded final text as untouched', () => {
+    const decided = outcomeFromDraft('general_faq', 0.9, { proposedReply: 'الرد', status: 'sent' });
+    expect(decided?.outcome).toBe('accepted_as_is');
+  });
+
+  it('feeds the calibrator once there are enough decided drafts', () => {
+    const rows = [
+      ...Array.from({ length: 60 }, () => outcomeFromDraft('general_faq', 0.76, { proposedReply: 'a', finalText: 'b', status: 'approved' })),
+      ...Array.from({ length: 200 }, () => outcomeFromDraft('general_faq', 0.96, { proposedReply: 'a', finalText: 'a', status: 'approved' }))
+    ].filter((entry): entry is DraftOutcome => entry !== undefined);
+    expect(calibrateThreshold(rows, options)).toBeGreaterThan(0.8);
   });
 });

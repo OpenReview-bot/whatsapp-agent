@@ -179,3 +179,25 @@ export function effectiveThreshold(calibrated: ReadonlyMap<string, CalibratedThr
   if (!entry) return hardFloor;
   return Math.max(hardFloor, entry.threshold);
 }
+
+/** What the owner did with one draft, as far as the store can see it. */
+export interface DraftDecision {
+  proposedReply: string;
+  /** The text that actually went out, when the owner approved. */
+  finalText?: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'sent';
+}
+
+/**
+ * #297: one row for the calibrator from one draft, or undefined when the draft has no decision yet.
+ * "Approved" with identical text is an untouched approval; approved with different text is an edit, and
+ * how far it moved is kept so a one-word fix does not count like a rewrite.
+ */
+export function outcomeFromDraft(intent: string, modelConfidence: number, decision: DraftDecision): DraftOutcome | undefined {
+  if (decision.status === 'pending') return undefined;
+  if (decision.status === 'rejected') {
+    return { intent, modelConfidence, outcome: 'rejected', editRatio: 1 };
+  }
+  const ratio = editRatio(decision.proposedReply, decision.finalText ?? decision.proposedReply);
+  return { intent, modelConfidence, outcome: ratio === 0 ? 'accepted_as_is' : 'accepted_edited', editRatio: ratio };
+}
