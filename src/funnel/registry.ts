@@ -15,6 +15,12 @@ export const FUNNEL_MAX_METHOD_NAME_LENGTH = 128;
 const VALID_MODES = new Set(['ALL_SETTLED', 'FIRST_SUCCESS', 'QUORUM']);
 const VALID_TARGET_METHODS = new Set(['GET', 'POST', 'PUT']);
 
+/**
+ * Ephemeral digest for constant-time comparison, mirroring
+ * dashboard-auth: both sides are digested at compare time and no
+ * hash is ever stored (these are high-entropy API keys checked
+ * against in-memory config, not passwords at rest).
+ */
 function keyDigest(key: string): Buffer {
   return createHash('sha256').update(key, 'utf8').digest();
 }
@@ -129,8 +135,7 @@ function validateTarget(target: FunnelTarget, seenIds: Set<string>): void {
 
 export class FunnelRegistry {
   private readonly methods = new Map<string, FunnelMethodConfig>();
-  private readonly keyDigests: Buffer[] = [];
-  private readonly keyDigestHexes = new Set<string>();
+  private readonly apiKeys = new Set<string>();
 
   constructor(options: FunnelRegistryOptions = {}) {
     if (options.apiKeys) {
@@ -190,27 +195,22 @@ export class FunnelRegistry {
   }
 
   addApiKey(key: string): void {
-    if (!key || !key.trim()) return;
-    const digest = keyDigest(key.trim());
-    const hex = digest.toString('hex');
-    if (this.keyDigestHexes.has(hex)) return;
-    this.keyDigestHexes.add(hex);
-    this.keyDigests.push(digest);
+    if (key && key.trim()) this.apiKeys.add(key.trim());
   }
 
   /**
-   * Timing-safe key check (#446): compare SHA-256 digests with
-   * timingSafeEqual against every configured key, accumulating the
-   * result so neither key length nor match position leaks through
-   * timing. Fails closed when no keys are configured.
+   * Timing-safe key check (#446): digest the candidate and every
+   * configured key at compare time and compare with timingSafeEqual,
+   * accumulating the result so neither key length nor match position
+   * leaks through timing. Fails closed when no keys are configured.
    */
   validateKey(key?: string): boolean {
     if (!key || typeof key !== 'string') return false;
-    if (this.keyDigests.length === 0) return false;
+    if (this.apiKeys.size === 0) return false;
     const candidate = keyDigest(key.trim());
     let matched = false;
-    for (const digest of this.keyDigests) {
-      if (timingSafeEqual(candidate, digest)) matched = true;
+    for (const configured of this.apiKeys) {
+      if (timingSafeEqual(candidate, keyDigest(configured))) matched = true;
     }
     return matched;
   }
