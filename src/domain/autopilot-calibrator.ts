@@ -174,7 +174,7 @@ export function calibrateAll(outcomes: readonly DraftOutcome[], options: Calibra
 }
 
 /** The threshold to use for one turn: the calibrated one when it exists, otherwise the configured floor. */
-export function effectiveThreshold(calibrated: Map<string, CalibratedThreshold>, intent: string, hardFloor: number): number {
+export function effectiveThreshold(calibrated: ReadonlyMap<string, CalibratedThreshold>, intent: string, hardFloor: number): number {
   const entry = calibrated.get(intent);
   if (!entry) return hardFloor;
   return Math.max(hardFloor, entry.threshold);

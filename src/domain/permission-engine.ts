@@ -1,5 +1,6 @@
 import type { AgentDecision, AgentMode, AutonomyAction, PolicyConfig } from './types';
 import { detectPromptInjection } from './prompt-injection-guard';
+import { effectiveThreshold, type CalibratedThreshold } from './autopilot-calibrator';
 
 const AUTHORITY_RANK: Record<string, number> = {
   ignore: 0,
@@ -41,6 +42,11 @@ export function evaluatePermission(
     requestedAction?: AutonomyAction;
     inboundText?: string;
     manipulationDetected?: boolean;
+    /**
+     * #297: thresholds learned from the owner's own draft decisions, per intent. Absent means the
+     * configured minimum is used, which is exactly today's behaviour.
+     */
+    calibratedThresholds?: ReadonlyMap<string, CalibratedThreshold>;
   }
 ): PermissionEvaluationResult {
   const injectionAssessment = decision.inboundText
@@ -57,7 +63,12 @@ export function evaluatePermission(
     };
   }
 
-  const minConfidence = policy.minConfidence ?? 0.75;
+  // #297: the bar this intent has earned from the owner's decisions. Calibration can only raise it:
+  // effectiveThreshold never returns less than the configured minimum.
+  const configured = policy.minConfidence ?? 0.75;
+  const minConfidence = decision.calibratedThresholds
+    ? effectiveThreshold(decision.calibratedThresholds, decision.intent, configured)
+    : configured;
   const confidence = decision.confidence ?? 0;
 
   if (confidence < minConfidence) {

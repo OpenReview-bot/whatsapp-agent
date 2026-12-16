@@ -78,3 +78,45 @@ describe('Permission Engine', () => {
     expect(ceiling.downgraded).toBe(true);
   });
 });
+
+describe('the calibrated autopilot threshold (#297)', () => {
+  const policy: PolicyConfig = {
+    version: 1,
+    defaultAction: 'reply',
+    minConfidence: 0.75,
+    rules: [{ id: 'faq_rule', intent: 'general_faq', effect: 'allow', action: 'reply' }]
+  };
+  const calibrated = new Map([['general_faq', { intent: 'general_faq', threshold: 0.9, samples: 200, measuredErrorRate: 0.01 }]]);
+
+  it('holds a reply that clears the configured minimum but not the learned one', () => {
+    const without = evaluatePermission(policy, { intent: 'general_faq', confidence: 0.8, requestedAction: 'reply' });
+    expect(without.action).toBe('reply');
+    const withCalibration = evaluatePermission(policy, {
+      intent: 'general_faq', confidence: 0.8, requestedAction: 'reply', calibratedThresholds: calibrated
+    });
+    expect(withCalibration.action).toBe('human');
+    expect(withCalibration.reason).toBe('low_confidence');
+  });
+
+  it('sends when the reply clears the learned threshold', () => {
+    const result = evaluatePermission(policy, {
+      intent: 'general_faq', confidence: 0.95, requestedAction: 'reply', calibratedThresholds: calibrated
+    });
+    expect(result.action).toBe('reply');
+  });
+
+  it('leaves an intent with no calibration on the configured minimum', () => {
+    const result = evaluatePermission(policy, {
+      intent: 'general_faq', confidence: 0.8, requestedAction: 'reply', calibratedThresholds: new Map()
+    });
+    expect(result.action).toBe('reply');
+  });
+
+  it('cannot lower the bar below the configured minimum', () => {
+    const low = new Map([['general_faq', { intent: 'general_faq', threshold: 0.2, samples: 200, measuredErrorRate: 0 }]]);
+    const result = evaluatePermission(policy, {
+      intent: 'general_faq', confidence: 0.5, requestedAction: 'reply', calibratedThresholds: low
+    });
+    expect(result.action).toBe('human');
+  });
+});
