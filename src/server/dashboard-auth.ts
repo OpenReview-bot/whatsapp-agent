@@ -4,6 +4,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { getConnInfo } from 'hono/bun';
 import { hashChatId, logEvent } from '../observability/safe-log';
 import { evaluateHostPinning, resolveCookieSecure, resolveHostPinningConfig, type HostPinningConfig } from './host-pinning';
+import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
 
 const SESSION_COOKIE = 'wa_owner_session';
 const SESSION_SECONDS = 12 * 60 * 60;
@@ -18,6 +19,63 @@ const MAX_FAILURE_PEERS = 1024;
 const BASE_BACKOFF_MS = 30_000;
 const MAX_BACKOFF_MS = 5 * 60_000;
 interface LoginFailures { count: number; lastFailure: number; blockedUntil: number }
+
+/** #445 M4: the login body is a token and a client id; a few KB is generous and the cap is the fix. */
+const LOGIN_BODY_MAX_BYTES = 4 * 1024;
+
+/**
+ * #445 M6: who the login throttle counts, and who it may never lock out.
+ *
+ * Behind a reverse proxy every browser arrives from the proxy's address, so keying the throttle on
+ * the transport peer let one attacker's five failures block the owner. A deployment that says it sits
+ * behind a proxy gets the forwarded client address instead. Forwarded headers are caller input
+ * everywhere else, so they count only when a proxy is declared, and only from that proxy.
+ */
+export interface LoginPolicy {
+  /** Immediate peers whose X-Forwarded-For may be believed. */
+  trustedProxies: string[];
+  /** Trust the forwarded header from any immediate peer (a single-proxy deployment that cannot name it). */
+  trustAnyProxy: boolean;
+  /** Peers that are never blocked by the throttle, so the owner keeps a way in. */
+  ownerPeers: string[];
+}
+
+function parsePeerList(value: string | undefined): string[] {
+  return (value ?? '').split(',').map((part) => part.trim()).filter(Boolean);
+}
+
+export function resolveLoginPolicy(env: Record<string, string | undefined> = process.env): LoginPolicy {
+  const proxies = parsePeerList(env.AGENT_DASHBOARD_TRUSTED_PROXY);
+  const trustAnyProxy = proxies.some((entry) => entry === '1' || entry.toLowerCase() === 'true');
+  return {
+    trustedProxies: proxies.filter((entry) => entry !== '1' && entry.toLowerCase() !== 'true'),
+    trustAnyProxy,
+    ownerPeers: parsePeerList(env.AGENT_DASHBOARD_OWNER_PEERS)
+  };
+}
+
+function isIpLiteral(value: string): boolean {
+  const trimmed = value.replace(/^\[|\]$/g, '');
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(trimmed)) {
+    return trimmed.split('.').every((part) => Number(part) <= 255);
+  }
+  return trimmed.length <= 45 && trimmed.includes(':') && /^[0-9a-fA-F:.]+$/.test(trimmed);
+}
+
+/**
+ * The peer a login attempt is counted against: the transport peer, or the client the trusted proxy
+ * reports. A malformed or missing forwarded header falls back to the transport peer, never to a
+ * value the caller chose freely.
+ */
+export function resolveLoginPeer(remoteAddress: string, forwardedFor: string | undefined, policy: LoginPolicy): string {
+  const trusted = policy.trustAnyProxy || policy.trustedProxies.includes(remoteAddress);
+  if (!trusted) return remoteAddress;
+  for (const part of (forwardedFor ?? '').split(',')) {
+    const candidate = part.trim();
+    if (isIpLiteral(candidate)) return candidate;
+  }
+  return remoteAddress;
+}
 
 function loginPeer(c: Context): string {
   // Only trust the actual transport peer. Forwarded headers are caller input
@@ -35,6 +93,10 @@ export interface DashboardAuth {
   (context: Context): boolean;
   /** Only for a currently live browser cookie verified by this registration. */
   browserSessionEpoch(context: Context): number | undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function sha256Digest(value: string): Buffer {
@@ -92,8 +154,14 @@ export function isAppLocalOwner(app: Hono): boolean {
   return appLocalOwner.has(app);
 }
 
-export function registerDashboardAuth(app: Hono, token: string, hostPinning?: HostPinningConfig): DashboardAuth {
+export function registerDashboardAuth(
+  app: Hono,
+  token: string,
+  hostPinning?: HostPinningConfig,
+  loginPolicy?: LoginPolicy
+): DashboardAuth {
   const pinning = hostPinning ?? resolveHostPinningConfig(process.env, { dashboardToken: token });
+  const policy = loginPolicy ?? resolveLoginPolicy(process.env);
   const sessions = new Map<string, BrowserSession>();
   const verifiedOwners = new WeakSet<Context>();
   const loginFailures = new Map<string, LoginFailures>();
@@ -108,6 +176,9 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
   }
 
   function retryAfter(peer: string, now: number): number {
+    // #445: an owner peer is throttled by its own failures but never locked out, so a burst from
+    // someone else sharing the address cannot take the dashboard away from the owner.
+    if (policy.ownerPeers.includes(peer)) return 0;
     const record = readFailures(peer, now);
     if (!record) return 0;
     return Math.max(0, Math.ceil((record.blockedUntil - now) / 1000));
@@ -166,21 +237,32 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
   app.post('/api/auth/session', async (c) => {
     c.header('Cache-Control', 'no-store');
     if (!token) return c.json({ authenticated: true });
-    const peer = loginPeer(c);
+    const peer = resolveLoginPeer(loginPeer(c), c.req.header('x-forwarded-for'), policy);
     const throttled = (seconds: number) => {
       c.header('Retry-After', String(seconds));
       return c.json({ error: 'Too many login attempts. Try again later.' }, 429);
     };
     const initialRetry = retryAfter(peer, Date.now());
     if (initialRetry > 0) return throttled(initialRetry);
-    const payload = await c.req.json().catch(() => null);
+    // #445 M4: the only unauthenticated mutation endpoint buffered up to Bun's default body limit
+    // before parsing. Read it capped, and answer 413 rather than spending the memory.
+    let payload: unknown = null;
+    try {
+      payload = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, LOGIN_BODY_MAX_BYTES));
+    } catch (err: unknown) {
+      if (err instanceof MediaTooLargeError) {
+        logEvent('warn', 'dashboard_login_body_too_large', { peer: hashChatId(peer) });
+        return c.json({ error: 'Login request too large' }, 413);
+      }
+      payload = null;
+    }
     // Recheck after the asynchronous body read, so concurrent requests cannot
     // all pass the threshold before recording their failed attempts.
     const now = Date.now();
     const retry = retryAfter(peer, now);
     if (retry > 0) return throttled(retry);
-    if (!payload || typeof payload.token !== 'string' || payload.token.length > 512 ||
-        !matchesToken(payload.token, token)) {
+    const presented = isRecord(payload) && typeof payload.token === 'string' ? payload.token : null;
+    if (presented === null || presented.length > 512 || !matchesToken(presented, token)) {
       recordFailure(peer, now);
       return c.json({ error: 'Invalid owner access token' }, 401);
     }

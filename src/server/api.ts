@@ -26,7 +26,7 @@ import { MetaCloudTransportError } from '../transport/meta-cloud-api';
 import type { SSEBroadcaster } from './sse';
 import { parseFunnelMethodConfig, type FableFunnelEngine } from '../funnel';
 import { createDefaultFunnelEngine } from '../funnel/default-engine';
-import { registerDashboardAuth, isAppLocalOwner, isAppOpenLocal, isAppOwnerSession } from './dashboard-auth';
+import { registerDashboardAuth, isAppLocalOwner, isAppOpenLocal, isAppOwnerSession, type LoginPolicy } from './dashboard-auth';
 import { evaluateHostPinning, resolveHostPinningConfig, type HostPinningConfig } from './host-pinning';
 import { registerTeamCoordinatorApprovalPreviewRoutes } from './team-coordinator-approval-preview-routes';
 import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
@@ -176,6 +176,8 @@ export interface ApiDependencies {
   fablePatchPlanner?: (brief: string, current?: FablePatchConfig) => Promise<FablePatchDocument>;
   funnelEngine?: FableFunnelEngine;
   dashboardToken?: string;
+  /** #445: how login attempts are counted; resolved from the environment when absent. */
+  loginPolicy?: LoginPolicy;
   /** #442 host pinning overrides; default to AGENT_ALLOWED_HOSTS / AGENT_TRUSTED_PROXY / HOST env. */
   allowedHosts?: string[];
   trustedProxy?: boolean;
@@ -369,7 +371,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     return undefined;
   });
   app.use('*', cors({origin:(origin,c)=>trustedOrigin(origin)||origin===getEffectiveRequestOrigin(c)?origin:''}));
-  const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken, hostPinning);
+  const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken, hostPinning, deps.loginPolicy);
   // #454: dashboard writes reserve idempotency receipts scoped to the
   // owner session (browser epoch) or the shared owner identity for
   // bearer/local callers, so one session's keys never replay into another.
