@@ -18,6 +18,11 @@ export interface CommercialClaim {
 export interface ClaimEvidence {
   amounts: Array<{ value: number; currency: string }>;
   percents: number[];
+  /**
+   * The promises an official fact or an owner rule allows this turn: a reply may make these without
+   * waiting for the owner. Anything else still waits, so an empty list holds every promise.
+   */
+  commitments?: Commitment[];
 }
 
 const NUMBER = /(\d{1,3}(?:[,٬]\d{3})+|\d+)(?:[.٫](\d+))?/g;
@@ -199,19 +204,25 @@ export function commercialClaimGate(replyText: string, evidence?: ClaimEvidence)
   const amounts = extractCommercialClaims(replyText)
     .filter((claim) => claim.kind === 'amount' || claim.value !== 100 || discounting);
   const inWords = amounts.some((claim) => claim.kind === 'amount') ? undefined : CURRENCY_WORD.exec(replyText)?.[0].trim();
-  const promises = extractCommitments(replyText).map((promise) => promise.text);
-  const claims = [...amounts.map((claim) => claim.text), ...(inWords ? [inWords] : []), ...promises];
+  const promises = extractCommitments(replyText);
+  const claims = [...amounts.map((claim) => claim.text), ...(inWords ? [inWords] : []), ...promises.map((promise) => promise.text)];
   if (claims.length === 0) return { claims: [], unverified: [], evidence: [] };
-  // With no evidence every claim waits; a promise waits either way, since only an owner-approved
-  // value can back one and no caller supplies those yet.
+  // A promise is backed only by an official fact or an owner rule that allows that kind of promise this
+  // turn; every other promise, and every price with no evidence, waits for the owner.
+  const allowed = new Set(evidence?.commitments ?? []);
+  const heldPromises = promises.filter((promise) => !allowed.has(promise.commitment)).map((promise) => promise.text);
   const unverified = evidence
-    ? [...verifyCommercialClaims(amounts, evidence).map((claim) => claim.text), ...(inWords ? [inWords] : []), ...promises]
+    ? [...verifyCommercialClaims(amounts, evidence).map((claim) => claim.text), ...(inWords ? [inWords] : []), ...heldPromises]
     : claims;
   return {
     claims,
     unverified,
     evidence: evidence
-      ? [...evidence.amounts.map((amount) => `${amount.value} ${amount.currency}`), ...evidence.percents.map((percent) => `${percent}%`)]
+      ? [
+          ...evidence.amounts.map((amount) => `${amount.value} ${amount.currency}`),
+          ...evidence.percents.map((percent) => `${percent}%`),
+          ...[...allowed].map((commitment) => `${commitment} allowed`)
+        ]
       : [],
   };
 }

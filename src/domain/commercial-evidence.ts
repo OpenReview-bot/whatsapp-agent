@@ -1,4 +1,4 @@
-import type { ClaimEvidence } from './commercial-claims';
+import type { ClaimEvidence, Commitment } from './commercial-claims';
 import { isRecord } from './sqlite-values';
 
 /**
@@ -25,7 +25,58 @@ const CENT_KEY = /_cents$/i;
 const CURRENCY_KEY = /^(currency|currency_code|currencyCode)$/;
 const CURRENCY_CODES = /^(EGP|SAR|AED|QAR|USD|EUR|GBP)$/i;
 
-const EMPTY: TurnClaimEvidence = { evidence: { amounts: [], percents: [] }, labels: [] };
+const EMPTY: TurnClaimEvidence = { evidence: { amounts: [], percents: [], commitments: [] }, labels: [] };
+
+/**
+ * #320: a fact that allows a promise. `allows` is deliberately strict - it only passes a value that
+ * affirms the promise, so "no refunds" or a non-zero delivery fee back nothing. A promise this misses
+ * waits for the owner, which is the safe direction.
+ */
+const COMMITMENT_FACTS: Array<{ kind: Commitment; key: RegExp; allows: (value: unknown) => boolean }> = [
+  {
+    kind: 'free',
+    key: /(free|no_?charge|waived|shipping_?fee|delivery_?fee|shipping_?cost|delivery_?cost)/i,
+    allows: (value) => value === true || value === 0 || (typeof value === 'string' && /^(free|no charge|0|٠)$/i.test(value.trim()))
+  },
+  { kind: 'guarantee', key: /(warrant|guarantee)/i, allows: affirms },
+  { kind: 'refund', key: /(refund|return|money_?back)/i, allows: affirms },
+  {
+    kind: 'same_day',
+    key: /(same_?day|delivery_?today|today_?delivery)/i,
+    allows: (value) => value === true || (typeof value === 'string' && /same|today|نفس|اليوم/i.test(value))
+  }
+];
+
+/** A number above zero, true, or a value that says something without denying it. */
+function affirms(value: unknown): boolean {
+  if (value === true) return true;
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0;
+  if (typeof value !== 'string') return false;
+  const text = value.trim();
+  return text.length > 0 && !/^(no|none|never|false|not|لا|مفيش|مافيش|غير)/i.test(text);
+}
+
+/** The promises an official result states as a fact, read the same way amounts are read. */
+function collectCommitments(value: unknown, found: Set<Commitment>): void {
+  if (Array.isArray(value)) {
+    for (const entry of value) collectCommitments(entry, found);
+    return;
+  }
+  if (!isRecord(value)) return;
+  for (const [key, field] of Object.entries(value)) {
+    for (const fact of COMMITMENT_FACTS) {
+      if (fact.key.test(key) && fact.allows(field)) found.add(fact.kind);
+    }
+    if (typeof field === 'string') {
+      const nested = maybeJson(field);
+      if (nested !== undefined) {
+        collectCommitments(nested, found);
+        continue;
+      }
+    }
+    collectCommitments(field, found);
+  }
+}
 
 /** Tool content arrives as JSON text, an already-parsed value, or a wrapper with a text part. */
 function parseContent(content: unknown): unknown {
@@ -79,6 +130,7 @@ function collect(value: unknown, currency: string | undefined, found: Array<{ ke
 export function evidenceFromToolResults(results: readonly TurnToolResult[]): TurnClaimEvidence {
   const amounts: ClaimEvidence['amounts'] = [];
   const percents: number[] = [];
+  const commitments = new Set<Commitment>();
   const labels: string[] = [];
   for (const result of results) {
     if (!result.ok || result.trust !== 'official') continue;
@@ -86,6 +138,13 @@ export function evidenceFromToolResults(results: readonly TurnToolResult[]): Tur
     if (parsed === undefined) continue;
     const found: Array<{ key: string; value: number; currency?: string }> = [];
     collect(parsed, undefined, found);
+    const stated = new Set<Commitment>();
+    collectCommitments(parsed, stated);
+    for (const commitment of stated) {
+      if (commitments.has(commitment)) continue;
+      commitments.add(commitment);
+      labels.push(`${result.namespacedName}: ${commitment} allowed`);
+    }
     for (const entry of found) {
       if (PERCENT_KEY.test(entry.key)) {
         if (entry.value < 0 || entry.value > 100) continue;
@@ -99,6 +158,6 @@ export function evidenceFromToolResults(results: readonly TurnToolResult[]): Tur
       labels.push(`${result.namespacedName}: ${amount}${entry.currency ? ` ${entry.currency}` : ''}`);
     }
   }
-  if (amounts.length === 0 && percents.length === 0) return EMPTY;
-  return { evidence: { amounts, percents }, labels };
+  if (amounts.length === 0 && percents.length === 0 && commitments.size === 0) return EMPTY;
+  return { evidence: { amounts, percents, commitments: [...commitments] }, labels };
 }
