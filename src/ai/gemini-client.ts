@@ -1,5 +1,6 @@
 import { isRecord } from './response-validation';
 import { logEvent } from '../observability/safe-log';
+import { buildGcloudEnv } from '../spawn-env';
 
 export interface GeminiGenerateOptions {
   googleSearch?: boolean;
@@ -177,7 +178,8 @@ export class GeminiClient {
           stdout: 'pipe',
           stderr: 'pipe',
           timeout: 15_000,
-          killSignal: 'SIGKILL'
+          killSignal: 'SIGKILL',
+          env: buildGcloudEnv()
         });
         const project = (await new Response(proc.stdout).text()).trim();
         if (await proc.exited !== 0 || !project || project === '(unset)') throw new Error('gcloud project unavailable');
@@ -190,7 +192,8 @@ export class GeminiClient {
         stdout: 'pipe',
         stderr: 'pipe',
         timeout: 15_000,
-        killSignal: 'SIGKILL'
+        killSignal: 'SIGKILL',
+        env: buildGcloudEnv()
       });
       const token = (await new Response(tokenProc.stdout).text()).trim();
 
