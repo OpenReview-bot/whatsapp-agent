@@ -8,26 +8,9 @@
  */
 import { isRecord } from './response-validation';
 
-export interface StatedFact {
-  fact: string;
-  /** Where it came from, in the model's own words: a catalog id, a source id, the customer's message. */
-  source: string;
-}
+import type { DecisionChecks, StatedFact } from '../domain/types';
 
-export interface DecisionChecks {
-  /** What the customer wants, in one short line. */
-  customerNeed?: string;
-  /** Rule ids the model says apply; #321 gives them meaning. */
-  applicableRuleIds: string[];
-  /** A rule the reply would break, stated by the model. Any value holds the reply. */
-  hardRuleConflict?: string;
-  /** Facts the reply uses, each with its source. */
-  factsUsed: StatedFact[];
-  /** Commercial claims the reply makes, as the model states them; #320 checks them against evidence. */
-  commercialClaims: string[];
-  /** Anything else the model judges risky, in one short line. */
-  risk?: string;
-}
+export type { DecisionChecks, StatedFact } from '../domain/types';
 
 const MAX_TEXT = 300;
 const MAX_LIST = 12;

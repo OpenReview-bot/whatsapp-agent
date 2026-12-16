@@ -1,4 +1,10 @@
 import { describe, expect, it } from 'bun:test';
+import { ModeratorAgent } from '../src/ai/moderator-agent';
+import { GeminiClient } from '../src/ai/gemini-client';
+import { MemoryStore } from '../src/domain/memory-store';
+import { parseModeratorDecision } from '../src/ai/moderator-decision';
+import type { ChatMessage } from '../src/domain/types';
+import { testDataDir } from './helpers/test-data-dir';
 import { checksHoldReply, checkFindings, parseDecisionChecks } from '../src/ai/decision-checks';
 
 // #322: the model states its checks before the reply, code reads them, and a stated conflict or risk is a
@@ -87,5 +93,59 @@ describe('what the checks say about sending (#322)', () => {
   it('holds nothing when the model stated no checks', () => {
     expect(checksHoldReply(undefined)).toBe(false);
     expect(checkFindings(undefined)).toEqual([]);
+  });
+});
+
+/** A decision with the given checks. The reply carries no price, so the #320 claim gate is not what decides. */
+function decision(checks: unknown): string {
+  return JSON.stringify({
+    checks,
+    action: 'reply',
+    intent: 'general_faq',
+    replyText: 'تمام يا فندم، هبعتلك التفاصيل',
+    reasoning: 'answer',
+    confidence: 0.95
+  });
+}
+
+describe('checks in the decision contract (#322)', () => {
+  it('parses the checks out of a decision, and a decision without them is unchanged', () => {
+    const parsed = parseModeratorDecision(decision({ customer_need: 'asks the price', commercial_claims: ['5000 EGP'] }));
+    expect(parsed.ok && parsed.value.checks).toMatchObject({ customerNeed: 'asks the price', commercialClaims: ['5000 EGP'] });
+    const plain = parseModeratorDecision(JSON.stringify({ action: 'reply', intent: 'general_faq', replyText: 'تمام', reasoning: 'x', confidence: 1 }));
+    expect(plain.ok && plain.value.checks).toBeUndefined();
+  });
+
+  it('holds a reply the model itself says would break a rule', async () => {
+    const memory = new MemoryStore({ dataDir: testDataDir('memory-checks') });
+    const client = new GeminiClient({ apiKey: 'test-key' });
+    client.generateContent = async () => ({
+      text: decision({ customer_need: 'asks for 30% off', hard_rule_conflict: 'customer asks 30%; the cap is 10%' })
+    });
+    const agent = new ModeratorAgent(client, memory);
+    const incoming: ChatMessage = {
+      id: 'msg-checks', chatId: 'contact-checks@s.whatsapp.net', sender: 'contact-checks@s.whatsapp.net',
+      text: 'عايز خصم 30%', timestamp: Date.now(), isFromMe: false, type: 'text'
+    };
+    const result = await agent.processInboundMessage(incoming);
+    expect(result.decision.action).toBe('draft');
+    expect(result.decision.reasoning).toContain('[Checks:');
+    expect(result.decision.checks?.hardRuleConflict).toContain('cap is 10%');
+  });
+
+  it('sends a reply whose checks read clean', async () => {
+    const memory = new MemoryStore({ dataDir: testDataDir('memory-checks-clean') });
+    const client = new GeminiClient({ apiKey: 'test-key' });
+    client.generateContent = async () => ({
+      text: decision({ customer_need: 'asks for the details', facts_used: [{ fact: 'details go out on request', source: 'brand:faq' }] })
+    });
+    const agent = new ModeratorAgent(client, memory);
+    const incoming: ChatMessage = {
+      id: 'msg-checks-clean', chatId: 'contact-checks-clean@s.whatsapp.net', sender: 'contact-checks-clean@s.whatsapp.net',
+      text: 'السعر كام', timestamp: Date.now(), isFromMe: false, type: 'text'
+    };
+    const result = await agent.processInboundMessage(incoming);
+    expect(result.decision.action).toBe('reply');
+    expect(result.decision.reasoning).not.toContain('[Checks:');
   });
 });

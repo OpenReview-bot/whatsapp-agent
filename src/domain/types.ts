@@ -182,6 +182,22 @@ export interface AgentDecision {
   registerFindings?: RegisterFinding[];
   /** #324: what the reply actually sounds like, for the drift indicator. */
   styleMetrics?: StyleMetrics;
+  /** #322: the checks the model stated before writing the reply. */
+  checks?: DecisionChecks;
+}
+
+/** #322: the short structured answers a model gives before it writes the reply. */
+export interface DecisionChecks {
+  customerNeed?: string;
+  applicableRuleIds: string[];
+  hardRuleConflict?: string;
+  factsUsed: StatedFact[];
+  commercialClaims: string[];
+  risk?: string;
+}
+export interface StatedFact {
+  fact: string;
+  source: string;
 }
 
 /** #324: a deterministic read of a reply's voice. */
