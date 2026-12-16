@@ -142,7 +142,8 @@ describe('CEO Executive Command Handler', () => {
       id: 'm3',
       chatId: '201092677269@s.whatsapp.net',
       sender: '201092677269@s.whatsapp.net',
-      text: 'ابعت له voice note',
+      // #447: the target number is CEO-sourced (roster or the CEO's own words).
+      text: 'ابعت له voice note على +201111104875',
       timestamp: Date.now(),
       isFromMe: false,
       type: 'text',

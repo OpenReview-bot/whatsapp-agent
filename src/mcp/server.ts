@@ -13,6 +13,7 @@ import { AiUsageLedger } from '../ai/usage-ledger';
 import { extendedMcpToolMap, extendedMcpTools } from './tools';
 import { jsonContent, type McpToolContext, type McpToolTransport } from './tool-registry';
 import { recordDraftDecision } from '../agent/team-coordinator/executive/owner-preferences';
+import { executeApprovedPlannerAction, PLANNER_DRAFT_SERVER } from '../agent/bounded-planner';
 import { executeApprovedHarnessTool } from '../agent/approved-tool-execution';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 
@@ -819,8 +820,15 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         let editedText = optionalString(args?.editedText, 'editedText') || undefined;
         const draft = deps.memoryStore.getDraft(draftId);
         if (draft?.toolCall && draft.status === 'pending') {
+          // #447: held customer-lane planner writes execute via the planner, not external MCP.
+          if (draft.toolCall.serverName === PLANNER_DRAFT_SERVER) {
+            if (!deps.capabilities?.planner) {
+              throw new Error('Planner is not configured to execute the held action');
+            }
+            const executed = await executeApprovedPlannerAction(deps.capabilities.planner, draft);
+            if (!editedText && !draft.proposedReply.trim()) editedText = executed.followUpText;
           // #439: harness tool drafts execute through the tool registry in the owner lane.
-          if (draft.toolCall.serverName === 'harness') {
+          } else if (draft.toolCall.serverName === 'harness') {
             if (!deps.capabilities?.registry) {
               throw new Error('Harness tool registry is not configured to execute tool draft');
             }
