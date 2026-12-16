@@ -217,3 +217,18 @@ describe('owner-approved wording for a sensitive moment (#321)', () => {
     expect(formatTemplateBlock(rules, selectRules(rules, { text: 'خصم' }))).toBe('');
   });
 });
+
+describe('a stored rule is owner text, so the marker parser stays linear (#321)', () => {
+  it('falls back to an always-on rule on a pathological marker instead of scanning it', () => {
+    const nasty = `[when:${'\t'.repeat(5000)}] نص القاعدة`;
+    const parsed = parseRuleText(nasty, 'wb-9');
+    expect(parsed.condition).toEqual({ always: true });
+    expect(parsed.action).toBe(nasty);
+  });
+
+  it('reads a marker with no condition as an always-on template', () => {
+    const parsed = parseRuleText('[template]\tالضمان {months} شهر', 'wb-10');
+    expect(parsed.template).toBe('الضمان {months} شهر');
+    expect(parsed.condition).toEqual({ always: true });
+  });
+});

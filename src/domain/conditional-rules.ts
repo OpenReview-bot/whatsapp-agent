@@ -122,22 +122,35 @@ export function injectedRules(rules: readonly ConditionalRule[], selection: Rule
  * owner writes that this cannot read stays an always-on rule, which is what the rule was before, so a
  * typo can only make a rule apply more often, never disappear.
  */
-const LEADING_MARKER = /^\[\s*(?:when\s*:\s*([^\]]*)|template)\s*\]\s*/i;
 const MAX_MARKER_TOKENS = 12;
 
-/** The markers a stored rule may start with, and the text that follows them. */
+/**
+ * The markers a stored rule may start with, and the text that follows them. Parsed by hand rather than
+ * with one repeated regular expression: a rule is owner text, and a pattern that scans a bracketed
+ * prefix in a loop is the kind of thing that backtracks badly on input nobody sanitised.
+ */
 function splitMarkers(text: string): { when?: string; template: boolean; action: string } {
   let rest = text;
   let when: string | undefined;
   let template = false;
   for (;;) {
-    const match = LEADING_MARKER.exec(rest);
-    if (!match) break;
-    if (match[1] !== undefined) when = match[1];
-    else template = true;
-    rest = rest.slice(match[0].length);
+    if (!rest.startsWith('[')) break;
+    const close = rest.indexOf(']');
+    if (close < 0) break;
+    const body = rest.slice(1, close).trim();
+    const lower = body.toLowerCase();
+    if (lower.startsWith('when')) {
+      const afterWhen = body.slice(4).trim();
+      if (!afterWhen.startsWith(':')) break;
+      when = afterWhen.slice(1).trim();
+    } else if (lower === 'template') {
+      template = true;
+    } else {
+      break;
+    }
+    rest = rest.slice(close + 1).trim();
   }
-  return { when, template, action: rest.trim() };
+  return { when, template, action: rest };
 }
 
 /** The slots an owner-written template fills, in the order they appear. */
