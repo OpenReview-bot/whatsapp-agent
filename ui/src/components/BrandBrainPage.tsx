@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, BookOpen, Link2, MessageSquare, Plus, RefreshCw, Search } from 'lucide-react';
+import { ArrowLeft, BookOpen, Link2, MessageSquare, Plus, RefreshCw, Search, TrendingUp } from 'lucide-react';
 import { ApiError, brandBrainApi, type BrandScope, type BrandSourceInput } from '../api/client';
 import { useLocale } from '../locale-context';
 import { confirmDialog } from './confirm';
+import { PipelineIntelligencePanel } from './PipelineIntelligencePanel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 
 type Snapshot = Awaited<ReturnType<typeof brandBrainApi.load>>;
 type Source = Snapshot['sources'][number];
 type Retrieval = Awaited<ReturnType<typeof brandBrainApi.retrieve>>;
 type Resolution = Awaited<ReturnType<typeof brandBrainApi.simulate>>;
-type View = 'sources' | 'integrations' | 'test';
+type View = 'sources' | 'integrations' | 'test' | 'pipeline';
 const MAX_SOURCE_BYTES = 1024 * 1024;
 const emptySource: BrandSourceInput = { type: 'faq', authority: 'official', locator: '', content: '' };
 
@@ -82,7 +83,7 @@ export function BrandWorkspace({ scope, initial }: { scope: BrandScope; initial:
     catch { setError(tr('تم حفظ التغيير لكن تعذر تحديث العرض. أعد التحديث.', 'Change saved, but refresh failed. Refresh before continuing.')); }
   };
   const changeView = (value: string) => {
-    if (lock.current || (value !== 'sources' && value !== 'integrations' && value !== 'test')) return;
+    if (lock.current || (value !== 'sources' && value !== 'integrations' && value !== 'test' && value !== 'pipeline')) return;
     setView(value); setConfirm(null); setError(''); setNotice('');
   };
   const cancelEditor = () => { setEditor(null); setReplacing(false); requestAnimationFrame(() => addRef.current?.focus()); };
@@ -136,6 +137,7 @@ export function BrandWorkspace({ scope, initial }: { scope: BrandScope; initial:
     {id:'sources',label:tr('مصادر المعرفة','Knowledge sources'),icon:BookOpen},
     {id:'integrations',label:tr('التكاملات','Integrations'),icon:Link2},
     {id:'test',label:tr('البحث والمحاكاة','Search & simulation'),icon:MessageSquare},
+    {id:'pipeline',label:tr('ذكاء خط المبيعات','Pipeline intelligence'),icon:TrendingUp},
   ];
   return <>
     <div className="bb-scope"><span>{tr('مساحة العمل','Workspace')}: <bdi>{scope.brandId}</bdi></span>
@@ -169,6 +171,10 @@ export function BrandWorkspace({ scope, initial }: { scope: BrandScope; initial:
       {retrieval ? <output className="bb-result"><strong className="bb-status" data-state={retrieval.answerability}>{retrieval.answerability==='supported' ? tr('أدلة متاحة','Evidence found') : tr('أدلة غير كافية','Insufficient evidence')}</strong><p className="bb-muted">{tr('نتائج البحث وليست درجة ثقة في صحة الرد.','Retrieval results, not a confidence score for reply correctness.')}</p>{retrieval.evidence.map(item=><article key={JSON.stringify([item.sourceId,item.versionId,item.location])}><strong dir="auto">{sourceName(item.sourceId)}</strong><p dir="auto">{item.text}</p><span className="bb-muted">{authorityName(item.authority)} · <bdi>{item.location}</bdi> · <code dir="ltr">{item.versionId.slice(0,8)}</code></span></article>)}</output> : <output className="bb-empty-small">{operation === 'search' ? tr('جارٍ البحث عن الأدلة…','Retrieving evidence…') : tr('ستظهر المصادر والنصوص المطابقة هنا.','Matching sources and excerpts appear here.')}</output>}</div>
       <div className="bb-form"><h3>{tr('محاكاة الوكيل','Agent dry-run')}</h3><form className="bb-form" onSubmit={simulate}><label>{tr('طلب العميل التجريبي','Sample customer request')}<textarea ref={goalRef} required rows={3} maxLength={2000} dir="auto" value={goal} onChange={e=>{setGoal(e.target.value);setResolution(null);}} placeholder={tr('هل SKU-42 موجود؟','Is SKU-42 available?')} disabled={busy || stale}/></label><button className="bb-button bb-primary" disabled={busy || stale || !goal.trim()} type="submit">{operation === 'simulate' ? tr('جارٍ الاختبار…','Testing…') : tr('جرّب بدون إرسال','Test without sending')}</button></form><p className="bb-muted">{tr('تستخدم المحاكاة أدوات القراءة وقد تتصل بمصادر خارجية وتسجل التنفيذ. لا تحاكي مسار المحادثات الحية بالكامل ولا ترسل واتساب.','The dry-run may query configured read tools or external sources and records a workflow. It does not reproduce the full live conversation pipeline or send WhatsApp.')}</p>
       {resolution ? <div className="bb-result"><output className="bb-status" data-state={resolution.status}>{resolution.status==='answered' ? tr('تمت الإجابة','Answered') : resolution.status==='clarification' ? tr('يحتاج توضيحًا','Needs clarification') : tr('بانتظار المزود','Waiting for provider')}</output><p className="bb-reply" dir="auto">{resolution.reply}</p><h4>{tr('الأدلة المستخدمة','Evidence used')}</h4>{resolution.evidence.length ? resolution.evidence.map((item,index)=><article key={JSON.stringify([item.kind,item.source,item.versionId,index])}><strong>{item.kind==='brand' ? tr('معرفة العلامة','Brand knowledge') : item.kind==='provider' ? tr('مزود البيانات','Data provider') : tr('مصدر ويب','Web source')}</strong><p dir="auto">{item.kind==='brand' ? sourceName(item.source) : item.source}</p>{item.versionId && <code dir="ltr">{item.versionId}</code>}</article>) : <p>{tr('لا توجد أدلة مؤكدة.','No confirmed evidence.')}</p>}<details><summary>{tr('معرف التنفيذ','Workflow ID')}</summary><code dir="ltr">{resolution.workflowId}</code></details></div> : <output className="bb-empty-small">{operation === 'simulate' ? tr('جارٍ اختبار الرد…','Testing the reply…') : tr('سيظهر الرد وحالته والأدلة هنا.','Reply, status and evidence appear here.')}</output>}</div></div>
+    </TabsContent>
+    <TabsContent value="pipeline" className="bb-panel" aria-labelledby="bb-pipeline-title" aria-busy={busy}>
+      <div className="bb-section-head"><div><h2 id="bb-pipeline-title">{tr('ذكاء خط المبيعات','Pipeline intelligence')}</h2><p>{tr('ما الذي سيُغلق هذا الشهر، وأين نخسر ولماذا، وأي الصفقات تتعفن؟ التوقع مرجح لكل عملة على حدة ولا يجمع العملات أبدًا.','What closes this month, where do we lose and why, and which deals are rotting? The forecast is weighted per currency and never sums currencies.')}</p></div></div>
+      <PipelineIntelligencePanel scope={scope} />
     </TabsContent>
     </Tabs>
   </>;

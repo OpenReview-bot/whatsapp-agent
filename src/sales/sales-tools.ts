@@ -3,8 +3,13 @@ import type { ToolRegistry } from '../agent/tools';
 import type { FollowUpStore } from '../agent/follow-ups';
 import type { SalesCatalogStore } from './catalog-store';
 import type { SalesPipelineStore } from './pipeline-store';
-import { isSalesStage, type SalesStage } from './types';
+import { LossReasonRequiredError } from './pipeline-store';
+import { isRecurringPeriod, isSalesStage, type RecurringPeriod, type SalesStage } from './types';
 import { proactiveDeliveryOff, scheduleSalesFollowUp, type SalesFollowUpContactResolver } from './follow-up-routing';
+
+const optionalCents = (v: unknown): v is number | undefined =>
+  v === undefined || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0);
+const optionalEpoch = optionalCents;
 
 export interface RegisterSalesToolsDeps {
   registry: ToolRegistry;
@@ -92,7 +97,7 @@ export function registerSalesTools({
     name: 'sales.log_deal_stage',
     kind: 'write',
     scope: 'sales:write',
-    description: 'Persist updated CRM deal stage, intent score, recommended SKUs, and next best action',
+    description: 'Persist updated CRM deal stage, intent score, recommended SKUs, forecast fields (value, currency, expected close, probability, recurring) and next best action. A lost stage only proposes a taxonomy loss reason for owner confirmation; it never marks the deal lost by itself.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -104,7 +109,15 @@ export function registerSalesTools({
         intentScore: { type: 'INTEGER' },
         recommendedSkus: { type: 'ARRAY', items: { type: 'STRING' } },
         quotedTotalCents: { type: 'INTEGER' },
-        nextBestAction: { type: 'STRING' }
+        nextBestAction: { type: 'STRING' },
+        valueCents: { type: 'INTEGER' },
+        currency: { type: 'STRING' },
+        expectedCloseAt: { type: 'INTEGER' },
+        probabilityPct: { type: 'INTEGER' },
+        recurringValueCents: { type: 'INTEGER' },
+        recurringPeriod: { type: 'STRING', enum: ['weekly', 'monthly', 'quarterly', 'yearly'] },
+        nextActionDueAt: { type: 'INTEGER' },
+        lostReason: { type: 'STRING' }
       },
       required: ['chatId', 'stage', 'intentScore', 'nextBestAction']
     },
@@ -115,6 +128,14 @@ export function registerSalesTools({
       recommendedSkus?: string[];
       quotedTotalCents?: number;
       nextBestAction: string;
+      valueCents?: number;
+      currency?: string;
+      expectedCloseAt?: number;
+      probabilityPct?: number;
+      recurringValueCents?: number;
+      recurringPeriod?: RecurringPeriod;
+      nextActionDueAt?: number;
+      lostReason?: string;
     } =>
       isRecord(v) &&
       typeof v.chatId === 'string' &&
@@ -130,23 +151,94 @@ export function registerSalesTools({
       v.nextBestAction.length <= 300 &&
       (v.recommendedSkus === undefined ||
         (Array.isArray(v.recommendedSkus) && v.recommendedSkus.every((s) => typeof s === 'string'))) &&
-      (v.quotedTotalCents === undefined ||
-        (typeof v.quotedTotalCents === 'number' && Number.isSafeInteger(v.quotedTotalCents) && v.quotedTotalCents >= 0)),
+      optionalCents(v.quotedTotalCents) &&
+      optionalCents(v.valueCents) &&
+      optionalCents(v.recurringValueCents) &&
+      optionalEpoch(v.expectedCloseAt) &&
+      optionalEpoch(v.nextActionDueAt) &&
+      (v.currency === undefined || (typeof v.currency === 'string' && /^[A-Za-z]{3}$/.test(v.currency))) &&
+      (v.probabilityPct === undefined ||
+        (typeof v.probabilityPct === 'number' && Number.isSafeInteger(v.probabilityPct) && v.probabilityPct >= 0 && v.probabilityPct <= 100)) &&
+      (v.recurringPeriod === undefined || isRecurringPeriod(v.recurringPeriod)) &&
+      (v.lostReason === undefined || (typeof v.lostReason === 'string' && v.lostReason.length <= 40)),
     execute: async (input) => {
       const existing = pipeline.getDeal(brandId, input.chatId);
-      return pipeline.upsertDeal({
+      const base = {
         brandId,
         chatId: input.chatId,
-        stage: input.stage,
         intentScore: input.intentScore,
         detectedSignals: existing?.detectedSignals ?? [],
         activeObjection: existing?.activeObjection,
         recommendedSkus: input.recommendedSkus ?? existing?.recommendedSkus ?? [],
         quotedTotalCents: input.quotedTotalCents ?? existing?.quotedTotalCents,
         discountAppliedPct: existing?.discountAppliedPct ?? 0,
-        nextBestAction: input.nextBestAction
-      });
+        nextBestAction: input.nextBestAction,
+        valueCents: input.valueCents ?? existing?.valueCents,
+        currency: input.currency ?? existing?.currency,
+        expectedCloseAt: input.expectedCloseAt ?? existing?.expectedCloseAt,
+        probabilityPct: input.probabilityPct ?? existing?.probabilityPct,
+        recurringValueCents: input.recurringValueCents ?? existing?.recurringValueCents,
+        recurringPeriod: input.recurringPeriod ?? existing?.recurringPeriod,
+        nextActionDueAt: input.nextActionDueAt ?? existing?.nextActionDueAt,
+        nextActionState: input.nextActionDueAt !== undefined ? 'open' as const : existing?.nextActionState,
+        quoteExpiresAt: existing?.quoteExpiresAt,
+        lostReason: existing?.stage === 'lost' ? existing.lostReason : undefined,
+        lostFromStage: existing?.lostFromStage,
+        wonReason: existing?.wonReason,
+        outcomeAt: existing?.outcomeAt
+      };
+      if (input.stage === 'lost' && existing?.stage !== 'lost') {
+        // #465: agent proposes, owner confirms. Persist the non-loss fields at
+        // the current stage, then file the loss_confirmation inbox entry.
+        const deal = pipeline.upsertDeal({ ...base, stage: existing?.stage ?? 'discovery' }, { actor: 'sales_tool' });
+        try {
+          const proposal = pipeline.proposeLossConfirmation(brandId, input.chatId, input.lostReason ?? 'other', 'sales_tool');
+          return { held: true, reason: 'loss_confirmation', proposedReason: proposal.proposedReason, proposalId: proposal.id, deal };
+        } catch (error) {
+          if (error instanceof LossReasonRequiredError) return { held: true, reason: error.code, validReasons: error.validReasons, deal };
+          throw error;
+        }
+      }
+      return pipeline.upsertDeal({ ...base, stage: input.stage }, { actor: 'sales_tool' });
     }
+  });
+
+  registry.register(brandId, {
+    name: 'sales.pipeline_intelligence',
+    kind: 'read',
+    // #439: brand-global pipeline analytics (every deal, losses, inbox) — never a customer turn.
+    customerLane: 'excluded',
+    scope: 'sales:read',
+    description: 'Read the pipeline forecast (per currency, weighted), stage calibration suggestions, loss analytics, at-risk radar and the owner next-action inbox',
+    parameters: { type: 'OBJECT', properties: {} },
+    validate: (v): v is Record<string, never> => isRecord(v),
+    execute: async () => pipeline.getIntelligence(brandId)
+  });
+
+  registry.register(brandId, {
+    name: 'sales.propose_next_action',
+    kind: 'write',
+    scope: 'sales:write',
+    description: 'Propose a structured next action with a due date; it applies to the single active deal among the candidate chats, or lands in the owner inbox when routing is ambiguous',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        candidateChatIds: { type: 'ARRAY', items: { type: 'STRING' } },
+        text: { type: 'STRING' },
+        dueAt: { type: 'INTEGER' }
+      },
+      required: ['candidateChatIds', 'text']
+    },
+    validate: (v): v is { candidateChatIds: string[]; text: string; dueAt?: number } =>
+      isRecord(v) &&
+      Array.isArray(v.candidateChatIds) &&
+      v.candidateChatIds.length <= 50 &&
+      v.candidateChatIds.every((s) => typeof s === 'string' && s.length <= 128) &&
+      typeof v.text === 'string' &&
+      v.text.trim().length > 0 &&
+      v.text.length <= 300 &&
+      optionalEpoch(v.dueAt),
+    execute: async (input) => pipeline.proposeNextAction(brandId, { ...input, actor: 'sales_tool' })
   });
 
   if (followups) {

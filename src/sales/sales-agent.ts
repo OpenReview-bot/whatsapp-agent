@@ -88,6 +88,16 @@ function offerEvidence(items: CatalogItem[], offer?: BundleOfferCalculation): Cl
   return { amounts, percents: offer && offer.appliedDiscountPct > 0 ? [offer.appliedDiscountPct] : [] };
 }
 
+/** #465: objection -> proposed taxonomy loss reason; the owner confirms, the agent only proposes. */
+const OBJECTION_LOSS_REASON: Record<string, string> = {
+  too_expensive: 'price_too_high',
+  competitor_comparison: 'chose_competitor',
+  bad_timing: 'bad_timing',
+  need_to_think: 'bad_timing',
+  not_sure_fit: 'poor_fit',
+  trust_concern: 'trust_concern'
+};
+
 function parseLlmSalesJson(raw: string): {
   replyText?: string;
   nextStage?: SalesStage;
@@ -96,6 +106,7 @@ function parseLlmSalesJson(raw: string): {
   needsHumanApproval?: boolean;
   followUpInHours?: number;
   nextBestAction?: string;
+  lostReason?: string;
 } | null {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -112,7 +123,8 @@ function parseLlmSalesJson(raw: string): {
       appliedDiscountPct: typeof parsed.appliedDiscountPct === 'number' ? parsed.appliedDiscountPct : undefined,
       needsHumanApproval: typeof parsed.needsHumanApproval === 'boolean' ? parsed.needsHumanApproval : undefined,
       followUpInHours: typeof parsed.followUpInHours === 'number' ? parsed.followUpInHours : undefined,
-      nextBestAction: typeof parsed.nextBestAction === 'string' ? parsed.nextBestAction.trim() : undefined
+      nextBestAction: typeof parsed.nextBestAction === 'string' ? parsed.nextBestAction.trim() : undefined,
+      lostReason: typeof parsed.lostReason === 'string' ? parsed.lostReason.trim() : undefined
     };
   } catch {
     return null;
@@ -193,7 +205,7 @@ export class SalesAgent {
       `1. ممنوع اختراع أي منتج أو سعر أو خصم غير موجود في الكتالوج الرسمي بالأسفل.`,
       `2. الحد الأقصى للخصم المسموح بدون موافقة المدير هو ${config.maxDiscountPct}%. لو العميل طلب خصم أكبر، اشرح القيمة أو اعرض الحد المسموح فقط.`,
       `3. اكتب بأسلوب طبيعي مباشر يناسب واتساب (بدون رغي أو مقدمات روبوتية، والتزم بسياسة الإفصاح دون ادعاء زائف بأنك بشر إذا سُئلت صراحة).`,
-      `4. أرجع JSON فقط بهذا الشكل: {"replyText":"...","nextStage":"discovery|value_framing|objection_handling|closing|post_sale|lost","recommendedSkus":["..."],"appliedDiscountPct":0,"needsHumanApproval":false,"followUpInHours":0,"nextBestAction":"..."}`
+      `4. أرجع JSON فقط بهذا الشكل: {"replyText":"...","nextStage":"discovery|value_framing|objection_handling|closing|post_sale|lost","recommendedSkus":["..."],"appliedDiscountPct":0,"needsHumanApproval":false,"followUpInHours":0,"nextBestAction":"...","lostReason":"price_too_high|poor_fit|bad_timing|chose_competitor|no_response|other (only when nextStage is lost; the owner confirms it)"}`
     ].join('\n');
 
     const userPrompt = [
@@ -242,16 +254,32 @@ export class SalesAgent {
       extractCommercialClaims(replyText),
       offerEvidence([...catalogItems, ...offerItems], offer)
     );
-    const holdForOwner = requiresApproval || unparseable || unverifiedClaims.length > 0;
+    const proposedStage = parsed?.nextStage ?? analysis.recommendedStage;
+    // #465: the agent proposes a loss with a taxonomy reason; only the owner
+    // confirms it. A proposed loss holds the reply for copilot review and
+    // leaves the deal in its current stage with a loss_confirmation inbox entry.
+    const lossProposed = proposedStage === 'lost' && existingDeal?.stage !== 'lost';
+    const proposedLostReason = lossProposed
+      ? (parsed?.lostReason && this.deps.pipeline.listLossReasons(brandId).some((r) => r.code === parsed.lostReason && r.active)
+          ? parsed.lostReason
+          : OBJECTION_LOSS_REASON[analysis.objection ?? existingDeal?.activeObjection ?? ''] ?? 'other')
+      : undefined;
+    const holdForOwner = requiresApproval || unparseable || unverifiedClaims.length > 0 || lossProposed;
     const finalAction: AgentDecision['action'] =
       agentMode === 'human' ? 'ignore' : agentMode === 'copilot' || holdForOwner ? 'draft' : 'reply';
     const holdReasons = [
       unparseable ? 'model output was not the reply JSON, nothing was sent' : '',
       unverifiedClaims.length ? `not in the computed offer: ${unverifiedClaims.map((claim) => claim.text).join(', ')}` : '',
+      lossProposed ? `loss_confirmation: proposed reason ${proposedLostReason} awaits owner confirmation, deal not marked lost` : '',
     ].filter(Boolean);
 
-    const nextStage = parsed?.nextStage ?? analysis.recommendedStage;
+    const nextStage: SalesStage = lossProposed ? (existingDeal?.stage ?? 'discovery') : proposedStage;
     const recommendedSkus = parsed?.recommendedSkus?.length ? parsed.recommendedSkus : candidateSkus;
+    const now = Date.now();
+    const pipelineSettings = this.deps.pipeline.getPipelineSettings(brandId);
+    const followUpDueAt = parsed?.followUpInHours && parsed.followUpInHours > 0
+      ? now + Math.round(Math.min(168, parsed.followUpInHours) * 3_600_000)
+      : existingDeal?.nextActionDueAt;
 
     const dealInput = {
       brandId,
@@ -263,12 +291,40 @@ export class SalesAgent {
       recommendedSkus,
       quotedTotalCents: offer?.finalTotalCents ?? existingDeal?.quotedTotalCents,
       discountAppliedPct: appliedDiscount,
-      nextBestAction: parsed?.nextBestAction || TACTIC_PLAYBOOK[analysis.tactic].slice(0, 120)
+      nextBestAction: parsed?.nextBestAction || TACTIC_PLAYBOOK[analysis.tactic].slice(0, 120),
+      valueCents: offer?.finalTotalCents ?? existingDeal?.valueCents,
+      currency: offer?.currency ?? existingDeal?.currency,
+      expectedCloseAt: existingDeal?.expectedCloseAt,
+      nextActionDueAt: followUpDueAt,
+      nextActionState: followUpDueAt !== undefined ? 'open' as const : existingDeal?.nextActionState,
+      recurringValueCents: existingDeal?.recurringValueCents,
+      recurringPeriod: existingDeal?.recurringPeriod,
+      probabilityPct: existingDeal?.probabilityPct,
+      quoteExpiresAt: offer ? now + pipelineSettings.quoteValidityDays * 86_400_000 : existingDeal?.quoteExpiresAt,
+      lostReason: existingDeal?.stage === 'lost' ? existingDeal.lostReason : undefined,
+      lostFromStage: existingDeal?.lostFromStage,
+      wonReason: existingDeal?.wonReason,
+      outcomeAt: existingDeal?.outcomeAt
     };
 
     const deal: SalesDealState = dryRun
-      ? { ...dealInput, turnCount: (existingDeal?.turnCount ?? 0) + 1, lastUpdatedAt: Date.now() }
-      : this.deps.pipeline.upsertDeal(dealInput);
+      ? {
+          ...dealInput,
+          stageEnteredAt: nextStage !== existingDeal?.stage ? now : existingDeal?.stageEnteredAt ?? now,
+          createdAt: existingDeal?.createdAt ?? now,
+          nextActionState: dealInput.nextActionState ?? 'none',
+          turnCount: (existingDeal?.turnCount ?? 0) + 1,
+          lastUpdatedAt: now
+        }
+      : this.deps.pipeline.upsertDeal(dealInput, { actor: 'sales_agent' });
+
+    if (lossProposed && !dryRun) {
+      try {
+        this.deps.pipeline.proposeLossConfirmation(brandId, message.chatId, proposedLostReason ?? 'other', 'sales_agent');
+      } catch (error) {
+        logEvent('error', 'sales_loss_proposal_failed', { error: describeError(error) });
+      }
+    }
 
     let followUpSkipped: string | undefined;
     if (

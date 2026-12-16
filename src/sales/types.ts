@@ -88,6 +88,27 @@ export interface BundleOfferCalculation {
   outOfStockSkus: string[];
 }
 
+/** #465 loss taxonomy categories (DeskcommCRM perdas.ts shape). */
+export type LossCategory = 'price' | 'fit' | 'timing' | 'competitor' | 'no_response' | 'disqualified' | 'other';
+
+export interface LossReason {
+  code: string;
+  category: LossCategory;
+  label: string;
+  active: boolean;
+}
+
+export type RecurringPeriod = 'weekly' | 'monthly' | 'quarterly' | 'yearly';
+export type NextActionState = 'none' | 'open' | 'done' | 'proposed';
+
+export function isRecurringPeriod(value: unknown): value is RecurringPeriod {
+  return value === 'weekly' || value === 'monthly' || value === 'quarterly' || value === 'yearly';
+}
+
+export function isNextActionState(value: unknown): value is NextActionState {
+  return value === 'none' || value === 'open' || value === 'done' || value === 'proposed';
+}
+
 export interface SalesDealState {
   brandId: string;
   chatId: string;
@@ -101,6 +122,94 @@ export interface SalesDealState {
   nextBestAction: string;
   turnCount: number;
   lastUpdatedAt: number;
+  /** #465 pipeline intelligence fields. valueCents is the deal value, separate from the quoted total. */
+  valueCents?: number;
+  currency?: string;
+  expectedCloseAt?: number;
+  stageEnteredAt: number;
+  createdAt: number;
+  lostReason?: string;
+  lostFromStage?: SalesStage;
+  wonReason?: string;
+  outcomeAt?: number;
+  nextActionDueAt?: number;
+  nextActionState: NextActionState;
+  recurringValueCents?: number;
+  recurringPeriod?: RecurringPeriod;
+  /** Explicit per-deal probability override (0-100); beats stage/intent sources. */
+  probabilityPct?: number;
+  quoteExpiresAt?: number;
+}
+
+export type DealEventType =
+  | 'created'
+  | 'stage_changed'
+  | 'value_changed'
+  | 'expected_close_changed'
+  | 'probability_changed'
+  | 'quote_changed'
+  | 'next_action_changed'
+  | 'outcome_won'
+  | 'outcome_lost'
+  | 'reopened'
+  | 'checklist_applied';
+
+/** Append-only deal event (#465); stageSnapshot survives stage renames. */
+export interface SalesDealEvent {
+  id: number;
+  seq: number;
+  brandId: string;
+  chatId: string;
+  type: DealEventType;
+  fromStage: SalesStage | null;
+  toStage: SalesStage | null;
+  stageSnapshot: string;
+  actor: string;
+  at: number;
+  payload: Record<string, unknown>;
+}
+
+export interface PipelineSettings {
+  brandId: string;
+  stageProbabilities: Partial<Record<SalesStage, number>>;
+  probabilitySource: 'stage' | 'intent_when_present';
+  calibrationWindowDays: number;
+  calibrationSampleFloor: number;
+  coolingDays: Partial<Record<SalesStage, number>>;
+  monthlyGoalCents?: number;
+  monthlyGoalCurrency?: string;
+  quoteValidityDays: number;
+  stageChecklists: Partial<Record<SalesStage, string[]>>;
+  updatedAt: number;
+}
+
+export interface NextActionProposal {
+  id: number;
+  seq: number;
+  brandId: string;
+  chatId: string | null;
+  kind: 'next_action' | 'loss_confirmation';
+  text: string;
+  dueAt?: number;
+  proposedReason?: string;
+  status: 'proposed' | 'applied' | 'dismissed';
+  inboxReason?: 'no_active_deal' | 'ambiguous_active_deals' | 'owner_confirmation';
+  actor: string;
+  createdAt: number;
+  resolvedAt?: number;
+  resolvedBy?: string;
+}
+
+export interface DealChecklistItem {
+  id: number;
+  brandId: string;
+  chatId: string;
+  stage: SalesStage;
+  item: string;
+  done: boolean;
+  entrySeq: number;
+  createdAt: number;
+  doneAt?: number;
 }
 
 export interface SalesPlaybookConfig {
@@ -123,6 +232,10 @@ export interface SalesPipelineMetrics {
   avgIntentScore: number;
   totalQuotedCents: number;
   byStage: Record<SalesStage, number>;
+  /** #465: open-deal count, at-risk queue size, and per-currency weighted forecast (never cross-summed). */
+  openDeals: number;
+  atRiskCount: number;
+  weightedCentsByCurrency: Record<string, number>;
 }
 
 export interface SignalAnalysis {

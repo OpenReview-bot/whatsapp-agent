@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 118,
+      "toolListJsonBytes": 48076,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -61,6 +61,7 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
         "whatsapp_get_persona_settings",
+        "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
@@ -125,6 +126,7 @@
         "whatsapp_update_persona_settings",
         "whatsapp_update_quick_reply",
         "whatsapp_update_sales_config",
+        "whatsapp_update_sales_deal",
         "whatsapp_upsert_sales_product"
       ]
     },
@@ -134,8 +136,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 60,
-      "toolListJsonBytes": 21406,
+      "count": 61,
+      "toolListJsonBytes": 21857,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_check_reply_window",
@@ -159,6 +161,7 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
         "whatsapp_get_persona_settings",
+        "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
@@ -222,8 +225,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 117,
-      "toolListJsonBytes": 46996,
+      "count": 119,
+      "toolListJsonBytes": 48709,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -277,6 +280,7 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
         "whatsapp_get_persona_settings",
+        "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
@@ -341,6 +345,7 @@
         "whatsapp_update_persona_settings",
         "whatsapp_update_quick_reply",
         "whatsapp_update_sales_config",
+        "whatsapp_update_sales_deal",
         "whatsapp_upsert_sales_product"
       ]
     },
@@ -352,8 +357,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 117,
-      "toolListJsonBytes": 46996,
+      "count": 119,
+      "toolListJsonBytes": 48709,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -407,6 +412,7 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
         "whatsapp_get_persona_settings",
+        "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
@@ -471,6 +477,7 @@
         "whatsapp_update_persona_settings",
         "whatsapp_update_quick_reply",
         "whatsapp_update_sales_config",
+        "whatsapp_update_sales_deal",
         "whatsapp_upsert_sales_product"
       ]
     },
@@ -480,8 +487,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 118,
+      "toolListJsonBytes": 48076,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -534,6 +541,7 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
         "whatsapp_get_persona_settings",
+        "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
@@ -598,6 +606,7 @@
         "whatsapp_update_persona_settings",
         "whatsapp_update_quick_reply",
         "whatsapp_update_sales_config",
+        "whatsapp_update_sales_deal",
         "whatsapp_upsert_sales_product"
       ]
     },
@@ -607,8 +616,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 118,
+      "toolListJsonBytes": 48076,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -661,6 +670,7 @@
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
         "whatsapp_get_persona_settings",
+        "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
@@ -725,6 +735,7 @@
         "whatsapp_update_persona_settings",
         "whatsapp_update_quick_reply",
         "whatsapp_update_sales_config",
+        "whatsapp_update_sales_deal",
         "whatsapp_upsert_sales_product"
       ]
     }
@@ -2977,6 +2988,43 @@
         "inputSchema": {
           "type": "object",
           "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_pipeline_intelligence",
+      "source": {
+        "path": "src/mcp/tools/sales.ts",
+        "directContextReferences": [
+          "capabilities"
+        ],
+        "explicitlyRequiredServices": [
+          "capabilities"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_pipeline_intelligence",
+        "description": "Get pipeline intelligence for a brand: per-currency weighted forecast with explicit unknown buckets, suggest-only stage calibration, intentScore calibration, loss analytics by reason/category/stage/currency, at-risk radar, monthly goal progress and the owner next-action inbox.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
+            }
+          }
         },
         "annotations": {
           "readOnlyHint": true
@@ -5744,6 +5792,90 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_update_sales_deal",
+      "source": {
+        "path": "src/mcp/tools/sales.ts",
+        "directContextReferences": [
+          "capabilities"
+        ],
+        "explicitlyRequiredServices": [
+          "capabilities"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_update_sales_deal",
+        "description": "Owner update of a sales deal forecast fields (value, currency, expected close, probability, recurring, next action), or confirm an outcome: stage lost requires a taxonomy lostReason, stage post_sale records a win, stage discovery reopens a closed deal.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
+            },
+            "chatId": {
+              "type": "string",
+              "description": "Deal chat ID"
+            },
+            "stage": {
+              "type": "string",
+              "description": "Optional stage move: lost (needs lostReason), post_sale, discovery (reopen), or another open stage"
+            },
+            "valueCents": {
+              "type": "number"
+            },
+            "currency": {
+              "type": "string",
+              "description": "3-letter currency code"
+            },
+            "expectedCloseAt": {
+              "type": "number",
+              "description": "Epoch ms"
+            },
+            "probabilityPct": {
+              "type": "number",
+              "description": "Explicit 0-100 probability override"
+            },
+            "recurringValueCents": {
+              "type": "number"
+            },
+            "recurringPeriod": {
+              "type": "string",
+              "description": "weekly | monthly | quarterly | yearly"
+            },
+            "nextBestAction": {
+              "type": "string"
+            },
+            "nextActionDueAt": {
+              "type": "number",
+              "description": "Epoch ms"
+            },
+            "lostReason": {
+              "type": "string",
+              "description": "Taxonomy loss reason code, required with stage lost"
+            },
+            "wonReason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "chatId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_upsert_sales_product",
       "source": {
         "path": "src/mcp/tools/sales.ts",
@@ -5870,6 +6002,7 @@
       "whatsapp_get_memory_graph",
       "whatsapp_get_messages",
       "whatsapp_get_persona_settings",
+      "whatsapp_get_pipeline_intelligence",
       "whatsapp_get_predictive_scores",
       "whatsapp_get_rsi_status",
       "whatsapp_get_runtime_capabilities",
@@ -5934,6 +6067,7 @@
       "whatsapp_update_persona_settings",
       "whatsapp_update_quick_reply",
       "whatsapp_update_sales_config",
+      "whatsapp_update_sales_deal",
       "whatsapp_upsert_sales_product"
     ],
     "unclassifiedEffectSemantics": [
@@ -5980,6 +6114,7 @@
       "whatsapp_update_persona_settings",
       "whatsapp_update_quick_reply",
       "whatsapp_update_sales_config",
+      "whatsapp_update_sales_deal",
       "whatsapp_upsert_sales_product"
     ],
     "advertisedWithoutReferencedOptionalService": [
@@ -6544,6 +6679,48 @@
         ]
       },
       {
+        "tool": "whatsapp_get_pipeline_intelligence",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_pipeline_intelligence",
+        "mode": "standalone-none",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_pipeline_intelligence",
+        "mode": "full-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_pipeline_intelligence",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_pipeline_intelligence",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_pipeline_intelligence",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
         "tool": "whatsapp_get_rsi_status",
         "mode": "standalone-managed",
         "absentServices": [
@@ -7300,6 +7477,41 @@
       },
       {
         "tool": "whatsapp_update_sales_config",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_update_sales_deal",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_update_sales_deal",
+        "mode": "full-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_update_sales_deal",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_update_sales_deal",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_update_sales_deal",
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "capabilities"
