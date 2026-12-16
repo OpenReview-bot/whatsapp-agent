@@ -17,13 +17,14 @@ import { createBackup, restoreBackup } from './persistence/backup';
 import { supportedSchemaVersions } from './persistence/supported-versions';
 import { eraseContact, exportContact, scrubLearningMirror } from './persistence/data-subject/data-subject';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
+import { buildGcloudEnv } from './spawn-env';
 
 resolveRuntimeDatastore();
 
 const [command, ...args] = process.argv.slice(2);
 
 function runGcloud(gcloudArgs: string[]) {
-  const proc = Bun.spawn(['gcloud', ...gcloudArgs], { stdout: 'pipe', stderr: 'pipe', timeout: 15_000, killSignal: 'SIGKILL' });
+  const proc = Bun.spawn(['gcloud', ...gcloudArgs], { stdout: 'pipe', stderr: 'pipe', timeout: 15_000, killSignal: 'SIGKILL', env: buildGcloudEnv() });
   return Promise.all([Bun.readableStreamToText(proc.stdout), proc.exited]);
 }
 

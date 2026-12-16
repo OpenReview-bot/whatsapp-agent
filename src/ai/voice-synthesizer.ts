@@ -2,6 +2,7 @@ import { isRecord } from './response-validation';
 import type { ModeratorPersona, VoiceProfile } from '../domain/types';
 import { createHash } from 'node:crypto';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
+import { buildGcloudEnv, buildSpawnEnv } from '../spawn-env';
 
 export function selectVoiceProfile(persona: ModeratorPersona, chatId: string): VoiceProfile | string | undefined {
   const active = persona.voiceProfiles?.filter(profile => profile.enabled) ?? [];
@@ -81,7 +82,7 @@ export class VoiceSynthesizer {
         if (envProject?.trim()) {
           this.project = envProject.trim();
         } else {
-          const proc = Bun.spawn(['gcloud', 'config', 'get-value', 'project'], { stdout: 'pipe', stderr:'ignore', timeout:15000, killSignal:'SIGKILL' });
+          const proc = Bun.spawn(['gcloud', 'config', 'get-value', 'project'], { stdout: 'pipe', stderr:'ignore', timeout:15000, killSignal:'SIGKILL', env: buildGcloudEnv() });
           this.project = (await new Response(proc.stdout).text()).trim();
           if (await proc.exited !== 0 || this.project === '(unset)') this.project = undefined;
         }
@@ -91,7 +92,7 @@ export class VoiceSynthesizer {
       }
 
       const account = process.env.GOOGLE_CLOUD_ACCOUNT?.trim();
-      const tokenProc = Bun.spawn(['gcloud', 'auth', 'print-access-token', ...(account ? ['--account',account] : [])], { stdout: 'pipe', stderr:'ignore', timeout:15000, killSignal:'SIGKILL' });
+      const tokenProc = Bun.spawn(['gcloud', 'auth', 'print-access-token', ...(account ? ['--account',account] : [])], { stdout: 'pipe', stderr:'ignore', timeout:15000, killSignal:'SIGKILL', env: buildGcloudEnv() });
       const token = (await new Response(tokenProc.stdout).text()).trim();
       if (await tokenProc.exited !== 0 || !token) throw new Error('gcloud returned no usable access token');
       this.accessToken = token;
@@ -147,7 +148,8 @@ export class VoiceSynthesizer {
         {
           stdin: wavBuffer,
           stdout: 'pipe',
-          stderr: 'ignore'
+          stderr: 'ignore',
+          env: buildSpawnEnv(process.env)
         }
       );
 
