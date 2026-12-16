@@ -114,19 +114,23 @@ describe('B2 Meta runtime composition', () => {
     }
   });
 
-  test('exposes Meta phone quality and messaging tier on /api/status (#413)', async () => {
+  test('exposes Meta phone quality and messaging tier on /api/status only for authenticated owners (#413)', async () => {
     const healthFetch = Object.assign(async (url: RequestInfo | URL) => {
       const target = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
       return target.includes('whatsapp_business_manager_messaging_limit')
         ? Response.json({ whatsapp_business_manager_messaging_limit: 'TIER_1K' })
         : Response.json({ quality_rating: 'GREEN', display_phone_number: '+20 101 112 2233' });
     }, { preconnect: () => {} });
+    const ownerToken = ['owner', 'tok', 'meta', 'health', '12345'].join('-');
     const agent = await createFableWhatsAppAgent({
       dataDir: ':memory:', autoConnect: false, capabilityAutopilotBrandId: 'store',
+      dashboardToken: ownerToken,
       transport: 'meta-cloud', metaCloud: { config: CONFIG, fetch: healthFetch }
     });
     try {
-      const status = await agent.app.request('/api/status');
+      const status = await agent.app.request('/api/status', {
+        headers: { Authorization: `Bearer ${ownerToken}` }
+      });
       expect(status.status).toBe(200);
       const payload: unknown = await status.json();
       expect(payload).toMatchObject({
@@ -139,6 +143,19 @@ describe('B2 Meta runtime composition', () => {
     } finally {
       await closeTestRuntime(agent);
     }
+    // When dashboardToken is unset, /api/status must omit metaPhoneHealth so unauthenticated callers cannot read it.
+    const unauthAgent = await createFableWhatsAppAgent({
+      dataDir: ':memory:', autoConnect: false, capabilityAutopilotBrandId: 'store',
+      transport: 'meta-cloud', metaCloud: { config: CONFIG, fetch: healthFetch }
+    });
+    try {
+      const unauthStatus = await unauthAgent.app.request('/api/status');
+      expect(unauthStatus.status).toBe(200);
+      const unauthPayload: unknown = await unauthStatus.json();
+      expect(unauthPayload).not.toHaveProperty('metaPhoneHealth');
+    } finally {
+      await closeTestRuntime(unauthAgent);
+    }
   });
 
   test('status health carries freshness and surfaces quality transitions (#413 max pass)', async () => {
@@ -149,12 +166,16 @@ describe('B2 Meta runtime composition', () => {
         ? Response.json({ whatsapp_business_manager_messaging_limit: 'TIER_1K' })
         : Response.json({ quality_rating: quality, display_phone_number: '+20 101 112 2233' });
     }, { preconnect: () => {} });
+    const ownerToken = ['owner', 'tok', 'meta', 'fresh', '12345'].join('-');
     const agent = await createFableWhatsAppAgent({
       dataDir: ':memory:', autoConnect: false, capabilityAutopilotBrandId: 'store',
+      dashboardToken: ownerToken,
       transport: 'meta-cloud', metaCloud: { config: CONFIG, fetch: healthFetch }
     });
     try {
-      const first: unknown = await (await agent.app.request('/api/status')).json();
+      const first: unknown = await (await agent.app.request('/api/status', {
+        headers: { Authorization: `Bearer ${ownerToken}` }
+      })).json();
       expect(first).toMatchObject({
         metaPhoneHealth: {
           state: 'fresh', stale: false, fetchedAtMs: expect.any(Number), messagingLimitState: 'reported'
@@ -176,12 +197,16 @@ describe('B2 Meta runtime composition', () => {
     const healthFetch = Object.assign(async () => new Response(JSON.stringify({
       error: { message: 'raw provider text', code: 190, error_subcode: 463, fbtrace_id: 'TraceStatus1' }
     }), { status: 400 }), { preconnect: () => {} });
+    const ownerToken = ['owner', 'tok', 'meta', 'unavail', '12345'].join('-');
     const agent = await createFableWhatsAppAgent({
       dataDir: ':memory:', autoConnect: false, capabilityAutopilotBrandId: 'store',
+      dashboardToken: ownerToken,
       transport: 'meta-cloud', metaCloud: { config: CONFIG, fetch: healthFetch }
     });
     try {
-      const payload: unknown = await (await agent.app.request('/api/status')).json();
+      const payload: unknown = await (await agent.app.request('/api/status', {
+        headers: { Authorization: `Bearer ${ownerToken}` }
+      })).json();
       expect(payload).toMatchObject({
         metaPhoneHealth: {
           unavailable: true, state: 'unavailable', classification: 'fix_config',
@@ -189,6 +214,50 @@ describe('B2 Meta runtime composition', () => {
         }
       });
       expect(JSON.stringify(payload)).not.toContain('raw provider text');
+    } finally {
+      await closeTestRuntime(agent);
+    }
+  });
+
+  test('POST /api/chats/:chatId/messages surfaces metaError on Meta send failure (#413)', async () => {
+    const failFetch = Object.assign(async () => new Response(JSON.stringify({
+      error: { code: 131026, fbtrace_id: 'TraceSendFail1', message: 'raw provider secret' }
+    }), { status: 400 }), { preconnect: () => {} });
+    const agent = await createFableWhatsAppAgent({
+      dataDir: ':memory:', autoConnect: false, capabilityAutopilotBrandId: 'store',
+      transport: 'meta-cloud', metaCloud: { config: CONFIG, fetch: failFetch }
+    });
+    try {
+      const phone = '201001112233';
+      const chatId = phone + '@s.whatsapp.net';
+      const signed = signedInbound('wamid.runtime-send-failure-1', phone, 'hi');
+      const inbound = await agent.app.request('/webhooks/meta', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-hub-signature-256': signed.signature },
+        body: signed.body
+      });
+      expect(inbound.status).toBe(200);
+      const res = await agent.app.request(`/api/chats/${encodeURIComponent(chatId)}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'hello' })
+      });
+      const body: unknown = await res.json();
+      expect({ status: res.status, body }).toMatchObject({
+        status: 202,
+        body: {
+          success: false,
+          state: 'failed',
+          metaError: {
+            code: 131026,
+            fbtraceId: 'TraceSendFail1',
+            classification: 'recipient',
+            nextAction: 'fix_recipient'
+          },
+          error: expect.any(String)
+        }
+      });
+      expect(JSON.stringify(body)).not.toContain('raw provider secret');
     } finally {
       await closeTestRuntime(agent);
     }

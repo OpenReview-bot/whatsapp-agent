@@ -126,6 +126,8 @@ function scrubDetails(value: unknown): string | undefined {
     return code <= 0x1f || (code >= 0x7f && code <= 0x9f) ? ' ' : ch;
   }).join('')
     .replace(/[A-Za-z0-9_-]{32,}/g, '…')
+    .replace(/(?:\+?\s*\(?\d[\d\s().-]{6,}\d)/g, (match) =>
+      match.replace(/\D/g, '').length >= 7 ? '…' : match)
     .replace(/\d{7,}/g, '…')
     .replace(/\s+/g, ' ')
     .trim()
@@ -192,8 +194,7 @@ const RECIPIENT_SUMMARIES: Record<number, string> = {
   131021: 'The recipient is not a valid WhatsApp user. Verify the phone number; retrying the same number will fail again.',
   131026: 'The message is undeliverable to this recipient (number not on WhatsApp, blocked, or unreachable). Retrying the same recipient will fail again.',
   131047: 'The 24-hour customer service window has closed for this recipient. Send an approved template message to re-engage.',
-  131051: 'Meta does not support this message type for the recipient. Send a supported type instead.',
-  131052: 'Meta could not download the media for this message. Check that the media URL is publicly reachable over HTTPS.'
+  131051: 'Meta does not support this message type for the recipient. Send a supported type instead.'
 };
 
 /** Classify a parsed Meta error and explain it in operator terms. */
@@ -293,6 +294,9 @@ export function explainMetaError(info: MetaErrorInfo): MetaErrorExplanation {
   if (code === 131009 || code === 100) {
     return build('fix_config', null, 'Meta rejected a request parameter as invalid. Check the configured IDs and the message parameters; retrying unchanged will fail again.');
   }
+  if (code === 131052) {
+    return build('fix_config', null, 'Meta could not download the media for this message. Check that the media URL is publicly reachable over HTTPS.');
+  }
 
   // Recipient-side failures.
   if (code !== undefined && RECIPIENT_SUMMARIES[code]) {
@@ -336,7 +340,7 @@ export function parseQualityRating(raw: unknown): MetaQualityRating {
 export function parseMessagingLimit(raw: unknown): MetaMessagingLimit | null {
   if (typeof raw !== 'string') return null;
   const value = raw.trim().toUpperCase();
-  if (value.includes('UNLIMITED')) return { kind: 'unlimited' };
+  if (value === 'UNLIMITED' || value === 'TIER_UNLIMITED') return { kind: 'unlimited' };
   const match = /^TIER_(\d+)(K)?$/.exec(value);
   if (!match) return null;
   const perDay = Number(match[1]) * (match[2] ? 1000 : 1);

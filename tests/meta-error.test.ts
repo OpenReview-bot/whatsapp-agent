@@ -242,6 +242,24 @@ describe('Meta next action + acceptance + retry decision (#413 max pass)', () =>
     expect(explain(133005).classification).toBe('fix_config');
     expect(explain(133005).field).toBe('phone_number_id');
     expect(explain(133006).classification).toBe('fix_config');
+    expect(explain(131052).classification).toBe('fix_config');
+    expect(explain(131052).nextAction).toBe('fix_configuration');
+  });
+
+  test('scrubDetails redacts formatted phone numbers and parseMessagingLimit rejects malformed unlimited strings', () => {
+    const parsed = parseMetaErrorEnvelope({
+      error: {
+        code: 131026,
+        error_data: { details: 'Failed for +20 100 111 2233 and (555) 123-4567' }
+      }
+    }, 400);
+    expect(parsed.details).not.toContain('100');
+    expect(parsed.details).not.toContain('555');
+    expect(parsed.details).not.toContain('2233');
+    expect(parsed.details).not.toContain('4567');
+    expect(parseMessagingLimit('UNLIMITED')).toEqual({ kind: 'unlimited' });
+    expect(parseMessagingLimit('TIER_UNLIMITED')).toEqual({ kind: 'unlimited' });
+    expect(parseMessagingLimit('NOT_UNLIMITED')).toBeNull();
   });
 });
 

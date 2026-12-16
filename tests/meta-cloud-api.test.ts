@@ -488,14 +488,32 @@ describe('Meta Cloud API phone health (#413)', () => {
   });
 
   test('a failing tier lookup does not fail the health check but is reported as unavailable', async () => {
-    const { fetcher } = fakeFetch((url) => url.includes('whatsapp_business_manager_messaging_limit')
+    const { fetcher, calls } = fakeFetch((url) => url.includes('whatsapp_business_manager_messaging_limit')
       ? Response.json({ error: { code: 100 } }, { status: 400 })
       : Response.json({ quality_rating: 'GREEN' }));
     const health = await client({ fetcher }).fetchPhoneHealth();
+    expect(calls.some((call) => call.url.includes('whatsapp_business_manager_messaging_limit'))).toBe(true);
     expect(health.qualityRating).toBe('GREEN');
     expect(health.messagingLimit).toBeNull();
     expect(health.messagingLimitState).toBe('unavailable');
     expect(health.messagingLimitUnavailable?.code).toBe(100);
+  });
+
+  test('oversized error bodies stop reading at the cap and fall back to HTTP status', async () => {
+    let chunksRead = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksRead += 1;
+        controller.enqueue(new Uint8Array(32_768).fill(65));
+      }
+    });
+    const { fetcher } = fakeFetch(() => new Response(stream, { status: 502 }));
+    const failure = await client({ fetcher }).fetchPhoneHealth().then(
+      () => { throw new Error('Expected health lookup to fail'); }, (error: unknown) => error
+    );
+    expect(failure).toBeInstanceOf(MetaCloudTransportError);
+    expect(chunksRead).toBeLessThanOrEqual(4);
+    expect(transportFailure(failure).metaError).toMatchObject({ httpStatus: 502, classification: 'retryable' });
   });
 
   test('a rejected health lookup throws the classified explanation', async () => {

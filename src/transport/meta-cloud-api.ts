@@ -155,11 +155,56 @@ function metaErrorSuffix(explanation: MetaErrorExplanation): string {
   return parts.length ? ` (${parts.join(', ')})` : '';
 }
 
-/** #413: explain a failed Graph response from its bounded body; unreadable bodies fall back to the HTTP status. */
+const MAX_ERROR_BODY_BYTES = 65_536;
+
+/** Read at most `maxBytes` from a Response body without materializing oversized payloads. */
+async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string | undefined> {
+  const declaredLength = Number(response.headers.get('content-length') ?? '');
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    try {
+      await response.body?.cancel();
+    } catch {
+      // Ignore cancellation errors on oversized responses.
+    }
+    return undefined;
+  }
+  const stream = response.body;
+  if (!stream) {
+    const text = await response.text();
+    return text.length <= maxBytes ? text : undefined;
+  }
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return undefined;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(combined);
+}
+
+/** #413: explain a failed Graph response from its bounded body; unreadable or oversized bodies fall back to the HTTP status. */
 async function explainFailedResponse(response: Response): Promise<MetaErrorExplanation> {
   let bodyText: string | undefined;
   try {
-    bodyText = await response.text();
+    bodyText = await readBoundedResponseText(response, MAX_ERROR_BODY_BYTES);
   } catch {
     bodyText = undefined;
   }

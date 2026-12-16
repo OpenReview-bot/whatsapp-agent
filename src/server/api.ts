@@ -516,7 +516,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
   // Status & Connection
   app.get('/api/status', async (c) => {
-    const metaPhoneHealth = await metaHealthPayload();
+    const metaPhoneHealth = isVerifiedDashboardOwner(c) ? await metaHealthPayload() : undefined;
     if (!deps.whatsappClient) {
       return c.json({
         state: 'disabled',
@@ -866,7 +866,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
         intentId: result.intent.id,
         state: result.intent.state,
         message: result.message,
-        needsReconciliation: result.intent.state === 'uncertain'
+        needsReconciliation: result.intent.state === 'uncertain',
+        ...(result.metaError ? { metaError: result.metaError, error: result.metaError.summary } : {})
       };
       return success ? c.json(payload) : c.json(payload, 202);
     } catch (error: unknown) {
@@ -895,7 +896,13 @@ export function createApiServer(deps: ApiDependencies): Hono {
         policyRevision: 1,
       });
       const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
-      const payload = { success, intentId: result.intent.id, state: result.intent.state, message: result.message };
+      const payload = {
+        success,
+        intentId: result.intent.id,
+        state: result.intent.state,
+        message: result.message,
+        ...(result.metaError ? { metaError: result.metaError, error: result.metaError.summary } : {})
+      };
       return c.json(payload, success ? 200 : 202);
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : String(error);
@@ -950,7 +957,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
         intentId: result.intent.id,
         state: result.intent.state,
         message: result.message,
-        needsReconciliation: result.intent.state === 'uncertain'
+        needsReconciliation: result.intent.state === 'uncertain',
+        ...(result.metaError ? { metaError: result.metaError, error: result.metaError.summary } : {})
       };
       return success ? c.json(payload) : c.json(payload, 202);
     } catch (error: unknown) {

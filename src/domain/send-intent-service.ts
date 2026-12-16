@@ -26,6 +26,7 @@ const draftIdOf = (sourceId: string) => sourceId.replace(/:part-\d+-of-\d+$/, ''
 export interface SendResult {
   intent: SendIntent;
   message?: ChatMessage;
+  metaError?: MetaErrorExplanation;
 }
 
 type SendText = (
@@ -454,7 +455,7 @@ export class SendIntentService {
           `meta_${metaError.classification}${metaError.code !== undefined ? `_${metaError.code}` : ''}`);
         if (failed) {
           this.notify(failed);
-          return this.result(failed);
+          return { ...this.result(failed), metaError };
         }
       }
       if ((explicitPreNetwork || metaDecision?.action === 'retry') && intent.actionKind === 'reaction') {
@@ -462,7 +463,7 @@ export class SendIntentService {
         const failed = ledger.failAttempt(intent.id, attempt.id, 'reaction_not_sent');
         if (failed) {
           this.notify(failed);
-          return this.result(failed);
+          return { ...this.result(failed), ...(metaError ? { metaError } : {}) };
         }
       }
       if (explicitPreNetwork || metaDecision?.action === 'retry') {
@@ -472,7 +473,7 @@ export class SendIntentService {
         const retry = ledger.preSendFailure(intent.id, attempt.id, retryAt, this.maxAttempts);
         if (retry) {
           this.notify(retry);
-          return this.result(retry);
+          return { ...this.result(retry), ...(metaError ? { metaError } : {}) };
         }
       }
       const uncertain = ledger.uncertain(
@@ -483,7 +484,7 @@ export class SendIntentService {
       if (uncertain) {
         this.observeStage(uncertain, 'sending', 'uncertain');
         this.notify(uncertain);
-        return this.result(uncertain);
+        return { ...this.result(uncertain), ...(metaError ? { metaError } : {}) };
       }
       // The durable store failed after a possible network call. Never send again here.
       throw error;
