@@ -100,7 +100,10 @@ function convertMarkdownTables(text: string): string {
               }
             }
             if (rowParts.length > 0) {
-              result.push(`• ${rowParts.join(" | ")}`);
+              // #335: a bullet row is the assistant-style list the register check flags. Each table row
+              // becomes one plain line, with the separator the text's own script uses.
+              const separator = /[\u0600-\u06FF]/.test(rowParts.join(" ")) ? "، " : ", ";
+              result.push(rowParts.join(separator));
             }
           }
         }
