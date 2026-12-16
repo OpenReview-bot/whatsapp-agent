@@ -513,6 +513,19 @@ export class MemoryStore {
     this.sqlite.checkpointAndVacuum();
   }
 
+  /** #452: per-table byte sizes with row counts and freelist share. */
+  getTableSizeBreakdown() {
+    return this.sqlite.getTableSizeBreakdown();
+  }
+
+  /** #452: one batched retention sweep over the operational ledgers. */
+  runRetentionSweep(
+    policy: Parameters<SqliteStore['runRetentionSweep']>[0],
+    options?: Parameters<SqliteStore['runRetentionSweep']>[1],
+  ) {
+    return this.sqlite.runRetentionSweep(policy, options);
+  }
+
   resetAll() {
     return this.sqlite.resetAll();
   }

@@ -62,6 +62,7 @@ import { PostgresLearningStore } from './persistence/postgres/learning-store';
 import { DataDirectoryUse } from './persistence/data-directory-use';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
+import { RetentionScheduler } from './persistence/retention-sweep';
 import { isAbsolute, join } from 'node:path';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
@@ -660,6 +661,21 @@ export async function createFableWhatsAppAgent(options: {
   const inboundRecoveryTimer = setInterval(recoverInboundJobs, 5000);
   inboundRecoveryTimer.unref();
 
+  // #452: retention lifecycle for the operational ledgers — a deferred boot
+  // sweep, then one batched sweep per policy interval (6h by default).
+  const retentionScheduler = new RetentionScheduler({
+    runSweep: (policy, sweepOptions) => memoryStore.runRetentionSweep(policy, sweepOptions),
+    diagnostics,
+    onVacuum: () => memoryStore.checkpointAndVacuum(),
+    onSweep: (report) => sse.broadcast('retention_sweep', {
+      ok: report.ok,
+      emptied: report.tables.reduce((sum, t) => sum + t.emptied, 0),
+      deleted: report.tables.reduce((sum, t) => sum + t.deleted, 0),
+      budgetExhausted: report.budgetExhausted,
+    }),
+  });
+  retentionScheduler.start();
+
   // WA-023: the Baileys wrapper exists only for the Baileys transport. Meta mode never
   // constructs it, in any profile.
   if (runtimeProfile.baileysWrapperEnabled(transportMode)) {
@@ -1113,6 +1129,7 @@ export async function createFableWhatsAppAgent(options: {
     moderatorAgent,
     sendIntents,
     diagnostics,
+    retention: retentionScheduler,
     sse,
     audioTranscriber,
     voiceSynthesizer,
@@ -1200,6 +1217,7 @@ export async function createFableWhatsAppAgent(options: {
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
     clearInterval(inboundRecoveryTimer);
     clearInterval(broadcastFollowUpTimer);
+    retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();
     proactiveAbort?.abort();
     // WA-008: drain and retry outstanding learning-state writes before closing stores.
@@ -1231,6 +1249,7 @@ export async function createFableWhatsAppAgent(options: {
   const unregSchedulers = defaultLifecycle.register('schedulers', 'stop_ingestion', async () => {
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
     clearInterval(broadcastFollowUpTimer);
+    retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();
     proactiveAbort?.abort();
   });

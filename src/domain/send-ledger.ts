@@ -85,6 +85,12 @@ export interface SendIntent extends SendIntentInput {
   leaseExpiresAt?: number;
   createdAt: number;
   updatedAt: number;
+  /**
+   * #452: set when retention emptied this terminal intent's payload (text,
+   * sticker bytes, template parameters). The row, its hash and its delivery
+   * state survive; only the content is gone.
+   */
+  payloadRedactedAt?: number;
 }
 
 export interface SendAttempt {
@@ -321,16 +327,29 @@ export class SendLedger {
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
     const { text, stickerBase64, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team } = data;
+    // #452: a retention-emptied terminal intent keeps its row, hash and state
+    // but loses text/sticker/template content. The marker is the only thing
+    // that relaxes payload validation, and only in the emptying direction:
+    // a redacted sticker must have no bytes, a redacted reaction empty text.
+    // An erased payload ({"erased":true}) has no text at all and still fails.
+    const payloadRedactedAt = typeof data.retentionEmptiedAt === 'number' && Number.isFinite(data.retentionEmptiedAt)
+      ? data.retentionEmptiedAt
+      : undefined;
+    const stickerInvalid = actionKind === 'sticker'
+      ? sourceKind !== 'ui' || (payloadRedactedAt === undefined ? !decodeStickerBase64(stickerBase64) : stickerBase64 !== undefined)
+      : stickerBase64 !== undefined;
+    const reactionInvalid = actionKind === 'reaction' && payloadRedactedAt === undefined
+      && (typeof text !== 'string' || !isValidReaction(text, typeof replyToMessageId === 'string' ? replyToMessageId : undefined));
     if (typeof text !== 'string' ||
         (stickerBase64 !== undefined && typeof stickerBase64 !== 'string') ||
-        (actionKind === 'sticker' ? (sourceKind !== 'ui' || !decodeStickerBase64(stickerBase64)) : stickerBase64 !== undefined) ||
+        stickerInvalid ||
+        reactionInvalid ||
         (replyToMessageId !== undefined && typeof replyToMessageId !== 'string') ||
         (simulatedDelayMs !== undefined && typeof simulatedDelayMs !== 'number') ||
         (recipientBinding !== undefined && !isRecipientBinding(recipientBinding)) ||
         (template !== undefined && !isTemplate(template)) ||
         (templateEligibility !== undefined && !isTemplateEligibility(templateEligibility)) ||
-        (sourceKind === 'team' ? !isTeamSendProvenance(team) : team !== undefined) ||
-        (actionKind === 'reaction' && !isValidReaction(text, typeof replyToMessageId === 'string' ? replyToMessageId : undefined))) {
+        (sourceKind === 'team' ? !isTeamSendProvenance(team) : team !== undefined)) {
       throw new Error('Invalid send intent payload');
     }
     const intent: SendIntent = {
@@ -354,7 +373,8 @@ export class SendLedger {
       nextAttemptAt: readNumber(row, 'next_attempt_at'),
       leaseExpiresAt: row.lease_expires_at === null ? undefined : readNumber(row, 'lease_expires_at'),
       createdAt: readNumber(row, 'created_at'),
-      updatedAt: readNumber(row, 'updated_at')
+      updatedAt: readNumber(row, 'updated_at'),
+      ...(payloadRedactedAt === undefined ? {} : { payloadRedactedAt })
     };
     if (sourceKind === 'team' && (!isTeamTextInput(intent) || teamApprovalDigest(intent) !== intent.payloadHash)) {
       throw new Error('Invalid persisted team intent');

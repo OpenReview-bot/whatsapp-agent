@@ -32,6 +32,14 @@ import { GROUP_POLICIES } from './types';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { dataFilePath } from '../persistence/sqlite/data-files';
+import type { ResolvedRetentionPolicy } from '../persistence/retention-policy';
+import {
+  collectStorageSizes,
+  runRetentionSweep as runRetentionSweepOnDb,
+  type RetentionSweepOptions,
+  type RetentionSweepReport,
+  type StorageSizes,
+} from '../persistence/retention-sweep';
 
 const STATUS_RANK: Record<NonNullable<ChatMessage['status']>, number> = {
   pending: 0,
@@ -1253,6 +1261,16 @@ export class SqliteStore {
         logEvent('warn', 'sqlite_vacuum_failed', { error: describeErrorDetail(err) });
       }
     }
+  }
+
+  /** #452: per-table byte sizes (dbstat, indexes folded in) with row counts and freelist share. */
+  getTableSizeBreakdown(): StorageSizes {
+    return collectStorageSizes(this.db);
+  }
+
+  /** #452: one batched retention sweep over the operational ledgers. */
+  runRetentionSweep(policy: ResolvedRetentionPolicy, options: RetentionSweepOptions = {}): RetentionSweepReport {
+    return runRetentionSweepOnDb(this.db, policy, options);
   }
 
   /**

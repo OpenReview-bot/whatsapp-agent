@@ -48,6 +48,8 @@ async function doctor(flags: string[]) {
     openStorage: () => new MemoryStore({ dataDir }).listChats().length,
     // WA-011: prove a write commits instead of trusting a stats read.
     testStorageWrite: () => new MemoryStore({ dataDir }).verifyWriteCommit(),
+    // #452: per-table sizes for the retention growth warning.
+    storageSize: () => new MemoryStore({ dataDir }).getTableSizeBreakdown(),
     baileysPatched: () => {
       try {
         const content = readFileSync('./node_modules/@whiskeysockets/baileys/lib/Utils/validate-connection.js', 'utf8');
