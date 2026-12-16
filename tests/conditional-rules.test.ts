@@ -157,3 +157,18 @@ describe('a condition written at the front of a stored rule (#321)', () => {
     expect(selectRules(rules, { text: 'صباح الخير' }).injected).toEqual([]);
   });
 });
+
+describe('the rule block a conditional workbook produces (#321)', () => {
+  it('names each rule by its id once the workbook has a condition', () => {
+    const rules = rulesFromEnforcedRules(['[when: استرجاع] لا تذكر مدة الاسترجاع', 'لا تخترع أسعاراً']);
+    const block = formatRuleBlock(rules, selectRules(rules, { text: 'عايز استرجاع' }));
+    expect(block).toContain('1. (wb-1) لا تذكر مدة الاسترجاع');
+    expect(block).toContain('2. (wb-2) لا تخترع أسعاراً');
+  });
+
+  it('leaves a workbook of always-on rules exactly as it was, with no ids', () => {
+    const rules = rulesFromEnforcedRules(['rule one', 'rule two']);
+    const block = formatRuleBlock(rules, selectRules(rules, { text: 'anything' }));
+    expect(block).toBe('🛡️ [Enforced Execution Rules]:\n1. rule one\n2. rule two');
+  });
+});

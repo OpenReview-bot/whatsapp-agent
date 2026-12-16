@@ -167,11 +167,17 @@ export function rulesFromEnforcedRules(rules: readonly string[]): ConditionalRul
   return rules.map((rule, index) => parseRuleText(rule, `wb-${index + 1}`));
 }
 
-/** The enforced-rule block built from the rules this turn actually gets, in selection order. */
+/**
+ * The enforced-rule block built from the rules this turn actually gets, in selection order. A workbook
+ * that has any conditional rule shows each rule's id, so the owner can match the block to the trace and
+ * the numbers stop being the only handle; a workbook of always-on rules is rendered exactly as before.
+ */
 export function formatRuleBlock(rules: readonly ConditionalRule[], selection: RuleSelection): string {
   const injected = injectedRules(rules, selection);
   if (injected.length === 0) return '';
-  return `🛡️ [Enforced Execution Rules]:\n${injected.map((rule, index) => `${index + 1}. ${rule.action}`).join('\n')}`;
+  const withIds = rules.some((rule) => rule.condition.always !== true);
+  const lines = injected.map((rule, index) => `${index + 1}. ${withIds ? `(${rule.id}) ` : ''}${rule.action}`);
+  return `🛡️ [Enforced Execution Rules]:\n${lines.join('\n')}`;
 }
 
 /** The trace a decision records for a turn: which rules it was matched against, which were injected. */
