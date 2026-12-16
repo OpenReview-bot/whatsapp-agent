@@ -42,6 +42,7 @@ import { planVoiceDesign } from './ai/voice-design-planner';
 import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
+import { assertTrustedProxyRequiresToken } from './server/host-pinning';
 import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
 import { isWhatsAppServiceChat } from './transport/service-chats';
 import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent } from './transport/meta-cloud-api';
@@ -77,6 +78,8 @@ export async function createFableWhatsAppAgent(options: {
   baileys?: Pick<Extract<WhatsAppSocketOptions,{socketFactory:unknown}>,'socketFactory'|'authStateFactory'|'versionProvider'>;
   capabilityToken?: string;
   dashboardToken?: string;
+  /** #442: bind host pinned alongside loopback/configured hosts. Defaults to HOST env. */
+  bindHost?: string;
   capabilityAutopilotBrandId?: string;
   capabilityModel?: Pick<GeminiClient,'generateContent'>;
   transport?: 'baileys' | 'meta-cloud';
@@ -1078,6 +1081,7 @@ export async function createFableWhatsAppAgent(options: {
     fablePatchPlanner: (brief, current) => planFablePatch(geminiClient, brief, current),
     funnelEngine,
     dashboardToken,
+    bindHost: options.bindHost ?? process.env.HOST,
     teamCoordinatorProductionHost: productionHost,
     ...productionReadScope,
     dualMemoryManager,
@@ -1244,11 +1248,12 @@ export async function createFableWhatsAppAgent(options: {
 if (import.meta.main) {
   const host = process.env.HOST || '127.0.0.1';
   assertSafeDashboardBind(host, process.env.AGENT_DASHBOARD_TOKEN ?? '');
+  assertTrustedProxyRequiresToken(process.env);
   const attachConfig = readRuntimeAttachConfig(process.env);
   defaultLifecycle.attachSignalHandlers();
   try {
     await bootWithRuntimeAttach(attachConfig, defaultLifecycle, async (attachPort, registerRuntimeReadMcp) => {
-      const agent = await createFableWhatsAppAgent({ autoConnect: true, registerRuntimeReadMcp });
+      const agent = await createFableWhatsAppAgent({ autoConnect: true, registerRuntimeReadMcp, bindHost: host });
       const server = Bun.serve({
         fetch: agent.app.fetch,
         port: agent.port,
