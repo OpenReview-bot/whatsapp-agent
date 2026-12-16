@@ -39,6 +39,7 @@ import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-r
 import { registerTeamCoordinatorMutationRoutes, type TeamCoordinatorMutationConfig } from './team-coordinator-mutation-routes';
 import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
 import type { CapabilityEngine } from '../agent/capabilities-api';
+import { executeApprovedPlannerAction, PLANNER_DRAFT_SERVER } from '../agent/bounded-planner';
 import { executeApprovedHarnessTool } from '../agent/approved-tool-execution';
 import { createMcpHttpHandler, registerMcpHttpRoute, type McpHttpRouteDeps } from '../mcp/http-endpoint';
 import type { RuntimeReadMcpHandler } from './runtime-attach';
@@ -1092,9 +1093,22 @@ export function createApiServer(deps: ApiDependencies): Hono {
       (body.asVoice !== undefined ? Boolean(body.asVoice) : Boolean(draft.sendAsVoiceNote));
 
     if (draft.toolCall && draft.status === 'pending') {
+      // #447: a held customer-lane planner write executes through the planner's
+      // journaled registry, never the external MCP manager. Fail-closed: an
+      // unconfirmed outcome leaves the draft pending and sends nothing.
+      if (draft.toolCall.serverName === PLANNER_DRAFT_SERVER) {
+        if (!deps.capabilities?.planner) {
+          return c.json({ error: 'Planner is not configured to execute the held action' }, 503);
+        }
+        try {
+          const executed = await executeApprovedPlannerAction(deps.capabilities.planner, draft);
+          if (!replyText.trim()) replyText = executed.followUpText;
+        } catch (err) {
+          return c.json({ error: err instanceof Error ? err.message : 'Held planner action failed' }, 502);
+        }
       // #439: harness tool drafts execute through the tool registry in the owner
       // lane; only external MCP drafts go to the MCP client manager.
-      if (draft.toolCall.serverName === 'harness') {
+      } else if (draft.toolCall.serverName === 'harness') {
         if (!deps.capabilities?.registry) {
           return c.json({ error: 'Harness tool registry is not configured to execute tool draft' }, 503);
         }

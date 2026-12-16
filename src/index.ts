@@ -238,7 +238,9 @@ export async function createFableWhatsAppAgent(options: {
     registry: capabilities.registry,
     dataDir,
     brandId,
-    env: options.plannerEnv ?? process.env
+    env: options.plannerEnv ?? process.env,
+    // #447: held customer-lane writes surface as owner preview drafts.
+    memoryStore
   });
 
   let whatsappClient: WhatsAppSocketClient | undefined;
