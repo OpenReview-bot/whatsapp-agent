@@ -231,6 +231,7 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
     '/api/funnel/',
     '/api/brands/',
     '/api/agent/',
+    '/api/public/agenda/',
     '/api/v1/',
     '/api/health',
     '/api/healthz',

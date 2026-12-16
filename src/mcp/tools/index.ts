@@ -1,4 +1,5 @@
 import type { McpToolDefinition } from '../tool-registry';
+import { agendaTools } from './agenda';
 import { brandBrainTools } from './brand-brain';
 import { broadcastTools } from './broadcasts';
 import { chatsExtendedTools } from './chats-extended';
@@ -11,6 +12,7 @@ import { teamAndTaskMcpTools } from './team-and-tasks';
 import { workspaceAndOpsTools } from './workspace-and-ops';
 
 export const extendedMcpTools: McpToolDefinition[] = [
+  ...agendaTools,
   ...settingsTools,
   ...chatsExtendedTools,
   ...learningTools,

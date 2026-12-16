@@ -53,6 +53,8 @@ import { handleGitHubWebhook } from './github-webhook';
 import { cleanWorkspaceData } from './workspace-cleaner';
 import { registerBroadcastRoutes } from './broadcast-routes';
 import { registerCrmRoutes } from '../crm/crm-routes';
+import { getSharedBookingService } from '../agenda';
+import { registerAgendaRoutes } from '../agenda/agenda-routes';
 import { BroadcastComposer } from '../agent/broadcast-composer';
 import { BroadcastOrchestrator } from '../agent/broadcast-orchestrator';
 import type { DualMemoryManager } from '../domain/learning-memory';
@@ -1976,6 +1978,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     trafficRadar,
   });
   registerFounderRoutes(app);
+  registerAgendaRoutes(app, { booking: getSharedBookingService(getWorkspaceDataDir()) });
   registerFablePatchRoutes(app, {
     moderatorAgent: deps.moderatorAgent,
     dualMemoryManager: deps.dualMemoryManager,

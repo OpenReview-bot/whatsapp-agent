@@ -12,6 +12,7 @@ export type SSEEventType =
   | 'chat_updated'
   | 'message_reaction'
   | 'dossier_updated'
+  | 'agenda'
   | 'chat_deleted'
   | 'messages_cleared'
   | 'workspace_reset'

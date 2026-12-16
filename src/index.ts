@@ -15,6 +15,7 @@ import { ConflictMediator } from './agent/team-coordinator/executive/conflict-me
 import { FollowUpAutopilot } from './agent/team-coordinator/executive/followup-autopilot';
 import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
 import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
+import { getSharedBookingService } from './agenda';
 import { BroadcastComposer } from './agent/broadcast-composer';
 import { BroadcastOrchestrator } from './agent/broadcast-orchestrator';
 import { registerBroadcastTools } from './agent/broadcast-tools';
@@ -1060,6 +1061,22 @@ export async function createFableWhatsAppAgent(options: {
     void broadcastOrchestrator?.tickFollowUps().catch((err) => logEvent('warn', 'broadcast_followup_tick_failed', { error: describeError(err) }));
   }, 60_000);
   broadcastFollowUpTimer.unref();
+
+  // Agenda (#461): expire undecided holds, promote the waitlist, surface due
+  // reminders and no-shows. Actions broadcast over SSE; message delivery
+  // stays with the proactive scheduler / SendLedger path.
+  const agendaBooking = getSharedBookingService(dataDir === ':memory:' ? undefined : dataDir);
+  const agendaTickTimer = setInterval(() => {
+    try {
+      for (const action of agendaBooking.tick(Date.now())) {
+        logEvent('info', 'agenda_tick_action', { action: action.type, appointmentId: action.appointmentId });
+        sse.broadcast('agenda', action);
+      }
+    } catch (err) {
+      logEvent('warn', 'agenda_tick_failed', { error: describeError(err) });
+    }
+  }, 60_000);
+  agendaTickTimer.unref();
 
   // Initialize Scatter-Gather Funnel Engine (WA-023: only when the profile enables it)
   const funnelEngine = runtimeProfile.funnelEnabled ? createDefaultFunnelEngine({ port }) : undefined;
