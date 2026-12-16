@@ -3,9 +3,14 @@ import { randomUUID } from 'node:crypto';
 import type { ContactStage } from '../domain/types';
 import { extractApiKeyPrefix, generateScopedApiKey, isApiScope, verifyApiKeyHash } from './api-keys';
 import {
+  classifyWebhookFailure,
   deliverWebhookEvent,
   generateWebhookSecret,
   isWebhookEvent,
+  nextWebhookRetryDelayMs,
+  WEBHOOK_BREAKER_THRESHOLD,
+  WEBHOOK_CLAIM_LEASE_MS,
+  WEBHOOK_MAX_QUEUE_AGE_MS,
   type WebhookDnsLookup,
 } from './webhook-dispatcher';
 import type { GuardedSender } from '../security/ssrf-guard';
@@ -18,11 +23,14 @@ import type {
   CrmTag,
   QuickReply,
   ScopedApiKeyRecord,
+  WebhookAlert,
+  WebhookAlertKind,
   WebhookDeliveryLog,
+  WebhookDeliveryState,
   WebhookEndpoint,
   WebhookEventName,
 } from './types';
-import { runMigrations } from '../persistence/sqlite/migrations';
+import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
 
 function parseJsonUnknown(raw: string | null | undefined): unknown {
   if (!raw) return undefined;
@@ -97,12 +105,98 @@ function optStr(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+export interface WebhookDrainSummary {
+  attempted: number;
+  delivered: number;
+  failed: number;
+  dead: number;
+  expired: number;
+  skippedPaused: number;
+  logs: WebhookDeliveryLog[];
+}
+
+export interface WebhookDrainOptions {
+  now?: number;
+  limit?: number;
+  fetchImpl?: typeof fetch;
+  lookupImpl?: WebhookDnsLookup;
+  senderImpl?: GuardedSender;
+  random?: () => number;
+  endpointId?: string;
+  deliveryIds?: readonly string[];
+}
+
+const DELIVERY_STATES: ReadonlySet<WebhookDeliveryState> = new Set(['pending', 'failed', 'delivered', 'dead']);
+
+function deliveryStateOf(raw: unknown, ok: boolean): WebhookDeliveryState {
+  return DELIVERY_STATES.has(raw as WebhookDeliveryState) ? (raw as WebhookDeliveryState) : ok ? 'delivered' : 'dead';
+}
+
 export class CrmStore {
+  /**
+   * Operator-alert sink for circuit-breaker trips and dead letters.
+   * The runtime wires this to its log/owner channel; alerts are always
+   * persisted in `crm_webhook_alerts` whether or not a sink is set.
+   */
+  onWebhookAlert: ((alert: WebhookAlert) => void) | undefined;
+
   constructor(
     private readonly db: Database,
     private readonly brandId = 'default',
   ) {
-    runMigrations(this.db, 'crm', [{ version: 1, name: 'baseline', up: () => this.initSchema() }]);
+    runMigrations(this.db, 'crm', [
+      { version: 1, name: 'baseline', up: () => this.initSchema() },
+      { version: 2, name: 'webhook-delivery-ledger', up: (database) => this.migrateWebhookLedger(database) },
+    ]);
+  }
+
+  /**
+   * #453: `crm_webhook_deliveries` becomes the durable delivery ledger.
+   * Legacy rows were single-shot attempts with no stored payload, so a
+   * legacy success is `delivered` and a legacy failure is `dead` (it
+   * cannot be redriven — the payload was never kept).
+   */
+  private migrateWebhookLedger(db: Database): void {
+    addColumnIfMissing(db, 'crm_webhook_deliveries', 'payload_json', 'payload_json TEXT');
+    addColumnIfMissing(db, 'crm_webhook_deliveries', 'chat_id', 'chat_id TEXT');
+    addColumnIfMissing(db, 'crm_webhook_deliveries', 'attempt_count', 'attempt_count INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing(db, 'crm_webhook_deliveries', 'next_attempt_at', 'next_attempt_at INTEGER');
+    addColumnIfMissing(db, 'crm_webhook_deliveries', 'state', "state TEXT NOT NULL DEFAULT 'dead'");
+    addColumnIfMissing(db, 'crm_webhook_deliveries', 'last_error', 'last_error TEXT');
+    addColumnIfMissing(db, 'crm_webhook_deliveries', 'claim_token', 'claim_token TEXT');
+    addColumnIfMissing(db, 'crm_webhook_deliveries', 'claim_until', 'claim_until INTEGER');
+    addColumnIfMissing(db, 'crm_webhook_deliveries', 'enqueued_at', 'enqueued_at INTEGER');
+    addColumnIfMissing(db, 'crm_webhook_deliveries', 'delivered_at', 'delivered_at INTEGER');
+    addColumnIfMissing(db, 'crm_webhook_deliveries', 'updated_at', 'updated_at INTEGER');
+    db.run(
+      `UPDATE crm_webhook_deliveries
+       SET state = CASE WHEN ok = 1 THEN 'delivered' ELSE 'dead' END,
+           attempt_count = CASE WHEN attempt_count = 0 THEN 1 ELSE attempt_count END,
+           last_error = COALESCE(last_error, error),
+           enqueued_at = COALESCE(enqueued_at, created_at),
+           delivered_at = CASE WHEN ok = 1 THEN COALESCE(delivered_at, created_at) ELSE delivered_at END,
+           updated_at = COALESCE(updated_at, created_at)`,
+    );
+    db.run(
+      `CREATE INDEX IF NOT EXISTS idx_crm_webhook_deliveries_due
+       ON crm_webhook_deliveries(brand_id, state, next_attempt_at)`,
+    );
+    addColumnIfMissing(db, 'crm_webhook_endpoints', 'paused_at', 'paused_at INTEGER');
+    addColumnIfMissing(db, 'crm_webhook_endpoints', 'paused_reason', 'paused_reason TEXT');
+    addColumnIfMissing(db, 'crm_webhook_endpoints', 'last_success_at', 'last_success_at INTEGER');
+    db.run(`
+      CREATE TABLE IF NOT EXISTS crm_webhook_alerts (
+        id TEXT PRIMARY KEY,
+        brand_id TEXT NOT NULL,
+        endpoint_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        message TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        resolved_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_crm_webhook_alerts_ep
+        ON crm_webhook_alerts(brand_id, endpoint_id, kind, resolved_at);
+    `);
   }
 
   private initSchema(): void {
@@ -640,22 +734,40 @@ export class CrmStore {
 
   // --- Outbound Webhooks ---
 
-  listWebhooks(): WebhookEndpoint[] {
-    const rows = this.db
-      .query<Record<string, unknown>, [string]>(
-        `SELECT id, url, events_json, enabled, failure_count, last_triggered_at, created_at
-         FROM crm_webhook_endpoints WHERE brand_id = ? ORDER BY created_at DESC LIMIT 100`,
-      )
-      .all(this.brandId);
-    return rows.map((r) => ({
+  private endpointFromRow(r: Record<string, unknown>): WebhookEndpoint {
+    return {
       id: String(r.id),
       url: String(r.url),
       events: decodeStringArray(String(r.events_json)).filter(isWebhookEvent),
       enabled: Number(r.enabled) === 1,
       failureCount: Number(r.failure_count ?? 0),
+      paused: r.paused_at !== null && r.paused_at !== undefined,
+      pausedReason: optStr(r.paused_reason),
+      pausedAt: r.paused_at !== null && r.paused_at !== undefined ? Number(r.paused_at) : undefined,
       lastTriggeredAt: r.last_triggered_at !== null && r.last_triggered_at !== undefined ? Number(r.last_triggered_at) : undefined,
+      lastSuccessAt: r.last_success_at !== null && r.last_success_at !== undefined ? Number(r.last_success_at) : undefined,
       createdAt: Number(r.created_at),
-    }));
+    };
+  }
+
+  listWebhooks(): WebhookEndpoint[] {
+    const rows = this.db
+      .query<Record<string, unknown>, [string]>(
+        `SELECT id, url, events_json, enabled, failure_count, paused_at, paused_reason, last_triggered_at, last_success_at, created_at
+         FROM crm_webhook_endpoints WHERE brand_id = ? ORDER BY created_at DESC LIMIT 100`,
+      )
+      .all(this.brandId);
+    return rows.map((r) => this.endpointFromRow(r));
+  }
+
+  getWebhook(id: string): WebhookEndpoint | null {
+    const row = this.db
+      .query<Record<string, unknown>, [string, string]>(
+        `SELECT id, url, events_json, enabled, failure_count, paused_at, paused_reason, last_triggered_at, last_success_at, created_at
+         FROM crm_webhook_endpoints WHERE brand_id = ? AND id = ? LIMIT 1`,
+      )
+      .get(this.brandId, id);
+    return row ? this.endpointFromRow(row) : null;
   }
 
   createWebhook(url: string, events: WebhookEventName[]): { endpoint: WebhookEndpoint; secret: string } {
@@ -675,6 +787,7 @@ export class CrmStore {
         events,
         enabled: true,
         failureCount: 0,
+        paused: false,
         createdAt: now,
       },
       secret,
@@ -684,94 +797,450 @@ export class CrmStore {
   deleteWebhook(id: string): boolean {
     const tx = this.db.transaction(() => {
       this.db.query(`DELETE FROM crm_webhook_deliveries WHERE brand_id = ? AND endpoint_id = ?`).run(this.brandId, id);
+      this.db.query(`DELETE FROM crm_webhook_alerts WHERE brand_id = ? AND endpoint_id = ?`).run(this.brandId, id);
       const res = this.db.query(`DELETE FROM crm_webhook_endpoints WHERE brand_id = ? AND id = ?`).run(this.brandId, id);
       return res.changes > 0;
     });
     return tx();
   }
 
-  listWebhookDeliveries(endpointId: string, limit = 30): WebhookDeliveryLog[] {
-    const rows = this.db
-      .query<Record<string, unknown>, [string, string, number]>(
-        `SELECT id, endpoint_id, event, status_code, ok, error, duration_ms, created_at
-         FROM crm_webhook_deliveries WHERE brand_id = ? AND endpoint_id = ? ORDER BY created_at DESC LIMIT ?`,
-      )
-      .all(this.brandId, endpointId, Math.min(Math.max(1, limit), 100));
-    return rows.map((r) => ({
+  private deliveryFromRow(r: Record<string, unknown>): WebhookDeliveryLog {
+    const ok = Number(r.ok) === 1;
+    const payload = parseJsonUnknown(typeof r.payload_json === 'string' ? r.payload_json : undefined);
+    return {
       id: String(r.id),
       endpointId: String(r.endpoint_id),
       event: String(r.event),
       statusCode: r.status_code !== null && r.status_code !== undefined ? Number(r.status_code) : undefined,
-      ok: Number(r.ok) === 1,
+      ok,
       error: optStr(r.error),
       durationMs: Number(r.duration_ms ?? 0),
       createdAt: Number(r.created_at),
+      state: deliveryStateOf(r.state, ok),
+      attemptCount: Number(r.attempt_count ?? 0),
+      nextAttemptAt: r.next_attempt_at !== null && r.next_attempt_at !== undefined ? Number(r.next_attempt_at) : undefined,
+      lastError: optStr(r.last_error) ?? optStr(r.error),
+      payload: isRecord(payload) ? payload : undefined,
+      deliveredAt: r.delivered_at !== null && r.delivered_at !== undefined ? Number(r.delivered_at) : undefined,
+      updatedAt: r.updated_at !== null && r.updated_at !== undefined ? Number(r.updated_at) : undefined,
+    };
+  }
+
+  private static readonly DELIVERY_COLUMNS =
+    'id, endpoint_id, event, status_code, ok, error, duration_ms, created_at, payload_json, attempt_count, next_attempt_at, state, last_error, delivered_at, updated_at';
+
+  listWebhookDeliveries(endpointId: string, limit = 30): WebhookDeliveryLog[] {
+    const rows = this.db
+      .query<Record<string, unknown>, [string, string, number]>(
+        `SELECT ${CrmStore.DELIVERY_COLUMNS}
+         FROM crm_webhook_deliveries WHERE brand_id = ? AND endpoint_id = ? ORDER BY created_at DESC LIMIT ?`,
+      )
+      .all(this.brandId, endpointId, Math.min(Math.max(1, limit), 100));
+    return rows.map((r) => this.deliveryFromRow(r));
+  }
+
+  getWebhookDelivery(deliveryId: string): WebhookDeliveryLog | null {
+    const row = this.db
+      .query<Record<string, unknown>, [string, string]>(
+        `SELECT ${CrmStore.DELIVERY_COLUMNS} FROM crm_webhook_deliveries WHERE brand_id = ? AND id = ? LIMIT 1`,
+      )
+      .get(this.brandId, deliveryId);
+    return row ? this.deliveryFromRow(row) : null;
+  }
+
+  listWebhookAlerts(limit = 50): WebhookAlert[] {
+    const rows = this.db
+      .query<Record<string, unknown>, [string, number]>(
+        `SELECT id, endpoint_id, kind, message, created_at, resolved_at
+         FROM crm_webhook_alerts WHERE brand_id = ? ORDER BY created_at DESC LIMIT ?`,
+      )
+      .all(this.brandId, Math.min(Math.max(1, limit), 200));
+    return rows.map((r) => ({
+      id: String(r.id),
+      endpointId: String(r.endpoint_id),
+      kind: (r.kind === 'circuit_open' ? 'circuit_open' : 'dead_letter') as WebhookAlertKind,
+      message: String(r.message),
+      createdAt: Number(r.created_at),
+      resolvedAt: r.resolved_at !== null && r.resolved_at !== undefined ? Number(r.resolved_at) : undefined,
     }));
   }
 
+  /**
+   * Persist one delivery row per subscribed endpoint, in a transaction,
+   * before any network call. This is the outbox write: once it returns,
+   * process death cannot lose the event — the drain sweep owns delivery.
+   */
+  enqueueWebhookEvent(
+    event: string,
+    payload: Record<string, unknown>,
+    { endpointId, now = Date.now() }: { endpointId?: string; now?: number } = {},
+  ): WebhookDeliveryLog[] {
+    const rows = this.db
+      .query<Record<string, unknown>, [string]>(
+        `SELECT id, events_json FROM crm_webhook_endpoints WHERE brand_id = ? AND enabled = 1 LIMIT 50`,
+      )
+      .all(this.brandId);
+    const payloadJson = JSON.stringify(payload);
+    const chatId = typeof payload.chatId === 'string' ? payload.chatId : null;
+    const insert = this.db.query(
+      `INSERT INTO crm_webhook_deliveries(id, brand_id, endpoint_id, event, status_code, ok, error, duration_ms, created_at, payload_json, chat_id, attempt_count, next_attempt_at, state, enqueued_at, updated_at)
+       VALUES(?, ?, ?, ?, NULL, 0, NULL, 0, ?, ?, ?, 0, ?, 'pending', ?, ?)`,
+    );
+    const logs: WebhookDeliveryLog[] = [];
+    const tx = this.db.transaction(() => {
+      for (const r of rows) {
+        const id = String(r.id);
+        if (endpointId && id !== endpointId) continue;
+        if (!endpointId && !decodeStringArray(String(r.events_json)).includes(event)) continue;
+        const deliveryId = randomUUID();
+        insert.run(deliveryId, this.brandId, id, event, now, payloadJson, chatId, now, now, now);
+        logs.push({
+          id: deliveryId,
+          endpointId: id,
+          event,
+          ok: false,
+          durationMs: 0,
+          createdAt: now,
+          state: 'pending',
+          attemptCount: 0,
+          nextAttemptAt: now,
+          payload,
+          updatedAt: now,
+        });
+      }
+    });
+    tx();
+    return logs;
+  }
+
+  private raiseWebhookAlert(endpointId: string, kind: WebhookAlertKind, message: string, now: number): void {
+    const existing = this.db
+      .query<{ id: string }, [string, string, string]>(
+        `SELECT id FROM crm_webhook_alerts WHERE brand_id = ? AND endpoint_id = ? AND kind = ? AND resolved_at IS NULL LIMIT 1`,
+      )
+      .get(this.brandId, endpointId, kind);
+    if (existing) return;
+    const alert: WebhookAlert = { id: randomUUID(), endpointId, kind, message, createdAt: now };
+    this.db
+      .query(`INSERT INTO crm_webhook_alerts(id, brand_id, endpoint_id, kind, message, created_at) VALUES(?, ?, ?, ?, ?, ?)`)
+      .run(alert.id, this.brandId, endpointId, kind, message, now);
+    try {
+      this.onWebhookAlert?.(alert);
+    } catch {
+      // An alert sink must never break delivery bookkeeping.
+    }
+  }
+
+  private resolveWebhookAlerts(endpointId: string, now: number): void {
+    this.db
+      .query(`UPDATE crm_webhook_alerts SET resolved_at = ? WHERE brand_id = ? AND endpoint_id = ? AND resolved_at IS NULL`)
+      .run(now, this.brandId, endpointId);
+  }
+
+  /** Deliveries queued past the 24h bound go dead (with one alert per endpoint). */
+  private expireStaleDeliveries(now: number): number {
+    const stale = this.db
+      .query<{ id: string; endpoint_id: string }, [string, number]>(
+        `SELECT id, endpoint_id FROM crm_webhook_deliveries
+         WHERE brand_id = ? AND state IN ('pending', 'failed') AND COALESCE(enqueued_at, created_at) < ? LIMIT 200`,
+      )
+      .all(this.brandId, now - WEBHOOK_MAX_QUEUE_AGE_MS);
+    if (stale.length === 0) return 0;
+    const tx = this.db.transaction(() => {
+      for (const row of stale) {
+        this.db
+          .query(
+            `UPDATE crm_webhook_deliveries
+             SET state = 'dead', next_attempt_at = NULL, claim_token = NULL, claim_until = NULL,
+                 last_error = 'Queued for over 24h without delivery', error = 'Queued for over 24h without delivery', updated_at = ?
+             WHERE id = ? AND state IN ('pending', 'failed')`,
+          )
+          .run(now, row.id);
+      }
+    });
+    tx();
+    for (const endpointId of new Set(stale.map((r) => r.endpoint_id))) {
+      this.raiseWebhookAlert(
+        endpointId,
+        'dead_letter',
+        'A webhook delivery waited over 24 hours without reaching its endpoint and was moved to the dead-letter state. Check the endpoint, then redrive the delivery from the CRM webhooks panel.',
+        now,
+      );
+    }
+    return stale.length;
+  }
+
+  /**
+   * Claim due rows under a lease (the SendLedger pattern): one atomic
+   * UPDATE stamps a claim token and counts the attempt, so a worker
+   * that dies mid-delivery leaves an expired lease the next sweep
+   * reclaims — and the stuck attempt still counts against the ladder.
+   */
+  private claimDueDeliveries(now: number, limit: number, opts: WebhookDrainOptions): Record<string, unknown>[] {
+    const token = randomUUID();
+    const filters: string[] = [
+      `d.brand_id = ?`,
+      `d.state IN ('pending', 'failed')`,
+      `d.next_attempt_at <= ?`,
+      `(d.claim_until IS NULL OR d.claim_until < ?)`,
+      `e.enabled = 1`,
+      `e.paused_at IS NULL`,
+    ];
+    const params: (string | number)[] = [this.brandId, now, now];
+    if (opts.endpointId) {
+      filters.push(`d.endpoint_id = ?`);
+      params.push(opts.endpointId);
+    }
+    if (opts.deliveryIds && opts.deliveryIds.length > 0) {
+      filters.push(`d.id IN (${opts.deliveryIds.map(() => '?').join(', ')})`);
+      params.push(...opts.deliveryIds);
+    }
+    this.db
+      .query(
+        `UPDATE crm_webhook_deliveries
+         SET claim_token = ?, claim_until = ?, attempt_count = attempt_count + 1, updated_at = ?
+         WHERE id IN (
+           SELECT d.id FROM crm_webhook_deliveries d
+           JOIN crm_webhook_endpoints e ON e.id = d.endpoint_id AND e.brand_id = d.brand_id
+           WHERE ${filters.join(' AND ')}
+           ORDER BY d.next_attempt_at ASC LIMIT ?
+         )`,
+      )
+      .run(token, now + WEBHOOK_CLAIM_LEASE_MS, now, ...params, limit);
+    return this.db
+      .query<Record<string, unknown>, [string, string]>(
+        `SELECT d.${CrmStore.DELIVERY_COLUMNS.split(', ').join(', d.')}, e.url AS ep_url, e.secret AS ep_secret
+         FROM crm_webhook_deliveries d
+         JOIN crm_webhook_endpoints e ON e.id = d.endpoint_id AND e.brand_id = d.brand_id
+         WHERE d.brand_id = ? AND d.claim_token = ? ORDER BY d.next_attempt_at ASC`,
+      )
+      .all(this.brandId, token);
+  }
+
+  private settleDeliveryAttempt(
+    row: Record<string, unknown>,
+    result: { ok: boolean; statusCode?: number; error?: string; blockReason?: string; retryAfterMs?: number; durationMs: number },
+    now: number,
+    random: () => number,
+  ): WebhookDeliveryState {
+    const deliveryId = String(row.id);
+    const endpointId = String(row.endpoint_id);
+    const attemptCount = Number(row.attempt_count ?? 1);
+    let state: WebhookDeliveryState = 'failed';
+    const tx = this.db.transaction(() => {
+      if (result.ok) {
+        state = 'delivered';
+        this.db
+          .query(
+            `UPDATE crm_webhook_deliveries
+             SET state = 'delivered', ok = 1, status_code = ?, error = NULL, last_error = NULL, duration_ms = ?,
+                 next_attempt_at = NULL, claim_token = NULL, claim_until = NULL, delivered_at = ?, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(result.statusCode ?? null, result.durationMs, now, now, deliveryId);
+        this.db
+          .query(
+            `UPDATE crm_webhook_endpoints SET last_triggered_at = ?, last_success_at = ?, failure_count = 0 WHERE id = ?`,
+          )
+          .run(now, now, endpointId);
+        this.resolveWebhookAlerts(endpointId, now);
+        return;
+      }
+      const failureClass = classifyWebhookFailure(
+        result.statusCode,
+        result.blockReason as Parameters<typeof classifyWebhookFailure>[1],
+      );
+      const delay =
+        failureClass === 'permanent'
+          ? undefined
+          : nextWebhookRetryDelayMs(attemptCount, { retryAfterMs: result.retryAfterMs, random });
+      state = delay === undefined ? 'dead' : 'failed';
+      this.db
+        .query(
+          `UPDATE crm_webhook_deliveries
+           SET state = ?, ok = 0, status_code = ?, error = ?, last_error = ?, duration_ms = ?,
+               next_attempt_at = ?, claim_token = NULL, claim_until = NULL, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          state,
+          result.statusCode ?? null,
+          result.error ?? 'Webhook request failed',
+          result.error ?? 'Webhook request failed',
+          result.durationMs,
+          delay === undefined ? null : now + delay,
+          now,
+          deliveryId,
+        );
+      const updated = this.db
+        .query<{ failure_count: number; paused_at: number | null }, [number, string]>(
+          `UPDATE crm_webhook_endpoints SET last_triggered_at = ?, failure_count = failure_count + 1
+           WHERE id = ? RETURNING failure_count, paused_at`,
+        )
+        .get(now, endpointId);
+      const failureCount = updated?.failure_count ?? 0;
+      if (failureCount >= WEBHOOK_BREAKER_THRESHOLD && (updated?.paused_at === null || updated?.paused_at === undefined)) {
+        this.db
+          .query(`UPDATE crm_webhook_endpoints SET paused_at = ?, paused_reason = 'circuit_breaker' WHERE id = ?`)
+          .run(now, endpointId);
+        this.raiseWebhookAlert(
+          endpointId,
+          'circuit_open',
+          `Webhook delivery to this endpoint failed ${failureCount} times in a row, so deliveries are paused. Fix the endpoint, then resume it from the CRM webhooks panel — the first delivery after resuming is a probe.`,
+          now,
+        );
+      }
+      if (state === 'dead') {
+        this.raiseWebhookAlert(
+          endpointId,
+          'dead_letter',
+          'A webhook delivery could not be delivered and is now in the dead-letter state. Check the endpoint, then redrive the delivery from the CRM webhooks panel.',
+          now,
+        );
+      }
+    });
+    tx();
+    return state;
+  }
+
+  /**
+   * One drain sweep: expire stale queue entries, claim due rows under a
+   * lease, attempt each (re-signing per attempt), and settle the ledger.
+   * Safe to run concurrently — the claim decides who attempts what.
+   */
+  async drainDueWebhookDeliveries(opts: WebhookDrainOptions = {}): Promise<WebhookDrainSummary> {
+    const now = opts.now ?? Date.now();
+    const random = opts.random ?? Math.random;
+    const expired = this.expireStaleDeliveries(now);
+    const claimed = this.claimDueDeliveries(now, Math.min(Math.max(1, opts.limit ?? 20), 100), opts);
+    const summary: WebhookDrainSummary = { attempted: 0, delivered: 0, failed: 0, dead: 0, expired, skippedPaused: 0, logs: [] };
+    for (const row of claimed) {
+      const endpointId = String(row.endpoint_id);
+      // The breaker may have tripped on an earlier row of this sweep.
+      const ep = this.db
+        .query<{ paused_at: number | null; enabled: number }, [string]>(
+          `SELECT paused_at, enabled FROM crm_webhook_endpoints WHERE id = ? LIMIT 1`,
+        )
+        .get(endpointId);
+      if (!ep || ep.enabled !== 1 || (ep.paused_at !== null && ep.paused_at !== undefined)) {
+        this.db
+          .query(
+            `UPDATE crm_webhook_deliveries SET claim_token = NULL, claim_until = NULL, attempt_count = MAX(0, attempt_count - 1), updated_at = ? WHERE id = ?`,
+          )
+          .run(now, String(row.id));
+        summary.skippedPaused += 1;
+        continue;
+      }
+      const payload = parseJsonUnknown(typeof row.payload_json === 'string' ? row.payload_json : undefined);
+      const result = await deliverWebhookEvent(
+        { url: String(row.ep_url) },
+        String(row.ep_secret),
+        String(row.event),
+        isRecord(payload) ? payload : {},
+        {
+          fetchImpl: opts.fetchImpl,
+          lookupImpl: opts.lookupImpl,
+          senderImpl: opts.senderImpl,
+          deliveryId: String(row.id),
+          attempt: Number(row.attempt_count ?? 1),
+          nowMs: now,
+        },
+      );
+      summary.attempted += 1;
+      const state = this.settleDeliveryAttempt(row, result, now, random);
+      if (state === 'delivered') summary.delivered += 1;
+      else if (state === 'dead') summary.dead += 1;
+      else summary.failed += 1;
+      const log = this.getWebhookDelivery(String(row.id));
+      if (log) summary.logs.push(log);
+    }
+    return summary;
+  }
+
+  /**
+   * Start a fresh attempt chain for a dead/failed delivery under the
+   * same delivery id (receivers dedupe on it). Returns null when the
+   * delivery is unknown, already delivered, or has no stored payload
+   * (legacy rows).
+   */
+  redriveWebhookDelivery(deliveryId: string, { now = Date.now() }: { now?: number } = {}): WebhookDeliveryLog | null {
+    const res = this.db
+      .query(
+        `UPDATE crm_webhook_deliveries
+         SET state = 'pending', ok = 0, status_code = NULL, error = NULL, duration_ms = 0,
+             attempt_count = 0, next_attempt_at = ?, claim_token = NULL, claim_until = NULL,
+             enqueued_at = ?, delivered_at = NULL, updated_at = ?
+         WHERE brand_id = ? AND id = ? AND state IN ('dead', 'failed') AND payload_json IS NOT NULL`,
+      )
+      .run(now, now, now, this.brandId, deliveryId);
+    if (res.changes === 0) return null;
+    return this.getWebhookDelivery(deliveryId);
+  }
+
+  /**
+   * Re-enable a paused/disabled endpoint with a half-open probe: the
+   * oldest due delivery is attempted at once. Probe success closes the
+   * breaker (failure count reset, alerts resolved); probe failure
+   * re-pauses immediately via the breaker. With nothing due, the
+   * operator's resume closes the breaker directly.
+   */
+  async resumeWebhookEndpoint(
+    id: string,
+    opts: WebhookDrainOptions = {},
+  ): Promise<{ endpoint: WebhookEndpoint; probe?: WebhookDeliveryLog } | null> {
+    const now = opts.now ?? Date.now();
+    const res = this.db
+      .query(`UPDATE crm_webhook_endpoints SET enabled = 1, paused_at = NULL, paused_reason = NULL WHERE brand_id = ? AND id = ?`)
+      .run(this.brandId, id);
+    if (res.changes === 0) return null;
+    const summary = await this.drainDueWebhookDeliveries({ ...opts, now, endpointId: id, limit: 1 });
+    const probe = summary.logs[0];
+    if (!probe) {
+      this.db.query(`UPDATE crm_webhook_endpoints SET failure_count = 0 WHERE id = ?`).run(id);
+      this.resolveWebhookAlerts(id, now);
+    }
+    const endpoint = this.getWebhook(id);
+    return endpoint ? { endpoint, probe } : null;
+  }
+
+  async setWebhookEnabled(
+    id: string,
+    enabled: boolean,
+    opts: WebhookDrainOptions = {},
+  ): Promise<{ endpoint: WebhookEndpoint; probe?: WebhookDeliveryLog } | null> {
+    if (enabled) return this.resumeWebhookEndpoint(id, opts);
+    const res = this.db
+      .query(`UPDATE crm_webhook_endpoints SET enabled = 0 WHERE brand_id = ? AND id = ?`)
+      .run(this.brandId, id);
+    if (res.changes === 0) return null;
+    const endpoint = this.getWebhook(id);
+    return endpoint ? { endpoint } : null;
+  }
+
+  /**
+   * Enqueue durably, then attempt the new rows immediately. Callers keep
+   * the old fire-and-forget shape, but the event now survives a crash
+   * between the triggering action and the network call.
+   */
   async dispatchWebhookEvent(
     event: string,
     payload: Record<string, unknown>,
-    { endpointId, fetchImpl, lookupImpl, senderImpl }: { endpointId?: string; fetchImpl?: typeof fetch; lookupImpl?: WebhookDnsLookup; senderImpl?: GuardedSender } = {},
+    { endpointId, fetchImpl, lookupImpl, senderImpl, now, random }: { endpointId?: string; fetchImpl?: typeof fetch; lookupImpl?: WebhookDnsLookup; senderImpl?: GuardedSender; now?: number; random?: () => number } = {},
   ): Promise<WebhookDeliveryLog[]> {
-    const rows = this.db
-      .query<Record<string, unknown>, [string]>(
-        `SELECT id, url, secret, events_json FROM crm_webhook_endpoints WHERE brand_id = ? AND enabled = 1 LIMIT 50`,
-      )
-      .all(this.brandId);
-
-    const logs: WebhookDeliveryLog[] = [];
-    for (const r of rows) {
-      const id = String(r.id);
-      if (endpointId && id !== endpointId) continue;
-      const events = decodeStringArray(String(r.events_json));
-      if (!endpointId && !events.includes(event)) continue;
-
-      const result = await deliverWebhookEvent(
-        { url: String(r.url) },
-        String(r.secret),
-        event,
-        payload,
-        { fetchImpl, lookupImpl, senderImpl },
-      );
-      const now = Date.now();
-      const logId = randomUUID();
-      this.db
-        .query(
-          `INSERT INTO crm_webhook_deliveries(id, brand_id, endpoint_id, event, status_code, ok, error, duration_ms, created_at)
-           VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          logId,
-          this.brandId,
-          id,
-          event,
-          result.statusCode ?? null,
-          result.ok ? 1 : 0,
-          result.error ?? null,
-          result.durationMs,
-          now,
-        );
-      this.db
-        .query(
-          `UPDATE crm_webhook_endpoints
-           SET last_triggered_at = ?, failure_count = CASE WHEN ? = 1 THEN 0 ELSE failure_count + 1 END
-           WHERE id = ?`,
-        )
-        .run(now, result.ok ? 1 : 0, id);
-
-      logs.push({
-        id: logId,
-        endpointId: id,
-        event,
-        statusCode: result.statusCode,
-        ok: result.ok,
-        error: result.error,
-        durationMs: result.durationMs,
-        createdAt: now,
-      });
-    }
-    return logs;
+    const queued = this.enqueueWebhookEvent(event, payload, { endpointId, now });
+    if (queued.length === 0) return [];
+    await this.drainDueWebhookDeliveries({
+      now,
+      fetchImpl,
+      lookupImpl,
+      senderImpl,
+      random,
+      deliveryIds: queued.map((q) => q.id),
+      limit: queued.length,
+    });
+    return queued
+      .map((q) => this.getWebhookDelivery(q.id))
+      .filter((log): log is WebhookDeliveryLog => log !== null);
   }
 
   // --- CRM Overview ---
@@ -817,7 +1286,15 @@ export class CrmStore {
       this.brandId,
     );
     const okDeliv = countScalar(
-      `SELECT COUNT(*) AS c FROM crm_webhook_deliveries WHERE brand_id = ? AND ok = 1`,
+      `SELECT COUNT(*) AS c FROM crm_webhook_deliveries WHERE brand_id = ? AND state = 'delivered'`,
+      this.brandId,
+    );
+    const deadDeliv = countScalar(
+      `SELECT COUNT(*) AS c FROM crm_webhook_deliveries WHERE brand_id = ? AND state = 'dead'`,
+      this.brandId,
+    );
+    const pendingDeliv = countScalar(
+      `SELECT COUNT(*) AS c FROM crm_webhook_deliveries WHERE brand_id = ? AND state IN ('pending', 'failed')`,
       this.brandId,
     );
 
@@ -833,7 +1310,9 @@ export class CrmStore {
       recentDeliveries: {
         total: totalDeliv,
         succeeded: okDeliv,
-        failed: Math.max(0, totalDeliv - okDeliv),
+        failed: deadDeliv,
+        pending: pendingDeliv,
+        dead: deadDeliv,
       },
     };
   }

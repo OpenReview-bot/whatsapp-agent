@@ -1185,6 +1185,22 @@ export async function createFableWhatsAppAgent(options: {
       onError: (error) => logEvent('warn', 'proactive_scheduler_tick_failed', { error: describeError(error) })
     });
   }
+  // #453: durable CRM webhook delivery. Enqueue happens at the event
+  // site; this sweep claims due ledger rows under a lease, retries on
+  // the ladder, and dead-letters with an operator alert. It runs
+  // regardless of WhatsApp connectivity — receivers are independent.
+  const crmWebhookStore = memoryStore.getCrmStore();
+  crmWebhookStore.onWebhookAlert = (alert) =>
+    logEvent('warn', 'crm_webhook_alert', { endpointId: alert.endpointId, kind: alert.kind, message: alert.message });
+  const drainWebhooks = () => {
+    void crmWebhookStore
+      .drainDueWebhookDeliveries()
+      .catch((error) => logEvent('warn', 'crm_webhook_drain_failed', { error: describeError(error) }));
+  };
+  drainWebhooks();
+  const webhookDrainTimer = setInterval(drainWebhooks, 30_000);
+  webhookDrainTimer.unref();
+
   let deliveryRetryTimer: ReturnType<typeof setInterval> | undefined;
   if (options.autoConnect) {
     deliveryRetryTimer = setInterval(() => {
@@ -1197,6 +1213,7 @@ export async function createFableWhatsAppAgent(options: {
   }
 
   const shutdown = async () => {
+    clearInterval(webhookDrainTimer);
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
     clearInterval(inboundRecoveryTimer);
     clearInterval(broadcastFollowUpTimer);

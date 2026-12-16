@@ -79,7 +79,7 @@ describe('PostgreSQL migration contract', () => {
         'memory_relationships', 'memory_entities', 'enterprise_memories',
         'kg_edges', 'kg_entities', 'entity_aspects',
         'predictive_scores', 'chat_pre_resolved_context',
-        'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_api_keys',
+        'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
         'crm_automations', 'crm_contact_tags', 'crm_quick_replies', 'crm_tags',
         'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
         'memory_embeddings'
