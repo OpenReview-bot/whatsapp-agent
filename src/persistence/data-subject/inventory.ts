@@ -177,6 +177,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   agent_tool_runs: { kind: 'contact', via: [{ parent: 'agent_workflows', parentKey: 'workflow_id', columns: ['workflow_id'] }] },
   // sales
   sales_deals: { kind: 'contact', columns: cols('chat_id') },
+  sales_stage_transitions: { kind: 'contact', columns: cols('chat_id') },
   sales_configs: none('sales settings'),
   sales_catalog: none('the product catalog'),
   // other stores

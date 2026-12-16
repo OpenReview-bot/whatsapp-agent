@@ -10,12 +10,25 @@ import { analyzeSalesSignals } from './signal-detector';
 import { proactiveDeliveryOff, scheduleSalesFollowUp, type SalesFollowUpContactResolver } from './follow-up-routing';
 import { describeError, logEvent } from '../observability/safe-log';
 import {
+  clampToLegalAdvance,
+  isLegalTransition,
+  isQualified,
+  isVacuousNextAction,
+  mergeQualification,
+  parseQualification,
+  stageTeachingError,
+  StageTransitionError,
+  validNextStages,
+  type StageTeachingError
+} from './stage-machine';
+import {
   isSalesStage,
   type BundleOfferCalculation,
   type CatalogItem,
   type PersuasionTactic,
   type SalesDealState,
   type SalesPlaybookConfig,
+  type SalesQualification,
   type SalesStage,
   type SignalAnalysis
 } from './types';
@@ -26,6 +39,8 @@ export interface SalesTurnResult {
   deal: SalesDealState;
   analysis: SignalAnalysis;
   offer?: BundleOfferCalculation;
+  /** #460: set when the model's proposed stage was illegal and clamped. */
+  stageTeaching?: StageTeachingError;
 }
 
 const TACTIC_PLAYBOOK: Record<PersuasionTactic, string> = {
@@ -88,6 +103,10 @@ function offerEvidence(items: CatalogItem[], offer?: BundleOfferCalculation): Cl
   return { amounts, percents: offer && offer.appliedDiscountPct > 0 ? [offer.appliedDiscountPct] : [] };
 }
 
+// #460 strict whitelist: only these keys are ever read from model JSON, so a
+// forged brandId/chatId in the payload cannot reach storage; deal identity
+// always comes from the runtime turn. `qualification` is carried raw and
+// strict-parsed by parseQualification before it is merged.
 function parseLlmSalesJson(raw: string): {
   replyText?: string;
   nextStage?: SalesStage;
@@ -96,6 +115,7 @@ function parseLlmSalesJson(raw: string): {
   needsHumanApproval?: boolean;
   followUpInHours?: number;
   nextBestAction?: string;
+  qualification?: unknown;
 } | null {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -112,7 +132,8 @@ function parseLlmSalesJson(raw: string): {
       appliedDiscountPct: typeof parsed.appliedDiscountPct === 'number' ? parsed.appliedDiscountPct : undefined,
       needsHumanApproval: typeof parsed.needsHumanApproval === 'boolean' ? parsed.needsHumanApproval : undefined,
       followUpInHours: typeof parsed.followUpInHours === 'number' ? parsed.followUpInHours : undefined,
-      nextBestAction: typeof parsed.nextBestAction === 'string' ? parsed.nextBestAction.trim() : undefined
+      nextBestAction: typeof parsed.nextBestAction === 'string' ? parsed.nextBestAction.trim() : undefined,
+      qualification: parsed.qualification
     };
   } catch {
     return null;
@@ -188,12 +209,14 @@ export class SalesAgent {
       `الأسلوب المطلوب: ${config.personaStyle} | اللهجة: ${config.dialect}.`,
       `القيمة الأساسية للبراند: ${config.valueProposition}`,
       `الضمان: ${config.guaranteeStatement}`,
-      `المرحلة الحالية للصفقة: ${analysis.recommendedStage} | التكتيك البيعي: ${TACTIC_PLAYBOOK[analysis.tactic]}`,
+      `المرحلة الحالية للصفقة: ${currentStage} | المراحل التالية المسموحة فقط: ${validNextStages(currentStage).join(', ') || 'لا شيء (مرحلة نهائية)'} | التكتيك البيعي: ${TACTIC_PLAYBOOK[analysis.tactic]}`,
       `قواعد صارمة (لا تكسرها أبداً):`,
       `1. ممنوع اختراع أي منتج أو سعر أو خصم غير موجود في الكتالوج الرسمي بالأسفل.`,
       `2. الحد الأقصى للخصم المسموح بدون موافقة المدير هو ${config.maxDiscountPct}%. لو العميل طلب خصم أكبر، اشرح القيمة أو اعرض الحد المسموح فقط.`,
       `3. اكتب بأسلوب طبيعي مباشر يناسب واتساب (بدون رغي أو مقدمات روبوتية، والتزم بسياسة الإفصاح دون ادعاء زائف بأنك بشر إذا سُئلت صراحة).`,
-      `4. أرجع JSON فقط بهذا الشكل: {"replyText":"...","nextStage":"discovery|value_framing|objection_handling|closing|post_sale|lost","recommendedSkus":["..."],"appliedDiscountPct":0,"needsHumanApproval":false,"followUpInHours":0,"nextBestAction":"..."}`
+      `4. قيمة nextStage لازم تكون المرحلة الحالية أو واحدة من المراحل التالية المسموحة فوق — أي قفزة غير مسموحة هتترفض وهترجعلك المراحل الصحيحة.`,
+      `5. املأ qualification بس باللي عرفته فعلاً من العميل (budget/authority/need/timeline) وسيب الباقي فاضي، و nextBestAction لازم يكون خطوة محددة باسم منتج أو مستند أو ميعاد — مش "الرد على العميل".`,
+      `6. أرجع JSON فقط بهذا الشكل: {"replyText":"...","nextStage":"discovery|value_framing|objection_handling|closing|post_sale|lost","recommendedSkus":["..."],"appliedDiscountPct":0,"needsHumanApproval":false,"followUpInHours":0,"nextBestAction":"...","qualification":{"budget":"","authority":"","need":"","timeline":""}}`
     ].join('\n');
 
     const userPrompt = [
@@ -250,8 +273,35 @@ export class SalesAgent {
       unverifiedClaims.length ? `not in the computed offer: ${unverifiedClaims.map((claim) => claim.text).join(', ')}` : '',
     ].filter(Boolean);
 
-    const nextStage = parsed?.nextStage ?? analysis.recommendedStage;
+    // #460: the model proposes, the stage machine disposes. An illegal jump is
+    // clamped to the nearest legal advance and taught back in the reasoning
+    // trail (and the next turn's prompt lists the valid stages), so one bad
+    // model output can never corrupt the funnel.
+    const proposedStage = parsed?.nextStage ?? analysis.recommendedStage;
+    const stageTeaching = isLegalTransition(currentStage, proposedStage)
+      ? undefined
+      : stageTeachingError(currentStage, proposedStage);
+    const nextStage = stageTeaching ? clampToLegalAdvance(currentStage, proposedStage) : proposedStage;
+    if (stageTeaching) {
+      logEvent('info', 'sales_stage_clamped', {
+        current: stageTeaching.current,
+        attempted: stageTeaching.attempted,
+        clampedTo: nextStage
+      });
+    }
     const recommendedSkus = parsed?.recommendedSkus?.length ? parsed.recommendedSkus : candidateSkus;
+
+    const qualificationPatch = parseQualification(parsed?.qualification);
+    const qualificationRejected = parsed?.qualification !== undefined && qualificationPatch === null;
+    const qualification: SalesQualification = mergeQualification(
+      existingDeal?.qualification ?? {},
+      qualificationPatch ?? {}
+    );
+
+    const tacticAction = TACTIC_PLAYBOOK[analysis.tactic].slice(0, 120);
+    const modelAction = parsed?.nextBestAction || tacticAction;
+    const actionReplaced = isVacuousNextAction(modelAction);
+    const nextBestAction = actionReplaced ? tacticAction : modelAction;
 
     const dealInput = {
       brandId,
@@ -263,12 +313,35 @@ export class SalesAgent {
       recommendedSkus,
       quotedTotalCents: offer?.finalTotalCents ?? existingDeal?.quotedTotalCents,
       discountAppliedPct: appliedDiscount,
-      nextBestAction: parsed?.nextBestAction || TACTIC_PLAYBOOK[analysis.tactic].slice(0, 120)
+      nextBestAction,
+      qualification
     };
 
-    const deal: SalesDealState = dryRun
-      ? { ...dealInput, turnCount: (existingDeal?.turnCount ?? 0) + 1, lastUpdatedAt: Date.now() }
-      : this.deps.pipeline.upsertDeal(dealInput);
+    let deal: SalesDealState;
+    if (dryRun) {
+      deal = {
+        ...dealInput,
+        qualified: isQualified(qualification),
+        turnCount: (existingDeal?.turnCount ?? 0) + 1,
+        lastUpdatedAt: Date.now()
+      };
+    } else {
+      try {
+        deal = this.deps.pipeline.upsertDeal(dealInput, {
+          actor: parsed?.nextStage ? 'model' : 'signal',
+          reason: stageTeaching ? `clamped: ${stageTeaching.code}` : ''
+        });
+      } catch (error) {
+        if (!(error instanceof StageTransitionError)) throw error;
+        // Stored stage moved under us; re-clamp against it and write once more.
+        const storedStage = this.deps.pipeline.getDeal(brandId, message.chatId)?.stage ?? currentStage;
+        deal = this.deps.pipeline.upsertDeal(
+          { ...dealInput, stage: clampToLegalAdvance(storedStage, proposedStage) },
+          { actor: 'model', reason: `clamped: ${error.teaching.code}` }
+        );
+      }
+    }
+    const effectiveStage = deal.stage;
 
     let followUpSkipped: string | undefined;
     if (
@@ -288,7 +361,7 @@ export class SalesAgent {
         }, {
           brandId,
           chatId: message.chatId,
-          reason: `متابعة عرض مبيعات (${nextStage})`,
+          reason: `متابعة عرض مبيعات (${effectiveStage})`,
           dueAt: Date.now() + Math.round(hours * 3_600_000),
           sourceWorkflowId: `sales:${message.chatId}:${message.id}`
         });
@@ -303,24 +376,34 @@ export class SalesAgent {
       }
     }
 
+    const stageNotes = [
+      stageTeaching
+        ? `[Stage gate: ${stageTeaching.code} current=${stageTeaching.current} attempted=${stageTeaching.attempted} validNext=${stageTeaching.validNext.join(',')}; clamped to ${effectiveStage}]`
+        : '',
+      actionReplaced ? '[Stage gate: vacuous_next_action replaced with the tactic action]' : '',
+      qualificationRejected ? '[Stage gate: invalid_qualification payload dropped]' : ''
+    ].filter(Boolean);
+
     return {
       decision: {
         action: finalAction,
-        intent: `sales_${nextStage}`,
+        intent: `sales_${effectiveStage}`,
         replyText,
         reasoning: [
           `SalesAgent [${analysis.tactic}] signals=[${analysis.signals.join(',')}] score=${nextScore}`,
           ...holdReasons.map((reason) => `[Claim gate: ${reason}]`),
+          ...stageNotes,
           ...(followUpSkipped ? [`[Follow-up not scheduled: ${followUpSkipped}]`] : []),
         ].join(' '),
         confidence: 0.9,
         simulatedDelayMs: 1200,
-        contactStage: CONTACT_STAGE_MAP[nextStage]
+        contactStage: CONTACT_STAGE_MAP[effectiveStage]
       },
       shouldSendImmediately: finalAction === 'reply' && agentMode === 'autopilot',
       deal,
       analysis,
-      offer
+      offer,
+      stageTeaching
     };
   }
 }
