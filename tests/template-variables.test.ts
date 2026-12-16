@@ -148,4 +148,21 @@ describe('Issue #417 slice 1: template variable guards', () => {
     expect(isTemplateVariableValuesByChatId({ '201001112233@s.whatsapp.net': { amount: '250' } })).toBe(true);
     expect(isTemplateVariableValuesByChatId({ '201001112233@s.whatsapp.net': { amount: 250 } })).toBe(false);
   });
+
+  test('ignores inherited Object.prototype keys like constructor and reports missing variable', () => {
+    expect(() =>
+      resolveTemplateBodyParameters({
+        bindings: [{ source: 'explicit', name: 'constructor' }],
+        contact: { name: 'Ahmed' },
+        explicitValues: {},
+      })
+    ).toThrow(TemplateVariableError);
+    expect(() =>
+      resolveTemplateBodyParameters({
+        bindings: [{ source: 'explicit', name: 'constructor' }],
+        contact: { name: 'Ahmed' },
+        explicitValues: {},
+      })
+    ).toThrow(/\{\{1\}\} \(constructor\)/);
+  });
 });

@@ -47,12 +47,18 @@ function conforms(value:unknown,schema:unknown,depth=0):boolean {
     case 'OBJECT': {
       if(!isRecord(value))return false;
       const props = schema.properties;
-      if(!isRecord(props))return false;
+      const additional = schema.additionalProperties;
+      const hasProps = isRecord(props);
+      const hasAdditional = isRecord(additional);
+      if(!hasProps && !hasAdditional)return false;
       const keys=Object.keys(value);
-      if(keys.length>100 || keys.some(key=>!Object.hasOwn(props,key)))return false;
+      if(keys.length>100)return false;
+      if(!hasAdditional && keys.some(key=>!hasProps || !Object.hasOwn(props,key)))return false;
       const required=schema.required??[];
       if(!Array.isArray(required)||required.some(key=>typeof key!=='string'||!Object.hasOwn(value,key)))return false;
-      return keys.every(key=>conforms(value[key],props[key],depth+1));
+      return keys.every(key=>hasProps && Object.hasOwn(props,key)
+        ? conforms(value[key],props[key],depth+1)
+        : conforms(value[key],additional,depth+1));
     }
     default: return false;
   }

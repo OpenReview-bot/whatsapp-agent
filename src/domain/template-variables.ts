@@ -9,6 +9,8 @@
  * variable named instead of receiving a malformed template.
  */
 
+import { scrubCredentials } from './credential-scrubber';
+
 export type TemplateContactField = 'name' | 'first_name' | 'phone' | 'stage' | 'chat_id';
 
 export type TemplateVariableBinding =
@@ -184,6 +186,25 @@ function isContactFieldName(name: string): name is TemplateContactField {
   return (CONTACT_FIELDS as readonly string[]).includes(name);
 }
 
+function readExplicitValue(
+  values: Record<string, string> | undefined,
+  name: string
+): string | undefined {
+  return values && Object.hasOwn(values, name) ? values[name] : undefined;
+}
+
+export function assertNoSensitiveTemplateValues(values: Record<string, string> | undefined): void {
+  if (!values) return;
+  for (const [name, raw] of Object.entries(values)) {
+    if (scrubCredentials(raw) !== raw || scrubCredentials(`${name}: ${raw}`) !== `${name}: ${raw}`) {
+      throw new TemplateVariableError(
+        `Template variable value (${name}) contains sensitive credential or OTP data and cannot be persisted`,
+        { name }
+      );
+    }
+  }
+}
+
 /**
  * Resolves one binding for one recipient. Precedence, highest first:
  * explicit values (per-recipient values are merged over campaign values by
@@ -203,7 +224,7 @@ function resolveBinding(
     throw new TemplateVariableError(`Invalid template variable binding {{${index}}}`, { index });
   }
   const name = binding.source === 'contact' ? binding.field : binding.name;
-  const explicit = candidateParameter(explicitValues?.[name], index, name, maxLength);
+  const explicit = candidateParameter(readExplicitValue(explicitValues, name), index, name, maxLength);
   if (explicit !== undefined) return explicit;
   const field = binding.source === 'contact' ? binding.field : isContactFieldName(name) ? name : undefined;
   const fromContact = field ? candidateParameter(contactFieldValue(field, contact), index, name, maxLength) : undefined;
@@ -262,7 +283,7 @@ export function resolveTemplateButtonParameter(input: {
 }): string {
   const name = templateButtonPlaceholderName(input.value);
   if (name === undefined) return input.value;
-  const explicit = candidateParameter(input.explicitValues?.[name], 1, name, MAX_TEMPLATE_PARAMETER_LENGTH);
+  const explicit = candidateParameter(readExplicitValue(input.explicitValues, name), 1, name, MAX_TEMPLATE_PARAMETER_LENGTH);
   if (explicit !== undefined) return explicit;
   const fromContact = isContactFieldName(name)
     ? candidateParameter(contactFieldValue(name, input.contact), 1, name, MAX_TEMPLATE_PARAMETER_LENGTH)
@@ -282,6 +303,7 @@ export function validateTemplateVariableValues(input: {
   values?: Record<string, string>;
 }): void {
   if (!input.values) return;
+  assertNoSensitiveTemplateValues(input.values);
   const referenced = new Set<string>();
   const addBinding = (binding: TemplateVariableBinding | undefined) => {
     if (!binding || !isTemplateVariableBinding(binding)) return;

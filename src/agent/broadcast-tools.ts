@@ -3,7 +3,21 @@ import type { BroadcastOrchestrator } from './broadcast-orchestrator';
 import type { BroadcastStore } from '../domain/broadcast-store';
 import type { ToolRegistry } from './tools';
 import type { BroadcastRichKind, TemplateVariableBinding } from '../domain/broadcast-types';
-import { isTemplateVariableBinding, isTemplateVariableValues } from '../domain/template-variables';
+import {
+  isTemplateVariableBinding,
+  isTemplateVariableValues,
+  isTemplateVariableValuesByChatId,
+} from '../domain/template-variables';
+
+const TEMPLATE_VARIABLE_BINDING_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    source: { type: 'STRING', enum: ['contact', 'explicit'] },
+    field: { type: 'STRING', enum: ['name', 'first_name', 'phone', 'stage', 'chat_id'] },
+    name: { type: 'STRING' },
+  },
+  required: ['source'],
+};
 
 export function registerBroadcastTools(
   registry: ToolRegistry,
@@ -56,9 +70,13 @@ export function registerBroadcastTools(
         mediaUrl: { type: 'STRING' },
         templateName: { type: 'STRING' },
         templateBody: { type: 'STRING' },
-        templateVariables: { type: 'ARRAY', items: { type: 'OBJECT' } },
-        templateVariableValues: { type: 'OBJECT' },
-        templateHeaderVariable: { type: 'OBJECT' },
+        templateVariables: { type: 'ARRAY', items: TEMPLATE_VARIABLE_BINDING_SCHEMA },
+        templateVariableValues: { type: 'OBJECT', additionalProperties: { type: 'STRING' } },
+        templateVariableValuesByChatId: {
+          type: 'OBJECT',
+          additionalProperties: { type: 'OBJECT', additionalProperties: { type: 'STRING' } },
+        },
+        templateHeaderVariable: TEMPLATE_VARIABLE_BINDING_SCHEMA,
         templateHeaderMediaType: { type: 'STRING', enum: ['image', 'video', 'document'] },
         templateHeaderMediaUrl: { type: 'STRING' },
         approvalMode: { type: 'STRING', enum: ['preview_approve', 'autonomous'] },
@@ -76,6 +94,7 @@ export function registerBroadcastTools(
       templateBody?: string;
       templateVariables?: TemplateVariableBinding[];
       templateVariableValues?: Record<string, string>;
+      templateVariableValuesByChatId?: Record<string, Record<string, string>>;
       templateHeaderVariable?: TemplateVariableBinding;
       templateHeaderMediaType?: 'image' | 'video' | 'document';
       templateHeaderMediaUrl?: string;
@@ -91,6 +110,7 @@ export function registerBroadcastTools(
       (value.templateVariables === undefined || (Array.isArray(value.templateVariables) &&
         value.templateVariables.every((binding) => isTemplateVariableBinding(binding)))) &&
       (value.templateVariableValues === undefined || isTemplateVariableValues(value.templateVariableValues)) &&
+      (value.templateVariableValuesByChatId === undefined || isTemplateVariableValuesByChatId(value.templateVariableValuesByChatId)) &&
       (value.templateHeaderVariable === undefined || isTemplateVariableBinding(value.templateHeaderVariable)) &&
       (value.templateHeaderMediaType === undefined || value.templateHeaderMediaType === 'image' || value.templateHeaderMediaType === 'video' || value.templateHeaderMediaType === 'document') &&
       (value.templateHeaderMediaUrl === undefined || typeof value.templateHeaderMediaUrl === 'string') &&
@@ -102,6 +122,7 @@ export function registerBroadcastTools(
         goal: input.goal,
         audiencePrompt: input.audiencePrompt,
         approvalMode: input.approvalMode ?? 'preview_approve',
+        ...(input.templateVariableValuesByChatId ? { templateVariableValuesByChatId: input.templateVariableValuesByChatId } : {}),
         richContent: {
           kind: input.kind ?? 'text',
           messageGoal: input.goal,

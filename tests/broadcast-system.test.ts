@@ -28,6 +28,16 @@ function templateBodyParams(bodies: Array<Record<string, unknown>>, to: string):
   });
 }
 
+async function expectRejects(promise: Promise<unknown>, pattern: RegExp): Promise<void> {
+  try {
+    await promise;
+  } catch (error) {
+    expect(error instanceof Error ? error.message : String(error)).toMatch(pattern);
+    return;
+  }
+  throw new Error(`Expected rejection matching ${pattern}`);
+}
+
 function seedConnectedChat(store: MemoryStore, chatId: string, name: string, lastInboundAtMs: number) {
   store.saveChat({
     id: chatId,
@@ -961,6 +971,106 @@ describe('Issue #417 slice 1: ordered Meta template variables', () => {
     })).status).toBe(400);
     expect(broadcastStore.listCampaigns()).toHaveLength(0);
     expect((await post({ ...base, templateVariableValuesByChatId: { [AHMED]: { order_id: 'A-1', amount: '9' } } })).status).toBe(201);
+    memoryStore.close();
+  });
+
+  test('rejects credential/OTP template values and mismatched bindings before persistence', async () => {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+    const broadcastStore = memoryStore.getBroadcastStore();
+    seedConnectedChat(memoryStore, AHMED, 'Ahmed Ali', NOW - 1000);
+    const orchestrator = new BroadcastOrchestrator({
+      store: broadcastStore,
+      memoryStore,
+      composer: new BroadcastComposer(),
+      defaultTransport: 'baileys',
+      now: () => NOW,
+      sleep: async () => {},
+    });
+    const fakeKey = ['sk', 'live', '1234567890abcdef1234567890'].join('-');
+    await expectRejects(orchestrator.createCampaign({
+      name: 'Secret test',
+      goal: 'Send',
+      richContent: { ...templateRichContent, templateVariableValues: { order_id: fakeKey } },
+    }), /sensitive credential or OTP/i);
+    await expectRejects(orchestrator.createCampaign({
+      name: 'OTP test',
+      goal: 'Send',
+      richContent: {
+        kind: 'template',
+        messageGoal: 'OTP',
+        templateName: 'verify',
+        templateLanguage: 'en_US',
+        templateBody: 'Code {{1}}',
+        templateVariables: [{ source: 'explicit', name: 'otp' }],
+      },
+      templateVariableValuesByChatId: { [AHMED]: { otp: '482910' } },
+    }), /sensitive credential or OTP/i);
+    expect(() => broadcastStore.createCampaignWithRecipients({
+      name: 'Direct mismatch',
+      goal: 'Send',
+      transport: 'meta-cloud',
+      approvalMode: 'preview_approve',
+      status: 'draft',
+      audienceFilter: {},
+      richContent: {
+        kind: 'template',
+        messageGoal: 'Order',
+        templateName: 'order_confirmed',
+        templateLanguage: 'en_US',
+        templateBody: 'Hi {{1}}, order {{2}}',
+        templateVariables: [{ source: 'contact', field: 'first_name' }],
+      },
+      followUp: { enabled: false, delayMinutes: 120, maxFollowUps: 1, triggerOn: 'read_no_reply', messagePrompt: 'hi' },
+      pacing: { minDelayMs: 0, maxDelayMs: 0 },
+      createdBy: 'owner',
+    }, [])).toThrow(/count mismatch/i);
+    expect(broadcastStore.listCampaigns()).toHaveLength(0);
+    memoryStore.close();
+  });
+
+  test('broadcast_create_campaign agent tool accepts template bindings and per-recipient values', async () => {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+    const broadcastStore = memoryStore.getBroadcastStore();
+    seedConnectedChat(memoryStore, AHMED, 'Ahmed Ali', NOW - 1000);
+    const orchestrator = new BroadcastOrchestrator({
+      store: broadcastStore,
+      memoryStore,
+      composer: new BroadcastComposer(),
+      defaultTransport: 'baileys',
+      now: () => NOW,
+      sleep: async () => {},
+    });
+    const journal = new ActionJournal({ dbPath: ':memory:' });
+    const registry = new ToolRegistry(journal);
+    registerBroadcastTools(registry, 'brand-1', { store: broadcastStore, orchestrator });
+    const workflowId = journal.createWorkflow({ brandId: 'brand-1', contactId: AHMED, goal: 'Create template broadcast' });
+    const result = await registry.run({
+      brandId: 'brand-1',
+      toolName: 'broadcast_create_campaign',
+      workflowId,
+      idempotencyKey: 'tpl-tool-1',
+      input: {
+        name: 'Agent Template',
+        goal: 'Notify order',
+        kind: 'template',
+        templateName: 'order_confirmed',
+        templateBody: 'Hi {{1}}, order {{2}} total {{3}}',
+        templateVariables: [
+          { source: 'contact', field: 'first_name' },
+          { source: 'explicit', name: 'order_id' },
+          { source: 'explicit', name: 'amount' },
+        ],
+        templateVariableValues: { amount: '150 EGP' },
+        templateVariableValuesByChatId: { [AHMED]: { order_id: 'ORD-77' } },
+      },
+    });
+    expect(result.status).toBe('confirmed');
+    const campaigns = broadcastStore.listCampaigns();
+    expect(campaigns).toHaveLength(1);
+    const campaign = campaigns[0];
+    if (!campaign) throw new Error('Expected created campaign');
+    const recipients = broadcastStore.listRecipients(campaign.id);
+    expect(recipients[0]?.richContent.templateVariableValues).toEqual({ amount: '150 EGP', order_id: 'ORD-77' });
     memoryStore.close();
   });
 });
