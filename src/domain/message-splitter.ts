@@ -32,6 +32,9 @@ export function enforceSplitInvariant(input: string, bubbles: string[]): string[
 
 const LIST_LINE = /^\s*(?:[-•*]|\d+[.)])\s/;
 
+const TERMINATOR_CHARS = new Set(['.', '؟', '?', '!', '…']);
+const WHITESPACE_CHAR = /\s/;
+
 /**
  * Sentence ends inside one line: `؟ ? !` or a single `.` followed by whitespace.
  * Ellipses (`..`, `...`, `…`) and one-letter abbreviations (`د.`) are not sentence ends.
@@ -39,13 +42,25 @@ const LIST_LINE = /^\s*(?:[-•*]|\d+[.)])\s/;
  */
 function sentenceEnds(line: string, offset: number): number[] {
   const ends: number[] = [];
-  const terminator = /[.؟?!…]+(?=\s)/g;
-  for (const match of line.matchAll(terminator)) {
-    const run = match[0];
-    const at = match.index;
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i];
+    if (!ch || !TERMINATOR_CHARS.has(ch)) {
+      i += 1;
+      continue;
+    }
+    const at = i;
+    while (i < line.length) {
+      const next = line[i];
+      if (!next || !TERMINATOR_CHARS.has(next)) break;
+      i += 1;
+    }
+    const after = line[i];
+    if (!after || !WHITESPACE_CHAR.test(after)) continue;
+    const run = line.slice(at, i);
     if (run.includes('…') || run.includes('..')) continue;
     if (run === '.' && /(?:^|\s)\S$/u.test(line.slice(0, at))) continue;
-    ends.push(offset + at + run.length);
+    ends.push(offset + i);
   }
   return ends;
 }
