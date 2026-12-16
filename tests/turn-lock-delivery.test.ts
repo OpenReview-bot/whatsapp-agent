@@ -58,15 +58,22 @@ describe('delivery inside the per-chat turn lock (#332)', () => {
     expect(f.events).toEqual(['decided:in-1', 'decided:in-2']);
   });
 
-  it('releases the lock when delivery throws, so the chat is never stuck', async () => {
+  it('releases the lock and reports a delivery failure, so the chat is never stuck and the turn retries', async () => {
     const f = fixtures();
     const handler = coordinator(f);
 
-    const result = await handler.processInboundMessage(first, undefined, async () => {
-      throw new Error('transport offline');
-    });
+    // The failure has to reach the caller: it is what releases the inbound jobs for a retry. A swallowed
+    // delivery error completes the turn with nothing sent, and the customer is never answered.
+    let failure: unknown;
+    try {
+      await handler.processInboundMessage(first, undefined, async () => {
+        throw new Error('transport offline');
+      });
+    } catch (err: unknown) {
+      failure = err;
+    }
+    expect(failure instanceof Error ? failure.message : '').toBe('transport offline');
 
-    expect(result.decision.action).toBe('reply');
     // A following turn still runs: the lock was released after the failed delivery.
     await handler.processInboundMessage(second);
     expect(f.events).toEqual(['decided:in-1', 'decided:in-2']);

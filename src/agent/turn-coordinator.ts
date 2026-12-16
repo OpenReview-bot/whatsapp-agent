@@ -107,8 +107,11 @@ export class AgentTurnCoordinator {
     try {
       await deliver(result);
     } catch (err: unknown) {
-      // A delivery failure must not become an unhandled rejection or a stuck lock.
+      // A delivery failure must not become a stuck lock, and it must not be swallowed either: the
+      // caller's failure path is what releases the inbound jobs for a retry, so returning normally
+      // would mark the turn complete with nothing sent and the customer never answered.
       logEvent('warn', 'turn_delivery_failed', { chat: hashChatId(message.chatId), error: describeError(err) });
+      throw err;
     } finally {
       release();
     }
