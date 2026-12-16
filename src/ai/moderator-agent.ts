@@ -8,6 +8,8 @@ import type { MemoryStore } from '../domain/memory-store';
 import type { AgentDecision, AgentDraft, AgentMode, AutonomyAction, ChatMessage, ModeratorPersona, PolicyConfig } from '../domain/types';
 import type { GeminiClient } from './gemini-client';
 import { formatWhatsAppMessage } from '../domain/whatsapp-formatter';
+import { buildCustomerStyleProfile } from './customer-style-profile';
+import { checkBudget, describeTurnBudget, planTurnBudget } from './turn-budget';
 import { executeWithModelFallback } from './model-fallback';
 import { orchestrateModel, toRoutingTrace } from './model-orchestrator';
 import { formatMemoriesForPrompt } from '../domain/user-memory';
@@ -257,7 +259,7 @@ export class ModeratorAgent {
   /**
    * Processes an incoming message and determines the agent's decision and reply
    */
-  async processInboundMessage(message: ChatMessage, options: { dryRun?: boolean } = {}): Promise<{
+  async processInboundMessage(message: ChatMessage, options: { dryRun?: boolean; burstSize?: number } = {}): Promise<{
     decision: AgentDecision;
     draftCreated?: AgentDraft;
     shouldSendImmediately: boolean;
@@ -564,7 +566,16 @@ ${formatUntrustedCustomerMessage(customerMessageText)}
   "contactStage": "lead | qualified | negotiation | customer | vip"${isGroup ? GROUP_INTERVENTION_FIELD : ''}
 }`;
 
-    const systemInstruction = `${STRICT_PERSONA_LOCK_HIERARCHY}\n\n${this.persona.systemPrompt}\nDefault response language (adapt to explicit customer language requests): ${this.persona.language}\n${dialectStyleFragment(this.persona.language)}\nالنبرة المطلوبة: ${this.persona.tone}\n${styleDirective}\n\n${humanRealismLayer}\n\nالقواعد:\n${this.persona.rules.map((r) => `- ${r}`).join('\n')}${workbookRulesPrompt}\n\n${compileDisclosureRules(disclosure, this.persona)}`;
+    // #334: how much this customer's own writing says a reply should be. The budget is numbers in the
+    // prompt and a check on the finished text, never an adjective the model may read past.
+    const customerStyle = buildCustomerStyleProfile(
+      history.filter((entry) => !entry.isFromMe && (entry.text ?? '').trim()).map((entry) => ({ text: entry.text ?? '' })),
+      // #334: the burst the transport fused into this turn, when it knows one.
+      options.burstSize && options.burstSize > 0 ? [options.burstSize] : undefined
+    );
+    const turnBudget = planTurnBudget(customerStyle, 'answer');
+
+    const systemInstruction = `${STRICT_PERSONA_LOCK_HIERARCHY}\n\n${this.persona.systemPrompt}\nDefault response language (adapt to explicit customer language requests): ${this.persona.language}\n${dialectStyleFragment(this.persona.language)}\nالنبرة المطلوبة: ${this.persona.tone}\n${styleDirective}\n\n${humanRealismLayer}\n\nالقواعد:\n${this.persona.rules.map((r) => `- ${r}`).join('\n')}${workbookRulesPrompt}\n\n${compileDisclosureRules(disclosure, this.persona)}\n\n${describeTurnBudget(turnBudget, this.persona.language.toLowerCase().startsWith('en') ? 'en' : 'ar')}`;
 
     let parsedDecision: AgentDecision;
 
@@ -734,6 +745,14 @@ ${formatUntrustedCustomerMessage(customerMessageText)}
           trace: `${routingTrace}${toolSummary}`,
           externalToolCalls: loopResult.toolTrace,
         });
+        // #334: the tool loop's answer is held to the same budget. It is not retried here: a second
+        // loop could call the tools again, so the overage is recorded for the owner instead.
+        if (parsedDecision.replyText) {
+          const toolLoopOver = checkBudget(parsedDecision.replyText, turnBudget);
+          if (!toolLoopOver.ok) {
+            parsedDecision.reasoning = `${parsedDecision.reasoning} [Turn budget: ${toolLoopOver.overWords} words over, ${toolLoopOver.extraQuestions} question(s) over, ${toolLoopOver.emoji} emoji over]`.trim();
+          }
+        }
       } else {
         const generate = (text: string) => executeWithModelFallback(
           fallbackModels,
@@ -767,11 +786,43 @@ ${formatUntrustedCustomerMessage(customerMessageText)}
           }
         }
 
+        // #334: one shortening retry when the reply spends more than this customer's own style allows.
+        // The retry is only used when it comes back inside the budget; otherwise the first answer stands
+        // and the overage is recorded, because cutting a reply by code can cut a fact.
+        const firstReply = parsed.ok ? parsed.value : undefined;
+        const budgetViolation = firstReply?.replyText && firstReply.action !== 'ignore' && firstReply.action !== 'human'
+          ? checkBudget(firstReply.replyText, turnBudget)
+          : null;
+        if (budgetViolation && !budgetViolation.ok) {
+          try {
+            const overage = [
+              budgetViolation.overWords > 0 ? `${budgetViolation.overWords} words over` : '',
+              budgetViolation.extraQuestions > 0 ? `${budgetViolation.extraQuestions} question(s) too many` : '',
+              budgetViolation.emoji > 0 ? `${budgetViolation.emoji} emoji too many` : '',
+              budgetViolation.englishTokens > 0 ? `${budgetViolation.englishTokens} English term(s) the customer never used` : ''
+            ].filter(Boolean).join(', ');
+            const retried = parseModeratorDecision(
+              (await generate(`${prompt}\n\n[TURN BUDGET] ${describeTurnBudget(turnBudget, 'en')} The reply is over: ${overage}. Rewrite the same answer inside the budget.`)).result.text
+            );
+            if (firstReply && retried.ok && retried.value.replyText && checkBudget(retried.value.replyText, turnBudget).ok) {
+              parsed = withGroupFlagOf(firstReply, retried);
+            }
+          } catch {
+            // Keep the first answer when the retry fails; the overage is recorded on the decision below.
+          }
+        }
+
         parsedDecision = this.toAgentDecision(parsed, {
           inboundText,
           routing,
           trace: `[Jev: ${routing.tier} -> ${routing.selectedModel} (${Math.round(routing.confidence * 100)}%, ${routing.routerLatencyMs}ms)]`,
         });
+        if (budgetViolation && !budgetViolation.ok) {
+          const stillOver = parsedDecision.replyText ? checkBudget(parsedDecision.replyText, turnBudget) : null;
+          if (stillOver && !stillOver.ok) {
+            parsedDecision.reasoning = `${parsedDecision.reasoning} [Turn budget: ${stillOver.overWords} words over, ${stillOver.extraQuestions} question(s) over, ${stillOver.emoji} emoji over]`.trim();
+          }
+        }
       }
 
     } catch (err: unknown) {
