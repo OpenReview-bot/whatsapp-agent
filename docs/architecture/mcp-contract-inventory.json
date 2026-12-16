@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 117,
+      "toolListJsonBytes": 46930,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -95,6 +95,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_read_brand_document",
         "whatsapp_recompute_predictive_scores",
         "whatsapp_reject_draft",
         "whatsapp_render_quick_reply",
@@ -134,8 +135,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 60,
-      "toolListJsonBytes": 21406,
+      "count": 61,
+      "toolListJsonBytes": 21909,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_check_reply_window",
@@ -190,6 +191,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_read_brand_document",
         "whatsapp_render_quick_reply",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_search_chat_memory",
@@ -222,8 +224,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 117,
-      "toolListJsonBytes": 46996,
+      "count": 118,
+      "toolListJsonBytes": 47563,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -311,6 +313,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_read_brand_document",
         "whatsapp_recompute_predictive_scores",
         "whatsapp_reject_draft",
         "whatsapp_render_quick_reply",
@@ -352,8 +355,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 117,
-      "toolListJsonBytes": 46996,
+      "count": 118,
+      "toolListJsonBytes": 47563,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -441,6 +444,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_read_brand_document",
         "whatsapp_recompute_predictive_scores",
         "whatsapp_reject_draft",
         "whatsapp_render_quick_reply",
@@ -480,8 +484,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 117,
+      "toolListJsonBytes": 46930,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -568,6 +572,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_read_brand_document",
         "whatsapp_recompute_predictive_scores",
         "whatsapp_reject_draft",
         "whatsapp_render_quick_reply",
@@ -607,8 +612,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 117,
+      "toolListJsonBytes": 46930,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -695,6 +700,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_read_brand_document",
         "whatsapp_recompute_predictive_scores",
         "whatsapp_reject_draft",
         "whatsapp_render_quick_reply",
@@ -3074,9 +3080,11 @@
       "source": {
         "path": "src/mcp/tools/settings.ts",
         "directContextReferences": [
+          "capabilities",
           "capabilityMatrix",
           "diagnostics",
           "memoryStore",
+          "moderatorAgent",
           "runtimeProfile",
           "transportMode"
         ],
@@ -4296,6 +4304,54 @@
           "required": [
             "sql"
           ]
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_read_brand_document",
+      "source": {
+        "path": "src/mcp/tools/brand-brain.ts",
+        "directContextReferences": [
+          "capabilities"
+        ],
+        "explicitlyRequiredServices": [
+          "capabilities"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_read_brand_document",
+        "description": "Read one BrandBrain document by sourceId (direct-read mode): current version text with chunk locations, bounded with declared truncation.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
+            },
+            "sourceId": {
+              "type": "string",
+              "description": "Source ID from whatsapp_list_brand_sources"
+            },
+            "maxChars": {
+              "type": "number",
+              "description": "Max characters to return (default 12000)"
+            }
+          },
+          "required": [
+            "sourceId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       "observedModes": [
@@ -5594,7 +5650,7 @@
       },
       "schema": {
         "name": "whatsapp_update_persona_settings",
-        "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, policy.defaultAction, policy.minConfidence, policy.rules).",
+        "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, knowledgeMode: search|direct_read, consultBeforeReply: boolean, policy.defaultAction, policy.minConfidence, policy.rules).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -5904,6 +5960,7 @@
       "whatsapp_plan_retrieval",
       "whatsapp_preview_broadcast_audience",
       "whatsapp_query_sql_readonly",
+      "whatsapp_read_brand_document",
       "whatsapp_recompute_predictive_scores",
       "whatsapp_reject_draft",
       "whatsapp_render_quick_reply",
@@ -6911,6 +6968,48 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "broadcastOrchestrator"
+        ]
+      },
+      {
+        "tool": "whatsapp_read_brand_document",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_read_brand_document",
+        "mode": "standalone-none",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_read_brand_document",
+        "mode": "full-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_read_brand_document",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_read_brand_document",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_read_brand_document",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "capabilities"
         ]
       },
       {

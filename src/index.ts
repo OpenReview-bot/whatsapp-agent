@@ -228,8 +228,13 @@ export async function createFableWhatsAppAgent(options: {
     worldModel: jepaWorldModel,
     mcpClientManager,
     toolRegistry: capabilities.registry,
+    // #455: pre-turn BrandBrain grounding consult + shared consult ledger.
+    knowledge: capabilities.knowledge,
+    groundingLedger: capabilities.groundingLedger,
     brandId: learningBrandId
   });
+  // #455: sales turns follow the same owner grounding settings as the moderator persona.
+  capabilities.salesAgent?.setGroundingSettingsProvider(() => moderatorAgent.getPersona());
 
   // One unified model: whatever the owner picks in Settings answers customers, the team and the CEO.
   geminiClient.setUnifiedModel(() => moderatorAgent.getPersona().model);

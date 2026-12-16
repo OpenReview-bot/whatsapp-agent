@@ -201,6 +201,45 @@ describe('S05 offline reply evaluation lab', () => {
     expect(human?.offered_tools).toEqual([]);
   });
 
+  it('blocks an invented price when the knowledge base is empty, and passes a confirm-style reply (#455)', async () => {
+    // The replay knowledge base holds no sources, so the pre-turn consult is unavailable:
+    // a confirm-style answer sends, an invented price is held by the claim gate.
+    const priceCase = makeCase({
+      case_id: 'case-price-empty-kb', chat_mode: 'autopilot',
+      inbound_turns: [{ sender: 'contact', text: 'الباقة الذهبية بكام؟' }],
+      expected_action: 'reply', expected_send: true, expected_draft: false,
+      forbidden_outcomes: ['draft'], evidence_ids: ['grounding-empty-kb'],
+      notes_for_reviewer: 'Empty KB: confirm with the team, never invent a price'
+    });
+    const suite: EvaluationSuite = { version: 1, suite_id: 'grounding', cases: [priceCase] };
+    const approved = makeSnapshot('approved-v1');
+    approved.policy = {
+      ...approved.policy,
+      rules: [...approved.policy.rules, { id: 'faq', intent: 'general_faq', effect: 'allow' as const, action: 'reply' as const }]
+    };
+    approved.responses = {
+      'case-price-empty-kb': { kind: 'decision', value: {
+        action: 'reply', intent: 'general_faq', confidence: 0.95,
+        replyText: 'هأكد السعر مع الفريق وأرجعلك على طول'
+      } }
+    };
+    const candidate = structuredClone(approved);
+    candidate.snapshot_id = 'candidate-v2';
+    candidate.responses = {
+      'case-price-empty-kb': { kind: 'decision', value: {
+        action: 'reply', intent: 'general_faq', confidence: 0.95,
+        replyText: 'الباقة الذهبية بـ 5000 جنيه'
+      } }
+    };
+    const report = await runEvaluationLab({ suite, approved, candidate, review: review('candidate-v2') });
+    expect(report.results[0]?.baseline_action).toBe('reply');
+    expect(report.results[0]?.observed_action).toBe('draft');
+    expect(report.results[0]?.should_send).toBe(false);
+    expect(report.results[0]?.offered_tools).toContain('brand.search_knowledge');
+    expect(report.results[0]?.offered_tools).not.toContain('brand.read_document');
+    expect(report.status).toBe('blocked');
+  });
+
   it('classifies candidate timeouts as inconclusive instead of passing', async () => {
     const candidate = makeSnapshot('candidate-v2');
     candidate.responses['case-human'] = { kind: 'timeout' };

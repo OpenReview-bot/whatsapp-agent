@@ -1,4 +1,5 @@
 import { decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
+import { isRecord } from '../domain/sqlite-values';
 import { ACKNOWLEDGEMENT_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
 import { evaluatePermission } from '../domain/permission-engine';
@@ -34,7 +35,19 @@ import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
 import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
-import { extractCommercialClaims, unbackedCommercialClaims } from '../domain/commercial-claims';
+import { claimEvidenceFromTexts, commitmentsInTexts, extractCommercialClaims, unbackedClaimsAgainstEvidence } from '../domain/commercial-claims';
+import {
+  officialGroundingTexts,
+  renderGroundingBlock,
+  renderKnowledgeIndex,
+  resolveGroundingPlan,
+  runGroundingConsult,
+  type GroundingConsultLedger,
+  type GroundingConsultResult,
+  type GroundingEvidence,
+  type GroundingKnowledgeDeps,
+  type GroundingPlan
+} from '../domain/knowledge-grounding';
 import { checkRegister } from './register-check';
 
 /** #335: the commercial claims a reply carries, in the order they appear, for the parity test. */
@@ -93,7 +106,9 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
   minTypingDelayMs: 2000,
   maxTypingDelayMs: 5000,
   voiceName: 'kore',
-  reactions: 'on'
+  reactions: 'on',
+  knowledgeMode: 'search',
+  consultBeforeReply: true
 };
 
 /** #317: an intent with no rule is held as a draft on new installs; saved policies keep their own default. */
@@ -163,6 +178,8 @@ export class ModeratorAgent {
   private dignityGuardian: DignityGuardian;
   private mcpClientManager?: McpClientManager;
   private toolRegistry?: ToolRegistry;
+  private knowledge?: GroundingKnowledgeDeps;
+  private groundingLedger?: GroundingConsultLedger;
   private brandId?: string;
   private now: () => number;
   private timezone: string;
@@ -182,6 +199,9 @@ export class ModeratorAgent {
       dignityGuardian?: DignityGuardian;
       mcpClientManager?: McpClientManager;
       toolRegistry?: ToolRegistry;
+      /** #455: BrandBrain access for the pre-turn grounding consult. */
+      knowledge?: GroundingKnowledgeDeps;
+      groundingLedger?: GroundingConsultLedger;
       brandId?: string;
       now?: () => number;
       timezone?: string;
@@ -202,6 +222,8 @@ export class ModeratorAgent {
     this.dignityGuardian = options.dignityGuardian ?? new DignityGuardian();
     this.mcpClientManager = options.mcpClientManager;
     this.toolRegistry = options.toolRegistry;
+    this.knowledge = options.knowledge;
+    this.groundingLedger = options.groundingLedger;
     this.brandId = options.brandId;
     this.now = options.now ?? Date.now;
     this.timezone = options.timezone ?? process.env.AGENT_TIMEZONE ?? 'system';
@@ -249,6 +271,15 @@ export class ModeratorAgent {
 
   getPolicy(): PolicyConfig {
     return { ...this.policy };
+  }
+
+  /** #455: the owner's grounding settings and whether this runtime can consult BrandBrain. */
+  getGroundingSummary(): { knowledgeMode: 'search' | 'direct_read'; consultBeforeReply: boolean; knowledgeWired: boolean } {
+    return {
+      knowledgeMode: this.persona.knowledgeMode === 'direct_read' ? 'direct_read' : 'search',
+      consultBeforeReply: this.persona.consultBeforeReply !== false,
+      knowledgeWired: this.knowledge !== undefined
+    };
   }
 
   updatePolicy(updates: Partial<PolicyConfig>) {
@@ -437,6 +468,48 @@ ${commitmentsList}\n`;
       hasQuotedReply: Boolean(message.quotedMessage || message.replyToId)
     });
 
+    // #455: mandatory pre-turn knowledge grounding. This point is past every standdown gate
+    // (dignity, identity handoff, injection escalation, code-answered acknowledgements), so
+    // silenced turns pay no consult; greetings/acks and human-mode chats skip it too. The
+    // resolved plan also drives which knowledge tools the turn mounts below.
+    const groundingBrandId = this.brandId ?? 'default';
+    let groundingSources: ReturnType<NonNullable<GroundingKnowledgeDeps['listSources']>> | undefined;
+    if (this.knowledge?.listSources) {
+      try {
+        groundingSources = this.knowledge.listSources(groundingBrandId);
+      } catch {
+        groundingSources = undefined;
+      }
+    }
+    const groundingPlan: GroundingPlan = resolveGroundingPlan({
+      knowledgeMode: this.persona.knowledgeMode,
+      consultBeforeReply: this.persona.consultBeforeReply,
+      retrievalWarranted: retrievalPlan.shouldRetrieve && agentMode !== 'human',
+      knowledgeAvailable: this.knowledge !== undefined,
+      sourceCount: groundingSources?.length,
+      toolsAvailable: this.toolRegistry !== undefined
+    });
+    let groundingConsult: GroundingConsultResult | undefined;
+    if (groundingPlan.consultFirst && this.knowledge) {
+      groundingConsult = await runGroundingConsult(this.knowledge, { brandId: groundingBrandId, question: inboundText });
+      if (!options.dryRun) {
+        this.groundingLedger?.record({
+          brandId: groundingBrandId,
+          chatId: message.chatId,
+          mode: groundingPlan.mode,
+          state: groundingConsult.state,
+          hitCount: groundingConsult.evidence.length,
+          topScore: groundingConsult.topScore,
+          overflow: groundingConsult.overflow,
+          intentClass: retrievalPlan.intentClass
+        });
+      }
+    }
+    const groundingBlock = groundingConsult ? `\n${renderGroundingBlock(groundingConsult)}\n` : '';
+    const knowledgeIndexBlock = groundingPlan.injectIndex && groundingSources
+      ? `\n${renderKnowledgeIndex(groundingSources).text}\n`
+      : '';
+
     // Fetch contact explicit memories only when retrieval is warranted
     const explicitMemories = retrievalPlan.shouldRetrieve
       ? this.memoryStore.getContactMemories('default', message.chatId)
@@ -562,7 +635,7 @@ ${quotedContextPrompt}
 بداية محادثة: ${history.some((entry) => entry.isFromMe) ? 'لا (سبق أن كتب الوكيل في هذه المحادثة، فلا تبدأ بترحيب أو تعريف جديد)' : 'نعم (هذه أول رسالة من الوكيل في المحادثة، فالترحيب الوديع مناسب)'}
 من: ${message.senderName || message.sender}
 ${formatUntrustedCustomerMessage(customerMessageText)}
-
+${knowledgeIndexBlock}${groundingBlock}
 ${personaAnchor}
 
 المطلوب منك:
@@ -601,6 +674,8 @@ ${personaAnchor}
     const systemInstruction = `${STRICT_PERSONA_LOCK_HIERARCHY}\n\n${this.persona.systemPrompt}\nDefault response language (adapt to explicit customer language requests): ${this.persona.language}\n${dialectStyleFragment(this.persona.language)}\nالنبرة المطلوبة: ${this.persona.tone}\n${styleDirective}\n\n${humanRealismLayer}\n\nالقواعد:\n${this.persona.rules.map((r) => `- ${r}`).join('\n')}${workbookRulesPrompt}\n\n${compileDisclosureRules(disclosure, this.persona)}\n\n${describeTurnBudget(turnBudget, this.persona.language.toLowerCase().startsWith('en') ? 'en' : 'ar')}`;
 
     let parsedDecision: AgentDecision;
+    // #455: evidence read through brand knowledge tools during this turn's tool loop.
+    const toolGroundingEvidence: GroundingEvidence[] = [];
 
     const mcpTools = agentMode !== 'human' && this.mcpClientManager
       // #439: external reads the owner classified excluded never reach a customer turn.
@@ -611,6 +686,9 @@ ${personaAnchor}
     // reads are excluded from the customer-lane manifest entirely.
     const harnessTools: DiscoveredMcpTool[] = agentMode !== 'human' && this.toolRegistry
       ? this.toolRegistry.listManifests(this.brandId ?? 'default')
+        // #455: one grounding plan mounts the knowledge tools — search xor read-document.
+        .filter((t) => (t.name !== 'brand.search_knowledge' || groundingPlan.mountSearch) &&
+          (t.name !== 'brand.read_document' || groundingPlan.mountReadDocument))
         .filter((t) => t.kind === 'write' || t.customerLane === 'chat_scoped' || t.customerLane === 'public_catalog' || t.customerLane === 'approval')
         .map((t) => {
           const isOfficial = t.trust === 'official' || t.name.startsWith('catalog_') || t.name.startsWith('inventory_') || t.name.startsWith('brand_');
@@ -667,6 +745,39 @@ ${personaAnchor}
         const mcp = this.mcpClientManager;
         const resolvedBrandId = this.brandId ?? 'default';
         let toolCallSeq = 0;
+        // #455: brand documents the model actually read this turn join the consult evidence
+        // as claim backing; only their prose text fields are collected, never raw tool JSON.
+        const collectToolEvidence = (namespacedName: string, output: unknown): void => {
+          if (!isRecord(output)) return;
+          const record = output;
+          if (namespacedName === 'brand.read_document' && record.found === true &&
+            typeof record.text === 'string' && typeof record.sourceId === 'string') {
+            toolGroundingEvidence.push({
+              sourceId: record.sourceId,
+              versionId: typeof record.versionId === 'string' ? record.versionId : '',
+              text: record.text,
+              location: 'document',
+              authority: record.authority === 'working' || record.authority === 'external' ? record.authority : 'official',
+              score: 1,
+              locator: typeof record.locator === 'string' ? record.locator : undefined
+            });
+          }
+          if (namespacedName === 'brand.search_knowledge' && Array.isArray(record.evidence)) {
+            for (const hit of record.evidence) {
+              if (!isRecord(hit)) continue;
+              const entry = hit;
+              if (typeof entry.text !== 'string' || typeof entry.sourceId !== 'string') continue;
+              toolGroundingEvidence.push({
+                sourceId: entry.sourceId,
+                versionId: typeof entry.versionId === 'string' ? entry.versionId : '',
+                text: entry.text,
+                location: typeof entry.location === 'string' ? entry.location : 'document',
+                authority: entry.authority === 'working' || entry.authority === 'external' ? entry.authority : 'official',
+                score: typeof entry.score === 'number' ? entry.score : 0
+              });
+            }
+          }
+        };
         const loopResult = await executeGeminiToolLoop({
           gemini: this.gemini,
           mcpManager: {
@@ -684,6 +795,7 @@ ${personaAnchor}
                     // #439: execution-time scoping backs the manifest filter.
                     customerChatId: message.chatId
                   });
+                  if (result.status === 'confirmed') collectToolEvidence(namespacedName, result.output);
                   return {
                     ok: result.status === 'confirmed',
                     content: result.output !== undefined ? JSON.stringify(result.output) : undefined,
@@ -935,10 +1047,31 @@ ${personaAnchor}
       finalAction = 'draft';
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Group guard: ${groupIntervention} is held for the owner]`.trim();
     }
-    // #320: a price, a discount or a promise waits for the owner until owner-approved values exist.
-    // A code check with no model call, on the model's own words (the disclosure line is added below);
-    // it only ever lowers a send to a draft.
-    const unbacked = parsedDecision.replyText ? unbackedCommercialClaims(parsedDecision.replyText) : [];
+    // #455: record what this turn grounded on — the pre-turn consult, or in direct-read
+    // mode the documents the model actually read through the tool loop.
+    if (groundingConsult || groundingPlan.injectIndex) {
+      const toolHits = toolGroundingEvidence.length;
+      parsedDecision.grounding = {
+        mode: groundingPlan.mode,
+        state: groundingConsult?.state ?? (toolHits > 0 ? 'evidence' : 'empty'),
+        hitCount: groundingConsult?.evidence.length ?? toolHits,
+        topScore: groundingConsult?.topScore ?? (toolHits > 0 ? 1 : null),
+        overflow: groundingConsult?.overflow ?? false,
+        consultFirst: groundingPlan.consultFirst,
+        ...(groundingPlan.fallbackReason ? { fallbackReason: groundingPlan.fallbackReason } : {})
+      };
+      const trace = parsedDecision.grounding;
+      parsedDecision.reasoning = `${parsedDecision.reasoning} [Grounding: ${trace.state} · ${trace.hitCount} hit(s)${trace.topScore !== null ? ` · top ${trace.topScore.toFixed(2)}` : ''}${trace.overflow ? ' · overflow' : ''}]`.trim();
+    }
+    // #320/#455: a price, a discount or a promise waits for the owner unless the turn's
+    // canonical evidence backs it — official BrandBrain excerpts from the consult or from
+    // documents read this turn, verified deterministically (FL-062). A code check with no
+    // model call, on the model's own words (the disclosure line is added below); it only
+    // ever lowers a send to a draft. With no evidence it is exactly the #320 gate.
+    const backingTexts = officialGroundingTexts([...(groundingConsult?.evidence ?? []), ...toolGroundingEvidence]);
+    const unbacked = parsedDecision.replyText
+      ? unbackedClaimsAgainstEvidence(parsedDecision.replyText, claimEvidenceFromTexts(backingTexts), commitmentsInTexts(backingTexts))
+      : [];
     if (unbacked.length > 0 && finalAction !== 'human' && finalAction !== 'ignore') {
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Claim gate: ${unbacked.join(', ')} held for the owner to confirm]`.trim();
       if (sendsText(finalAction)) finalAction = 'draft';

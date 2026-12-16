@@ -23,7 +23,7 @@ export const settingsTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_update_persona_settings',
-    description: 'Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, policy.defaultAction, policy.minConfidence, policy.rules).',
+    description: 'Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, knowledgeMode: search|direct_read, consultBeforeReply: boolean, policy.defaultAction, policy.minConfidence, policy.rules).',
     readOnly: false,
     annotations: { readOnlyHint: false, idempotentHint: true },
     inputSchema: {
@@ -162,6 +162,12 @@ export const settingsTools: McpToolDefinition[] = [
       profile: ctx.runtimeProfile ?? 'FULL',
       transportMode: ctx.transportMode ?? 'baileys',
       capabilities: ctx.capabilityMatrix ?? [],
+      // #455: grounding settings echo + consult totals for the flywheel gaps view.
+      knowledgeGrounding: {
+        ...ctx.moderatorAgent.getGroundingSummary(),
+        consults: ctx.capabilities?.groundingLedger.summary() ?? null,
+        gaps: ctx.capabilities?.groundingLedger.gaps() ?? []
+      },
       persistedDelivery: ctx.memoryStore.getSendLedger().getDiagnosticsSummary(),
       processDiagnostics: ctx.diagnostics?.snapshot() ?? null,
     }),

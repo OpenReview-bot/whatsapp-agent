@@ -1,11 +1,20 @@
 import { isRecord } from '../mcp/records';
 import type { GeminiClient } from '../ai/gemini-client';
-import type { BrandKnowledgeStore } from '../agent/brand-knowledge';
+import {
+  officialGroundingTexts,
+  renderGroundingBlock,
+  renderKnowledgeIndex,
+  resolveGroundingPlan,
+  runGroundingConsult,
+  type GroundingConsultLedger,
+  type GroundingKnowledgeDeps
+} from '../domain/knowledge-grounding';
+import type { KnowledgeMode } from '../domain/types';
 import type { FollowUpStore } from '../agent/follow-ups';
 import type { AgentDecision, AgentMode, ChatMessage, ContactStage } from '../domain/types';
 import type { SalesCatalogStore } from './catalog-store';
 import type { SalesPipelineStore } from './pipeline-store';
-import { extractCommercialClaims, verifyCommercialClaims, type ClaimEvidence } from '../domain/commercial-claims';
+import { claimEvidenceFromTexts, extractCommercialClaims, verifyCommercialClaims, type ClaimEvidence } from '../domain/commercial-claims';
 import { analyzeSalesSignals } from './signal-detector';
 import { proactiveDeliveryOff, scheduleSalesFollowUp, type SalesFollowUpContactResolver } from './follow-up-routing';
 import { describeError, logEvent } from '../observability/safe-log';
@@ -119,17 +128,33 @@ function parseLlmSalesJson(raw: string): {
   }
 }
 
+export interface SalesGroundingSettings {
+  knowledgeMode?: KnowledgeMode;
+  consultBeforeReply?: boolean;
+}
+
 export class SalesAgent {
+  private groundingSettingsProvider?: () => SalesGroundingSettings;
+
   constructor(
     private readonly deps: {
       model: Pick<GeminiClient, 'generateContent'>;
       catalog: SalesCatalogStore;
       pipeline: SalesPipelineStore;
-      knowledge?: Pick<BrandKnowledgeStore, 'retrieve'>;
+      knowledge?: GroundingKnowledgeDeps;
+      groundingLedger?: GroundingConsultLedger;
+      groundingSettings?: () => SalesGroundingSettings;
       followups?: Pick<FollowUpStore, 'schedule' | 'isOptedOut'>;
       resolveFollowUpContact?: SalesFollowUpContactResolver;
     }
-  ) {}
+  ) {
+    this.groundingSettingsProvider = deps.groundingSettings;
+  }
+
+  /** #455: the owner's grounding settings live on the moderator persona; wired after construction. */
+  setGroundingSettingsProvider(provider: () => SalesGroundingSettings): void {
+    this.groundingSettingsProvider = provider;
+  }
 
   getConfig(brandId: string): SalesPlaybookConfig {
     return this.deps.pipeline.getConfig(brandId);
@@ -175,13 +200,47 @@ export class SalesAgent {
         )
       : undefined;
 
-    const brandKnowledge = this.deps.knowledge
-      ? await this.deps.knowledge.retrieve({ brandId, question: text, limit: 3 }).catch(() => null)
-      : null;
-
-    const brandEvidenceText = brandKnowledge?.evidence.length
-      ? brandKnowledge.evidence.map((f) => `- ${f.text}`).join('\n')
-      : 'لا توجد معلومات إضافية من قاعدة المعرفة.';
+    // #455: the same grounding plan and renderer as the moderator path. Sales turns are
+    // substantive by construction (shouldHandleTurn gated them), and the sales model has
+    // no tool loop, so direct-read keeps the index and adds a search consult beside it.
+    const groundingSettings = this.groundingSettingsProvider?.() ?? {};
+    let groundingSources: ReturnType<NonNullable<GroundingKnowledgeDeps['listSources']>> | undefined;
+    if (this.deps.knowledge?.listSources) {
+      try {
+        groundingSources = this.deps.knowledge.listSources(brandId);
+      } catch {
+        groundingSources = undefined;
+      }
+    }
+    const groundingPlan = resolveGroundingPlan({
+      knowledgeMode: groundingSettings.knowledgeMode,
+      consultBeforeReply: groundingSettings.consultBeforeReply,
+      retrievalWarranted: true,
+      knowledgeAvailable: this.deps.knowledge !== undefined,
+      sourceCount: groundingSources?.length,
+      toolsAvailable: false
+    });
+    const groundingConsult = groundingPlan.consultFirst && this.deps.knowledge
+      ? await runGroundingConsult(this.deps.knowledge, { brandId, question: text })
+      : undefined;
+    if (groundingConsult && !dryRun) {
+      this.deps.groundingLedger?.record({
+        brandId,
+        chatId: message.chatId,
+        mode: groundingPlan.mode,
+        state: groundingConsult.state,
+        hitCount: groundingConsult.evidence.length,
+        topScore: groundingConsult.topScore,
+        overflow: groundingConsult.overflow,
+        intentClass: `sales_${analysis.recommendedStage}`
+      });
+    }
+    const brandEvidenceText = !this.deps.knowledge
+      ? 'لا توجد معلومات إضافية من قاعدة المعرفة.'
+      : [
+          groundingPlan.injectIndex && groundingSources ? renderKnowledgeIndex(groundingSources).text : '',
+          groundingConsult ? renderGroundingBlock(groundingConsult) : ''
+        ].filter(Boolean).join('\n\n');
 
     const systemInstruction = [
       `أنت وكيل مبيعات استشاري محترف (Consultative Closer) لبراند "${brandId}".`,
@@ -200,7 +259,7 @@ export class SalesAgent {
       `رسالة العميل الحالية: "${text}"`,
       recentHistory ? `ملخص المحادثة السابقة:\n${recentHistory}` : '',
       `الكتالوج والأسعار الرسمية:\n${buildCatalogContext(catalogItems, offer)}`,
-      `حقائق البراند:\n${brandEvidenceText}`
+      brandEvidenceText ? `حقائق البراند:\n${brandEvidenceText}` : ''
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -238,9 +297,16 @@ export class SalesAgent {
 
     const offerItems = (offer?.skus ?? []).map((sku) => this.deps.catalog.getItem(brandId, sku))
       .filter((item): item is CatalogItem => item !== undefined);
+    // #455: official BrandBrain evidence joins the computed offer as canonical claim
+    // backing (a delivery fee stated in an official document verifies like a catalog price).
+    const catalogEvidence = offerEvidence([...catalogItems, ...offerItems], offer);
+    const groundingEvidence = claimEvidenceFromTexts(officialGroundingTexts(groundingConsult?.evidence ?? []));
     const unverifiedClaims = verifyCommercialClaims(
       extractCommercialClaims(replyText),
-      offerEvidence([...catalogItems, ...offerItems], offer)
+      {
+        amounts: [...catalogEvidence.amounts, ...groundingEvidence.amounts],
+        percents: [...catalogEvidence.percents, ...groundingEvidence.percents]
+      }
     );
     const holdForOwner = requiresApproval || unparseable || unverifiedClaims.length > 0;
     const finalAction: AgentDecision['action'] =
@@ -310,9 +376,21 @@ export class SalesAgent {
         replyText,
         reasoning: [
           `SalesAgent [${analysis.tactic}] signals=[${analysis.signals.join(',')}] score=${nextScore}`,
+          ...(groundingConsult ? [`[Grounding: ${groundingConsult.state} · ${groundingConsult.evidence.length} hit(s)${groundingConsult.topScore !== null ? ` · top ${groundingConsult.topScore.toFixed(2)}` : ''}${groundingConsult.overflow ? ' · overflow' : ''}]`] : []),
           ...holdReasons.map((reason) => `[Claim gate: ${reason}]`),
           ...(followUpSkipped ? [`[Follow-up not scheduled: ${followUpSkipped}]`] : []),
         ].join(' '),
+        ...(groundingConsult ? {
+          grounding: {
+            mode: groundingPlan.mode,
+            state: groundingConsult.state,
+            hitCount: groundingConsult.evidence.length,
+            topScore: groundingConsult.topScore,
+            overflow: groundingConsult.overflow,
+            consultFirst: groundingPlan.consultFirst,
+            ...(groundingPlan.fallbackReason ? { fallbackReason: groundingPlan.fallbackReason } : {})
+          }
+        } : {}),
         confidence: 0.9,
         simulatedDelayMs: 1200,
         contactStage: CONTACT_STAGE_MAP[nextStage]

@@ -23,6 +23,8 @@ import {
   registerSalesTools
 } from '../sales';
 import type { SalesFollowUpContactResolver } from '../sales/follow-up-routing';
+import { registerKnowledgeTools } from './knowledge-tools';
+import { GroundingConsultLedger } from '../domain/knowledge-grounding';
 import { registerOfferLabTools } from './harness-tools';
 import { registerRufloHarnessTools } from './ruflo-harness-tools';
 import { TaskSwitchEngine } from './task-switch-engine';
@@ -67,7 +69,10 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  const webScout=model ? new WebScout(model) : undefined;
  const operator=new AutonomousOperator({knowledge,journal,registry,webScout});
  const planner=model ? new BoundedPlanner({model,registry,journal}) : undefined;
- const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,knowledge,followups,resolveFollowUpContact}) : undefined;
+ // #455: one consult ledger shared by the moderator and sales grounding paths.
+ const groundingLedger=new GroundingConsultLedger();
+ const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,knowledge,groundingLedger,followups,resolveFollowUpContact}) : undefined;
+ registerKnowledgeTools(registry,'default',knowledge);
  registerSalesTools({registry,brandId:'default',catalog:salesCatalog,pipeline:salesPipeline,followups,resolveFollowUpContact,
   workflowContact:journal.workflowContact.bind(journal)});
  registerOfferLabTools(registry,'default');
@@ -82,7 +87,7 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
- return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesAgent,documents,registry,operator,planner,webScout,registerSheet,
+ return {knowledge,groundingLedger,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesAgent,documents,registry,operator,planner,webScout,registerSheet,
   close:()=>{knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();taskEngine.close();}
  };
 }
@@ -103,7 +108,9 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  app.use('/api/brands/*',auth);
  app.use('/api/agent/*',auth);
 
- app.get('/api/agent/status',(c)=>c.json({available:true,configuredTools:capabilities.registry.list('default').length,clock:clockTruth()}));
+ app.get('/api/agent/status',(c)=>c.json({available:true,configuredTools:capabilities.registry.list('default').length,clock:clockTruth(),
+  // #455: grounding consult totals and the intent classes hitting an empty base.
+  knowledgeGrounding:{summary:capabilities.groundingLedger.summary('default'),gaps:capabilities.groundingLedger.gaps('default')}}));
 
  // Owner-authenticated planner runtime. Callers are trusted owners, never inbound WhatsApp contacts.
  app.post('/api/agent/plan',async(c)=>{

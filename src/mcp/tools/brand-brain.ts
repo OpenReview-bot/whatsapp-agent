@@ -106,6 +106,28 @@ export const brandBrainTools: McpToolDefinition[] = [
     },
   },
   {
+    name: 'whatsapp_read_brand_document',
+    description: 'Read one BrandBrain document by sourceId (direct-read mode): current version text with chunk locations, bounded with declared truncation.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brandId: { type: 'string' },
+        sourceId: { type: 'string', description: 'Source ID from whatsapp_list_brand_sources' },
+        maxChars: { type: 'number', description: 'Max characters to return (default 12000)' },
+      },
+      required: ['sourceId'],
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      const sourceId = requiredString(args.sourceId, 'sourceId').trim();
+      const maxChars = optionalNumber(args.maxChars, 'maxChars');
+      return caps.knowledge.readDocument(brandId, sourceId, maxChars !== undefined ? { maxChars } : {});
+    },
+  },
+  {
     name: 'whatsapp_list_brand_conflicts',
     description: 'List detected knowledge conflicts in BrandBrain.',
     readOnly: true,

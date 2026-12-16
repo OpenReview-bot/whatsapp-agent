@@ -345,6 +345,9 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
       : memory;
     const moderator = new ModeratorAgent(model, scopedMemory, {
       toolRegistry: capabilities.registry,
+      // #455: replay turns run the same pre-turn grounding consult as production.
+      knowledge: capabilities.knowledge,
+      groundingLedger: capabilities.groundingLedger,
       brandId: 'default',
       policy: structuredClone(snapshot.policy),
       persona: { ...DEFAULT_MODERATOR_PERSONA, language: testCase.locale,

@@ -123,13 +123,33 @@ const sameAmount = (a: number, b: number) => Math.abs(a - b) < 0.005;
 
 /**
  * The claims the evidence does not hold. Matching is exact (to the cent for amounts), and an
- * amount that names a currency must name the evidence's currency.
+ * amount that names a currency must name the evidence's currency. Evidence whose amount names
+ * no currency ('' — a price written bare in a brand document) backs the same amount in any
+ * currency: the document stated the number, and only the number is verified.
  */
 export function verifyCommercialClaims(claims: CommercialClaim[], evidence: ClaimEvidence): CommercialClaim[] {
   return claims.filter((claim) => claim.kind === 'percent'
     ? !evidence.percents.includes(claim.value)
     : !evidence.amounts.some((amount) => sameAmount(amount.value, claim.value) &&
-      (!claim.currency || claim.currency === amount.currency.toUpperCase())));
+      (!claim.currency || !amount.currency || claim.currency === amount.currency.toUpperCase())));
+}
+
+/** #455: the claim evidence a set of canonical texts (catalog lines, brand documents) carries. */
+export function claimEvidenceFromTexts(texts: string[]): ClaimEvidence {
+  const amounts: ClaimEvidence['amounts'] = [];
+  const percents: number[] = [];
+  for (const text of texts) {
+    for (const claim of extractCommercialClaims(text)) {
+      if (claim.kind === 'percent') percents.push(claim.value);
+      else amounts.push({ value: claim.value, currency: claim.currency ?? '' });
+    }
+  }
+  return { amounts, percents };
+}
+
+/** #455: the commitment kinds a set of canonical texts actually promises. */
+export function commitmentsInTexts(texts: string[]): Commitment[] {
+  return [...new Set(texts.flatMap((text) => extractCommitments(text).map((promise) => promise.commitment)))];
 }
 
 /** #320: a promise in a reply that costs the business something if it is not true. */
@@ -178,20 +198,35 @@ const CURRENCY_WORD = /\S*\s*(?<![\p{L}])(?:جنيه(?:ات|ا)?|جنية|ريا
 const DISCOUNT_WORDING = /خصم|تخفيض|discount|(?<![\p{L}])off(?![\p{L}])/iu;
 
 /**
- * #320: what a reply states commercially that nothing in the turn backs up. The moderator path has no
- * owner-approved prices yet, so every amount, every percentage and every promise (free, guarantee,
- * refund, same-day) needs the owner. A number the customer wrote backs nothing: a reply that repeats a
+ * #455: what a reply states commercially that the turn's canonical evidence does not back,
+ * verified deterministically through verifyCommercialClaims (FL-062). Evidence amounts and
+ * percents back matching claims; a promise (free, guarantee, refund, same-day) is backed only
+ * when the evidence makes the same promise. A price written in words has no digits to verify,
+ * so it is never backed. A number the customer wrote is not evidence: a reply that repeats a
  * budget reads, and often acts, as a price the owner never set.
  */
-export function unbackedCommercialClaims(replyText: string): string[] {
+export function unbackedClaimsAgainstEvidence(
+  replyText: string,
+  evidence: ClaimEvidence,
+  backedCommitments: Commitment[] = []
+): string[] {
   const discounting = DISCOUNT_WORDING.test(replyText);
-  const claims = extractCommercialClaims(replyText);
+  const claims = extractCommercialClaims(replyText)
+    .filter((claim) => claim.kind === 'amount' || claim.value !== 100 || discounting);
   const inWords = claims.some((claim) => claim.kind === 'amount') ? undefined : CURRENCY_WORD.exec(replyText)?.[0].trim();
   return [
-    ...claims
-      .filter((claim) => claim.kind === 'amount' || claim.value !== 100 || discounting)
-      .map((claim) => claim.text),
+    ...verifyCommercialClaims(claims, evidence).map((claim) => claim.text),
     ...(inWords ? [inWords] : []),
-    ...extractCommitments(replyText).map((promise) => promise.text),
+    ...extractCommitments(replyText)
+      .filter((promise) => !backedCommitments.includes(promise.commitment))
+      .map((promise) => promise.text),
   ];
+}
+
+/**
+ * #320: what a reply states commercially that nothing in the turn backs up. With no canonical
+ * evidence in the turn, every amount, every percentage and every promise needs the owner.
+ */
+export function unbackedCommercialClaims(replyText: string): string[] {
+  return unbackedClaimsAgainstEvidence(replyText, { amounts: [], percents: [] });
 }

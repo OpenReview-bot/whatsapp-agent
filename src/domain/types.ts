@@ -182,6 +182,8 @@ export interface AgentDecision {
   registerFindings?: RegisterFinding[];
   /** #324: what the reply actually sounds like, for the drift indicator. */
   styleMetrics?: StyleMetrics;
+  /** #455: the pre-turn BrandBrain consult behind this reply; absent when no consult ran. */
+  grounding?: GroundingTrace;
 }
 
 /** #324: a deterministic read of a reply's voice. */
@@ -233,6 +235,20 @@ export interface VoiceProfile {
   enabled: boolean;
 }
 
+/** #455: how BrandBrain knowledge reaches a turn; 'search' consults before replying, 'direct_read' injects a document index the model reads from. */
+export type KnowledgeMode = 'search' | 'direct_read';
+
+/** #455: what the pre-turn knowledge consult found, recorded beside the decision it grounded. */
+export interface GroundingTrace {
+  mode: KnowledgeMode;
+  state: 'evidence' | 'empty' | 'unavailable';
+  hitCount: number;
+  topScore: number | null;
+  overflow: boolean;
+  consultFirst: boolean;
+  fallbackReason?: 'no_sources' | 'tools_unavailable' | 'knowledge_unavailable';
+}
+
 export interface ModeratorPersona {
   name: string;
   language: string;
@@ -264,6 +280,10 @@ export interface ModeratorPersona {
   maxReplyLatencyMs?: number;
   /** #331: mark the customer's message read before the agent types. */
   readReceipts?: boolean;
+  /** #455: BrandBrain retrieval mode for customer turns; 'search' by default. */
+  knowledgeMode?: KnowledgeMode;
+  /** #455: consult BrandBrain in code before the model replies; on unless explicitly false. */
+  consultBeforeReply?: boolean;
 }
 
 export type RegisterCheckMode = 'off' | 'report' | 'fix';

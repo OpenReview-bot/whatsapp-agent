@@ -202,6 +202,33 @@ export class BrandKnowledgeStore {
     const rows = this.db.query<RawSourceRow, [string]>('SELECT s.source_id,s.type,s.locator,s.authority,v.version_id,v.last_checked FROM brand_sources s JOIN brand_source_versions v ON v.source_id=s.source_id AND v.current=1 WHERE s.brand_id=? AND s.retired=0 ORDER BY v.last_checked DESC').all(brandId);
     return rows.map(row=>({sourceId:row.source_id,type:row.type,locator:row.locator,authority:checkedAuthority(row.authority),versionId:row.version_id,lastChecked:row.last_checked}));
   }
+  /**
+   * #455: direct-read access to one document's current version, brand-scoped. Returns the
+   * chunks in order with their locations, bounded to maxChars with truncation declared;
+   * a retired, foreign-brand, or unknown source is simply not found.
+   */
+  readDocument(brandId:string,sourceId:string,options:{maxChars?:number}={}):
+    | {found:true;sourceId:string;versionId:string;locator:string;type:string;authority:SourceAuthority;lastChecked:number;text:string;truncated:boolean;chunkCount:number}
+    | {found:false} {
+    const source=this.db.query<RawSourceRow,[string,string]>('SELECT s.source_id,s.type,s.locator,s.authority,v.version_id,v.last_checked FROM brand_sources s JOIN brand_source_versions v ON v.source_id=s.source_id AND v.current=1 WHERE s.brand_id=? AND s.source_id=? AND s.retired=0 LIMIT 1').get(brandId,sourceId);
+    if(!source)return {found:false};
+    const chunks=this.db.query<{content:string;location:string},[string]>('SELECT content,location FROM knowledge_chunks WHERE version_id=? ORDER BY id ASC LIMIT 5000').all(source.version_id);
+    const full=chunks.map(chunk=>'['+chunk.location+']\n'+chunk.content).join('\n\n');
+    const maxChars=Math.max(1,Math.min(options.maxChars ?? 12000,100000));
+    const truncated=full.length>maxChars;
+    return {
+      found:true,
+      sourceId:source.source_id,
+      versionId:source.version_id,
+      locator:source.locator,
+      type:source.type,
+      authority:checkedAuthority(source.authority),
+      lastChecked:source.last_checked,
+      text:truncated ? full.slice(0,maxChars) : full,
+      truncated,
+      chunkCount:chunks.length
+    };
+  }
   retireSource(brandId:string,sourceId:string) {
     return this.db.query('UPDATE brand_sources SET retired=1 WHERE brand_id=? AND source_id=? AND retired=0').run(brandId,sourceId).changes > 0;
   }

@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 117 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 118 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -146,6 +146,7 @@ Brand identity, source ingestion (text, FAQ, CSV), guidelines search, and Google
 | `whatsapp_list_agent_tools` | List registered BrandBrain / Harness tools available to the internal autonomous agent. | brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_brand_conflicts` | List detected knowledge conflicts in BrandBrain. | brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_brand_sources` | List BrandBrain knowledge sources configured for a brand. | brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_read_brand_document` | Read one BrandBrain document by sourceId (direct-read mode): current version text with chunk locations, bounded with declared truncation. | brandId, **sourceId***, maxChars | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_retrieve_brand_knowledge` | Query BrandBrain knowledge base for grounded evidence answering a question. | brandId, **question***, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_run_agent_plan` | Run the bounded autonomous agent planner for a customer contact goal. | brandId, **contactId***, **goal***, context | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
