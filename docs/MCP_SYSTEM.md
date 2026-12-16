@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 117 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 120 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -35,6 +35,9 @@ Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and 
 | `whatsapp_get_memory_graph` | Traverse temporal entity-relationship graph neighborhood for a contact or chat. | **scopeId***, **query***, depth, asOf, knownAt | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_messages` | Retrieve conversation history for a specific WhatsApp chat, including message text, timestamps, and voice note transcriptions. | **chatId***, limit | `standalone-managed, standalone-none, g04-scoped-reader, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_status` | Check WhatsApp companion device connection status, authenticated account phone number, and pending moderator drafts. | *(none)* | `standalone-managed, standalone-none, g04-scoped-reader, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_inbound_archive_status` | Inspect inbound durability: raw webhook archive counts, replay and drop totals, failed inbound jobs, and recent dead/error rows needing operator action. | `limit?: number` | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_inbound_archive_requeue` | Requeue a dead or error inbound archive row for replay through the same parser and dispatch; delivery is idempotent by message id. | `id: string` | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_inbound_job_requeue` | Requeue a terminally failed inbound job with a fresh attempt budget. | `id: string` | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_usage_summary` | Inspect AI token usage and micro-USD cost ledger summary. | accountId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_automations` | List deterministic keyword/event CRM automation rules and their run counts. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_chats` | List recent WhatsApp chats, contacts, unread message counts, and current agent modes. | limit, unreadOnly | `standalone-managed, standalone-none, g04-scoped-reader, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |

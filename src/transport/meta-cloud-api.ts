@@ -1,4 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { classifyFailure } from '../domain/failure-classification';
+import type { WebhookArchiveStore } from '../domain/webhook-archive';
 import { isMetaTemplateName } from '../domain/meta-template-name';
 import { checkOutboundUrl } from '../security/ssrf-guard';
 import {
@@ -324,6 +326,161 @@ function signedEventKey(event: MetaCloudWebhookEvent): string {
     event.kind === 'receipt' ? event.status : ''].join(':');
 }
 
+/** One inbound item the parser could not turn into an event, with a stable reason code. */
+export interface MetaWebhookDrop {
+  code: string;
+  detail?: string;
+}
+
+export type MetaWebhookParseResult =
+  | { ok: true; events: MetaCloudWebhookEvent[]; drops: MetaWebhookDrop[]; ignoredChanges: number }
+  | { ok: false; httpStatus: number; reasonCode: string; message: string };
+
+function parseMessage(rawMessage: unknown, events: MetaCloudWebhookEvent[], drops: MetaWebhookDrop[]): void {
+  const message = record(rawMessage);
+  if (!message) {
+    drops.push({ code: 'invalid_message' });
+    return;
+  }
+  const text = record(message.text);
+  const messageId = message.id;
+  const messageFrom = message.from;
+  const messageType = message.type;
+  const timestamp = message.timestamp;
+  const timestampMs = Number(timestamp) * 1000;
+  // Structurally invalid envelopes become reason-coded drops; a valid envelope
+  // with an unsupported content type is surfaced as an event, never faked as text.
+  if (typeof messageId !== 'string' || !META_MESSAGE_ID.test(messageId)) {
+    drops.push({ code: 'invalid_message_id' });
+    return;
+  }
+  if (typeof messageFrom !== 'string' || !PHONE_NUMBER.test(messageFrom)) {
+    drops.push({ code: 'invalid_sender' });
+    return;
+  }
+  if (typeof timestamp !== 'string' || !/^\d{1,12}$/.test(timestamp) ||
+      !Number.isSafeInteger(timestampMs) || timestampMs <= 0) {
+    drops.push({ code: 'invalid_timestamp' });
+    return;
+  }
+  if (typeof messageType !== 'string') {
+    drops.push({ code: 'invalid_message_type' });
+    return;
+  }
+  const context = record(message.context);
+  const replyContext = Object.hasOwn(message, 'context')
+    ? typeof context?.id === 'string' && META_MESSAGE_ID.test(context.id) ? 'quoted' : 'unknown'
+    : undefined;
+  // #333: the id of the message the customer replied to, so a quoted answer is read as one.
+  const quoted = replyContext === 'quoted' && typeof context?.id === 'string' ? { quotedMessageId: context.id } : {};
+  const media = parseInboundMedia(messageType, message);
+  if (media) {
+    events.push({
+      kind: 'inbound_media', chatId: `${messageFrom}@s.whatsapp.net`,
+      nativeMessageId: messageId, timestampMs, media,
+      ...(replyContext ? { replyContext } : {}), ...quoted
+    });
+  } else if (messageType === 'text' && typeof text?.body === 'string' && text.body) {
+    events.push({
+      kind: 'inbound_text', chatId: `${messageFrom}@s.whatsapp.net`,
+      nativeMessageId: messageId, text: text.body, timestampMs,
+      ...(replyContext ? { replyContext } : {}), ...quoted
+    });
+  } else {
+    events.push({
+      kind: 'unsupported_content', chatId: `${messageFrom}@s.whatsapp.net`,
+      nativeMessageId: messageId, messageType
+    });
+  }
+}
+
+function parseStatus(rawStatus: unknown, events: MetaCloudWebhookEvent[], drops: MetaWebhookDrop[]): void {
+  const status = record(rawStatus);
+  if (typeof status?.id !== 'string' || !META_MESSAGE_ID.test(status.id) ||
+      typeof status.recipient_id !== 'string' || !PHONE_NUMBER.test(status.recipient_id)) {
+    drops.push({ code: 'invalid_status' });
+    return;
+  }
+  const chatId = `${status.recipient_id}@s.whatsapp.net`;
+  if (status.status === 'sent' || status.status === 'delivered' || status.status === 'read') {
+    events.push({ kind: 'receipt', chatId, nativeMessageId: status.id, status: status.status });
+  } else if (status.status === 'failed') {
+    // Failure carries no S01 delivery success transition and must be handled separately.
+    // #413: Meta's status errors explain the failure (window closed, undeliverable,
+    // template problem) — carry the bounded, scrubbed classification, never raw text.
+    const metaError = explainMetaStatusErrors(status.errors);
+    events.push({
+      kind: 'delivery_failed', chatId, nativeMessageId: status.id,
+      ...(metaError ? { metaError } : {})
+    });
+  } else {
+    drops.push({
+      code: 'unsupported_status_type',
+      detail: typeof status.status === 'string' ? status.status : 'unknown',
+    });
+  }
+}
+
+/**
+ * Pure webhook parser shared by live intake and archive replay, so a row
+ * replays through exactly the code that first received it. Structural
+ * failures are fatal (with the HTTP status live intake returns); per-item
+ * failures become reason-coded drops instead of silent `continue`s.
+ */
+export function parseMetaWebhookEvents(
+  payload: unknown,
+  identity: { businessAccountId: string; phoneNumberId: string },
+): MetaWebhookParseResult {
+  const root = record(payload);
+  if (root?.object !== 'whatsapp_business_account' || !Array.isArray(root.entry)) {
+    return { ok: false, httpStatus: 400, reasonCode: 'invalid_envelope', message: 'Invalid webhook envelope' };
+  }
+  const events: MetaCloudWebhookEvent[] = [];
+  const drops: MetaWebhookDrop[] = [];
+  let ignoredChanges = 0;
+  for (const rawEntry of root.entry) {
+    const entry = record(rawEntry);
+    if (!entry || !Array.isArray(entry.changes)) {
+      return { ok: false, httpStatus: 400, reasonCode: 'invalid_entry', message: 'Invalid webhook entry' };
+    }
+    if (entry.id !== identity.businessAccountId) {
+      return { ok: false, httpStatus: 403, reasonCode: 'identity_mismatch', message: 'Webhook identity mismatch' };
+    }
+    for (const rawChange of entry.changes) {
+      const change = record(rawChange);
+      if (!change) {
+        return { ok: false, httpStatus: 400, reasonCode: 'invalid_change', message: 'Invalid webhook change' };
+      }
+      // #417: template lifecycle changes carry no phone metadata; the WABA
+      // identity check above is their routing proof.
+      if (change.field === 'message_template_status_update' || change.field === 'message_template_quality_update') {
+        const templateEvent = parseTemplateWebhookEvent(change.field, record(change.value));
+        if (templateEvent) events.push(templateEvent);
+        else drops.push({ code: 'invalid_template_event', detail: change.field });
+        if (events.length > MAX_WEBHOOK_EVENTS) {
+          return { ok: false, httpStatus: 413, reasonCode: 'too_many_events', message: 'Too many webhook events' };
+        }
+        continue;
+      }
+      if (change.field !== 'messages') {
+        ignoredChanges++;
+        continue;
+      }
+      const value = record(change.value);
+      const metadata = record(value?.metadata);
+      if (metadata?.phone_number_id !== identity.phoneNumberId) {
+        return { ok: false, httpStatus: 403, reasonCode: 'identity_mismatch', message: 'Webhook identity mismatch' };
+      }
+      for (const rawMessage of safeArray(value?.messages)) parseMessage(rawMessage, events, drops);
+      for (const rawStatus of safeArray(value?.statuses)) parseStatus(rawStatus, events, drops);
+      if (events.length > MAX_WEBHOOK_EVENTS) {
+        return { ok: false, httpStatus: 413, reasonCode: 'too_many_events', message: 'Too many webhook events' };
+      }
+    }
+  }
+  return { ok: true, events, drops, ignoredChanges };
+}
+
 function validateMediaSource(source: unknown): MetaCloudMediaSource {
   if (!isRecord(source)) {
     throw new TypeError('Unsupported template parameter');
@@ -450,6 +607,15 @@ export class MetaCloudApi {
     fetch?: typeof fetch;
     now?: () => number;
     onEvent?: (event: MetaCloudWebhookEvent) => void | Promise<void>;
+    /**
+     * Durable raw archive. When present, intake is accept-before-ack: the
+     * raw body is persisted and accepted before the 200, processing
+     * failures climb the replay ladder instead of relying on provider
+     * redelivery, and parser drops become reason-coded archive outcomes.
+     * Without it, legacy synchronous behavior (503 on callback failure)
+     * is preserved exactly.
+     */
+    archive?: WebhookArchiveStore;
   }) {
     const config = options.config;
     if (!/^v\d{1,2}[.]\d{1,2}$/.test(config.graphVersion) ||
@@ -909,6 +1075,99 @@ export class MetaCloudApi {
     });
   }
 
+  private verifySignature(bytes: Buffer, provided: string | null): 'ok' | 'missing' | 'invalid' {
+    if (!provided || !/^sha256=[0-9a-fA-F]{64}$/.test(provided)) return 'missing';
+    const digest = createHmac('sha256', this.options.config.appSecret).update(bytes).digest();
+    const submitted = Buffer.from(provided.slice('sha256='.length), 'hex');
+    return timingSafeEqual(digest, submitted) ? 'ok' : 'invalid';
+  }
+
+  /** Serialized dispatch so simultaneous retries cannot process an event twice. */
+  private async dispatchEvents(events: MetaCloudWebhookEvent[]): Promise<void> {
+    const previous = this.dispatchTail;
+    let release!: () => void;
+    this.dispatchTail = new Promise<void>(resolve => { release = resolve; });
+    await previous;
+    try {
+      for (const event of events) {
+        const key = signedEventKey(event);
+        if (this.recentlyHandled.has(key)) continue;
+        await this.options.onEvent?.(event);
+        this.recentlyHandled.set(key, true);
+        if (this.recentlyHandled.size > MAX_RECENT_EVENTS) {
+          const oldestKey = this.recentlyHandled.keys().next().value;
+          if (oldestKey) this.recentlyHandled.delete(oldestKey);
+        }
+      }
+    } finally {
+      release();
+    }
+  }
+
+  private dropReasonCode(drops: MetaWebhookDrop[]): string {
+    return `parser_drop:${[...new Set(drops.map(d => d.code))].join(',')}`.slice(0, 200);
+  }
+
+  /**
+   * Process one archived row through the same parser + dispatch as live
+   * intake. The stored signature is re-verified against the raw bytes
+   * before anything is dispatched.
+   */
+  async replayArchived(id: string): Promise<'processed' | 'error' | 'dead' | 'skipped'> {
+    const archive = this.options.archive;
+    if (!archive) return 'skipped';
+    const row = archive.get(id);
+    if (!row || row.provider !== 'meta-cloud') return 'skipped';
+    const configuredWaba = this.options.config.businessAccountId;
+    if (!configuredWaba) return 'skipped';
+    const now = this.now();
+    archive.noteReplay(id, now);
+    const signature = this.verifySignature(
+      Buffer.from(row.rawBody, 'utf8'),
+      row.headers['x-hub-signature-256'] ?? null,
+    );
+    if (signature !== 'ok') {
+      archive.markError(id, signature === 'missing' ? 'signature_missing' : 'signature_invalid', now, false);
+      return 'error';
+    }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(row.rawBody);
+    } catch {
+      archive.markError(id, 'malformed_json', now, true);
+      return 'error';
+    }
+    const parsed = parseMetaWebhookEvents(payload, {
+      businessAccountId: configuredWaba,
+      phoneNumberId: this.options.config.phoneNumberId,
+    });
+    if (!parsed.ok) {
+      archive.markError(id, parsed.reasonCode, now, true);
+      return 'error';
+    }
+    archive.linkContacts(id, parsed.events.flatMap(event => 'chatId' in event ? [event.chatId] : []));
+    if (parsed.events.length && !this.options.onEvent) {
+      const updated = archive.markAttemptFailed(id, 'handler_unavailable', 'transient', now, 'handler_unavailable');
+      return updated?.status === 'dead' ? 'dead' : 'error';
+    }
+    try {
+      await this.dispatchEvents(parsed.events);
+    } catch (error) {
+      const updated = archive.markAttemptFailed(
+        id,
+        error instanceof Error ? String(error) : 'processing_unavailable',
+        classifyFailure(error),
+        now,
+      );
+      return updated?.status === 'dead' ? 'dead' : 'error';
+    }
+    archive.markProcessed(id, now, {
+      droppedCount: parsed.drops.length,
+      reasonCode: parsed.drops.length ? this.dropReasonCode(parsed.drops) : undefined,
+    });
+    return parsed.drops.length ? 'error' : 'processed';
+  }
+
   async handleWebhookPost(request: Request): Promise<Response> {
     const configuredWaba = this.options.config.businessAccountId;
     // The webhook may contain multiple phone numbers under one WABA.
@@ -923,14 +1182,16 @@ export class MetaCloudApi {
     const reader = request.body.getReader();
     const chunks: Buffer[] = [];
     let totalBytes = 0;
+    let oversize = false;
     try {
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
         totalBytes += value.byteLength;
         if (totalBytes > MAX_WEBHOOK_BYTES) {
+          oversize = true;
           await reader.cancel();
-          return new Response('Payload too large', { status: 413 });
+          break;
         }
         chunks.push(Buffer.from(value));
       }
@@ -939,154 +1200,114 @@ export class MetaCloudApi {
     } finally {
       reader.releaseLock();
     }
-    const bytes = Buffer.concat(chunks, totalBytes);
+    const bytes = Buffer.concat(chunks).subarray(0, MAX_WEBHOOK_BYTES);
+
+    const archive = this.options.archive;
+    const now = this.now();
+    let archiveId: string | undefined;
+    if (archive) {
+      try {
+        const recorded = archive.record({
+          provider: 'meta-cloud',
+          rawBody: bytes.toString('utf8'),
+          headers: Object.fromEntries(request.headers.entries()),
+          receivedAt: now,
+        });
+        archiveId = recorded.row.id;
+        // Durable dedupe is checked after signature verification below: a
+        // forged redelivery of a processed body must still fail HMAC.
+      } catch {
+        // Accept-before-ack fails closed: without a durable record the
+        // provider must redeliver.
+        return new Response('Webhook archive unavailable', { status: 503 });
+      }
+    }
+    if (oversize) {
+      if (archive && archiveId) archive.markError(archiveId, 'payload_too_large', now);
+      return new Response('Payload too large', { status: 413 });
+    }
 
     // Verify HMAC on the exact unparsed bytes, before any JSON decoding.
-    const provided = request.headers.get('x-hub-signature-256');
-    if (!provided || !/^sha256=[0-9a-fA-F]{64}$/.test(provided)) {
+    const signature = this.verifySignature(bytes, request.headers.get('x-hub-signature-256'));
+    if (signature !== 'ok') {
+      if (archive && archiveId) {
+        // A forged redelivery must not downgrade an already-processed row.
+        const row = archive.get(archiveId);
+        if (row && row.status !== 'processed') {
+          archive.markError(archiveId, signature === 'missing' ? 'signature_missing' : 'signature_invalid', now, false);
+        }
+      }
       return new Response('Unauthorized', { status: 401 });
     }
-    const digest = createHmac('sha256', this.options.config.appSecret).update(bytes).digest();
-    const submitted = Buffer.from(provided.slice('sha256='.length), 'hex');
-    if (!timingSafeEqual(digest, submitted)) {
-      return new Response('Unauthorized', { status: 401 });
+    if (archive && archiveId) {
+      // Durable dedupe: an identical, validly signed redelivery of a
+      // processed body is already done, across restarts.
+      const row = archive.get(archiveId);
+      if (row?.status === 'processed') return new Response('OK', { status: 200 });
+    }
+
+    if (archive && archiveId) {
+      try {
+        const row = archive.get(archiveId);
+        // A previously failed row (e.g. forged-signature attempt with the
+        // same body) re-enters once a valid signature proves the delivery.
+        if (row && (row.status === 'error' || row.status === 'dead')) archive.requeue(archiveId, now);
+        archive.markAccepted(archiveId, true, now);
+      } catch {
+        return new Response('Webhook archive unavailable', { status: 503 });
+      }
     }
 
     let payload: unknown;
     try {
       payload = JSON.parse(bytes.toString('utf8'));
     } catch {
+      if (archive && archiveId) archive.markError(archiveId, 'malformed_json', now, true);
       return new Response('Malformed JSON', { status: 400 });
     }
-    const root = record(payload);
-    if (root?.object !== 'whatsapp_business_account' || !Array.isArray(root.entry)) {
-      return new Response('Invalid webhook envelope', { status: 400 });
+    const parsed = parseMetaWebhookEvents(payload, {
+      businessAccountId: configuredWaba,
+      phoneNumberId: this.options.config.phoneNumberId,
+    });
+    if (!parsed.ok) {
+      if (archive && archiveId) archive.markError(archiveId, parsed.reasonCode, now, true);
+      return new Response(parsed.message, { status: parsed.httpStatus });
     }
 
-    const events: MetaCloudWebhookEvent[] = [];
-    for (const rawEntry of root.entry) {
-      const entry = record(rawEntry);
-      if (!entry || !Array.isArray(entry.changes)) {
-        return new Response('Invalid webhook entry', { status: 400 });
-      }
-      if (entry.id !== configuredWaba) {
-        return new Response('Webhook identity mismatch', { status: 403 });
-      }
-      for (const rawChange of entry.changes) {
-        const change = record(rawChange);
-        if (!change) return new Response('Invalid webhook change', { status: 400 });
-        // #417: template lifecycle changes carry no phone metadata; the WABA
-        // identity check above is their routing proof.
-        if (change.field === 'message_template_status_update' || change.field === 'message_template_quality_update') {
-          const templateEvent = parseTemplateWebhookEvent(change.field, record(change.value));
-          if (templateEvent) events.push(templateEvent);
-          if (events.length > MAX_WEBHOOK_EVENTS) {
-            return new Response('Too many webhook events', { status: 413 });
-          }
-          continue;
-        }
-        if (change.field !== 'messages') continue;
-        const value = record(change.value);
-        const metadata = record(value?.metadata);
-        if (metadata?.phone_number_id !== this.options.config.phoneNumberId) {
-          return new Response('Webhook identity mismatch', { status: 403 });
-        }
-
-        for (const rawMessage of safeArray(value?.messages)) {
-          const message = record(rawMessage);
-          const text = record(message?.text);
-          const messageId = message?.id;
-          const messageFrom = message?.from;
-          const messageType = message?.type;
-          const timestamp = message?.timestamp;
-          const timestampMs = Number(timestamp) * 1000;
-          // Structurally invalid envelopes are dropped quietly; a valid envelope
-          // with an unsupported content type is surfaced, never faked as text.
-          const validEnvelope = typeof messageId === 'string' &&
-              META_MESSAGE_ID.test(messageId) && typeof messageFrom === 'string' &&
-              PHONE_NUMBER.test(messageFrom) && typeof timestamp === 'string' &&
-              /^\d{1,12}$/.test(timestamp) && Number.isSafeInteger(timestampMs) && timestampMs > 0;
-          if (!validEnvelope || typeof messageType !== 'string') continue;
-          const context = record(message?.context);
-          const replyContext = message && Object.hasOwn(message, 'context')
-            ? typeof context?.id === 'string' && META_MESSAGE_ID.test(context.id) ? 'quoted' : 'unknown'
-            : undefined;
-          // #333: the id of the message the customer replied to, so a quoted answer is read as one.
-          const quoted = replyContext === 'quoted' && typeof context?.id === 'string' ? { quotedMessageId: context.id } : {};
-          const media = message ? parseInboundMedia(messageType, message) : null;
-          if (media) {
-            events.push({
-              kind: 'inbound_media', chatId: `${messageFrom}@s.whatsapp.net`,
-              nativeMessageId: messageId, timestampMs, media,
-              ...(replyContext ? { replyContext } : {}), ...quoted
-            });
-          } else if (messageType === 'text' && typeof text?.body === 'string' && text.body) {
-            events.push({
-              kind: 'inbound_text', chatId: `${messageFrom}@s.whatsapp.net`,
-              nativeMessageId: messageId, text: text.body, timestampMs,
-              ...(replyContext ? { replyContext } : {}), ...quoted
-            });
-          } else {
-            events.push({
-              kind: 'unsupported_content', chatId: `${messageFrom}@s.whatsapp.net`,
-              nativeMessageId: messageId, messageType
-            });
-          }
-        }
-
-        for (const rawStatus of safeArray(value?.statuses)) {
-          const status = record(rawStatus);
-          if (typeof status?.id !== 'string' || !META_MESSAGE_ID.test(status.id) ||
-              typeof status.recipient_id !== 'string' || !PHONE_NUMBER.test(status.recipient_id)) continue;
-          const chatId = `${status.recipient_id}@s.whatsapp.net`;
-          if (status.status === 'sent' || status.status === 'delivered' || status.status === 'read') {
-            events.push({ kind: 'receipt', chatId, nativeMessageId: status.id, status: status.status });
-          } else if (status.status === 'failed') {
-            // Failure carries no S01 delivery success transition and must be handled separately.
-            // #413: Meta's status errors explain the failure (window closed, undeliverable,
-            // template problem) — carry the bounded, scrubbed classification, never raw text.
-            const metaError = explainMetaStatusErrors(status.errors);
-            events.push({
-              kind: 'delivery_failed', chatId, nativeMessageId: status.id,
-              ...(metaError ? { metaError } : {})
-            });
-          }
-        }
-        if (events.length > MAX_WEBHOOK_EVENTS) {
-          return new Response('Too many webhook events', { status: 413 });
-        }
-      }
+    if (archive && archiveId) {
+      archive.linkContacts(archiveId, parsed.events.flatMap(event => 'chatId' in event ? [event.chatId] : []));
     }
-
-    if (events.length && !this.options.onEvent) {
+    if (parsed.events.length && !this.options.onEvent) {
       // Do not ACK messages that nobody will persist: Meta should retry.
+      if (archive && archiveId) {
+        archive.markAttemptFailed(archiveId, 'handler_unavailable', 'transient', now, 'handler_unavailable');
+      }
       return new Response('Webhook handler unavailable', { status: 503 });
     }
 
-    // Serialize callback dispatch so simultaneous retries cannot process an event twice.
-    const previous = this.dispatchTail;
-    let release!: () => void;
-    this.dispatchTail = new Promise<void>(resolve => { release = resolve; });
-    await previous;
     try {
-      for (const event of events) {
-        const key = signedEventKey(event);
-        if (this.recentlyHandled.has(key)) continue;
-        try {
-          await this.options.onEvent?.(event);
-        } catch {
-          // Callback failure must not mark the event handled.
-          return new Response('Webhook processing unavailable', { status: 503 });
-        }
-        this.recentlyHandled.set(key, true);
-        if (this.recentlyHandled.size > MAX_RECENT_EVENTS) {
-          const oldestKey = this.recentlyHandled.keys().next().value;
-          if (oldestKey) this.recentlyHandled.delete(oldestKey);
-        }
+      await this.dispatchEvents(parsed.events);
+    } catch (error) {
+      if (archive && archiveId) {
+        // Accepted durably before the ACK: the replay ladder owns retries
+        // now, so the provider is ACKed instead of asked to redeliver.
+        archive.markAttemptFailed(
+          archiveId,
+          error instanceof Error ? String(error) : 'processing_unavailable',
+          classifyFailure(error),
+          now,
+        );
+        return new Response('OK', { status: 200 });
       }
-      return new Response('OK', { status: 200 });
-    } finally {
-      release();
+      // Callback failure must not mark the event handled.
+      return new Response('Webhook processing unavailable', { status: 503 });
     }
+    if (archive && archiveId) {
+      archive.markProcessed(archiveId, now, {
+        droppedCount: parsed.drops.length,
+        reasonCode: parsed.drops.length ? this.dropReasonCode(parsed.drops) : undefined,
+      });
+    }
+    return new Response('OK', { status: 200 });
   }
 }

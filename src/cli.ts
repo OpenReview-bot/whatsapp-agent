@@ -377,7 +377,66 @@ async function metaTemplatesCommand(cliArgs: string[]) {
   }
 }
 
+async function archiveCommand(argv: string[]) {
+  const dataDir = resolveDataDir();
+  const store = new MemoryStore({ dataDir });
+  try {
+    const archive = store.getWebhookArchive();
+    const ledger = store.getInboundJobLedger();
+    const [sub, id] = argv;
+    if (sub === 'requeue') {
+      if (!id) {
+        console.error('Usage: bun run cli archive requeue <row-id>');
+        process.exitCode = 1;
+        return;
+      }
+      const requeued = archive.requeue(id, Date.now());
+      console.log(requeued
+        ? `Requeued ${id}; the running agent replay sweep will re-drive it.`
+        : `Archive row ${id} not found or not requeueable.`);
+      if (!requeued) process.exitCode = 1;
+      return;
+    }
+    if (sub === 'requeue-job') {
+      if (!id) {
+        console.error('Usage: bun run cli archive requeue-job <chatId:messageId>');
+        process.exitCode = 1;
+        return;
+      }
+      const job = ledger.requeue(id, Date.now());
+      console.log(job
+        ? `Requeued inbound job ${id}; the recovery sweep will re-drive it.`
+        : `Inbound job ${id} not found or not failed.`);
+      if (!job) process.exitCode = 1;
+      return;
+    }
+    if (sub === 'list') {
+      for (const row of archive.list(20)) {
+        console.log(`${row.id} ${row.provider} ${row.status} attempts=${row.attempts} reason=${row.reasonCode ?? '-'} received=${new Date(row.receivedAt).toISOString()}`);
+      }
+      for (const job of ledger.listByState('failed', 20)) {
+        console.log(`job ${job.id} failed attempts=${job.attemptCount} error=${job.lastError ?? '-'}`);
+      }
+      return;
+    }
+    console.log(JSON.stringify({
+      archive: archive.summary(Date.now()),
+      failedInboundJobs: ledger.failedCount()
+    }, null, 2));
+  } finally {
+    store.close();
+  }
+}
+
 switch (command) {
+  case 'archive':
+    try {
+      await archiveCommand(args);
+    } catch (error) {
+      console.error(`archive failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
   case 'contact':
     try {
       await contact(args);

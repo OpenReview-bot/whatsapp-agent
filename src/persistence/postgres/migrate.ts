@@ -10,9 +10,10 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 2;
+const VERSION = 3;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
+const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
 
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
   // The versioned DDL deliberately has no procedural blocks or embedded semicolons.
@@ -56,6 +57,12 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(2)) {
       for (const stmt of getMigrationStatements(LEARNING_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [2, Date.now()]);
+      applied = true;
+    }
+    // Version 3 adds the durable raw inbound archive (issue #450).
+    if (!versions.includes(3)) {
+      for (const stmt of getMigrationStatements(WEBHOOK_ARCHIVE_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [3, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };
