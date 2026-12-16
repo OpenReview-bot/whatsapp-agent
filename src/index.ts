@@ -362,7 +362,8 @@ export async function createFableWhatsAppAgent(options: {
       }
 
       try {
-        const result = await coordinator.processInboundMessage(fusedMsg);
+        // #334: the burst size is what the reply shape needs; the fused text alone hides it.
+        const result = await coordinator.processInboundMessage(fusedMsg, { burstSize: burst.messages.length });
 
         // Broadcast thought & reasoning to live UI
         sse.broadcast('agent_thought', {
@@ -738,6 +739,31 @@ export async function createFableWhatsAppAgent(options: {
       });
       return;
     }
+    // #417: Meta template lifecycle changes update the synced store that
+    // broadcast preflight gates on.
+    if (event.kind === 'template_status_update') {
+      const updated = memoryStore.getMetaTemplateStore().applyStatusUpdate({
+        name: event.templateName, language: event.languageCode,
+        providerStatus: event.providerStatus, providerId: event.providerTemplateId,
+        reason: event.reason,
+      }, Date.now());
+      logEvent('info', 'meta_template_status_updated', {
+        template: updated.name, language: updated.language, status: updated.status,
+      });
+      sse.broadcast('template_status_updated', {
+        templateName: updated.name, languageCode: updated.language, status: updated.status,
+      });
+      return;
+    }
+    if (event.kind === 'template_quality_update') {
+      memoryStore.getMetaTemplateStore().applyQualityUpdate({
+        name: event.templateName, language: event.languageCode, qualityScore: event.qualityScore,
+      }, Date.now());
+      sse.broadcast('template_quality_updated', {
+        templateName: event.templateName, languageCode: event.languageCode, qualityScore: event.qualityScore,
+      });
+      return;
+    }
     if (event.kind === 'receipt') {
       sendIntents.receipt(event.chatId, event.nativeMessageId, event.status);
       if (event.status === 'delivered' || event.status === 'read') {
@@ -974,6 +1000,7 @@ export async function createFableWhatsAppAgent(options: {
     }),
     whatsappClient,
     metaClient,
+    templateStore: memoryStore.getMetaTemplateStore(),
     voiceSynthesizer,
     voiceName: (chatId) => selectVoiceProfile(moderatorAgent.getPersona(), chatId),
     defaultTransport: transportMode,

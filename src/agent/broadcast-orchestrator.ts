@@ -15,6 +15,22 @@ import type {
   EligibleContact,
 } from '../domain/broadcast-types';
 import type { MemoryStore } from '../domain/memory-store';
+import {
+  describeMetaTemplate,
+  syncMetaTemplateLifecycle,
+  templateSendBlockReason,
+  type MetaTemplateRecord,
+  type MetaTemplateStore,
+  type MetaTemplateSummary,
+} from '../domain/meta-template-lifecycle';
+import {
+  isTemplateVariableValuesByChatId,
+  resolveTemplateBodyParameters,
+  resolveTemplateButtonParameter,
+  resolveTemplateHeaderParameter,
+  validateTemplateVariableCount,
+  validateTemplateVariableValues,
+} from '../domain/template-variables';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import { MetaCloudNotSentError, MetaCloudTransportError, type MetaCloudApi, type MetaCloudTemplateComponent } from '../transport/meta-cloud-api';
 import { metaRetryDecision } from '../transport/meta-error';
@@ -33,6 +49,8 @@ export interface CreateBroadcastInput {
   audiencePrompt?: string;
   audienceFilter?: BroadcastAudienceFilter;
   richContent: BroadcastRichContent;
+  /** Explicit Meta template variable values per recipient chat, merged over richContent.templateVariableValues. */
+  templateVariableValuesByChatId?: Record<string, Record<string, string>>;
   followUp?: Partial<BroadcastFollowUpConfig>;
   pacing?: Partial<BroadcastPacingConfig>;
   createdBy?: 'owner' | 'agent';
@@ -45,7 +63,8 @@ export interface BroadcastOrchestratorDeps {
   memoryStore: Pick<MemoryStore, 'addMessage'>;
   composer: BroadcastComposer;
   whatsappClient?: Pick<WhatsAppSocketClient, 'sendMessage' | 'sendRichMedia' | 'sendVoiceNote' | 'getState'>;
-  metaClient?: Pick<MetaCloudApi, 'sendText' | 'sendRichMedia' | 'sendTemplate'>;
+  metaClient?: Pick<MetaCloudApi, 'sendText' | 'sendRichMedia' | 'sendTemplate' | 'listTemplates'>;
+  templateStore?: MetaTemplateStore;
   voiceSynthesizer?: Pick<VoiceSynthesizer, 'synthesizeVoice'>;
   voiceName?: (chatId: string) => Parameters<VoiceSynthesizer['synthesizeVoice']>[1];
   defaultTransport?: 'baileys' | 'meta-cloud';
@@ -95,11 +114,137 @@ export class BroadcastOrchestrator {
     return { resolvedFilter, contacts, excludedNoInbound: this.deps.store.countNoInbound() };
   }
 
+  /**
+   * #417 slice 2: syncs the local template lifecycle from Meta. Pages are
+   * collected first and persisted in one transaction, so a failed page
+   * leaves local state untouched; hitting the page cap is a partial sync
+   * (no missing-template marking) rather than a failure.
+   */
+  async syncMetaTemplates(options: { pageSize?: number; maxPages?: number } = {}): Promise<{
+    synced: number; complete: boolean; pages: number;
+  }> {
+    const meta = this.deps.metaClient;
+    if (!meta) throw new Error('Meta Cloud API transport is not available for template sync');
+    const templateStore = this.deps.templateStore;
+    if (!templateStore) throw new Error('Meta template store is not available');
+    return syncMetaTemplateLifecycle((page) => meta.listTemplates(page), templateStore, this.now, options);
+  }
+
+  /** Synced templates with their sendability, for API/MCP/doctor surfaces. */
+  listMetaTemplates(): {
+    templates: MetaTemplateSummary[];
+    sync: ReturnType<MetaTemplateStore['getSyncState']> | null;
+  } {
+    const templateStore = this.deps.templateStore;
+    if (!templateStore) return { templates: [], sync: null };
+    const sync = templateStore.getSyncState();
+    const now = this.now();
+    return {
+      templates: templateStore.listTemplates().map((record) => describeMetaTemplate(record, sync, now)),
+      sync: sync ?? null,
+    };
+  }
+
+  private syncedTemplate(richContent: BroadcastRichContent): MetaTemplateRecord | undefined {
+    if (!this.deps.templateStore || !richContent.templateName) return undefined;
+    return this.deps.templateStore.getTemplate(richContent.templateName, richContent.templateLanguage || 'en_US');
+  }
+
+  /** Why this campaign's template may not dispatch now, or null when it may. */
+  private templateBlockReason(richContent: BroadcastRichContent): string | null {
+    if (!this.deps.templateStore || !richContent.templateName) return null;
+    return templateSendBlockReason(
+      this.syncedTemplate(richContent), this.deps.templateStore.getSyncState(), richContent.templateName
+    );
+  }
+
+  private campaignUsesMeta(input: CreateBroadcastInput): boolean {
+    const transport = input.transport ?? 'auto';
+    if (transport === 'meta-cloud') return true;
+    if (transport === 'baileys') return false;
+    try {
+      return this.resolveTransport('auto') === 'meta-cloud';
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Campaign-level template preflight: everything provable before any
+   * recipient work — lifecycle gate, variable count against the campaign
+   * body and the synced body, header media/text-variable and button
+   * parameter requirements from the synced template, and typo'd values.
+   */
+  private preflightTemplateCampaign(input: CreateBroadcastInput): void {
+    const richContent = input.richContent;
+    validateTemplateVariableCount(richContent.templateBody, richContent.templateVariables);
+    validateTemplateVariableValues({
+      bindings: richContent.templateVariables,
+      headerVariable: richContent.templateHeaderVariable,
+      buttonValues: richContent.templateButtons?.map((button) => button.urlOrPayload),
+      values: richContent.templateVariableValues,
+    });
+    if (input.templateVariableValuesByChatId && isTemplateVariableValuesByChatId(input.templateVariableValuesByChatId)) {
+      for (const values of Object.values(input.templateVariableValuesByChatId)) {
+        validateTemplateVariableValues({
+          bindings: richContent.templateVariables,
+          headerVariable: richContent.templateHeaderVariable,
+          buttonValues: richContent.templateButtons?.map((button) => button.urlOrPayload),
+          values,
+        });
+      }
+    }
+    if (!richContent.templateName || !this.campaignUsesMeta(input)) return;
+    const blockReason = this.templateBlockReason(richContent);
+    if (blockReason) throw new Error(blockReason);
+    const synced = this.syncedTemplate(richContent);
+    if (!synced) return;
+    if (richContent.templateVariables !== undefined) {
+      if (synced.bodyText && synced.bodyText !== richContent.templateBody) {
+        validateTemplateVariableCount(synced.bodyText, richContent.templateVariables);
+      }
+    } else if ((synced.bodyVariableCount ?? 0) > 1) {
+      // A legacy single-parameter send cannot satisfy a multi-variable body;
+      // the synced body proves it before any recipient is created.
+      throw new Error(`Meta template "${synced.name}" requires ${synced.bodyVariableCount} body variables; configure templateVariables to bind them`);
+    }
+    const headerFormat = synced.headerFormat;
+    if (headerFormat === 'IMAGE' || headerFormat === 'VIDEO' || headerFormat === 'DOCUMENT') {
+      const required = headerFormat.toLowerCase();
+      if (richContent.templateHeaderMediaType && richContent.templateHeaderMediaType !== required) {
+        throw new Error(`Meta template "${synced.name}" header requires ${required} media but the campaign provides ${richContent.templateHeaderMediaType}`);
+      }
+      if (!richContent.templateHeaderMediaUrl?.trim()) {
+        throw new Error(`Meta template "${synced.name}" header requires a ${required} media URL (templateHeaderMediaUrl)`);
+      }
+    }
+    if (headerFormat === 'TEXT' && (synced.headerVariableCount ?? 0) > 0 && !richContent.templateHeaderVariable) {
+      throw new Error(`Meta template "${synced.name}" header requires a {{1}} variable; set templateHeaderVariable`);
+    }
+    if (richContent.templateHeaderVariable && !(headerFormat === 'TEXT' && (synced.headerVariableCount ?? 0) > 0)) {
+      throw new Error(`Meta template "${synced.name}" header has no text variable, but templateHeaderVariable is set`);
+    }
+    synced.buttons?.forEach((button, index) => {
+      if (!button.urlHasVariable) return;
+      const campaignButton = richContent.templateButtons?.[index];
+      if (!campaignButton || campaignButton.type !== 'url' || !campaignButton.urlOrPayload?.trim()) {
+        throw new Error(`Meta template "${synced.name}" button ${index + 1} requires a URL parameter (templateButtons[${index}].urlOrPayload)`);
+      }
+    });
+  }
+
   async createCampaign(input: CreateBroadcastInput): Promise<{
     campaign: BroadcastCampaignSummary;
     recipients: BroadcastRecipient[];
   }> {
     if (input.signal?.aborted) throw new Error("Generation cancelled");
+    // #417: a binding/body count mismatch, a non-sendable synced template, or
+    // an unbound header/button variable dooms every recipient, so fail the
+    // campaign here instead of failing each recipient at dispatch.
+    this.preflightTemplateCampaign(input);
+    if (input.templateVariableValuesByChatId !== undefined && !isTemplateVariableValuesByChatId(input.templateVariableValuesByChatId)) {
+      throw new Error('Invalid template variable values');
+    }
     const { resolvedFilter, contacts } = await this.previewAudience(input.audienceFilter, input.audiencePrompt);
     if (!contacts.length || (input.richContent.compositionMode && input.audienceFilter?.chatIds && new Set(input.audienceFilter.chatIds).size !== contacts.length)) throw new Error('No eligible audience or selection changed');
     if (input.richContent.compositionMode && (input.approvalMode === 'autonomous' || !input.permissionConfirmed || !input.audienceFilter?.chatIds?.length)) throw new Error('Explicit permission, selection and review required');
@@ -145,12 +290,16 @@ export class BroadcastOrchestrator {
         input.richContent.messageGoal || input.goal,
         { kind: input.richContent.kind, history, summaries: this.deps.store.getConversationSummaries(contact.chatId), brandContext, brief: input.richContent.brief, requireAI: input.richContent.compositionMode === 'conversation', templateOnly: input.richContent.compositionMode === 'template', signal: input.signal }
       );
+      const templateVariableValues = {
+        ...input.richContent.templateVariableValues,
+        ...input.templateVariableValuesByChatId?.[contact.chatId],
+      };
       composedRecipients.push({
         chatId: contact.chatId,
         contactName: contact.name,
         phoneNumber: contact.phoneNumber,
         personalizedText,
-        richContent: { ...input.richContent, messageGoal: personalizedText, personalization: {nameSource: contact.nameSource ?? "unknown", historyCount: history.length, brandSources: brandContext.length, nameConfidence: contact.nameConfidence, lastSnippet: contact.lastSnippet} },
+        richContent: { ...input.richContent, messageGoal: personalizedText, ...(Object.keys(templateVariableValues).length ? { templateVariableValues } : {}), personalization: {nameSource: contact.nameSource ?? "unknown", historyCount: history.length, brandSources: brandContext.length, nameConfidence: contact.nameConfidence, lastSnippet: contact.lastSnippet} },
         status: initialRecipientStatus,
       });
     }
@@ -325,6 +474,20 @@ export class BroadcastOrchestrator {
         this.deps.store.updateCampaignStatus(campaignId, 'paused');
         this.publishCampaign(campaignId);
         return;
+      }
+
+      // #417: the template lifecycle can change mid-campaign (a webhook
+      // pause, a re-sync). Pause with recipients intact instead of burning
+      // them on sends Meta will reject; approving again resumes dispatch.
+      if (this.resolveTransport(latestCampaign.transport) === 'meta-cloud' &&
+          (recipient.richContent.kind === 'template' || recipient.richContent.templateName)) {
+        const blockReason = this.templateBlockReason(recipient.richContent);
+        if (blockReason) {
+          logEvent('warn', 'broadcast_template_gate_paused', { campaignId, reason: blockReason });
+          this.deps.store.updateCampaignStatus(campaignId, 'paused');
+          this.publishCampaign(campaignId);
+          return;
+        }
       }
 
       if (!this.deps.store.claimRecipient(recipient.id)) continue;
@@ -518,21 +681,77 @@ export class BroadcastOrchestrator {
       if (!richContent.templateName) {
         throw new Error('Meta Cloud outside-24h broadcast requires an approved templateName');
       }
+      // #417: re-check the lifecycle at send time (follow-ups reach here
+      // without the dispatch loop's gate).
+      const blockReason = this.templateBlockReason(richContent);
+      if (blockReason) throw new Error(blockReason);
+      const synced = this.syncedTemplate(richContent);
+      const contact = {
+        name: audience?.name ?? recipient.contactName,
+        phoneNumber: audience?.phoneNumber ?? recipient.phoneNumber,
+        stage: audience?.stage,
+        chatId: recipient.chatId,
+      };
       const components: MetaCloudTemplateComponent[] = [];
-      if (richContent.templateHeaderMediaType && richContent.templateHeaderMediaUrl) {
-        const mediaType = richContent.templateHeaderMediaType;
+      const syncedHeaderMedia: 'image' | 'video' | 'document' | undefined =
+        synced?.headerFormat === 'IMAGE' ? 'image'
+          : synced?.headerFormat === 'VIDEO' ? 'video'
+            : synced?.headerFormat === 'DOCUMENT' ? 'document'
+              : undefined;
+      const headerMediaType = richContent.templateHeaderMediaType ?? syncedHeaderMedia;
+      if (headerMediaType && richContent.templateHeaderMediaUrl) {
         const headerParam =
-          mediaType === 'image'
+          headerMediaType === 'image'
             ? { type: 'image' as const, image: { link: richContent.templateHeaderMediaUrl } }
-            : mediaType === 'video'
+            : headerMediaType === 'video'
               ? { type: 'video' as const, video: { link: richContent.templateHeaderMediaUrl } }
               : { type: 'document' as const, document: { link: richContent.templateHeaderMediaUrl } };
         components.push({
           type: 'header',
           parameters: [headerParam],
         });
+      } else if (syncedHeaderMedia) {
+        throw new Error(`Meta template "${richContent.templateName}" header requires ${syncedHeaderMedia} media (templateHeaderMediaUrl)`);
       }
-      if (text.trim()) {
+      if (richContent.templateHeaderVariable) {
+        const headerParameter = resolveTemplateHeaderParameter({
+          binding: richContent.templateHeaderVariable,
+          contact,
+          explicitValues: richContent.templateVariableValues,
+        });
+        components.push({ type: 'header', parameters: [{ type: 'text', text: headerParameter }] });
+      } else if (synced?.headerFormat === 'TEXT' && (synced.headerVariableCount ?? 0) > 0) {
+        throw new Error(`Meta template "${richContent.templateName}" header requires a {{1}} variable; set templateHeaderVariable`);
+      }
+      const effectiveBody = richContent.templateBody ?? synced?.bodyText;
+      if (richContent.templateVariables === undefined && richContent.templateBody === undefined &&
+          synced?.bodyVariableCount !== undefined) {
+        // Legacy campaigns against a synced template: the synced body decides
+        // what Meta expects instead of the blind single parameter.
+        if (synced.bodyVariableCount > 1) {
+          throw new Error(`Meta template "${richContent.templateName}" requires ${synced.bodyVariableCount} body variables; configure templateVariables to bind them`);
+        }
+        if (synced.bodyVariableCount === 1) {
+          if (!text.trim()) throw new Error(`Missing template variable {{1}} for Meta template "${richContent.templateName}"`);
+          components.push({ type: 'body', parameters: [{ type: 'text', text: text.slice(0, 1024) }] });
+        }
+      } else if (richContent.templateVariables !== undefined || effectiveBody !== undefined) {
+        // #417 preflight: resolve every ordered {{n}} binding before the
+        // network call. A missing variable throws here, so dispatch marks
+        // this recipient failed with the variable named and sends nothing.
+        const parameters = resolveTemplateBodyParameters({
+          bindings: richContent.templateVariables,
+          templateBody: effectiveBody,
+          contact,
+          explicitValues: richContent.templateVariableValues,
+        });
+        if (parameters.length) {
+          components.push({
+            type: 'body',
+            parameters: parameters.map((parameter) => ({ type: 'text' as const, text: parameter })),
+          });
+        }
+      } else if (text.trim()) {
         components.push({
           type: 'body',
           parameters: [{ type: 'text', text: text.slice(0, 1024) }],
@@ -541,14 +760,19 @@ export class BroadcastOrchestrator {
       if (richContent.templateButtons?.length) {
         richContent.templateButtons.forEach((btn, idx) => {
           if (btn.urlOrPayload) {
+            const parameter = resolveTemplateButtonParameter({
+              value: btn.urlOrPayload,
+              contact,
+              explicitValues: richContent.templateVariableValues,
+            });
             components.push({
               type: 'button',
               sub_type: btn.type,
               index: idx,
               parameters: [
                 btn.type === 'url'
-                  ? { type: 'text', text: btn.urlOrPayload }
-                  : { type: 'payload', payload: btn.urlOrPayload },
+                  ? { type: 'text', text: parameter }
+                  : { type: 'payload', payload: parameter },
               ],
             });
           }
@@ -697,7 +921,7 @@ export class BroadcastOrchestrator {
           campaign,
           recipient,
           followUpText,
-          { kind: campaign.richContent.kind === 'template' ? 'template' : 'text', messageGoal: followUpText, templateName: campaign.richContent.templateName, templateLanguage: campaign.richContent.templateLanguage }
+          { kind: campaign.richContent.kind === 'template' ? 'template' : 'text', messageGoal: followUpText, templateName: campaign.richContent.templateName, templateLanguage: campaign.richContent.templateLanguage, templateBody: campaign.richContent.templateBody, templateVariables: campaign.richContent.templateVariables, templateVariableValues: recipient.richContent.templateVariableValues, templateHeaderMediaType: campaign.richContent.templateHeaderMediaType, templateHeaderMediaUrl: campaign.richContent.templateHeaderMediaUrl, templateHeaderVariable: campaign.richContent.templateHeaderVariable, templateButtons: campaign.richContent.templateButtons }
         );
       } catch (err) {
         // Transport failure on the follow-up: record it, keep the confirmed

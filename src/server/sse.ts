@@ -17,6 +17,8 @@ export type SSEEventType =
   | 'workspace_reset'
   | 'broadcast_updated'
   | 'broadcast_recipient_updated'
+  | 'template_status_updated'
+  | 'template_quality_updated'
   | 'security_alert';
 
 export interface SSEMessage {

@@ -309,9 +309,11 @@ export function registerCeoExecutiveSettingsRoutes(
     const thread = store.getFollowUpThread(idOrChatId);
     if (!thread) return c.json({ error: 'not_found' }, 404);
     if (thread.status !== 'active') return c.json({ error: 'followup_not_active' }, 409);
+    const now = Date.now();
     const updated = store.updateFollowUpThreadState(thread.id, {
-      snoozedUntil: Date.now() + hours * 60 * 60_000,
-    });
+      snoozedUntil: now + hours * 60 * 60_000,
+      ceoAckAt: thread.state === 'escalated' ? now : undefined,
+    }, now);
     if (!updated) return c.json({ error: 'not_found' }, 404);
     return c.json({ thread: updated, activeThreads: store.listFollowUpThreads() }, 200);
   });
@@ -329,6 +331,22 @@ export function registerCeoExecutiveSettingsRoutes(
     });
     if (!updated) return c.json({ error: 'not_found' }, 404);
     return c.json({ thread: updated, activeThreads: store.listFollowUpThreads() }, 200);
+  });
+
+  // #302: the CEO has seen an escalation. It leaves the digest's decision list; the task stays open.
+  app.post(`${PREFIX}/followups/:chatId/acknowledge`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    const idOrChatId = c.req.param('chatId');
+    const thread = store.getFollowUpThread(idOrChatId);
+    if (!thread) return c.json({ error: 'not_found' }, 404);
+    if (thread.status !== 'active' || thread.state !== 'escalated') {
+      return c.json({ error: 'followup_not_escalated' }, 409);
+    }
+    if (!store.acknowledgeFollowUpThread(thread.id)) {
+      return c.json({ error: 'followup_not_escalated' }, 409);
+    }
+    return c.json({ thread: store.getFollowUpThread(thread.id), activeThreads: store.listFollowUpThreads() }, 200);
   });
 
   app.get(`${PREFIX}/conflicts`, async (c) => {

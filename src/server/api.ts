@@ -7,6 +7,7 @@ import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { MEDIA_LIMITS, sniffImageMime, sharedMediaLimiter, decodeStickerBase64, readRequestBodyTextWithCap, MediaTooLargeError } from '../agent/media-bounds';
+import { buildSpawnEnv } from '../spawn-env';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
@@ -1492,7 +1493,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
             try {
               const proc = Bun.spawn(['cwebp', '-q', String(q), '-resize', '512', '512', inPath, '-o', outPath], {
                 stdout: 'ignore',
-                stderr: 'ignore'
+                stderr: 'ignore',
+                env: buildSpawnEnv(process.env)
               });
               const killTimer = setTimeout(() => {
                 try { proc.kill('SIGKILL'); } catch { /* already exited */ }
@@ -1871,6 +1873,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       memoryStore: deps.memoryStore,
       composer: new BroadcastComposer(),
       whatsappClient: deps.whatsappClient,
+      templateStore: deps.memoryStore.getMetaTemplateStore(),
       voiceSynthesizer: deps.voiceSynthesizer,
       voiceName: (chatId) => selectVoiceProfile(deps.moderatorAgent.getPersona(), chatId),
       defaultTransport: deps.transportMode,

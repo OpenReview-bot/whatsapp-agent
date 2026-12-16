@@ -32,6 +32,12 @@ export interface DoctorProbes {
   checkExternalMcp?: () => Promise<Array<{ name: string; status: string; toolCount: number; lastError?: string }>>;
   /** #413: reads Meta phone quality + messaging tier; only consulted in meta-cloud mode with complete variables. */
   metaPhoneHealth?: () => Promise<MetaPhoneHealth>;
+  /** #417: synced Meta template lifecycle summary; undefined when storage is unavailable. */
+  metaTemplateHealth?: () => {
+    lastSyncAt?: number;
+    total: number;
+    nonSendable: Array<{ name: string; language: string; status: string }>;
+  } | undefined;
 }
 
 /**
@@ -187,6 +193,26 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
               ? `${explanation.summary} ${metaNextActionText(explanation.nextAction)}${explanation.details ? ` Meta detail: ${explanation.details}` : ''}${explanation.fbtraceId ? ` Trace id ${explanation.fbtraceId}.` : ''}`
               : printable(err instanceof Error ? err.message : String(err))
           });
+        }
+      }
+      // #417: template lifecycle health — broadcasts gate on the synced
+      // status, so a stale or never-run sync is operator-actionable.
+      if (probes.metaTemplateHealth) {
+        let health: ReturnType<NonNullable<DoctorProbes['metaTemplateHealth']>>;
+        try {
+          health = probes.metaTemplateHealth();
+        } catch {
+          health = undefined;
+        }
+        if (!health || !health.lastSyncAt) {
+          add({ id: 'meta-templates', section: 'live', level: 'warn', label: 'Meta templates have never been synced', detail: 'Template broadcasts cannot be gated on Meta approval status. Run `bun run cli templates sync`.' });
+        } else if (health.nonSendable.length) {
+          const names = health.nonSendable.slice(0, 5).map((t) => `${t.name} (${t.language}, ${t.status})`).join(', ');
+          add({ id: 'meta-templates', section: 'live', level: 'warn', label: `${health.nonSendable.length} synced Meta template(s) are not sendable`, detail: `${names}${health.nonSendable.length > 5 ? ', …' : ''}. Broadcasts using them are blocked until Meta approves them; run \`bun run cli templates sync\` after fixing them in Meta Business Manager.` });
+        } else if (Date.now() - health.lastSyncAt > 24 * 60 * 60 * 1000) {
+          add({ id: 'meta-templates', section: 'live', level: 'warn', label: 'Meta template sync is stale (over 24h old)', detail: 'Run `bun run cli templates sync` to refresh approval statuses.' });
+        } else {
+          add({ id: 'meta-templates', section: 'live', level: 'pass', label: `${health.total} Meta template(s) synced, all sendable` });
         }
       }
     } else if (transport === 'baileys') {

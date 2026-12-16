@@ -1,4 +1,5 @@
 import type { RawCommitRecord, RawPullRequestRecord } from "./correlator";
+import { buildSpawnEnv } from "../spawn-env";
 
 export interface GitTagRecord {
   name: string;
@@ -22,6 +23,8 @@ function runGit(repoRoot: string, args: string[]): string {
   const proc = Bun.spawnSync(["git", "-C", repoRoot, ...args], {
     stdout: "pipe",
     stderr: "pipe",
+    // Baseline only: a stray GIT_DIR/GIT_WORK_TREE in the parent env must not redirect these reads.
+    env: buildSpawnEnv(process.env),
   });
   if (proc.exitCode !== 0) {
     const stderr = new TextDecoder().decode(proc.stderr).trim();
