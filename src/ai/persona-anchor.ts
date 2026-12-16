@@ -6,6 +6,7 @@
  * The same module measures the reply afterwards, so "did the voice hold" is a number rather than an
  * impression.
  */
+import type { StyleMetrics } from '../domain/types';
 import { dialectPreset } from './persona-presets';
 
 export type StylePreset = 'ar-EG' | 'ar-SA' | 'ar' | 'en';
@@ -33,14 +34,7 @@ const DIALECT_MARKERS: Record<StylePreset, RegExp> = {
   'en': /(?:you|your|we|can|will|please|thanks)/giu
 };
 
-export interface StyleMetrics {
-  words: number;
-  characters: number;
-  /** Dialect markers found, in order of appearance. */
-  dialectMarkers: string[];
-  /** Formal openers found anywhere in the reply; any of them is a register slip. */
-  formalOpeners: string[];
-}
+export type { StyleMetrics } from '../domain/types';
 
 const WORD = /[\p{L}\p{N}]+(?:['’][\p{L}]+)?/gu;
 

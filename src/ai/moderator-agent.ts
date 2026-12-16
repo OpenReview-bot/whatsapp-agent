@@ -10,6 +10,7 @@ import type { GeminiClient } from './gemini-client';
 import { formatWhatsAppMessage } from '../domain/whatsapp-formatter';
 import { buildCustomerStyleProfile } from './customer-style-profile';
 import { checkBudget, describeTurnBudget, planTurnBudget } from './turn-budget';
+import { compilePersonaAnchor, computeStyleMetrics } from './persona-anchor';
 import { executeWithModelFallback } from './model-fallback';
 import { orchestrateModel, toRoutingTrace } from './model-orchestrator';
 import { formatMemoriesForPrompt } from '../domain/user-memory';
@@ -126,6 +127,10 @@ function proposedToolReply(text: string): string {
 
 /** #333: how many recent messages a closing turn may look back over to read the agent's last turn. */
 const ACKNOWLEDGEMENT_LOOKBACK = 30;
+
+/** #324: the persona ceilings the anchor states, until the persona carries its own. */
+const TURN_BUDGET_CEILING_WORDS = 60;
+const TURN_BUDGET_CEILING_BUBBLES = 2;
 
 /**
  * #333: the texts of the last run of messages from the agent or the owner at the end of `entries`.
@@ -518,6 +523,15 @@ ${commitmentsList}\n`;
       }
     }
 
+    // #324: the voice, restated where the reply is actually written. The full persona stays in the
+    // system instruction; this is the short behavioural reminder that survives a long history.
+    const personaAnchor = compilePersonaAnchor({
+      language: this.persona.language,
+      tone: this.persona.tone,
+      maxWords: TURN_BUDGET_CEILING_WORDS,
+      maxBubbles: TURN_BUDGET_CEILING_BUBBLES
+    });
+
     const isGroup = message.chatId.endsWith('@g.us');
     const dynamicsInput = extractDynamicsInput(inboundText, 1);
     const conversationPlan = planConversation(dynamicsInput);
@@ -548,6 +562,8 @@ ${quotedContextPrompt}
 بداية محادثة: ${history.some((entry) => entry.isFromMe) ? 'لا (سبق أن كتب الوكيل في هذه المحادثة، فلا تبدأ بترحيب أو تعريف جديد)' : 'نعم (هذه أول رسالة من الوكيل في المحادثة، فالترحيب الوديع مناسب)'}
 من: ${message.senderName || message.sender}
 ${formatUntrustedCustomerMessage(customerMessageText)}
+
+${personaAnchor}
 
 المطلوب منك:
 حلل الرسالة كإنسان موديرتور، وحدد النية (intent)، ومستوى الثقة، والرد الطبيعي المناسب جداً بالسياق.
@@ -936,6 +952,11 @@ ${formatUntrustedCustomerMessage(customerMessageText)}
           }
         }
       }
+    }
+    // #324: what the reply actually sounds like, recorded beside the decision so drift is a number.
+    // It reads the finished text whatever the register check did, including when it is off.
+    if (parsedDecision.replyText) {
+      parsedDecision.styleMetrics = computeStyleMetrics(parsedDecision.replyText, this.persona.language);
     }
 
     // Extracts are saved only for turns the policy lets the agent act on, never for turns it

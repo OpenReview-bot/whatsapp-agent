@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'bun:test';
+import { ModeratorAgent } from '../src/ai/moderator-agent';
+import { GeminiClient } from '../src/ai/gemini-client';
+import { MemoryStore } from '../src/domain/memory-store';
+import type { ChatMessage } from '../src/domain/types';
+import { testDataDir } from './helpers/test-data-dir';
 import { compilePersonaAnchor, computeStyleMetrics } from '../src/ai/persona-anchor';
 
 // #324: the anchor is a short behavioural reminder compiled from the saved persona, and the metrics are
@@ -60,5 +65,32 @@ describe('style metrics (#324)', () => {
     const metrics = computeStyleMetrics('الباقة 5000 جنيه، تحب أبعتلك التفاصيل؟', 'ar-EG');
     expect(metrics.formalOpeners).toEqual([]);
     expect(metrics.words).toBeGreaterThan(0);
+  });
+});
+
+describe('persona anchor in the prompt (#324)', () => {
+  it('sits in the user prompt right before the task, and the metrics land on the decision', async () => {
+    const memory = new MemoryStore({ dataDir: testDataDir('memory-anchor') });
+    const client = new GeminiClient({ apiKey: 'test-key' });
+    let userPrompt = '';
+    client.generateContent = async (contents: unknown) => {
+      userPrompt = JSON.stringify(contents);
+      return {
+        text: JSON.stringify({
+          action: 'reply', intent: 'general_faq', replyText: 'عايز أعرف حضرتك تقصد إيه بالظبط؟', reasoning: 'answer', confidence: 0.95
+        })
+      };
+    };
+    const agent = new ModeratorAgent(client, memory);
+    const incoming: ChatMessage = {
+      id: 'msg-anchor', chatId: 'contact-anchor@s.whatsapp.net', sender: 'contact-anchor@s.whatsapp.net',
+      text: 'السعر كام', timestamp: Date.now(), isFromMe: false, type: 'text'
+    };
+    const result = await agent.processInboundMessage(incoming);
+
+    expect(userPrompt).toContain('الصوت:');
+    expect(userPrompt.indexOf('الصوت:')).toBeLessThan(userPrompt.indexOf('المطلوب منك'));
+    expect(result.decision.styleMetrics).toBeDefined();
+    expect(result.decision.styleMetrics?.words).toBeGreaterThan(0);
   });
 });

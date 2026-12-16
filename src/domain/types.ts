@@ -180,6 +180,18 @@ export interface AgentDecision {
   acknowledgement?: AcknowledgementTrace;
   /** #335: what the register check found in the reply that goes out or waits as a draft. */
   registerFindings?: RegisterFinding[];
+  /** #324: what the reply actually sounds like, for the drift indicator. */
+  styleMetrics?: StyleMetrics;
+}
+
+/** #324: a deterministic read of a reply's voice. */
+export interface StyleMetrics {
+  words: number;
+  characters: number;
+  /** Dialect markers found, in order of appearance. */
+  dialectMarkers: string[];
+  /** Formal openers found anywhere in the reply; any of them is a register slip. */
+  formalOpeners: string[];
 }
 
 /** #333: what kind of closing message the customer sent. */
