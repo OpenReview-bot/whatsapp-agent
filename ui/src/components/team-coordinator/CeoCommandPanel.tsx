@@ -22,6 +22,8 @@ interface FollowUpThread {
   blockerReason: string | null;
   updatedAt: number;
   snoozedUntil: number | null;
+  /** #302: set once the CEO has seen the escalation; the digest stops listing it. */
+  ceoAckAt: number | null;
 }
 
 interface RosterMember {
@@ -71,6 +73,7 @@ function parseThreads(value: unknown): FollowUpThread[] {
       deliveryFailureCount: typeof item.deliveryFailureCount === 'number' ? item.deliveryFailureCount : 0,
       blockerReason: typeof item.blockerReason === 'string' ? item.blockerReason : null,
       snoozedUntil: typeof item.snoozedUntil === 'number' ? item.snoozedUntil : null,
+      ceoAckAt: typeof item.ceoAckAt === 'number' ? item.ceoAckAt : null,
       updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : 0,
     });
   }
@@ -433,7 +436,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     }
   };
 
-  const handleThreadAction = async (targetId: string, action: 'snooze' | 'complete') => {
+  const handleThreadAction = async (targetId: string, action: 'snooze' | 'complete' | 'acknowledge') => {
     if (lock.current || (action === 'complete' && !(await confirmDialog({ title: tr('إغلاق هذه المتابعة؟','Complete this follow-up?'), confirmLabel: tr('إغلاق المتابعة','Complete'), tone: 'default' })))) return;
     if (lock.current || loading || loadFailed) return;
     lock.current = true;
@@ -451,7 +454,9 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
       if (!res.ok || !isRecord(data) || !Array.isArray(data.activeThreads)) throw new Error(tr('تعذر تنفيذ الإجراء', 'Action failed'));
       setThreads(parseThreads(data.activeThreads));
       bumpPageRevision();
-      setNotice(action === 'snooze' ? tr('تم تأجيل المتابعة 24 ساعة.', 'Follow-up snoozed for 24 hours.') : tr('تم إغلاق المتابعة.', 'Follow-up completed.'));
+      setNotice(action === 'snooze' ? tr('تم تأجيل المتابعة 24 ساعة.', 'Follow-up snoozed for 24 hours.')
+        : action === 'acknowledge' ? tr('تم تسجيل اطّلاعك على التصعيد.', 'Escalation acknowledged.')
+        : tr('تم إغلاق المتابعة.', 'Follow-up completed.'));
     } catch (err) {
       setError(err instanceof Error ? err.message : tr('تعذر تنفيذ الإجراء', 'Action failed'));
     } finally {
@@ -729,6 +734,11 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
                 </div>
                 {thread.status === 'active' && (
                   <div className="flex gap-1.5">
+                    {thread.state === 'escalated' && !thread.ceoAckAt && (
+                      <button type="button" disabled={saving} onClick={() => void handleThreadAction(threadKey, 'acknowledge')} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">
+                        {tr('اطّلعت', 'Acknowledge')}
+                      </button>
+                    )}
                     <button type="button" disabled={saving} onClick={() => void handleThreadAction(threadKey, 'snooze')} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">
                       {tr('تأجيل 24س', 'Snooze 24h')}
                     </button>

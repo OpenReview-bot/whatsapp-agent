@@ -362,7 +362,8 @@ export async function createFableWhatsAppAgent(options: {
       }
 
       try {
-        const result = await coordinator.processInboundMessage(fusedMsg);
+        // #334: the burst size is what the reply shape needs; the fused text alone hides it.
+        const result = await coordinator.processInboundMessage(fusedMsg, { burstSize: burst.messages.length });
 
         // Broadcast thought & reasoning to live UI
         sse.broadcast('agent_thought', {

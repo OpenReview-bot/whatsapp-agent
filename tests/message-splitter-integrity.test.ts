@@ -82,4 +82,13 @@ describe('enforceSplitInvariant (#328)', () => {
   it('returns the bubbles untouched when nothing was lost', () => {
     expect(enforceSplitInvariant('أهلا|||تمام', ['أهلا', 'تمام'])).toEqual(['أهلا', 'تمام']);
   });
+
+  it('handles long runs of repeated terminators in linear time without ReDoS', () => {
+    const adversarial = `${'!'.repeat(50_000)}x`;
+    const started = performance.now();
+    const bubbles = splitter.split(adversarial);
+    const elapsedMs = performance.now() - started;
+    expect(bubbles).toEqual([adversarial]);
+    expect(elapsedMs).toBeLessThan(100);
+  });
 });
