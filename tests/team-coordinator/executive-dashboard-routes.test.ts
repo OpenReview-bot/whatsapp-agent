@@ -38,6 +38,10 @@ test('dashboard mutations enforce owner access, persistent success and stale rec
   expect((await req('/followups/'+encodeURIComponent(chatId)+'/snooze','POST',{hours:0})).status).toBe(400);
   expect((await req('/followups/'+encodeURIComponent(chatId)+'/snooze','POST',{hours:24})).status).toBe(200);
   expect(store.getFollowUpThread(chatId)?.snoozedUntil).toBeGreaterThan(Date.now());
+  store.updateFollowUpThreadState(chatId,{state:'escalated',nextNudgeAt:null});
+  expect((await req('/followups/'+encodeURIComponent(chatId)+'/acknowledge','POST',{})).status).toBe(200);
+  expect(store.getFollowUpThread(chatId)?.ceoAckAt).toBeGreaterThan(0);
+  expect((await req('/followups/'+encodeURIComponent('missing@s.whatsapp.net')+'/acknowledge','POST',{})).status).toBe(404);
   expect((await req('/followups/'+encodeURIComponent(chatId)+'/complete','POST',{})).status).toBe(200);
   expect(store.getFollowUpThread(chatId)?.status).toBe('completed');
   expect((await req('/followups/'+encodeURIComponent(chatId)+'/snooze','POST',{hours:24})).status).toBe(409);
