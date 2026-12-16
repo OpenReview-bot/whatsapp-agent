@@ -10,7 +10,7 @@ function setup(withInventory:boolean,scout?:ConstructorParameters<typeof Autonom
  const knowledge=new BrandKnowledgeStore({dbPath:':memory:'});
  const journal=new ActionJournal({dbPath:':memory:'});
  const registry=new ToolRegistry(journal);
- if(withInventory)registry.register('brand',{name:'inventory.lookup',kind:'read',scope:'inventory:read',validate:(v):v is {sku:string}=>isRecord(v) && typeof v.sku==='string',execute:async ({sku})=>({sku,stock:4,price:120,currency:'SAR'})});
+ if(withInventory)registry.register('brand',{name:'inventory.lookup',kind:'read',customerLane:'public_catalog',scope:'inventory:read',validate:(v):v is {sku:string}=>isRecord(v) && typeof v.sku==='string',execute:async ({sku})=>({sku,stock:4,price:120,currency:'SAR'})});
  const operator=new AutonomousOperator({knowledge,registry,journal,webScout:scout});
  return {operator,close:()=>{knowledge.close();journal.close();}};
 }

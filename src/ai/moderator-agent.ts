@@ -603,10 +603,16 @@ ${personaAnchor}
     let parsedDecision: AgentDecision;
 
     const mcpTools = agentMode !== 'human' && this.mcpClientManager
-      ? this.mcpClientManager.listAvailableTools(this.brandId)
+      // #439: external reads the owner classified excluded never reach a customer turn.
+      ? this.mcpClientManager.listAvailableTools(this.brandId).filter((t) => t.customerLaneScope !== 'excluded')
       : [];
+    // #439: this is a customer-triggered turn, so the model only sees reads proven
+    // chat-scoped, public-catalog, or approval-gated. Brand-global and unclassified
+    // reads are excluded from the customer-lane manifest entirely.
     const harnessTools: DiscoveredMcpTool[] = agentMode !== 'human' && this.toolRegistry
-      ? this.toolRegistry.listManifests(this.brandId ?? 'default').map((t) => {
+      ? this.toolRegistry.listManifests(this.brandId ?? 'default')
+        .filter((t) => t.kind === 'write' || t.customerLane === 'chat_scoped' || t.customerLane === 'public_catalog' || t.customerLane === 'approval')
+        .map((t) => {
           const isOfficial = t.trust === 'official' || t.name.startsWith('catalog_') || t.name.startsWith('inventory_') || t.name.startsWith('brand_');
           return {
             namespacedName: t.name,
@@ -615,9 +621,10 @@ ${personaAnchor}
             description: t.description,
             inputSchema: { ...(t.parameters ?? { type: 'OBJECT', properties: {} }) },
             risk: t.kind === 'read' ? 'readOnly' : 'mutating',
-            requiresHumanApproval: t.kind === 'write',
+            requiresHumanApproval: t.kind === 'write' || t.customerLane === 'approval',
             trust: isOfficial ? 'official' : 'untrusted',
-            tier: isOfficial ? 2 : 5
+            tier: isOfficial ? 2 : 5,
+            customerLaneScope: t.kind === 'read' ? (t.customerLane ?? 'unknown') : undefined
           };
         })
       : [];
@@ -667,19 +674,32 @@ ${personaAnchor}
               if (registry && harnessToolNames.has(namespacedName)) {
                 const startedAt = Date.now();
                 toolCallSeq += 1;
-                const result = await registry.run({
-                  brandId: callerCtx?.brandId ?? resolvedBrandId,
-                  toolName: namespacedName,
-                  workflowId: `chat:${message.chatId}:${message.id}`,
-                  idempotencyKey: `${message.id}:${toolCallSeq}:${namespacedName}`,
-                  input: args
-                });
-                return {
-                  ok: result.status === 'confirmed',
-                  content: result.output !== undefined ? JSON.stringify(result.output) : undefined,
-                  error: result.status === 'confirmed' ? undefined : (result.reason ?? `Tool status: ${result.status}`),
-                  durationMs: Date.now() - startedAt
-                };
+                try {
+                  const result = await registry.run({
+                    brandId: callerCtx?.brandId ?? resolvedBrandId,
+                    toolName: namespacedName,
+                    workflowId: `chat:${message.chatId}:${message.id}`,
+                    idempotencyKey: `${message.id}:${toolCallSeq}:${namespacedName}`,
+                    input: args,
+                    // #439: execution-time scoping backs the manifest filter.
+                    customerChatId: message.chatId
+                  });
+                  return {
+                    ok: result.status === 'confirmed',
+                    content: result.output !== undefined ? JSON.stringify(result.output) : undefined,
+                    error: result.status === 'confirmed' ? undefined : (result.reason ?? `Tool status: ${result.status}`),
+                    durationMs: Date.now() - startedAt
+                  };
+                } catch (err) {
+                  // A scoped refusal (or invalid call) returns an error to the model,
+                  // never data and never a crashed turn.
+                  return {
+                    ok: false,
+                    content: null,
+                    error: describeError(err),
+                    durationMs: Date.now() - startedAt
+                  };
+                }
               }
               if (!mcp) {
                 return { ok: false, content: null, error: `Tool '${namespacedName}' is unavailable`, durationMs: 0 };
@@ -699,6 +719,7 @@ ${personaAnchor}
           fallbackModels,
           dryRun: options.dryRun,
           brandId: this.brandId,
+          customerChatId: message.chatId,
           acceptFinalText: isModeratorDecision
         });
 

@@ -124,6 +124,10 @@ export interface McpToolPermissionInput {
   agentMode: AgentMode;
   risk: 'readOnly' | 'mutating';
   requiresHumanApproval?: boolean;
+  /** #439: 'customer' on customer-triggered turns; owner turns keep the legacy read policy. */
+  lane?: 'customer' | 'owner';
+  /** #439: proven customer-lane scoping of a read; absent means unproven (external/unknown). */
+  readScope?: 'chat_scoped' | 'public_catalog' | 'approval' | 'excluded' | 'unknown';
 }
 
 export interface McpToolPermissionResult {
@@ -141,6 +145,18 @@ export function evaluateMcpToolPermission(input: McpToolPermissionInput): McpToo
   }
 
   if (input.risk === 'readOnly') {
+    // #439: in a customer-triggered turn a read executes silently only when it is
+    // proven chat-scoped or public catalog data. Brand-global and unproven reads
+    // hold for owner approval; excluded reads are denied outright.
+    if (input.lane === 'customer') {
+      if (input.readScope === 'chat_scoped' || input.readScope === 'public_catalog') {
+        return { decision: 'execute', reason: 'customer_lane_scoped_read_allowed' };
+      }
+      if (input.readScope === 'excluded') {
+        return { decision: 'deny', reason: 'customer_lane_read_excluded' };
+      }
+      return { decision: 'require_approval', reason: 'customer_lane_read_requires_approval' };
+    }
     return { decision: 'execute', reason: 'readonly_tool_allowed' };
   }
 

@@ -23,6 +23,10 @@ const setup = () => {
   registry.register('brand', {
     name: 'order.lookup',
     kind: 'read',
+    // #439: customer-specific order read; the schema carries no contact identifier
+    // and the provider verifies order ownership for the workflow contact.
+    customerLane: 'chat_scoped',
+    scopeToChat: (input) => input,
     scope: 'orders:read',
     description: 'Look up verified customer order by public order reference',
     parameters: { type: 'OBJECT', properties: { orderId: { type: 'STRING' } }, required: ['orderId'] },

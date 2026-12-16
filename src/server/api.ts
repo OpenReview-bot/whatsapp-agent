@@ -39,6 +39,7 @@ import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-r
 import { registerTeamCoordinatorMutationRoutes, type TeamCoordinatorMutationConfig } from './team-coordinator-mutation-routes';
 import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
 import type { CapabilityEngine } from '../agent/capabilities-api';
+import { executeApprovedHarnessTool } from '../agent/approved-tool-execution';
 import { createMcpHttpHandler, registerMcpHttpRoute, type McpHttpRouteDeps } from '../mcp/http-endpoint';
 import type { RuntimeReadMcpHandler } from './runtime-attach';
 import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
@@ -1091,12 +1092,24 @@ export function createApiServer(deps: ApiDependencies): Hono {
       (body.asVoice !== undefined ? Boolean(body.asVoice) : Boolean(draft.sendAsVoiceNote));
 
     if (draft.toolCall && draft.status === 'pending') {
-      if (!deps.mcpClientManager) {
-        return c.json({ error: 'External MCP client manager is not configured to execute tool draft' }, 503);
-      }
-      const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
-      if (!toolResult.ok) {
-        return c.json({ error: toolResult.error || 'External MCP tool execution failed', toolResult }, 502);
+      // #439: harness tool drafts execute through the tool registry in the owner
+      // lane; only external MCP drafts go to the MCP client manager.
+      if (draft.toolCall.serverName === 'harness') {
+        if (!deps.capabilities?.registry) {
+          return c.json({ error: 'Harness tool registry is not configured to execute tool draft' }, 503);
+        }
+        const harnessResult = await executeApprovedHarnessTool(deps.capabilities.registry, draft.toolCall, draftId);
+        if (!harnessResult.ok) {
+          return c.json({ error: harnessResult.error || 'Harness tool execution failed' }, 502);
+        }
+      } else {
+        if (!deps.mcpClientManager) {
+          return c.json({ error: 'External MCP client manager is not configured to execute tool draft' }, 503);
+        }
+        const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
+        if (!toolResult.ok) {
+          return c.json({ error: toolResult.error || 'External MCP tool execution failed', toolResult }, 502);
+        }
       }
       if (!replyText.trim()) {
         replyText = draft.toolCall.proposedFollowUp?.trim() || `Done — executed ${draft.toolCall.toolName}.`;
