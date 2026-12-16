@@ -16,7 +16,7 @@ export function createDefaultFunnelEngine(options: { port?: number } = {}): Fabl
           mode: 'ALL_SETTLED',
           timeoutMs: 2500,
           targets: [
-            { id: 'internal-stock', name: 'Internal DB Inventory', url: `http://127.0.0.1:${port}/api/brand/stock`, enabled: false }
+            { id: 'internal-stock', name: 'Internal DB Inventory', url: `http://127.0.0.1:${port}/api/brand/stock`, allowInternal: true, enabled: false }
           ]
         },
         {

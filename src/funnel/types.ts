@@ -16,6 +16,14 @@ export interface FunnelTarget {
   weight?: number;
   retries?: number;
   authHeader?: string;
+  /**
+   * Explicit owner opt-in for private/loopback destinations (#446).
+   * Absent/false: the target must be a public https URL and every
+   * resolved address must be publicly routable. True: private and
+   * loopback destinations (incl. plain http) are allowed, but cloud
+   * metadata / link-local destinations stay blocked either way.
+   */
+  allowInternal?: boolean;
   enabled: boolean;
 }
 

@@ -100,7 +100,13 @@ test('GET /api/funnel/methods does not leak target credentials', async () => {
     funnelEngine: new FableFunnelEngine({ registry }),
     dashboardToken: 'owner-token-owner-token-1234'
   });
-  const res = await app.request('/api/funnel/methods');
+  // #446: unauthenticated reads are refused outright, not just stripped.
+  const unauth = await app.request('/api/funnel/methods');
+  expect(unauth.status).toBe(401);
+  expect(await unauth.text()).not.toContain('x.example');
+  const res = await app.request('/api/funnel/methods', {
+    headers: { Authorization: 'Bearer owner-token-owner-token-1234' }
+  });
   const text = await res.text();
   expect(res.status).toBe(200);
   expect(text).not.toContain('SECRET-TOKEN');
@@ -111,7 +117,7 @@ test('GET /api/funnel/methods does not leak target credentials', async () => {
 test('GET /api/funnel/methods tolerates a method registered without targets', async () => {
   const { FableFunnelEngine } = await import('../src/funnel/engine');
   const { FunnelRegistry } = await import('../src/funnel/registry');
-  const registry = new FunnelRegistry();
+  const registry = new FunnelRegistry({ apiKeys: ['bare-key'] });
   registry.registerMethod({
     method: 'bare',
     description: '',
@@ -126,7 +132,7 @@ test('GET /api/funnel/methods tolerates a method registered without targets', as
     ...createTestDeps(),
     funnelEngine: new FableFunnelEngine({ registry })
   });
-  const res = await app.request('/api/funnel/methods');
+  const res = await app.request('/api/funnel/methods', { headers: { 'X-API-Key': 'bare-key' } });
   expect(res.status).toBe(200);
   expect(JSON.parse(await res.text()).methods[0].targets).toEqual([]);
 });

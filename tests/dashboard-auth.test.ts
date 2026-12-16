@@ -42,9 +42,16 @@ describe('Self-hosted dashboard access', () => {
     expect(status.status).toBe(200);
     expect(await status.json()).toEqual({ required: true, authenticated: false });
 
-    // Exempt endpoints bypass dashboard owner authentication
-    const funnelStatus = (await app.request('/api/funnel/methods')).status;
-    expect(funnelStatus).not.toBe(401);
+    // Funnel reads are owner/key-gated (#446): the /api/funnel/ prefix
+    // stays exempt from the session middleware (machine API), but the
+    // handlers authorize explicitly, so unauthenticated reads are 401
+    // and the owner session passes.
+    expect((await app.request('/api/funnel/methods')).status).toBe(401);
+    expect((await app.request('/api/funnel/stats')).status).toBe(401);
+    const ownerFunnel = await app.request('/api/funnel/methods', {
+      headers: { Authorization: `Bearer ${DASHBOARD_TOKEN}` }
+    });
+    expect(ownerFunnel.status).toBe(200);
   });
 
   test('owner login sets a private same-site cookie, supports requests, and logout invalidates it', async () => {

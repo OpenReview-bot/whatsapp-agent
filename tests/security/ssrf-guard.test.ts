@@ -79,6 +79,7 @@ describe('ssrf-guard classifier additions (#412 max pass)', () => {
       '::ffff:a9fe:a9fe',
       '::ffff:169.254.169.254',
       '2002:a9fe:a9fe::',
+      'fd00:ec2::254', // EC2 IMDS IPv6 endpoint (#446)
     ]) {
       expect(isMetadataOrLinkLocalIp(ip)).toBe(true);
     }

@@ -42,9 +42,9 @@ describe('FableFunnelEngine (Scatter-Gather & Hedged Race)', () => {
       mode: 'ALL_SETTLED',
       timeoutMs: 1000,
       targets: [
-        { id: 'wh-1', name: 'Warehouse 1', url: 'http://wh1.internal/stock', enabled: true },
-        { id: 'wh-2', name: 'Warehouse 2', url: 'http://wh2.internal/stock', enabled: true },
-        { id: 'wh-3', name: 'Warehouse 3', url: 'http://wh3.internal/stock', enabled: true }
+        { id: 'wh-1', name: 'Warehouse 1', url: 'http://wh1.internal/stock', allowInternal: true, enabled: true },
+        { id: 'wh-2', name: 'Warehouse 2', url: 'http://wh2.internal/stock', allowInternal: true, enabled: true },
+        { id: 'wh-3', name: 'Warehouse 3', url: 'http://wh3.internal/stock', allowInternal: true, enabled: true }
       ]
     };
     registry.registerMethod(config);
@@ -76,8 +76,8 @@ describe('FableFunnelEngine (Scatter-Gather & Hedged Race)', () => {
       mode: 'FIRST_SUCCESS',
       timeoutMs: 2000,
       targets: [
-        { id: 'model-slow', name: 'Slow LLM', url: 'http://slow.internal/v1', enabled: true },
-        { id: 'model-fast', name: 'Fast LLM', url: 'http://fast.internal/v1', enabled: true }
+        { id: 'model-slow', name: 'Slow LLM', url: 'http://slow.internal/v1', allowInternal: true, enabled: true },
+        { id: 'model-fast', name: 'Fast LLM', url: 'http://fast.internal/v1', allowInternal: true, enabled: true }
       ]
     };
     registry.registerMethod(config);
@@ -105,7 +105,7 @@ describe('FableFunnelEngine (Scatter-Gather & Hedged Race)', () => {
       circuitBreakerThreshold: 2,
       circuitBreakerCooldownMs: 5000,
       targets: [
-        { id: 'unstable-1', name: 'Broken Target', url: 'http://broken.internal', enabled: true }
+        { id: 'unstable-1', name: 'Broken Target', url: 'http://broken.internal', allowInternal: true, enabled: true }
       ]
     });
 
@@ -140,9 +140,9 @@ describe('FableFunnelEngine (Scatter-Gather & Hedged Race)', () => {
       quorumCount: 2,
       timeoutMs: 500,
       targets: [
-        { id: 'node-1', name: 'Node 1', url: 'http://node1.internal', enabled: true },
-        { id: 'node-2', name: 'Node 2', url: 'http://node2.internal', enabled: true },
-        { id: 'node-3', name: 'Node 3', url: 'http://node3.internal', enabled: true }
+        { id: 'node-1', name: 'Node 1', url: 'http://node1.internal', allowInternal: true, enabled: true },
+        { id: 'node-2', name: 'Node 2', url: 'http://node2.internal', allowInternal: true, enabled: true },
+        { id: 'node-3', name: 'Node 3', url: 'http://node3.internal', allowInternal: true, enabled: true }
       ]
     });
 
@@ -168,7 +168,7 @@ it('preserves the upstream HTTP status and shares the receipt trace ID with each
     traces.push(new Headers(init?.headers).get('X-Funnel-Trace-Id'));
     return new Response('response', { status: (input instanceof Request ? input.url : input.toString()).includes('missing') ? 404 : 200 });
   };
-  const receipt = await new FableFunnelEngine({ registry, fetcher }).dispatch({ method: 'TRACE_CHECK' });
+  const receipt = await new FableFunnelEngine({ registry, fetcher, lookupImpl: async () => ['93.184.216.34'] }).dispatch({ method: 'TRACE_CHECK' });
   expect(receipt.results.find(r => r.targetId === 'missing')?.statusCode).toBe(404);
   expect(traces).toEqual([receipt.traceId, receipt.traceId]);
 });
@@ -191,7 +191,7 @@ it('does not trip a healthy slower target when another hedged target wins', asyn
       { id: 'fast', name: 'Fast', url: 'https://fast.example.test', enabled: true }
     ]
   }] });
-  const engine = new FableFunnelEngine({ registry, fetcher: cancellationFetcher });
+  const engine = new FableFunnelEngine({ registry, fetcher: cancellationFetcher, lookupImpl: async () => ['93.184.216.34'] });
   const receipt = await engine.dispatch({ method: 'HEDGE' });
   expect(receipt.winningTargetId).toBe('fast');
   expect(receipt.results.find(r => r.targetId === 'slow')).toMatchObject({ cancelled: true, success: false, error: 'Cancelled after another target succeeded' });
@@ -204,7 +204,7 @@ it('still counts a real hedged dispatch timeout as a target failure', async () =
     circuitBreakerThreshold: 1,
     targets: [{ id: 'slow', name: 'Slow', url: 'https://slow.example.test', enabled: true }]
   }] });
-  const engine = new FableFunnelEngine({ registry, fetcher: cancellationFetcher });
+  const engine = new FableFunnelEngine({ registry, fetcher: cancellationFetcher, lookupImpl: async () => ['93.184.216.34'] });
   const receipt = await engine.dispatch({ method: 'TIMEOUT' });
   expect(receipt.success).toBe(false);
   expect(receipt.results[0]?.statusCode).toBe(504);

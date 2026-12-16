@@ -176,6 +176,13 @@ export function isMetadataOrLinkLocalIp(ip: string): boolean {
   if (zerosThrough(16)) return true; // :: unspecified
   if (zerosThrough(10) && v6[10] === 0xff && v6[11] === 0xff) return isMetadataIPv4(v6.slice(12));
   if (v6[0] === 0x20 && v6[1] === 0x02) return isMetadataIPv4(v6.slice(2, 6));
+  // fd00:ec2::254 — the EC2 Instance Metadata Service IPv6 endpoint.
+  // It sits inside ULA space (legitimate for internal backends), so it
+  // needs this exact carve-out in metadata-only mode (#446).
+  if (
+    v6[0] === 0xfd && v6[1] === 0x00 && v6[2] === 0x0e && v6[3] === 0xc2 &&
+    v6.slice(4, 14).every((x) => x === 0) && v6[14] === 0x02 && v6[15] === 0x54
+  ) return true;
   return v6[0] === 0xfe && ((v6[1] ?? 0) & 0xc0) === 0x80;
 }
 
