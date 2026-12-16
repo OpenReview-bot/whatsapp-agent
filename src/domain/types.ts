@@ -283,6 +283,8 @@ export interface ModeratorPersona {
   maxReplyLatencyMs?: number;
   /** #331: mark the customer's message read before the agent types. */
   readReceipts?: boolean;
+  /** #321: the always-on core, at most seven short lines; defaults live in domain/constitution. */
+  constitution?: string[];
 }
 
 export type RegisterCheckMode = 'off' | 'report' | 'fix';
