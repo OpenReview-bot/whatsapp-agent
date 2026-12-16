@@ -17,6 +17,8 @@
  */
 
 export const DEFAULT_CALLING_CODE = '20';
+/** #448 L3: the JID shapes WhatsApp addresses: a user number, a group, or a lid. Nothing else. */
+const JID_SHAPE = /^[0-9][0-9-]{5,19}@(s\.whatsapp\.net|g\.us|lid)$/;
 export const MIN_PHONE_DIGITS = 7;
 export const MAX_PHONE_DIGITS = 15;
 
@@ -61,6 +63,9 @@ export function normalizePhone(input: string | null | undefined, options: PhoneN
   const callingCode = sanitizeCallingCode(options.defaultCallingCode);
 
   if (trimmed.includes('@')) {
+    // #448 L3: an import row could carry any `something@anything` string and it became a contact
+    // id verbatim. Only the suffixes this transport actually addresses are accepted.
+    if (!JID_SHAPE.test(trimmed)) return null;
     const digits = canonicalDigitsOf(trimmed, callingCode);
     if (!digits) {
       // A JID that is not a phone number (a lid, for example) keeps its id and gets no display number.

@@ -185,3 +185,24 @@ describe('the v1 contact upsert reuses the contact already on file (#414)', () =
     expect(store.listDossiers()).toHaveLength(1);
   });
 });
+
+describe('a JID has to look like one (#448 L3)', () => {
+  it('accepts the shapes WhatsApp addresses', () => {
+    expect(normalizePhone('201012345678@s.whatsapp.net')?.chatId).toBe('201012345678@s.whatsapp.net');
+    expect(normalizePhone('120363041234567890@g.us')?.chatId).toBe('120363041234567890@g.us');
+    expect(normalizePhone('88481234567890@lid')?.chatId).toBe('88481234567890@lid');
+  });
+
+  it('refuses anything else that merely contains an @', () => {
+    expect(normalizePhone('bob@evil.example')).toBeNull();
+    expect(normalizePhone('not a number@s.whatsapp.net')).toBeNull();
+    expect(normalizePhone('@s.whatsapp.net')).toBeNull();
+    expect(normalizePhoneToChatId('x@y')).toBeNull();
+  });
+
+  it('drops such a row from an import instead of filing it', () => {
+    const { rows, skipped } = parseContactsCsv('phone,name\nbob@evil.example,Bob\n+201012345678,Sara\n');
+    expect(rows.map((row) => row.chatId)).toEqual(['201012345678@s.whatsapp.net']);
+    expect(skipped).toBe(1);
+  });
+});
