@@ -95,7 +95,10 @@ describe('FollowUpAutopilot digest time window (#302)', () => {
     expect(digestText(sent)).toContain('Vendor contract');
 
     expect(store.acknowledgeFollowUpThread('201000000002@s.whatsapp.net', NOW)).toBe(true);
-    const nextSlot = NOW + 8 * 3_600_000;
+    // The next tick has to land inside a configured slot: outside one, nothing is sent and the
+    // assertion below would pass without proving anything. The other escalation keeps the digest
+    // non-empty, so the absence of the acknowledged one is a real absence.
+    const nextSlot = NOW + DAY;
     const sentLater: Array<{ chatId: string; text: string }> = [];
     const later = new FollowUpAutopilot({
       store,
@@ -107,6 +110,8 @@ describe('FollowUpAutopilot digest time window (#302)', () => {
     await later.tick();
 
     const laterDigest = sentLater.find((m) => m.chatId === CEO_CHAT)?.text ?? '';
+    expect(laterDigest).not.toBe('');
+    expect(laterDigest).toContain('Vendor call');
     expect(laterDigest).not.toContain('Vendor contract');
   });
 
