@@ -7,6 +7,7 @@ import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { CircuitBreaker } from '../funnel/circuit-breaker';
 import { describeError, logEvent, redactSensitiveText } from '../observability/safe-log';
+import { buildSpawnEnv } from '../spawn-env';
 import { isRecord, isStringRecord } from './records';
 
 export type McpTransportType = 'stdio' | 'sse' | 'streamable-http' | 'http';
@@ -32,6 +33,7 @@ export interface McpServerConfig {
   /** stdio transport fields */
   command?: string;
   args?: string[];
+  /** The only vars this server receives beyond the safe spawn baseline (#441); `${VAR}` placeholders resolve from the agent env. */
   env?: Record<string, string>;
   cwd?: string;
   /** sse / streamable-http transport fields */
@@ -290,14 +292,10 @@ export class McpClientManager {
       if (!server.command) {
         throw new Error(`stdio MCP server '${server.name}' requires 'command'`);
       }
-      let env: Record<string, string> | undefined;
-      if (server.env) {
-        env = {};
-        for (const [key, value] of Object.entries(process.env)) {
-          if (value !== undefined) env[key] = value;
-        }
-        env = { ...env, ...server.env };
-      }
+      // #441: a stdio server is third-party code; it gets the safe baseline
+      // plus only its explicitly configured env (placeholders already
+      // resolved), never the agent's full process environment and secrets.
+      const env = buildSpawnEnv(this.env, { set: server.env });
       return new StdioClientTransport({
         command: server.command,
         args: server.args,
