@@ -1,4 +1,5 @@
 import type { ContactDossier, ContactStage } from '../domain/types';
+import { configuredCallingCode, normalizePhone } from './phone-normalization';
 
 const VALID_STAGES: readonly ContactStage[] = [
   'lead',
@@ -78,15 +79,11 @@ function parseCsvLine(line: string): string[] {
 }
 
 export function normalizePhoneToChatId(phoneOrJid: string): { chatId: string; phone?: string } | null {
-  const trimmed = phoneOrJid.trim();
-  if (!trimmed) return null;
-  if (trimmed.includes('@')) {
-    const digits = trimmed.split('@')[0]?.replace(/\D/g, '') ?? '';
-    return { chatId: trimmed, phone: digits ? `+${digits}` : undefined };
-  }
-  const digits = trimmed.replace(/\D/g, '');
-  if (digits.length < 7 || digits.length > 15) return null;
-  return { chatId: `${digits}@s.whatsapp.net`, phone: `+${digits}` };
+  // #414: one definition of "the same number", shared with contact matching. A trunk-0 number gets
+  // the deployment's calling code and a `00` prefix is dropped, so an imported contact is reachable.
+  const normalized = normalizePhone(phoneOrJid, { defaultCallingCode: configuredCallingCode() });
+  if (!normalized) return null;
+  return { chatId: normalized.chatId, phone: normalized.phone || undefined };
 }
 
 export function parseContactsCsv(csvText: string): { rows: ImportedContactRow[]; skipped: number } {
