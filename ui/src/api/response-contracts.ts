@@ -49,6 +49,50 @@ const optionalNumber = optional(number);
 const connectedUser = fields({ id: string, name: optionalString, phone: optionalString });
 const connectionState = oneOf('disconnected', 'connecting', 'qr_ready', 'pairing_code_ready', 'connected', 'failed');
 
+// #413: Meta phone quality + messaging tier with explicit freshness, or the
+// classified reason it is unavailable. Stale/pending/unavailable are named
+// states; the last quality/tier transition rides along for the operator.
+const metaPhoneHealth = fields({
+  qualityRating: optional(oneOf('GREEN', 'YELLOW', 'RED', 'UNKNOWN')),
+  messagingLimit: optional(nullable(fields({
+    kind: oneOf('tier', 'unlimited'),
+    perDay: optionalNumber,
+  }))),
+  messagingLimitState: optional(oneOf('reported', 'not_reported', 'unavailable')),
+  messagingLimitUnavailable: optional(fields({
+    classification: string,
+    summary: string,
+    nextAction: string,
+    code: optionalNumber,
+    fbtraceId: optionalString,
+  })),
+  displayPhoneNumber: optionalString,
+  state: optional(oneOf('fresh', 'stale', 'unavailable', 'pending')),
+  stale: optional(boolean),
+  fetchedAtMs: optionalNumber,
+  lastTransition: optional(fields({
+    atMs: number,
+    kinds: array(string),
+    severity: string,
+    summary: string,
+  })),
+  lastKnown: optional(fields({
+    qualityRating: oneOf('GREEN', 'YELLOW', 'RED', 'UNKNOWN'),
+    messagingLimit: nullable(fields({
+      kind: oneOf('tier', 'unlimited'),
+      perDay: optionalNumber,
+    })),
+  })),
+  unavailable: optional(boolean),
+  classification: optionalString,
+  nextAction: optionalString,
+  code: optionalNumber,
+  subcode: optionalNumber,
+  details: optionalString,
+  summary: optionalString,
+  fbtraceId: optionalString,
+});
+
 const pairingStatus = fields({
   state: connectionState,
   qrDataUrl: optionalString,
@@ -57,12 +101,14 @@ const pairingStatus = fields({
   error: optionalString,
   pendingDraftsCount: number,
   updatedAt: number,
+  metaPhoneHealth: optional(metaPhoneHealth),
 });
 const disabledStatus = fields({
   state: oneOf('disabled'),
   transportMode: string,
   metaCloudConfigured: boolean,
   reason: string,
+  metaPhoneHealth: optional(metaPhoneHealth),
 });
 
 export function systemStatus(value: unknown): value is ReturnTypeFromStatus {

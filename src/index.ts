@@ -787,8 +787,28 @@ export async function createFableWhatsAppAgent(options: {
       return;
     }
     sendIntents.deliveryFailed(event.chatId, event.nativeMessageId);
+    // #413: Meta's failed-delivery status errors explain why (window closed,
+    // undeliverable, template problem) — surface the bounded classification to
+    // the operator instead of a bare failure.
+    if (event.metaError) {
+      logEvent('warn', 'meta_delivery_failed', {
+        chat: hashChatId(event.chatId),
+        code: event.metaError.code ?? 0,
+        classification: event.metaError.classification,
+        nextAction: event.metaError.nextAction
+      });
+    }
     sse.broadcast('message_delivery_failed', {
-      chatId: event.chatId, messageId: event.nativeMessageId
+      chatId: event.chatId, messageId: event.nativeMessageId,
+      ...(event.metaError ? {
+        metaError: {
+          classification: event.metaError.classification,
+          summary: event.metaError.summary,
+          nextAction: event.metaError.nextAction,
+          ...(event.metaError.code !== undefined ? { code: event.metaError.code } : {}),
+          ...(event.metaError.details ? { details: event.metaError.details } : {})
+        }
+      } : {})
     });
   };
 
@@ -1070,6 +1090,19 @@ export async function createFableWhatsAppAgent(options: {
     rsiOrchestrator,
     jepaWorldModel,
     transportMode,
+    // #413: phone quality + messaging tier on the status surface, with
+    // transitions pushed to the operator cockpit as they happen.
+    metaPhoneHealth: metaClient ? () => metaClient.fetchPhoneHealth() : undefined,
+    onMetaPhoneHealthTransition: metaClient ? ({ transitions, health, atMs }) => {
+      sse.broadcast('meta_phone_health_transition', {
+        atMs,
+        kinds: transitions.map((t) => t.kind),
+        severity: transitions.some((t) => t.severity === 'critical') ? 'critical'
+          : transitions.some((t) => t.severity === 'warn') ? 'warn' : 'info',
+        summary: transitions.map((t) => t.summary).join(' '),
+        qualityRating: health === 'unavailable' ? 'unavailable' : health.qualityRating
+      });
+    } : undefined,
     runtimeProfile: runtimeProfile.name,
     capabilityMatrix: capabilityMatrix(runtimeProfile, transportMode),
     funnelDisabled: !runtimeProfile.funnelEnabled,
