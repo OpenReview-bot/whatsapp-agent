@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { checkOutboundUrl } from '../security/ssrf-guard';
 import type { FunnelMethodConfig, FunnelTarget } from './types';
 
@@ -16,13 +16,15 @@ const VALID_MODES = new Set(['ALL_SETTLED', 'FIRST_SUCCESS', 'QUORUM']);
 const VALID_TARGET_METHODS = new Set(['GET', 'POST', 'PUT']);
 
 /**
- * Ephemeral digest for constant-time comparison, mirroring
- * dashboard-auth: both sides are digested at compare time and no
- * hash is ever stored (these are high-entropy API keys checked
- * against in-memory config, not passwords at rest).
+ * Ephemeral keyed digest for constant-time comparison, mirroring
+ * dashboard-auth's digest-compare: both sides are digested at
+ * compare time under a per-process random HMAC key and no digest is
+ * ever stored (these are high-entropy API keys checked against
+ * in-memory config, not passwords at rest).
  */
+const compareKey = randomBytes(32);
 function keyDigest(key: string): Buffer {
-  return createHash('sha256').update(key, 'utf8').digest();
+  return createHmac('sha256', compareKey).update(key, 'utf8').digest();
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
