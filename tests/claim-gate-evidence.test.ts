@@ -62,6 +62,35 @@ describe('turn evidence from tool results (#320)', () => {
     expect(commercialClaimGate('الباقة الذهبية بخصم 40%', evidence).unverified).toEqual(['40%']);
     expect(commercialClaimGate('الباقة الذهبية بـ 3000 جنيه', evidence).unverified).toEqual(['3000 جنيه']);
   });
+
+  it('rejects price evidence from non-catalog official tools and non-price amount keys', () => {
+    const nonCatalog = evidenceFromToolResults([
+      toolResult({ total: 5000, amount: 5000, currency: 'EGP' }, { namespacedName: 'crm_customer_profile' }),
+    ]);
+    expect(nonCatalog.evidence.amounts).toEqual([]);
+
+    const nonPriceFields = evidenceFromToolResults([
+      toolResult({ budget_amount: 4500, discount_amount: 500, discount_cents: 50_000, shipping_cost: 75, currency: 'EGP' }),
+    ]);
+    expect(nonPriceFields.evidence.amounts).toEqual([]);
+    expect(commercialClaimGate('السعر 4500 جنيه', nonPriceFields.evidence).unverified).toEqual(['4500 جنيه']);
+    expect(commercialClaimGate('السعر 500 جنيه', nonPriceFields.evidence).unverified).toEqual(['500 جنيه']);
+  });
+
+  it('scopes SKU prices so another product cannot back a named SKU price', () => {
+    const { evidence } = evidenceFromToolResults([
+      toolResult({
+        items: [
+          { sku: 'SKU-GOLD', price_cents: 500_000, currency: 'EGP' },
+          { sku: 'SKU-BASIC', price_cents: 250_000, currency: 'EGP' },
+        ]
+      }),
+    ]);
+
+    expect(commercialClaimGate('SKU-GOLD costs 5000 EGP', evidence).unverified).toEqual([]);
+    expect(commercialClaimGate('SKU-GOLD costs 2500 EGP', evidence).unverified).toEqual(['2500 EGP']);
+    expect(commercialClaimGate('SKU-UNKNOWN costs 5000 EGP', evidence).unverified).toEqual(['5000 EGP']);
+  });
 });
 
 describe('how many held replies the evidence frees (#320)', () => {

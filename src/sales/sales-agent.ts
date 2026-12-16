@@ -78,14 +78,35 @@ function buildCatalogContext(items: CatalogItem[], offer?: BundleOfferCalculatio
 
 /** #318: the only prices and discount a sales reply may state this turn. */
 function offerEvidence(items: CatalogItem[], offer?: BundleOfferCalculation): ClaimEvidence {
-  const amounts = items.flatMap((item) => [item.priceCents, item.anchorPriceCents ?? item.priceCents]
-    .map((cents) => ({ value: cents / 100, currency: item.currency })));
+  const bySku: NonNullable<ClaimEvidence['bySku']> = {};
+  const amounts = items.flatMap((item) => {
+    const itemAmounts = [item.priceCents, item.anchorPriceCents ?? item.priceCents]
+      .map((cents) => ({ value: cents / 100, currency: item.currency }));
+    const skuKey = item.sku.trim().toUpperCase();
+    if (skuKey) {
+      const bucket = bySku[skuKey] ?? (bySku[skuKey] = { amounts: [], percents: [] });
+      bucket.amounts.push(...itemAmounts);
+    }
+    return itemAmounts;
+  });
+  const percents = offer && offer.appliedDiscountPct > 0 ? [offer.appliedDiscountPct] : [];
   if (offer) {
-    for (const cents of [offer.subtotalCents, offer.anchorTotalCents, offer.discountCents, offer.finalTotalCents, offer.savingsFromAnchorCents]) {
-      amounts.push({ value: cents / 100, currency: offer.currency });
+    const offerAmounts = [offer.subtotalCents, offer.anchorTotalCents, offer.discountCents, offer.finalTotalCents, offer.savingsFromAnchorCents]
+      .map((cents) => ({ value: cents / 100, currency: offer.currency }));
+    amounts.push(...offerAmounts);
+    for (const sku of offer.skus) {
+      const skuKey = sku.trim().toUpperCase();
+      if (!skuKey) continue;
+      const bucket = bySku[skuKey] ?? (bySku[skuKey] = { amounts: [], percents: [] });
+      bucket.amounts.push(...offerAmounts);
+      bucket.percents.push(...percents);
     }
   }
-  return { amounts, percents: offer && offer.appliedDiscountPct > 0 ? [offer.appliedDiscountPct] : [] };
+  return {
+    amounts,
+    percents,
+    ...(Object.keys(bySku).length > 0 ? { bySku } : {})
+  };
 }
 
 function parseLlmSalesJson(raw: string): {

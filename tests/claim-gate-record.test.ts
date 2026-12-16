@@ -65,14 +65,15 @@ describe('commercial-claim gate record (#320)', () => {
     expect(partly.unverified).toEqual(['40%']);
   });
 
-  it('sends a priced reply only when the owner set warn_only, and still records the claims', async () => {
+  it('keeps unverified commercial claims in drafts even when warn_only is configured', async () => {
     const held = await runTurn('الباقة الذهبية بخصم 30% النهاردة بس');
     expect(held.decision.action).toBe('draft');
 
     const warned = await runTurn('الباقة الذهبية بخصم 30% النهاردة بس', 'عايز أعرف تفاصيل الباقة', { claimGate: 'warn_only' });
-    expect(warned.decision.action).toBe('reply');
+    expect(warned.decision.action).toBe('draft');
+    expect(warned.shouldSendImmediately).toBe(false);
     expect(warned.decision.claimGate?.unverified).toContain('30%');
-    expect(warned.decision.reasoning).toContain("owner's warning setting");
+    expect(warned.decision.reasoning).toContain('warn_only cannot bypass claim gate');
   });
 
   it('never backs a promise with an amount, since only an owner-approved value can', () => {

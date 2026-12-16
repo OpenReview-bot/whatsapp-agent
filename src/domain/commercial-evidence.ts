@@ -19,11 +19,16 @@ export interface TurnClaimEvidence {
   labels: string[];
 }
 
-const PRICE_KEY = /(price|amount|total|subtotal|cost|anchor|discount|percent|pct)/i;
-const PERCENT_KEY = /(percent|pct|discount_pct|discount_percent)/i;
+// Only canonical catalog/quote price fields back price claims; generic amounts (budget_amount,
+// discount_amount, shipping_cost, tax_amount) are excluded so non-price numbers never clear the gate.
+const CATALOG_PRICE_KEY = /^(?:price|unit_price|sale_price|list_price|anchor_price|offer_price|quote_price|base_price|final_price|total|subtotal|final_total|quote_total|offer_total|grand_total)(?:_cents)?$/i;
+const PERCENT_KEY = /^(?:discount_pct|discount_percent|applied_discount_pct|max_discount_pct|percent|pct)$/i;
 const CENT_KEY = /_cents$/i;
 const CURRENCY_KEY = /^(currency|currency_code|currencyCode)$/;
+const SKU_KEY = /^(sku|product_sku|item_sku)$/i;
 const CURRENCY_CODES = /^(EGP|SAR|AED|QAR|USD|EUR|GBP)$/i;
+/** Official tools whose structured output is canonical catalog/offer/pricing evidence. */
+const CATALOG_EVIDENCE_TOOL = /(?:^|[:_./-])(catalog|offer|pricing|price|inventory|product|sku|sales|quote)/i;
 
 const EMPTY: TurnClaimEvidence = { evidence: { amounts: [], percents: [], commitments: [] }, labels: [] };
 
@@ -95,49 +100,72 @@ function maybeJson(text: string): unknown {
   }
 }
 
-function collect(value: unknown, currency: string | undefined, found: Array<{ key: string; value: number; currency?: string }>): void {
+interface CollectedEntry {
+  key: string;
+  value: number;
+  currency?: string;
+  sku?: string;
+}
+
+function collect(
+  value: unknown,
+  currency: string | undefined,
+  sku: string | undefined,
+  found: CollectedEntry[]
+): void {
   if (Array.isArray(value)) {
-    for (const entry of value) collect(entry, currency, found);
+    for (const entry of value) collect(entry, currency, sku, found);
     return;
   }
   if (!isRecord(value)) return;
   const record = value;
-  // A currency on the same object applies to the amounts beside it.
-  const sibling = Object.entries(record).find(([key, field]) => CURRENCY_KEY.test(key) && typeof field === 'string' && CURRENCY_CODES.test(field))?.[1];
-  const scope = typeof sibling === 'string' ? sibling.toUpperCase() : currency;
+  // A currency or SKU on the same object applies to the amounts beside it.
+  const siblingCurrency = Object.entries(record).find(
+    ([key, field]) => CURRENCY_KEY.test(key) && typeof field === 'string' && CURRENCY_CODES.test(field)
+  )?.[1];
+  const scopeCurrency = typeof siblingCurrency === 'string' ? siblingCurrency.toUpperCase() : currency;
+  const siblingSku = Object.entries(record).find(
+    ([key, field]) => SKU_KEY.test(key) && typeof field === 'string' && field.trim().length > 0
+  )?.[1];
+  const scopeSku = typeof siblingSku === 'string' ? siblingSku.trim().toUpperCase() : sku;
   for (const [key, field] of Object.entries(record)) {
-    if (typeof field === 'number' && Number.isFinite(field) && PRICE_KEY.test(key)) {
-      found.push({ key, value: field, ...(scope ? { currency: scope } : {}) });
+    if (typeof field === 'number' && Number.isFinite(field) && (CATALOG_PRICE_KEY.test(key) || PERCENT_KEY.test(key))) {
+      found.push({
+        key,
+        value: field,
+        ...(scopeCurrency ? { currency: scopeCurrency } : {}),
+        ...(scopeSku ? { sku: scopeSku } : {})
+      });
       continue;
     }
-    if (typeof field === 'string' && PRICE_KEY.test(key) && CURRENCY_CODES.test(field)) continue;
+    if (typeof field === 'string' && CATALOG_PRICE_KEY.test(key) && CURRENCY_CODES.test(field)) continue;
     // An MCP server answers with content parts, so the structured result sits in a text field.
     if (typeof field === 'string') {
       const nested = maybeJson(field);
       if (nested !== undefined) {
-        collect(nested, scope, found);
+        collect(nested, scopeCurrency, scopeSku, found);
         continue;
       }
     }
-    collect(field, scope, found);
+    collect(field, scopeCurrency, scopeSku, found);
   }
 }
 
 /**
- * The amounts and percentages an official tool returned this turn, with the tool named for each one.
- * An untrusted tool, a failed call and a tool result with no structured numbers add nothing.
+ * The amounts and percentages an official catalog/pricing tool returned this turn, with the tool
+ * named for each one. Non-catalog tools, untrusted tools, failed calls and unstructured text add
+ * no price evidence.
  */
 export function evidenceFromToolResults(results: readonly TurnToolResult[]): TurnClaimEvidence {
   const amounts: ClaimEvidence['amounts'] = [];
   const percents: number[] = [];
+  const bySku: NonNullable<ClaimEvidence['bySku']> = {};
   const commitments = new Set<Commitment>();
   const labels: string[] = [];
   for (const result of results) {
     if (!result.ok || result.trust !== 'official') continue;
     const parsed = parseContent(result.content);
     if (parsed === undefined) continue;
-    const found: Array<{ key: string; value: number; currency?: string }> = [];
-    collect(parsed, undefined, found);
     const stated = new Set<Commitment>();
     collectCommitments(parsed, stated);
     for (const commitment of stated) {
@@ -145,21 +173,37 @@ export function evidenceFromToolResults(results: readonly TurnToolResult[]): Tur
       commitments.add(commitment);
       labels.push(`${result.namespacedName}: ${commitment} allowed`);
     }
+    if (!CATALOG_EVIDENCE_TOOL.test(result.namespacedName)) continue;
+    const found: CollectedEntry[] = [];
+    collect(parsed, undefined, undefined, found);
     for (const entry of found) {
+      const skuBucket = entry.sku ? (bySku[entry.sku] ??= { amounts: [], percents: [] }) : undefined;
       if (PERCENT_KEY.test(entry.key)) {
         if (entry.value < 0 || entry.value > 100) continue;
         percents.push(entry.value);
+        skuBucket?.percents.push(entry.value);
         labels.push(`${result.namespacedName}: ${entry.value}%`);
         continue;
       }
       // A `_cents` field is the smallest unit; the reply states major units.
       const amount = CENT_KEY.test(entry.key) ? Math.round(entry.value) / 100 : entry.value;
-      amounts.push({ value: amount, currency: entry.currency ?? '' });
+      const amountEntry = { value: amount, currency: entry.currency ?? '' };
+      amounts.push(amountEntry);
+      skuBucket?.amounts.push(amountEntry);
       labels.push(`${result.namespacedName}: ${amount}${entry.currency ? ` ${entry.currency}` : ''}`);
     }
   }
+  const hasSkuEvidence = Object.keys(bySku).length > 0;
   if (amounts.length === 0 && percents.length === 0 && commitments.size === 0) return EMPTY;
-  return { evidence: { amounts, percents, commitments: [...commitments] }, labels };
+  return {
+    evidence: {
+      amounts,
+      percents,
+      ...(hasSkuEvidence ? { bySku } : {}),
+      commitments: [...commitments]
+    },
+    labels
+  };
 }
 
 /** Names that mark an older harness tool as official when its manifest does not say. */

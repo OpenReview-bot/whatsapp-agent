@@ -172,6 +172,18 @@ test('persona settings survive recreation of the moderator', async () => {
   expect(recreated.getPersona()).toMatchObject({name:'Support assistant',language:'en',minConfidence:0.95,rules:['Confirm stock before promising']});
 });
 
+test('unauthenticated callers cannot modify persona.claimGate via PUT /api/persona', async () => {
+  const deps = createTestDeps();
+  const app = createApiServer(deps);
+  const res = await app.request('/api/persona', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ persona: { claimGate: 'warn_only' } })
+  });
+  expect(res.status).toBe(401);
+  expect(deps.moderatorAgent.getPersona().claimGate).not.toBe('warn_only');
+});
+
 test('voice preview validates input and returns audio without changing the persona', async () => {
   const deps = createTestDeps();
   const synth = new VoiceSynthesizer();

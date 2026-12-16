@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { ActionJournal, ToolRegistry } from '../src/agent/tools';
 import { commercialClaimGate } from '../src/domain/commercial-claims';
 import { evidenceFromToolResults, isOfficialHarnessTool, type TurnToolResult } from '../src/domain/commercial-evidence';
 
@@ -87,5 +88,37 @@ describe('a tool that declares its trust is believed (#320)', () => {
     expect(isOfficialHarnessTool({ name: 'inventory_check' })).toBe(true);
     expect(isOfficialHarnessTool({ name: 'brand_lookup' })).toBe(true);
     expect(isOfficialHarnessTool({ name: 'web_scrape' })).toBe(false);
+  });
+
+  it('preserves declared trust in ToolRegistry.listManifests()', () => {
+    const journal = new ActionJournal({ dbPath: ':memory:' });
+    try {
+      const registry = new ToolRegistry(journal);
+      registry.register('default', {
+        name: 'catalog_untrusted_feed',
+        kind: 'read',
+        scope: 'sales',
+        trust: 'untrusted',
+        validate: (v): v is Record<string, unknown> => typeof v === 'object' && v !== null,
+        execute: async () => ({ price: 100, currency: 'EGP' })
+      });
+      registry.register('default', {
+        name: 'erp_price_lookup',
+        kind: 'read',
+        scope: 'sales',
+        trust: 'official',
+        validate: (v): v is Record<string, unknown> => typeof v === 'object' && v !== null,
+        execute: async () => ({ price: 5000, currency: 'EGP' })
+      });
+      const manifests = registry.listManifests('default');
+      const untrusted = manifests.find((m) => m.name === 'catalog_untrusted_feed');
+      const officialTool = manifests.find((m) => m.name === 'erp_price_lookup');
+      expect(untrusted?.trust).toBe('untrusted');
+      expect(untrusted && isOfficialHarnessTool(untrusted)).toBe(false);
+      expect(officialTool?.trust).toBe('official');
+      expect(officialTool && isOfficialHarnessTool(officialTool)).toBe(true);
+    } finally {
+      journal.close();
+    }
   });
 });

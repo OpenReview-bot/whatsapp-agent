@@ -15,9 +15,19 @@ export interface CommercialClaim {
   text: string;
 }
 
+export interface SkuEvidence {
+  amounts: Array<{ value: number; currency: string }>;
+  percents: number[];
+}
+
 export interface ClaimEvidence {
   amounts: Array<{ value: number; currency: string }>;
   percents: number[];
+  /**
+   * Optional per-SKU evidence keyed by uppercased SKU. When a reply names one or more SKUs,
+   * amounts and percents must match the named SKU's evidence rather than another product's.
+   */
+  bySku?: Record<string, SkuEvidence>;
   /**
    * The promises an official fact or an owner rule allows this turn: a reply may make these without
    * waiting for the owner. Anything else still waits, so an empty list holds every promise.
@@ -194,6 +204,49 @@ export function unbackedCommercialClaims(replyText: string): string[] {
   return commercialClaimGate(replyText).unverified;
 }
 
+const SKU_TOKEN = /\bSKU[-_][A-Za-z0-9_-]{1,80}\b/gi;
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * When a reply names one or more SKUs and SKU-scoped evidence is present, restrict amount and
+ * percent matching to only the named SKU(s) so another product's price cannot back the reply.
+ */
+function scopeEvidenceForReply(replyText: string, evidence: ClaimEvidence): ClaimEvidence {
+  const bySku = evidence.bySku;
+  if (!bySku) return evidence;
+  const knownSkus = Object.keys(bySku);
+  if (knownSkus.length === 0) return evidence;
+
+  const mentioned = new Set<string>();
+  for (const match of replyText.matchAll(SKU_TOKEN)) {
+    mentioned.add(match[0].toUpperCase());
+  }
+  for (const sku of knownSkus) {
+    if (mentioned.has(sku)) continue;
+    const pattern = new RegExp(`(?<![A-Za-z0-9_-])${escapeRegex(sku)}(?![A-Za-z0-9_-])`, 'i');
+    if (pattern.test(replyText)) mentioned.add(sku);
+  }
+  if (mentioned.size === 0) return evidence;
+
+  const scopedAmounts: ClaimEvidence['amounts'] = [];
+  const scopedPercents: number[] = [];
+  for (const sku of mentioned) {
+    const entry = bySku[sku];
+    if (!entry) continue;
+    scopedAmounts.push(...entry.amounts);
+    scopedPercents.push(...entry.percents);
+  }
+  return {
+    amounts: scopedAmounts,
+    percents: scopedPercents,
+    bySku,
+    commitments: evidence.commitments
+  };
+}
+
 /**
  * #320: the same check, keeping both halves so the owner can see what was read and what held it.
  * The moderator path has no owner-approved values yet, so it passes no evidence and every claim is
@@ -207,20 +260,21 @@ export function commercialClaimGate(replyText: string, evidence?: ClaimEvidence)
   const promises = extractCommitments(replyText);
   const claims = [...amounts.map((claim) => claim.text), ...(inWords ? [inWords] : []), ...promises.map((promise) => promise.text)];
   if (claims.length === 0) return { claims: [], unverified: [], evidence: [] };
+  const scopedEvidence = evidence ? scopeEvidenceForReply(replyText, evidence) : undefined;
   // A promise is backed only by an official fact or an owner rule that allows that kind of promise this
   // turn; every other promise, and every price with no evidence, waits for the owner.
-  const allowed = new Set(evidence?.commitments ?? []);
+  const allowed = new Set(scopedEvidence?.commitments ?? []);
   const heldPromises = promises.filter((promise) => !allowed.has(promise.commitment)).map((promise) => promise.text);
-  const unverified = evidence
-    ? [...verifyCommercialClaims(amounts, evidence).map((claim) => claim.text), ...(inWords ? [inWords] : []), ...heldPromises]
+  const unverified = scopedEvidence
+    ? [...verifyCommercialClaims(amounts, scopedEvidence).map((claim) => claim.text), ...(inWords ? [inWords] : []), ...heldPromises]
     : claims;
   return {
     claims,
     unverified,
-    evidence: evidence
+    evidence: scopedEvidence
       ? [
-          ...evidence.amounts.map((amount) => `${amount.value} ${amount.currency}`),
-          ...evidence.percents.map((percent) => `${percent}%`),
+          ...scopedEvidence.amounts.map((amount) => `${amount.value} ${amount.currency}`),
+          ...scopedEvidence.percents.map((percent) => `${percent}%`),
           ...[...allowed].map((commitment) => `${commitment} allowed`)
         ]
       : [],

@@ -18,6 +18,7 @@ import type { MemoryStore } from '../domain/memory-store';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import type { MetaCloudApi, MetaCloudTemplateComponent } from '../transport/meta-cloud-api';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
+import { commercialClaimGate, extractCommercialClaims, extractCommitments, type ClaimEvidence } from '../domain/commercial-claims';
 import type { BroadcastComposer } from './broadcast-composer';
 
 const OPT_OUT_PATTERN = /\b(stop|unsubscribe|opt[\s-]?out)\b|(?:إلغاء\s*الاشتراك|توقف|لا\s*ترسل|ما\s*ترسلش|وقف\s*الرسايل|مش\s*مهتم|مش\s*عايز\s*رسايل)/i;
@@ -655,6 +656,32 @@ export class BroadcastOrchestrator {
         `${campaign.followUp.messagePrompt}\nOriginal message: ${recipient.personalizedText}`,
         { isFollowUp: true, history: this.deps.store.getConversationContext(recipient.chatId), templateOnly: campaign.richContent.compositionMode === 'template' }
       );
+
+      // #320: gate automatic follow-up text so unverified prices, discounts, or promises are never sent.
+      // Claims explicitly present in the owner-authored campaign brief or follow-up prompt are allowed.
+      if (campaign.richContent.compositionMode !== 'template') {
+        const ownerBrief = `${campaign.richContent.messageGoal ?? ''}\n${campaign.followUp.messagePrompt}`;
+        const briefClaims = extractCommercialClaims(ownerBrief);
+        const ownerEvidence: ClaimEvidence = {
+          amounts: briefClaims
+            .filter((claim) => claim.kind === 'amount')
+            .map((claim) => ({ value: claim.value, currency: claim.currency ?? '' })),
+          percents: briefClaims
+            .filter((claim) => claim.kind === 'percent')
+            .map((claim) => claim.value),
+          commitments: extractCommitments(ownerBrief).map((c) => c.commitment)
+        };
+        const gate = commercialClaimGate(followUpText, ownerEvidence);
+        if (gate.unverified.length > 0) {
+          const current = this.deps.store.getRecipient(recipient.id);
+          this.deps.store.updateRecipientDelivery(recipient.id, {
+            status: current?.status ?? recipient.status,
+            nextFollowUpAt: null,
+            error: `Follow-up held by claim gate: ${gate.unverified.join(', ')}`
+          });
+          continue;
+        }
+      }
 
       const latest = this.deps.store.getRecipient(recipient.id);
       const latestCampaign = this.deps.store.getCampaign(campaign.id);

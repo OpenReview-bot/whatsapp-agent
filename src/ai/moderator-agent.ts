@@ -873,11 +873,12 @@ ${formatUntrustedCustomerMessage(customerMessageText)}
       // #320: the record travels with the decision and the draft, so the dashboard shows what held it.
       parsedDecision.claimGate = { ...claimGate, evidence: turnEvidence.labels };
       if (unbacked.length > 0) {
-        // 'warn_only' is the owner's explicit choice: the reply goes out and the claims are recorded.
+        // FL-062: unverified commercial claims are always held in drafts for owner review,
+        // even if warn_only is configured in persona settings.
         const warnOnly = this.persona.claimGate === 'warn_only';
-        const outcome = warnOnly ? "sent with the owner's warning setting" : 'held for the owner to confirm';
+        const outcome = warnOnly ? 'held for owner review (warn_only cannot bypass claim gate)' : 'held for the owner to confirm';
         parsedDecision.reasoning = `${parsedDecision.reasoning} [Claim gate: ${unbacked.join(', ')} ${outcome}]`.trim();
-        if (!warnOnly && sendsText(finalAction)) finalAction = 'draft';
+        if (sendsText(finalAction)) finalAction = 'draft';
       }
     }
     parsedDecision.action = finalAction;

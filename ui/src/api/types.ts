@@ -65,6 +65,7 @@ export interface AgentDecision {
   simulatedDelayMs: number;
   suggestedReaction?: string;
   modelRouting?: ModelRoutingTrace;
+  claimGate?: ClaimGateTrace;
 }
 
 export interface PendingToolCall {
