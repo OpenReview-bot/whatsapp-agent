@@ -302,6 +302,10 @@ export interface PendingToolCall {
   risk: 'readOnly' | 'mutating';
   reason?: string;
   proposedFollowUp?: string;
+  /** #447: set only on a held customer-lane planner write (serverName 'bounded-planner'). */
+  plannerBrandId?: string;
+  plannerWorkflowId?: string;
+  plannerScope?: string;
 }
 
 export interface AgentDraft {

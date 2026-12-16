@@ -846,6 +846,7 @@
       "source": {
         "path": "src/mcp/server.ts",
         "directContextReferences": [
+          "capabilities",
           "ceoSettings",
           "mcpClientManager",
           "memoryStore"

@@ -13,6 +13,7 @@ import { AiUsageLedger } from '../ai/usage-ledger';
 import { extendedMcpToolMap, extendedMcpTools } from './tools';
 import { jsonContent, type McpToolContext, type McpToolTransport } from './tool-registry';
 import { recordDraftDecision } from '../agent/team-coordinator/executive/owner-preferences';
+import { executeApprovedPlannerAction, PLANNER_DRAFT_SERVER } from '../agent/bounded-planner';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 
 const requiredString = (value: unknown, field: string): string => {
@@ -814,15 +815,24 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         let editedText = optionalString(args?.editedText, 'editedText') || undefined;
         const draft = deps.memoryStore.getDraft(draftId);
         if (draft?.toolCall && draft.status === 'pending') {
-          if (!deps.mcpClientManager) {
-            throw new Error('External MCP client manager is not configured to execute tool draft');
-          }
-          const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
-          if (!toolResult.ok) {
-            throw new Error(toolResult.error || `External MCP tool '${draft.toolCall.namespacedName}' failed`);
-          }
-          if (!editedText && !draft.proposedReply.trim()) {
-            editedText = draft.toolCall.proposedFollowUp?.trim() || `Done — executed ${draft.toolCall.toolName}.`;
+          // #447: held customer-lane planner writes execute via the planner, not external MCP.
+          if (draft.toolCall.serverName === PLANNER_DRAFT_SERVER) {
+            if (!deps.capabilities?.planner) {
+              throw new Error('Planner is not configured to execute the held action');
+            }
+            const executed = await executeApprovedPlannerAction(deps.capabilities.planner, draft);
+            if (!editedText && !draft.proposedReply.trim()) editedText = executed.followUpText;
+          } else {
+            if (!deps.mcpClientManager) {
+              throw new Error('External MCP client manager is not configured to execute tool draft');
+            }
+            const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
+            if (!toolResult.ok) {
+              throw new Error(toolResult.error || `External MCP tool '${draft.toolCall.namespacedName}' failed`);
+            }
+            if (!editedText && !draft.proposedReply.trim()) {
+              editedText = draft.toolCall.proposedFollowUp?.trim() || `Done — executed ${draft.toolCall.toolName}.`;
+            }
           }
         }
         const approved = await getDelivery().approveDraft(draftId, editedText);

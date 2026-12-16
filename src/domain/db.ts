@@ -104,11 +104,14 @@ function isQuotedMessage(value: unknown): value is NonNullable<ChatMessage['quot
 
 function isPendingToolCall(value: unknown): value is NonNullable<AgentDraft['toolCall']> {
   if (!isRecord(value)) return false;
-  const { namespacedName, serverName, toolName, args, risk, reason, proposedFollowUp } = value;
+  const { namespacedName, serverName, toolName, args, risk, reason, proposedFollowUp, plannerBrandId, plannerWorkflowId, plannerScope } = value;
   return typeof namespacedName === 'string' && typeof serverName === 'string' && typeof toolName === 'string'
     && isRecord(args) && (risk === 'readOnly' || risk === 'mutating')
     && (reason === undefined || typeof reason === 'string')
-    && (proposedFollowUp === undefined || typeof proposedFollowUp === 'string');
+    && (proposedFollowUp === undefined || typeof proposedFollowUp === 'string')
+    && (plannerBrandId === undefined || typeof plannerBrandId === 'string')
+    && (plannerWorkflowId === undefined || typeof plannerWorkflowId === 'string')
+    && (plannerScope === undefined || typeof plannerScope === 'string');
 }
 
 function decodeLegacyChat(value: unknown): ChatSummary | undefined {

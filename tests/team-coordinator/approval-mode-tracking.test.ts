@@ -42,7 +42,8 @@ async function approvalModeCommand() {
     sendDirectMessage: async (chatId) => { forwarded.push(chatId); },
     publishSse: () => {},
   });
-  const confirmation = await handler.tryHandle(message(CEO, 'follow up with Sara on the Q1 deck'));
+  // #447: the target number is CEO-sourced (roster or the CEO's own words).
+  const confirmation = await handler.tryHandle(message(CEO, 'follow up with Sara on the Q1 deck at +201000000002'));
   const [draft] = memoryStore.getPendingDrafts();
   if (!draft) throw new Error('Expected the command draft');
   let transport = accepts;

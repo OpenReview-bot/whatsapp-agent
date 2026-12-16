@@ -35,6 +35,7 @@ import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-r
 import { registerTeamCoordinatorMutationRoutes, type TeamCoordinatorMutationConfig } from './team-coordinator-mutation-routes';
 import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
 import type { CapabilityEngine } from '../agent/capabilities-api';
+import { executeApprovedPlannerAction, PLANNER_DRAFT_SERVER } from '../agent/bounded-planner';
 import { createMcpHttpHandler, registerMcpHttpRoute, type McpHttpRouteDeps } from '../mcp/http-endpoint';
 import type { RuntimeReadMcpHandler } from './runtime-attach';
 import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
@@ -903,15 +904,30 @@ export function createApiServer(deps: ApiDependencies): Hono {
       (body.asVoice !== undefined ? Boolean(body.asVoice) : Boolean(draft.sendAsVoiceNote));
 
     if (draft.toolCall && draft.status === 'pending') {
-      if (!deps.mcpClientManager) {
-        return c.json({ error: 'External MCP client manager is not configured to execute tool draft' }, 503);
-      }
-      const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
-      if (!toolResult.ok) {
-        return c.json({ error: toolResult.error || 'External MCP tool execution failed', toolResult }, 502);
-      }
-      if (!replyText.trim()) {
-        replyText = draft.toolCall.proposedFollowUp?.trim() || `Done — executed ${draft.toolCall.toolName}.`;
+      // #447: a held customer-lane planner write executes through the planner's
+      // journaled registry, never the external MCP manager. Fail-closed: an
+      // unconfirmed outcome leaves the draft pending and sends nothing.
+      if (draft.toolCall.serverName === PLANNER_DRAFT_SERVER) {
+        if (!deps.capabilities?.planner) {
+          return c.json({ error: 'Planner is not configured to execute the held action' }, 503);
+        }
+        try {
+          const executed = await executeApprovedPlannerAction(deps.capabilities.planner, draft);
+          if (!replyText.trim()) replyText = executed.followUpText;
+        } catch (err) {
+          return c.json({ error: err instanceof Error ? err.message : 'Held planner action failed' }, 502);
+        }
+      } else {
+        if (!deps.mcpClientManager) {
+          return c.json({ error: 'External MCP client manager is not configured to execute tool draft' }, 503);
+        }
+        const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
+        if (!toolResult.ok) {
+          return c.json({ error: toolResult.error || 'External MCP tool execution failed', toolResult }, 502);
+        }
+        if (!replyText.trim()) {
+          replyText = draft.toolCall.proposedFollowUp?.trim() || `Done — executed ${draft.toolCall.toolName}.`;
+        }
       }
     }
 
