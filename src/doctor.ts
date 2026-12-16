@@ -1,4 +1,6 @@
 import { resolveGeminiProviderConfig } from './ai/provider-config';
+import { formatMessagingLimit, metaNextActionText, type MetaPhoneHealth } from './transport/meta-error';
+import { MetaCloudTransportError } from './transport/meta-cloud-api';
 import { resolveHostPinningConfig } from './server/host-pinning';
 
 export type CheckLevel = 'pass' | 'warn' | 'fail';
@@ -29,6 +31,8 @@ export interface DoctorProbes {
   verifyModelKey?: () => Promise<boolean>;
   /** Optional external MCP client health check (returns empty array when unconfigured). */
   checkExternalMcp?: () => Promise<Array<{ name: string; status: string; toolCount: number; lastError?: string }>>;
+  /** #413: reads Meta phone quality + messaging tier; only consulted in meta-cloud mode with complete variables. */
+  metaPhoneHealth?: () => Promise<MetaPhoneHealth>;
   /** #417: synced Meta template lifecycle summary; undefined when storage is unavailable. */
   metaTemplateHealth?: () => {
     lastSyncAt?: number;
@@ -161,6 +165,37 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
       add(missing.length === 0
         ? { id: 'transport', section: 'live', level: 'pass', label: 'Meta Cloud API variables are all set (not verified against Meta)' }
         : { id: 'transport', section: 'live', level: 'fail', label: 'Meta Cloud API is partially configured', detail: `Missing: ${missing.join(', ')}` });
+      // #413: variable presence is not health — verify quality rating and messaging tier against Meta.
+      if (missing.length === 0 && probes.metaPhoneHealth) {
+        try {
+          const health = await probes.metaPhoneHealth();
+          const tier = formatMessagingLimit(health.messagingLimit);
+          // #413: a failed tier lookup is a named warning, never a silent pass.
+          const tierNote = health.messagingLimitState === 'unavailable'
+            ? ` The messaging tier lookup failed${health.messagingLimitUnavailable ? `: ${health.messagingLimitUnavailable.summary}${health.messagingLimitUnavailable.fbtraceId ? ` Trace id ${health.messagingLimitUnavailable.fbtraceId}.` : ''}` : ''} ${health.messagingLimitUnavailable ? metaNextActionText(health.messagingLimitUnavailable.nextAction) : ''}`.trim()
+            : '';
+          if (health.qualityRating === 'RED') {
+            add({ id: 'meta-phone-health', section: 'live', level: 'fail', label: `Meta phone quality RED, messaging tier ${tier}`, detail: `Meta restricts sending at RED quality. Review Account quality in Meta Business Manager and reduce negative feedback before sending more.${tierNote ? ` ${tierNote}` : ''}` });
+          } else if (health.qualityRating === 'YELLOW') {
+            add({ id: 'meta-phone-health', section: 'live', level: 'warn', label: `Meta phone quality YELLOW, messaging tier ${tier}`, detail: `Quality is slipping: Meta may tighten the messaging tier. Watch blocks and spam reports.${tierNote ? ` ${tierNote}` : ''}` });
+          } else if (health.qualityRating === 'GREEN') {
+            add(health.messagingLimitState === 'unavailable'
+              ? { id: 'meta-phone-health', section: 'live', level: 'warn', label: `Meta phone quality GREEN, messaging tier unavailable`, detail: tierNote }
+              : { id: 'meta-phone-health', section: 'live', level: 'pass', label: `Meta phone quality GREEN, messaging tier ${tier}` });
+          } else {
+            add({ id: 'meta-phone-health', section: 'live', level: 'warn', label: `Meta phone quality not reported, messaging tier ${tier}`, detail: `Meta returned no quality rating for this number yet.${tierNote ? ` ${tierNote}` : ''}` });
+          }
+        } catch (err) {
+          const explanation = err instanceof MetaCloudTransportError ? err.metaError : undefined;
+          add({
+            id: 'meta-phone-health', section: 'live', level: 'fail',
+            label: 'Meta phone health check failed',
+            detail: explanation
+              ? `${explanation.summary} ${metaNextActionText(explanation.nextAction)}${explanation.details ? ` Meta detail: ${explanation.details}` : ''}${explanation.fbtraceId ? ` Trace id ${explanation.fbtraceId}.` : ''}`
+              : printable(err instanceof Error ? err.message : String(err))
+          });
+        }
+      }
       // #417: template lifecycle health — broadcasts gate on the synced
       // status, so a stale or never-run sync is operator-actionable.
       if (probes.metaTemplateHealth) {

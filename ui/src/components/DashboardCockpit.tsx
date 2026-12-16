@@ -822,7 +822,41 @@ export function DashboardCockpit() {
       ? tr('فشل الاتصال', 'Connection failed')
       : tr('غير متصل', 'Disconnected');
 
+  // #413: Meta phone quality + messaging tier, with freshness named — a stale
+  // or unavailable health signal is never shown as healthy.
+  const metaHealth = status?.metaPhoneHealth;
+  const metaHealthLabel = !metaHealth
+    ? ''
+    : metaHealth.unavailable || metaHealth.state === 'unavailable' || metaHealth.state === 'pending'
+      ? tr('صحة رقم Meta غير متاحة', 'Meta number health unavailable')
+      : `${tr('جودة Meta', 'Meta quality')} ${metaHealth.qualityRating ?? 'UNKNOWN'} · ${metaHealth.messagingLimitState === 'unavailable'
+        ? tr('الحد غير متاح', 'tier unavailable')
+        : metaHealth.messagingLimit?.kind === 'unlimited'
+          ? tr('غير محدود', 'unlimited')
+          : metaHealth.messagingLimit?.perDay
+            ? `${metaHealth.messagingLimit.perDay.toLocaleString()}/${tr('يوم', 'day')}`
+            : tr('حد غير معروف', 'unknown tier')}${metaHealth.stale ? ` (${tr('بيانات قديمة', 'stale')})` : ''}`;
+  const metaHealthVariant: 'success' | 'neutral' = !metaHealth || metaHealth.unavailable || metaHealth.state === 'unavailable' || metaHealth.state === 'pending'
+    ? 'neutral'
+    : metaHealth.qualityRating === 'GREEN' && !metaHealth.stale && metaHealth.messagingLimitState !== 'unavailable'
+      ? 'success'
+      : 'neutral';
+
   const sidebarFooterItems: SidebarItem[] = [
+    ...(metaHealth ? [{
+      id: 'meta-health',
+      label: tr('صحة رقم Meta', 'Meta Number Health'),
+      ariaLabel: tr('صحة رقم Meta', 'Meta number health'),
+      icon: <Smartphone size={17} />,
+      trailing: (
+        <StatusDot
+          variant={metaHealthVariant}
+          label={metaHealthLabel}
+          isPulsing={metaHealth.state === 'pending'}
+        />
+      ),
+      onClick: () => setIsPairingOpen(true),
+    }] : []),
     {
       id: 'device',
       label: tr('الجهاز المرتبط', 'Linked Device'),
