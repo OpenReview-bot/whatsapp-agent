@@ -14,6 +14,7 @@ import { ExperienceEvolutionLedger } from './experience-ledger';
 import { MetadataChangeLogBus } from '../agent/mcl-pipeline';
 import { InboundJobLedger, type InboundJob, type InboundMessageOptions } from './inbound-job-ledger';
 import { BroadcastStore } from './broadcast-store';
+import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
 import { scrubCredentials } from './learning-memory';
 import { validateReadOnlySql } from './sql-guardrail';
@@ -103,11 +104,14 @@ function isQuotedMessage(value: unknown): value is NonNullable<ChatMessage['quot
 
 function isPendingToolCall(value: unknown): value is NonNullable<AgentDraft['toolCall']> {
   if (!isRecord(value)) return false;
-  const { namespacedName, serverName, toolName, args, risk, reason, proposedFollowUp } = value;
+  const { namespacedName, serverName, toolName, args, risk, reason, proposedFollowUp, plannerBrandId, plannerWorkflowId, plannerScope } = value;
   return typeof namespacedName === 'string' && typeof serverName === 'string' && typeof toolName === 'string'
     && isRecord(args) && (risk === 'readOnly' || risk === 'mutating')
     && (reason === undefined || typeof reason === 'string')
-    && (proposedFollowUp === undefined || typeof proposedFollowUp === 'string');
+    && (proposedFollowUp === undefined || typeof proposedFollowUp === 'string')
+    && (plannerBrandId === undefined || typeof plannerBrandId === 'string')
+    && (plannerWorkflowId === undefined || typeof plannerWorkflowId === 'string')
+    && (plannerScope === undefined || typeof plannerScope === 'string');
 }
 
 function decodeLegacyChat(value: unknown): ChatSummary | undefined {
@@ -236,6 +240,7 @@ export class SqliteStore {
   private aspectMemory: AspectMemoryStore;
   private experienceLedger: ExperienceEvolutionLedger;
   private broadcastStore: BroadcastStore;
+  private metaTemplateStore: MetaTemplateStore;
   private crmStore: CrmStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
 
@@ -261,6 +266,7 @@ export class SqliteStore {
       this.aspectMemory = new AspectMemoryStore(this.db, { mclBus: this.mclBus });
       this.experienceLedger = new ExperienceEvolutionLedger(this.db);
       this.broadcastStore = new BroadcastStore(this.db, options.brandId);
+      this.metaTemplateStore = new MetaTemplateStore(this.db);
       this.crmStore = new CrmStore(this.db, options.brandId);
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
@@ -1003,6 +1009,10 @@ export class SqliteStore {
 
   getBroadcastStore(): BroadcastStore {
     return this.broadcastStore;
+  }
+
+  getMetaTemplateStore(): MetaTemplateStore {
+    return this.metaTemplateStore;
   }
 
   getCrmStore(): CrmStore {

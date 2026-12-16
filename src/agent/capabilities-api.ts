@@ -74,7 +74,7 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  registerRufloHarnessTools(registry,'default',{taskEngine});
  const registerSheet=(brandId:string,sheetId:string,gid?:string)=>{
   const provider=new GoogleSheetsInventory({sheetId,gid});
-  registry.register(brandId,{name:'inventory.lookup',kind:'read',scope:'inventory:read',
+  registry.register(brandId,{name:'inventory.lookup',kind:'read',customerLane:'public_catalog',scope:'inventory:read',
    description:'Look up available inventory by exact product SKU',
    parameters:{type:'OBJECT',properties:{sku:{type:'STRING'}},required:['sku']},
    validate:(v):v is {sku:string}=>typeof v==='object' && v!==null && 'sku' in v && typeof v.sku==='string' && v.sku.length<129,
@@ -121,7 +121,9 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
   if(!capabilities.planner)return c.json({error:'Planner model is not configured'},503);
   try {
    return c.json(await capabilities.planner.run({brandId:body.brandId,contactId:body.contactId,goal:body.goal,
-    workflowId:body.workflowId,allowedScopes:body.allowedScopes,allowWrites:body.allowWrites===true,maxSteps:body.maxSteps}));
+    workflowId:body.workflowId,allowedScopes:body.allowedScopes,allowWrites:body.allowWrites===true,maxSteps:body.maxSteps,
+    // #439: owner-authenticated route; owner reads keep their granted scopes.
+    lane:'owner'}));
   }catch(err){
    if(err instanceof Error&&/Workflow identity conflict|Invalid workflow identity/.test(err.message))
     return c.json({error:'Workflow identity conflict'},409);

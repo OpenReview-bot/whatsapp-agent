@@ -146,11 +146,25 @@ export interface GeminiToolLoopOptions {
   maxIterations?: number;
   dryRun?: boolean;
   brandId?: string;
+  /** #439: the current chat on customer-triggered turns; scopes every read tool. */
+  customerChatId?: string;
   /**
    * #316: when set, a final answer this rejects is asked for again once, in JSON mode and
    * without tools, so the caller gets its structured contract instead of free text.
    */
   acceptFinalText?: (text: string) => boolean;
+}
+
+const CUSTOMER_ID_KEYS = new Set(['chatId', 'chat_id', 'contactId', 'contact_id', 'scopeId', 'scope_id', 'recipientChatId', 'customerChatId']);
+/** #439: true when tool arguments name a contact other than the current chat. */
+function namesForeignContact(value: unknown, chatId: string, depth = 0): boolean {
+  if (depth > 6 || value === null || typeof value !== 'object') return false;
+  if (Array.isArray(value)) return value.some((item) => namesForeignContact(item, chatId, depth + 1));
+  if (!isRecord(value)) return false;
+  return Object.entries(value).some(([key, entry]) =>
+    (CUSTOMER_ID_KEYS.has(key) && typeof entry === 'string' && entry.trim() !== '' && entry !== chatId) ||
+    namesForeignContact(entry, chatId, depth + 1)
+  );
 }
 
 const DEFAULT_MAX_TOOL_HOPS = 5;
@@ -232,11 +246,21 @@ export async function executeGeminiToolLoop(options: GeminiToolLoopOptions): Pro
         continue;
       }
 
-      const perm = evaluateMcpToolPermission({
+      const evaluated = evaluateMcpToolPermission({
         agentMode: options.agentMode,
         risk: tool.risk,
-        requiresHumanApproval: tool.requiresHumanApproval
+        requiresHumanApproval: tool.requiresHumanApproval,
+        // #439: customer-triggered turns scope reads; unproven external reads hold for approval.
+        ...(options.customerChatId
+          ? { lane: 'customer' as const, readScope: tool.customerLaneScope ?? 'unknown' }
+          : {})
       });
+      // #439: an external tool's schema cannot be bound by the registry, so a read
+      // naming a foreign contact holds for owner approval instead of executing.
+      const perm = evaluated.decision === 'execute' && tool.risk === 'readOnly' && options.customerChatId &&
+        namesForeignContact(fc.args ?? {}, options.customerChatId)
+        ? { decision: 'require_approval' as const, reason: 'customer_lane_foreign_identifier' }
+        : evaluated;
 
       if (perm.decision === 'deny') {
         toolTrace.push({
@@ -302,7 +326,7 @@ export async function executeGeminiToolLoop(options: GeminiToolLoopOptions): Pro
       const callResult: McpToolCallResult = await options.mcpManager.callTool(
         tool.namespacedName,
         fc.args ?? {},
-        { brandId: options.brandId }
+        { brandId: options.brandId, ...(options.customerChatId ? { customerChatId: options.customerChatId } : {}) }
       );
 
       toolTrace.push({

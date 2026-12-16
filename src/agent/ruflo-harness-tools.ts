@@ -1,4 +1,4 @@
-import type { ToolRegistry } from './tools';
+import { CUSTOMER_LANE_REFUSAL, type ToolRegistry } from './tools';
 import { ContextTierEngine, type ContextDomain, type ContextLevel } from '../domain/context-tier-engine';
 import { SmartRetrievalEngine } from '../domain/smart-retrieval';
 import { MemoryConsolidator } from '../domain/memory-consolidator';
@@ -31,6 +31,20 @@ function isContextDomain(value: unknown): value is ContextDomain {
   return value === 'memory' || value === 'dossier' || value === 'fold' || value === 'experience';
 }
 
+/** #439: bind smart search to the current chat and keep brand-global experiences out. */
+function bindSmartSearchToChat<T>(input: T, chatId: string): T {
+  if (!isRecord(input)) return input;
+  if (typeof input.chatId === 'string' && input.chatId !== chatId) {
+    throw new Error(`${CUSTOMER_LANE_REFUSAL}: memory search names a different contact`);
+  }
+  const requested = Array.isArray(input.domains) ? input.domains.filter(isContextDomain) : undefined;
+  const scoped = (requested ?? ['memory', 'fold']).filter((d) => d === 'memory' || d === 'fold');
+  if (requested && scoped.length === 0) {
+    throw new Error(`${CUSTOMER_LANE_REFUSAL}: brand-global experience search is not available in the customer lane`);
+  }
+  return { ...input, chatId, domains: scoped.length > 0 ? scoped : ['memory', 'fold'] };
+}
+
 export interface RufloHarnessDeps {
   memoryStore?: MemoryStore;
   taskEngine?: TaskSwitchEngine;
@@ -57,6 +71,8 @@ export function registerRufloHarnessTools(
     registry.register(brandId, {
       name: 'memory.smart_search',
       kind: 'read',
+      customerLane: 'chat_scoped',
+      scopeToChat: bindSmartSearchToChat,
       scope: 'context:read',
       description: 'Bilingual query expansion + RRF fusion + MMR diversity search across tiered memories, folds, and experiences.',
       parameters: {
@@ -214,6 +230,8 @@ export function registerRufloHarnessTools(
       registry.register(brandId, {
         name: 'task.recommend_assignee',
         kind: 'read',
+        // #439: staff roster scoring is internal; never in a customer turn.
+        customerLane: 'excluded',
         scope: 'task:read',
         description: 'Score active roster members using MoE-style capability matching, load balancing, and working hours.',
         parameters: {
@@ -236,6 +254,8 @@ export function registerRufloHarnessTools(
       registry.register(brandId, {
         name: 'task.rebalance',
         kind: 'read',
+        // #439: staff workload data is internal; never in a customer turn.
+        customerLane: 'excluded',
         scope: 'task:read',
         description: 'Detect overloaded team members and propose safe task reassignments.',
         parameters: {
@@ -344,6 +364,8 @@ export function registerRufloHarnessTools(
       registry.register(brandId, {
         name: 'team.detect_deadlocks',
         kind: 'read',
+        // #439: staff follow-up threads and overload data are internal; never in a customer turn.
+        customerLane: 'excluded',
         scope: 'team:read',
         description: 'Detect circular waiting and staff overload bottlenecks across follow-up threads and task claims.',
         parameters: { type: 'OBJECT', properties: {} },

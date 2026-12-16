@@ -1,6 +1,21 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { isMetaTemplateName } from '../domain/meta-template-name';
 import { checkOutboundUrl } from '../security/ssrf-guard';
+import {
+  ambiguousAcceptanceExplanation,
+  explainMetaError,
+  explainMetaHttpFailure,
+  explainMetaStatusErrors,
+  parsePhoneHealth,
+  type MetaErrorExplanation,
+  type MetaPhoneHealth
+} from './meta-error';
+
+export type {
+  MetaErrorExplanation, MetaHealthTransition, MetaNextAction, MetaPhoneHealth, MetaRetryDecision
+} from './meta-error';
+export { diffPhoneHealth, metaNextActionText, metaRetryDecision } from './meta-error';
+import type { MetaProviderTemplate } from '../domain/meta-template-lifecycle';
 
 /**
  * Official Meta Cloud API transport. It does not own the S01 send ledger:
@@ -68,7 +83,7 @@ export interface MetaCloudReactionRequest {
 }
 export type MetaCloudWebhookEvent =
   | { kind: 'receipt'; chatId: string; nativeMessageId: string; status: 'sent' | 'delivered' | 'read' }
-  | { kind: 'delivery_failed'; chatId: string; nativeMessageId: string }
+  | { kind: 'delivery_failed'; chatId: string; nativeMessageId: string; metaError?: MetaErrorExplanation }
   | { kind: 'inbound_text'; chatId: string; nativeMessageId: string; text: string; timestampMs: number;
     replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string }
   // #259: inbound audio, image, video and document messages. The media bytes stay
@@ -77,7 +92,26 @@ export type MetaCloudWebhookEvent =
     media: MetaCloudInboundMedia; replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string }
   // WA-024: structurally valid content the transport does not support is surfaced
   // explicitly instead of being silently dropped.
-  | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string };
+  | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string }
+  // #417: Meta reports template approval lifecycle changes out of band.
+  | { kind: 'template_status_update'; templateName: string; languageCode: string;
+      providerStatus: string; providerTemplateId?: string; reason?: string }
+  | { kind: 'template_quality_update'; templateName: string; languageCode: string;
+      providerTemplateId?: string; qualityScore: string; previousQualityScore?: string };
+
+/** One page of the provider template list; pagination follows cursors, never provider URLs. */
+export interface MetaCloudTemplateListPage {
+  templates: MetaProviderTemplate[];
+  nextCursor?: string;
+}
+
+/** A template list/sync failure. The message never carries provider bodies or tokens. */
+export class MetaCloudTemplateSyncError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MetaCloudTemplateSyncError';
+  }
+}
 
 export type MetaCloudInboundMediaKind = 'audio' | 'image' | 'video' | 'document';
 export interface MetaCloudInboundMedia {
@@ -93,9 +127,12 @@ export interface MetaCloudDownloadedMedia { bytes: Buffer; mimeType?: string }
 
 /** A media download failed. The message never carries URLs, tokens or provider bodies. */
 export class MetaCloudMediaError extends Error {
-  constructor(message: string, readonly reason: 'too_large' | 'unavailable' | 'invalid') {
+  /** #413: classified Meta explanation when a Graph call (the media lookup) failed. */
+  readonly metaError?: MetaErrorExplanation;
+  constructor(message: string, readonly reason: 'too_large' | 'unavailable' | 'invalid', metaError?: MetaErrorExplanation) {
     super(message);
     this.name = 'MetaCloudMediaError';
+    if (metaError) this.metaError = metaError;
   }
 }
 
@@ -105,18 +142,94 @@ export class MetaCloudMediaError extends Error {
  */
 export class MetaCloudNotSentError extends Error {
   readonly code = 'WHATSAPP_NOT_SENT';
-  constructor(message: string) {
+  /** #413: classified Meta explanation when a Graph call failed before the message call. */
+  readonly metaError?: MetaErrorExplanation;
+  constructor(message: string, metaError?: MetaErrorExplanation) {
     super(message);
     this.name = 'MetaCloudNotSentError';
+    if (metaError) this.metaError = metaError;
   }
 }
 
 export class MetaCloudTransportError extends Error {
   readonly code = 'WHATSAPP_ACCEPTANCE_AMBIGUOUS';
-  constructor(message = 'Meta Cloud API acceptance could not be confirmed') {
+  /**
+   * #413: bounded, scrubbed Meta error explanation (code/subcode/fbtrace_id,
+   * classification, operator summary) when Meta returned an error envelope.
+   * The message stays free of raw provider bodies, tokens and user data.
+   */
+  readonly metaError?: MetaErrorExplanation;
+  constructor(message = 'Meta Cloud API acceptance could not be confirmed', metaError?: MetaErrorExplanation) {
     super(message);
     this.name = 'MetaCloudTransportError';
+    if (metaError) this.metaError = metaError;
   }
+}
+
+/** #413: operator-facing suffix quoting Meta's identifiers for support, from scrubbed fields only. */
+function metaErrorSuffix(explanation: MetaErrorExplanation): string {
+  const code = explanation.code !== undefined
+    ? `Meta code ${explanation.code}${explanation.subcode !== undefined ? `/${explanation.subcode}` : ''}`
+    : '';
+  const trace = explanation.fbtraceId ? `trace ${explanation.fbtraceId}` : '';
+  const parts = [code, trace].filter(Boolean);
+  return parts.length ? ` (${parts.join(', ')})` : '';
+}
+
+const MAX_ERROR_BODY_BYTES = 65_536;
+
+/** Read at most `maxBytes` from a Response body without materializing oversized payloads. */
+async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string | undefined> {
+  const declaredLength = Number(response.headers.get('content-length') ?? '');
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    try {
+      await response.body?.cancel();
+    } catch {
+      // Ignore cancellation errors on oversized responses.
+    }
+    return undefined;
+  }
+  const stream = response.body;
+  if (!stream) {
+    const text = await response.text();
+    return text.length <= maxBytes ? text : undefined;
+  }
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return undefined;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(combined);
+}
+
+/** #413: explain a failed Graph response from its bounded body; unreadable or oversized bodies fall back to the HTTP status. */
+async function explainFailedResponse(response: Response): Promise<MetaErrorExplanation> {
+  let bodyText: string | undefined;
+  try {
+    bodyText = await readBoundedResponseText(response, MAX_ERROR_BODY_BYTES);
+  } catch {
+    bodyText = undefined;
+  }
+  return explainMetaHttpFailure(response.status, bodyText);
 }
 
 const SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -201,6 +314,12 @@ function secureTokenEqual(actual: string, expected: string): boolean {
 }
 
 function signedEventKey(event: MetaCloudWebhookEvent): string {
+  if (event.kind === 'template_status_update') {
+    return [event.kind, event.templateName, event.languageCode, event.providerStatus, event.providerTemplateId ?? ''].join(':');
+  }
+  if (event.kind === 'template_quality_update') {
+    return [event.kind, event.templateName, event.languageCode, event.qualityScore, event.providerTemplateId ?? ''].join(':');
+  }
   return [event.kind, event.chatId, event.nativeMessageId,
     event.kind === 'receipt' ? event.status : ''].join(':');
 }
@@ -260,6 +379,63 @@ function textParameter(component: MetaCloudTemplateComponent): MetaCloudTemplate
       }
       throw new TypeError('Unsupported template parameter');
     })
+  };
+}
+
+function parseTemplateWebhookEvent(field: string, value: Record<string, unknown> | null): MetaCloudWebhookEvent | null {
+  const name = value?.message_template_name;
+  const language = value?.message_template_language;
+  if (typeof name !== 'string' || !isMetaTemplateName(name) ||
+      typeof language !== 'string' || !TEMPLATE_LANGUAGE.test(language)) return null;
+  const rawId = value?.message_template_id;
+  const providerTemplateId = typeof rawId === 'string' && rawId.trim() ? rawId.trim().slice(0, 64)
+    : typeof rawId === 'number' && Number.isSafeInteger(rawId) ? String(rawId) : undefined;
+  if (field === 'message_template_status_update') {
+    const providerStatus = boundedText(value?.event, 64);
+    if (!providerStatus) return null;
+    const reason = boundedText(value?.reason, 500);
+    return {
+      kind: 'template_status_update', templateName: name, languageCode: language,
+      providerStatus: providerStatus.toUpperCase(),
+      ...(providerTemplateId ? { providerTemplateId } : {}),
+      ...(reason ? { reason } : {}),
+    };
+  }
+  const qualityScore = boundedText(value?.new_quality_score, 32)?.toUpperCase();
+  if (!qualityScore) return null;
+  const previousQualityScore = boundedText(value?.previous_quality_score, 32)?.toUpperCase();
+  return {
+    kind: 'template_quality_update', templateName: name, languageCode: language,
+    ...(providerTemplateId ? { providerTemplateId } : {}),
+    qualityScore,
+    ...(previousQualityScore ? { previousQualityScore } : {}),
+  };
+}
+
+function parseProviderTemplate(entry: unknown): MetaProviderTemplate {
+  const row = record(entry);
+  const name = row?.name;
+  const language = row?.language;
+  const status = row?.status;
+  if (!row || typeof name !== 'string' || !isMetaTemplateName(name) ||
+      typeof language !== 'string' || !TEMPLATE_LANGUAGE.test(language) ||
+      typeof status !== 'string' || !status.trim() || status.length > 64) {
+    throw new MetaCloudTemplateSyncError('Meta template list contained a malformed template entry');
+  }
+  const id = row.id;
+  const providerId = typeof id === 'string' && id.trim() ? id.trim().slice(0, 64)
+    : typeof id === 'number' && Number.isSafeInteger(id) ? String(id) : undefined;
+  const quality = record(row.quality_score);
+  const qualityScore = boundedText(quality?.score ?? row.quality_score, 32)?.toUpperCase();
+  return {
+    ...(providerId ? { providerId } : {}),
+    name,
+    language,
+    providerStatus: status.trim(),
+    ...(boundedText(row.category, 64) ? { category: boundedText(row.category, 64) } : {}),
+    ...(qualityScore ? { qualityScore } : {}),
+    ...(boundedText(row.rejected_reason, 500) ? { rejectedReason: boundedText(row.rejected_reason, 500) } : {}),
+    ...(row.components !== undefined ? { components: row.components } : {}),
   };
 }
 
@@ -400,9 +576,19 @@ export class MetaCloudApi {
         signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS)
       });
     } catch {
-      throw new MetaCloudNotSentError('Meta media upload failed');
+      // The upload precedes the message call, so non-acceptance is proven even
+      // though Meta never answered; the explanation drives retry vs fail-fast.
+      const explanation = explainMetaError({ httpStatus: 0 });
+      throw new MetaCloudNotSentError(`Meta media upload failed: ${explanation.summary}`, explanation);
     }
-    if (!response.ok) throw new MetaCloudNotSentError(`Meta media upload returned HTTP ${response.status}`);
+    if (!response.ok) {
+      // #413: the upload is a send path too — explain the failure the same scrubbed way.
+      const explanation = await explainFailedResponse(response);
+      throw new MetaCloudNotSentError(
+        `Meta media upload returned HTTP ${response.status}: ${explanation.summary}${metaErrorSuffix(explanation)}`,
+        explanation
+      );
+    }
     let id: unknown;
     try {
       id = record(await response.json())?.id;
@@ -436,6 +622,99 @@ export class MetaCloudApi {
     });
   }
 
+  /**
+   * #331: mark the customer's message read before the reply. Meta answers with a plain success body
+   * rather than a message id, and a failure here must never hold the reply, so this reports a boolean.
+   */
+  async markRead(messageId: string): Promise<boolean> {
+    if (typeof messageId !== 'string' || !META_MESSAGE_ID.test(messageId)) return false;
+    return this.post({ messaging_product: 'whatsapp', status: 'read', message_id: messageId });
+  }
+
+  /**
+   * #331: mark the inbound message read and show typing. Meta expires it after 25 seconds or when the
+   * message is sent, so the caller asks for it per bubble rather than once per turn.
+   */
+  async sendTypingIndicator(messageId: string): Promise<boolean> {
+    if (typeof messageId !== 'string' || !META_MESSAGE_ID.test(messageId)) return false;
+    return this.post({ messaging_product: 'whatsapp', status: 'read', message_id: messageId, typing_indicator: { type: 'text' } });
+  }
+
+  /** A best-effort control call: the reply does not depend on it, so a failure is reported, not thrown. */
+  private async post(body: unknown): Promise<boolean> {
+    const { graphVersion, phoneNumberId, accessToken } = this.options.config;
+    const url = `https://graph.facebook.com/${graphVersion}/${phoneNumberId}/messages`;
+    try {
+      const response = await this.fetcher(url, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000)
+      });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * #417: lists the WABA's message templates for lifecycle sync. Pagination
+   * follows the opaque cursor on this same endpoint; the provider's
+   * paging.next URL is never followed, so the access token only ever goes
+   * to graph.facebook.com. A malformed entry fails the page instead of
+   * being skipped, because a silently dropped template would look deleted
+   * to a complete sync.
+   */
+  async listTemplates(options: { limit?: number; after?: string } = {}): Promise<MetaCloudTemplateListPage> {
+    const { graphVersion, accessToken, businessAccountId } = this.options.config;
+    if (!businessAccountId?.trim()) {
+      throw new MetaCloudTemplateSyncError('Meta template sync requires META_CLOUD_BUSINESS_ACCOUNT_ID');
+    }
+    const limit = Math.min(100, Math.max(1, Math.trunc(options.limit ?? 100)));
+    const params = new URLSearchParams({
+      fields: 'id,name,status,category,language,components,quality_score,rejected_reason',
+      limit: String(limit),
+    });
+    if (options.after) {
+      if (options.after.length > 512) throw new MetaCloudTemplateSyncError('Invalid Meta template pagination cursor');
+      params.set('after', options.after);
+    }
+    let response: Response;
+    try {
+      response = await this.fetcher(
+        `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(businessAccountId)}/message_templates?${params}`,
+        {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${accessToken}` },
+          redirect: 'error',
+          signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS),
+        }
+      );
+    } catch {
+      throw new MetaCloudTemplateSyncError('Meta template list request failed');
+    }
+    if (!response.ok) {
+      throw new MetaCloudTemplateSyncError(`Meta template list returned HTTP ${response.status}`);
+    }
+    let data: unknown;
+    try {
+      data = await response.json();
+    } catch {
+      throw new MetaCloudTemplateSyncError('Meta template list returned an unreadable body');
+    }
+    const root = record(data);
+    if (!root || !Array.isArray(root.data)) {
+      throw new MetaCloudTemplateSyncError('Meta template list returned an unreadable body');
+    }
+    const templates = root.data.map((entry) => parseProviderTemplate(entry));
+    const cursor = record(record(root.paging)?.cursors)?.after;
+    return {
+      templates,
+      ...(typeof cursor === 'string' && cursor && cursor.length <= 512 ? { nextCursor: cursor } : {}),
+    };
+  }
+
   private async send(body: unknown): Promise<MetaCloudSendAccepted> {
     const { graphVersion, phoneNumberId, accessToken } = this.options.config;
     const url = `https://graph.facebook.com/${graphVersion}/${phoneNumberId}/messages`;
@@ -454,22 +733,27 @@ export class MetaCloudApi {
       });
     } catch {
       // A network failure after issuing a request cannot establish non-acceptance.
-      throw new MetaCloudTransportError();
+      throw new MetaCloudTransportError(undefined, ambiguousAcceptanceExplanation(0));
     }
     if (!response.ok) {
       // Do not echo provider error bodies, tokens, arbitrary user data, or URL parameters.
-      throw new MetaCloudTransportError(`Meta Cloud API returned HTTP ${response.status}`);
+      // #413: surface only the bounded, scrubbed envelope fields as a classified explanation.
+      const explanation = await explainFailedResponse(response);
+      throw new MetaCloudTransportError(
+        `Meta Cloud API returned HTTP ${response.status}: ${explanation.summary}${metaErrorSuffix(explanation)}`,
+        explanation
+      );
     }
     let data: unknown;
     try {
       data = await response.json();
     } catch {
-      throw new MetaCloudTransportError();
+      throw new MetaCloudTransportError(undefined, ambiguousAcceptanceExplanation(response.status));
     }
     const firstMessage = safeArray(record(data)?.messages)[0];
     const id = record(firstMessage)?.id;
     if (typeof id !== 'string' || !META_MESSAGE_ID.test(id)) {
-      throw new MetaCloudTransportError();
+      throw new MetaCloudTransportError(undefined, ambiguousAcceptanceExplanation(response.status));
     }
     return { messageId: id };
   }
@@ -490,9 +774,17 @@ export class MetaCloudApi {
         method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS)
       });
     } catch {
-      throw new MetaCloudMediaError('Meta media lookup failed', 'unavailable');
+      const explanation = explainMetaError({ httpStatus: 0 });
+      throw new MetaCloudMediaError(`Meta media lookup failed: ${explanation.summary}`, 'unavailable', explanation);
     }
-    if (!lookup.ok) throw new MetaCloudMediaError(`Meta media lookup returned HTTP ${lookup.status}`, 'unavailable');
+    if (!lookup.ok) {
+      // The lookup is a Graph call: explain it like every other Meta surface.
+      const explanation = await explainFailedResponse(lookup);
+      throw new MetaCloudMediaError(
+        `Meta media lookup returned HTTP ${lookup.status}: ${explanation.summary}${metaErrorSuffix(explanation)}`,
+        'unavailable', explanation
+      );
+    }
     let info: Record<string, unknown> | null;
     try {
       info = record(await lookup.json());
@@ -546,6 +838,61 @@ export class MetaCloudApi {
     }
     const mimeType = typeof info?.mime_type === 'string' && MIME_TYPE.test(info.mime_type) ? info.mime_type : undefined;
     return { bytes: Buffer.concat(chunks, total), ...(mimeType ? { mimeType } : {}) };
+  }
+
+  /**
+   * #413: read the phone number's quality rating and messaging-limit tier —
+   * the health signal `doctor`, the status surface, and outbound budgeting
+   * (#257) consume. The tier lookup is best-effort (the field is not readable
+   * on every number); the quality lookup failing throws the classified
+   * explanation so callers can show "token expired" instead of a bare status.
+   */
+  async fetchPhoneHealth(): Promise<MetaPhoneHealth> {
+    const { graphVersion, phoneNumberId, accessToken } = this.options.config;
+    const headers = { Authorization: `Bearer ${accessToken}` };
+    const base = `https://graph.facebook.com/${graphVersion}/${phoneNumberId}`;
+    let response: Response;
+    try {
+      response = await this.fetcher(`${base}?fields=quality_rating,display_phone_number`, {
+        method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS)
+      });
+    } catch {
+      const explanation = explainMetaError({ httpStatus: 0 });
+      throw new MetaCloudTransportError(`Meta phone health lookup failed: ${explanation.summary}`, explanation);
+    }
+    if (!response.ok) {
+      const explanation = await explainFailedResponse(response);
+      throw new MetaCloudTransportError(
+        `Meta phone health lookup returned HTTP ${response.status}: ${explanation.summary}${metaErrorSuffix(explanation)}`,
+        explanation
+      );
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      const explanation = explainMetaError({ httpStatus: response.status });
+      throw new MetaCloudTransportError(
+        `Meta phone health lookup returned an unreadable body: ${explanation.summary}`, explanation
+      );
+    }
+    let limitBody: unknown;
+    let limitError: MetaErrorExplanation | undefined;
+    try {
+      const limitResponse = await this.fetcher(`${base}?fields=whatsapp_business_manager_messaging_limit`, {
+        method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS)
+      });
+      if (limitResponse.ok) {
+        limitBody = await limitResponse.json();
+      } else {
+        // The tier is best-effort for availability, never for honesty: a failed
+        // lookup is reported as unavailable, not as a silently unknown tier.
+        limitError = await explainFailedResponse(limitResponse);
+      }
+    } catch {
+      limitError = explainMetaError({ httpStatus: 0 });
+    }
+    return parsePhoneHealth(body, limitBody, limitError);
   }
 
   handleWebhookGet(request: Request): Response {
@@ -628,6 +975,16 @@ export class MetaCloudApi {
       for (const rawChange of entry.changes) {
         const change = record(rawChange);
         if (!change) return new Response('Invalid webhook change', { status: 400 });
+        // #417: template lifecycle changes carry no phone metadata; the WABA
+        // identity check above is their routing proof.
+        if (change.field === 'message_template_status_update' || change.field === 'message_template_quality_update') {
+          const templateEvent = parseTemplateWebhookEvent(change.field, record(change.value));
+          if (templateEvent) events.push(templateEvent);
+          if (events.length > MAX_WEBHOOK_EVENTS) {
+            return new Response('Too many webhook events', { status: 413 });
+          }
+          continue;
+        }
         if (change.field !== 'messages') continue;
         const value = record(change.value);
         const metadata = record(value?.metadata);
@@ -686,7 +1043,13 @@ export class MetaCloudApi {
             events.push({ kind: 'receipt', chatId, nativeMessageId: status.id, status: status.status });
           } else if (status.status === 'failed') {
             // Failure carries no S01 delivery success transition and must be handled separately.
-            events.push({ kind: 'delivery_failed', chatId, nativeMessageId: status.id });
+            // #413: Meta's status errors explain the failure (window closed, undeliverable,
+            // template problem) — carry the bounded, scrubbed classification, never raw text.
+            const metaError = explainMetaStatusErrors(status.errors);
+            events.push({
+              kind: 'delivery_failed', chatId, nativeMessageId: status.id,
+              ...(metaError ? { metaError } : {})
+            });
           }
         }
         if (events.length > MAX_WEBHOOK_EVENTS) {

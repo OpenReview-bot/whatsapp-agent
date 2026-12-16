@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { formatDoctorReport, runDoctor, type DoctorProbes } from '../src/doctor';
+import { MetaCloudTransportError } from '../src/transport/meta-cloud-api';
+import { explainMetaError } from '../src/transport/meta-error';
 
 const base = (over: Partial<DoctorProbes> = {}): DoctorProbes => ({
   bunVersion: '1.4.5',
@@ -72,6 +74,49 @@ describe('doctor', () => {
     expect((await runDoctor(base({ env: { ...env, AGENT_AUTOPILOT_BRAND_ID: 'brand' } }))).exitCode).toBe(0);
   });
 
+  it('meta-cloud phone health: GREEN passes with the tier, YELLOW warns, RED fails (#413)', async () => {
+    const env = {
+      GEMINI_API_KEY: 'k', WHATSAPP_TRANSPORT: 'meta-cloud', META_CLOUD_GRAPH_VERSION: 'v24.0',
+      META_CLOUD_PHONE_NUMBER_ID: '12345098765', META_CLOUD_BUSINESS_ACCOUNT_ID: 'waba-1',
+      META_CLOUD_ACCESS_TOKEN: 't', META_CLOUD_APP_SECRET: 's', META_CLOUD_VERIFY_TOKEN: 'v',
+      AGENT_AUTOPILOT_BRAND_ID: 'brand'
+    };
+    const green = await runDoctor(base({
+      env, metaPhoneHealth: async () => ({ qualityRating: 'GREEN', messagingLimit: { kind: 'tier', perDay: 1000 }, messagingLimitState: 'reported' })
+    }));
+    expect(green.checks.find((c) => c.id === 'meta-phone-health')).toMatchObject({ level: 'pass' });
+    expect(green.checks.find((c) => c.id === 'meta-phone-health')?.label).toContain('1,000/day');
+    expect(green.exitCode).toBe(0);
+
+    const yellow = await runDoctor(base({
+      env, metaPhoneHealth: async () => ({ qualityRating: 'YELLOW', messagingLimit: { kind: 'unlimited' }, messagingLimitState: 'reported' })
+    }));
+    expect(yellow.checks.find((c) => c.id === 'meta-phone-health')?.level).toBe('warn');
+
+    const red = await runDoctor(base({
+      env, metaPhoneHealth: async () => ({ qualityRating: 'RED', messagingLimit: null, messagingLimitState: 'not_reported' })
+    }));
+    expect(red.checks.find((c) => c.id === 'meta-phone-health')?.level).toBe('fail');
+    expect(red.exitCode).toBe(1);
+  });
+
+  it('meta-cloud phone health failure renders the classified explanation (#413)', async () => {
+    const env = {
+      GEMINI_API_KEY: 'k', WHATSAPP_TRANSPORT: 'meta-cloud', META_CLOUD_GRAPH_VERSION: 'v24.0',
+      META_CLOUD_PHONE_NUMBER_ID: '12345098765', META_CLOUD_BUSINESS_ACCOUNT_ID: 'waba-1',
+      META_CLOUD_ACCESS_TOKEN: 't', META_CLOUD_APP_SECRET: 's', META_CLOUD_VERIFY_TOKEN: 'v',
+      AGENT_AUTOPILOT_BRAND_ID: 'brand'
+    };
+    const explanation = explainMetaError({ httpStatus: 400, code: 190, subcode: 463, fbtraceId: 'trace-doc' });
+    const failure = new MetaCloudTransportError(`Meta phone health lookup failed: ${explanation.summary}`, explanation);
+    const r = await runDoctor(base({ env, metaPhoneHealth: async () => { throw failure; } }));
+    const check = r.checks.find((c) => c.id === 'meta-phone-health');
+    expect(check?.level).toBe('fail');
+    expect(check?.detail).toContain('expired');
+    expect(check?.detail).toContain('trace-doc');
+    expect(r.exitCode).toBe(1);
+  });
+
   it('an empty HOST is loopback, like server startup', async () => {
     const r = await runDoctor(base({ env: { GEMINI_API_KEY: 'k', HOST: '' } }));
     expect(r.checks.find((c) => c.id === 'dashboard-auth')).toBeUndefined();
@@ -95,6 +140,28 @@ describe('doctor', () => {
     expect(r.checks.find((c) => c.id === 'transport')?.label).not.toContain('\n');
   });
 
+  it('reports host-pinning configuration problems (#442)', async () => {
+    const strong = ['doctor', 'owner', 'token', 'with', 'adequate', 'entropy'].join('-');
+    const proxyNoToken = await runDoctor(base({ env: { GEMINI_API_KEY: 'k', AGENT_TRUSTED_PROXY: 'true' } }));
+    expect(proxyNoToken.checks.find((c) => c.id === 'host-pinning')?.level).toBe('fail');
+    expect(proxyNoToken.exitCode).toBe(1);
+
+    const proxyNoHost = await runDoctor(base({ env: { GEMINI_API_KEY: 'k', AGENT_TRUSTED_PROXY: 'true', AGENT_DASHBOARD_TOKEN: strong } }));
+    expect(proxyNoHost.checks.find((c) => c.id === 'host-pinning')?.level).toBe('warn');
+
+    const exposedNoHost = await runDoctor(base({ env: { GEMINI_API_KEY: 'k', HOST: '0.0.0.0', AGENT_DASHBOARD_TOKEN: strong } }));
+    expect(exposedNoHost.checks.find((c) => c.id === 'host-pinning')?.level).toBe('warn');
+
+    const invalid = await runDoctor(base({ env: { GEMINI_API_KEY: 'k', AGENT_ALLOWED_HOSTS: 'not a host!' } }));
+    expect(invalid.checks.find((c) => c.id === 'host-pinning')?.level).toBe('fail');
+
+    const configured = await runDoctor(base({ env: { GEMINI_API_KEY: 'k', HOST: '0.0.0.0', AGENT_DASHBOARD_TOKEN: strong, AGENT_ALLOWED_ORIGINS: 'https://wa.example.com' } }));
+    expect(configured.checks.find((c) => c.id === 'host-pinning')?.level).toBe('pass');
+
+    const local = await runDoctor(base());
+    expect(local.checks.find((c) => c.id === 'host-pinning')?.level).toBe('pass');
+  });
+
   it('rejects an unknown transport and an exposed host without a strong token', async () => {
     const a = await runDoctor(base({ env: { GEMINI_API_KEY: 'k', WHATSAPP_TRANSPORT: 'carrier-pigeon' } }));
     expect(a.exitCode).toBe(1);
@@ -114,5 +181,36 @@ describe('doctor', () => {
     expect(r.warnings).toBe(1);
     expect(r.exitCode).toBe(1);
     expect((await runDoctor(base({ uiBuilt: () => false }))).exitCode).toBe(0);
+  });
+});
+
+
+describe('doctor Meta health failure semantics (#413 max pass)', () => {
+  const env = {
+    WHATSAPP_TRANSPORT: 'meta-cloud',
+    META_CLOUD_GRAPH_VERSION: 'v24.0', META_CLOUD_PHONE_NUMBER_ID: '123456789',
+    META_CLOUD_BUSINESS_ACCOUNT_ID: '987654321', META_CLOUD_ACCESS_TOKEN: 'token',
+    META_CLOUD_APP_SECRET: 'secret', META_CLOUD_VERIFY_TOKEN: 'verify', AGENT_AUTOPILOT_BRAND_ID: 'brand'
+  };
+
+  it('GREEN quality with an unavailable tier lookup warns instead of passing silently', async () => {
+    const r = await runDoctor(base({
+      env,
+      metaPhoneHealth: async () => ({
+        qualityRating: 'GREEN', messagingLimit: null, messagingLimitState: 'unavailable',
+        messagingLimitUnavailable: { classification: 'fix_config', summary: 'The access token is not allowed to perform this action.', nextAction: 'fix_configuration', fbtraceId: 'Trace9' }
+      })
+    }));
+    const check = r.checks.find((c) => c.id === 'meta-phone-health');
+    expect(check?.level).toBe('warn');
+    expect(check?.detail).toContain('tier');
+    expect(check?.detail).toContain('Trace9');
+  });
+
+  it('RED quality detail carries the next action', async () => {
+    const r = await runDoctor(base({ env, metaPhoneHealth: async () => ({ qualityRating: 'RED', messagingLimit: { kind: 'tier', perDay: 250 }, messagingLimitState: 'reported' }) }));
+    const check = r.checks.find((c) => c.id === 'meta-phone-health');
+    expect(check?.level).toBe('fail');
+    expect(check?.detail).toContain('Account quality');
   });
 });

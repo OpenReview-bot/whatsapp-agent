@@ -34,7 +34,9 @@ export class AutonomousOperator {
       try{
         const result=await this.deps.registry.run({
           brandId:input.brandId,toolName:'inventory.lookup',workflowId,
-          idempotencyKey:'inventory:'+sku,input:{sku}
+          idempotencyKey:'inventory:'+sku,input:{sku},
+          // #439: customer-lane turn; only public-catalog reads may execute here.
+          customerChatId:input.contactId
         });
         if(result.status!=='confirmed')return finish('waiting_provider',say('بنراجع بيانات المنتج مع المتجر، وهبلغك أول ما نتأكد.',"We're checking the product details with the store and will tell you as soon as we confirm."));
         const item=result.output;

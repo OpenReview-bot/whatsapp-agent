@@ -455,6 +455,10 @@ export class MemoryStore {
     return this.sqlite.getBroadcastStore();
   }
 
+  getMetaTemplateStore() {
+    return this.sqlite.getMetaTemplateStore();
+  }
+
   getCrmStore() {
     return this.sqlite.getCrmStore();
   }

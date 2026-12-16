@@ -29,6 +29,7 @@ import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
 import { planReplyBubbles } from './domain/reply-pacing';
+import { pacingDelays, planPacing } from './domain/pacing-plan';
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
@@ -41,6 +42,7 @@ import { planVoiceDesign } from './ai/voice-design-planner';
 import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
+import { assertTrustedProxyRequiresToken } from './server/host-pinning';
 import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
 import { isWhatsAppServiceChat } from './transport/service-chats';
 import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent } from './transport/meta-cloud-api';
@@ -76,6 +78,8 @@ export async function createFableWhatsAppAgent(options: {
   baileys?: Pick<Extract<WhatsAppSocketOptions,{socketFactory:unknown}>,'socketFactory'|'authStateFactory'|'versionProvider'>;
   capabilityToken?: string;
   dashboardToken?: string;
+  /** #442: bind host pinned alongside loopback/configured hosts. Defaults to HOST env. */
+  bindHost?: string;
   capabilityAutopilotBrandId?: string;
   capabilityModel?: Pick<GeminiClient,'generateContent'>;
   transport?: 'baileys' | 'meta-cloud';
@@ -235,7 +239,9 @@ export async function createFableWhatsAppAgent(options: {
     registry: capabilities.registry,
     dataDir,
     brandId,
-    env: options.plannerEnv ?? process.env
+    env: options.plannerEnv ?? process.env,
+    // #447: held customer-lane writes surface as owner preview drafts.
+    memoryStore
   });
 
   let whatsappClient: WhatsAppSocketClient | undefined;
@@ -362,7 +368,8 @@ export async function createFableWhatsAppAgent(options: {
       }
 
       try {
-        const result = await coordinator.processInboundMessage(fusedMsg);
+        // #334: the burst size is what the reply shape needs; the fused text alone hides it.
+        const result = await coordinator.processInboundMessage(fusedMsg, { burstSize: burst.messages.length });
 
         // Broadcast thought & reasoning to live UI
         sse.broadcast('agent_thought', {
@@ -449,8 +456,24 @@ export async function createFableWhatsAppAgent(options: {
             }
 
             // Natural multi-bubble human splitting for text replies
-            const bubbles = planReplyBubbles(replyText, moderatorAgent.getPersona(), fusedMsg.id);
-            logEvent('info', 'auto_reply_started', { bubbles: bubbles.length });
+            const replyPersona = moderatorAgent.getPersona();
+            const bubbles = planReplyBubbles(replyText, replyPersona, fusedMsg.id);
+            // #331: one timeline for the turn. The model's own time counts toward the think pause, the
+            // typing wait per bubble comes from the plan, and the whole thing stays under the owner's
+            // ceiling. The customer's message is marked read before the first indicator.
+            const pacing = planPacing({
+              inboundChars: (fusedMsg.text ?? '').length,
+              bubbles: bubbles.map((bubble) => ({ chars: bubble.text.length })),
+              elapsedSinceBurstMs: Math.max(0, Date.now() - fusedMsg.timestamp),
+              settings: {
+                charsPerSecond: replyPersona.charsPerSecond,
+                maxReplyLatencyMs: replyPersona.maxReplyLatencyMs,
+                readReceipts: replyPersona.readReceipts,
+                simulateTypingDelay: replyPersona.simulateTypingDelay
+              }
+            });
+            const typingDelays = pacingDelays(bubbles, pacing);
+            logEvent('info', 'auto_reply_started', { bubbles: bubbles.length, pacingMs: pacing.totalMs });
 
             // WA-015: commit every bubble durably as one batch BEFORE the first dispatch.
             // A crash mid-replay resumes from the ledger instead of re-splitting, and the
@@ -463,18 +486,25 @@ export async function createFableWhatsAppAgent(options: {
               chatId: fusedMsg.chatId,
               text: bubble.text,
               replyToMessageId: i === 0 ? fusedMsg.id : undefined,
-              simulatedDelayMs: bubble.simulatedDelayMs,
+              simulatedDelayMs: typingDelays[i] ?? bubble.simulatedDelayMs,
               policyRevision: moderatorAgent.getPolicy().version
             })));
 
-            for (const part of batch) {
-              const deliveryResult = await sendIntents.dispatch(part.intent.id);
-              if (!['accepted', 'delivered', 'read'].includes(deliveryResult.intent.state)) {
-                logEvent('warn', 'reply_bubbles_stopped', { state: deliveryResult.intent.state });
-                break;
+            await sendIntents.withLiveBatch(batch, async () => {
+              for (const [index, part] of batch.entries()) {
+                if (part.intent.state === 'queued') {
+                  const pause = index === 0 ? pacing.thinkMs
+                    : batch[index - 1]?.intent.state === 'queued' ? pacing.bubbles[index - 1]?.gapMs ?? 0 : 0;
+                  if (pause > 0) await Bun.sleep(pause);
+                }
+                const deliveryResult = await sendIntents.dispatch(part.intent.id);
+                if (!['accepted', 'delivered', 'read'].includes(deliveryResult.intent.state)) {
+                  logEvent('warn', 'reply_bubbles_stopped', { state: deliveryResult.intent.state });
+                  break;
+                }
+                sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
               }
-              sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
-            }
+            });
           });
         }
 
@@ -738,6 +768,31 @@ export async function createFableWhatsAppAgent(options: {
       });
       return;
     }
+    // #417: Meta template lifecycle changes update the synced store that
+    // broadcast preflight gates on.
+    if (event.kind === 'template_status_update') {
+      const updated = memoryStore.getMetaTemplateStore().applyStatusUpdate({
+        name: event.templateName, language: event.languageCode,
+        providerStatus: event.providerStatus, providerId: event.providerTemplateId,
+        reason: event.reason,
+      }, Date.now());
+      logEvent('info', 'meta_template_status_updated', {
+        template: updated.name, language: updated.language, status: updated.status,
+      });
+      sse.broadcast('template_status_updated', {
+        templateName: updated.name, languageCode: updated.language, status: updated.status,
+      });
+      return;
+    }
+    if (event.kind === 'template_quality_update') {
+      memoryStore.getMetaTemplateStore().applyQualityUpdate({
+        name: event.templateName, language: event.languageCode, qualityScore: event.qualityScore,
+      }, Date.now());
+      sse.broadcast('template_quality_updated', {
+        templateName: event.templateName, languageCode: event.languageCode, qualityScore: event.qualityScore,
+      });
+      return;
+    }
     if (event.kind === 'receipt') {
       sendIntents.receipt(event.chatId, event.nativeMessageId, event.status);
       if (event.status === 'delivered' || event.status === 'read') {
@@ -756,8 +811,28 @@ export async function createFableWhatsAppAgent(options: {
       return;
     }
     sendIntents.deliveryFailed(event.chatId, event.nativeMessageId);
+    // #413: Meta's failed-delivery status errors explain why (window closed,
+    // undeliverable, template problem) — surface the bounded classification to
+    // the operator instead of a bare failure.
+    if (event.metaError) {
+      logEvent('warn', 'meta_delivery_failed', {
+        chat: hashChatId(event.chatId),
+        code: event.metaError.code ?? 0,
+        classification: event.metaError.classification,
+        nextAction: event.metaError.nextAction
+      });
+    }
     sse.broadcast('message_delivery_failed', {
-      chatId: event.chatId, messageId: event.nativeMessageId
+      chatId: event.chatId, messageId: event.nativeMessageId,
+      ...(event.metaError ? {
+        metaError: {
+          classification: event.metaError.classification,
+          summary: event.metaError.summary,
+          nextAction: event.metaError.nextAction,
+          ...(event.metaError.code !== undefined ? { code: event.metaError.code } : {}),
+          ...(event.metaError.details ? { details: event.metaError.details } : {})
+        }
+      } : {})
     });
   };
 
@@ -846,6 +921,22 @@ export async function createFableWhatsAppAgent(options: {
     verifyTemplateEligibility: metaClient && options.proactiveEligibility
       ? verifyProactiveTemplateAuthorization
       : undefined,
+    prepareText: async (intent, inboundId) => {
+      const readReceipts = moderatorAgent.getPersona().readReceipts !== false;
+      const typingMs = Math.max(0, intent.simulatedDelayMs ?? 0);
+      if (metaClient) {
+        const startedAt = Date.now();
+        // Meta's typing indicator necessarily marks the inbound read, so respect the owner's privacy switch.
+        if (readReceipts) {
+          if (typingMs > 0) await metaClient.sendTypingIndicator(inboundId);
+          else if (intent.batchOrdinal === 0) await metaClient.markRead(inboundId);
+        }
+        const remaining = Math.max(0, typingMs - (Date.now() - startedAt));
+        if (remaining > 0) await Bun.sleep(remaining);
+      } else if (readReceipts && intent.batchOrdinal === 0 && whatsappClient) {
+        await whatsappClient.markRead(intent.chatId, inboundId);
+      }
+    },
     sendText: (chatId, text, sendOptions) => {
       if (!metaClient) {
         if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
@@ -954,6 +1045,7 @@ export async function createFableWhatsAppAgent(options: {
     }),
     whatsappClient,
     metaClient,
+    templateStore: memoryStore.getMetaTemplateStore(),
     voiceSynthesizer,
     voiceName: (chatId) => selectVoiceProfile(moderatorAgent.getPersona(), chatId),
     defaultTransport: transportMode,
@@ -1028,6 +1120,7 @@ export async function createFableWhatsAppAgent(options: {
     fablePatchPlanner: (brief, current) => planFablePatch(geminiClient, brief, current),
     funnelEngine,
     dashboardToken,
+    bindHost: options.bindHost ?? process.env.HOST,
     teamCoordinatorProductionHost: productionHost,
     ...productionReadScope,
     dualMemoryManager,
@@ -1037,6 +1130,19 @@ export async function createFableWhatsAppAgent(options: {
     rsiOrchestrator,
     jepaWorldModel,
     transportMode,
+    // #413: phone quality + messaging tier on the status surface, with
+    // transitions pushed to the operator cockpit as they happen.
+    metaPhoneHealth: metaClient ? () => metaClient.fetchPhoneHealth() : undefined,
+    onMetaPhoneHealthTransition: metaClient ? ({ transitions, health, atMs }) => {
+      sse.broadcast('meta_phone_health_transition', {
+        atMs,
+        kinds: transitions.map((t) => t.kind),
+        severity: transitions.some((t) => t.severity === 'critical') ? 'critical'
+          : transitions.some((t) => t.severity === 'warn') ? 'warn' : 'info',
+        summary: transitions.map((t) => t.summary).join(' '),
+        qualityRating: health === 'unavailable' ? 'unavailable' : health.qualityRating
+      });
+    } : undefined,
     runtimeProfile: runtimeProfile.name,
     capabilityMatrix: capabilityMatrix(runtimeProfile, transportMode),
     funnelDisabled: !runtimeProfile.funnelEnabled,
@@ -1194,11 +1300,12 @@ export async function createFableWhatsAppAgent(options: {
 if (import.meta.main) {
   const host = process.env.HOST || '127.0.0.1';
   assertSafeDashboardBind(host, process.env.AGENT_DASHBOARD_TOKEN ?? '');
+  assertTrustedProxyRequiresToken(process.env);
   const attachConfig = readRuntimeAttachConfig(process.env);
   defaultLifecycle.attachSignalHandlers();
   try {
     await bootWithRuntimeAttach(attachConfig, defaultLifecycle, async (attachPort, registerRuntimeReadMcp) => {
-      const agent = await createFableWhatsAppAgent({ autoConnect: true, registerRuntimeReadMcp });
+      const agent = await createFableWhatsAppAgent({ autoConnect: true, registerRuntimeReadMcp, bindHost: host });
       const server = Bun.serve({
         fetch: agent.app.fetch,
         port: agent.port,

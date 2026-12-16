@@ -1,4 +1,7 @@
 import { resolveGeminiProviderConfig } from './ai/provider-config';
+import { formatMessagingLimit, metaNextActionText, type MetaPhoneHealth } from './transport/meta-error';
+import { MetaCloudTransportError } from './transport/meta-cloud-api';
+import { resolveHostPinningConfig } from './server/host-pinning';
 
 export type CheckLevel = 'pass' | 'warn' | 'fail';
 export interface DoctorCheck {
@@ -28,6 +31,14 @@ export interface DoctorProbes {
   verifyModelKey?: () => Promise<boolean>;
   /** Optional external MCP client health check (returns empty array when unconfigured). */
   checkExternalMcp?: () => Promise<Array<{ name: string; status: string; toolCount: number; lastError?: string }>>;
+  /** #413: reads Meta phone quality + messaging tier; only consulted in meta-cloud mode with complete variables. */
+  metaPhoneHealth?: () => Promise<MetaPhoneHealth>;
+  /** #417: synced Meta template lifecycle summary; undefined when storage is unavailable. */
+  metaTemplateHealth?: () => {
+    lastSyncAt?: number;
+    total: number;
+    nonSendable: Array<{ name: string; language: string; status: string }>;
+  } | undefined;
 }
 
 /**
@@ -154,6 +165,57 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
       add(missing.length === 0
         ? { id: 'transport', section: 'live', level: 'pass', label: 'Meta Cloud API variables are all set (not verified against Meta)' }
         : { id: 'transport', section: 'live', level: 'fail', label: 'Meta Cloud API is partially configured', detail: `Missing: ${missing.join(', ')}` });
+      // #413: variable presence is not health — verify quality rating and messaging tier against Meta.
+      if (missing.length === 0 && probes.metaPhoneHealth) {
+        try {
+          const health = await probes.metaPhoneHealth();
+          const tier = formatMessagingLimit(health.messagingLimit);
+          // #413: a failed tier lookup is a named warning, never a silent pass.
+          const tierNote = health.messagingLimitState === 'unavailable'
+            ? ` The messaging tier lookup failed${health.messagingLimitUnavailable ? `: ${health.messagingLimitUnavailable.summary}${health.messagingLimitUnavailable.fbtraceId ? ` Trace id ${health.messagingLimitUnavailable.fbtraceId}.` : ''}` : ''} ${health.messagingLimitUnavailable ? metaNextActionText(health.messagingLimitUnavailable.nextAction) : ''}`.trim()
+            : '';
+          if (health.qualityRating === 'RED') {
+            add({ id: 'meta-phone-health', section: 'live', level: 'fail', label: `Meta phone quality RED, messaging tier ${tier}`, detail: `Meta restricts sending at RED quality. Review Account quality in Meta Business Manager and reduce negative feedback before sending more.${tierNote ? ` ${tierNote}` : ''}` });
+          } else if (health.qualityRating === 'YELLOW') {
+            add({ id: 'meta-phone-health', section: 'live', level: 'warn', label: `Meta phone quality YELLOW, messaging tier ${tier}`, detail: `Quality is slipping: Meta may tighten the messaging tier. Watch blocks and spam reports.${tierNote ? ` ${tierNote}` : ''}` });
+          } else if (health.qualityRating === 'GREEN') {
+            add(health.messagingLimitState === 'unavailable'
+              ? { id: 'meta-phone-health', section: 'live', level: 'warn', label: `Meta phone quality GREEN, messaging tier unavailable`, detail: tierNote }
+              : { id: 'meta-phone-health', section: 'live', level: 'pass', label: `Meta phone quality GREEN, messaging tier ${tier}` });
+          } else {
+            add({ id: 'meta-phone-health', section: 'live', level: 'warn', label: `Meta phone quality not reported, messaging tier ${tier}`, detail: `Meta returned no quality rating for this number yet.${tierNote ? ` ${tierNote}` : ''}` });
+          }
+        } catch (err) {
+          const explanation = err instanceof MetaCloudTransportError ? err.metaError : undefined;
+          add({
+            id: 'meta-phone-health', section: 'live', level: 'fail',
+            label: 'Meta phone health check failed',
+            detail: explanation
+              ? `${explanation.summary} ${metaNextActionText(explanation.nextAction)}${explanation.details ? ` Meta detail: ${explanation.details}` : ''}${explanation.fbtraceId ? ` Trace id ${explanation.fbtraceId}.` : ''}`
+              : printable(err instanceof Error ? err.message : String(err))
+          });
+        }
+      }
+      // #417: template lifecycle health — broadcasts gate on the synced
+      // status, so a stale or never-run sync is operator-actionable.
+      if (probes.metaTemplateHealth) {
+        let health: ReturnType<NonNullable<DoctorProbes['metaTemplateHealth']>>;
+        try {
+          health = probes.metaTemplateHealth();
+        } catch {
+          health = undefined;
+        }
+        if (!health || !health.lastSyncAt) {
+          add({ id: 'meta-templates', section: 'live', level: 'warn', label: 'Meta templates have never been synced', detail: 'Template broadcasts cannot be gated on Meta approval status. Run `bun run cli templates sync`.' });
+        } else if (health.nonSendable.length) {
+          const names = health.nonSendable.slice(0, 5).map((t) => `${t.name} (${t.language}, ${t.status})`).join(', ');
+          add({ id: 'meta-templates', section: 'live', level: 'warn', label: `${health.nonSendable.length} synced Meta template(s) are not sendable`, detail: `${names}${health.nonSendable.length > 5 ? ', …' : ''}. Broadcasts using them are blocked until Meta approves them; run \`bun run cli templates sync\` after fixing them in Meta Business Manager.` });
+        } else if (Date.now() - health.lastSyncAt > 24 * 60 * 60 * 1000) {
+          add({ id: 'meta-templates', section: 'live', level: 'warn', label: 'Meta template sync is stale (over 24h old)', detail: 'Run `bun run cli templates sync` to refresh approval statuses.' });
+        } else {
+          add({ id: 'meta-templates', section: 'live', level: 'pass', label: `${health.total} Meta template(s) synced, all sendable` });
+        }
+      }
     } else if (transport === 'baileys') {
       add(probes.sessionPaired()
         ? { id: 'transport', section: 'live', level: 'pass', label: 'Baileys session saved (connection not tested)' }
@@ -167,6 +229,23 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
     const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host.toLowerCase());
     if (!loopback && token.length < 24) {
       add({ id: 'dashboard-auth', section: 'live', level: 'fail', label: 'Non-loopback HOST without a strong AGENT_DASHBOARD_TOKEN', detail: 'Use a random token of at least 24 characters, for example `openssl rand -hex 32`.' });
+    }
+
+    // #442: host pinning admits loopback and configured hosts only. Surface
+    // configurations that would reject legitimate traffic or weaken the pin.
+    try {
+      const pinning = resolveHostPinningConfig(probes.env);
+      if (pinning.trustedProxy && token.length < 24) {
+        add({ id: 'host-pinning', section: 'live', level: 'fail', label: 'AGENT_TRUSTED_PROXY=true without a strong AGENT_DASHBOARD_TOKEN', detail: 'A trusted proxy exposes the API beyond loopback; startup refuses this combination. Set a random token of at least 24 characters.' });
+      } else if (pinning.trustedProxy && pinning.rules.length === 0) {
+        add({ id: 'host-pinning', section: 'live', level: 'warn', label: 'Trusted-proxy mode with no pinned public host', detail: 'Forwarded hosts other than loopback will be rejected. Set AGENT_ALLOWED_HOSTS or AGENT_ALLOWED_ORIGINS to the public host.' });
+      } else if (!loopback && pinning.rules.length === 0) {
+        add({ id: 'host-pinning', section: 'live', level: 'warn', label: 'Non-loopback HOST with no pinned public host', detail: 'Requests by public hostname will be rejected by host pinning (IP-literal access still works with a token). Set AGENT_ALLOWED_HOSTS or AGENT_ALLOWED_ORIGINS to the public host.' });
+      } else {
+        add({ id: 'host-pinning', section: 'live', level: 'pass', label: pinning.trustedProxy ? 'Host pinning on, trusted-proxy mode' : 'Host pinning on' });
+      }
+    } catch (err) {
+      add({ id: 'host-pinning', section: 'live', level: 'fail', label: 'Invalid host-pinning configuration', detail: printable(err instanceof Error ? err.message : String(err)) });
     }
 
     if (probes.checkExternalMcp) {

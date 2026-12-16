@@ -178,6 +178,20 @@ export interface AgentDecision {
   securityAlert?: SecurityAlertTrace;
   /** #333: set when a closing turn was answered by code with a reaction or a couple of words. */
   acknowledgement?: AcknowledgementTrace;
+  /** #335: what the register check found in the reply that goes out or waits as a draft. */
+  registerFindings?: RegisterFinding[];
+  /** #324: what the reply actually sounds like, for the drift indicator. */
+  styleMetrics?: StyleMetrics;
+}
+
+/** #324: a deterministic read of a reply's voice. */
+export interface StyleMetrics {
+  words: number;
+  characters: number;
+  /** Dialect markers found, in order of appearance. */
+  dialectMarkers: string[];
+  /** Formal openers found anywhere in the reply; any of them is a register slip. */
+  formalOpeners: string[];
 }
 
 /** #333: what kind of closing message the customer sent. */
@@ -239,6 +253,26 @@ export interface ModeratorPersona {
   reactions?: 'on' | 'off';
   /** #333: answer thanks, "تمام", "ثواني" and friendly emoji without a model call; off by default. */
   acknowledgements?: AcknowledgementPreference;
+  /**
+   * #335: what to do with assistant-style register. 'off' checks nothing, 'report' records the findings
+   * on the decision and the draft, 'fix' also applies the safe edits. Default 'report'.
+   */
+  registerCheck?: RegisterCheckMode;
+  /** #331: typing speed the indicator imitates, in characters per second. */
+  charsPerSecond?: number;
+  /** #331: the whole pacing plan never runs longer than this. */
+  maxReplyLatencyMs?: number;
+  /** #331: mark the customer's message read before the agent types. */
+  readReceipts?: boolean;
+}
+
+export type RegisterCheckMode = 'off' | 'report' | 'fix';
+/** #335: what a finished reply reads like, found by code and never by a model. */
+export type RegisterFindingKind = 'unrequested_list' | 'heading' | 'punctuation' | 'stock_phrase' | 'regreeting';
+export interface RegisterFinding {
+  kind: RegisterFindingKind;
+  /** What was found, for the owner reading the draft; never the whole reply. */
+  detail: string;
 }
 
 export type DisclosureMode = 'off' | 'first_message' | 'always_signature';
@@ -274,6 +308,10 @@ export interface PendingToolCall {
   risk: 'readOnly' | 'mutating';
   reason?: string;
   proposedFollowUp?: string;
+  /** #447: set only on a held customer-lane planner write (serverName 'bounded-planner'). */
+  plannerBrandId?: string;
+  plannerWorkflowId?: string;
+  plannerScope?: string;
 }
 
 export interface AgentDraft {

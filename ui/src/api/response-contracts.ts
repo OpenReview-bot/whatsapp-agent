@@ -40,12 +40,58 @@ export const string: ResponseContract<string> = (value): value is string => type
 export const number: ResponseContract<number> = (value): value is number => typeof value === 'number' && Number.isFinite(value);
 export const boolean: ResponseContract<boolean> = (value): value is boolean => typeof value === 'boolean';
 const unknownElement: ResponseContract<unknown> = (_value: unknown): _value is unknown => true;
+const stringRecord: ResponseContract<Record<string, string>> = (value): value is Record<string, string> =>
+  record(value) && Object.values(value).every((entry) => typeof entry === 'string');
 const strings = array(string);
 const optionalString = optional(string);
 const optionalNumber = optional(number);
 
 const connectedUser = fields({ id: string, name: optionalString, phone: optionalString });
 const connectionState = oneOf('disconnected', 'connecting', 'qr_ready', 'pairing_code_ready', 'connected', 'failed');
+
+// #413: Meta phone quality + messaging tier with explicit freshness, or the
+// classified reason it is unavailable. Stale/pending/unavailable are named
+// states; the last quality/tier transition rides along for the operator.
+const metaPhoneHealth = fields({
+  qualityRating: optional(oneOf('GREEN', 'YELLOW', 'RED', 'UNKNOWN')),
+  messagingLimit: optional(nullable(fields({
+    kind: oneOf('tier', 'unlimited'),
+    perDay: optionalNumber,
+  }))),
+  messagingLimitState: optional(oneOf('reported', 'not_reported', 'unavailable')),
+  messagingLimitUnavailable: optional(fields({
+    classification: string,
+    summary: string,
+    nextAction: string,
+    code: optionalNumber,
+    fbtraceId: optionalString,
+  })),
+  displayPhoneNumber: optionalString,
+  state: optional(oneOf('fresh', 'stale', 'unavailable', 'pending')),
+  stale: optional(boolean),
+  fetchedAtMs: optionalNumber,
+  lastTransition: optional(fields({
+    atMs: number,
+    kinds: array(string),
+    severity: string,
+    summary: string,
+  })),
+  lastKnown: optional(fields({
+    qualityRating: oneOf('GREEN', 'YELLOW', 'RED', 'UNKNOWN'),
+    messagingLimit: nullable(fields({
+      kind: oneOf('tier', 'unlimited'),
+      perDay: optionalNumber,
+    })),
+  })),
+  unavailable: optional(boolean),
+  classification: optionalString,
+  nextAction: optionalString,
+  code: optionalNumber,
+  subcode: optionalNumber,
+  details: optionalString,
+  summary: optionalString,
+  fbtraceId: optionalString,
+});
 
 const pairingStatus = fields({
   state: connectionState,
@@ -55,12 +101,14 @@ const pairingStatus = fields({
   error: optionalString,
   pendingDraftsCount: number,
   updatedAt: number,
+  metaPhoneHealth: optional(metaPhoneHealth),
 });
 const disabledStatus = fields({
   state: oneOf('disabled'),
   transportMode: string,
   metaCloudConfigured: boolean,
   reason: string,
+  metaPhoneHealth: optional(metaPhoneHealth),
 });
 
 export function systemStatus(value: unknown): value is ReturnTypeFromStatus {
@@ -171,8 +219,25 @@ const broadcastContent = fields({
   mediaUrl: optionalString, mediaBase64: optionalString, mimeType: optionalString, fileName: optionalString,
   templateName: optionalString, templateLanguage: optionalString,
   templateHeaderMediaType: optional(oneOf('image', 'video', 'document')), templateHeaderMediaUrl: optionalString,
+  templateHeaderVariable: optional(fields({ source: oneOf('contact', 'explicit'), field: optionalString, name: optionalString })),
   templateButtons: optional(array(fields({ type: oneOf('url', 'quick_reply'), text: string, urlOrPayload: optionalString }))),
+  templateBody: optionalString,
+  templateVariables: optional(array(fields({ source: oneOf('contact', 'explicit'), field: optionalString, name: optionalString }))),
+  templateVariableValues: optional(stringRecord),
 });
+const metaTemplateSummary = fields({
+  name: string, language: string,
+  status: oneOf('approved', 'pending', 'rejected', 'paused', 'disabled', 'unknown'),
+  providerStatus: string, providerId: optionalString, category: optionalString,
+  qualityScore: optionalString, rejectedReason: optionalString,
+  bodyVariableCount: optionalNumber, headerFormat: optionalString, headerVariableCount: optionalNumber,
+  lastSyncedAt: number, missingSince: optionalNumber,
+  sendable: boolean, stale: boolean, blockReason: nullable(string),
+});
+const metaTemplateSync = nullable(fields({
+  lastSyncAt: number, lastSyncComplete: boolean, templateCount: number,
+  lastError: optionalString, lastErrorAt: optionalNumber,
+}));
 const broadcastStats = fields({
   total: number, draft: number, approved: number, queued: number, sent: number, delivered: number,
   read: number, replied: number, followedUp: number, skipped: number, failed: number, optedOut: number,
@@ -269,6 +334,8 @@ export const responseContracts = {
   }),
   decompressedFold: fields({ foldId: string, chatId: string, total: number, messages: array(chatMessage) }),
   broadcasts: fields({ campaigns: array(broadcastCampaign) }),
+  metaTemplates: fields({ templates: array(metaTemplateSummary), sync: metaTemplateSync }),
+  metaTemplateSyncResult: fields({ synced: number, complete: boolean, pages: number, templates: array(metaTemplateSummary), sync: metaTemplateSync }),
   broadcastAudience: fields({ contacts: array(eligibleBroadcastContact), excludedNoInbound: optionalNumber }),
   broadcastDetails: fields({ campaign: broadcastCampaign, recipients: array(broadcastRecipient) }),
   broadcastRecipient: fields({ recipient: broadcastRecipient }),

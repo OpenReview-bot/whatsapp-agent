@@ -8,6 +8,15 @@ import { RecipientBindingChangedError } from '../identity/contact-directory';
 import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import type { DiagnosticsCore, DiagnosticStage, DiagnosticOutcome, ReceiptState } from '../observability/diagnostics-core';
 import { MessageSplitter } from './message-splitter';
+import { metaRetryDecision, type MetaErrorExplanation } from '../transport/meta-error';
+import { MetaCloudNotSentError, MetaCloudTransportError } from '../transport/meta-cloud-api';
+
+/** #413: the classified Meta explanation a transport error carries, if any. */
+function metaExplanationOf(error: unknown): MetaErrorExplanation | undefined {
+  return error instanceof MetaCloudTransportError || error instanceof MetaCloudNotSentError
+    ? error.metaError
+    : undefined;
+}
 
 const draftSplitter = new MessageSplitter();
 const SENT_RESULT_STATES = new Set(['accepted', 'delivered', 'read']);
@@ -17,6 +26,7 @@ const draftIdOf = (sourceId: string) => sourceId.replace(/:part-\d+-of-\d+$/, ''
 export interface SendResult {
   intent: SendIntent;
   message?: ChatMessage;
+  metaError?: MetaErrorExplanation;
 }
 
 type SendText = (
@@ -90,11 +100,13 @@ export class SendIntentService {
   private readonly random: () => number;
   private readonly workerId = randomUUID();
   private readonly limits: OutboundLimits;
+  private readonly liveBatchIntents = new Set<string>();
 
   constructor(private readonly options: {
     memoryStore: MemoryStore;
     diagnostics?: DiagnosticsCore;
     sendText: SendText;
+    prepareText?: (intent: SendIntent, inboundId: string) => Promise<void>;
     prepareVoice?: (text: string, chatId: string) => Promise<Buffer | Uint8Array>;
     sendVoice?: SendVoice;
     sendSticker?: SendVoice;
@@ -392,6 +404,11 @@ export class SendIntentService {
           eligibility: { optedInAtMs: policy.optedInAtMs, approvedTemplate: true }
         });
       } else {
+        // The first durable bubble retains the inbound anchor; accepted parts never reach this path again.
+        if (intent.sourceKind === 'autopilot' && intent.batchId && this.options.prepareText) {
+          const inboundId = ledger.batchFirst(intent.id)?.replyToMessageId;
+          if (inboundId) await this.options.prepareText(intent, inboundId);
+        }
         const destination = intent.sourceKind === 'team' ? intent.chatId : this.destinationFor(intent);
         if (!this.fenceNetworkStart(intent.id, attempt.id)) {
           return this.result(this.requireIntent(intent.id));
@@ -430,22 +447,40 @@ export class SendIntentService {
       const explicitPreNetwork = !whatsappCallMayHaveStarted ||
         (typeof error === 'object' && error !== null && 'code' in error &&
           (error.code === 'WHATSAPP_NOT_CONNECTED' || error.code === 'WHATSAPP_NOT_SENT'));
-      if (explicitPreNetwork && intent.actionKind === 'reaction') {
+      // #413: a classified Meta explanation refines the outcome. A proven Meta
+      // rejection is not ambiguous: permanent rejections (bad token, paused
+      // template, unreachable recipient) fail terminally instead of sitting
+      // uncertain, and transient rejections join the bounded pre-send retry
+      // queue. An ambiguous outcome (no usable Meta answer) still holds as
+      // uncertain below — resending it could duplicate the message.
+      const metaError = metaExplanationOf(error);
+      const metaDecision = metaError
+        ? metaRetryDecision(metaError, explicitPreNetwork ? 'pre_send' : 'send')
+        : undefined;
+      if (metaDecision?.action === 'fail_fast' && metaError) {
+        const failed = ledger.failAttempt(intent.id, attempt.id,
+          `meta_${metaError.classification}${metaError.code !== undefined ? `_${metaError.code}` : ''}`);
+        if (failed) {
+          this.notify(failed);
+          return { ...this.result(failed), metaError };
+        }
+      }
+      if ((explicitPreNetwork || metaDecision?.action === 'retry') && intent.actionKind === 'reaction') {
         // A reaction that missed its moment is worse than none: never queue it for later.
         const failed = ledger.failAttempt(intent.id, attempt.id, 'reaction_not_sent');
         if (failed) {
           this.notify(failed);
-          return this.result(failed);
+          return { ...this.result(failed), ...(metaError ? { metaError } : {}) };
         }
       }
-      if (explicitPreNetwork) {
+      if (explicitPreNetwork || metaDecision?.action === 'retry') {
         const retryDelay = Math.min(60_000, this.retryBaseMs * 2 ** Math.min(intent.attemptCount - 1, 8));
         const jitter = 0.75 + Math.max(0, Math.min(1, this.random())) * 0.5;
         const retryAt = Date.now() + Math.ceil(retryDelay * jitter);
         const retry = ledger.preSendFailure(intent.id, attempt.id, retryAt, this.maxAttempts);
         if (retry) {
           this.notify(retry);
-          return this.result(retry);
+          return { ...this.result(retry), ...(metaError ? { metaError } : {}) };
         }
       }
       const uncertain = ledger.uncertain(
@@ -456,7 +491,7 @@ export class SendIntentService {
       if (uncertain) {
         this.observeStage(uncertain, 'sending', 'uncertain');
         this.notify(uncertain);
-        return this.result(uncertain);
+        return { ...this.result(uncertain), ...(metaError ? { metaError } : {}) };
       }
       // The durable store failed after a possible network call. Never send again here.
       throw error;
@@ -478,12 +513,25 @@ export class SendIntentService {
     return duplicate ? 'duplicate_suppressed' : undefined;
   }
 
+  /** While a live turn owns its pacing timeline, retry scanning must not jump its pauses. */
+  async withLiveBatch<T>(batch: ReadonlyArray<{ intent: SendIntent }>, execute: () => Promise<T>): Promise<T> {
+    const ids = batch.map(({ intent }) => intent.id);
+    if (ids.some(id => this.liveBatchIntents.has(id))) throw new Error('Reply batch already has a live owner');
+    for (const id of ids) this.liveBatchIntents.add(id);
+    try {
+      return await execute();
+    } finally {
+      for (const id of ids) this.liveBatchIntents.delete(id);
+    }
+  }
+
   async dispatchDue(now = Date.now(), limit = 20): Promise<SendResult[]> {
     const ledger = this.options.memoryStore.getSendLedger();
     ledger.recoverInterrupted(now);
     const pending = ledger.due(now, limit);
     const results: SendResult[] = [];
     for (const intent of pending) {
+      if (this.liveBatchIntents.has(intent.id)) continue;
       results.push(await this.dispatch(intent.id, now));
     }
     return results;

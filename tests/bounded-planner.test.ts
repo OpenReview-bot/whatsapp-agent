@@ -23,6 +23,10 @@ const setup = () => {
   registry.register('brand', {
     name: 'order.lookup',
     kind: 'read',
+    // #439: customer-specific order read; the schema carries no contact identifier
+    // and the provider verifies order ownership for the workflow contact.
+    customerLane: 'chat_scoped',
+    scopeToChat: (input) => input,
     scope: 'orders:read',
     description: 'Look up verified customer order by public order reference',
     parameters: { type: 'OBJECT', properties: { orderId: { type: 'STRING' } }, required: ['orderId'] },
@@ -69,7 +73,7 @@ test('A05 model-selected two-step read and confirmed support write uses receipts
     goal: 'تتبع الطلب 441 وافتح تذكرة إذا متأخر',
     workflowId: 'work-441',
     allowedScopes: ['orders:read', 'tickets:write'],
-    allowWrites: true
+    allowWrites: true, lane: 'owner'
   });
   expect(result.status).toBe('completed');
   expect(result.reply).toContain('TICKET-55');
@@ -122,7 +126,7 @@ test('A05 uncertain write after timeout never repeats external execution on same
     goal: 'open ticket',
     workflowId: 'stable-441',
     allowedScopes: ['tickets:write'],
-    allowWrites: true
+    allowWrites: true, lane: 'owner'
   });
   expect((await run()).status).toBe('waiting_provider');
   expect((await run()).status).toBe('waiting_provider');
@@ -138,7 +142,7 @@ test('A05 stops when model gives invalid tool call or provider write lacks recei
     contactId: 'cust',
     goal: 'open ticket',
     allowedScopes: ['tickets:write'],
-    allowWrites: true
+    allowWrites: true, lane: 'owner'
   });
   expect(r.status).toBe('blocked');
   f.registry.register('brand', {
@@ -159,7 +163,7 @@ test('A05 stops when model gives invalid tool call or provider write lacks recei
     contactId: 'cust',
     goal: 'open ticket',
     allowedScopes: ['tickets:write'],
-    allowWrites: true
+    allowWrites: true, lane: 'owner'
   });
   expect(r2.status).toBe('waiting_provider');
   f.journal.close();

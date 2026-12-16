@@ -43,6 +43,10 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'disclosure': return isDisclosurePolicy(v);
       case 'reactions': return v === 'on' || v === 'off';
       case 'acknowledgements': return v === 'off' || v === 'reaction_preferred' || v === 'short_text_preferred';
+      case 'registerCheck': return v === 'off' || v === 'report' || v === 'fix';
+      case 'charsPerSecond': return numeric(v,1,200) && Number.isInteger(v);
+      case 'maxReplyLatencyMs': return numeric(v,0,120000);
+      case 'readReceipts': return typeof v === 'boolean';
       case 'temperature': return numeric(v,0,2);
       case 'minConfidence': return numeric(v,0,1);
       case 'simulateTypingDelay': return typeof v === 'boolean';

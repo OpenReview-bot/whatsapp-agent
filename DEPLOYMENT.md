@@ -72,4 +72,4 @@ Deploy directly from the prebuilt GHCR image (`ghcr.io/immamdouhaboammar/whatsap
    - `GEMINI_API_KEY`: Your Google Gemini API key (the image defaults to `GEMINI_PROVIDER=api_key`).
    - `AGENT_DASHBOARD_TOKEN`: Random secret (`>= 24` chars, e.g. `openssl rand -hex 32`) required because `HOST=0.0.0.0`.
    - `HOST=0.0.0.0`, `PORT=3000`, `DATA_DIR=/app/data`.
-4. **Reverse Proxy**: RepoCloud's HTTPS proxy forwards `X-Forwarded-Proto` and `X-Forwarded-Host`, which the server honors for `Secure` `HttpOnly` `SameSite=Strict` session cookies and same-origin requests. If using an additional custom domain, add it to `AGENT_ALLOWED_ORIGINS`.
+4. **Reverse Proxy**: RepoCloud's HTTPS proxy forwards `X-Forwarded-Proto` and `X-Forwarded-Host`. Set `AGENT_TRUSTED_PROXY=true` so the server honors them for `Secure` `HttpOnly` `SameSite=Strict` session cookies and same-origin requests; forwarded headers are ignored without it. The API pins the `Host` header to loopback and configured hosts — add the public domain to `AGENT_ALLOWED_ORIGINS` (or `AGENT_ALLOWED_HOSTS`) or requests under that hostname are rejected with 403.

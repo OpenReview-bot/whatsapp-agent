@@ -91,6 +91,8 @@ export const MAX_QR_CYCLES = 20;
 
 /** The provider operations used by this client, not the full Baileys API. */
 export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpdate' | 'requestPairingCode' | 'end'> & {
+  /** #331: optional so a provider without read receipts (and a test fake) can leave it out. */
+  readMessages?: (keys: Array<{ remoteJid: string; id: string; fromMe?: boolean }>) => Promise<void>;
   ev: Pick<WASocket['ev'], 'on' | 'removeAllListeners'>;
   authState: { creds: Pick<AuthenticationState['creds'], 'registered'> };
   user?: Pick<NonNullable<WASocket['user']>, 'id' | 'lid' | 'name'>;
@@ -1066,6 +1068,26 @@ export class WhatsAppSocketClient {
   /**
    * Sends a message to a WhatsApp chat with optional realistic typing delay
    */
+  /**
+   * #331: mark the customer's message read before the agent starts typing. Baileys sends `read` or
+   * `read-self` according to the account's own privacy setting, so an owner who turned blue ticks off
+   * keeps them off. A failure is logged and never blocks the reply.
+   */
+  async markRead(chatId: string, messageId: string): Promise<boolean> {
+    const generationAtEntry = this.socketGeneration;
+    const socketAtEntry = this.sock;
+    if (!socketAtEntry?.readMessages) return false;
+    const targetJid = this.transportJids.get(chatId) || chatId;
+    try {
+      await socketAtEntry.readMessages([{ remoteJid: targetJid, id: messageId, fromMe: false }]);
+      return true;
+    } catch (err) {
+      logEvent('warn', 'whatsapp_read_receipt_failed', { error: describeErrorDetail(err) });
+      this.assertCurrentSocket(socketAtEntry, generationAtEntry);
+      return false;
+    }
+  }
+
   async sendMessage(
     chatId: string,
     text: string,

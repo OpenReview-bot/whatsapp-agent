@@ -192,6 +192,8 @@ describe('Aggressive & Red-Team Behavioral Temporal Tests', () => {
       rawToolName: 'check_stock',
       description: 'Check live stock',
       risk: 'readOnly',
+      // #439: owner-classified public-catalog stock read, so it may execute in a customer turn.
+      customerLaneScope: 'public_catalog',
       requiresHumanApproval: false,
       inputSchema: { type: 'object', properties: { sku: { type: 'string' } } }
     }];
