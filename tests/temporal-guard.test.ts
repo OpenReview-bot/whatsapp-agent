@@ -258,6 +258,8 @@ describe('NowGuard Temporal Freshness & Real-Time Awareness', () => {
     registry.register('b1', {
       name: 'order.read',
       kind: 'read',
+      customerLane: 'chat_scoped',
+      scopeToChat: (input) => input,
       scope: 'orders:read',
       description: 'Read order',
       parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' } }, required: ['id'] },

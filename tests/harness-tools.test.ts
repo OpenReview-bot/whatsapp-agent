@@ -107,8 +107,8 @@ describe('Agentic Harness ToolRegistry', () => {
             text: '',
             functionCalls: [
               {
-                name: 'offer_lab.analyze_unit_economics',
-                args: { business: 'Tea', unit: 'cup', price: 10, planPerDay: 10 },
+                name: 'sales.catalog_search',
+                args: { query: 'tea' },
               },
             ],
           };
@@ -117,8 +117,8 @@ describe('Agentic Harness ToolRegistry', () => {
           text: JSON.stringify({
             action: 'reply',
             intent: 'general_faq',
-            replyText: 'Monthly revenue is projected at 3000.',
-            reasoning: 'Computed via offer_lab tool',
+            replyText: 'Catalog search completed for tea.',
+            reasoning: 'Searched via sales catalog tool',
             confidence: 0.95,
             simulatedDelayMs: 500,
           }),
@@ -136,7 +136,7 @@ describe('Agentic Harness ToolRegistry', () => {
         id: 'msg-harness-1',
         chatId: '201000000001@s.whatsapp.net',
         sender: '201000000001@s.whatsapp.net',
-        text: 'Check my tea unit economics at 10 per cup, 10 per day',
+        text: 'Do you sell tea?',
         timestamp: Date.now(),
         fromMe: false,
         isFromMe: false,
@@ -148,11 +148,14 @@ describe('Agentic Harness ToolRegistry', () => {
       memory.setChatMode(incomingMsg.chatId, 'autopilot');
       const result = await moderator.processInboundMessage(incomingMsg, { dryRun: true });
 
-      expect(declaredTools).toContain('offer_lab.analyze_unit_economics');
+      // #439: internal Offer-Lab reads stay out of the customer-lane manifest;
+      // public-catalog reads and approval-gated writes are still declared.
+      expect(declaredTools).not.toContain('offer_lab.analyze_unit_economics');
       expect(declaredTools).toContain('sales.catalog_search');
       expect(declaredTools).toContain('whatsapp.send_sticker');
       expect(result.decision.action).toBe('reply');
-      expect(result.decision.replyText).toContain('3000');
+      expect(result.decision.replyText).toContain('Catalog search completed');
+      expect((result.decision.externalToolCalls ?? []).filter((t) => t.decision === 'execute').map((t) => t.namespacedName)).toContain('sales.catalog_search');
       expect(turn).toBe(2);
     } finally {
       caps.close();

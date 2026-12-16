@@ -16,6 +16,8 @@ export type McpToolRisk = 'readOnly' | 'mutating';
 export interface McpToolPolicyOverride {
   risk?: McpToolRisk;
   requiresHumanApproval?: boolean;
+  /** #439: owner-declared customer-lane scoping for this external read tool. */
+  customerLaneScope?: 'chat_scoped' | 'public_catalog' | 'approval' | 'excluded';
 }
 
 export interface McpServerConfig {
@@ -48,7 +50,8 @@ export interface McpClientsConfig {
 function isToolPolicy(value: unknown): value is McpToolPolicyOverride {
   return isRecord(value)
     && (value.risk === undefined || value.risk === 'readOnly' || value.risk === 'mutating')
-    && (value.requiresHumanApproval === undefined || typeof value.requiresHumanApproval === 'boolean');
+    && (value.requiresHumanApproval === undefined || typeof value.requiresHumanApproval === 'boolean')
+    && (value.customerLaneScope === undefined || value.customerLaneScope === 'chat_scoped' || value.customerLaneScope === 'public_catalog' || value.customerLaneScope === 'approval' || value.customerLaneScope === 'excluded');
 }
 
 function isServerConfig(value: unknown): value is McpServerConfig {
@@ -76,6 +79,8 @@ export interface DiscoveredMcpTool {
   requiresHumanApproval: boolean;
   trust?: 'official' | 'untrusted';
   tier?: 2 | 5;
+  /** #439: proven customer-lane scoping; external MCP tools leave this unset (unproven). */
+  customerLaneScope?: 'chat_scoped' | 'public_catalog' | 'approval' | 'excluded' | 'unknown';
 }
 
 export interface McpToolCallResult {
@@ -178,25 +183,26 @@ function classifyToolRisk(
   server: McpServerConfig,
   rawName: string,
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean }
-): { risk: McpToolRisk; requiresHumanApproval: boolean } {
+): { risk: McpToolRisk; requiresHumanApproval: boolean; customerLaneScope?: McpToolPolicyOverride['customerLaneScope'] } {
   const override = server.tools?.[rawName];
   const requiresHumanApproval = Boolean(override?.requiresHumanApproval);
+  const customerLaneScope = override?.customerLaneScope;
 
   if (override?.risk === 'readOnly' || override?.risk === 'mutating') {
-    return { risk: override.risk, requiresHumanApproval };
+    return { risk: override.risk, requiresHumanApproval, customerLaneScope };
   }
 
   // Fail-closed: destructiveHint always wins over readOnlyHint.
   if (annotations?.destructiveHint === true) {
-    return { risk: 'mutating', requiresHumanApproval };
+    return { risk: 'mutating', requiresHumanApproval, customerLaneScope };
   }
   if (annotations?.readOnlyHint === true) {
-    return { risk: 'readOnly', requiresHumanApproval };
+    return { risk: 'readOnly', requiresHumanApproval, customerLaneScope };
   }
   if (server.defaultRisk === 'readOnly') {
-    return { risk: 'readOnly', requiresHumanApproval };
+    return { risk: 'readOnly', requiresHumanApproval, customerLaneScope };
   }
-  return { risk: 'mutating', requiresHumanApproval };
+  return { risk: 'mutating', requiresHumanApproval, customerLaneScope };
 }
 
 function buildNamespacedName(serverName: string, rawToolName: string): string {
@@ -352,7 +358,7 @@ export class McpClientManager {
               await client.connect(transport);
               const listed = await client.listTools();
               const discovered: DiscoveredMcpTool[] = (listed?.tools ?? []).map((t) => {
-                const { risk, requiresHumanApproval } = classifyToolRisk(server, t.name, t.annotations);
+                const { risk, requiresHumanApproval, customerLaneScope } = classifyToolRisk(server, t.name, t.annotations);
                 const namespacedName = buildNamespacedName(server.name, t.name);
                 return {
                   namespacedName,
@@ -361,7 +367,8 @@ export class McpClientManager {
                   description: t.description?.trim() || `External MCP tool ${t.name} from ${server.name}`,
                   inputSchema: t.inputSchema ?? { type: 'object', properties: {} },
                   risk,
-                  requiresHumanApproval
+                  requiresHumanApproval,
+                  customerLaneScope
                 };
               });
               conn.tools = discovered;
@@ -416,7 +423,9 @@ export class McpClientManager {
   async callTool(
     namespacedName: string,
     args: Record<string, unknown> = {},
-    options: { timeoutMs?: number; signal?: AbortSignal; brandId?: string } = {}
+    // #439: customerChatId marks a customer-lane call; external reads are approval-gated
+    // before execution there, so this only documents the lane for callers.
+    options: { timeoutMs?: number; signal?: AbortSignal; brandId?: string; customerChatId?: string } = {}
   ): Promise<McpToolCallResult> {
     const start = performance.now();
     const tool = this.getTool(namespacedName, options.brandId);

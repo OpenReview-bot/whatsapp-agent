@@ -1,5 +1,5 @@
-import type { ToolRegistry } from './tools';
-import { ContextTierEngine, type ContextDomain, type ContextLevel } from '../domain/context-tier-engine';
+import { CUSTOMER_LANE_REFUSAL, type ToolRegistry } from './tools';
+import { ContextTierEngine, parseContextUri, type ContextDomain, type ContextLevel } from '../domain/context-tier-engine';
 import type { MemoryStore } from '../domain/memory-store';
 import type { MemoryScope } from '../domain/enterprise-memory';
 import type { TrajectoryOutcome } from '../domain/experience-ledger';
@@ -10,6 +10,69 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isContextDomain(value: unknown): value is ContextDomain {
   return value === 'memory' || value === 'dossier' || value === 'fold' || value === 'experience';
+}
+
+/**
+ * #439 customer-lane binders: a chat-scoped read may only touch the current
+ * conversation's contact. Foreign identifiers are refused, missing ones are
+ * bound to the current chat, and brand-global experience data stays out.
+ */
+function bindFindToChat<T>(input: T, chatId: string): T {
+  if (!isRecord(input)) return input;
+  if (typeof input.chatId === 'string' && input.chatId !== chatId) {
+    throw new Error(`${CUSTOMER_LANE_REFUSAL}: context search names a different contact`);
+  }
+  const requested = Array.isArray(input.domains) ? input.domains.filter(isContextDomain) : undefined;
+  const scoped = (requested ?? ['memory', 'fold']).filter((d) => d === 'memory' || d === 'fold');
+  if (requested && scoped.length === 0) {
+    throw new Error(`${CUSTOMER_LANE_REFUSAL}: brand-global experience search is not available in the customer lane`);
+  }
+  return { ...input, chatId, domains: scoped.length > 0 ? scoped : ['memory', 'fold'] };
+}
+
+function bindUriToChat<T>(input: T, chatId: string): T {
+  if (!isRecord(input) || typeof input.uri !== 'string') return input;
+  let parsed: ReturnType<typeof parseContextUri>;
+  try {
+    parsed = parseContextUri(input.uri);
+  } catch {
+    return input; // malformed URIs fail in validation/execution, never resolve to data
+  }
+  if (parsed.domain === 'experience' || !parsed.chatId) {
+    throw new Error(`${CUSTOMER_LANE_REFUSAL}: brand-global context is not available in the customer lane`);
+  }
+  if (parsed.chatId !== chatId) {
+    throw new Error(`${CUSTOMER_LANE_REFUSAL}: context URI names a different contact`);
+  }
+  return input;
+}
+
+function bindMemoryHistoryToChat<T>(input: T, chatId: string): T {
+  if (!isRecord(input)) return input;
+  if (input.scope === 'brand' || input.scope === 'agent') {
+    throw new Error(`${CUSTOMER_LANE_REFUSAL}: brand/agent memory scope is not available in the customer lane`);
+  }
+  if (typeof input.scopeId === 'string' && input.scopeId.trim() !== chatId) {
+    throw new Error(`${CUSTOMER_LANE_REFUSAL}: memory history names a different contact`);
+  }
+  return { ...input, scopeId: chatId };
+}
+
+function bindFederatedToChat<T>(input: T, chatId: string): T {
+  if (!isRecord(input) || !Array.isArray(input.targets)) return input;
+  for (const target of input.targets) {
+    if (!isRecord(target)) continue;
+    if (target.scope === 'brand' || target.scope === 'agent') {
+      throw new Error(`${CUSTOMER_LANE_REFUSAL}: brand/agent memory scope is not available in the customer lane`);
+    }
+    if (typeof target.scopeId === 'string' && target.scopeId.trim() !== chatId) {
+      throw new Error(`${CUSTOMER_LANE_REFUSAL}: federated memory search names a different contact`);
+    }
+  }
+  return {
+    ...input,
+    targets: input.targets.map((t) => (isRecord(t) ? { ...t, scopeId: chatId } : t)),
+  };
 }
 
 function isTrajectoryOutcome(value: unknown): value is TrajectoryOutcome {
@@ -44,6 +107,8 @@ export function registerContextHarnessTools(
   registry.register(brandId, {
     name: 'context.find',
     kind: 'read',
+    customerLane: 'chat_scoped',
+    scopeToChat: bindFindToChat,
     scope: 'context:read',
     description: 'Search tiered context (memories, folds, experiences) with time-decay and hotness scoring, returning L0 abstracts and ctx:// URIs.',
     parameters: {
@@ -79,6 +144,8 @@ export function registerContextHarnessTools(
   registry.register(brandId, {
     name: 'context.abstract',
     kind: 'read',
+    customerLane: 'chat_scoped',
+    scopeToChat: bindUriToChat,
     scope: 'context:read',
     description: 'Read L0 1-line abstract for a ctx:// URI.',
     parameters: {
@@ -93,6 +160,8 @@ export function registerContextHarnessTools(
   registry.register(brandId, {
     name: 'context.overview',
     kind: 'read',
+    customerLane: 'chat_scoped',
+    scopeToChat: bindUriToChat,
     scope: 'context:read',
     description: 'Read L1 structured overview for a ctx:// URI.',
     parameters: {
@@ -107,6 +176,8 @@ export function registerContextHarnessTools(
   registry.register(brandId, {
     name: 'context.read',
     kind: 'read',
+    customerLane: 'chat_scoped',
+    scopeToChat: bindUriToChat,
     scope: 'context:read',
     description: 'Read L2 full detail for a ctx:// URI and record explicit read attribution.',
     parameters: {
@@ -121,6 +192,8 @@ export function registerContextHarnessTools(
   registry.register(brandId, {
     name: 'experience.recall',
     kind: 'read',
+    // #439: brand-global learnings span contacts; owner approval only in a customer turn.
+    customerLane: 'approval',
     scope: 'experience:read',
     description: 'Recall proven past resolution experiences weighted by empirical outcome success rate.',
     parameters: {
@@ -196,6 +269,8 @@ export function registerContextHarnessTools(
   registry.register(brandId, {
     name: 'context.memory_history',
     kind: 'read',
+    customerLane: 'chat_scoped',
+    scopeToChat: bindMemoryHistoryToChat,
     scope: 'context:read',
     description: 'Read immutable provenance audit history (ADD/UPDATE/DELETE) for enterprise memories in a scope.',
     parameters: {
@@ -227,6 +302,8 @@ export function registerContextHarnessTools(
   registry.register(brandId, {
     name: 'context.memory_search_federated',
     kind: 'read',
+    customerLane: 'chat_scoped',
+    scopeToChat: bindFederatedToChat,
     scope: 'context:read',
     description: 'Search across multiple memory scopes (contact, chat, agent, brand) within the same brand using salience-weighted RRF.',
     parameters: {
