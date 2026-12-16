@@ -1,3 +1,4 @@
+import type { CustomerTurnState } from './customer-state';
 export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
 export type PolicyEffect = 'allow' | 'require_approval' | 'deny';
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
@@ -182,6 +183,8 @@ export interface AgentDecision {
   registerFindings?: RegisterFinding[];
   /** #324: what the reply actually sounds like, for the drift indicator. */
   styleMetrics?: StyleMetrics;
+  /** #294: what this turn says about the customer, when the model stated it and it parsed. */
+  customerState?: CustomerTurnState;
 }
 
 /** #324: a deterministic read of a reply's voice. */

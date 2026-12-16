@@ -11,6 +11,7 @@ import { formatWhatsAppMessage } from '../domain/whatsapp-formatter';
 import { buildCustomerStyleProfile } from './customer-style-profile';
 import { checkBudget, describeTurnBudget, planTurnBudget } from './turn-budget';
 import { compilePersonaAnchor, computeStyleMetrics } from './persona-anchor';
+import { appendCustomerState, formatCustomerState, trajectory, type CustomerTurnState } from '../domain/customer-state';
 import { executeWithModelFallback } from './model-fallback';
 import { orchestrateModel, toRoutingTrace } from './model-orchestrator';
 import { formatMemoriesForPrompt } from '../domain/user-memory';
@@ -154,6 +155,12 @@ const GROUP_INTERVENTION_FIELD = `,
   "groupIntervention": null // للجروب بس، واحدة من دول بالظبط أو null: "correction" لو ردك بيصحح كلام عضو، "dispute" لو بتدخل في خلاف بين أعضاء أو بتاخد صف حد، "personal" لو بيلمس موضوع شخصي لعضو. أي قيمة غير null بتروح لصاحب الحساب كمسودة وما بتتبعتش في الجروب`;
 
 export class ModeratorAgent {
+  /**
+   * #294: this chat's recent customer states, per chat, in order. In memory on purpose for now: the
+   * durable column is the open item, and a restart only costs the direction, never a decision already
+   * taken. Bounded by appendCustomerState.
+   */
+  private readonly customerStates = new Map<string, CustomerTurnState[]>();
   private persona: ModeratorPersona;
   private policy: PolicyConfig;
   private dualMemoryManager?: DualMemoryManager;
@@ -523,6 +530,9 @@ ${commitmentsList}\n`;
       }
     }
 
+    // #294: where the customer is, from the last turns, right before the reply is written.
+    const customerStateLine = formatCustomerState(this.customerStates.get(message.chatId) ?? []);
+
     // #324: the voice, restated where the reply is actually written. The full persona stays in the
     // system instruction; this is the short behavioural reminder that survives a long history.
     const personaAnchor = compilePersonaAnchor({
@@ -564,7 +574,7 @@ ${quotedContextPrompt}
 ${formatUntrustedCustomerMessage(customerMessageText)}
 
 ${personaAnchor}
-
+${customerStateLine ? `\n${customerStateLine}\n` : ''}
 المطلوب منك:
 حلل الرسالة كإنسان موديرتور، وحدد النية (intent)، ومستوى الثقة، والرد الطبيعي المناسب جداً بالسياق.
 واستخرج أي حقائق جديدة أو التزامات ذكرها الطرفان لتحديث ملف جهة الاتصال التراكمي.
@@ -918,12 +928,20 @@ ${personaAnchor}
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Identity guardrail: the reply claimed to be human and is held for review]`.trim();
     }
 
+    // #294: record what this turn said about the customer, then let the direction floor the action.
+    const states = this.recordCustomerState(message.chatId, parsedDecision, message.timestamp ?? turnNowMs);
+    if (parsedDecision.customerState) {
+      parsedDecision.customerState = { ...parsedDecision.customerState, at: message.timestamp ?? turnNowMs };
+      parsedDecision.reasoning = `${parsedDecision.reasoning} [Customer state: ${trajectory(states)}]`.trim();
+    }
+
     // 3. Evaluate through Deterministic Permission Policy
     const evalResult = evaluatePermission({...this.policy,minConfidence:Math.max(this.policy.minConfidence,this.persona.minConfidence)}, {
       intent: parsedDecision.intent,
       confidence: parsedDecision.confidence,
       requestedAction: parsedDecision.action,
-      inboundText
+      inboundText,
+      customerStates: states
     });
 
     // #292: a group reply that corrects a member, steps into a dispute or touches a member's personal
@@ -1204,6 +1222,19 @@ ${personaAnchor}
   }
 
   /** #316: one mapping from parsed model output to a decision; output that did not parse is never sent. */
+  /**
+   * #294: this turn's customer state appended to the chat's bounded history. A turn that states nothing
+   * usable leaves the history alone rather than inventing a neutral turn.
+   */
+  private recordCustomerState(chatId: string, decision: AgentDecision, at: number): CustomerTurnState[] {
+    const existing = this.customerStates.get(chatId) ?? [];
+    const stated = decision.customerState;
+    if (!stated) return existing;
+    const next = appendCustomerState(existing, { ...stated, at });
+    this.customerStates.set(chatId, next);
+    return next;
+  }
+
   private toAgentDecision(
     parsed: ParsedModeratorOutput,
     context: { inboundText: string; routing: RoutingDecision; trace: string; externalToolCalls?: AgentDecision['externalToolCalls'] }
@@ -1244,7 +1275,9 @@ ${personaAnchor}
       contactStage: output.contactStage,
       groupIntervention: output.groupIntervention,
       modelRouting: context.routing,
-      externalToolCalls: context.externalToolCalls
+      externalToolCalls: context.externalToolCalls,
+      // #294: the state the model stated for this turn, stamped by the caller.
+      customerState: output.customerState
     };
   }
 

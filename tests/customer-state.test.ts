@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { parseModeratorDecision } from '../src/ai/moderator-decision';
 import {
   MAX_STATE_TURNS,
   appendCustomerState,
@@ -151,5 +152,29 @@ describe('the prompt summary (#294)', () => {
     expect(line).toContain('خصم 20%');
     expect(line).toContain('السعر شامل الشحن');
     expect(line).not.toContain('\n');
+  });
+});
+
+describe('the state the model states, through the decision parser (#294)', () => {
+  it('keeps a stated customer state on the parsed decision', () => {
+    const parsed = parseModeratorDecision(JSON.stringify({
+      action: 'reply', intent: 'general_faq', replyText: 'تمام', confidence: 0.9,
+      customerState: { pragmaticIntent: 'price_objection', affect: 'negative', intensity: 2, desire: 'خصم', evidence: ['غالي'] }
+    }));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.customerState?.pragmaticIntent).toBe('price_objection');
+    expect(parsed.value.customerState?.intensity).toBe(2);
+    expect(parsed.value.customerState?.evidence).toEqual(['غالي']);
+  });
+
+  it('drops an unreadable state and still parses the turn', () => {
+    const parsed = parseModeratorDecision(JSON.stringify({
+      action: 'reply', intent: 'general_faq', replyText: 'تمام', confidence: 0.9,
+      customerState: { pragmaticIntent: 'price_objection', affect: 'furious' }
+    }));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.customerState).toBeUndefined();
   });
 });

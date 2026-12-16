@@ -123,9 +123,21 @@ export function routingFloor(intent: PragmaticIntent, direction: Trajectory): Au
   return 'reply';
 }
 
-/** The more conservative of the two actions; a floor can never make an action less careful. */
+/**
+ * The more conservative of the two actions; a floor can never make an action less careful. It only
+ * governs what the agent does on its own: a turn already held, ignored or handed off is more careful
+ * than any floor, and the floor never turns a silent turn into a send.
+ */
 export function withFloor(action: AutonomyAction, floor: AutonomyAction): AutonomyAction {
+  if (action !== 'reply' && action !== 'act') return action;
   return CONSERVATIVE_RANK[floor] > CONSERVATIVE_RANK[action] ? floor : action;
+}
+
+/** The floor this series of turns sets, or undefined when there is nothing to read yet. */
+export function floorFor(states: readonly CustomerTurnState[]): AutonomyAction | undefined {
+  const last = states[states.length - 1];
+  if (!last) return undefined;
+  return routingFloor(last.pragmaticIntent, trajectory(states));
 }
 
 /** The two-line summary the next prompt carries, or '' when there is nothing to say yet. */

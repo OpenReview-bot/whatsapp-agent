@@ -78,3 +78,56 @@ describe('Permission Engine', () => {
     expect(ceiling.downgraded).toBe(true);
   });
 });
+
+const customerState = (affect: 'positive' | 'neutral' | 'negative', intensity: 0 | 1 | 2, pragmaticIntent: 'price_objection' | 'complaint' | 'purchase_intent') =>
+  ({ at: 1, pragmaticIntent, affect, intensity, beliefs: [], desire: null, nextStep: null, evidence: [] });
+
+describe('the customer-state floor in the permission path (#294)', () => {
+  const policy: PolicyConfig = {
+    version: 1,
+    defaultAction: 'reply',
+    minConfidence: 0.5,
+    rules: [{ id: 'faq_rule', intent: 'general_faq', effect: 'allow', action: 'reply' }]
+  };
+
+  it('holds a price objection while the customer is cooling off', () => {
+    const result = evaluatePermission(policy, {
+      intent: 'general_faq', confidence: 0.9, requestedAction: 'reply',
+      customerStates: [customerState('negative', 0, 'price_objection'), customerState('negative', 0, 'price_objection')]
+    });
+    expect(result.action).toBe('draft');
+    expect(result.downgraded).toBe(true);
+    expect(result.reason).toContain('customer_state_floor');
+  });
+
+  it('hands an escalating complaint to a human', () => {
+    const result = evaluatePermission(policy, {
+      intent: 'general_faq', confidence: 0.9, requestedAction: 'reply',
+      customerStates: [customerState('negative', 1, 'complaint'), customerState('negative', 2, 'complaint')]
+    });
+    expect(result.action).toBe('human');
+    expect(result.allowed).toBe(false);
+  });
+
+  it('leaves a warming purchase intent alone', () => {
+    const result = evaluatePermission(policy, {
+      intent: 'general_faq', confidence: 0.9, requestedAction: 'reply',
+      customerStates: [customerState('positive', 0, 'purchase_intent'), customerState('positive', 1, 'purchase_intent')]
+    });
+    expect(result.action).toBe('reply');
+    expect(result.downgraded).toBe(false);
+  });
+
+  it('changes nothing when the turn stated no state', () => {
+    const result = evaluatePermission(policy, { intent: 'general_faq', confidence: 0.9, requestedAction: 'reply' });
+    expect(result.action).toBe('reply');
+  });
+
+  it('never turns a silent or held turn into a send', () => {
+    const denied = evaluatePermission(
+      { ...policy, rules: [{ id: 'spam_rule', intent: 'general_faq', effect: 'deny', action: 'ignore' }] },
+      { intent: 'general_faq', confidence: 0.9, customerStates: [customerState('positive', 2, 'purchase_intent'), customerState('positive', 2, 'purchase_intent')] }
+    );
+    expect(denied.action).toBe('ignore');
+  });
+});
