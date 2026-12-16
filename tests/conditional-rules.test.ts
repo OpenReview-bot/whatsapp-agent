@@ -3,6 +3,7 @@ import {
   formatRuleBlock,
   injectedRules,
   parseConditionalRule,
+  parseRuleText,
   ruleTrace,
   rulesFromEnforcedRules,
   selectRules,
@@ -109,5 +110,50 @@ describe('migration adapter for existing enforced rules (#321)', () => {
     trace.rulesInjected.push('mutated');
     expect(selection.injected).not.toContain('mutated');
     expect(trace.rulesConsidered).toEqual(selection.considered);
+  });
+});
+
+describe('a condition written at the front of a stored rule (#321)', () => {
+  it('reads keywords from the marker', () => {
+    const parsed = parseRuleText('[when: استرجاع, refund] لا تذكر مدة الاسترجاع قبل مراجعة السياسة', 'wb-1');
+    expect(parsed.condition).toEqual({ always: false, keywords: ['استرجاع', 'refund'] });
+    expect(parsed.action).toBe('لا تذكر مدة الاسترجاع قبل مراجعة السياسة');
+  });
+
+  it('reads an intent from the marker, and both together', () => {
+    expect(parseRuleText('[when: intent=financial_transaction] لا تطلب تحويل', 'wb-2').condition).toEqual({
+      always: false,
+      intents: ['financial_transaction']
+    });
+    expect(parseRuleText('[when: intent=Financial_Transaction, خصم] نص', 'wb-3').condition).toEqual({
+      always: false,
+      intents: ['financial_transaction'],
+      keywords: ['خصم']
+    });
+  });
+
+  it('keeps a rule with no marker exactly as it was, always on', () => {
+    const plain = parseRuleText('لا تخترع أسعاراً', 'wb-4');
+    expect(plain).toEqual({ id: 'wb-4', action: 'لا تخترع أسعاراً', condition: { always: true } });
+  });
+
+  it('treats an unreadable marker as an always-on rule, so a typo never hides a rule', () => {
+    expect(parseRuleText('[when: ] نص القاعدة', 'wb-5')).toEqual({
+      id: 'wb-5', action: '[when: ] نص القاعدة', condition: { always: true }
+    });
+    expect(parseRuleText('[when: ,] نص', 'wb-6').condition).toEqual({ always: true });
+    expect(parseRuleText('[when: always] نص', 'wb-7')).toEqual({
+      id: 'wb-7', action: 'نص', condition: { always: true }
+    });
+  });
+
+  it('injects a conditional stored rule only for a turn it bears on', () => {
+    const rules = rulesFromEnforcedRules([
+      '[when: استرجاع] لا تذكر مدة الاسترجاع',
+      '[when: intent=financial_transaction] لا تطلب تحويل قبل التأكيد'
+    ]);
+    expect(selectRules(rules, { text: 'عايز استرجاع' }).injected).toEqual(['wb-1']);
+    expect(selectRules(rules, { text: 'هحول الفلوس', intent: 'financial_transaction' }).injected).toEqual(['wb-2']);
+    expect(selectRules(rules, { text: 'صباح الخير' }).injected).toEqual([]);
   });
 });

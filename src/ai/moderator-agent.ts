@@ -533,7 +533,9 @@ ${commitmentsList}\n`;
       }
       // Tier 1 & Tier 3: Enforced rules and owner-approved best practices for system instruction
       // #321: the rules are matched per turn, so the block carries only what applies; a workbook of
-      // always-on rules matches everything and the block is byte-identical to the old one.
+      // always-on rules matches everything and the block is byte-identical to the old one. The prompt
+      // is built before the model names an intent, so a rule conditioned on an intent cannot match
+      // here and only keyword conditions do; the trace shows exactly what was matched.
       const turnRules = rulesFromEnforcedRules(this.dualMemoryManager.getWorkbook().enforcedRules);
       ruleSelection = selectRules(turnRules, { text: inboundText });
       const enforcedRules = formatRuleBlock(turnRules, ruleSelection);

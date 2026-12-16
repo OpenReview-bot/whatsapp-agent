@@ -112,12 +112,59 @@ export function injectedRules(rules: readonly ConditionalRule[], selection: Rule
 }
 
 /**
- * Migration adapter for #321: an existing enforced rule becomes an always-on rule with a stable id, so
- * a workbook that only has always-on rules keeps the prompt it has today. The text is kept verbatim
- * (no trimming, no dropping) so the block stays byte-identical to the one it replaces.
+ * The owner writes a condition at the front of a rule:
+ *
+ *   [when: استرجاع, refund] لا تذكر مدة الاسترجاع قبل مراجعة السياسة
+ *   [when: intent=financial_transaction] لا تطلب تحويل قبل تأكيد الطلب
+ *   [when: always] ...   (or no marker at all, which means always)
+ *
+ * A bare word is a keyword on the customer's message; `intent=` names a moderator intent. Anything the
+ * owner writes that this cannot read stays an always-on rule, which is what the rule was before, so a
+ * typo can only make a rule apply more often, never disappear.
+ */
+const WHEN_PREFIX = /^\[when:\s*([^\]]*)\]\s*([\s\S]*)$/i;
+const MAX_MARKER_TOKENS = 12;
+
+/** The rule a stored line describes, keeping its text verbatim when it carries no usable marker. */
+export function parseRuleText(text: string, id: string): ConditionalRule {
+  const match = WHEN_PREFIX.exec(text);
+  const marker = match?.[1] ?? '';
+  const action = (match?.[2] ?? '').trim();
+  if (!match || !action) return { id, action: text, condition: { always: true } };
+  const keywords: string[] = [];
+  const intents: string[] = [];
+  let always = false;
+  for (const raw of marker.split(',').slice(0, MAX_MARKER_TOKENS)) {
+    const token = raw.trim();
+    if (!token) continue;
+    const intent = /^intent\s*=\s*(.+)$/i.exec(token);
+    if (intent) {
+      intents.push((intent[1] ?? '').trim().toLowerCase().slice(0, 80));
+      continue;
+    }
+    if (token.toLowerCase() === 'always') {
+      always = true;
+      continue;
+    }
+    keywords.push(token.toLowerCase().slice(0, 80));
+  }
+  const condition: RuleCondition = {
+    always,
+    ...(intents.length > 0 ? { intents } : {}),
+    ...(keywords.length > 0 ? { keywords } : {})
+  };
+  const usable = always || intents.length > 0 || keywords.length > 0;
+  return usable ? { id, action, condition } : { id, action: text, condition: { always: true } };
+}
+
+/**
+ * Migration adapter for #321: an existing enforced rule becomes a typed rule with a stable id, reading
+ * a condition marker when the owner wrote one and staying always-on when they did not. A workbook of
+ * plain rules keeps the text verbatim (no trimming, no dropping) so its block stays byte-identical to
+ * the one it replaces.
  */
 export function rulesFromEnforcedRules(rules: readonly string[]): ConditionalRule[] {
-  return rules.map((rule, index) => ({ id: `wb-${index + 1}`, action: rule, condition: { always: true } }));
+  return rules.map((rule, index) => parseRuleText(rule, `wb-${index + 1}`));
 }
 
 /** The enforced-rule block built from the rules this turn actually gets, in selection order. */
