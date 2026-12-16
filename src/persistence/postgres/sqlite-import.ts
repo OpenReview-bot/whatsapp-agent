@@ -50,7 +50,12 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('followups', 'engagement_optouts',
     ['brand_id','contact_id','created_at'], ['brand_id','contact_id']),
   table('quality', 'agent_evaluations',
-    ['brand_id','scenario_id','intent','resolved','supported','missing_source','question_hash','created_at'], ['brand_id','scenario_id'])
+    ['brand_id','scenario_id','intent','resolved','supported','missing_source','question_hash','created_at'], ['brand_id','scenario_id']),
+  // #454: receipts migrate with the data so the 24h replay window survives
+  // the cutover instead of re-executing writes clients already made.
+  table('main', 'idempotency_receipts',
+    ['scope','idempotency_key','request_hash','state','status_code','response_json','chat_id','reserved_at','created_at','expires_at'],
+    ['scope','idempotency_key'])
 ];
 
 export interface ImportManifest {
@@ -113,7 +118,8 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   customer_cases: ['updated_at'],
   engagement_triggers: ['due_at','updated_at'],
   engagement_optouts: ['created_at'],
-  agent_evaluations: ['resolved','supported','created_at']
+  agent_evaluations: ['resolved','supported','created_at'],
+  idempotency_receipts: ['status_code','reserved_at','created_at','expires_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {

@@ -160,6 +160,11 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   crm_tags: none('tag names'),
   crm_webhook_deliveries: none('webhook delivery results'),
   crm_webhook_endpoints: none('webhook settings'),
+  // Stored API responses can carry the contact's own words (a sent text, a
+  // created dossier), so receipts about a contact export and erase with
+  // them; receipts with no chat_id (API keys, webhooks, tags) hold no
+  // contact data and never match.
+  idempotency_receipts: { kind: 'contact', columns: cols('chat_id') },
   data_subject_erasures: none('the erasure audit itself: a hashed number and a date'),
   schema_migrations: none('schema versions'),
   // agent-followups.sqlite

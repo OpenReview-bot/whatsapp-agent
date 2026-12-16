@@ -16,6 +16,7 @@ import { InboundJobLedger, type InboundJob, type InboundMessageOptions } from '.
 import { BroadcastStore } from './broadcast-store';
 import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
+import { IdempotencyReceiptStore } from './idempotency-receipts';
 import { scrubCredentials } from './learning-memory';
 import { validateReadOnlySql } from './sql-guardrail';
 import type {
@@ -242,6 +243,7 @@ export class SqliteStore {
   private broadcastStore: BroadcastStore;
   private metaTemplateStore: MetaTemplateStore;
   private crmStore: CrmStore;
+  private idempotencyReceipts: IdempotencyReceiptStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
 
   constructor(options: SqliteStoreOptions = {}) {
@@ -268,6 +270,7 @@ export class SqliteStore {
       this.broadcastStore = new BroadcastStore(this.db, options.brandId);
       this.metaTemplateStore = new MetaTemplateStore(this.db);
       this.crmStore = new CrmStore(this.db, options.brandId);
+      this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
       this.db.close();
@@ -1017,6 +1020,10 @@ export class SqliteStore {
 
   getCrmStore(): CrmStore {
     return this.crmStore;
+  }
+
+  getIdempotencyReceipts(): IdempotencyReceiptStore {
+    return this.idempotencyReceipts;
   }
 
   /** Read-side handle for the durable inbound work ledger. */
