@@ -37,7 +37,7 @@ export function readRuntimeAttachClientConfig(env: Readonly<Record<string, strin
   };
 }
 
-function attachFetch(config: RuntimeAttachClientConfig) {
+function attachFetch(config: RuntimeAttachClientConfig, writeGrant?: string) {
   const pinned = new X509Certificate(config.certificate);
   const origin = 'https://127.0.0.1:' + config.port;
   return async (input: string | URL, init?: RequestInit): Promise<Response> => {
@@ -49,6 +49,8 @@ function attachFetch(config: RuntimeAttachClientConfig) {
     headers.set('Authorization', 'Bearer ' + config.token);
     headers.set('x-runtime-id', config.runtimeId);
     headers.set('x-runtime-protocol-version', '1');
+    headers.delete('x-runtime-write-grant');
+    if (writeGrant && url.pathname === READ_MCP_PATH) headers.set('x-runtime-write-grant', writeGrant);
     const timeout = AbortSignal.timeout(10_000);
     try {
       const options: RequestInit & { tls: { ca: string; rejectUnauthorized: boolean; checkServerIdentity: (host: string, peer: PeerCertificate) => Error | undefined } } = {
@@ -81,7 +83,7 @@ function attachFailure(status: number): string {
   return 'UNAVAILABLE';
 }
 
-export async function verifyRuntimeAttach(config: RuntimeAttachClientConfig): Promise<void> {
+async function negotiateRuntimeAttach(config: RuntimeAttachClientConfig): Promise<string | undefined> {
   const scope = config.write ? 'runtime:attach:write' : 'runtime:attach';
   const response = await attachFetch(config)('https://127.0.0.1:' + config.port + '/internal/runtime/v1/attach', {
     method: 'POST',
@@ -97,13 +99,22 @@ export async function verifyRuntimeAttach(config: RuntimeAttachClientConfig): Pr
   if (!('grants' in result) || !Array.isArray(result.grants) || result.grants.length !== 1 || result.grants[0] !== scope) {
     throw new Error('FORBIDDEN: runtime grant mismatch');
   }
+  if (!config.write) return undefined;
+  if (!('writeGrant' in result) || typeof result.writeGrant !== 'string' || !/^[A-Za-z0-9_-]{43}[.][A-Za-z0-9_-]{43}$/.test(result.writeGrant)) {
+    throw new Error('FORBIDDEN: missing runtime write grant proof');
+  }
+  return result.writeGrant;
+}
+
+export async function verifyRuntimeAttach(config: RuntimeAttachClientConfig): Promise<void> {
+  await negotiateRuntimeAttach(config);
 }
 
 export async function createAttachedMcpRuntime(config: RuntimeAttachClientConfig) {
-  await verifyRuntimeAttach(config);
+  const writeGrant = await negotiateRuntimeAttach(config);
   const remote = new Client({ name: 'whatsapp-runtime-attach', version: '1.0.0' });
   const transport = new StreamableHTTPClientTransport(new URL('https://127.0.0.1:' + config.port + READ_MCP_PATH), {
-    fetch: attachFetch(config),
+    fetch: attachFetch(config, writeGrant),
     requestInit: { redirect: 'error' },
   });
   try {

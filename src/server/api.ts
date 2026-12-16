@@ -2003,12 +2003,15 @@ export function createApiServer(deps: ApiDependencies): Hono {
   // The attach credential grants only core owner reads. Existing read-only annotations
   // also cover model calls, arbitrary SQL and administrative data; they are not grants.
   // #200: an owner who opted into writes gets the two delivery tools as well; everything else stays read-only.
-  const attachWrite = process.env.RUNTIME_ATTACH_WRITE === '1';
-  deps.registerRuntimeReadMcp?.(createMcpHttpHandler({
+  const attachHandler = (write: boolean) => createMcpHttpHandler({
     ...mcpDeps,
-    readOnly: !attachWrite,
-    allowedTools: new Set(runtimeAttachAllowedTools(attachWrite)),
-  }));
+    readOnly: !write,
+    runtimeAttached: true,
+    allowedTools: runtimeAttachAllowedTools(write),
+  });
+  const attachReadHandler = attachHandler(false);
+  const attachWriteHandler = attachHandler(true);
+  deps.registerRuntimeReadMcp?.((request, write) => (write ? attachWriteHandler : attachReadHandler)(request));
 
   return app;
 }

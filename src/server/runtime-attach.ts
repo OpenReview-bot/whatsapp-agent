@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { ProcessLifecycleCoordinator } from './lifecycle';
 
@@ -8,7 +8,7 @@ const ATTACH_PATH = '/internal/runtime/v1/attach';
 const ATTACH_SCOPE = 'runtime:attach';
 const ATTACH_WRITE_SCOPE = 'runtime:attach:write';
 export const READ_MCP_PATH = '/internal/runtime/v1/mcp';
-export type RuntimeReadMcpHandler = (request: Request) => Promise<Response>;
+export type RuntimeReadMcpHandler = (request: Request, write: boolean) => Promise<Response>;
 
 export interface RuntimeAttachConfig {
   token: string;
@@ -85,6 +85,15 @@ export function startRuntimeAttachGateway(
   validateConfig(config, true);
   const expected = digest(config.token);
   const runtimeId = config.runtimeId;
+  if (config.write && !config.tls) throw new Error('Runtime attach writes require the pinned TLS listener');
+  // Each gateway has a fresh, private signing key. The shared attach credential
+  // alone grants reads; writes require a proof issued by explicit negotiation.
+  const grantKey = randomBytes(32);
+  const sign = (nonce: string) => createHmac('sha256', grantKey).update(`${runtimeId}:${ATTACH_WRITE_SCOPE}:${nonce}`).digest('base64url');
+  const validWriteGrant = (proof: string): boolean => {
+    const match = /^([A-Za-z0-9_-]{43})[.]([A-Za-z0-9_-]{43})$/.exec(proof);
+    return Boolean(match?.[1] && match[2] && timingSafeEqual(digest(match[2]), digest(sign(match[1]))));
+  };
   return Bun.serve({
     hostname: '127.0.0.1',
     port: config.port,
@@ -120,7 +129,10 @@ export function startRuntimeAttachGateway(
         if (request.headers.get('x-runtime-id') !== runtimeId) return denial(403, 'FORBIDDEN');
         if (request.headers.get('x-runtime-protocol-version') !== String(PROTOCOL_VERSION)) return denial(409, 'VERSION_MISMATCH');
         if (!isReady()) return denial(503, 'UNAVAILABLE');
-        return readMcp(request);
+        const proof = request.headers.get('x-runtime-write-grant');
+        const write = config.write === true && proof !== null && validWriteGrant(proof);
+        if (proof !== null && !write) return denial(403, 'FORBIDDEN');
+        return readMcp(request, write);
       }
       let body: unknown;
       try {
@@ -146,6 +158,10 @@ export function startRuntimeAttachGateway(
       if (body.runtimeId !== runtimeId || !granted) return denial(403, 'FORBIDDEN');
       if (body.protocolVersion !== PROTOCOL_VERSION) return denial(409, 'VERSION_MISMATCH');
       if (!isReady()) return denial(503, 'UNAVAILABLE');
+      if (granted === ATTACH_WRITE_SCOPE) {
+        const nonce = randomBytes(32).toString('base64url');
+        return reply(200, { runtimeId, protocolVersion: PROTOCOL_VERSION, grants: [granted], writeGrant: `${nonce}.${sign(nonce)}` });
+      }
       return reply(200, { runtimeId, protocolVersion: PROTOCOL_VERSION, grants: [granted] });
     },
   });
@@ -161,8 +177,8 @@ export async function bootWithRuntimeAttach<T>(
   if (!config) return boot();
   let ready = false;
   let readMcp: RuntimeReadMcpHandler | undefined;
-  const server = startRuntimeAttachGateway(config, () => ready, (request) =>
-    readMcp ? readMcp(request) : Promise.resolve(denial(503, 'UNAVAILABLE')));
+  const server = startRuntimeAttachGateway(config, () => ready, (request, write) =>
+    readMcp ? readMcp(request, write) : Promise.resolve(denial(503, 'UNAVAILABLE')));
   const stop = async () => {
     ready = false;
     await server.stop(true);
