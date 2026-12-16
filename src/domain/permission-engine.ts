@@ -123,6 +123,7 @@ export function evaluatePermission(
 export interface McpToolPermissionInput {
   agentMode: AgentMode;
   risk: 'readOnly' | 'mutating';
+  /** true: always hold. false: the server config opted this tool out by name. Absent: fail closed. */
   requiresHumanApproval?: boolean;
   /** #439: 'customer' on customer-triggered turns; owner turns keep the legacy read policy. */
   lane?: 'customer' | 'owner';
@@ -165,8 +166,14 @@ export function evaluateMcpToolPermission(input: McpToolPermissionInput): McpToo
     return { decision: 'require_approval', reason: 'copilot_mutating_approval_required' };
   }
 
-  if (input.requiresHumanApproval) {
-    return { decision: 'require_approval', reason: 'tool_requires_human_approval' };
+  // #440: fail closed. A mutating external tool executes only when its server config opted
+  // out by name; an unflagged mutating tool is what a prompt injection would reach for, so it
+  // holds for approval instead of running on autopilot.
+  if (input.requiresHumanApproval !== false) {
+    return {
+      decision: 'require_approval',
+      reason: input.requiresHumanApproval === true ? 'tool_requires_human_approval' : 'mutating_tool_requires_approval_by_default'
+    };
   }
 
   return { decision: 'execute', reason: 'autopilot_mutating_allowed' };
