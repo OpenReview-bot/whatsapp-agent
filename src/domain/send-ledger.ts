@@ -493,6 +493,15 @@ export class SendLedger {
     });
   }
 
+  /** The durable first bubble anchors the inbound message answered by this batch. */
+  batchFirst(id: string): SendIntent | undefined {
+    const intent = this.getIntent(id);
+    if (!intent?.batchId) return undefined;
+    const row = this.db.prepare('SELECT * FROM send_intents WHERE batch_id=? AND batch_ordinal=0 LIMIT 1')
+      .get(intent.batchId);
+    return row ? this.rowToIntent(row) : undefined;
+  }
+
   /** WA-015: the batch part that must finish before this one may dispatch. */
   batchPredecessor(id: string): SendIntent | undefined {
     const intent = this.getIntent(id);

@@ -617,6 +617,42 @@ export class MetaCloudApi {
   }
 
   /**
+   * #331: mark the customer's message read before the reply. Meta answers with a plain success body
+   * rather than a message id, and a failure here must never hold the reply, so this reports a boolean.
+   */
+  async markRead(messageId: string): Promise<boolean> {
+    if (typeof messageId !== 'string' || !META_MESSAGE_ID.test(messageId)) return false;
+    return this.post({ messaging_product: 'whatsapp', status: 'read', message_id: messageId });
+  }
+
+  /**
+   * #331: mark the inbound message read and show typing. Meta expires it after 25 seconds or when the
+   * message is sent, so the caller asks for it per bubble rather than once per turn.
+   */
+  async sendTypingIndicator(messageId: string): Promise<boolean> {
+    if (typeof messageId !== 'string' || !META_MESSAGE_ID.test(messageId)) return false;
+    return this.post({ messaging_product: 'whatsapp', status: 'read', message_id: messageId, typing_indicator: { type: 'text' } });
+  }
+
+  /** A best-effort control call: the reply does not depend on it, so a failure is reported, not thrown. */
+  private async post(body: unknown): Promise<boolean> {
+    const { graphVersion, phoneNumberId, accessToken } = this.options.config;
+    const url = `https://graph.facebook.com/${graphVersion}/${phoneNumberId}/messages`;
+    try {
+      const response = await this.fetcher(url, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000)
+      });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * #417: lists the WABA's message templates for lifecycle sync. Pagination
    * follows the opaque cursor on this same endpoint; the provider's
    * paging.next URL is never followed, so the access token only ever goes
