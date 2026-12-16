@@ -26,6 +26,7 @@ import type { SSEBroadcaster } from './sse';
 import type { FableFunnelEngine } from '../funnel';
 import { createDefaultFunnelEngine } from '../funnel/default-engine';
 import { registerDashboardAuth, isAppOwnerSession } from './dashboard-auth';
+import { evaluateHostPinning, resolveHostPinningConfig, type HostPinningConfig } from './host-pinning';
 import { registerTeamCoordinatorApprovalPreviewRoutes } from './team-coordinator-approval-preview-routes';
 import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
 import { registerTeamCoordinatorHostRoutes, type ProductionHostState } from './team-coordinator-host-routes';
@@ -69,18 +70,15 @@ import type { SalesPipelineStore } from '../sales/pipeline-store';
 import { registerFablePatchRoutes } from './fable-patch-routes';
 import type { FablePatchConfig, FablePatchDocument } from '../domain/fable-patch';
 
-const allowedOrigins = new Set(['http://localhost:3000','http://127.0.0.1:3000','http://localhost:5173','http://127.0.0.1:5173',...((process.env.AGENT_ALLOWED_ORIGINS??'').split(',').map(v=>v.trim()).filter(Boolean))]);
-const trustedOrigin=(origin:string)=>allowedOrigins.has(origin);
-
-function getEffectiveRequestOrigin(c: Context): string {
-  const reqUrl = new URL(c.req.url);
-  const forwardedProto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
-  const forwardedHost = c.req.header('x-forwarded-host')?.split(',')[0]?.trim();
-  const proto = forwardedProto === 'https' || forwardedProto === 'http'
-    ? forwardedProto
-    : reqUrl.protocol.replace(':', '');
-  const host = forwardedHost || c.req.header('host') || reqUrl.host;
-  return `${proto}://${host}`;
+function effectiveOriginFor(c: Context, hostPinning: HostPinningConfig): string {
+  const result = evaluateHostPinning(
+    { url: c.req.url, header: (name) => c.req.header(name) },
+    hostPinning,
+  );
+  // The host-pinning middleware rejects unpinned hosts before any route or
+  // origin check runs; a failed evaluation here can only mean the request
+  // never reaches a handler, so fall back to the transport origin.
+  return result.ok ? result.effectiveOrigin : new URL(c.req.url).origin;
 }
 
 // A short heartbeat survives reverse proxies that drop idle HTTP streams after 10 seconds.
@@ -102,6 +100,10 @@ export interface ApiDependencies {
   fablePatchPlanner?: (brief: string, current?: FablePatchConfig) => Promise<FablePatchDocument>;
   funnelEngine?: FableFunnelEngine;
   dashboardToken?: string;
+  /** #442 host pinning overrides; default to AGENT_ALLOWED_HOSTS / AGENT_TRUSTED_PROXY / HOST env. */
+  allowedHosts?: string[];
+  trustedProxy?: boolean;
+  bindHost?: string;
   teamCoordinatorDigest?: TeamCoordinatorDigestRoutes;
   /** Opt-in browser context; uses the same owner mapping as the digest and catalog. */
   teamCoordinatorContext?: boolean;
@@ -224,6 +226,32 @@ export function createApiServer(deps: ApiDependencies): Hono {
   // responses instead of silently creating an engine.
   const funnelEngine = deps.funnelDisabled ? undefined : (deps.funnelEngine ?? createDefaultFunnelEngine());
 
+  // #442: pin Host before anything else can act on the request. Only loopback
+  // and operator-configured hosts reach the API in any mode, so a rebound
+  // foreign origin cannot match itself into a same-origin pass below.
+  const dashboardToken = deps.dashboardToken ?? '';
+  const hostPinning = resolveHostPinningConfig(process.env, {
+    dashboardToken,
+    allowedHosts: deps.allowedHosts,
+    trustedProxy: deps.trustedProxy,
+    bindHost: deps.bindHost,
+  });
+  const trustedOrigin = (origin: string) => hostPinning.allowedOrigins.has(origin);
+  const getEffectiveRequestOrigin = (c: Context) => effectiveOriginFor(c, hostPinning);
+  app.use('*', async (c, next) => {
+    const result = evaluateHostPinning(
+      { url: c.req.url, header: (name) => c.req.header(name) },
+      hostPinning,
+    );
+    if (!result.ok) {
+      logEvent('warn', 'host_pinning_rejected', { reason: result.reason });
+      c.header('Cache-Control', 'no-store');
+      return c.json({ error: 'Forbidden host' }, 403);
+    }
+    await next();
+    return undefined;
+  });
+
   // Only configured origins may issue browser mutations or read cross-origin API responses.
   // CLI/service callers without a browser Origin remain supported; bind the server to loopback by default.
   app.use('*',async(c,next)=>{
@@ -233,8 +261,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     return undefined;
   });
   app.use('*', cors({origin:(origin,c)=>trustedOrigin(origin)||origin===getEffectiveRequestOrigin(c)?origin:''}));
-  const dashboardToken = deps.dashboardToken ?? '';
-  const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken);
+  const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken, hostPinning);
   if (deps.teamCoordinatorProductionHost) registerTeamCoordinatorHostRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorProductionHost, getEffectiveRequestOrigin);
   registerCeoExecutiveSettingsRoutes(
     app,

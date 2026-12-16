@@ -1,6 +1,7 @@
 import { resolveGeminiProviderConfig } from './ai/provider-config';
 import { formatMessagingLimit, metaNextActionText, type MetaPhoneHealth } from './transport/meta-error';
 import { MetaCloudTransportError } from './transport/meta-cloud-api';
+import { resolveHostPinningConfig } from './server/host-pinning';
 
 export type CheckLevel = 'pass' | 'warn' | 'fail';
 export interface DoctorCheck {
@@ -228,6 +229,23 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
     const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host.toLowerCase());
     if (!loopback && token.length < 24) {
       add({ id: 'dashboard-auth', section: 'live', level: 'fail', label: 'Non-loopback HOST without a strong AGENT_DASHBOARD_TOKEN', detail: 'Use a random token of at least 24 characters, for example `openssl rand -hex 32`.' });
+    }
+
+    // #442: host pinning admits loopback and configured hosts only. Surface
+    // configurations that would reject legitimate traffic or weaken the pin.
+    try {
+      const pinning = resolveHostPinningConfig(probes.env);
+      if (pinning.trustedProxy && token.length < 24) {
+        add({ id: 'host-pinning', section: 'live', level: 'fail', label: 'AGENT_TRUSTED_PROXY=true without a strong AGENT_DASHBOARD_TOKEN', detail: 'A trusted proxy exposes the API beyond loopback; startup refuses this combination. Set a random token of at least 24 characters.' });
+      } else if (pinning.trustedProxy && pinning.rules.length === 0) {
+        add({ id: 'host-pinning', section: 'live', level: 'warn', label: 'Trusted-proxy mode with no pinned public host', detail: 'Forwarded hosts other than loopback will be rejected. Set AGENT_ALLOWED_HOSTS or AGENT_ALLOWED_ORIGINS to the public host.' });
+      } else if (!loopback && pinning.rules.length === 0) {
+        add({ id: 'host-pinning', section: 'live', level: 'warn', label: 'Non-loopback HOST with no pinned public host', detail: 'Requests by public hostname will be rejected by host pinning (IP-literal access still works with a token). Set AGENT_ALLOWED_HOSTS or AGENT_ALLOWED_ORIGINS to the public host.' });
+      } else {
+        add({ id: 'host-pinning', section: 'live', level: 'pass', label: pinning.trustedProxy ? 'Host pinning on, trusted-proxy mode' : 'Host pinning on' });
+      }
+    } catch (err) {
+      add({ id: 'host-pinning', section: 'live', level: 'fail', label: 'Invalid host-pinning configuration', detail: printable(err instanceof Error ? err.message : String(err)) });
     }
 
     if (probes.checkExternalMcp) {
