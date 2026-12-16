@@ -1,4 +1,5 @@
 import { decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
+import { formatRuleBlock, ruleTrace, rulesFromEnforcedRules, selectRules, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
 import { evaluatePermission } from '../domain/permission-engine';
@@ -522,6 +523,8 @@ ${commitmentsList}\n`;
     let notebookPrompt = '';
     let localTacticsPrompt = '';
     let workbookRulesPrompt = '';
+    // #321: which rules this turn was matched against and which were injected, recorded on the decision.
+    let ruleSelection: RuleSelection = { considered: [], injected: [] };
 
     if (this.dualMemoryManager) {
       const nbContext = this.dualMemoryManager.getActiveContextForPrompt(message.chatId);
@@ -529,7 +532,11 @@ ${commitmentsList}\n`;
         notebookPrompt = `\n📌 الذاكرة التراكمية وسياق الدفتر (Notebook Context - سياق غير مؤكد / Unverified Context):\n${nbContext}\n`;
       }
       // Tier 1 & Tier 3: Enforced rules and owner-approved best practices for system instruction
-      const enforcedRules = this.dualMemoryManager.getEnforcedRulesForPrompt();
+      // #321: the rules are matched per turn, so the block carries only what applies; a workbook of
+      // always-on rules matches everything and the block is byte-identical to the old one.
+      const turnRules = rulesFromEnforcedRules(this.dualMemoryManager.getWorkbook().enforcedRules);
+      ruleSelection = selectRules(turnRules, { text: inboundText });
+      const enforcedRules = formatRuleBlock(turnRules, ruleSelection);
       const approvedPractices = this.dualMemoryManager.getApprovedPracticesForPrompt(inboundText);
       const sysSections: string[] = [];
       if (enforcedRules) {
@@ -825,6 +832,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
           routing,
           trace: `${routingTrace}${toolSummary}`,
           externalToolCalls: loopResult.toolTrace,
+          ruleSelection,
         });
         // #334: the tool loop's answer is held to the same budget. It is not retried here: a second
         // loop could call the tools again, so the overage is recorded for the owner instead.
@@ -897,6 +905,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
           inboundText,
           routing,
           trace: `[Jev: ${routing.tier} -> ${routing.selectedModel} (${Math.round(routing.confidence * 100)}%, ${routing.routerLatencyMs}ms)]`,
+          ruleSelection,
         });
         if (budgetViolation && !budgetViolation.ok) {
           const stillOver = parsedDecision.replyText ? checkBudget(parsedDecision.replyText, turnBudget) : null;
@@ -1288,7 +1297,13 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
   /** #316: one mapping from parsed model output to a decision; output that did not parse is never sent. */
   private toAgentDecision(
     parsed: ParsedModeratorOutput,
-    context: { inboundText: string; routing: RoutingDecision; trace: string; externalToolCalls?: AgentDecision['externalToolCalls'] }
+    context: {
+      inboundText: string;
+      routing: RoutingDecision;
+      trace: string;
+      externalToolCalls?: AgentDecision['externalToolCalls'];
+      ruleSelection?: RuleSelection;
+    }
   ): AgentDecision {
     if (!parsed.ok) {
       logEvent('warn', 'moderator_output_unparseable', { reason: parsed.error });
@@ -1299,7 +1314,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         confidence: 0,
         simulatedDelayMs: 0,
         modelRouting: context.routing,
-        externalToolCalls: context.externalToolCalls
+        externalToolCalls: context.externalToolCalls,
+        ...(context.ruleSelection ? ruleTrace(context.ruleSelection) : {})
       };
     }
     const output = parsed.value;
@@ -1329,7 +1345,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       modelRouting: context.routing,
       externalToolCalls: context.externalToolCalls,
       // #294: the state the model stated for this turn, stamped by the caller.
-      customerState: output.customerState
+      customerState: output.customerState,
+      ...(context.ruleSelection ? ruleTrace(context.ruleSelection) : {})
     };
   }
 

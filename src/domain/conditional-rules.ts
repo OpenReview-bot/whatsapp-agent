@@ -110,3 +110,24 @@ export function injectedRules(rules: readonly ConditionalRule[], selection: Rule
     return rule ? [rule] : [];
   });
 }
+
+/**
+ * Migration adapter for #321: an existing enforced rule becomes an always-on rule with a stable id, so
+ * a workbook that only has always-on rules keeps the prompt it has today. The text is kept verbatim
+ * (no trimming, no dropping) so the block stays byte-identical to the one it replaces.
+ */
+export function rulesFromEnforcedRules(rules: readonly string[]): ConditionalRule[] {
+  return rules.map((rule, index) => ({ id: `wb-${index + 1}`, action: rule, condition: { always: true } }));
+}
+
+/** The enforced-rule block built from the rules this turn actually gets, in selection order. */
+export function formatRuleBlock(rules: readonly ConditionalRule[], selection: RuleSelection): string {
+  const injected = injectedRules(rules, selection);
+  if (injected.length === 0) return '';
+  return `🛡️ [Enforced Execution Rules]:\n${injected.map((rule, index) => `${index + 1}. ${rule.action}`).join('\n')}`;
+}
+
+/** The trace a decision records for a turn: which rules it was matched against, which were injected. */
+export function ruleTrace(selection: RuleSelection): { rulesConsidered: string[]; rulesInjected: string[] } {
+  return { rulesConsidered: [...selection.considered], rulesInjected: [...selection.injected] };
+}

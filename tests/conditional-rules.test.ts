@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'bun:test';
-import { injectedRules, parseConditionalRule, selectRules, type ConditionalRule } from '../src/domain/conditional-rules';
+import {
+  formatRuleBlock,
+  injectedRules,
+  parseConditionalRule,
+  ruleTrace,
+  rulesFromEnforcedRules,
+  selectRules,
+  type ConditionalRule
+} from '../src/domain/conditional-rules';
+import { DualMemoryManager } from '../src/domain/learning-memory';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 // #321: a rule says when it applies, so a turn injects only the rules that bear on it and the decision can
 // report which it considered and which it injected.
@@ -60,5 +72,42 @@ describe('typed conditional rules (#321)', () => {
 
   it('injects nothing conditional for an unrelated message', () => {
     expect(selectRules(RULES, { text: 'صباح الخير يا فندم' }).injected).toEqual(['r-core']);
+  });
+});
+
+describe('migration adapter for existing enforced rules (#321)', () => {
+  it('turns each enforced rule into an always-on rule with a stable id', () => {
+    expect(rulesFromEnforcedRules(['first', 'second'])).toEqual([
+      { id: 'wb-1', action: 'first', condition: { always: true } },
+      { id: 'wb-2', action: 'second', condition: { always: true } }
+    ]);
+  });
+
+  it('keeps the rule text verbatim so the block stays byte-identical', () => {
+    expect(rulesFromEnforcedRules(['  spaced  '])[0]?.action).toBe('  spaced  ');
+  });
+
+  it('produces exactly the block the workbook produced before the change', () => {
+    for (const ruleSet of [[], ['one rule'], ['one', 'two', 'three', 'four', 'five']]) {
+      const storageDir = join(mkdtempSync(join(tmpdir(), 't-adapter-')), 'l');
+      const manager = new DualMemoryManager({ storageDir, persistSqlite: false });
+      for (const enforced of ruleSet) manager.addEnforcedRule(enforced);
+      const typed = rulesFromEnforcedRules(manager.getWorkbook().enforcedRules);
+      const selection = selectRules(typed, { text: 'أي رسالة' });
+      expect(formatRuleBlock(typed, selection)).toBe(manager.getEnforcedRulesForPrompt());
+    }
+  });
+
+  it('renders nothing when no rule is injected', () => {
+    const typed = rulesFromEnforcedRules([]);
+    expect(formatRuleBlock(typed, selectRules(typed, { text: 'x' }))).toBe('');
+  });
+
+  it('hands the decision its own copy of the trace', () => {
+    const selection = selectRules(RULES, { text: 'الشحن' });
+    const trace = ruleTrace(selection);
+    trace.rulesInjected.push('mutated');
+    expect(selection.injected).not.toContain('mutated');
+    expect(trace.rulesConsidered).toEqual(selection.considered);
   });
 });

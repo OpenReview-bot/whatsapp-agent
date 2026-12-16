@@ -187,6 +187,10 @@ export interface AgentDecision {
   checks?: DecisionChecks;
   /** #294: what this turn says about the customer, when the model stated it and it parsed. */
   customerState?: CustomerTurnState;
+  /** #321: rule ids this turn was matched against. */
+  rulesConsidered?: string[];
+  /** #321: rule ids actually injected into the system instruction for this turn. */
+  rulesInjected?: string[];
 }
 
 /** #322: the short structured answers a model gives before it writes the reply. */
