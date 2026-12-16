@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 115 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 117 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -104,7 +104,7 @@ Contact management, custom fields, interaction notes, CRM tags, API keys, and ou
 | `whatsapp_update_contact_stage` | Update a CRM contact pipeline stage (lead, qualified, proposal, negotiation, won, lost, customer, vip, archived). | **chatId***, **stage*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_quick_reply` | Update an existing CRM quick-reply template. | **id***, shortcut, title, body, category | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
-### Broadcast Campaigns & Schedules (6 tools)
+### Broadcast Campaigns & Schedules (8 tools)
 
 Broadcast campaign creation, recipient targeting, rate-limited dispatch, and execution controls.
 
@@ -114,7 +114,9 @@ Broadcast campaign creation, recipient targeting, rate-limited dispatch, and exe
 | `whatsapp_create_broadcast` | Create and prepare a WhatsApp broadcast campaign with personalized or rich content. | **name***, **goal***, **richContent***, audienceFilter, audiencePrompt, permissionConfirmed | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_broadcast` | Get details, delivery stats, and recipients for a specific broadcast campaign. | **id*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_broadcasts` | List WhatsApp broadcast campaigns with status and delivery counts. | limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_meta_templates` | List synced Meta message templates with normalized lifecycle status, sendability, and last-sync state. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_preview_broadcast_audience` | Preview matching recipients for a broadcast audience filter or natural-language audience prompt. | filter, audiencePrompt | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_sync_meta_templates` | Sync Meta message templates and their approval lifecycle from the WhatsApp Business Account. | *(none)* | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_tick_broadcast_followups` | Run a follow-up check tick for active broadcast campaigns. | *(none)* | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
 ### Hierarchical Context & Memory Folds (7 tools)
