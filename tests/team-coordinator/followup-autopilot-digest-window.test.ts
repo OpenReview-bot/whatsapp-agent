@@ -135,4 +135,48 @@ describe('FollowUpAutopilot digest time window (#302)', () => {
     expect(result.nudged).toBe(1);
     expect(sent.map((m) => m.chatId)).toEqual([due]);
   });
+
+  it('only acknowledges active escalated threads and leaves ordinary active threads in the digest', () => {
+    const store = makeStore();
+    const chatId = '201000000010@s.whatsapp.net';
+    store.upsertFollowUpThread({ chatId, employeeName: 'Mona', taskSummary: 'Weekly report', ceoChatId: CEO_CHAT }, NOW - DAY);
+    expect(store.acknowledgeFollowUpThread(chatId, NOW)).toBe(false);
+    expect(store.listDigestWindow(NOW - DAY, NOW).open.map((t) => t.taskSummary)).toContain('Weekly report');
+
+    store.updateFollowUpThreadState(chatId, { state: 'escalated', nextNudgeAt: null }, NOW - 1000);
+    expect(store.acknowledgeFollowUpThread(chatId, NOW)).toBe(true);
+    expect(store.listDigestWindow(NOW - DAY, NOW).open.map((t) => t.taskSummary)).not.toContain('Weekly report');
+  });
+
+  it('includes a completion at the exact lastDigestAt boundary without duplicating across windows', () => {
+    const store = makeStore();
+    const boundary = NOW - DAY;
+    const chatId = '201000000011@s.whatsapp.net';
+    store.upsertFollowUpThread({ chatId, employeeName: 'Tarek', taskSummary: 'Exact boundary task', ceoChatId: CEO_CHAT }, boundary - 60_000);
+    store.updateFollowUpThreadState(chatId, { status: 'completed', state: 'completed', nextNudgeAt: null }, boundary);
+
+    expect(store.listDigestWindow(boundary - DAY, boundary).completed.map((t) => t.taskSummary)).not.toContain('Exact boundary task');
+    expect(store.listDigestWindow(boundary, NOW).completed.map((t) => t.taskSummary)).toContain('Exact boundary task');
+  });
+
+  it('caps oversized digests to 4096 characters and appends +N more when sections exceed 5 entries', async () => {
+    const store = makeStore({ messageLocale: 'en', lastDigestAt: NOW - DAY });
+    const longSummary = 'Detailed deliverable '.repeat(40);
+    for (let i = 0; i < 7; i++) {
+      store.upsertFollowUpThread({
+        chatId: `2010000003${String(i).padStart(2, '0')}@s.whatsapp.net`,
+        employeeName: `Member ${i}`,
+        taskSummary: `${longSummary} #${i}`,
+        ceoChatId: CEO_CHAT,
+      }, NOW - 3_600_000 + i);
+    }
+
+    const sent: Array<{ chatId: string; text: string }> = [];
+    const result = await makeAutopilot(store, sent).tick();
+
+    expect(result.digestSent).toBe(true);
+    const digest = digestText(sent);
+    expect(digest.length).toBeLessThanOrEqual(4096);
+    expect(digest).toContain('+2 more');
+  });
 });

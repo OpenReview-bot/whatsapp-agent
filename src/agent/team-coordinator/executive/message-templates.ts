@@ -20,6 +20,17 @@ export const OVERRIDABLE_TEMPLATE_VARIABLES = {
 export type OverridableTemplateKey = keyof typeof OVERRIDABLE_TEMPLATE_VARIABLES;
 export type ExecutiveTemplateOverrides = Partial<Record<OverridableTemplateKey, string>>;
 export const MAX_TEMPLATE_LENGTH = 500;
+/** WhatsApp / Meta Cloud text message ceiling; digests are capped at or below this length. */
+export const MAX_DIGEST_LENGTH = 4096;
+const MAX_DIGEST_LINE_LENGTH = 240;
+
+function capDigestLine(line: string): string {
+  return line.length <= MAX_DIGEST_LINE_LENGTH ? line : `${line.slice(0, MAX_DIGEST_LINE_LENGTH - 1)}…`;
+}
+
+function capDigestBody(text: string): string {
+  return text.length <= MAX_DIGEST_LENGTH ? text : `${text.slice(0, MAX_DIGEST_LENGTH - 1)}…`;
+}
 
 interface ExecutiveCatalog {
   fallbackName: string;
@@ -271,7 +282,7 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
   const catalog = CATALOG[locale];
   const template = (key: OverridableTemplateKey): string => overrides[key] ?? catalog[key];
   const section = (title: string, lines: string[]): string[] => {
-    const shown = lines.slice(0, 5);
+    const shown = lines.slice(0, 5).map(capDigestLine);
     const hidden = lines.length - shown.length;
     const body = hidden > 0 ? [...shown, renderTemplate(catalog.digestMore, { count: hidden })] : shown;
     return [renderTemplate(title, { count: lines.length }), body.length ? body.join('\n') : catalog.digestNone];
@@ -299,7 +310,7 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
       ].join('\n');
     },
     digest({ time, done, blocked, waiting }) {
-      return [
+      return capDigestBody([
         renderTemplate(catalog.digestTitle, { time }),
         '',
         ...section(catalog.digestDone, done),
@@ -307,7 +318,7 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
         ...section(catalog.digestBlocked, blocked),
         '',
         ...section(catalog.digestWaiting, waiting)
-      ].join('\n');
+      ].join('\n'));
     },
     employeeReply({ label, task, kind, summary, blocker, decisionNeeded, deadlineChange }) {
       if (kind === 'absence') return renderTemplate(catalog.replyUnavailable, { label, task });

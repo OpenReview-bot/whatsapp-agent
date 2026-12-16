@@ -1035,12 +1035,15 @@ export class CeoExecutiveSettingsStore {
     const completedAt = status === 'completed'
       ? (existing.status === 'completed' ? existing.completedAt : now)
       : null;
-    // #302 review: a new escalation is a new decision, so an acknowledgement of the previous one no
-    // longer applies; without this a task that escalated twice stayed out of "needs your decision".
+    // #302 review: a new escalation or return to active work is a new decision, so an
+    // acknowledgement of the previous escalation no longer applies.
     const reEscalated = state === 'escalated' && existing.state !== 'escalated';
+    const leftEscalation = existing.state === 'escalated' && state !== 'escalated';
+    const reopened = existing.status === 'completed' && status === 'active';
+    const clearAck = reEscalated || leftEscalation || reopened;
     const ceoAckAt = status === 'completed'
       ? existing.ceoAckAt
-      : (patch.ceoAckAt !== undefined ? patch.ceoAckAt : (reEscalated ? null : existing.ceoAckAt));
+      : (patch.ceoAckAt !== undefined ? patch.ceoAckAt : (clearAck ? null : existing.ceoAckAt));
 
     this.db.prepare(`
       UPDATE ceo_followup_threads
@@ -1064,10 +1067,13 @@ export class CeoExecutiveSettingsStore {
    */
   acknowledgeFollowUpThread(idOrChatId: string, now = Date.now()): boolean {
     const existing = this.getFollowUpThread(idOrChatId);
-    if (!existing) return false;
-    this.db.prepare('UPDATE ceo_followup_threads SET ceo_ack_at = ?, updated_at = ? WHERE id = ?')
-      .run(now, now, existing.id);
-    return true;
+    if (!existing || existing.status !== 'active' || existing.state !== 'escalated') return false;
+    const result = this.db.prepare(
+      `UPDATE ceo_followup_threads
+       SET ceo_ack_at = ?, updated_at = ?
+       WHERE id = ? AND status = 'active' AND state = 'escalated'`
+    ).run(now, now, existing.id);
+    return result.changes > 0;
   }
 
   /**
@@ -1094,7 +1100,7 @@ export class CeoExecutiveSettingsStore {
   listDigestWindow(sinceMs: number, untilMs: number): { completed: CeoFollowUpThread[]; open: CeoFollowUpThread[] } {
     const completedRows = this.db.query(
       `SELECT * FROM ceo_followup_threads
-       WHERE status = 'completed' AND COALESCE(completed_at, updated_at) > ? AND COALESCE(completed_at, updated_at) <= ?
+       WHERE status = 'completed' AND COALESCE(completed_at, updated_at) >= ? AND COALESCE(completed_at, updated_at) < ?
        ORDER BY COALESCE(completed_at, updated_at) DESC`
     ).all(sinceMs, untilMs);
     const openRows = this.db.query(
