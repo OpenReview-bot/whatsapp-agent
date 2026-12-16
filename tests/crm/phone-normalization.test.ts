@@ -10,11 +10,12 @@ function createTestStore(): MemoryStore {
   return new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
 }
 
-function createTestApp(store: MemoryStore) {
+function createTestApp(store: MemoryStore, dashboardToken?: string) {
   return createApiServer({
     memoryStore: store,
     moderatorAgent: new ModeratorAgent({ generateContent: async () => { throw new Error('Unexpected Gemini call'); } }, store),
-    sse: new SSEBroadcaster()
+    sse: new SSEBroadcaster(),
+    dashboardToken
   });
 }
 
