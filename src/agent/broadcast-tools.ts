@@ -27,6 +27,8 @@ export function registerBroadcastTools(
   registry.register(brandId, {
     name: 'broadcast_find_audience',
     kind: 'read',
+    // #439: returns other contacts' chatId/name/stage/messageCount; never in a customer turn.
+    customerLane: 'excluded',
     scope: 'broadcast:read',
     description: 'Find contacts who have an established previous connection with the business.',
     parameters: {
@@ -149,6 +151,8 @@ export function registerBroadcastTools(
   registry.register(brandId, {
     name: 'broadcast_list_templates',
     kind: 'read',
+    // #439: brand-global campaign operations; no customer-turn use.
+    customerLane: 'excluded',
     scope: 'broadcast:read',
     description: 'List synced Meta message templates with lifecycle status and sendability.',
     parameters: { type: 'OBJECT', properties: {} },

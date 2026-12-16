@@ -29,6 +29,8 @@ export function registerSalesTools({
   registry.register(brandId, {
     name: 'sales.catalog_search',
     kind: 'read',
+    // #439: customer-facing catalog data; carries no contact PII.
+    customerLane: 'public_catalog',
     scope: 'sales:read',
     description: 'Search active brand products/services by keyword, category, or benefit',
     parameters: {
@@ -52,6 +54,8 @@ export function registerSalesTools({
   registry.register(brandId, {
     name: 'sales.calculate_offer',
     kind: 'read',
+    // #439: customer-facing offer math bounded by the owner's discount policy; no contact PII.
+    customerLane: 'public_catalog',
     scope: 'sales:read',
     description: 'Compute exact bundle pricing, anchor savings, and policy-bounded discount for SKUs',
     parameters: {

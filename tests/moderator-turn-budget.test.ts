@@ -116,6 +116,7 @@ describe('turn budget in the moderator (#334)', () => {
     registry.register('default', {
       name: 'catalog_lookup',
       kind: 'read',
+      customerLane: 'public_catalog',
       scope: 'catalog',
       description: 'Look up a catalog item',
       trust: 'official',
