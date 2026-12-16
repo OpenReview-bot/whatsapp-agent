@@ -90,8 +90,9 @@ export class InboundPlanner {
     const connected=registry.list(policy.brandId);
     const available=new Set(connected.map(tool=>tool.scope));
     if(policy.allowedScopes.some(scope=>!available.has(scope)))return null;
+    // #439: only reads proven chat-scoped or public-catalog can serve a customer turn.
     const callable=connected.some(tool=>policy.allowedScopes.includes(tool.scope)&&
-      (tool.kind==='read'||policy.allowWrites));
+      ((tool.kind==='read'&&(tool.customerLane==='chat_scoped'||tool.customerLane==='public_catalog'))||(tool.kind==='write'&&policy.allowWrites)));
     if(!callable)return null;
 
     const workflowId='wa-'+digest(JSON.stringify([policy.brandId,message.chatId,message.id]));
@@ -113,7 +114,7 @@ export class InboundPlanner {
         brandId:policy.brandId,contactId:message.chatId,goal:message.text,
         workflowId,allowedScopes:[...policy.allowedScopes],
         allowWrites:policy.allowWrites,maxSteps:policy.maxSteps,
-        // #447: inbound WhatsApp text is the customer lane, always.
+        // #439/#447: inbound customer text always runs with customer-lane restrictions.
         lane:'customer'
       };
       outcome=await planner.run(goal);

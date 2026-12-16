@@ -14,11 +14,11 @@ export interface PlannerGoal {
  allowWrites?:boolean;
  maxSteps?:number;
  /**
-  * #447: 'customer' = goal text came from an inbound customer message. That lane
-  * never exposes mass-action tools and holds every write for owner preview
-  * approval. Absent = 'owner' (owner-authenticated callers, unchanged).
+  * #439/#447: the customer lane scopes reads to contactId, excludes mass actions
+  * and holds writes for owner approval. Defaults to customer (fail closed);
+  * authenticated owner callers explicitly choose owner.
   */
- lane?:'owner'|'customer';
+ lane?:'customer'|'owner';
 }
 export interface PlannerEvidence {
  toolName:string;
@@ -89,12 +89,14 @@ export class BoundedPlanner {
      this.deps.journal.updateWorkflow(input.brandId,workflowId,persistedState);
      return {status,reply,workflowId,evidence,...(proposedAction?{proposedAction}:{})};
    };
-   const customerLane=input.lane==='customer';
    const granted=new Set(input.allowedScopes);
+   // #439/#447: only reads proven
+   // chat-scoped or public-catalog are declared; approval/excluded/unclassified
+   // reads stay owner-lane only even when their scope was granted.
+   const customerLane=input.lane!=='owner';
    const declarations=this.deps.registry.listManifests(input.brandId)
-     // #447: plan validation in the customer lane drops mass-action tools even
-     // when a scope slipped past policy validation; they are never declared.
-     .filter(t=>granted.has(t.scope)&&(t.kind==='read'||input.allowWrites===true)&&t.parameters&&!(customerLane&&isMassActionTool(t)));
+     .filter(t=>granted.has(t.scope)&&(t.kind==='read'||input.allowWrites===true)&&t.parameters&&
+       (!customerLane||(!isMassActionTool(t)&&(t.kind!=='read'||t.customerLane==='chat_scoped'||t.customerLane==='public_catalog'))));
    const tools=new Map<string,(typeof declarations)[number]>();
    for(const def of declarations) {
      const name=alias(def.name);
@@ -153,9 +155,13 @@ export class BoundedPlanner {
      try{
        result=await this.deps.registry.run({
          brandId:input.brandId,workflowId,toolName:tool.name,
-         input:call.args,idempotencyKey
+         input:call.args,idempotencyKey,
+         // #439: execution-time scoping backs the declaration filter.
+         ...(customerLane?{customerChatId:input.contactId}:{})
        });
      }catch(err){
+       if(err instanceof Error&&/Customer lane scope refusal/.test(err.message))
+         return end('blocked','الطلب ده محتاج بيانات مش متاحة للمحادثة دي؛ لم يتم تنفيذ العملية.');
        if(err instanceof Error&&/Invalid tool (manifest arguments|arguments)/.test(err.message))
          return end('needs_customer_detail','البيانات المطلوبة لتنفيذ الخدمة غير مكتملة أو غير مصرح بها.');
        return end('waiting_provider','تعذر التحقق من نتيجة الخدمة عند المزوّد حاليًا؛ لم يتم تأكيد التنفيذ.');

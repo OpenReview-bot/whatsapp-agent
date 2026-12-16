@@ -14,6 +14,7 @@ import { extendedMcpToolMap, extendedMcpTools } from './tools';
 import { jsonContent, type McpToolContext, type McpToolTransport } from './tool-registry';
 import { recordDraftDecision } from '../agent/team-coordinator/executive/owner-preferences';
 import { executeApprovedPlannerAction, PLANNER_DRAFT_SERVER } from '../agent/bounded-planner';
+import { executeApprovedHarnessTool } from '../agent/approved-tool-execution';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 
 const requiredString = (value: unknown, field: string): string => {
@@ -822,6 +823,15 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
             }
             const executed = await executeApprovedPlannerAction(deps.capabilities.planner, draft);
             if (!editedText && !draft.proposedReply.trim()) editedText = executed.followUpText;
+          // #439: harness tool drafts execute through the tool registry in the owner lane.
+          } else if (draft.toolCall.serverName === 'harness') {
+            if (!deps.capabilities?.registry) {
+              throw new Error('Harness tool registry is not configured to execute tool draft');
+            }
+            const harnessResult = await executeApprovedHarnessTool(deps.capabilities.registry, draft.toolCall, draftId);
+            if (!harnessResult.ok) {
+              throw new Error(harnessResult.error || `Harness tool '${draft.toolCall.namespacedName}' failed`);
+            }
           } else {
             if (!deps.mcpClientManager) {
               throw new Error('External MCP client manager is not configured to execute tool draft');
@@ -830,9 +840,9 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
             if (!toolResult.ok) {
               throw new Error(toolResult.error || `External MCP tool '${draft.toolCall.namespacedName}' failed`);
             }
-            if (!editedText && !draft.proposedReply.trim()) {
-              editedText = draft.toolCall.proposedFollowUp?.trim() || `Done — executed ${draft.toolCall.toolName}.`;
-            }
+          }
+          if (!editedText && !draft.proposedReply.trim()) {
+            editedText = draft.toolCall.proposedFollowUp?.trim() || `Done — executed ${draft.toolCall.toolName}.`;
           }
         }
         const approved = await getDelivery().approveDraft(draftId, editedText);

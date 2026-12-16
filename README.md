@@ -88,6 +88,8 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `MAX_MESSAGES_PER_CHAT_PER_MINUTE` | number | `20` | Per-chat outbound cap for every send path (auto, manual, drafts, MCP); refused sends are recorded as `rate_limited` |
 | `AGENT_DASHBOARD_TOKEN` | string | | Secret token (24+ characters) required to access web cockpit |
 | `AGENT_ALLOWED_ORIGINS` | string | | Comma-separated allowed origins when running behind a reverse proxy |
+| `AGENT_ALLOWED_HOSTS` | string | | Comma-separated pinned Host values (`host`, `host:port`, `*.domain`); requests with any other non-loopback Host are rejected (DNS-rebinding guard) |
+| `AGENT_TRUSTED_PROXY` | boolean | `false` | Honor `X-Forwarded-Host/Proto` only when a proxy you control sets them; requires a 24+ char `AGENT_DASHBOARD_TOKEN` |
 | `DATABASE_URL` | string | | PostgreSQL connection string (Supavisor pooler port 5432) |
 | `DATABASE_TRANSACTION_URL` | string | | Supabase transaction pooler connection string (port 6543) |
 | `REDIS_URL` | string | | Optional Redis URL for L2 Semantic Memory Cache (auto-wired to `redis://redis:6379` in `docker-compose.yml`) |
@@ -102,8 +104,9 @@ The web cockpit listens on `127.0.0.1` by default. When deployed on a remote hos
 
 1. Configure `HOST=0.0.0.0` and set `AGENT_DASHBOARD_TOKEN` to a secret of at least 24 characters.
 2. Route traffic through an HTTPS reverse proxy (such as Cloudflare or Nginx).
-3. Set `AGENT_ALLOWED_ORIGINS` to the public HTTPS domain.
-4. The web application authenticates using `AGENT_DASHBOARD_TOKEN` and issues an `HttpOnly`, `SameSite=Strict` session cookie.
+3. Set `AGENT_ALLOWED_ORIGINS` to the public HTTPS domain. The API pins the `Host` header to loopback and configured hosts (the origins above, `AGENT_ALLOWED_HOSTS`, and a specific `HOST` bind), so requests arriving under any other hostname — including a DNS-rebinding domain — are rejected before they reach the API.
+4. If the proxy sets `X-Forwarded-Host`/`X-Forwarded-Proto`, set `AGENT_TRUSTED_PROXY=true` so those headers are honored; they are ignored otherwise.
+5. The web application authenticates using `AGENT_DASHBOARD_TOKEN` and issues an `HttpOnly`, `SameSite=Strict` session cookie.
 
 Brand Brain management APIs are separately protected by `AGENT_CAPABILITIES_OWNER_TOKEN`.
 

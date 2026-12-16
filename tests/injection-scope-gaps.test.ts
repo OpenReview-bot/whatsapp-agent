@@ -218,6 +218,13 @@ function plannerFixture(responses: Array<{ text?: string; functionCalls?: Array<
   const calls: string[] = [];
   registry.register('shop', {
     name: 'order.lookup', kind: 'read', scope: 'orders:read',
+    customerLane: 'chat_scoped',
+    scopeToChat: (input, chatId) => {
+      if (chatId !== customerMessage.chatId || typeof input !== 'object' || input === null || !('orderId' in input) || input.orderId !== '441') {
+        throw new Error('Customer lane scope refusal: order does not belong to contact');
+      }
+      return input;
+    },
     parameters: { type: 'OBJECT', properties: { orderId: { type: 'STRING' } }, required: ['orderId'] },
     resultSchema: { type: 'OBJECT', properties: { orderId: { type: 'STRING' }, status: { type: 'STRING' } }, required: ['orderId', 'status'] },
     validate: (v): v is { orderId: string } => typeof v === 'object' && v !== null && 'orderId' in v && typeof v.orderId === 'string',
@@ -355,7 +362,7 @@ describe('#447 M8 customer-lane mass-action scopes and preview_approve', () => {
     ]);
     const outcome = await f.planner.run({
       brandId: 'shop', contactId: 'owner', goal: 'create the sale broadcast',
-      workflowId: 'owner-1', allowedScopes: ['broadcast:write'], allowWrites: true,
+      workflowId: 'owner-1', allowedScopes: ['broadcast:write'], allowWrites: true, lane: 'owner',
     });
     expect(outcome.status).toBe('completed');
     expect(f.calls).toEqual(['broadcast:create']);

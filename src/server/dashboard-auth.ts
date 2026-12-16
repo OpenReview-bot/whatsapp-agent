@@ -3,6 +3,7 @@ import type { Context, Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { getConnInfo } from 'hono/bun';
 import { hashChatId, logEvent } from '../observability/safe-log';
+import { evaluateHostPinning, resolveCookieSecure, resolveHostPinningConfig, type HostPinningConfig } from './host-pinning';
 
 const SESSION_COOKIE = 'wa_owner_session';
 const SESSION_SECONDS = 12 * 60 * 60;
@@ -56,16 +57,17 @@ export function assertSafeDashboardBind(host: string, ownerToken: string): void 
   }
 }
 
-function resolveCookieSecurity(c: { req: { url: string; header: (name: string) => string | undefined } }): boolean {
-  const reqUrl = new URL(c.req.url);
-  const forwardedProto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
-  const forwardedHost = c.req.header('x-forwarded-host')?.split(',')[0]?.trim();
-  const hostHeader = forwardedHost || c.req.header('host') || reqUrl.hostname;
-  const hostname = hostHeader.startsWith('[')
-    ? hostHeader.slice(0, hostHeader.indexOf(']') + 1)
-    : hostHeader.split(':')[0] || reqUrl.hostname;
-  const isHttps = forwardedProto === 'https' || reqUrl.protocol === 'https:';
-  return isHttps || (!isLoopback(hostname) && forwardedProto !== 'http');
+// #448 L1: cookie Secure follows the pinned effective origin only. Forwarded
+// headers count solely in trusted-proxy mode (inside evaluateHostPinning), so
+// a spoofed X-Forwarded-Proto can neither upgrade nor downgrade the cookie.
+function resolveCookieSecurity(
+  c: { req: { url: string; header: (name: string) => string | undefined } },
+  hostPinning: HostPinningConfig,
+): boolean {
+  const result = evaluateHostPinning({ url: c.req.url, header: (name) => c.req.header(name) }, hostPinning);
+  // Host pinning already rejected unpinned hosts before auth routes run; an
+  // unpinned evaluation here fails closed to Secure.
+  return result.ok ? resolveCookieSecure(result) : true;
 }
 
 const appOwnerCheckers = new WeakMap<Hono, (context: Context) => boolean>();
@@ -90,7 +92,8 @@ export function isAppLocalOwner(app: Hono): boolean {
   return appLocalOwner.has(app);
 }
 
-export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
+export function registerDashboardAuth(app: Hono, token: string, hostPinning?: HostPinningConfig): DashboardAuth {
+  const pinning = hostPinning ?? resolveHostPinningConfig(process.env, { dashboardToken: token });
   const sessions = new Map<string, BrowserSession>();
   const verifiedOwners = new WeakSet<Context>();
   const loginFailures = new Map<string, LoginFailures>();
@@ -201,7 +204,7 @@ export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
     setCookie(c, SESSION_COOKIE, sessionId, {
       httpOnly: true,
       sameSite: 'Strict',
-      secure: resolveCookieSecurity(c),
+      secure: resolveCookieSecurity(c, pinning),
       path: '/api',
       maxAge: SESSION_SECONDS
     });
@@ -216,7 +219,7 @@ export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
       path: '/api',
       httpOnly: true,
       sameSite: 'Strict',
-      secure: resolveCookieSecurity(c)
+      secure: resolveCookieSecurity(c, pinning)
     });
     c.header('Cache-Control', 'no-store');
     return c.json({ authenticated: false });
