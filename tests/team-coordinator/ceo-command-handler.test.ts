@@ -267,3 +267,75 @@ describe('CEO names a roster member in another script', () => {
     store.close();
   });
 });
+
+describe('#307 grounded status answers', () => {
+  const NOW = new Date(2026, 11, 16, 16, 0, 0).getTime();
+  const HOUR = 3_600_000;
+
+  function setup(modelAnswer: string) {
+    const store = new CeoExecutiveSettingsStore(':memory:');
+    store.updateSettings({ ceoPhone: '+201092677269', executionMode: 'direct', messageLocale: 'ar-EG' });
+    const employeeChatId = '201111104875@s.whatsapp.net';
+    const ceoChatId = '201092677269@s.whatsapp.net';
+    store.upsertFollowUpThread({
+      chatId: employeeChatId,
+      employeeName: 'قسورة',
+      taskSummary: 'متابعة التاسك',
+      ceoChatId,
+    }, NOW - 5 * HOUR);
+    const memory = makeMemoryDouble();
+    memory.getMessages = (chatId?: string) => (chatId === employeeChatId
+      ? [{
+          id: 'emp-1',
+          chatId: employeeChatId,
+          sender: employeeChatId,
+          text: 'تمام، خلصت النص',
+          timestamp: NOW - 2 * HOUR,
+          isFromMe: false,
+          type: 'text' as const,
+        }]
+      : []);
+    let prompt = '';
+    const handler = new CeoCommandHandler({
+      store,
+      memoryStore: memory,
+      now: () => NOW,
+      geminiClient: {
+        generateContent: async (contents) => {
+          prompt = JSON.stringify(contents);
+          return { text: JSON.stringify({ isExecutiveCommand: false, isStatusInquiry: true, statusAnswer: modelAnswer }) };
+        },
+      },
+      sendDirectMessage: async () => {},
+      publishSse: () => {},
+    });
+    const ask = {
+      id: 'ceo-q-1',
+      chatId: ceoChatId,
+      sender: ceoChatId,
+      text: 'قسورة رد؟',
+      timestamp: NOW,
+      isFromMe: false,
+      type: 'text' as const,
+    };
+    return { handler, ask, store, promptOf: () => prompt };
+  }
+
+  it('sends the facts to the model as the only basis for its answer', async () => {
+    const { handler, ask, store, promptOf } = setup('رد الساعة 14:00.');
+    const decision = await handler.tryHandle(ask);
+    expect(promptOf()).toContain('FACTS (computed from the store)');
+    expect(promptOf()).toContain('Last inbound reply: 14:00');
+    expect(decision?.decision.replyText).toBe('رد الساعة 14:00.');
+    store.close();
+  });
+
+  it('drops a phrasing that invents a time and answers from the facts instead', async () => {
+    const { handler, ask, store } = setup('قسورة رد الساعة 11:45 وقال خلصت النص.');
+    const decision = await handler.tryHandle(ask);
+    expect(decision?.decision.intent).toBe('executive_status_inquiry');
+    expect(decision?.decision.replyText).not.toContain('11:45');
+    expect(decision?.decision.replyText).toContain('14:00');
+    store.close();
+  });
+});
