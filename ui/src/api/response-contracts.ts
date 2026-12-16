@@ -40,6 +40,8 @@ export const string: ResponseContract<string> = (value): value is string => type
 export const number: ResponseContract<number> = (value): value is number => typeof value === 'number' && Number.isFinite(value);
 export const boolean: ResponseContract<boolean> = (value): value is boolean => typeof value === 'boolean';
 const unknownElement: ResponseContract<unknown> = (_value: unknown): _value is unknown => true;
+const stringRecord: ResponseContract<Record<string, string>> = (value): value is Record<string, string> =>
+  record(value) && Object.values(value).every((entry) => typeof entry === 'string');
 const strings = array(string);
 const optionalString = optional(string);
 const optionalNumber = optional(number);
@@ -171,8 +173,25 @@ const broadcastContent = fields({
   mediaUrl: optionalString, mediaBase64: optionalString, mimeType: optionalString, fileName: optionalString,
   templateName: optionalString, templateLanguage: optionalString,
   templateHeaderMediaType: optional(oneOf('image', 'video', 'document')), templateHeaderMediaUrl: optionalString,
+  templateHeaderVariable: optional(fields({ source: oneOf('contact', 'explicit'), field: optionalString, name: optionalString })),
   templateButtons: optional(array(fields({ type: oneOf('url', 'quick_reply'), text: string, urlOrPayload: optionalString }))),
+  templateBody: optionalString,
+  templateVariables: optional(array(fields({ source: oneOf('contact', 'explicit'), field: optionalString, name: optionalString }))),
+  templateVariableValues: optional(stringRecord),
 });
+const metaTemplateSummary = fields({
+  name: string, language: string,
+  status: oneOf('approved', 'pending', 'rejected', 'paused', 'disabled', 'unknown'),
+  providerStatus: string, providerId: optionalString, category: optionalString,
+  qualityScore: optionalString, rejectedReason: optionalString,
+  bodyVariableCount: optionalNumber, headerFormat: optionalString, headerVariableCount: optionalNumber,
+  lastSyncedAt: number, missingSince: optionalNumber,
+  sendable: boolean, stale: boolean, blockReason: nullable(string),
+});
+const metaTemplateSync = nullable(fields({
+  lastSyncAt: number, lastSyncComplete: boolean, templateCount: number,
+  lastError: optionalString, lastErrorAt: optionalNumber,
+}));
 const broadcastStats = fields({
   total: number, draft: number, approved: number, queued: number, sent: number, delivered: number,
   read: number, replied: number, followedUp: number, skipped: number, failed: number, optedOut: number,
@@ -269,6 +288,8 @@ export const responseContracts = {
   }),
   decompressedFold: fields({ foldId: string, chatId: string, total: number, messages: array(chatMessage) }),
   broadcasts: fields({ campaigns: array(broadcastCampaign) }),
+  metaTemplates: fields({ templates: array(metaTemplateSummary), sync: metaTemplateSync }),
+  metaTemplateSyncResult: fields({ synced: number, complete: boolean, pages: number, templates: array(metaTemplateSummary), sync: metaTemplateSync }),
   broadcastAudience: fields({ contacts: array(eligibleBroadcastContact), excludedNoInbound: optionalNumber }),
   broadcastDetails: fields({ campaign: broadcastCampaign, recipients: array(broadcastRecipient) }),
   broadcastRecipient: fields({ recipient: broadcastRecipient }),

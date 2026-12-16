@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 114,
-      "toolListJsonBytes": 45737,
+      "count": 116,
+      "toolListJsonBytes": 46368,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -81,6 +81,7 @@
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
+        "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_tags",
@@ -112,6 +113,7 @@
         "whatsapp_set_chat_style",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
         "whatsapp_tick_broadcast_followups",
@@ -132,8 +134,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 59,
-      "toolListJsonBytes": 21163,
+      "count": 60,
+      "toolListJsonBytes": 21406,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_check_reply_window",
@@ -177,6 +179,7 @@
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
+        "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_tags",
@@ -219,8 +222,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 115,
-      "toolListJsonBytes": 46370,
+      "count": 117,
+      "toolListJsonBytes": 47001,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -294,6 +297,7 @@
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
+        "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_tags",
@@ -325,6 +329,7 @@
         "whatsapp_set_chat_style",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
         "whatsapp_tick_broadcast_followups",
@@ -347,8 +352,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 115,
-      "toolListJsonBytes": 46370,
+      "count": 117,
+      "toolListJsonBytes": 47001,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -422,6 +427,7 @@
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
+        "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_tags",
@@ -453,6 +459,7 @@
         "whatsapp_set_chat_style",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
         "whatsapp_tick_broadcast_followups",
@@ -473,8 +480,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 114,
-      "toolListJsonBytes": 45737,
+      "count": 116,
+      "toolListJsonBytes": 46368,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -547,6 +554,7 @@
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
+        "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_tags",
@@ -578,6 +586,7 @@
         "whatsapp_set_chat_style",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
         "whatsapp_tick_broadcast_followups",
@@ -598,8 +607,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 114,
-      "toolListJsonBytes": 45737,
+      "count": 116,
+      "toolListJsonBytes": 46368,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -672,6 +681,7 @@
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
+        "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_tags",
@@ -703,6 +713,7 @@
         "whatsapp_set_chat_style",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
         "whatsapp_tick_broadcast_followups",
@@ -1687,6 +1698,10 @@
             "audiencePrompt": {
               "type": "string",
               "description": "Optional natural-language audience selector"
+            },
+            "templateVariableValuesByChatId": {
+              "type": "object",
+              "description": "Optional explicit Meta template variable values per recipient chat ID, by binding name"
             },
             "permissionConfirmed": {
               "type": "boolean",
@@ -3686,6 +3701,38 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_list_meta_templates",
+      "source": {
+        "path": "src/mcp/tools/broadcasts.ts",
+        "directContextReferences": [
+          "broadcastOrchestrator",
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_list_meta_templates",
+        "description": "List synced Meta message templates with normalized lifecycle status, sendability, and last-sync state.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_quick_replies",
       "source": {
         "path": "src/mcp/server.ts",
@@ -5089,6 +5136,38 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_sync_meta_templates",
+      "source": {
+        "path": "src/mcp/tools/broadcasts.ts",
+        "directContextReferences": [
+          "broadcastOrchestrator"
+        ],
+        "explicitlyRequiredServices": [
+          "broadcastOrchestrator"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_sync_meta_templates",
+        "description": "Sync Meta message templates and their approval lifecycle from the WhatsApp Business Account.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_task_switch",
       "source": {
         "path": "src/mcp/tools/team-and-tasks.ts",
@@ -5808,6 +5887,7 @@
       "whatsapp_list_drafts",
       "whatsapp_list_external_mcp",
       "whatsapp_list_funnel_methods",
+      "whatsapp_list_meta_templates",
       "whatsapp_list_quick_replies",
       "whatsapp_list_sales_catalog",
       "whatsapp_list_tags",
@@ -5839,6 +5919,7 @@
       "whatsapp_set_chat_style",
       "whatsapp_simulate_reply",
       "whatsapp_simulate_sales",
+      "whatsapp_sync_meta_templates",
       "whatsapp_task_switch",
       "whatsapp_team_consensus",
       "whatsapp_tick_broadcast_followups",
@@ -5884,6 +5965,7 @@
       "whatsapp_send_reaction",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
+      "whatsapp_sync_meta_templates",
       "whatsapp_task_switch",
       "whatsapp_team_consensus",
       "whatsapp_tick_broadcast_followups",
@@ -7043,6 +7125,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_sync_meta_templates",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "broadcastOrchestrator"
+        ]
+      },
+      {
+        "tool": "whatsapp_sync_meta_templates",
+        "mode": "full-baileys",
+        "absentServices": [
+          "broadcastOrchestrator"
+        ]
+      },
+      {
+        "tool": "whatsapp_sync_meta_templates",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "broadcastOrchestrator"
+        ]
+      },
+      {
+        "tool": "whatsapp_sync_meta_templates",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "broadcastOrchestrator"
+        ]
+      },
+      {
+        "tool": "whatsapp_sync_meta_templates",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "broadcastOrchestrator"
         ]
       },
       {

@@ -1,3 +1,7 @@
+import type { TemplateVariableBinding } from './template-variables';
+
+export type { TemplateVariableBinding };
+
 export type BroadcastTransport = 'auto' | 'baileys' | 'meta-cloud';
 
 export type BroadcastApprovalMode = 'preview_approve' | 'autonomous';
@@ -55,7 +59,15 @@ export interface BroadcastRichContent {
   templateLanguage?: string;
   templateHeaderMediaType?: 'image' | 'video' | 'document';
   templateHeaderMediaUrl?: string;
+  /** Binding for the {{1}} variable of a TEXT template header. */
+  templateHeaderVariable?: TemplateVariableBinding;
   templateButtons?: BroadcastTemplateButton[];
+  /** Known Meta template body text (with {{1}} placeholders) used to validate the variable count. */
+  templateBody?: string;
+  /** Ordered bindings for the template body variables: entry i binds {{i+1}}. */
+  templateVariables?: TemplateVariableBinding[];
+  /** Explicit template variable values by binding name; per-recipient values override campaign defaults. */
+  templateVariableValues?: Record<string, string>;
 }
 
 export interface BroadcastAudienceFilter {
