@@ -140,6 +140,44 @@ export function floorFor(states: readonly CustomerTurnState[]): AutonomyAction |
   return routingFloor(last.pragmaticIntent, trajectory(states));
 }
 
+/** One piece of signed evidence, structurally, so this module does not depend on the sales lexicon. */
+export interface LexicalCue {
+  cue: string;
+  label: string;
+  sign: 1 | -1;
+  weight: number;
+  phrase: string;
+}
+
+/**
+ * #294: the model's reading, corrected downwards by the signed lexical evidence from the same message.
+ * A model that calls a soft exit "positive" is the failure this exists for. The lexicon has already
+ * decided which phrases support churn, so any churn support that is not outweighed is believed, and the
+ * correction only ever makes the reading more negative: the other direction would relax the floor.
+ */
+export function reconcileAffect(state: CustomerTurnState, evidence: readonly LexicalCue[]): CustomerTurnState {
+  if (state.affect === 'negative') return state;
+  let support = 0;
+  let against = 0;
+  const phrases: string[] = [];
+  for (const entry of evidence) {
+    if (entry.label !== 'churn') continue;
+    if (entry.sign === 1) {
+      support += entry.weight;
+      phrases.push(entry.phrase);
+    } else {
+      against += entry.weight;
+    }
+  }
+  if (support === 0 || support <= against) return state;
+  return {
+    ...state,
+    affect: 'negative',
+    intensity: state.intensity === 0 ? 1 : state.intensity,
+    evidence: [...state.evidence, ...phrases].slice(0, MAX_LIST)
+  };
+}
+
 /** The two-line summary the next prompt carries, or '' when there is nothing to say yet. */
 export function formatCustomerState(states: readonly CustomerTurnState[]): string {
   const last = states[states.length - 1];

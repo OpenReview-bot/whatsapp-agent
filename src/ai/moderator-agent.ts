@@ -11,7 +11,8 @@ import { formatWhatsAppMessage } from '../domain/whatsapp-formatter';
 import { buildCustomerStyleProfile } from './customer-style-profile';
 import { checkBudget, describeTurnBudget, planTurnBudget } from './turn-budget';
 import { compilePersonaAnchor, computeStyleMetrics } from './persona-anchor';
-import { appendCustomerState, formatCustomerState, trajectory, type CustomerTurnState } from '../domain/customer-state';
+import { appendCustomerState, formatCustomerState, reconcileAffect, trajectory, type CustomerTurnState } from '../domain/customer-state';
+import { extractIntentEvidence } from '../sales/lexicon';
 import { executeWithModelFallback } from './model-fallback';
 import { orchestrateModel, toRoutingTrace } from './model-orchestrator';
 import { formatMemoriesForPrompt } from '../domain/user-memory';
@@ -928,10 +929,16 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Identity guardrail: the reply claimed to be human and is held for review]`.trim();
     }
 
-    // #294: record what this turn said about the customer, then let the direction floor the action.
+    // #294: the model's reading, corrected downwards by the signed evidence in the same message, then
+    // recorded, so the history the direction is read from holds the corrected reading and not the raw one.
+    if (parsedDecision.customerState) {
+      parsedDecision.customerState = reconcileAffect(
+        { ...parsedDecision.customerState, at: message.timestamp ?? turnNowMs },
+        extractIntentEvidence(inboundText)
+      );
+    }
     const states = this.recordCustomerState(message.chatId, parsedDecision, message.timestamp ?? turnNowMs);
     if (parsedDecision.customerState) {
-      parsedDecision.customerState = { ...parsedDecision.customerState, at: message.timestamp ?? turnNowMs };
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Customer state: ${trajectory(states)}]`.trim();
     }
 

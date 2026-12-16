@@ -5,6 +5,7 @@ import {
   appendCustomerState,
   formatCustomerState,
   parseCustomerTurnState,
+  reconcileAffect,
   routingFloor,
   trajectory,
   withFloor,
@@ -176,5 +177,34 @@ describe('the state the model states, through the decision parser (#294)', () =>
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     expect(parsed.value.customerState).toBeUndefined();
+  });
+});
+
+const cue = (c: string, sign: 1 | -1, weight: number, label = 'churn') => ({ cue: c, label, sign, weight, phrase: c });
+
+describe('the model’s reading corrected by the lexical evidence (#294)', () => {
+  const positive = { at: 1, pragmaticIntent: 'price_objection' as const, affect: 'positive' as const, intensity: 0 as const, beliefs: [], desire: null, nextStep: null, evidence: [] };
+
+  it('believes the evidence when the model calls a soft exit positive', () => {
+    const reconciled = reconcileAffect(positive, [cue('soft_exit', 1, 2), cue('deferral', 1, 1)]);
+    expect(reconciled.affect).toBe('negative');
+    expect(reconciled.intensity).toBe(1);
+    expect(reconciled.evidence).toContain('soft_exit');
+  });
+
+  it('leaves the reading alone when nothing supports churn', () => {
+    expect(reconcileAffect(positive, [cue('purchase_intent', 1, 0.3, 'buy')]).affect).toBe('positive');
+    expect(reconcileAffect(positive, []).affect).toBe('positive');
+  });
+
+  it('counts negated evidence against the negative reading', () => {
+    expect(reconcileAffect(positive, [cue('complaint', 1, 1), cue('complaint', -1, 2)]).affect).toBe('positive');
+  });
+
+  it('never makes a negative reading more positive', () => {
+    const negative = { ...positive, affect: 'negative' as const, intensity: 2 as const };
+    const reconciled = reconcileAffect(negative, [cue('purchase_intent', 1, 5), cue('urgency', 1, 3)]);
+    expect(reconciled.affect).toBe('negative');
+    expect(reconciled.intensity).toBe(2);
   });
 });
