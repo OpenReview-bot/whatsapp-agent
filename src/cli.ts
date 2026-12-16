@@ -81,6 +81,17 @@ async function doctor(flags: string[]) {
         return isPairedCreds(creds);
       } catch { return false; }
     },
+    // #413: verify Meta phone quality + messaging tier; doctor only calls this in meta-cloud mode.
+    metaPhoneHealth: async () => new MetaCloudApi({
+      config: {
+        graphVersion: process.env.META_CLOUD_GRAPH_VERSION ?? '',
+        phoneNumberId: process.env.META_CLOUD_PHONE_NUMBER_ID ?? '',
+        businessAccountId: process.env.META_CLOUD_BUSINESS_ACCOUNT_ID ?? '',
+        accessToken: process.env.META_CLOUD_ACCESS_TOKEN ?? '',
+        appSecret: process.env.META_CLOUD_APP_SECRET ?? '',
+        webhookVerifyToken: process.env.META_CLOUD_VERIFY_TOKEN ?? ''
+      }
+    }).fetchPhoneHealth(),
     metaTemplateHealth: () => {
       const store = new MemoryStore({ dataDir });
       try {

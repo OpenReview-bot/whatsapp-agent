@@ -1,7 +1,8 @@
 import { rejects } from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
-import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent } from '../src/transport/meta-cloud-api';
+import { MetaCloudApi, MetaCloudMediaError, MetaCloudNotSentError, MetaCloudTransportError, type MetaCloudApiConfig, type MetaCloudWebhookEvent } from '../src/transport/meta-cloud-api';
+import { metaRetryDecision } from '../src/transport/meta-error';
 import { MemoryStore } from '../src/domain/memory-store';
 import { SendIntentService } from '../src/domain/send-intent-service';
 
@@ -347,7 +348,9 @@ describe('Meta Cloud API authenticated webhooks', () => {
       { id: nativeId, status: 'clicked', recipient_id: recipient }
     ] });
     expect((await transport.handleWebhookPost(signedWebhook(payload))).status).toBe(200);
-    expect(events).toEqual([{ kind: 'delivery_failed', chatId, nativeMessageId: nativeId }]);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ kind: 'delivery_failed', chatId, nativeMessageId: nativeId });
+    expect(events[0]?.kind === 'delivery_failed' ? events[0].metaError?.code : undefined).toBe(131026);
     expect(JSON.stringify(events)).not.toContain('private detail');
   });
 
@@ -387,6 +390,146 @@ describe('Meta Cloud API authenticated webhooks', () => {
   });
 });
 
+function transportFailure(error: unknown): MetaCloudTransportError {
+  if (!(error instanceof MetaCloudTransportError)) throw new Error('Expected MetaCloudTransportError');
+  return error;
+}
+
+describe('Meta Cloud API error explainer (#413)', () => {
+  const input = { to: recipient, text: 'Hi', lastInboundAtMs: fixedNow - 1_000 };
+
+  test('a 190 envelope surfaces code, subcode, trace and fix-config classification without echoing the raw message', async () => {
+    const { fetcher } = fakeFetch(() => Response.json({
+      error: {
+        message: 'Error validating access token: session secret detail',
+        type: 'OAuthException', code: 190, error_subcode: 463, fbtrace_id: 'trace-190'
+      }
+    }, { status: 400 }));
+    const failure = await client({ fetcher }).sendText(input).then(
+      () => { throw new Error('Expected send to fail'); },
+      (error: unknown) => error
+    );
+    expect(failure).toBeInstanceOf(MetaCloudTransportError);
+    const transportError = transportFailure(failure);
+    expect(transportError.code).toBe('WHATSAPP_ACCEPTANCE_AMBIGUOUS');
+    expect(transportError.metaError).toMatchObject({
+      code: 190, subcode: 463, fbtraceId: 'trace-190',
+      classification: 'fix_config', retryable: false, field: 'access_token'
+    });
+    expect(transportError.message).toContain('expired');
+    expect(transportError.message).toContain('trace-190');
+    expect(String(failure)).not.toContain('session secret detail');
+    expect(String(failure)).not.toContain(config.accessToken);
+  });
+
+  test('template-paused and rate-limit envelopes classify for the send path', async () => {
+    const paused = client({ fetcher: fakeFetch(() => Response.json({
+      error: { code: 132015, fbtrace_id: 'trace-paused' }
+    }, { status: 400 })).fetcher });
+    const pausedFailure = await paused.sendTemplate({
+      to: recipient, template: { name: 'order_update', languageCode: 'en_US' },
+      eligibility: { optedInAtMs: fixedNow - 1_000, approvedTemplate: true }
+    }).then(() => { throw new Error('Expected send to fail'); }, (error: unknown) => error);
+    expect(transportFailure(pausedFailure).metaError).toMatchObject({
+      code: 132015, classification: 'fix_config', field: 'template'
+    });
+
+    const limited = client({ fetcher: fakeFetch(() => Response.json({
+      error: { code: 131048 }
+    }, { status: 400 })).fetcher });
+    const limitedFailure = await limited.sendText(input).then(
+      () => { throw new Error('Expected send to fail'); }, (error: unknown) => error
+    );
+    expect(transportFailure(limitedFailure).metaError).toMatchObject({
+      code: 131048, classification: 'retryable', retryable: true
+    });
+  });
+
+  test('malformed error bodies fall back to HTTP-status classification and scrubbed details ride along', async () => {
+    const malformed = client({ fetcher: fakeFetch(() => new Response('{not json', { status: 502 })).fetcher });
+    const malformedFailure = await malformed.sendText(input).then(
+      () => { throw new Error('Expected send to fail'); }, (error: unknown) => error
+    );
+    expect(transportFailure(malformedFailure).metaError).toMatchObject({
+      httpStatus: 502, classification: 'retryable'
+    });
+
+    const withDetails = client({ fetcher: fakeFetch(() => Response.json({
+      error: {
+        code: 131026, fbtrace_id: 'trace-26',
+        error_data: { details: `Message undeliverable to ${recipient}` }
+      }
+    }, { status: 400 })).fetcher });
+    const detailsFailure = await withDetails.sendText(input).then(
+      () => { throw new Error('Expected send to fail'); }, (error: unknown) => error
+    );
+    const explained = transportFailure(detailsFailure).metaError;
+    expect(explained).toMatchObject({ code: 131026, classification: 'recipient', fbtraceId: 'trace-26' });
+    expect(explained?.details).toBeDefined();
+    expect(explained?.details).not.toContain(recipient);
+    expect(String(detailsFailure)).not.toContain(recipient);
+  });
+});
+
+describe('Meta Cloud API phone health (#413)', () => {
+  test('fetches quality rating and messaging tier for the configured number', async () => {
+    const { fetcher, calls } = fakeFetch((url) => url.includes('whatsapp_business_manager_messaging_limit')
+      ? Response.json({ whatsapp_business_manager_messaging_limit: 'TIER_10K' })
+      : Response.json({ quality_rating: 'YELLOW', display_phone_number: '+20 111 222 3333' }));
+    const health = await client({ fetcher }).fetchPhoneHealth();
+    expect(health).toEqual({
+      qualityRating: 'YELLOW',
+      messagingLimit: { kind: 'tier', perDay: 10_000 },
+      messagingLimitState: 'reported',
+      displayPhoneNumber: '+20 111 222 3333'
+    });
+    expect(calls[0]?.url).toContain(`/${phoneNumberId}?fields=quality_rating,display_phone_number`);
+    expect(new Headers(calls[0]?.init.headers).get('authorization')).toBe(`Bearer ${config.accessToken}`);
+  });
+
+  test('a failing tier lookup does not fail the health check but is reported as unavailable', async () => {
+    const { fetcher, calls } = fakeFetch((url) => url.includes('whatsapp_business_manager_messaging_limit')
+      ? Response.json({ error: { code: 100 } }, { status: 400 })
+      : Response.json({ quality_rating: 'GREEN' }));
+    const health = await client({ fetcher }).fetchPhoneHealth();
+    expect(calls.some((call) => call.url.includes('whatsapp_business_manager_messaging_limit'))).toBe(true);
+    expect(health.qualityRating).toBe('GREEN');
+    expect(health.messagingLimit).toBeNull();
+    expect(health.messagingLimitState).toBe('unavailable');
+    expect(health.messagingLimitUnavailable?.code).toBe(100);
+  });
+
+  test('oversized error bodies stop reading at the cap and fall back to HTTP status', async () => {
+    let chunksRead = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksRead += 1;
+        controller.enqueue(new Uint8Array(32_768).fill(65));
+      }
+    });
+    const { fetcher } = fakeFetch(() => new Response(stream, { status: 502 }));
+    const failure = await client({ fetcher }).fetchPhoneHealth().then(
+      () => { throw new Error('Expected health lookup to fail'); }, (error: unknown) => error
+    );
+    expect(failure).toBeInstanceOf(MetaCloudTransportError);
+    expect(chunksRead).toBeLessThanOrEqual(4);
+    expect(transportFailure(failure).metaError).toMatchObject({ httpStatus: 502, classification: 'retryable' });
+  });
+
+  test('a rejected health lookup throws the classified explanation', async () => {
+    const { fetcher } = fakeFetch(() => Response.json({
+      error: { code: 190, error_subcode: 467, fbtrace_id: 'trace-health' }
+    }, { status: 400 }));
+    const failure = await client({ fetcher }).fetchPhoneHealth().then(
+      () => { throw new Error('Expected health lookup to fail'); }, (error: unknown) => error
+    );
+    expect(failure).toBeInstanceOf(MetaCloudTransportError);
+    expect(transportFailure(failure).metaError).toMatchObject({
+      code: 190, subcode: 467, fbtraceId: 'trace-health', classification: 'fix_config', field: 'access_token'
+    });
+  });
+});
+
 describe('Meta Cloud API acceptance ambiguity', () => {
   test('never fabricates a native message ID after missing, failed or ambiguous provider responses', async () => {
     const noId = client({ fetcher: fakeFetch(() => Response.json({ messages: [{}] })).fetcher });
@@ -406,5 +549,106 @@ describe('Meta Cloud API acceptance ambiguity', () => {
         expect(String(error)).not.toContain(config.accessToken);
       }
     }
+  });
+});
+
+
+const graphErrorBody = (code: number, extra: Record<string, unknown> = {}) => JSON.stringify({
+  error: { message: 'raw provider text with SECRETTOKENVALUE', code, fbtrace_id: 'TraceXYZ9', ...extra }
+});
+
+describe('Meta explainer coverage on every Graph surface (#413 max pass)', () => {
+
+  test('media lookup failure carries the classified explanation, not a bare HTTP status', async () => {
+    const transport = client({ fetcher: fakeFetch(() => new Response(graphErrorBody(190, { error_subcode: 463 }), { status: 400 })).fetcher });
+    try {
+      await transport.downloadMedia('123456789', 1024);
+      throw new Error('expected media failure');
+    } catch (error) {
+      expect(error).toBeInstanceOf(MetaCloudMediaError);
+      if (!(error instanceof MetaCloudMediaError)) throw new Error('expected MetaCloudMediaError', { cause: error });
+      const mediaError = error;
+      expect(mediaError.metaError?.classification).toBe('fix_config');
+      expect(mediaError.metaError?.code).toBe(190);
+      expect(mediaError.metaError?.nextAction).toBe('fix_configuration');
+      expect(mediaError.message).toContain('Meta code 190/463');
+      expect(mediaError.message).not.toContain('SECRETTOKENVALUE');
+      expect(mediaError.metaError && metaRetryDecision(mediaError.metaError, 'read').action).toBe('fail_fast');
+    }
+  });
+
+  test('media lookup network failure is a retryable read failure with an explanation', async () => {
+    const transport = client({ fetcher: fakeFetch(() => { throw new Error('socket detail'); }).fetcher });
+    try {
+      await transport.downloadMedia('123456789', 1024);
+      throw new Error('expected media failure');
+    } catch (error) {
+      if (!(error instanceof MetaCloudMediaError)) throw new Error('expected MetaCloudMediaError', { cause: error });
+      const mediaError = error;
+      expect(mediaError.metaError?.httpStatus).toBe(0);
+      expect(mediaError.metaError && metaRetryDecision(mediaError.metaError, 'read').action).toBe('retry');
+      expect(mediaError.message).not.toContain('socket detail');
+    }
+  });
+
+  test('send network failure and unreadable acceptance stay ambiguous with an explanation attached', async () => {
+    const network = client({ fetcher: fakeFetch(() => { throw new Error('socket detail'); }).fetcher });
+    const unreadable = client({ fetcher: fakeFetch(() => new Response('not json', { status: 200 })).fetcher });
+    for (const transport of [network, unreadable]) {
+      try {
+        await transport.sendText({ to: recipient, text: 'Hi', lastInboundAtMs: fixedNow - 1_000 });
+        throw new Error('expected ambiguous failure');
+      } catch (error) {
+        if (!(error instanceof MetaCloudTransportError)) throw new Error('expected MetaCloudTransportError', { cause: error });
+        const transportError = error;
+        expect(transportError.code).toBe('WHATSAPP_ACCEPTANCE_AMBIGUOUS');
+        expect(transportError.metaError?.acceptance).toBe('ambiguous');
+        expect(transportError.metaError && metaRetryDecision(transportError.metaError, 'send').action).toBe('hold_uncertain');
+        expect(transportError.message).not.toContain('socket detail');
+      }
+    }
+  });
+
+  test('voice upload rejection carries its explanation on the not-sent error', async () => {
+    const transport = client({ fetcher: fakeFetch(() => new Response(graphErrorBody(190), { status: 400 })).fetcher });
+    try {
+      await transport.sendVoiceNote({ to: recipient, audio: Buffer.from('OggS'), lastInboundAtMs: fixedNow - 1_000 });
+      throw new Error('expected upload failure');
+    } catch (error) {
+      expect(error).toBeInstanceOf(MetaCloudNotSentError);
+      if (!(error instanceof MetaCloudNotSentError)) throw new Error('expected MetaCloudNotSentError', { cause: error });
+      const notSent = error;
+      expect(notSent.metaError?.classification).toBe('fix_config');
+      expect(notSent.metaError && metaRetryDecision(notSent.metaError, 'pre_send').action).toBe('fail_fast');
+      expect(notSent.message).not.toContain('SECRETTOKENVALUE');
+    }
+  });
+
+  test('phone health reports a failed tier lookup explicitly while keeping quality', async () => {
+    const transport = client({ fetcher: fakeFetch((url) => url.includes('whatsapp_business_manager_messaging_limit')
+      ? new Response(graphErrorBody(10), { status: 403 })
+      : Response.json({ quality_rating: 'GREEN', display_phone_number: '+20 111 222 3333' })).fetcher });
+    const health = await transport.fetchPhoneHealth();
+    expect(health.qualityRating).toBe('GREEN');
+    expect(health.messagingLimit).toBeNull();
+    expect(health.messagingLimitState).toBe('unavailable');
+    expect(health.messagingLimitUnavailable?.classification).toBe('fix_config');
+    expect(health.messagingLimitUnavailable?.fbtraceId).toBe('TraceXYZ9');
+  });
+
+  test('failed-delivery webhook carries the classified status error without raw text', async () => {
+    const events: MetaCloudWebhookEvent[] = [];
+    const transport = client({ onEvent: event => { events.push(event); } });
+    const payload = envelope({ statuses: [{
+      id: nativeId, status: 'failed', recipient_id: recipient,
+      errors: [{ code: 131047, title: 'Re-engagement message', message: 'raw text 201112223333 SECRETTOKENVALUE' }]
+    }] });
+    expect((await transport.handleWebhookPost(signedWebhook(payload))).status).toBe(200);
+    expect(events).toHaveLength(1);
+    const event = events[0];
+    expect(event?.kind === 'delivery_failed' ? event.metaError?.classification : undefined).toBe('recipient');
+    expect(event?.kind === 'delivery_failed' ? event.metaError?.nextAction : undefined).toBe('fix_recipient');
+    expect(JSON.stringify(events)).not.toContain('SECRETTOKENVALUE');
+    expect(JSON.stringify(events)).not.toContain('raw text');
   });
 });

@@ -119,6 +119,23 @@ export interface SystemStatus {
   transportMode?: string;
   metaCloudConfigured?: boolean;
   reason?: string;
+  /** #413: Meta phone quality + messaging tier with freshness, meta-cloud mode only. */
+  metaPhoneHealth?: {
+    qualityRating?: 'GREEN' | 'YELLOW' | 'RED' | 'UNKNOWN';
+    messagingLimit?: { kind: 'tier' | 'unlimited'; perDay?: number } | null;
+    messagingLimitState?: 'reported' | 'not_reported' | 'unavailable';
+    displayPhoneNumber?: string;
+    state?: 'fresh' | 'stale' | 'unavailable' | 'pending';
+    stale?: boolean;
+    fetchedAtMs?: number;
+    lastTransition?: { atMs: number; kinds: string[]; severity: string; summary: string };
+    unavailable?: boolean;
+    classification?: string;
+    nextAction?: string;
+    code?: number;
+    summary?: string;
+    fbtraceId?: string;
+  };
 }
 
 export interface GeminiModelOption {
