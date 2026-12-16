@@ -7,6 +7,8 @@ import { isPairedCreds } from './transport/paired-creds';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { formatDoctorReport, runDoctor, verifyBaileysPatch } from './doctor';
+import { syncMetaTemplateLifecycle, templateSendBlockReason } from './domain/meta-template-lifecycle';
+import { MetaCloudApi } from './transport/meta-cloud-api';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { McpClientManager } from './mcp/client-manager';
 import { collectSchemaStatus, formatSchemaStatus } from './persistence/sqlite/db-status';
@@ -15,13 +17,14 @@ import { createBackup, restoreBackup } from './persistence/backup';
 import { supportedSchemaVersions } from './persistence/supported-versions';
 import { eraseContact, exportContact, scrubLearningMirror } from './persistence/data-subject/data-subject';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
+import { buildGcloudEnv } from './spawn-env';
 
 resolveRuntimeDatastore();
 
 const [command, ...args] = process.argv.slice(2);
 
 function runGcloud(gcloudArgs: string[]) {
-  const proc = Bun.spawn(['gcloud', ...gcloudArgs], { stdout: 'pipe', stderr: 'pipe', timeout: 15_000, killSignal: 'SIGKILL' });
+  const proc = Bun.spawn(['gcloud', ...gcloudArgs], { stdout: 'pipe', stderr: 'pipe', timeout: 15_000, killSignal: 'SIGKILL', env: buildGcloudEnv() });
   return Promise.all([Bun.readableStreamToText(proc.stdout), proc.exited]);
 }
 
@@ -77,6 +80,23 @@ async function doctor(flags: string[]) {
         const creds = JSON.parse(readFileSync(join(dataDir, DATA_DIRECTORIES.session.dir, 'creds.json'), 'utf8'));
         return isPairedCreds(creds);
       } catch { return false; }
+    },
+    metaTemplateHealth: () => {
+      const store = new MemoryStore({ dataDir });
+      try {
+        const templateStore = store.getMetaTemplateStore();
+        const sync = templateStore.getSyncState();
+        const templates = templateStore.listTemplates();
+        return {
+          ...(sync && sync.lastSyncAt > 0 ? { lastSyncAt: sync.lastSyncAt } : {}),
+          total: templates.length,
+          nonSendable: templates
+            .filter((template) => templateSendBlockReason(template, sync, template.name) !== null)
+            .map((template) => ({ name: template.name, language: template.language, status: template.status })),
+        };
+      } finally {
+        store.close();
+      }
     },
     checkExternalMcp: async () => {
       const mcp = new McpClientManager();
@@ -307,6 +327,44 @@ async function contact(options: string[]) {
   }
 }
 
+/** #417: inspect or refresh the synced Meta template lifecycle. */
+async function metaTemplatesCommand(cliArgs: string[]) {
+  const dataDir = resolveDataDir();
+  const store = new MemoryStore({ dataDir });
+  try {
+    const templateStore = store.getMetaTemplateStore();
+    if (cliArgs[0] === 'sync') {
+      const config = {
+        graphVersion: process.env.META_CLOUD_GRAPH_VERSION ?? '',
+        phoneNumberId: process.env.META_CLOUD_PHONE_NUMBER_ID ?? '',
+        businessAccountId: process.env.META_CLOUD_BUSINESS_ACCOUNT_ID ?? '',
+        accessToken: process.env.META_CLOUD_ACCESS_TOKEN ?? '',
+        appSecret: process.env.META_CLOUD_APP_SECRET ?? '',
+        webhookVerifyToken: process.env.META_CLOUD_VERIFY_TOKEN ?? '',
+      };
+      const missing = Object.entries(config).filter(([, value]) => !value).map(([name]) => name);
+      if (missing.length) throw new Error(`Meta template sync needs the Meta Cloud variables set (missing config fields: ${missing.join(', ')})`);
+      const client = new MetaCloudApi({ config });
+      const result = await syncMetaTemplateLifecycle((page) => client.listTemplates(page), templateStore, Date.now);
+      console.log(`Synced ${result.synced} Meta template(s) across ${result.pages} page(s)${result.complete ? '' : ' (partial: page cap reached)'}.`);
+    } else if (cliArgs[0] !== 'list' && cliArgs[0] !== undefined) {
+      console.log('Usage: bun run cli templates [list|sync]');
+      process.exitCode = 1;
+      return;
+    }
+    const sync = templateStore.getSyncState();
+    console.log(sync && sync.lastSyncAt > 0
+      ? `Last sync: ${new Date(sync.lastSyncAt).toISOString()} (${sync.lastSyncComplete ? 'complete' : 'partial'}, ${sync.templateCount} template(s))${sync.lastError ? `; last error: ${sync.lastError}` : ''}`
+      : 'Meta templates have never been synced.');
+    for (const template of templateStore.listTemplates()) {
+      const reason = templateSendBlockReason(template, sync, template.name);
+      console.log(`  ${template.name} (${template.language}) — ${template.status}${template.qualityScore ? `, quality ${template.qualityScore}` : ''}${reason ? ` — blocked: ${reason}` : ' — sendable'}`);
+    }
+  } finally {
+    store.close();
+  }
+}
+
 switch (command) {
   case 'contact':
     try {
@@ -328,6 +386,14 @@ switch (command) {
     break;
   case 'doctor':
     await doctor(args);
+    break;
+  case 'templates':
+    try {
+      await metaTemplatesCommand(args);
+    } catch (error) {
+      console.error(`templates failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
     break;
   case 'simulate':
     await simulate(args);
@@ -356,6 +422,7 @@ Fable Agentic WhatsApp CLI
 Usage:
   bun run cli doctor [--preflight] [--strict]
                                      Install preflight plus live readiness; exits 1 on any failure
+  bun run cli templates [list|sync]  Show or refresh synced Meta template approval statuses
   bun run cli simulate "<text>"      Test Gemini moderator response from CLI
   bun run cli pair [phone]           Initiate WhatsApp companion pairing
   bun run cli db status              Show the schema version of each data file

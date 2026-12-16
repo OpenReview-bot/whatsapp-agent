@@ -13,6 +13,7 @@ import { AiUsageLedger } from '../ai/usage-ledger';
 import { extendedMcpToolMap, extendedMcpTools } from './tools';
 import { jsonContent, type McpToolContext, type McpToolTransport } from './tool-registry';
 import { recordDraftDecision } from '../agent/team-coordinator/executive/owner-preferences';
+import { executeApprovedHarnessTool } from '../agent/approved-tool-execution';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 
 const requiredString = (value: unknown, field: string): string => {
@@ -814,12 +815,23 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         let editedText = optionalString(args?.editedText, 'editedText') || undefined;
         const draft = deps.memoryStore.getDraft(draftId);
         if (draft?.toolCall && draft.status === 'pending') {
-          if (!deps.mcpClientManager) {
-            throw new Error('External MCP client manager is not configured to execute tool draft');
-          }
-          const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
-          if (!toolResult.ok) {
-            throw new Error(toolResult.error || `External MCP tool '${draft.toolCall.namespacedName}' failed`);
+          // #439: harness tool drafts execute through the tool registry in the owner lane.
+          if (draft.toolCall.serverName === 'harness') {
+            if (!deps.capabilities?.registry) {
+              throw new Error('Harness tool registry is not configured to execute tool draft');
+            }
+            const harnessResult = await executeApprovedHarnessTool(deps.capabilities.registry, draft.toolCall, draftId);
+            if (!harnessResult.ok) {
+              throw new Error(harnessResult.error || `Harness tool '${draft.toolCall.namespacedName}' failed`);
+            }
+          } else {
+            if (!deps.mcpClientManager) {
+              throw new Error('External MCP client manager is not configured to execute tool draft');
+            }
+            const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
+            if (!toolResult.ok) {
+              throw new Error(toolResult.error || `External MCP tool '${draft.toolCall.namespacedName}' failed`);
+            }
           }
           if (!editedText && !draft.proposedReply.trim()) {
             editedText = draft.toolCall.proposedFollowUp?.trim() || `Done — executed ${draft.toolCall.toolName}.`;
