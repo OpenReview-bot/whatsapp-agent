@@ -7,14 +7,16 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 122,
+      "toolListJsonBytes": 49215,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_approve_draft",
         "whatsapp_audit_key_transparency",
+        "whatsapp_book_appointment",
         "whatsapp_call_external_mcp_tool",
+        "whatsapp_cancel_appointment",
         "whatsapp_chat_initiate",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
@@ -48,6 +50,7 @@
         "whatsapp_disconnect_whatsapp",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
+        "whatsapp_find_free_slots",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
@@ -70,8 +73,10 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_join_waitlist",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
+        "whatsapp_list_appointments",
         "whatsapp_list_automations",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
@@ -98,6 +103,7 @@
         "whatsapp_recompute_predictive_scores",
         "whatsapp_reject_draft",
         "whatsapp_render_quick_reply",
+        "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_retrieve_brand_knowledge",
@@ -134,8 +140,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 60,
-      "toolListJsonBytes": 21406,
+      "count": 62,
+      "toolListJsonBytes": 22371,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_check_reply_window",
@@ -146,6 +152,7 @@
         "whatsapp_design_voice_ai",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
+        "whatsapp_find_free_slots",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
@@ -170,6 +177,7 @@
         "whatsapp_get_workspace_stats",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
+        "whatsapp_list_appointments",
         "whatsapp_list_automations",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
@@ -222,14 +230,16 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 117,
-      "toolListJsonBytes": 46996,
+      "count": 123,
+      "toolListJsonBytes": 49848,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_approve_draft",
         "whatsapp_audit_key_transparency",
+        "whatsapp_book_appointment",
         "whatsapp_call_external_mcp_tool",
+        "whatsapp_cancel_appointment",
         "whatsapp_chat_initiate",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
@@ -263,6 +273,7 @@
         "whatsapp_disconnect_whatsapp",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
+        "whatsapp_find_free_slots",
         "whatsapp_funnel_scatter_gather",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
@@ -286,8 +297,10 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_join_waitlist",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
+        "whatsapp_list_appointments",
         "whatsapp_list_automations",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
@@ -314,6 +327,7 @@
         "whatsapp_recompute_predictive_scores",
         "whatsapp_reject_draft",
         "whatsapp_render_quick_reply",
+        "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_retrieve_brand_knowledge",
@@ -352,14 +366,16 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 117,
-      "toolListJsonBytes": 46996,
+      "count": 123,
+      "toolListJsonBytes": 49848,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_approve_draft",
         "whatsapp_audit_key_transparency",
+        "whatsapp_book_appointment",
         "whatsapp_call_external_mcp_tool",
+        "whatsapp_cancel_appointment",
         "whatsapp_chat_initiate",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
@@ -393,6 +409,7 @@
         "whatsapp_disconnect_whatsapp",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
+        "whatsapp_find_free_slots",
         "whatsapp_funnel_scatter_gather",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
@@ -416,8 +433,10 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_join_waitlist",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
+        "whatsapp_list_appointments",
         "whatsapp_list_automations",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
@@ -444,6 +463,7 @@
         "whatsapp_recompute_predictive_scores",
         "whatsapp_reject_draft",
         "whatsapp_render_quick_reply",
+        "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_retrieve_brand_knowledge",
@@ -480,14 +500,16 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 122,
+      "toolListJsonBytes": 49215,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_approve_draft",
         "whatsapp_audit_key_transparency",
+        "whatsapp_book_appointment",
         "whatsapp_call_external_mcp_tool",
+        "whatsapp_cancel_appointment",
         "whatsapp_chat_initiate",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
@@ -521,6 +543,7 @@
         "whatsapp_disconnect_whatsapp",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
+        "whatsapp_find_free_slots",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
@@ -543,8 +566,10 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_join_waitlist",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
+        "whatsapp_list_appointments",
         "whatsapp_list_automations",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
@@ -571,6 +596,7 @@
         "whatsapp_recompute_predictive_scores",
         "whatsapp_reject_draft",
         "whatsapp_render_quick_reply",
+        "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_retrieve_brand_knowledge",
@@ -607,14 +633,16 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 122,
+      "toolListJsonBytes": 49215,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_approve_draft",
         "whatsapp_audit_key_transparency",
+        "whatsapp_book_appointment",
         "whatsapp_call_external_mcp_tool",
+        "whatsapp_cancel_appointment",
         "whatsapp_chat_initiate",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
@@ -648,6 +676,7 @@
         "whatsapp_disconnect_whatsapp",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
+        "whatsapp_find_free_slots",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
@@ -670,8 +699,10 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_join_waitlist",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
+        "whatsapp_list_appointments",
         "whatsapp_list_automations",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
@@ -698,6 +729,7 @@
         "whatsapp_recompute_predictive_scores",
         "whatsapp_reject_draft",
         "whatsapp_render_quick_reply",
+        "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_retrieve_brand_knowledge",
@@ -915,6 +947,61 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_book_appointment",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_book_appointment",
+        "description": "Check and hold an appointment slot in one call. The hold expires (default 24h) unless confirmed. Fails closed with a reason when the slot is taken, unverifiable, or the contact is staff/a group.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
+            },
+            "serviceId": {
+              "type": "string"
+            },
+            "contactId": {
+              "type": "string"
+            },
+            "startMs": {
+              "type": "number",
+              "description": "Slot start instant from whatsapp_find_free_slots"
+            },
+            "providerId": {
+              "type": "string"
+            },
+            "confirm": {
+              "type": "boolean",
+              "description": "Confirm immediately after holding"
+            }
+          },
+          "required": [
+            "serviceId",
+            "contactId",
+            "startMs"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_call_external_mcp_tool",
       "source": {
         "path": "src/mcp/tools/workspace-and-ops.ts",
@@ -957,6 +1044,42 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_cancel_appointment",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_cancel_appointment",
+        "description": "Cancel an appointment; the freed slot is offered to the highest-urgency waitlist entry.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "appointmentId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "appointmentId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -2467,6 +2590,60 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_find_free_slots",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_find_free_slots",
+        "description": "Find verified free appointment slots for a service. Returns instants plus the rule timezone; status distinguishes no_hours_published, no_slots and sync_stale (owner must confirm).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
+            },
+            "serviceId": {
+              "type": "string"
+            },
+            "fromMs": {
+              "type": "number",
+              "description": "Range start (epoch ms); default now"
+            },
+            "days": {
+              "type": "number",
+              "description": "Range length in days (default 7, max 31)"
+            },
+            "providerId": {
+              "type": "string"
+            },
+            "locale": {
+              "type": "string",
+              "description": "en or ar for the ready-to-send offer text"
+            }
+          },
+          "required": [
+            "serviceId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_funnel_scatter_gather",
       "source": {
         "path": "src/mcp/server.ts",
@@ -3320,6 +3497,57 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_join_waitlist",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_join_waitlist",
+        "description": "Add a contact to a service waitlist. Requires explicit consent (consent must be true); urgency 0-10 orders promotion.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
+            },
+            "serviceId": {
+              "type": "string"
+            },
+            "contactId": {
+              "type": "string"
+            },
+            "consent": {
+              "type": "boolean",
+              "description": "Must be true: the contact agreed to be waitlisted"
+            },
+            "urgency": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "serviceId",
+            "contactId",
+            "consent"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_agent_tools",
       "source": {
         "path": "src/mcp/tools/brand-brain.ts",
@@ -3371,6 +3599,45 @@
         "inputSchema": {
           "type": "object",
           "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_list_appointments",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_list_appointments",
+        "description": "List appointments and the waitlist queue for a brand (Agenda page data).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
+            },
+            "fromMs": {
+              "type": "number"
+            },
+            "days": {
+              "type": "number"
+            }
+          }
         },
         "annotations": {
           "readOnlyHint": true
@@ -4430,6 +4697,46 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_reschedule_appointment",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_reschedule_appointment",
+        "description": "Move an appointment to a new verified slot, freeing the old one for the waitlist.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "appointmentId": {
+              "type": "string"
+            },
+            "startMs": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "appointmentId",
+            "startMs"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -5822,7 +6129,9 @@
       "whatsapp_add_learning_rule",
       "whatsapp_approve_draft",
       "whatsapp_audit_key_transparency",
+      "whatsapp_book_appointment",
       "whatsapp_call_external_mcp_tool",
+      "whatsapp_cancel_appointment",
       "whatsapp_chat_initiate",
       "whatsapp_check_reply_window",
       "whatsapp_check_temporal_freshness",
@@ -5856,6 +6165,7 @@
       "whatsapp_disconnect_whatsapp",
       "whatsapp_experience_recall",
       "whatsapp_experience_stats",
+      "whatsapp_find_free_slots",
       "whatsapp_funnel_scatter_gather",
       "whatsapp_get_ai_traffic",
       "whatsapp_get_brand_quality",
@@ -5879,8 +6189,10 @@
       "whatsapp_get_usage_summary",
       "whatsapp_get_webhook_deliveries",
       "whatsapp_get_workspace_stats",
+      "whatsapp_join_waitlist",
       "whatsapp_list_agent_tools",
       "whatsapp_list_api_keys",
+      "whatsapp_list_appointments",
       "whatsapp_list_automations",
       "whatsapp_list_brand_conflicts",
       "whatsapp_list_brand_sources",
@@ -5907,6 +6219,7 @@
       "whatsapp_recompute_predictive_scores",
       "whatsapp_reject_draft",
       "whatsapp_render_quick_reply",
+      "whatsapp_reschedule_appointment",
       "whatsapp_reset_funnel_circuit_breaker",
       "whatsapp_reset_workspace",
       "whatsapp_retrieve_brand_knowledge",
@@ -5940,6 +6253,8 @@
       "whatsapp_add_brand_source",
       "whatsapp_add_learning_rule",
       "whatsapp_approve_draft",
+      "whatsapp_book_appointment",
+      "whatsapp_cancel_appointment",
       "whatsapp_chat_initiate",
       "whatsapp_clean_workspace",
       "whatsapp_compact_learning",
@@ -5956,11 +6271,13 @@
       "whatsapp_create_tag",
       "whatsapp_create_webhook",
       "whatsapp_funnel_scatter_gather",
+      "whatsapp_join_waitlist",
       "whatsapp_manage_contact_tags",
       "whatsapp_manage_memory",
       "whatsapp_memory_consolidate",
       "whatsapp_recompute_predictive_scores",
       "whatsapp_reject_draft",
+      "whatsapp_reschedule_appointment",
       "whatsapp_reset_funnel_circuit_breaker",
       "whatsapp_retry_send_intent",
       "whatsapp_run_agent_plan",

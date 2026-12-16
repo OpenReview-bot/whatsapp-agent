@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 117 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 123 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -78,6 +78,12 @@ Lead qualification, offer calculation, discount validation, and deal stage trans
 | `whatsapp_get_sales_pipeline` | Get active sales deals and pipeline metrics for a brand. | brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_sales_catalog` | List or search products in the brand sales catalog. | brandId, query | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_simulate_sales` | Simulate a dry-run Sales Agent turn for a prospect message. | brandId, **text***, contactId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_find_free_slots` | Find verified free appointment slots for a service. Returns instants plus the rule timezone; status distinguishes no_hours_published, no_slots and sync_stale (owner must confirm). | brandId, **serviceId***, fromMs, days, providerId, locale | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_book_appointment` | Check and hold an appointment slot in one call. The hold expires (default 24h) unless confirmed. Fails closed with a reason when the slot is taken, unverifiable, or the contact is staff/a group. | brandId, **serviceId***, **contactId***, **startMs***, providerId, confirm | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_reschedule_appointment` | Move an appointment to a new verified slot, freeing the old one for the waitlist. | **appointmentId***, **startMs*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_cancel_appointment` | Cancel an appointment; the freed slot is offered to the highest-urgency waitlist entry. | **appointmentId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_join_waitlist` | Add a contact to a service waitlist. Requires explicit consent (consent must be true); urgency 0-10 orders promotion. | brandId, **serviceId***, **contactId***, **consent***, urgency | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_appointments` | List appointments and the waitlist queue for a brand (Agenda page data). | brandId, fromMs, days | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_sales_config` | Update Sales Agent playbook configuration for a brand. | brandId, enabled, personaStyle, dialect, maxDiscountPct, requireApprovalAboveCents, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_upsert_sales_product` | Create or update a product in the brand sales catalog. | brandId, **sku***, **name***, category, **priceCents***, currency, **stockCount***, description | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
