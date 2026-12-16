@@ -575,10 +575,14 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       chatId: normalized.chatId,
       route: 'POST /api/v1/contacts',
     }, async () => {
-      const existing = memoryStore.getDossier(normalized.chatId);
+      // #414: an upsert of a number already on file under another spelling updates that contact
+      // instead of creating a second dossier for the same person.
+      const duplicate = findDuplicateContact(phoneOrJid, memoryStore.listDossiers(), { defaultCallingCode: configuredCallingCode() });
+      const contactChatId = duplicate?.chatId ?? normalized.chatId;
+      const existing = memoryStore.getDossier(contactChatId);
       const stageCandidate = parseStage(isRecord(body) ? body.stage : undefined);
       const dossier: ContactDossier = {
-        chatId: normalized.chatId,
+        chatId: contactChatId,
         name: typeof body?.name === 'string' && body.name.trim() ? body.name.trim() : existing?.name ?? normalized.phone ?? normalized.chatId,
         phone: normalized.phone ?? existing?.phone,
         stage: stageCandidate ?? existing?.stage ?? 'lead',
@@ -591,10 +595,10 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       memoryStore.saveDossier(dossier);
       if (Array.isArray(body?.tags)) {
         for (const t of body.tags) {
-          if (typeof t === 'string' && t.trim()) crmStore.addTagToContact(normalized.chatId, t);
+          if (typeof t === 'string' && t.trim()) crmStore.addTagToContact(contactChatId, t);
         }
       }
-      return { status: 201, body: { data: { ...dossier, tags: crmStore.getContactTags(normalized.chatId).map((t) => t.name) } } };
+      return { status: 201, body: { data: { ...dossier, tags: crmStore.getContactTags(contactChatId).map((t) => t.name) } } };
     });
     return respondIdempotent(c, outcome, 'v1');
   });

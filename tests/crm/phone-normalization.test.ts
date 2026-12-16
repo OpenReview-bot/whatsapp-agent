@@ -18,6 +18,16 @@ function createTestApp(store: MemoryStore) {
   });
 }
 
+async function mintWriteKey(app: ReturnType<typeof createTestApp>): Promise<string> {
+  const mintRes = await app.request('/api/crm/api-keys', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-secret-token' },
+    body: JSON.stringify({ name: 'CrmSync', scopes: ['contacts:read', 'contacts:write'] })
+  });
+  const minted = await readJsonObject(mintRes);
+  return typeof minted.plaintextKey === 'string' ? minted.plaintextKey : '';
+}
+
 async function readJsonObject(res: Response): Promise<Record<string, unknown>> {
   const value: unknown = await res.json();
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -141,5 +151,36 @@ describe('a second spelling of a known contact is reported, not filed again (#41
       { chatId: '201012345678@s.whatsapp.net', existingChatId: '01012345678@s.whatsapp.net', existingName: 'Sara' }
     ]);
     expect(store.listDossiers()).toHaveLength(2);
+  });
+});
+
+describe('the v1 contact upsert reuses the contact already on file (#414)', () => {
+  it('updates the dossier filed under a legacy id instead of adding a second one', async () => {
+    const store = createTestStore();
+    store.saveDossier({
+      chatId: '01012345678@s.whatsapp.net',
+      name: 'Sara',
+      phone: '+01012345678',
+      stage: 'lead',
+      facts: [],
+      commitments: [],
+      updatedAt: Date.now()
+    });
+    const app = createTestApp(store, 'owner-secret-token');
+    const key = await mintWriteKey(app);
+    const res = await app.request('/api/v1/contacts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ phone: '+201012345678', name: 'Sara Hassan', stage: 'customer' })
+    });
+    expect(res.status).toBe(201);
+    const body = await readJsonObject(res);
+    const data = body.data;
+    if (typeof data !== 'object' || data === null) throw new Error('Expected contact object');
+    const contact = Object.fromEntries(Object.entries(data));
+    expect(contact.chatId).toBe('01012345678@s.whatsapp.net');
+    expect(contact.name).toBe('Sara Hassan');
+    expect(contact.stage).toBe('customer');
+    expect(store.listDossiers()).toHaveLength(1);
   });
 });
