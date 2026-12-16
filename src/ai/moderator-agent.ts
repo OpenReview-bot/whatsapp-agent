@@ -1,5 +1,5 @@
 import { decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
-import { formatRuleBlock, ruleTrace, rulesFromEnforcedRules, selectRules, type RuleSelection } from '../domain/conditional-rules';
+import { formatRuleBlock, formatTemplateBlock, ruleTrace, rulesFromEnforcedRules, selectRules, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
 import { evaluatePermission } from '../domain/permission-engine';
@@ -539,10 +539,15 @@ ${commitmentsList}\n`;
       const turnRules = rulesFromEnforcedRules(this.dualMemoryManager.getWorkbook().enforcedRules);
       ruleSelection = selectRules(turnRules, { text: inboundText });
       const enforcedRules = formatRuleBlock(turnRules, ruleSelection);
+      // #321: wording the owner approved for a sensitive moment, for the rules that actually fired.
+      const approvedWording = formatTemplateBlock(turnRules, ruleSelection);
       const approvedPractices = this.dualMemoryManager.getApprovedPracticesForPrompt(inboundText);
       const sysSections: string[] = [];
       if (enforcedRules) {
         sysSections.push(enforcedRules);
+      }
+      if (approvedWording) {
+        sysSections.push(approvedWording);
       }
       if (approvedPractices) {
         sysSections.push(approvedPractices);

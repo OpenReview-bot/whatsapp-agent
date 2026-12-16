@@ -122,19 +122,44 @@ export function injectedRules(rules: readonly ConditionalRule[], selection: Rule
  * owner writes that this cannot read stays an always-on rule, which is what the rule was before, so a
  * typo can only make a rule apply more often, never disappear.
  */
-const WHEN_PREFIX = /^\[when:\s*([^\]]*)\]\s*([\s\S]*)$/i;
+const LEADING_MARKER = /^\[\s*(?:when\s*:\s*([^\]]*)|template)\s*\]\s*/i;
 const MAX_MARKER_TOKENS = 12;
+
+/** The markers a stored rule may start with, and the text that follows them. */
+function splitMarkers(text: string): { when?: string; template: boolean; action: string } {
+  let rest = text;
+  let when: string | undefined;
+  let template = false;
+  for (;;) {
+    const match = LEADING_MARKER.exec(rest);
+    if (!match) break;
+    if (match[1] !== undefined) when = match[1];
+    else template = true;
+    rest = rest.slice(match[0].length);
+  }
+  return { when, template, action: rest.trim() };
+}
+
+/** The slots an owner-written template fills, in the order they appear. */
+export function templateSlots(text: string): string[] {
+  const slots: string[] = [];
+  for (const match of text.matchAll(/\{([a-z][a-z0-9_]{0,30})\}/gi)) {
+    const name = match[1] ?? '';
+    if (name && !slots.includes(name)) slots.push(name);
+  }
+  return slots;
+}
 
 /** The rule a stored line describes, keeping its text verbatim when it carries no usable marker. */
 export function parseRuleText(text: string, id: string): ConditionalRule {
-  const match = WHEN_PREFIX.exec(text);
-  const marker = match?.[1] ?? '';
-  const action = (match?.[2] ?? '').trim();
-  if (!match || !action) return { id, action: text, condition: { always: true } };
+  const { when, template, action } = splitMarkers(text);
+  // Nothing the owner wrote can be read as a marker, or the marker left no wording: the line stays the
+  // rule it was before, always on, so a typo can only make a rule apply more often.
+  if ((when === undefined && !template) || !action) return { id, action: text, condition: { always: true } };
   const keywords: string[] = [];
   const intents: string[] = [];
-  let always = false;
-  for (const raw of marker.split(',').slice(0, MAX_MARKER_TOKENS)) {
+  let always = when === undefined;
+  for (const raw of (when ?? '').split(',').slice(0, MAX_MARKER_TOKENS)) {
     const token = raw.trim();
     if (!token) continue;
     const intent = /^intent\s*=\s*(.+)$/i.exec(token);
@@ -148,13 +173,16 @@ export function parseRuleText(text: string, id: string): ConditionalRule {
     }
     keywords.push(token.toLowerCase().slice(0, 80));
   }
+  const usable = always || intents.length > 0 || keywords.length > 0;
+  if (!usable) return { id, action: text, condition: { always: true } };
   const condition: RuleCondition = {
     always,
     ...(intents.length > 0 ? { intents } : {}),
     ...(keywords.length > 0 ? { keywords } : {})
   };
-  const usable = always || intents.length > 0 || keywords.length > 0;
-  return usable ? { id, action, condition } : { id, action: text, condition: { always: true } };
+  // #321: a rule marked [template] carries owner-written wording. The reply fills its slots instead of
+  // writing freely about that moment, so the words the owner approved are the words that go out.
+  return template ? { id, action, condition, template: action } : { id, action, condition };
 }
 
 /**
@@ -178,6 +206,22 @@ export function formatRuleBlock(rules: readonly ConditionalRule[], selection: Ru
   const withIds = rules.some((rule) => rule.condition.always !== true);
   const lines = injected.map((rule, index) => `${index + 1}. ${withIds ? `(${rule.id}) ` : ''}${rule.action}`);
   return `🛡️ [Enforced Execution Rules]:\n${lines.join('\n')}`;
+}
+
+/**
+ * The owner-written wording for the rules that fired, in selection order. The reply fills the slots and
+ * otherwise leaves the words alone; a rule with no template contributes nothing, so a workbook without
+ * templates renders no block at all.
+ */
+export function formatTemplateBlock(rules: readonly ConditionalRule[], selection: RuleSelection): string {
+  const templated = injectedRules(rules, selection).filter((rule) => rule.template);
+  if (templated.length === 0) return '';
+  const lines = templated.flatMap((rule) => {
+    const slots = templateSlots(rule.template ?? '');
+    const slotNote = slots.length > 0 ? ` (املأ: ${slots.join('، ')})` : '';
+    return [`- (${rule.id}) ${rule.template ?? ''}${slotNote}`];
+  });
+  return `📝 [صياغة معتمدة من صاحب الحساب (Approved wording - fill the slots, do not rewrite)]:\n${lines.join('\n')}`;
 }
 
 /** The trace a decision records for a turn: which rules it was matched against, which were injected. */

@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'bun:test';
 import {
   formatRuleBlock,
+  formatTemplateBlock,
   injectedRules,
   parseConditionalRule,
   parseRuleText,
   ruleTrace,
   rulesFromEnforcedRules,
   selectRules,
+  templateSlots,
   type ConditionalRule
 } from '../src/domain/conditional-rules';
 import { DualMemoryManager } from '../src/domain/learning-memory';
@@ -170,5 +172,48 @@ describe('the rule block a conditional workbook produces (#321)', () => {
     const rules = rulesFromEnforcedRules(['rule one', 'rule two']);
     const block = formatRuleBlock(rules, selectRules(rules, { text: 'anything' }));
     expect(block).toBe('🛡️ [Enforced Execution Rules]:\n1. rule one\n2. rule two');
+  });
+});
+
+describe('owner-approved wording for a sensitive moment (#321)', () => {
+  it('reads a [template] rule and keeps its wording', () => {
+    const parsed = parseRuleText('[when: استرجاع] [template] الاسترجاع خلال {days} يوم من الاستلام', 'wb-1');
+    expect(parsed.template).toBe('الاسترجاع خلال {days} يوم من الاستلام');
+    expect(parsed.action).toBe('الاسترجاع خلال {days} يوم من الاستلام');
+    expect(parsed.condition).toEqual({ always: false, keywords: ['استرجاع'] });
+  });
+
+  it('treats [template] with no condition as always on', () => {
+    const parsed = parseRuleText('[template] الضمان {months} شهر', 'wb-2');
+    expect(parsed.condition).toEqual({ always: true });
+    expect(parsed.template).toBe('الضمان {months} شهر');
+  });
+
+  it('leaves a rule without the marker untemplated', () => {
+    expect(parseRuleText('[when: شحن] لا تعد بشحن سريع', 'wb-3').template).toBeUndefined();
+    expect(parseRuleText('لا تخترع أسعاراً', 'wb-4').template).toBeUndefined();
+  });
+
+  it('lists the slots in order, once each', () => {
+    expect(templateSlots('الاسترجاع خلال {days} يوم، والضمان {months} شهر، وبعدها {days}')).toEqual(['days', 'months']);
+    expect(templateSlots('لا يوجد متغيرات')).toEqual([]);
+  });
+
+  it('renders the wording only for the rules that fired', () => {
+    const rules = rulesFromEnforcedRules([
+      '[when: استرجاع] [template] الاسترجاع خلال {days} يوم',
+      '[when: شحن] [template] الشحن خلال {days} يوم',
+      '[when: خصم] لا تخترع خصماً'
+    ]);
+    const block = formatTemplateBlock(rules, selectRules(rules, { text: 'عايز استرجاع' }));
+    expect(block).toContain('wb-1');
+    expect(block).toContain('{days}');
+    expect(block).toContain('املأ: days');
+    expect(block).not.toContain('wb-2');
+  });
+
+  it('renders nothing when no fired rule carries wording', () => {
+    const rules = rulesFromEnforcedRules(['[when: خصم] لا تخترع خصماً']);
+    expect(formatTemplateBlock(rules, selectRules(rules, { text: 'خصم' }))).toBe('');
   });
 });
