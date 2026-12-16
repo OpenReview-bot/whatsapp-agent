@@ -1,0 +1,112 @@
+/**
+ * #321: rules as typed records instead of one growing block of text. A rule says when it applies and what
+ * it asks for, so a turn injects only the rules that bear on it, and the decision can say which rules it
+ * considered and which it injected.
+ *
+ * The matcher is deterministic: the same turn and the same rules always give the same answer, and a rule
+ * with no usable condition never matches rather than matching everything.
+ */
+import { isRecord } from './sqlite-values';
+
+export interface RuleCondition {
+  /** Always-on rules are the constitution: at most a handful, and they are not matched. */
+  always?: boolean;
+  /** Moderator intents this rule speaks to, e.g. financial_transaction. */
+  intents?: string[];
+  /** Words that make the rule relevant, matched case-insensitively on the customer's message. */
+  keywords?: string[];
+}
+
+export interface ConditionalRule {
+  /** Stable id the decision records and the owner sees beside the reply. */
+  id: string;
+  /** What the rule asks the reply to do, in one line. */
+  action: string;
+  condition: RuleCondition;
+  /** Owner-written wording for a sensitive moment; the reply fills its slots instead of writing freely. */
+  template?: string;
+}
+
+export interface TurnFacts {
+  /** The customer's message for this turn. */
+  text: string;
+  /** The intent the moderator is working with, when it is known before matching. */
+  intent?: string;
+}
+
+export interface RuleSelection {
+  /** Every rule that was looked at, in declaration order. */
+  considered: string[];
+  /** The rules that apply to this turn, in declaration order. */
+  injected: string[];
+}
+
+const MAX_TEXT = 400;
+const MAX_LIST = 12;
+
+function shortText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim();
+  return text ? text.slice(0, MAX_TEXT) : undefined;
+}
+
+function stringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items = value
+    .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+    .map((entry) => entry.trim().toLowerCase().slice(0, 80))
+    .slice(0, MAX_LIST);
+  return items.length > 0 ? items : undefined;
+}
+
+/**
+ * One rule from stored data, or undefined when it is not usable. A rule with no id, no action or no
+ * condition is dropped: an unusable rule must never quietly apply to everything.
+ */
+export function parseConditionalRule(value: unknown): ConditionalRule | undefined {
+  if (!isRecord(value)) return undefined;
+  const id = shortText(value.id);
+  const action = shortText(value.action);
+  const rawCondition = value.condition;
+  if (!id || !action || !isRecord(rawCondition)) return undefined;
+  const condition: RuleCondition = {
+    always: rawCondition.always === true,
+    intents: stringList(rawCondition.intents),
+    keywords: stringList(rawCondition.keywords)
+  };
+  const usable = condition.always || (condition.intents?.length ?? 0) > 0 || (condition.keywords?.length ?? 0) > 0;
+  if (!usable) return undefined;
+  const template = shortText(value.template);
+  return { id, action, condition, ...(template ? { template } : {}) };
+}
+
+function matches(rule: ConditionalRule, facts: TurnFacts): boolean {
+  if (rule.condition.always) return true;
+  const intent = facts.intent?.trim().toLowerCase();
+  if (intent && rule.condition.intents?.includes(intent)) return true;
+  const text = facts.text.toLowerCase();
+  return (rule.condition.keywords ?? []).some((keyword) => text.includes(keyword));
+}
+
+/**
+ * Which rules this turn gets. Always-on rules are injected first, then the conditional ones whose intent
+ * or keywords match, both in declaration order, so the prompt reads the same way every time.
+ */
+export function selectRules(rules: readonly ConditionalRule[], facts: TurnFacts): RuleSelection {
+  const considered: string[] = [];
+  const injected: string[] = [];
+  for (const rule of rules) {
+    considered.push(rule.id);
+    if (matches(rule, facts)) injected.push(rule.id);
+  }
+  return { considered, injected };
+}
+
+/** The rules to put in the prompt, in the same order the selection reports them. */
+export function injectedRules(rules: readonly ConditionalRule[], selection: RuleSelection): ConditionalRule[] {
+  const byId = new Map(rules.map((rule) => [rule.id, rule]));
+  return selection.injected.flatMap((id) => {
+    const rule = byId.get(id);
+    return rule ? [rule] : [];
+  });
+}
