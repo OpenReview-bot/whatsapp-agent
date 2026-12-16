@@ -451,6 +451,25 @@ export class MemoryStore {
     return this.sqlite.getInboundJobLedger();
   }
 
+  getTransportHealthStore() {
+    return this.sqlite.getTransportHealthStore();
+  }
+
+  /**
+   * #451: truthful database probe for the health endpoints. `unavailable`
+   * means the database did not answer the probe query; `config` means it
+   * answered but carries no schema version this app recorded.
+   */
+  probeDatabase(): { ok: true; schemaVersions: { store: string; version: number }[] } | { ok: false; cause: 'unavailable' | 'config' } {
+    try {
+      const { schemaVersions } = this.sqlite.probeDatabase();
+      if (schemaVersions.length === 0) return { ok: false, cause: 'config' };
+      return { ok: true, schemaVersions };
+    } catch {
+      return { ok: false, cause: 'unavailable' };
+    }
+  }
+
   getBroadcastStore() {
     return this.sqlite.getBroadcastStore();
   }

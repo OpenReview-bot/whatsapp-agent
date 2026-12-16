@@ -19,7 +19,9 @@ export type SSEEventType =
   | 'broadcast_recipient_updated'
   | 'template_status_updated'
   | 'template_quality_updated'
-  | 'security_alert';
+  | 'security_alert'
+  | 'transport_alert'
+  | 'transport_alert_resolved';
 
 export interface SSEMessage {
   event: SSEEventType;

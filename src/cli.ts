@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { formatDoctorReport, runDoctor, verifyBaileysPatch } from './doctor';
 import { syncMetaTemplateLifecycle, templateSendBlockReason } from './domain/meta-template-lifecycle';
 import { MetaCloudApi } from './transport/meta-cloud-api';
+import { RECYCLE_WINDOW_MS, evaluateMuteSignal } from './transport/mute-signal';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { McpClientManager } from './mcp/client-manager';
 import { collectSchemaStatus, formatSchemaStatus } from './persistence/sqlite/db-status';
@@ -105,6 +106,36 @@ async function doctor(flags: string[]) {
           nonSendable: templates
             .filter((template) => templateSendBlockReason(template, sync, template.name) !== null)
             .map((template) => ({ name: template.name, language: template.language, status: template.status })),
+        };
+      } finally {
+        store.close();
+      }
+    },
+    // #451: evaluate the durable mute facts the watchdog and readiness use.
+    transportHealth: () => {
+      const store = new MemoryStore({ dataDir });
+      try {
+        const health = store.getTransportHealthStore();
+        const snapshot = health.snapshot();
+        const now = Date.now();
+        const mode = (process.env.WHATSAPP_TRANSPORT ?? 'baileys').trim().toLowerCase() === 'meta-cloud' ? 'meta-cloud' as const : 'baileys' as const;
+        const evidence = store.getSendLedger().getMuteEvidence(now);
+        const evaluation = evaluateMuteSignal({
+          now,
+          mode,
+          state: mode === 'meta-cloud' ? 'meta-cloud' : snapshot.state,
+          connectedSince: snapshot.stateChangedAt > 0 ? snapshot.stateChangedAt : null,
+          lastInboundAt: snapshot.lastInboundAt,
+          lastReceiptAt: snapshot.lastReceiptAt,
+          sends: evidence.sends,
+          transportFailures: evidence.transportFailures,
+        });
+        return {
+          state: snapshot.state,
+          mute: evaluation.mute,
+          alertActive: snapshot.alertActiveSince !== null,
+          episodeAgeMs: evaluation.episodeAgeMs,
+          recycleAttemptsInWindow: health.recycleAttempts(now - RECYCLE_WINDOW_MS).length,
         };
       } finally {
         store.close();

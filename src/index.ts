@@ -44,6 +44,7 @@ import { SSEBroadcaster } from './server/sse';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { assertTrustedProxyRequiresToken } from './server/host-pinning';
 import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
+import { MuteWatchdog } from './transport/mute-watchdog';
 import { isWhatsAppServiceChat } from './transport/service-chats';
 import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent } from './transport/meta-cloud-api';
 import { metaInboundMediaMessage } from './transport/meta-inbound-media';
@@ -537,9 +538,14 @@ export async function createFableWhatsAppAgent(options: {
 
   // Both transports share the durable inbound path and replay detection.
   const groupGate = new GroupChimeInGate();
+  // #451: durable transport liveness facts feeding the mute watchdog and
+  // truthful readiness. Historical sync is not a live confirmation.
+  const transportHealth = memoryStore.getTransportHealthStore();
+
   const handleInboundMessage = async (
     msg: ChatMessage, delivery?: { historical: boolean; provenance?: MetaInboundProvenance; replyContext?: MetaReplyContext }
   ): Promise<void> => {
+    if (delivery?.historical !== true) transportHealth.recordInbound(Date.now());
     if (!msg.text?.trim() && msg.type === 'text') return;
     if (msg.text === '[رسالة]') return;
 
@@ -668,12 +674,14 @@ export async function createFableWhatsAppAgent(options: {
     audioTranscriber,
     onStateChange: (state) => {
       logEvent('info', 'whatsapp_state_changed', { state: state.state });
+      transportHealth.recordState(state.state, Date.now());
       sse.broadcast('state_change', state);
       if (state.state === 'connected') {
         void sendIntents?.dispatchDue().catch((error) => logEvent('warn', 'delivery_resume_failed', { error: describeError(error) }));
       }
     },
     onMessageStatus: ({ chatId, messageId, status }) => {
+      if (status !== 'pending') transportHealth.recordReceipt(Date.now());
       if (status !== 'pending') sendIntents?.receipt(chatId, messageId, status);
       if (status === 'delivered' || status === 'read') broadcastOrchestrator?.onMessageReceipt(messageId, status);
       const persistedStatus = memoryStore.updateMessageStatus(chatId, messageId, status);
@@ -704,7 +712,25 @@ export async function createFableWhatsAppAgent(options: {
     ]);
   }
 
+  // #451: silent-dead session watchdog. Baileys sockets recycle through the
+  // client's generation machinery (bounded, durable cap, no credential
+  // flush); Meta mode has no socket, so the same signal alerts directly.
+  if (transportMode === 'meta-cloud') transportHealth.recordState('meta-cloud', Date.now());
+  const muteWatchdog = new MuteWatchdog({
+    mode: transportMode,
+    store: transportHealth,
+    getEvidence: (now) => memoryStore.getSendLedger().getMuteEvidence(now),
+    recycle: whatsappClient ? () => whatsappClient.recycle() : undefined,
+    onAlert: (alert) => sse.broadcast('transport_alert', alert),
+    onAlertResolved: () => sse.broadcast('transport_alert_resolved', {}),
+  });
+  if (options.autoConnect) muteWatchdog.start();
+
   const handleMetaEvent = async (event: MetaCloudWebhookEvent): Promise<void> => {
+    // #451: any verified webhook proves the Meta inbound path is alive;
+    // receipts additionally confirm outbound flow.
+    transportHealth.recordInbound(Date.now());
+    if (event.kind === 'receipt') transportHealth.recordReceipt(Date.now());
     if (event.kind === 'unsupported_content') {
       // WA-024: surface unsupported inbound content explicitly; never fake
       // parity by routing it into the text pipeline.
@@ -1197,6 +1223,7 @@ export async function createFableWhatsAppAgent(options: {
   }
 
   const shutdown = async () => {
+    muteWatchdog.stop();
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
     clearInterval(inboundRecoveryTimer);
     clearInterval(broadcastFollowUpTimer);
@@ -1229,6 +1256,7 @@ export async function createFableWhatsAppAgent(options: {
   };
 
   const unregSchedulers = defaultLifecycle.register('schedulers', 'stop_ingestion', async () => {
+    muteWatchdog.stop();
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
     clearInterval(broadcastFollowUpTimer);
     await reflectionWorker?.stopPeriodicSweep();

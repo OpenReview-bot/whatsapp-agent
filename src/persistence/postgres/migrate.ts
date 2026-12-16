@@ -10,9 +10,10 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 2;
+const VERSION = 3;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
+const TRANSPORT_HEALTH_SQL = readFileSync(new URL('./migrations/003_transport_health.sql', import.meta.url), 'utf8');
 
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
   // The versioned DDL deliberately has no procedural blocks or embedded semicolons.
@@ -20,6 +21,15 @@ export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
     .filter(line => !line.trimStart().startsWith('--'))
     .join('\n');
   return withoutComments.split(/;\s*(?:\n|$)/).map(s => s.trim()).filter(Boolean);
+}
+
+/** Every versioned DDL statement, oldest migration first. */
+export function getAllMigrationStatements(): string[] {
+  return [
+    ...getMigrationStatements(INITIAL_SQL),
+    ...getMigrationStatements(LEARNING_SQL),
+    ...getMigrationStatements(TRANSPORT_HEALTH_SQL),
+  ];
 }
 
 export function createPgClient(url: string): PgClient {
@@ -56,6 +66,12 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(2)) {
       for (const stmt of getMigrationStatements(LEARNING_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [2, Date.now()]);
+      applied = true;
+    }
+    // Version 3 adds the transport watchdog tables (#451).
+    if (!versions.includes(3)) {
+      for (const stmt of getMigrationStatements(TRANSPORT_HEALTH_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [3, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

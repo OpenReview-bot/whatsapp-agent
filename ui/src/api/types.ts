@@ -119,6 +119,18 @@ export interface SystemStatus {
   transportMode?: string;
   metaCloudConfigured?: boolean;
   reason?: string;
+  /** #451: silent-dead session facts — connected is not the same as flowing. */
+  transportHealth?: {
+    mute: boolean;
+    capability: 'ack' | 'webhook-silence' | 'none';
+    episodeAgeMs: number;
+    unackedCount: number;
+    transportFailureCount: number;
+    lastConfirmationAt: number | null;
+    stuckConnecting: boolean;
+    recycleAttemptsInWindow: number;
+    alertActive: boolean;
+  };
   /** #413: Meta phone quality + messaging tier with freshness, meta-cloud mode only. */
   metaPhoneHealth?: {
     qualityRating?: 'GREEN' | 'YELLOW' | 'RED' | 'UNKNOWN';

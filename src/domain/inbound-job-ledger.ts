@@ -384,6 +384,27 @@ export class InboundJobLedger {
     });
   }
 
+  /**
+   * #451: read-only backlog summary for readiness. A pending job's age runs
+   * from its creation; a claimed job is being worked, so it is counted but
+   * does not age the backlog (its lease expiry returns it to pending).
+   */
+  getPendingSummary(now = Date.now()): { pendingCount: number; claimedCount: number; oldestPendingAgeMs: number } {
+    const row = readSqliteRow(this.db.prepare(`
+      SELECT
+        COALESCE(SUM(CASE WHEN state = 'pending' THEN 1 ELSE 0 END), 0) AS pending_count,
+        COALESCE(SUM(CASE WHEN state = 'claimed' THEN 1 ELSE 0 END), 0) AS claimed_count,
+        MIN(CASE WHEN state = 'pending' THEN created_at END) AS oldest_pending_at
+      FROM inbound_jobs
+    `).get());
+    const oldest = readNullableSqliteNumber(row, 'oldest_pending_at');
+    return {
+      pendingCount: readSqliteNumber(row, 'pending_count'),
+      claimedCount: readSqliteNumber(row, 'claimed_count'),
+      oldestPendingAgeMs: oldest === null ? 0 : Math.max(0, now - oldest),
+    };
+  }
+
   due(now = Date.now(), limit = 100): InboundJob[] {
     const rows = this.db.prepare<unknown, [number, number]>(`
       SELECT * FROM inbound_jobs WHERE state='pending' AND next_attempt_at <= ?

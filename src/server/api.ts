@@ -20,6 +20,13 @@ import { isRecord } from '../domain/sqlite-values';
 import type { ChatMessage } from '../domain/types';
 import { GROUP_POLICIES } from '../domain/types';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
+import {
+  RECYCLE_WINDOW_MS,
+  evaluateMuteSignal,
+  evaluateStuckConnecting,
+  type MuteEvaluation,
+} from '../transport/mute-signal';
+import type { TransportHealthSnapshot } from '../transport/transport-health-store';
 import { diffPhoneHealth, type MetaHealthTransition, type MetaPhoneHealth } from '../transport/meta-error';
 import { MetaCloudTransportError } from '../transport/meta-cloud-api';
 import type { SSEBroadcaster } from './sse';
@@ -71,6 +78,12 @@ import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import type { SalesPipelineStore } from '../sales/pipeline-store';
 import { registerFablePatchRoutes } from './fable-patch-routes';
 import type { FablePatchConfig, FablePatchDocument } from '../domain/fable-patch';
+
+/** Latest of the present timestamps, or null when none is known. */
+function maxTimestamp(...values: (number | null | undefined)[]): number | null {
+  const present = values.filter((value): value is number => typeof value === 'number');
+  return present.length ? Math.max(...present) : null;
+}
 
 function effectiveOriginFor(c: Context, hostPinning: HostPinningConfig): string {
   const result = evaluateHostPinning(
@@ -349,20 +362,40 @@ export function createApiServer(deps: ApiDependencies): Hono {
     });
   });
 
-  // Liveness & Readiness Probes
+  // Liveness & Readiness Probes (#451: truthful health — every check is a
+  // real probe, every failure carries a cause and a runbook, and no payload
+  // ever carries message targets such as chat ids or phone numbers).
+  type HealthCause = 'config' | 'unavailable' | 'degraded';
+  interface HealthFailure { check: string; cause: HealthCause; runbook: string }
+  const INBOUND_BACKLOG_DEGRADED_MS = 15 * 60_000;
+
   const handleLiveness = (c: Context) => {
-    let dbAvailable = false;
-    try {
-      dbAvailable = Boolean(deps.memoryStore);
-    } catch (err) {
-      logEvent('warn', 'health_datastore_probe_failed', { error: describeErrorDetail(err) });
-      dbAvailable = false;
+    const probe = deps.memoryStore.probeDatabase();
+    const failures: HealthFailure[] = [];
+    if (!probe.ok) {
+      failures.push({
+        check: 'database',
+        cause: probe.cause,
+        runbook: probe.cause === 'config'
+          ? 'The database answers but records no schema version from this app. Point DATA_DIR at the app data directory or restore a backup, then restart.'
+          : 'The database did not answer a probe query. Check the data directory is writable and the disk is not full, then restart the process.',
+      });
     }
-    const isHealthy = dbAvailable;
+    const isHealthy = probe.ok;
     return c.json({
       status: isHealthy ? 'ok' : 'unhealthy',
       uptimeSeconds: Math.round(process.uptime()),
-      database: dbAvailable ? 'available' : 'unavailable',
+      database: isHealthy ? 'available' : 'unavailable',
+      checks: {
+        database: {
+          status: isHealthy ? 'pass' : 'fail',
+          ...(probe.ok ? {} : { cause: probe.cause, runbook: failures[0]?.runbook }),
+        },
+        // Schema detail is operator information; unauthenticated probes get
+        // status, cause and runbook only.
+        ...(probe.ok && isVerifiedDashboardOwner(c) ? { schema: { status: 'pass', stores: probe.schemaVersions } } : {}),
+      },
+      failures,
       timestamp: Date.now()
     }, isHealthy ? 200 : 503);
   };
@@ -371,34 +404,147 @@ export function createApiServer(deps: ApiDependencies): Hono {
   app.get('/healthz', handleLiveness);
   app.get('/api/healthz', handleLiveness);
 
-  const handleReadiness = (c: Context) => {
-    let dbOk = false;
-    let chatsCount = 0;
-    try {
-      chatsCount = deps.memoryStore.listChats().length;
-      dbOk = true;
-    } catch (err) {
-      logEvent('warn', 'readiness_database_check_failed', { error: describeErrorDetail(err) });
-      dbOk = false;
-    }
-
+  /**
+   * #451: merge durable transport facts (TransportHealthStore) with the
+   * client's in-memory liveness. The durable store wins where it has data —
+   * it survives restarts — and the client's state stays authoritative for
+   * the current connection state.
+   */
+  const transportHealthFacts = (now: number) => {
+    const transportMode = deps.transportMode ?? 'baileys';
     const state = deps.whatsappClient && typeof deps.whatsappClient.getState === 'function'
       ? deps.whatsappClient.getState()
-      : { state: 'disconnected' };
-    const transportMode = deps.transportMode ?? 'baileys';
+      : { state: 'disconnected' as const, updatedAt: now };
+    const liveness = deps.whatsappClient?.getLiveness?.();
+    let snapshot: TransportHealthSnapshot;
+    let evidence: { sends: { sentAt: number; ackLevel: 0 }[]; transportFailures: { failedAt: number }[] } = { sends: [], transportFailures: [] };
+    let recycleAttemptsInWindow = 0;
+    let alertActive = false;
+    try {
+      const store = deps.memoryStore.getTransportHealthStore();
+      snapshot = store.snapshot();
+      evidence = deps.memoryStore.getSendLedger().getMuteEvidence(now);
+      recycleAttemptsInWindow = store.recycleAttempts(now - RECYCLE_WINDOW_MS).length;
+      alertActive = snapshot.alertActiveSince !== null;
+    } catch (err) {
+      logEvent('warn', 'readiness_transport_facts_failed', { error: describeErrorDetail(err) });
+      snapshot = { state: 'disconnected', stateChangedAt: 0, lastInboundAt: null, lastReceiptAt: null, alertActiveSince: null, alertEpisodeStartedAt: null };
+    }
+    const stateChangedAt = snapshot.state === state.state && snapshot.stateChangedAt > 0
+      ? snapshot.stateChangedAt
+      : (liveness?.state === state.state ? liveness.stateChangedAt : state.updatedAt);
+    const connectedSince = transportMode === 'meta-cloud'
+      ? (snapshot.stateChangedAt > 0 ? snapshot.stateChangedAt : null)
+      : state.state === 'connected'
+        ? (snapshot.state === 'connected' && snapshot.stateChangedAt > 0 ? snapshot.stateChangedAt : (liveness?.connectedAt ?? state.updatedAt))
+        : null;
+    const evaluation: MuteEvaluation = evaluateMuteSignal({
+      now,
+      mode: transportMode,
+      state: transportMode === 'meta-cloud' ? 'meta-cloud' : state.state,
+      connectedSince,
+      lastInboundAt: maxTimestamp(snapshot.lastInboundAt, liveness?.lastInboundAt),
+      lastReceiptAt: maxTimestamp(snapshot.lastReceiptAt, liveness?.lastReceiptAt),
+      sends: evidence.sends,
+      transportFailures: evidence.transportFailures,
+    });
+    const stuck = evaluateStuckConnecting({ now, state: state.state, stateChangedAt });
+    return { transportMode, state, evaluation, stuck, recycleAttemptsInWindow, alertActive };
+  };
+
+  const handleReadiness = (c: Context) => {
+    const now = Date.now();
+    const probe = deps.memoryStore.probeDatabase();
+    let dbOk = probe.ok;
+    let chatsCount = 0;
+    let ledger: { oldestUncertainAgeMs: number; oldestPendingInboundAgeMs: number; pendingInboundCount: number } | null = null;
+    if (dbOk) {
+      try {
+        chatsCount = deps.memoryStore.listChats().length;
+        const pending = deps.memoryStore.getInboundJobLedger().getPendingSummary(now);
+        ledger = {
+          oldestUncertainAgeMs: deps.memoryStore.getSendLedger().getDiagnosticsSummary(now).oldestUncertainAgeMs,
+          oldestPendingInboundAgeMs: pending.oldestPendingAgeMs,
+          pendingInboundCount: pending.pendingCount,
+        };
+      } catch (err) {
+        // The probe answered but real queries fail: readiness must not
+        // claim ready on a datastore it cannot actually use.
+        logEvent('warn', 'readiness_database_check_failed', { error: describeErrorDetail(err) });
+        dbOk = false;
+      }
+    }
+
+    const { transportMode, state, evaluation, stuck, recycleAttemptsInWindow, alertActive } = transportHealthFacts(now);
     // WA-010: readiness must reflect the serving channel, not the datastore
     // alone. Baileys serves only when connected; meta-cloud is a stateless
     // webhook channel, so mode configuration is the readiness signal and
     // outbound credential validity is enforced per send. #413: a RED Meta
     // quality rating means Meta restricts sending, so the channel is not
     // ready; stale or unavailable health stays ready but is named below.
+    // #451: a mute channel (connected but not moving messages) is not ready
+    // in either mode — the watchdog recycles Baileys sockets and alerts on
+    // Meta silence, and readiness must say so while it lasts.
     if (transportMode === 'meta-cloud' && deps.metaPhoneHealth
       && (!metaHealthCache || Date.now() - metaHealthCache.atMs >= META_HEALTH_TTL_MS)) {
       void refreshMetaHealth();
     }
     const metaQualityRed = transportMode === 'meta-cloud' && lastGoodMetaHealth?.qualityRating === 'RED';
-    const channelReady = transportMode === 'meta-cloud' ? !metaQualityRed : state.state === 'connected';
-    const isReady = dbOk && channelReady;
+    const channelReady = transportMode === 'meta-cloud'
+      ? !metaQualityRed && !evaluation.mute
+      : state.state === 'connected' && !evaluation.mute;
+    const backlogStuck = ledger !== null && ledger.oldestPendingInboundAgeMs > INBOUND_BACKLOG_DEGRADED_MS;
+    const isReady = dbOk && channelReady && !backlogStuck;
+
+    const failures: HealthFailure[] = [];
+    if (!dbOk) {
+      failures.push({
+        check: 'database',
+        cause: probe.ok ? 'unavailable' : probe.cause,
+        runbook: !probe.ok && probe.cause === 'config'
+          ? 'The database answers but records no schema version from this app. Point DATA_DIR at the app data directory or restore a backup, then restart.'
+          : 'The database did not answer a probe query. Check the data directory is writable and the disk is not full, then restart the process.',
+      });
+    }
+    if (transportMode === 'baileys' && state.state !== 'connected') {
+      failures.push({
+        check: 'transport',
+        cause: state.state === 'failed' ? 'config' : 'unavailable',
+        runbook: state.state === 'failed'
+          ? 'The WhatsApp session ended terminally (logged out or forbidden). Re-pair the device from the dashboard; the watchdog never auto-restarts terminal states.'
+          : 'The WhatsApp socket is not connected. Check network reachability and the session state on the dashboard; reconnects run automatically within their bounded budget.',
+      });
+    }
+    if (stuck.stuck) {
+      failures.push({
+        check: 'transport.stuck-connecting',
+        cause: 'degraded',
+        runbook: 'The socket has been connecting past the stuck deadline. The watchdog recycles it (bounded); if this persists, check network reachability and restart the process.',
+      });
+    }
+    if (evaluation.mute) {
+      failures.push({
+        check: 'transport.mute',
+        cause: 'degraded',
+        runbook: transportMode === 'meta-cloud'
+          ? 'Meta webhooks have been silent while sends fail at the transport layer. Verify the webhook subscription and callback URL in the Meta app, and check the phone number health below.'
+          : 'The socket reports connected but no inbound message or receipt has confirmed flow within the mute window while sends go unacknowledged. The watchdog recycles the socket (bounded); if the alert is active, check the phone connection and restart the process.',
+      });
+    }
+    if (metaQualityRed) {
+      failures.push({
+        check: 'transport.meta-quality',
+        cause: 'degraded',
+        runbook: 'Meta rates this phone number RED and restricts sending. Review quality signals and messaging limits in WhatsApp Manager.',
+      });
+    }
+    if (backlogStuck) {
+      failures.push({
+        check: 'inbound.backlog',
+        cause: 'degraded',
+        runbook: 'Inbound jobs have been pending past the backlog threshold, so message processing is stalled. Check the process logs for inbound recovery errors and restart if the stall persists.',
+      });
+    }
 
     const payload = {
       status: isReady ? 'ready' : 'unready',
@@ -408,8 +554,20 @@ export function createApiServer(deps: ApiDependencies): Hono {
         transport: {
           mode: transportMode,
           state: state.state,
-          ready: channelReady
+          ready: channelReady,
+          mute: {
+            mute: evaluation.mute,
+            capability: evaluation.capability,
+            episodeAgeMs: evaluation.episodeAgeMs,
+            unackedCount: evaluation.unackedCount,
+            transportFailureCount: evaluation.transportFailureCount,
+            lastConfirmationAt: evaluation.lastConfirmationAt,
+            recycleAttemptsInWindow,
+            alertActive,
+          },
+          stuckConnecting: stuck.stuck,
         },
+        ledger: ledger ?? { oldestUncertainAgeMs: 0, oldestPendingInboundAgeMs: 0, pendingInboundCount: 0 },
         ...(transportMode === 'meta-cloud' ? {
           metaPhoneHealth: {
             state: metaHealthCache ? (metaHealthCache.ok ? (Date.now() - metaHealthCache.atMs < META_HEALTH_TTL_MS ? 'fresh' : 'stale') : 'unavailable') : 'pending',
@@ -418,7 +576,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
           }
         } : {})
       },
-      timestamp: Date.now()
+      failures,
+      timestamp: now
     };
 
     return c.json(payload, isReady ? 200 : 503);
@@ -547,12 +706,27 @@ export function createApiServer(deps: ApiDependencies): Hono {
   // Status & Connection
   app.get('/api/status', async (c) => {
     const metaPhoneHealth = isVerifiedDashboardOwner(c) ? await metaHealthPayload() : undefined;
+    // #451: the dashboard status carries the same mute facts readiness
+    // reports, so "connected but silent" is visible where the owner looks.
+    const { evaluation, stuck, recycleAttemptsInWindow, alertActive } = transportHealthFacts(Date.now());
+    const transportHealth = {
+      mute: evaluation.mute,
+      capability: evaluation.capability,
+      episodeAgeMs: evaluation.episodeAgeMs,
+      unackedCount: evaluation.unackedCount,
+      transportFailureCount: evaluation.transportFailureCount,
+      lastConfirmationAt: evaluation.lastConfirmationAt,
+      stuckConnecting: stuck.stuck,
+      recycleAttemptsInWindow,
+      alertActive,
+    };
     if (!deps.whatsappClient) {
       return c.json({
         state: 'disabled',
         transportMode: deps.transportMode ?? 'baileys',
         metaCloudConfigured: deps.transportMode === 'meta-cloud',
         reason: 'Baileys transport is not enabled in this runtime profile',
+        transportHealth,
         ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
       });
     }
@@ -563,6 +737,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       transportMode: deps.transportMode ?? 'baileys',
       metaCloudConfigured: deps.transportMode === 'meta-cloud',
       pendingDraftsCount: pendingDrafts.length,
+      transportHealth,
       ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
     });
   });
