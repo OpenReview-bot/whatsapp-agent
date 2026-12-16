@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import { isRecord } from '../mcp/records';
+import type { ClaimEvidence } from '../domain/commercial-claims';
 import type { BrandKnowledgeStore } from './brand-knowledge';
 import type { ActionJournal, ToolRegistry } from './tools';
 import { type WebScout, shouldUseWebScout } from './web-scout';
@@ -9,6 +10,12 @@ export interface Resolution {
   reply:string;
   workflowId:string;
   evidence:Array<{kind:'provider'|'brand'|'web';source:string;versionId?:string;observedAt?:number}>;
+  /**
+   * #320: what this reply is allowed to state. Present with the values the operator itself used, so a
+   * price it read from the provider is not held; absent means the reply is the owner's own approved
+   * text (a brand document, returned verbatim) and there is nothing of its own to check.
+   */
+  claims?: ClaimEvidence;
 }
 
 export class AutonomousOperator {
@@ -23,9 +30,9 @@ export class AutonomousOperator {
     // Reply in the customer's language: Arabic script anywhere means Arabic, otherwise English.
     const ar=/\p{Script=Arabic}/u.test(input.text);
     const say=(arabic:string,english:string)=>ar?arabic:english;
-    const finish=(status:Resolution['status'],reply:string):Resolution=>{
+    const finish=(status:Resolution['status'],reply:string,claims?:ClaimEvidence):Resolution=>{
       this.deps.journal.updateWorkflow(input.brandId,workflowId,status==='answered'?'completed':status==='waiting_provider'?'waiting_provider':'needs_customer_detail');
-      return {status,reply,workflowId,evidence};
+      return {status,reply,workflowId,evidence,...(claims?{claims}:{})};
     };
     const sku=input.text.match(/(?:SKU[-_][A-Za-z0-9_-]{1,80}|[A-Za-z][A-Za-z0-9]+[-_][A-Za-z0-9_-]{1,80})/i)?.[0];
     const tools=this.deps.registry.list(input.brandId);
@@ -46,8 +53,13 @@ export class AutonomousOperator {
         const observedAt = typeof item.observedAt==='number' && Number.isFinite(item.observedAt) ? item.observedAt : Date.now();
         evidence.push({kind:'provider',source,observedAt});
         let reply=say('المنتج '+item.sku+' متوفر منه '+item.stock+' قطعة حاليًا',item.sku+' has '+item.stock+' in stock right now');
-        if(typeof item.price==='number' && Number.isFinite(item.price) && item.price>=0 && typeof item.currency==='string' && item.currency)reply+=say('، والسعر ','. The price is ')+item.price+' '+item.currency;
-        return finish('answered',reply+'.');
+        // #320: the price this reply states is the provider's own value, so it is evidence for itself.
+        const claims:ClaimEvidence={amounts:[],percents:[],commitments:[]};
+        if(typeof item.price==='number' && Number.isFinite(item.price) && item.price>=0 && typeof item.currency==='string' && item.currency){
+          reply+=say('، والسعر ','. The price is ')+item.price+' '+item.currency;
+          claims.amounts.push({value:item.price,currency:item.currency});
+        }
+        return finish('answered',reply+'.',claims);
       }catch{
         return finish('waiting_provider',say('حاليًا مش قادر أتحقق من المخزون مباشرة. هحتاج أتأكد من المتجر قبل تحديد الكمية أو السعر.',"I can't check stock directly right now. I need to confirm with the store before giving a quantity or price."));
       }
@@ -67,7 +79,9 @@ export class AutonomousOperator {
         const publicInfo=await this.deps.webScout.search({question:input.text,freshnessNeed:'current',maxSources:3});
         if(publicInfo.status==='grounded' && publicInfo.sources.length) {
           for(const source of publicInfo.sources)evidence.push({kind:'web',source:source.url,observedAt:source.observedAt});
-          return finish('answered',publicInfo.answer+say('\nالمصادر: ','\nSources: ')+publicInfo.sources.map(s=>s.url).join(say('، ',', ')));
+          // #320: a web-grounded answer backs nothing commercial, so any price or promise in it waits
+          // for the owner; the sources are named so the owner can check the answer.
+          return finish('answered',publicInfo.answer+say('\nالمصادر: ','\nSources: ')+publicInfo.sources.map(s=>s.url).join(say('، ',', ')),{amounts:[],percents:[],commitments:[]});
         }
         // WebScout's fixed insufficient-evidence text is Arabic; render it in the customer's language.
         return finish('clarification',say(publicInfo.answer,"I couldn't verify a reliable public source right now. I need to check an official source before I confirm."));

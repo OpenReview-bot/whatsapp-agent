@@ -23,6 +23,25 @@ describe('Live WhatsApp turn coordination',()=>{
    expect(result.decision.replyText).toBe('SKU-42 7 قطع');
    expect(f.calls).toEqual(['operator:shop_1']);
  });
+ it('holds an operator reply that states a price its own sources do not back (#320)',async()=>{
+   const f=makeFixtures();
+   f.operator.resolve=async()=>{f.calls.push('operator');return {status:'answered',reply:'SKU-42 متوفر بـ 3000 جنيه',workflowId:'flow',evidence:[{kind:'provider',source:'inventory.lookup'}],claims:{amounts:[{value:4200,currency:'EGP'}],percents:[],commitments:[]}};};
+   const handler=new AgentTurnCoordinator({moderator:f.moderator,memory:f.memory,operator:f.operator,brandId:'shop_1',enabled:true});
+   const result=await handler.processInboundMessage(msg);
+   expect(result.decision.action).toBe('draft');
+   expect(result.shouldSendImmediately).toBe(false);
+   expect(result.decision.claimGate?.unverified.join(' ')).toContain('3000');
+   expect(f.calls).toEqual(['operator']);
+ });
+ it('sends an operator reply that states the provider value it used (#320)',async()=>{
+   const f=makeFixtures();
+   f.operator.resolve=async()=>{f.calls.push('operator');return {status:'answered',reply:'SKU-42 متوفر بـ 4200 جنيه',workflowId:'flow',evidence:[{kind:'provider',source:'inventory.lookup'}],claims:{amounts:[{value:4200,currency:'EGP'}],percents:[],commitments:[]}};};
+   const handler=new AgentTurnCoordinator({moderator:f.moderator,memory:f.memory,operator:f.operator,brandId:'shop_1',enabled:true});
+   const result=await handler.processInboundMessage(msg);
+   expect(result.decision.action).toBe('reply');
+   expect(result.shouldSendImmediately).toBe(true);
+   expect(result.decision.claimGate?.unverified).toEqual([]);
+ });
  it('always delegates to existing permission and mode policies when disabled or human',async()=>{
    for (const mode of ['human','copilot'] as const){
      const f=makeFixtures(mode);
