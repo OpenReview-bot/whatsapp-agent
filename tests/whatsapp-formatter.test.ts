@@ -20,7 +20,9 @@ describe("WhatsApp Message Formatter", () => {
     expect(result).toBe("Check out our catalog at Our Website (https://example.com/store).");
   });
 
-  it("converts markdown tables into mobile-friendly bullet points", () => {
+  // #335: a table used to become "• ... | ..." rows, which is exactly the assistant-style list the
+  // register check flags. Each row now reads as one plain line of label: value pairs.
+  it("renders markdown tables as plain label: value lines, not bullets", () => {
     const table = [
       "| Product | SKU | Price |",
       "| :--- | :---: | ---: |",
@@ -29,8 +31,18 @@ describe("WhatsApp Message Formatter", () => {
     ].join("\n");
 
     const result = formatWhatsAppMessage(table);
-    expect(result).toContain("• Product: Sneaker A | SKU: SNK-01 | Price: $85");
-    expect(result).toContain("• Product: Hoodie B | SKU: HOD-02 | Price: $45");
+    expect(result).toBe(
+      "Product: Sneaker A, SKU: SNK-01, Price: $85\nProduct: Hoodie B, SKU: HOD-02, Price: $45"
+    );
+    expect(result).not.toContain("•");
+    expect(result).not.toContain("|");
+  });
+
+  it("keeps Arabic table rows free of the bullet and the pipe, with Arabic separators", () => {
+    const table = ["| الباقة | السعر |", "| --- | --- |", "| الذهبية | 5000 جنيه |"].join("\n");
+    const result = formatWhatsAppMessage(table);
+    expect(result).toBe("الباقة: الذهبية، السعر: 5000 جنيه");
+    expect(result).not.toContain("•");
   });
 
   it("strips decorative horizontal rules and blockquotes", () => {
