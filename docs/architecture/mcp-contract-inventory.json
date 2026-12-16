@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 116,
-      "toolListJsonBytes": 46368,
+      "toolListJsonBytes": 46363,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -223,7 +223,7 @@
         "funnelEngine"
       ],
       "count": 117,
-      "toolListJsonBytes": 47001,
+      "toolListJsonBytes": 46996,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -353,7 +353,7 @@
         "funnelEngine"
       ],
       "count": 117,
-      "toolListJsonBytes": 47001,
+      "toolListJsonBytes": 46996,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -481,7 +481,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 116,
-      "toolListJsonBytes": 46368,
+      "toolListJsonBytes": 46363,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -608,7 +608,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 116,
-      "toolListJsonBytes": 46368,
+      "toolListJsonBytes": 46363,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -1885,7 +1885,7 @@
           "properties": {
             "url": {
               "type": "string",
-              "description": "HTTPS/HTTP webhook target URL"
+              "description": "HTTPS webhook target URL"
             },
             "events": {
               "type": "array",

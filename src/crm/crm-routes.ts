@@ -8,7 +8,7 @@ import { evaluateAutomations, interpolateTemplate } from './automation-engine';
 import type { CrmStore } from './crm-store';
 import { exportContactsToCsv, normalizePhoneToChatId, parseContactsCsv } from './csv';
 import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord } from './types';
-import { checkWebhookUrl, normalizeWebhookEvents } from './webhook-dispatcher';
+import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from './webhook-dispatcher';
 
 const VALID_STAGES: readonly ContactStage[] = [
   'lead',
@@ -369,7 +369,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
 
   app.post('/api/crm/webhooks', async (c) => {
     const body = await c.req.json().catch(() => null);
-    const urlCheck = checkWebhookUrl(body?.url);
+    const urlCheck = await checkWebhookUrlDeliverable(body?.url);
     if (!urlCheck.ok) return c.json({ error: urlCheck.message }, 400);
     const events = normalizeWebhookEvents(body?.events);
     if (!events) return c.json({ error: 'events must be a non-empty array of valid webhook event names' }, 400);

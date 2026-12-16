@@ -295,6 +295,8 @@ export class GeminiClient {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
+        // Fixed Google endpoints; credentials must never bounce.
+        redirect: 'error',
         signal: options.signal
           ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)])
           : AbortSignal.timeout(timeoutMs)

@@ -1,3 +1,4 @@
+import { checkOutboundUrl } from '../security/ssrf-guard';
 import type { FunnelMethodConfig, FunnelTarget } from './types';
 
 export interface FunnelRegistryOptions {
@@ -34,6 +35,14 @@ export class FunnelRegistry {
   registerMethod(config: FunnelMethodConfig): void {
     if (!config.method || !config.method.trim()) {
       throw new Error('Method name is required');
+    }
+    // Fail fast on targets the dispatch-time SSRF guard would always
+    // block: non-http(s) schemes, URL credentials, metadata literals.
+    for (const target of config.targets ?? []) {
+      const check = checkOutboundUrl(target.url, { allowHttp: true, blockMode: 'metadata-only' });
+      if (!check.ok) {
+        throw new Error(`Invalid funnel target URL for '${target.id}': ${check.message}`);
+      }
     }
     this.methods.set(config.method.trim(), {
       ...config,
