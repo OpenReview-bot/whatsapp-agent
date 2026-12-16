@@ -78,6 +78,9 @@ describe('Cloud & Reverse-Proxy Readiness', () => {
 
   test('reverse proxy X-Forwarded-Proto/Host works for same-origin auth and sets Secure HttpOnly SameSite=Strict cookie', async () => {
     const token = 'a-very-secure-token-with-24-plus-chars';
+    // #442: forwarded headers are honored only in explicit trusted-proxy mode.
+    process.env.AGENT_TRUSTED_PROXY = 'true';
+    process.env.AGENT_ALLOWED_ORIGINS = 'https://wa.repocloud.io';
     const memoryStore = new MemoryStore({ dataDir: ':memory:' });
     const moderatorAgent = new ModeratorAgent(new GeminiClient(), memoryStore);
     const app = createApiServer({
@@ -119,6 +122,8 @@ describe('Cloud & Reverse-Proxy Readiness', () => {
       });
       expect(evilRes.status).toBe(403);
     } finally {
+      delete process.env.AGENT_TRUSTED_PROXY;
+      delete process.env.AGENT_ALLOWED_ORIGINS;
       memoryStore.close();
     }
   });
