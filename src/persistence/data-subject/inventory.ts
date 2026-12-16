@@ -152,6 +152,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
     reason: 'an opt-out must outlive the erasure, or the next campaign would message the contact again',
   },
   broadcast_campaigns: none('campaign settings'),
+  meta_templates: none('Meta template approval statuses'),
+  meta_template_sync_state: none('template sync bookkeeping'),
   crm_api_keys: none('API keys'),
   crm_automations: none('automation rules'),
   crm_quick_replies: none('saved reply templates'),

@@ -1711,6 +1711,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       memoryStore: deps.memoryStore,
       composer: new BroadcastComposer(),
       whatsappClient: deps.whatsappClient,
+      templateStore: deps.memoryStore.getMetaTemplateStore(),
       voiceSynthesizer: deps.voiceSynthesizer,
       voiceName: (chatId) => selectVoiceProfile(deps.moderatorAgent.getPersona(), chatId),
       defaultTransport: deps.transportMode,

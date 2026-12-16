@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { isMetaTemplateName } from '../domain/meta-template-name';
+import type { MetaProviderTemplate } from '../domain/meta-template-lifecycle';
 
 /**
  * Official Meta Cloud API transport. It does not own the S01 send ledger:
@@ -76,7 +77,26 @@ export type MetaCloudWebhookEvent =
     media: MetaCloudInboundMedia; replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string }
   // WA-024: structurally valid content the transport does not support is surfaced
   // explicitly instead of being silently dropped.
-  | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string };
+  | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string }
+  // #417: Meta reports template approval lifecycle changes out of band.
+  | { kind: 'template_status_update'; templateName: string; languageCode: string;
+      providerStatus: string; providerTemplateId?: string; reason?: string }
+  | { kind: 'template_quality_update'; templateName: string; languageCode: string;
+      providerTemplateId?: string; qualityScore: string; previousQualityScore?: string };
+
+/** One page of the provider template list; pagination follows cursors, never provider URLs. */
+export interface MetaCloudTemplateListPage {
+  templates: MetaProviderTemplate[];
+  nextCursor?: string;
+}
+
+/** A template list/sync failure. The message never carries provider bodies or tokens. */
+export class MetaCloudTemplateSyncError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MetaCloudTemplateSyncError';
+  }
+}
 
 export type MetaCloudInboundMediaKind = 'audio' | 'image' | 'video' | 'document';
 export interface MetaCloudInboundMedia {
@@ -200,6 +220,12 @@ function secureTokenEqual(actual: string, expected: string): boolean {
 }
 
 function signedEventKey(event: MetaCloudWebhookEvent): string {
+  if (event.kind === 'template_status_update') {
+    return [event.kind, event.templateName, event.languageCode, event.providerStatus, event.providerTemplateId ?? ''].join(':');
+  }
+  if (event.kind === 'template_quality_update') {
+    return [event.kind, event.templateName, event.languageCode, event.qualityScore, event.providerTemplateId ?? ''].join(':');
+  }
   return [event.kind, event.chatId, event.nativeMessageId,
     event.kind === 'receipt' ? event.status : ''].join(':');
 }
@@ -258,6 +284,63 @@ function textParameter(component: MetaCloudTemplateComponent): MetaCloudTemplate
       }
       throw new TypeError('Unsupported template parameter');
     })
+  };
+}
+
+function parseTemplateWebhookEvent(field: string, value: Record<string, unknown> | null): MetaCloudWebhookEvent | null {
+  const name = value?.message_template_name;
+  const language = value?.message_template_language;
+  if (typeof name !== 'string' || !isMetaTemplateName(name) ||
+      typeof language !== 'string' || !TEMPLATE_LANGUAGE.test(language)) return null;
+  const rawId = value?.message_template_id;
+  const providerTemplateId = typeof rawId === 'string' && rawId.trim() ? rawId.trim().slice(0, 64)
+    : typeof rawId === 'number' && Number.isSafeInteger(rawId) ? String(rawId) : undefined;
+  if (field === 'message_template_status_update') {
+    const providerStatus = boundedText(value?.event, 64);
+    if (!providerStatus) return null;
+    const reason = boundedText(value?.reason, 500);
+    return {
+      kind: 'template_status_update', templateName: name, languageCode: language,
+      providerStatus: providerStatus.toUpperCase(),
+      ...(providerTemplateId ? { providerTemplateId } : {}),
+      ...(reason ? { reason } : {}),
+    };
+  }
+  const qualityScore = boundedText(value?.new_quality_score, 32)?.toUpperCase();
+  if (!qualityScore) return null;
+  const previousQualityScore = boundedText(value?.previous_quality_score, 32)?.toUpperCase();
+  return {
+    kind: 'template_quality_update', templateName: name, languageCode: language,
+    ...(providerTemplateId ? { providerTemplateId } : {}),
+    qualityScore,
+    ...(previousQualityScore ? { previousQualityScore } : {}),
+  };
+}
+
+function parseProviderTemplate(entry: unknown): MetaProviderTemplate {
+  const row = record(entry);
+  const name = row?.name;
+  const language = row?.language;
+  const status = row?.status;
+  if (!row || typeof name !== 'string' || !isMetaTemplateName(name) ||
+      typeof language !== 'string' || !TEMPLATE_LANGUAGE.test(language) ||
+      typeof status !== 'string' || !status.trim() || status.length > 64) {
+    throw new MetaCloudTemplateSyncError('Meta template list contained a malformed template entry');
+  }
+  const id = row.id;
+  const providerId = typeof id === 'string' && id.trim() ? id.trim().slice(0, 64)
+    : typeof id === 'number' && Number.isSafeInteger(id) ? String(id) : undefined;
+  const quality = record(row.quality_score);
+  const qualityScore = boundedText(quality?.score ?? row.quality_score, 32)?.toUpperCase();
+  return {
+    ...(providerId ? { providerId } : {}),
+    name,
+    language,
+    providerStatus: status.trim(),
+    ...(boundedText(row.category, 64) ? { category: boundedText(row.category, 64) } : {}),
+    ...(qualityScore ? { qualityScore } : {}),
+    ...(boundedText(row.rejected_reason, 500) ? { rejectedReason: boundedText(row.rejected_reason, 500) } : {}),
+    ...(row.components !== undefined ? { components: row.components } : {}),
   };
 }
 
@@ -428,6 +511,63 @@ export class MetaCloudApi {
         ...(sanitized?.length ? { components: sanitized } : {})
       }
     });
+  }
+
+  /**
+   * #417: lists the WABA's message templates for lifecycle sync. Pagination
+   * follows the opaque cursor on this same endpoint; the provider's
+   * paging.next URL is never followed, so the access token only ever goes
+   * to graph.facebook.com. A malformed entry fails the page instead of
+   * being skipped, because a silently dropped template would look deleted
+   * to a complete sync.
+   */
+  async listTemplates(options: { limit?: number; after?: string } = {}): Promise<MetaCloudTemplateListPage> {
+    const { graphVersion, accessToken, businessAccountId } = this.options.config;
+    if (!businessAccountId?.trim()) {
+      throw new MetaCloudTemplateSyncError('Meta template sync requires META_CLOUD_BUSINESS_ACCOUNT_ID');
+    }
+    const limit = Math.min(100, Math.max(1, Math.trunc(options.limit ?? 100)));
+    const params = new URLSearchParams({
+      fields: 'id,name,status,category,language,components,quality_score,rejected_reason',
+      limit: String(limit),
+    });
+    if (options.after) {
+      if (options.after.length > 512) throw new MetaCloudTemplateSyncError('Invalid Meta template pagination cursor');
+      params.set('after', options.after);
+    }
+    let response: Response;
+    try {
+      response = await this.fetcher(
+        `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(businessAccountId)}/message_templates?${params}`,
+        {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${accessToken}` },
+          redirect: 'error',
+          signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS),
+        }
+      );
+    } catch {
+      throw new MetaCloudTemplateSyncError('Meta template list request failed');
+    }
+    if (!response.ok) {
+      throw new MetaCloudTemplateSyncError(`Meta template list returned HTTP ${response.status}`);
+    }
+    let data: unknown;
+    try {
+      data = await response.json();
+    } catch {
+      throw new MetaCloudTemplateSyncError('Meta template list returned an unreadable body');
+    }
+    const root = record(data);
+    if (!root || !Array.isArray(root.data)) {
+      throw new MetaCloudTemplateSyncError('Meta template list returned an unreadable body');
+    }
+    const templates = root.data.map((entry) => parseProviderTemplate(entry));
+    const cursor = record(record(root.paging)?.cursors)?.after;
+    return {
+      templates,
+      ...(typeof cursor === 'string' && cursor && cursor.length <= 512 ? { nextCursor: cursor } : {}),
+    };
   }
 
   private async send(body: unknown): Promise<MetaCloudSendAccepted> {
@@ -619,6 +759,16 @@ export class MetaCloudApi {
       for (const rawChange of entry.changes) {
         const change = record(rawChange);
         if (!change) return new Response('Invalid webhook change', { status: 400 });
+        // #417: template lifecycle changes carry no phone metadata; the WABA
+        // identity check above is their routing proof.
+        if (change.field === 'message_template_status_update' || change.field === 'message_template_quality_update') {
+          const templateEvent = parseTemplateWebhookEvent(change.field, record(change.value));
+          if (templateEvent) events.push(templateEvent);
+          if (events.length > MAX_WEBHOOK_EVENTS) {
+            return new Response('Too many webhook events', { status: 413 });
+          }
+          continue;
+        }
         if (change.field !== 'messages') continue;
         const value = record(change.value);
         const metadata = record(value?.metadata);

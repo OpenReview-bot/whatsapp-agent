@@ -1,5 +1,5 @@
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
-import type { ChatMessage, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
+import type { ChatMessage, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
 const BASE_URL = '/api';
@@ -682,6 +682,16 @@ export const api = {
   async cancelBroadcast(id: string): Promise<{ campaign: BroadcastCampaignSummary }> {
     const res = await fetch(`${BASE_URL}/broadcasts/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
     return handleResponse(res, 'Failed to cancel broadcast', responseContracts.broadcastCampaign);
+  },
+
+  async listMetaTemplates(): Promise<{ templates: MetaTemplateSummary[]; sync: MetaTemplateSyncState | null }> {
+    const res = await fetch(`${BASE_URL}/broadcasts/templates`);
+    return handleResponse(res, 'Failed to load Meta templates', responseContracts.metaTemplates);
+  },
+
+  async syncMetaTemplates(): Promise<{ synced: number; complete: boolean; pages: number; templates: MetaTemplateSummary[]; sync: MetaTemplateSyncState | null }> {
+    const res = await fetch(`${BASE_URL}/broadcasts/templates/sync`, { method: 'POST' });
+    return handleResponse(res, 'Failed to sync Meta templates', responseContracts.metaTemplateSyncResult);
   },
 
   async exportFablePatch(params?: { name?: string; description?: string; tags?: string[] }): Promise<FablePatchDocumentDto> {
