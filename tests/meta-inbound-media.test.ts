@@ -227,7 +227,9 @@ describe('Meta runtime stores inbound voice notes (#259)', () => {
       const stored = agent.memoryStore.getMessage(chatId, 'wamid.RUNTIMEVOICE');
       expect(stored?.type).toBe('audio');
       expect(stored?.text).toBe('🎵 [رسالة صوتية]');
-      expect(graph.calls).toEqual([lookupUrl('5550001')]);
+      // #413: the background phone-health poller also calls Graph at startup;
+      // the media lookup for this voice note must be among the calls.
+      expect(graph.calls.filter((url) => url === lookupUrl('5550001'))).toEqual([lookupUrl('5550001')]);
       expect(agent.burstAccumulator.hasPending(chatId)).toBe(true);
     } finally {
       await closeTestRuntime(agent);

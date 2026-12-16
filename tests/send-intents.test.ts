@@ -12,6 +12,7 @@ import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { MetaCloudNotSentError, MetaCloudTransportError } from '../src/transport/meta-cloud-api';
+import { explainMetaError } from '../src/transport/meta-error';
 import type { SendIntentInput } from '../src/domain/send-ledger';
 
 const stores: MemoryStore[] = [];
@@ -158,6 +159,57 @@ describe('S01 reliable send ledger', () => {
     });
     const result = await service.sendVoice(input({ actionKind: 'voice', sourceId: 'voice-2' }));
     expect(result.intent.state).toBe('uncertain');
+  });
+
+  it('fails fast instead of holding uncertain when Meta provably rejected the send (#413)', async () => {
+    const memory = makeStore();
+    let calls = 0;
+    const service = new SendIntentService({
+      memoryStore: memory,
+      sendText: async () => {
+        calls++;
+        throw new MetaCloudTransportError('rejected', explainMetaError({ httpStatus: 400, code: 190, subcode: 463, fbtraceId: 'Trace1' }));
+      },
+      retryBaseMs: 1, maxAttempts: 3
+    });
+    const result = await service.sendText(input({ sourceId: 'meta-rejected-190' }));
+    expect(result.intent.state).toBe('failed');
+    expect(calls).toBe(1);
+    const attempts = memory.getSendLedger().getAttempts(result.intent.id);
+    expect(attempts[0]?.outcome).toBe('pre_send_failed');
+    expect(attempts[0]?.failureCode).toBe('meta_fix_config_190');
+  });
+
+  it('queues a bounded retry when Meta rejected with a retryable error (#413)', async () => {
+    const memory = makeStore();
+    let calls = 0;
+    const service = new SendIntentService({
+      memoryStore: memory,
+      sendText: async () => {
+        calls++;
+        if (calls === 1) throw new MetaCloudTransportError('throttled', explainMetaError({ httpStatus: 400, code: 130429 }));
+        return { messageId: 'native-after-retry' };
+      },
+      retryBaseMs: 1, maxAttempts: 3
+    });
+    const first = await service.sendText(input({ sourceId: 'meta-retryable' }));
+    expect(first.intent.state).toBe('queued');
+    const second = await service.dispatch(first.intent.id, Date.now() + 60_000);
+    expect(second.intent.state).toBe('accepted');
+    expect(calls).toBe(2);
+  });
+
+  it('stops retrying a voice upload Meta rejected for a permanent reason (#413)', async () => {
+    const memory = makeStore();
+    const service = new SendIntentService({
+      memoryStore: memory,
+      sendText: async () => ({ messageId: 'unused' }),
+      prepareVoice: async () => Buffer.from('OggS'),
+      sendVoice: async () => { throw new MetaCloudNotSentError('upload rejected', explainMetaError({ httpStatus: 400, code: 190 })); },
+      retryBaseMs: 1, maxAttempts: 3
+    });
+    const result = await service.sendVoice(input({ actionKind: 'voice', sourceId: 'voice-permanent' }));
+    expect(result.intent.state).toBe('failed');
   });
 
   it('advances receipts monotonically and only for correlated native IDs', async () => {
