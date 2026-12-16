@@ -29,7 +29,46 @@ function loginPeer(c: Context): string {
   }
 }
 
-interface BrowserSession { expiresAt: number; epoch: number }
+/**
+ * #448 L8: a session lives 12 hours at most and dies after 2 hours without a request, so a cookie
+ * left on a shared machine does not stay usable for the rest of the day.
+ */
+const SESSION_IDLE_MS = 2 * 60 * 60_000;
+const MAX_SESSIONS = 64;
+interface BrowserSession { expiresAt: number; lastSeenAt: number; epoch: number }
+
+/** True while the session is inside both its absolute life and its idle window. */
+export function sessionIsLive(session: { expiresAt: number; lastSeenAt: number }, now: number): boolean {
+  return session.expiresAt > now && now - session.lastSeenAt < SESSION_IDLE_MS;
+}
+
+/**
+ * Makes room for one more session: expired ones first, then the longest-idle one. Never the session
+ * that just signed in, so a burst of logins cannot evict the browser using the dashboard.
+ */
+export function evictSessions(
+  sessions: Map<string, { expiresAt: number; lastSeenAt: number }>,
+  now: number,
+  keep: string | null,
+  cap: number = MAX_SESSIONS
+): void {
+  for (const [id, session] of sessions) {
+    if (id !== keep && !sessionIsLive(session, now)) sessions.delete(id);
+  }
+  while (sessions.size >= cap) {
+    let oldestId: string | null = null;
+    let oldestSeen = Number.POSITIVE_INFINITY;
+    for (const [id, session] of sessions) {
+      if (id === keep) continue;
+      if (session.lastSeenAt < oldestSeen) {
+        oldestSeen = session.lastSeenAt;
+        oldestId = id;
+      }
+    }
+    if (oldestId === null) return;
+    sessions.delete(oldestId);
+  }
+}
 
 export interface DashboardAuth {
   (context: Context): boolean;
@@ -138,10 +177,12 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
     if (!cookie) return undefined;
     const session = sessions.get(cookie);
     if (!session) return undefined;
-    if (session.expiresAt <= Date.now()) {
+    const now = Date.now();
+    if (!sessionIsLive(session, now)) {
       sessions.delete(cookie);
       return undefined;
     }
+    session.lastSeenAt = now;
     return session;
   }
 
@@ -190,17 +231,10 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
       c.header('Cache-Control', 'no-store');
       return c.json({ error: 'Owner session unavailable' }, 503);
     }
-    for (const [id, current] of sessions) {
-      if (current.expiresAt <= Date.now()) sessions.delete(id);
-    }
-    if (sessions.size >= 64) {
-      const oldestKey = sessions.keys().next().value;
-      if (oldestKey !== undefined) sessions.delete(oldestKey);
-    }
-
     const sessionId = crypto.randomUUID();
+    evictSessions(sessions, Date.now(), sessionId);
     const epoch = SESSION_EPOCH_BASE + ++sessionEpochSequence;
-    sessions.set(sessionId, { expiresAt: Date.now() + SESSION_SECONDS * 1000, epoch });
+    sessions.set(sessionId, { expiresAt: Date.now() + SESSION_SECONDS * 1000, lastSeenAt: Date.now(), epoch });
     setCookie(c, SESSION_COOKIE, sessionId, {
       httpOnly: true,
       sameSite: 'Strict',
