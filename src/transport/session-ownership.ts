@@ -3,6 +3,7 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync, statfsSync,
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { openLockDatabase } from '../persistence/sqlite/datastore';
+import { buildSpawnEnv } from '../spawn-env';
 
 const GUARD_DIR = '.wa-session-owner';
 // Explicit local Linux filesystem types. Unknown and network filesystem
@@ -18,7 +19,7 @@ function assertLocalFilesystem(directory: string): void {
   }
   // Darwin's statfs numeric filesystem type is assigned at runtime, not a
   // stable magic. The system df -l reports only locally mounted filesystems.
-  const probe = spawnSync('/bin/df', ['-l', directory], { encoding: 'utf8', timeout: 2000, maxBuffer: 16384 });
+  const probe = spawnSync('/bin/df', ['-l', directory], { encoding: 'utf8', timeout: 2000, maxBuffer: 16384, env: buildSpawnEnv(process.env) });
   if (probe.error || probe.status !== 0 || probe.stdout.trim().split('\n').length < 2) {
     throw new Error('Session ownership requires a locally mounted filesystem');
   }
