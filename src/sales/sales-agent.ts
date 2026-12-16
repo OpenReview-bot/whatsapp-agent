@@ -245,12 +245,15 @@ export class SalesAgent {
     );
     // #320: the same record the moderator keeps, with the offer and catalog values that backed a claim.
     const claimGate = commercialClaimGate(replyText, evidence);
-    const holdForOwner = requiresApproval || unparseable || unverifiedClaims.length > 0;
+    // #320: a promise the offer does not back holds the reply too, not only a price or a discount.
+    const holdForOwner = requiresApproval || unparseable || unverifiedClaims.length > 0 || claimGate.unverified.length > 0;
     const finalAction: AgentDecision['action'] =
       agentMode === 'human' ? 'ignore' : agentMode === 'copilot' || holdForOwner ? 'draft' : 'reply';
     const holdReasons = [
       unparseable ? 'model output was not the reply JSON, nothing was sent' : '',
-      unverifiedClaims.length ? `not in the computed offer: ${unverifiedClaims.map((claim) => claim.text).join(', ')}` : '',
+      unverifiedClaims.length || claimGate.unverified.length
+        ? `not in the computed offer: ${[...new Set([...unverifiedClaims.map((claim) => claim.text), ...claimGate.unverified])].join(', ')}`
+        : '',
     ].filter(Boolean);
 
     const nextStage = parsed?.nextStage ?? analysis.recommendedStage;
