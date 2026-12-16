@@ -272,7 +272,27 @@ const compactionProposal = fields({
   id: string, createdAt: number, originalRules: strings, proposedRules: strings, droppedRules: strings,
 });
 
+const fastDecisionConcordance = fields({ compared: number, agreed: number, rate: nullable(number) });
+const fastDecisionCard = fields({
+  id: string,
+  family: oneOf('replace', 'add', 'cascade'),
+  incumbent: string,
+  observeOnly: boolean,
+  storedState: nullable(oneOf('off', 'observing', 'deciding')),
+  effectiveState: oneOf('off', 'observing', 'deciding'),
+  blockers: strings,
+  checklist: array(fields({ id: string, label: string, met: boolean, detail: string })),
+  concordance: fields({ d7: fastDecisionConcordance, d30: fastDecisionConcordance, replay: fastDecisionConcordance }),
+  coverage: fields({ count30d: number, rate30d: number, byReason: record }),
+  latency: fields({ avgMs: nullable(number), p95Ms: nullable(number) }),
+  costMicroUsd30d: number,
+  breaker: fields({ state: oneOf('closed', 'open', 'half_open'), consecutiveFailures: number }),
+  lastObservationAt: nullable(number),
+});
+
 export const responseContracts = {
+  fastDecisions: fields({ tasks: array(fastDecisionCard) }),
+  fastDecisionState: fields({ task: fastDecisionCard }),
   brandSources: fields({sources:array(brandSource)}),
   brandTools: fields({tools:array(fields({name:string,kind:oneOf('read','write'),scope:string}))}),
   brandConflicts: fields({conflicts:array(fields({field:oneOf('returns_days'),values:array(number),sourceIds:strings,versionIds:strings}))}),

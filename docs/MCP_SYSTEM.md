@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 117 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 119 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -192,7 +192,7 @@ Workspace cleaning, cache pruning, SQLite vacuuming, memory consolidation, and r
 | `whatsapp_reset_workspace` | Reset a specific workspace data scope (cache, drafts, learning, memories, chats, session, or all). Requires confirm: true. | **target***, **confirm*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_ceo_settings` | Update CEO Executive Autopilot settings (ceoPhone, executionMode, autoFollowUpEnabled, quietStartHour, quietEndHour, nudgeIntervalsMinutes, digestTimes). | **settings*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
-### Agent Settings, Models & Voice Profiles (8 tools)
+### Agent Settings, Models & Voice Profiles (10 tools)
 
 Agent autonomy modes, multi-model fallback thresholds, voice synthesizer profiles, and status reporting.
 
@@ -204,6 +204,8 @@ Agent autonomy modes, multi-model fallback thresholds, voice synthesizer profile
 | `whatsapp_disconnect_whatsapp` | Disconnect the active WhatsApp session and optionally clear saved auth credentials. | clearSession | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_persona_settings` | Get full AI persona, model, system prompt, rules, voice profiles, typing delays, and autonomy policy settings. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_runtime_capabilities` | Inspect runtime profile, transport mode, enabled capability matrix, and persisted delivery diagnostics. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_fast_decision_tasks` | Get Jev fast-decision tasks with lifecycle state, concordance, coverage, latency, cost, breaker state and promotion blockers (#456). | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_set_fast_decision_state` | Promote/demote a Jev fast-decision task; promotion requires explicit confirmation and blocker acknowledgement (#456). | `taskId, state, confirm, acknowledgeBlockers?, reason?` | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_simulate_reply` | Simulate how the AI moderator would respond to a test message in dry-run mode without sending or saving to live chats. | **text***, senderName | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_persona_settings` | Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off\|first_message\|always_signature, text, identityQuestion: answer_honestly\|handoff_to_human}, reactions: on\|off, policy.defaultAction, policy.minConfidence, policy.rules). | persona, policy | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 

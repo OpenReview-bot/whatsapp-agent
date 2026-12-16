@@ -18,6 +18,9 @@ import { supportedSchemaVersions } from './persistence/supported-versions';
 import { eraseContact, exportContact, scrubLearningMirror } from './persistence/data-subject/data-subject';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { buildGcloudEnv } from './spawn-env';
+import { askJevChoice, callJevModelRoute, isJevConfigured } from './ai/model-router';
+import { FastDecisionRunner } from './ai/fast-decision/runner';
+import { REPLAY_FIXTURES, replayFastDecisions } from './ai/fast-decision/replay';
 
 resolveRuntimeDatastore();
 
@@ -377,7 +380,61 @@ async function metaTemplatesCommand(cliArgs: string[]) {
   }
 }
 
+const formatRate = (value: number | null) => value === null ? 'n/a' : `${Math.round(value * 100)}%`;
+
+/** #456: Jev fast-decision operator cards and offline replay seeding. */
+async function fastDecisionsCommand(flags: string[]) {
+  const memory = new MemoryStore({ dataDir: resolveDataDir() });
+  try {
+    const store = memory.getFastDecisionStore();
+    const runner = new FastDecisionRunner({ store });
+    if (flags[0] === 'replay') {
+      if (!isJevConfigured()) {
+        console.log('Jev is not configured (TYPESAFE_API_KEY + JEV_EXTERNAL_ROUTING_ALLOWED=true); replay would record coverage only.');
+      }
+      const summary = await replayFastDecisions({
+        store,
+        fixtures: REPLAY_FIXTURES,
+        jevChoice: (task, text) => askJevChoice({
+          message: text,
+          questionId: task.id,
+          instructions: task.jevQuestion.instructions,
+          criteria: task.jevQuestion.criteria,
+        }),
+        routeModel: (input) => callJevModelRoute(input),
+      });
+      console.log(`Replayed ${summary.fixtures} fixtures (mode=replay observations recorded):`);
+      for (const [taskId, task] of Object.entries(summary.tasks)) {
+        const rate = task.rate === null ? 'n/a' : `${Math.round(task.rate * 100)}%`;
+        console.log(`  ${taskId}: compared=${task.compared} agreed=${task.agreed} concordance=${rate} coverage=${task.coverage}`);
+      }
+      return;
+    }
+    if (flags[0] !== undefined && flags[0] !== 'list') {
+      console.error('Usage: bun run cli fast-decisions [list|replay]');
+      process.exitCode = 1;
+      return;
+    }
+    for (const card of runner.operatorCards()) {
+      console.log(`${card.id} [${card.family}] state=${card.effectiveState} (stored=${card.storedState ?? 'default'}) breaker=${card.breaker.state}`);
+      console.log(`  concordance 7d=${formatRate(card.concordance.d7.rate)} (${card.concordance.d7.compared}) 30d=${formatRate(card.concordance.d30.rate)} (${card.concordance.d30.compared}) replay=${formatRate(card.concordance.replay.rate)} (${card.concordance.replay.compared})`);
+      console.log(`  coverage30d=${card.coverage.count30d} latency avg=${card.latency.avgMs ?? 'n/a'}ms p95=${card.latency.p95Ms ?? 'n/a'}ms cost30d=${card.costMicroUsd30d}µ$`);
+      console.log(`  blockers: ${card.blockers.length ? card.blockers.join(', ') : 'none'}`);
+    }
+  } finally {
+    memory.close();
+  }
+}
+
 switch (command) {
+  case 'fast-decisions':
+    try {
+      await fastDecisionsCommand(args);
+    } catch (error) {
+      console.error(`fast-decisions failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
   case 'contact':
     try {
       await contact(args);
@@ -438,6 +495,8 @@ Usage:
   bun run cli simulate "<text>"      Test Gemini moderator response from CLI
   bun run cli pair [phone]           Initiate WhatsApp companion pairing
   bun run cli db status              Show the schema version of each data file
+  bun run cli fast-decisions [list|replay]
+                                     Jev fast-decision lifecycle cards; replay seeds concordance
   bun run cli backup [--out <folder>] [--no-session]
                                      Snapshot the data directory while the agent runs
   bun run cli restore <folder>       Restore a backup into an empty data directory

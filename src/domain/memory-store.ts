@@ -451,6 +451,11 @@ export class MemoryStore {
     return this.sqlite.getInboundJobLedger();
   }
 
+  /** #456: Jev fast-decision observations + lifecycle state. */
+  getFastDecisionStore() {
+    return this.sqlite.getFastDecisionStore();
+  }
+
   getBroadcastStore() {
     return this.sqlite.getBroadcastStore();
   }

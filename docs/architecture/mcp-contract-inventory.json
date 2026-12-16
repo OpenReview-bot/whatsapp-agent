@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 118,
+      "toolListJsonBytes": 47806,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -57,6 +57,7 @@
         "whatsapp_get_context_status",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -111,6 +112,7 @@
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
+        "whatsapp_set_fast_decision_state",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_sync_meta_templates",
@@ -134,8 +136,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 60,
-      "toolListJsonBytes": 21406,
+      "count": 61,
+      "toolListJsonBytes": 21801,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_check_reply_window",
@@ -155,6 +157,7 @@
         "whatsapp_get_context_status",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -222,8 +225,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 117,
-      "toolListJsonBytes": 46996,
+      "count": 119,
+      "toolListJsonBytes": 48439,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -273,6 +276,7 @@
         "whatsapp_get_context_status",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -327,6 +331,7 @@
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
+        "whatsapp_set_fast_decision_state",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_sync_meta_templates",
@@ -352,8 +357,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 117,
-      "toolListJsonBytes": 46996,
+      "count": 119,
+      "toolListJsonBytes": 48439,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -403,6 +408,7 @@
         "whatsapp_get_context_status",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -457,6 +463,7 @@
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
+        "whatsapp_set_fast_decision_state",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_sync_meta_templates",
@@ -480,8 +487,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 118,
+      "toolListJsonBytes": 47806,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -530,6 +537,7 @@
         "whatsapp_get_context_status",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -584,6 +592,7 @@
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
+        "whatsapp_set_fast_decision_state",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_sync_meta_templates",
@@ -607,8 +616,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 118,
+      "toolListJsonBytes": 47806,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -657,6 +666,7 @@
         "whatsapp_get_context_status",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -711,6 +721,7 @@
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
+        "whatsapp_set_fast_decision_state",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_sync_meta_templates",
@@ -2818,6 +2829,37 @@
               "description": "Optional IANA timezone (e.g. Africa/Cairo, Asia/Riyadh, UTC). Defaults to system timezone."
             }
           }
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_fast_decision_tasks",
+      "source": {
+        "path": "src/mcp/tools/fast-decisions.ts",
+        "directContextReferences": [
+          "moderatorAgent"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_fast_decision_tasks",
+        "description": "Get Jev fast-decision tasks (model_route, sentiment_handoff, manipulation_signal) with lifecycle state (off/observing/deciding), 7/30-day and replay concordance, coverage traces, latency, cost, circuit-breaker state, promotion blockers and checklist.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       "observedModes": [
@@ -5048,6 +5090,64 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_set_fast_decision_state",
+      "source": {
+        "path": "src/mcp/tools/fast-decisions.ts",
+        "directContextReferences": [
+          "memoryStore",
+          "moderatorAgent"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_set_fast_decision_state",
+        "description": "Promote or demote a Jev fast-decision task (state: off|observing|deciding). Promotion to deciding requires confirm=true; unmet promotion-checklist evidence must be explicitly acknowledged with acknowledgeBlockers=true; observe-only tasks refuse deciding. The task starts observing and only this explicit owner action promotes it.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string",
+              "description": "model_route | sentiment_handoff | manipulation_signal"
+            },
+            "state": {
+              "type": "string",
+              "description": "off | observing | deciding"
+            },
+            "confirm": {
+              "type": "boolean",
+              "description": "Explicit confirmation of the lifecycle change (required true)"
+            },
+            "acknowledgeBlockers": {
+              "type": "boolean",
+              "description": "Acknowledge unmet promotion-checklist blockers (required when blockers exist)"
+            },
+            "reason": {
+              "type": "string",
+              "description": "Optional owner note recorded with the change (max 500 chars)"
+            }
+          },
+          "required": [
+            "taskId",
+            "state",
+            "confirm"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_simulate_reply",
       "source": {
         "path": "src/mcp/tools/settings.ts",
@@ -5866,6 +5966,7 @@
       "whatsapp_get_context_status",
       "whatsapp_get_crm_overview",
       "whatsapp_get_current_time",
+      "whatsapp_get_fast_decision_tasks",
       "whatsapp_get_learning_state",
       "whatsapp_get_memory_graph",
       "whatsapp_get_messages",
@@ -5920,6 +6021,7 @@
       "whatsapp_send_reaction",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
+      "whatsapp_set_fast_decision_state",
       "whatsapp_simulate_reply",
       "whatsapp_simulate_sales",
       "whatsapp_sync_meta_templates",
@@ -5968,6 +6070,7 @@
       "whatsapp_send_reaction",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
+      "whatsapp_set_fast_decision_state",
       "whatsapp_sync_meta_templates",
       "whatsapp_task_switch",
       "whatsapp_team_consensus",

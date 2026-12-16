@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
 import { SendLedger } from './send-ledger';
+import { FastDecisionStore } from '../ai/fast-decision/observation-store';
 import { FoldRepository } from './fold-repository';
 import { EntityGraphStore } from './entity-graph';
 import { PredictiveScoreStore } from '../sales/predictive-scorer';
@@ -242,6 +243,7 @@ export class SqliteStore {
   private broadcastStore: BroadcastStore;
   private metaTemplateStore: MetaTemplateStore;
   private crmStore: CrmStore;
+  private fastDecisionStore: FastDecisionStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
 
   constructor(options: SqliteStoreOptions = {}) {
@@ -268,6 +270,7 @@ export class SqliteStore {
       this.broadcastStore = new BroadcastStore(this.db, options.brandId);
       this.metaTemplateStore = new MetaTemplateStore(this.db);
       this.crmStore = new CrmStore(this.db, options.brandId);
+      this.fastDecisionStore = new FastDecisionStore(this.db);
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
       this.db.close();
@@ -1017,6 +1020,11 @@ export class SqliteStore {
 
   getCrmStore(): CrmStore {
     return this.crmStore;
+  }
+
+  /** #456: Jev fast-decision observations + lifecycle state. */
+  getFastDecisionStore(): FastDecisionStore {
+    return this.fastDecisionStore;
   }
 
   /** Read-side handle for the durable inbound work ledger. */

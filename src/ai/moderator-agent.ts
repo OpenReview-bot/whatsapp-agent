@@ -22,6 +22,8 @@ import { buildFoldContext } from '../domain/context-fold-prompt';
 import { crushMessageForPrompt } from '../domain/content-cached-retrieval';
 import { createGeminiFoldSummarizer } from './fold-summarizer';
 import { routeTurnModel, type RoutingDecision, type JevRouteRequest } from './model-router';
+import { FastDecisionRunner, type FastDecisionRunnerOptions } from './fast-decision/runner';
+import { incumbentSentimentHandoff } from './fast-decision/tasks';
 import type { JepaWorldModel } from './jepa-world-model';
 import { DEFAULT_DIALECT, dialectPreset, dialectStyleFragment } from './persona-presets';
 import { DignityGuardian } from './dignity-guardian';
@@ -159,6 +161,7 @@ export class ModeratorAgent {
   private dualMemoryManager?: DualMemoryManager;
   private contextFoldEngine?: ContextFoldEngine;
   private router: (input: JevRouteRequest) => Promise<RoutingDecision>;
+  private fastDecisions: FastDecisionRunner;
   private worldModel?: JepaWorldModel;
   private dignityGuardian: DignityGuardian;
   private mcpClientManager?: McpClientManager;
@@ -178,6 +181,8 @@ export class ModeratorAgent {
       dualMemoryManager?: DualMemoryManager;
       contextFoldEngine?: ContextFoldEngine;
       router?: (input: JevRouteRequest) => Promise<RoutingDecision>;
+      /** #456: Jev fast-decision lifecycle wiring (store, shadow calls, state overrides). */
+      fastDecision?: Omit<FastDecisionRunnerOptions, 'routeModel'>;
       worldModel?: JepaWorldModel;
       dignityGuardian?: DignityGuardian;
       mcpClientManager?: McpClientManager;
@@ -198,6 +203,12 @@ export class ModeratorAgent {
     this.policy = { ...DEFAULT_POLICY_CONFIG, ...options.policy, ...config?.policy };
     this.dualMemoryManager = options.dualMemoryManager;
     this.router = options.router ?? routeTurnModel;
+    this.fastDecisions = new FastDecisionRunner({
+      ...options.fastDecision,
+      store: options.fastDecision?.store ??
+        (typeof memoryStore.getFastDecisionStore === 'function' ? memoryStore.getFastDecisionStore() : undefined),
+      routeModel: this.router,
+    });
     this.worldModel = options.worldModel;
     this.dignityGuardian = options.dignityGuardian ?? new DignityGuardian();
     this.mcpClientManager = options.mcpClientManager;
@@ -216,6 +227,16 @@ export class ModeratorAgent {
 
   getContextFoldEngine(): ContextFoldEngine | undefined {
     return this.contextFoldEngine;
+  }
+
+  /** #456: the Jev fast-decision lifecycle runner (operator cards, breaker state). */
+  getFastDecisionRunner(): FastDecisionRunner {
+    return this.fastDecisions;
+  }
+
+  /** #456: waits for in-flight shadow observations to land (tests, shutdown). */
+  async drainFastDecisions(): Promise<void> {
+    await this.fastDecisions.drain();
   }
 
   getDignityGuardian(): DignityGuardian {
@@ -339,6 +360,8 @@ export class ModeratorAgent {
         : null);
 
     if (injectionAssessment) {
+      // #456: the incumbent guard covers this turn; Jev is not asked (coverage trace).
+      this.fastDecisions.recordIncumbentCovered('manipulation_signal', 'manipulation');
       const currentMode = this.memoryStore.getChat(message.chatId)?.agentMode ?? 'autopilot';
       if (!options.dryRun && currentMode !== 'human') {
         this.memoryStore.setChatMode(message.chatId, 'human');
@@ -356,6 +379,37 @@ export class ModeratorAgent {
             categories: injectionAssessment.categories,
             matchedPatterns: injectionAssessment.matchedPatterns,
             reason: injectionAssessment.reason ?? 'Prompt injection or manipulation attempt detected',
+            autoFallbackMode: 'human'
+          }
+        },
+        shouldSendImmediately: false
+      };
+    }
+
+    // 0.6 #456: Jev manipulation signal (add family). Observing shadows the turn; deciding
+    // can only add an escalation the incumbent guard missed, never clear one it raised.
+    const manipulationSignal = await this.fastDecisions.runSignal('manipulation_signal', {
+      text: inboundText,
+      incumbentOutcome: 'clear',
+    });
+    if (manipulationSignal.effectiveOutcome === 'manipulation') {
+      const currentMode = this.memoryStore.getChat(message.chatId)?.agentMode ?? 'autopilot';
+      if (!options.dryRun && currentMode !== 'human') {
+        this.memoryStore.setChatMode(message.chatId, 'human');
+      }
+      return {
+        decision: {
+          action: 'human',
+          intent: 'security_escalation',
+          reasoning: 'Jev manipulation signal (deciding) flagged a manipulation attempt the deterministic guard did not match',
+          confidence: manipulationSignal.jevConfidence ?? 1,
+          simulatedDelayMs: 0,
+          securityAlert: {
+            detected: true,
+            severity: 'medium',
+            categories: ['jev_manipulation_signal'],
+            matchedPatterns: [],
+            reason: 'Jev manipulation signal flagged a manipulation attempt',
             autoFallbackMode: 'human'
           }
         },
@@ -631,26 +685,60 @@ ${personaAnchor}
     const harnessToolNames = new Set(harnessTools.map((t) => t.namespacedName));
     const externalTools = [...mcpTools, ...harnessTools];
 
-    // Route inbound turn with optional external Jev router, then orchestrate local model selection
-    let jevDecision: RoutingDecision | undefined;
-    try {
-      const recentContext = history.slice(-3).map((m) => m.text || m.transcription || '').filter(Boolean);
-      jevDecision = await this.router({
-        message: inboundText,
-        threadContext: recentContext,
-        senderName: message.senderName || message.sender
-      });
-    } catch {
-      jevDecision = undefined;
+    // #456: Jev sentiment handoff (add family). Observing shadows the turn; deciding hands
+    // a distressed customer to a human. The distress lexicon is the incumbent: a Jev
+    // "continue" can never erase an incumbent handoff, a Jev "handoff" can only add one.
+    const sentimentSignal = await this.fastDecisions.runSignal('sentiment_handoff', {
+      text: inboundText,
+      incumbentOutcome: incumbentSentimentHandoff(inboundText) ? 'handoff' : 'continue',
+    });
+    if (sentimentSignal.effectiveOutcome === 'handoff' &&
+        this.fastDecisions.resolution('sentiment_handoff').state === 'deciding') {
+      const currentMode = this.memoryStore.getChat(message.chatId)?.agentMode ?? 'autopilot';
+      if (!options.dryRun && currentMode !== 'human') {
+        this.memoryStore.setChatMode(message.chatId, 'human');
+      }
+      return {
+        decision: {
+          action: 'human',
+          intent: 'sentiment_handoff',
+          reasoning: 'Customer distress signal: handing the conversation to a human (Jev fast-decision sentiment_handoff, deciding)',
+          confidence: sentimentSignal.jevConfidence ?? 1,
+          simulatedDelayMs: 0
+        },
+        shouldSendImmediately: false
+      };
     }
 
-    const orchestration = orchestrateModel({
+    // #456: route the turn through the Jev fast-decision lifecycle. The local orchestrator
+    // is the incumbent: observing shadows it (turn output unchanged), deciding lets the
+    // Jev tier replace the incumbent tier, off never calls Jev.
+    const incumbentOrchestration = orchestrateModel({
       message,
       historyLength: history.length,
       personaModel: this.persona.model,
       hasExternalTools: externalTools.length > 0,
-      jevDecision
     });
+    const recentContext = history.slice(-3).map((m) => m.text || m.transcription || '').filter(Boolean);
+    const routeRun = await this.fastDecisions.runModelRoute({
+      text: inboundText,
+      incumbentTier: incumbentOrchestration.tier,
+      routerInput: {
+        threadContext: recentContext,
+        senderName: message.senderName || message.sender
+      },
+    });
+    const jevDecision = routeRun.source === 'jev' ? routeRun.jevDecision : undefined;
+
+    const orchestration = jevDecision
+      ? orchestrateModel({
+          message,
+          historyLength: history.length,
+          personaModel: this.persona.model,
+          hasExternalTools: externalTools.length > 0,
+          jevDecision
+        })
+      : incumbentOrchestration;
 
     const routing: RoutingDecision =
       jevDecision && !jevDecision.bypassed ? jevDecision : toRoutingTrace(orchestration);

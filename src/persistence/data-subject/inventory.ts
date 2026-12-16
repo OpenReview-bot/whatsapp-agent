@@ -161,6 +161,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   crm_webhook_deliveries: none('webhook delivery results'),
   crm_webhook_endpoints: none('webhook settings'),
   data_subject_erasures: none('the erasure audit itself: a hashed number and a date'),
+  fast_decision_observations: none('Jev fast-decision verdicts, timing and cost only; no message text or chat id (#456)'),
+  fast_decision_task_states: none('Jev fast-decision lifecycle states set by the owner (#456)'),
   schema_migrations: none('schema versions'),
   // agent-followups.sqlite
   engagement_triggers: { kind: 'contact', columns: cols('contact_id') },
