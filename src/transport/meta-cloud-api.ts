@@ -518,22 +518,17 @@ export class MetaCloudApi {
    * rather than a message id, and a failure here must never hold the reply, so this reports a boolean.
    */
   async markRead(messageId: string): Promise<boolean> {
-    if (typeof messageId !== 'string' || !messageId.trim()) return false;
+    if (typeof messageId !== 'string' || !META_MESSAGE_ID.test(messageId)) return false;
     return this.post({ messaging_product: 'whatsapp', status: 'read', message_id: messageId });
   }
 
   /**
-   * #331: show a typing indicator for the recipient. Meta expires it after 25 seconds or when the
+   * #331: mark the inbound message read and show typing. Meta expires it after 25 seconds or when the
    * message is sent, so the caller asks for it per bubble rather than once per turn.
    */
-  async sendTypingIndicator(to: string): Promise<boolean> {
-    let recipient: string;
-    try {
-      recipient = recipientNumber(to);
-    } catch {
-      return false;
-    }
-    return this.post({ messaging_product: 'whatsapp', to: recipient, typing_indicator: { type: 'text' } });
+  async sendTypingIndicator(messageId: string): Promise<boolean> {
+    if (typeof messageId !== 'string' || !META_MESSAGE_ID.test(messageId)) return false;
+    return this.post({ messaging_product: 'whatsapp', status: 'read', message_id: messageId, typing_indicator: { type: 'text' } });
   }
 
   /** A best-effort control call: the reply does not depend on it, so a failure is reported, not thrown. */
@@ -545,6 +540,7 @@ export class MetaCloudApi {
         method: 'POST',
         headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
+        redirect: 'error',
         signal: AbortSignal.timeout(10_000)
       });
       return response.ok;

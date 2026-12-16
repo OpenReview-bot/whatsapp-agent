@@ -62,20 +62,73 @@ describe('pacing control calls (#331)', () => {
     expect(bodyOf(calls[0])).toEqual({ messaging_product: 'whatsapp', status: 'read', message_id: nativeId });
   });
 
-  test('asks for a typing indicator for the recipient', async () => {
+  test('marks the inbound message read and displays typing in one Meta request', async () => {
     const { fetcher, calls } = fakeFetch(() => Response.json({ success: true }, { status: 200 }));
     const api = client({ fetcher });
-    expect(await api.sendTypingIndicator(recipient)).toBe(true);
-    expect(bodyOf(calls[0])).toEqual({ messaging_product: 'whatsapp', to: recipient, typing_indicator: { type: 'text' } });
+    expect(await api.sendTypingIndicator(nativeId)).toBe(true);
+    expect(bodyOf(calls[0])).toEqual({ messaging_product: 'whatsapp', status: 'read', message_id: nativeId, typing_indicator: { type: 'text' } });
   });
 
   test('reports a refused control call instead of throwing, and never calls the provider for an empty id', async () => {
     const { fetcher, calls } = fakeFetch(() => Response.json({ error: 'nope' }, { status: 400 }));
     const api = client({ fetcher });
     expect(await api.markRead(nativeId)).toBe(false);
-    expect(await api.sendTypingIndicator(recipient)).toBe(false);
+    expect(await api.sendTypingIndicator(nativeId)).toBe(false);
     expect(await api.markRead('   ')).toBe(false);
+    expect(await api.sendTypingIndicator(recipient)).toBe(false);
+    expect(await api.sendTypingIndicator('   ')).toBe(false);
     expect(calls).toHaveLength(2);
+  });
+
+  test('the durable send service prepares each new bubble against its original inbound id, never replaying an accepted bubble', async () => {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+    try {
+      memoryStore.setChatMode(chatId, 'autopilot');
+      const events: string[] = [];
+      const service = new SendIntentService({
+        memoryStore,
+        prepareText: async (intent, inboundId) => { events.push(`typing:${inboundId}:${intent.text}`); },
+        sendText: async (_chatId, text) => { events.push(`send:${text}`); return { messageId: `wamid.send-${text}` }; }
+      });
+      const batch = await service.createTextBatch(['first', 'second'].map((text, i) => ({
+        sourceKind: 'autopilot' as const, sourceId: `pacing:part-${i + 1}-of-2`, sourceRevision: 1,
+        actionKind: 'text' as const, chatId, text, policyRevision: 1, simulatedDelayMs: 10,
+        replyToMessageId: i === 0 ? nativeId : undefined
+      })));
+      for (const part of batch) await service.dispatch(part.intent.id);
+      for (const part of batch) await service.dispatch(part.intent.id);
+      expect(events).toEqual([`typing:${nativeId}:first`, 'send:first', `typing:${nativeId}:second`, 'send:second']);
+    } finally {
+      memoryStore.close();
+    }
+  });
+
+  test('the retry scanner cannot overtake a live paced batch, but resumes its remaining queued bubbles after release', async () => {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+    try {
+      memoryStore.setChatMode(chatId, 'autopilot');
+      const sends: string[] = [];
+      const service = new SendIntentService({ memoryStore, sendText: async (_chatId, text) => {
+        sends.push(text); return { messageId: `wamid.live-${text}` };
+      } });
+      const batch = await service.createTextBatch(['first', 'second'].map((text, i) => ({
+        sourceKind: 'autopilot' as const, sourceId: `live:part-${i + 1}-of-2`, sourceRevision: 1,
+        actionKind: 'text' as const, chatId, text, policyRevision: 1
+      })));
+      const first = batch[0];
+      if (!first) throw new Error('Expected first bubble');
+      await service.withLiveBatch(batch, async () => {
+        await service.dispatchDue(Date.now() + 1000);
+        expect(sends).toEqual([]);
+        await service.dispatch(first.intent.id);
+        await service.dispatchDue(Date.now() + 1000);
+        expect(sends).toEqual(['first']);
+      });
+      await service.dispatchDue(Date.now() + 1000);
+      expect(sends).toEqual(['first', 'second']);
+    } finally {
+      memoryStore.close();
+    }
   });
 
   test('reports a network failure instead of throwing', async () => {

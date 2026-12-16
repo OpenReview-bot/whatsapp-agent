@@ -471,12 +471,6 @@ export async function createFableWhatsAppAgent(options: {
               }
             });
             const typingDelays = pacingDelays(bubbles, pacing);
-            if (pacing.readAtMs >= 0 && whatsappClient) {
-              const reader = whatsappClient;
-              void reader.markRead(fusedMsg.chatId, fusedMsg.id).catch((err: unknown) => {
-                logEvent('warn', 'read_receipt_failed', { error: describeError(err) });
-              });
-            }
             logEvent('info', 'auto_reply_started', { bubbles: bubbles.length, pacingMs: pacing.totalMs });
 
             // WA-015: commit every bubble durably as one batch BEFORE the first dispatch.
@@ -494,14 +488,21 @@ export async function createFableWhatsAppAgent(options: {
               policyRevision: moderatorAgent.getPolicy().version
             })));
 
-            for (const part of batch) {
-              const deliveryResult = await sendIntents.dispatch(part.intent.id);
-              if (!['accepted', 'delivered', 'read'].includes(deliveryResult.intent.state)) {
-                logEvent('warn', 'reply_bubbles_stopped', { state: deliveryResult.intent.state });
-                break;
+            await sendIntents.withLiveBatch(batch, async () => {
+              for (const [index, part] of batch.entries()) {
+                if (part.intent.state === 'queued') {
+                  const pause = index === 0 ? pacing.thinkMs
+                    : batch[index - 1]?.intent.state === 'queued' ? pacing.bubbles[index - 1]?.gapMs ?? 0 : 0;
+                  if (pause > 0) await Bun.sleep(pause);
+                }
+                const deliveryResult = await sendIntents.dispatch(part.intent.id);
+                if (!['accepted', 'delivered', 'read'].includes(deliveryResult.intent.state)) {
+                  logEvent('warn', 'reply_bubbles_stopped', { state: deliveryResult.intent.state });
+                  break;
+                }
+                sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
               }
-              sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
-            }
+            });
           });
         }
 
@@ -898,6 +899,22 @@ export async function createFableWhatsAppAgent(options: {
     verifyTemplateEligibility: metaClient && options.proactiveEligibility
       ? verifyProactiveTemplateAuthorization
       : undefined,
+    prepareText: async (intent, inboundId) => {
+      const readReceipts = moderatorAgent.getPersona().readReceipts !== false;
+      const typingMs = Math.max(0, intent.simulatedDelayMs ?? 0);
+      if (metaClient) {
+        const startedAt = Date.now();
+        // Meta's typing indicator necessarily marks the inbound read, so respect the owner's privacy switch.
+        if (readReceipts) {
+          if (typingMs > 0) await metaClient.sendTypingIndicator(inboundId);
+          else if (intent.batchOrdinal === 0) await metaClient.markRead(inboundId);
+        }
+        const remaining = Math.max(0, typingMs - (Date.now() - startedAt));
+        if (remaining > 0) await Bun.sleep(remaining);
+      } else if (readReceipts && intent.batchOrdinal === 0 && whatsappClient) {
+        await whatsappClient.markRead(intent.chatId, inboundId);
+      }
+    },
     sendText: (chatId, text, sendOptions) => {
       if (!metaClient) {
         if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');

@@ -90,11 +90,13 @@ export class SendIntentService {
   private readonly random: () => number;
   private readonly workerId = randomUUID();
   private readonly limits: OutboundLimits;
+  private readonly liveBatchIntents = new Set<string>();
 
   constructor(private readonly options: {
     memoryStore: MemoryStore;
     diagnostics?: DiagnosticsCore;
     sendText: SendText;
+    prepareText?: (intent: SendIntent, inboundId: string) => Promise<void>;
     prepareVoice?: (text: string, chatId: string) => Promise<Buffer | Uint8Array>;
     sendVoice?: SendVoice;
     sendSticker?: SendVoice;
@@ -392,6 +394,11 @@ export class SendIntentService {
           eligibility: { optedInAtMs: policy.optedInAtMs, approvedTemplate: true }
         });
       } else {
+        // The first durable bubble retains the inbound anchor; accepted parts never reach this path again.
+        if (intent.sourceKind === 'autopilot' && intent.batchId && this.options.prepareText) {
+          const inboundId = ledger.batchFirst(intent.id)?.replyToMessageId;
+          if (inboundId) await this.options.prepareText(intent, inboundId);
+        }
         const destination = intent.sourceKind === 'team' ? intent.chatId : this.destinationFor(intent);
         if (!this.fenceNetworkStart(intent.id, attempt.id)) {
           return this.result(this.requireIntent(intent.id));
@@ -478,12 +485,25 @@ export class SendIntentService {
     return duplicate ? 'duplicate_suppressed' : undefined;
   }
 
+  /** While a live turn owns its pacing timeline, retry scanning must not jump its pauses. */
+  async withLiveBatch<T>(batch: ReadonlyArray<{ intent: SendIntent }>, execute: () => Promise<T>): Promise<T> {
+    const ids = batch.map(({ intent }) => intent.id);
+    if (ids.some(id => this.liveBatchIntents.has(id))) throw new Error('Reply batch already has a live owner');
+    for (const id of ids) this.liveBatchIntents.add(id);
+    try {
+      return await execute();
+    } finally {
+      for (const id of ids) this.liveBatchIntents.delete(id);
+    }
+  }
+
   async dispatchDue(now = Date.now(), limit = 20): Promise<SendResult[]> {
     const ledger = this.options.memoryStore.getSendLedger();
     ledger.recoverInterrupted(now);
     const pending = ledger.due(now, limit);
     const results: SendResult[] = [];
     for (const intent of pending) {
+      if (this.liveBatchIntents.has(intent.id)) continue;
       results.push(await this.dispatch(intent.id, now));
     }
     return results;

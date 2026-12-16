@@ -78,24 +78,30 @@ export function planPacing(input: PacingInput): PacingPlan {
   };
   const readAtMs = settings.readReceipts ? 0 : -1;
   if (!settings.simulateTypingDelay) {
-    return { readAtMs, thinkMs: 0, bubbles: input.bubbles.map(() => ({ typingMs: 0, gapMs: 0 })), totalMs: readAtMs < 0 ? 0 : 0 };
+    return { readAtMs, thinkMs: 0, bubbles: input.bubbles.map(() => ({ typingMs: 0, gapMs: 0 })), totalMs: 0 };
   }
 
   const wanted = clamp(input.inboundChars * MS_PER_INBOUND_CHAR, MIN_THINK_MS, MAX_THINK_MS);
-  const thinkMs = Math.max(0, wanted - Math.max(0, input.elapsedSinceBurstMs));
+  const elapsed = Math.max(0, input.elapsedSinceBurstMs);
+  const remaining = Math.max(0, Math.floor(settings.maxReplyLatencyMs - elapsed));
+  const thinkMs = Math.min(remaining, Math.max(0, wanted - elapsed));
   const msPerChar = 1000 / Math.max(1, settings.charsPerSecond);
   const bubbles: PacingBubble[] = input.bubbles.map((bubble, index) => ({
     typingMs: clamp(Math.round(bubble.chars * msPerChar), MIN_TYPING_MS, MAX_TYPING_MS),
     gapMs: index === input.bubbles.length - 1 ? 0 : GAP_MS
   }));
 
-  const typingTotal = bubbles.reduce((total, bubble) => total + bubble.typingMs + bubble.gapMs, 0);
-  const ceiling = Math.max(0, settings.maxReplyLatencyMs - thinkMs);
-  if (thinkMs + typingTotal > settings.maxReplyLatencyMs) {
-    const gaps = bubbles.reduce((total, bubble) => total + bubble.gapMs, 0);
-    const typingBudget = Math.max(0, ceiling - gaps);
-    const scale = typingTotal - gaps > 0 ? Math.min(1, typingBudget / (typingTotal - gaps)) : 0;
-    for (const bubble of bubbles) bubble.typingMs = Math.round(bubble.typingMs * scale);
+  const available = Math.max(0, remaining - thinkMs);
+  const typingTotal = bubbles.reduce((total, bubble) => total + bubble.typingMs, 0);
+  const gapTotal = bubbles.reduce((total, bubble) => total + bubble.gapMs, 0);
+  const typingBudget = Math.max(0, available - gapTotal);
+  const scale = typingTotal > 0 ? Math.min(1, typingBudget / typingTotal) : 0;
+  // Floor rather than round to prevent cumulative rounding above the latency ceiling.
+  let gapBudget = available;
+  for (const bubble of bubbles) {
+    bubble.typingMs = Math.floor(bubble.typingMs * scale);
+    bubble.gapMs = Math.min(bubble.gapMs, gapBudget);
+    gapBudget -= bubble.gapMs;
   }
 
   const totalMs = bubbles.reduce((total, bubble) => total + bubble.typingMs + bubble.gapMs, thinkMs);

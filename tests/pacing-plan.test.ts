@@ -80,6 +80,14 @@ describe('reply pacing plan (#331)', () => {
     expect(pacingDelays([{ text: 'a' }], plan)).toEqual([plan.bubbles[0]?.typingMs ?? -1]);
   });
 
+  it('never exceeds a zero or exhausted latency ceiling, including think and gaps', () => {
+    const bubbles = [{ chars: 400 }, { chars: 400 }, { chars: 400 }];
+    const zero = planPacing({ inboundChars: 200, bubbles, elapsedSinceBurstMs: 0, settings: { maxReplyLatencyMs: 0 } });
+    expect(zero.totalMs).toBe(0);
+    const elapsed = planPacing({ inboundChars: 200, bubbles, elapsedSinceBurstMs: 4000, settings: { maxReplyLatencyMs: 4100 } });
+    expect(elapsed.totalMs).toBeLessThanOrEqual(100);
+  });
+
   it('is deterministic for the same inputs', () => {
     const input = { inboundChars: 80, bubbles: [{ chars: 60 }, { chars: 90 }], elapsedSinceBurstMs: 1200 } as const;
     expect(planPacing(input)).toEqual(planPacing(input));
