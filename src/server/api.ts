@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
-import { MEDIA_LIMITS, sniffImageMime, sharedMediaLimiter, decodeStickerBase64, readRequestBodyTextWithCap, MediaTooLargeError } from '../agent/media-bounds';
+import { MEDIA_LIMITS, sniffImageMime, sharedMediaLimiter, decodeStickerBase64, readRequestBodyTextWithCap, MediaTooLargeError, fetchGuardedImage } from '../agent/media-bounds';
 import { buildSpawnEnv } from '../spawn-env';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ModeratorAgent } from '../ai/moderator-agent';
@@ -208,6 +208,18 @@ export function createApiServer(deps: ApiDependencies): Hono {
       ? (chatId, bytes, options) => {
           if (!deps.whatsappClient) throw new Error('WhatsApp client unavailable');
           return deps.whatsappClient.sendSticker(chatId, bytes, options);
+        }
+      : undefined,
+    // #464: image intents (catalog product photos) retry through this service too.
+    prepareImage: deps.whatsappClient && deps.transportMode !== 'meta-cloud'
+      ? (mediaUrl) => fetchGuardedImage(mediaUrl)
+      : undefined,
+    sendImage: deps.whatsappClient && deps.transportMode !== 'meta-cloud'
+      ? (chatId, bytes, options) => {
+          if (!deps.whatsappClient) throw new Error('WhatsApp client unavailable');
+          return deps.whatsappClient.sendRichMedia(chatId, {
+            kind: 'image', buffer: bytes, caption: options?.caption, mimetype: options?.mimetype
+          }, { replyToMessageId: options?.replyToMessageId });
         }
       : undefined,
     prepareVoice: deps.voiceSynthesizer

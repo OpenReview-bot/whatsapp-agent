@@ -6,6 +6,7 @@
  */
 
 import type { Readable } from 'node:stream';
+import { guardedFetch, readBodyCapped } from '../security/ssrf-guard';
 
 export const MEDIA_LIMITS = {
   /** Audio attachments: hard cap enforced while streaming, independent of declared fileLength. */
@@ -90,6 +91,29 @@ export function sniffImageMime(buf: Buffer): 'png' | 'jpeg' | 'gif' | 'webp' | n
   if (buf.length >= 6 && buf.subarray(0, 6).toString('latin1') === 'GIF87a') return 'gif';
   if (buf.length >= 12 && buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') return 'webp';
   return null;
+}
+
+/** Product photos: WhatsApp's image ceiling, enforced during transfer. */
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+/**
+ * #464: fetches a product photo for an image send — SSRF-guarded (pinned,
+ * redirect-checked), size-capped during transfer, and accepted only when the
+ * magic bytes say it really is a PNG/JPEG/WebP image.
+ */
+export async function fetchGuardedImage(mediaUrl: string): Promise<{ bytes: Buffer; mimetype: string }> {
+  const result = await guardedFetch(mediaUrl, { method: 'GET', headers: { accept: 'image/png, image/jpeg, image/webp' } }, {
+    surface: 'catalog-product-image',
+    allowPrivate: false,
+    redirectPolicy: 'media',
+    timeoutMs: 15_000,
+  });
+  if (!result.ok) throw new Error(`Product image fetch blocked: ${result.message}`);
+  if (result.status < 200 || result.status >= 300) throw new Error(`Product image fetch failed with HTTP ${result.status}`);
+  const bytes = await readBodyCapped(result.body, MAX_IMAGE_BYTES);
+  const sniffed = sniffImageMime(bytes);
+  if (!sniffed || sniffed === 'gif') throw new Error('Product image URL did not return a PNG, JPEG, or WebP image');
+  return { bytes, mimetype: `image/${sniffed}` };
 }
 
 /** Bounded, canonical base64 containing a complete RIFF WebP container. */

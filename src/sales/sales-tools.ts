@@ -2,6 +2,8 @@ import { isRecord } from '../mcp/records';
 import type { ToolRegistry } from '../agent/tools';
 import type { FollowUpStore } from '../agent/follow-ups';
 import type { SalesCatalogStore } from './catalog-store';
+import { syncCatalogFeed } from './catalog-feed';
+import type { SalesOrdersStore } from './orders-store';
 import type { SalesPipelineStore } from './pipeline-store';
 import { isSalesStage, type SalesStage } from './types';
 import { proactiveDeliveryOff, scheduleSalesFollowUp, type SalesFollowUpContactResolver } from './follow-up-routing';
@@ -11,6 +13,8 @@ export interface RegisterSalesToolsDeps {
   brandId: string;
   catalog: SalesCatalogStore;
   pipeline: SalesPipelineStore;
+  /** #464: store orders for order-status answers. */
+  orders?: SalesOrdersStore;
   followups?: FollowUpStore;
   resolveFollowUpContact?: SalesFollowUpContactResolver;
   /** The contact a tool workflow was opened for. */
@@ -22,6 +26,7 @@ export function registerSalesTools({
   brandId,
   catalog,
   pipeline,
+  orders,
   followups,
   resolveFollowUpContact = proactiveDeliveryOff,
   workflowContact = () => undefined
@@ -146,6 +151,104 @@ export function registerSalesTools({
         discountAppliedPct: existing?.discountAppliedPct ?? 0,
         nextBestAction: input.nextBestAction
       });
+    }
+  });
+
+  // #464: order status is contact-private — the workflow's own contact only,
+  // never a chat id the model supplies.
+  if (orders) {
+    registry.register(brandId, {
+      name: 'sales.order_status',
+      kind: 'read',
+      // #439: order data is the current customer's own — chat-scoped, never public.
+      customerLane: 'chat_scoped',
+      scopeToChat: (input, chatId) => ({ ...(isRecord(input) ? input : {}), chatId }),
+      scope: 'sales:read',
+      description: 'Look up the latest store order for the customer in this conversation',
+      parameters: { type: 'OBJECT', properties: {} },
+      validate: (v): v is { chatId?: string } => isRecord(v),
+      execute: async (_input, ctx) => {
+        const chatId = ctx.customerChatId ?? workflowContact(brandId, ctx.workflowId);
+        if (!chatId) return { found: false, reason: 'unknown_contact' };
+        const order = orders.latestOrderForChat(brandId, chatId);
+        if (!order) return { found: false, reason: 'no_orders' };
+        return {
+          found: true,
+          order: {
+            externalId: order.externalId,
+            provider: order.provider,
+            status: order.status,
+            totalCents: order.totalCents,
+            currency: order.currency,
+            items: order.items,
+            updatedAt: order.updatedAt
+          }
+        };
+      }
+    });
+  }
+
+  registry.register(brandId, {
+    name: 'sales.catalog_sync_status',
+    kind: 'read',
+    // #439: sync health is operator data; customers never see it.
+    customerLane: 'excluded',
+    scope: 'sales:read',
+    description: 'Report catalog feed sync health: sources, last runs, stale and retired item counts',
+    parameters: { type: 'OBJECT', properties: {} },
+    validate: (v): v is Record<string, never> => isRecord(v),
+    execute: async () => ({
+      health: catalog.getSyncHealth(brandId),
+      parkedOrders: orders ? orders.parkedOrderCount(brandId) : 0
+    })
+  });
+
+  registry.register(brandId, {
+    name: 'sales.catalog_feed_plan',
+    kind: 'write',
+    scope: 'sales:write',
+    description: 'Dry-run a catalog feed sync: compute added/changed/retired items and held price swings without writing',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        sourceId: { type: 'STRING' },
+        content: { type: 'STRING' }
+      },
+      required: ['sourceId']
+    },
+    validate: (v): v is { sourceId: string; content?: string } =>
+      isRecord(v) &&
+      typeof v.sourceId === 'string' && v.sourceId.length <= 128 &&
+      (v.content === undefined || (typeof v.content === 'string' && v.content.length <= 10 * 1024 * 1024)),
+    execute: async ({ sourceId, content }) => {
+      const result = await syncCatalogFeed(catalog, brandId, sourceId, { content, dryRun: true });
+      return { plan: result.plan, run: result.run };
+    }
+  });
+
+  registry.register(brandId, {
+    name: 'sales.catalog_feed_apply',
+    kind: 'write',
+    scope: 'sales:write',
+    description: 'Apply a catalog feed sync; price swings beyond the source threshold stay held unless confirmed by SKU',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        sourceId: { type: 'STRING' },
+        content: { type: 'STRING' },
+        confirmSwings: { type: 'ARRAY', items: { type: 'STRING' } }
+      },
+      required: ['sourceId']
+    },
+    validate: (v): v is { sourceId: string; content?: string; confirmSwings?: string[] } =>
+      isRecord(v) &&
+      typeof v.sourceId === 'string' && v.sourceId.length <= 128 &&
+      (v.content === undefined || (typeof v.content === 'string' && v.content.length <= 10 * 1024 * 1024)) &&
+      (v.confirmSwings === undefined ||
+        (Array.isArray(v.confirmSwings) && v.confirmSwings.length <= 5000 && v.confirmSwings.every((s) => typeof s === 'string'))),
+    execute: async ({ sourceId, content, confirmSwings }) => {
+      const result = await syncCatalogFeed(catalog, brandId, sourceId, { content, dryRun: false, confirmSwings });
+      return { applied: result.applied, heldSwings: result.heldSwings, summary: result.plan.summary, run: result.run };
     }
   });
 

@@ -70,12 +70,12 @@ export const DATA_FILES = {
   salesCatalog: {
     file: 'sales-catalog.sqlite',
     owner: 'src/sales/catalog-store.ts',
-    holds: 'the product catalog',
+    holds: 'the product catalog, feed sources, and sync runs',
   },
   salesPipeline: {
     file: 'sales-pipeline.sqlite',
     owner: 'src/sales/pipeline-store.ts',
-    holds: 'sales deals and sales settings',
+    holds: 'sales deals, sales settings, store orders, and store webhook events',
   },
   taskClaims: {
     file: 'task-claims.sqlite',

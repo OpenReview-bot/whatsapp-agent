@@ -179,6 +179,11 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   sales_deals: { kind: 'contact', columns: cols('chat_id') },
   sales_configs: none('sales settings'),
   sales_catalog: none('the product catalog'),
+  catalog_feed_sources: none('catalog feed settings'),
+  catalog_sync_runs: none('catalog sync run summaries'),
+  store_connections: none('store webhook settings'),
+  store_webhook_events: { kind: 'contact', columns: [{ name: 'chat_id' }, { name: 'phone', phone: true }] },
+  sales_orders: { kind: 'contact', columns: [{ name: 'chat_id' }, { name: 'phone', phone: true }] },
   // other stores
   rsi_transitions: { kind: 'contact', columns: cols('chat_id') },
   rsi_generations: none('self-improvement generations, with no chat id'),

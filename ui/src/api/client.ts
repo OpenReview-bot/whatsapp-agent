@@ -100,6 +100,90 @@ export interface SalesCatalogItemDto {
   stockCount: number;
   benefits: string[];
   anchorPriceCents?: number;
+  externalId?: string;
+  imageUrls?: string[];
+  source?: 'manual' | 'feed' | 'store';
+  syncedAt?: number;
+  presentationText?: string;
+}
+
+export interface CatalogFeedSourceDto {
+  id: string;
+  brandId: string;
+  name: string;
+  url?: string;
+  format: 'json' | 'csv' | 'xml' | 'auto';
+  mapping: Record<string, string>;
+  currency: string;
+  priceSwingThresholdPct: number;
+  syncIntervalMinutes: number;
+  enabled: boolean;
+  lastSyncAt?: number;
+  lastSyncStatus?: 'planned' | 'applied' | 'failed';
+}
+
+export interface FeedPlanSummaryDto {
+  added: number;
+  changed: number;
+  retired: number;
+  unchanged: number;
+  rejected: number;
+  swingsHeld: number;
+}
+
+export interface FeedPlanChangeDto {
+  sku: string;
+  externalId: string;
+  kind: 'added' | 'changed' | 'retired' | 'unchanged';
+  before?: { priceCents: number; stockCount: number; name: string };
+  after?: SalesCatalogItemDto;
+  priceSwingPct?: number | null;
+  swingHeld?: boolean;
+}
+
+export interface FeedPlanDto {
+  sourceId: string;
+  generatedAt: number;
+  totalRows: number;
+  changes: FeedPlanChangeDto[];
+  rejections: Array<{ rowIndex: number; externalId?: string; reason: string }>;
+  warnings: Array<{ rowIndex: number; externalId?: string; reason: string }>;
+  summary: FeedPlanSummaryDto;
+}
+
+export interface CatalogSyncHealthDto {
+  sources: Array<{
+    source: CatalogFeedSourceDto;
+    activeItems: number;
+    retiredItems: number;
+    staleItems: number;
+  }>;
+  totalStaleItems: number;
+  totalRetiredItems: number;
+}
+
+export interface SalesOrderDto {
+  id: string;
+  provider: string;
+  externalId: string;
+  chatId?: string;
+  phone?: string;
+  customerName?: string;
+  status: string;
+  totalCents: number;
+  currency: string;
+  items: Array<{ sku?: string; name: string; qty: number; priceCents: number }>;
+  parked: boolean;
+  parkedReason?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StoreConnectionDto {
+  id: string;
+  provider: string;
+  enabled: boolean;
+  createdAt: number;
 }
 
 export interface SalesDealDto {
@@ -165,6 +249,40 @@ export const salesAgentApi = {
   },
   simulate(scope: BrandScope, text: string) {
     return brandRequest(scope, brandPath(scope, '/sales/simulate'), (v): v is SalesSimulationDto => isRecordObj(v) && isRecordObj(v.decision), 'POST', { text });
+  },
+  listFeedSources(scope: BrandScope) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources'), (v): v is { sources: CatalogFeedSourceDto[] } => isRecordObj(v) && Array.isArray(v.sources));
+  },
+  createFeedSource(scope: BrandScope, source: Partial<CatalogFeedSourceDto> & { name: string }) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources'), (v): v is { source: CatalogFeedSourceDto } => isRecordObj(v) && isRecordObj(v.source), 'POST', source);
+  },
+  updateFeedSource(scope: BrandScope, sourceId: string, patch: Partial<CatalogFeedSourceDto>) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources/' + encodeURIComponent(sourceId)), (v): v is { source: CatalogFeedSourceDto } => isRecordObj(v) && isRecordObj(v.source), 'PUT', patch);
+  },
+  deleteFeedSource(scope: BrandScope, sourceId: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources/' + encodeURIComponent(sourceId)), (v): v is { deleted: boolean } => isRecordObj(v) && v.deleted === true, 'DELETE');
+  },
+  planFeedSync(scope: BrandScope, sourceId: string, content?: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources/' + encodeURIComponent(sourceId) + '/plan'), (v): v is { plan: FeedPlanDto; applied: boolean; heldSwings: string[] } => isRecordObj(v) && isRecordObj(v.plan), 'POST', content ? { content } : {});
+  },
+  applyFeedSync(scope: BrandScope, sourceId: string, options: { content?: string; confirmSwings?: string[] } = {}) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources/' + encodeURIComponent(sourceId) + '/apply'), (v): v is { plan: FeedPlanDto; applied: boolean; heldSwings: string[] } => isRecordObj(v) && isRecordObj(v.plan), 'POST', options);
+  },
+  syncHealth(scope: BrandScope) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/sync-health'), (v): v is { health: CatalogSyncHealthDto; parkedOrders: number } => isRecordObj(v) && isRecordObj(v.health));
+  },
+  listStoreConnections(scope: BrandScope) {
+    return brandRequest(scope, brandPath(scope, '/sales/store/connections'), (v): v is { connections: StoreConnectionDto[] } => isRecordObj(v) && Array.isArray(v.connections));
+  },
+  createStoreConnection(scope: BrandScope, provider: string, secret: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/store/connections'), (v): v is { connection: StoreConnectionDto; webhookPath: string } => isRecordObj(v) && isRecordObj(v.connection), 'POST', { provider, secret });
+  },
+  listOrders(scope: BrandScope, parked?: boolean) {
+    const query = parked === undefined ? '' : `?parked=${parked ? '1' : '0'}`;
+    return brandRequest(scope, brandPath(scope, '/sales/orders' + query), (v): v is { orders: SalesOrderDto[]; parkedCount: number } => isRecordObj(v) && Array.isArray(v.orders));
+  },
+  assignOrder(scope: BrandScope, orderId: string, target: { chatId?: string; phone?: string }) {
+    return brandRequest(scope, brandPath(scope, '/sales/orders/' + encodeURIComponent(orderId) + '/assign'), (v): v is { order: SalesOrderDto } => isRecordObj(v) && isRecordObj(v.order), 'POST', target);
   },
 };
 

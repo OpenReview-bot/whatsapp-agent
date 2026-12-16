@@ -1,0 +1,250 @@
+import { describe, expect, test } from 'bun:test';
+import { createHmac } from 'node:crypto';
+import { SalesCatalogStore } from '../src/sales/catalog-store';
+import { SalesOrdersStore } from '../src/sales/orders-store';
+import { SalesPipelineStore } from '../src/sales/pipeline-store';
+import { SalesAgent } from '../src/sales/sales-agent';
+import {
+  detectOrderStatusIntent,
+  intakeStoreWebhook,
+  orderStatusReply,
+  processPendingStoreEvents,
+  verifyStoreWebhookSignature,
+} from '../src/sales/store-webhooks';
+import type { ChatMessage } from '../src/domain/types';
+
+const SECRET = ['store', 'webhook', 'secret', '0123456789abcdef'].join('-');
+
+function sign(body: string, secret = SECRET): string {
+  return `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
+}
+
+function makeStores() {
+  const pipeline = new SalesPipelineStore({ dbPath: ':memory:' });
+  const orders = new SalesOrdersStore({ dbPath: ':memory:' });
+  orders.createStoreConnection('default', 'generic', SECRET);
+  return { pipeline, orders };
+}
+
+function orderPayload(overrides: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    id: 'evt-1',
+    type: 'order.paid',
+    order: {
+      id: 'ord-100',
+      status: 'paid',
+      total_cents: 250000,
+      currency: 'EGP',
+      customer: { phone: '+20 100 123 4567', name: 'Ahmed' },
+      items: [{ sku: 'p1', name: 'حذاء رياضي', qty: 1, price_cents: 250000 }],
+    },
+    ...overrides,
+  });
+}
+
+describe('store webhook intake (#464)', () => {
+  test('HMAC verification accepts the right signature and rejects tampering', () => {
+    const body = orderPayload();
+    expect(verifyStoreWebhookSignature(SECRET, body, sign(body))).toBe(true);
+    expect(verifyStoreWebhookSignature(SECRET, body, sign(body, 'wrong-secret-value-1234'))).toBe(false);
+    expect(verifyStoreWebhookSignature(SECRET, `${body} `, sign(body))).toBe(false);
+    expect(verifyStoreWebhookSignature(SECRET, body, null)).toBe(false);
+    expect(verifyStoreWebhookSignature(SECRET, body, 'sha256=nothex')).toBe(false);
+  });
+
+  test('intake rejects a bad signature and an unknown connection without logging an order', async () => {
+    const { orders, pipeline } = makeStores();
+    const body = orderPayload();
+    const bad = intakeStoreWebhook({ orders }, { brandId: 'default', provider: 'generic', rawBody: body, signature: sign(body, 'nope-nope-nope-nope') });
+    expect(bad.status).toBe(401);
+    const unknown = intakeStoreWebhook({ orders }, { brandId: 'default', provider: 'no-such-store', rawBody: body, signature: sign(body) });
+    expect(unknown.status).toBe(404);
+    const drained = await processPendingStoreEvents({ orders, pipeline });
+    expect(drained.processed).toBe(0);
+    expect(orders.listOrders('default')).toHaveLength(0);
+    orders.close(); pipeline.close();
+  });
+
+  test('a paid order lands in sales_orders, matches the contact by phone, and moves the deal to post_sale', async () => {
+    const { orders, pipeline } = makeStores();
+    const body = orderPayload();
+    const intake = intakeStoreWebhook({ orders }, { brandId: 'default', provider: 'generic', rawBody: body, signature: sign(body) });
+    expect(intake.status).toBe(200);
+    expect(intake.duplicate).toBe(false);
+
+    const drained = await processPendingStoreEvents({ orders, pipeline });
+    expect(drained.processed).toBe(1);
+
+    const list = orders.listOrders('default');
+    expect(list).toHaveLength(1);
+    expect(list[0]?.status).toBe('paid');
+    expect(list[0]?.chatId).toBe('201001234567@s.whatsapp.net');
+    expect(list[0]?.parked).toBe(false);
+    expect(list[0]?.totalCents).toBe(250000);
+
+    const deal = pipeline.getDeal('default', '201001234567@s.whatsapp.net');
+    expect(deal?.stage).toBe('post_sale');
+    orders.close(); pipeline.close();
+  });
+
+  test('webhook replay is idempotent: the same event id never creates a second order', async () => {
+    const { orders, pipeline } = makeStores();
+    const body = orderPayload();
+    intakeStoreWebhook({ orders }, { brandId: 'default', provider: 'generic', rawBody: body, signature: sign(body) });
+    const replay = intakeStoreWebhook({ orders }, { brandId: 'default', provider: 'generic', rawBody: body, signature: sign(body) });
+    expect(replay.status).toBe(200);
+    expect(replay.duplicate).toBe(true);
+    await processPendingStoreEvents({ orders, pipeline });
+    expect(orders.listOrders('default')).toHaveLength(1);
+    orders.close(); pipeline.close();
+  });
+
+  test('orders with an unknown phone are parked for triage and can be assigned', async () => {
+    const { orders, pipeline } = makeStores();
+    const body = orderPayload({ id: 'evt-2', order: { id: 'ord-200', status: 'paid', total_cents: 1000, currency: 'EGP', customer: { name: 'No Phone' }, items: [] } });
+    intakeStoreWebhook({ orders }, { brandId: 'default', provider: 'generic', rawBody: body, signature: sign(body) });
+    await processPendingStoreEvents({ orders, pipeline });
+
+    const parked = orders.listOrders('default', { parked: true });
+    expect(parked).toHaveLength(1);
+    expect(parked[0]?.parkedReason).toBe('unknown_phone');
+    expect(orders.parkedOrderCount('default')).toBe(1);
+
+    const parkedOrder = parked[0];
+    if (!parkedOrder) throw new Error('expected a parked order');
+    const assigned = orders.assignOrderToChat('default', parkedOrder.id, '0100 999 8888');
+    expect(assigned?.parked).toBe(false);
+    expect(assigned?.chatId).toBe('01009998888@s.whatsapp.net');
+    orders.close(); pipeline.close();
+  });
+
+  test('nuvemshop adapter maps order/paid events with embedded order data', async () => {
+    const { orders, pipeline } = makeStores();
+    orders.createStoreConnection('default', 'nuvemshop', SECRET);
+    const body = JSON.stringify({
+      store_id: 42,
+      event: 'order/paid',
+      id: 777,
+      order: {
+        id: 777,
+        payment_status: 'paid',
+        total: '199.90',
+        currency: 'EGP',
+        contact_phone: '+201112223334',
+        contact_name: 'Sara',
+        products: [{ product_id: 5, name: 'Dress', quantity: 2, price: '99.95' }],
+      },
+    });
+    const intake = intakeStoreWebhook({ orders }, { brandId: 'default', provider: 'nuvemshop', rawBody: body, signature: sign(body) });
+    expect(intake.status).toBe(200);
+    await processPendingStoreEvents({ orders, pipeline });
+    const list = orders.listOrders('default');
+    expect(list).toHaveLength(1);
+    expect(list[0]?.externalId).toBe('777');
+    expect(list[0]?.totalCents).toBe(19990);
+    expect(list[0]?.chatId).toBe('201112223334@s.whatsapp.net');
+    orders.close(); pipeline.close();
+  });
+});
+
+describe('order-status intelligence (#464)', () => {
+  test('detects order-status intent in Arabic and English, not in price questions', () => {
+    expect(detectOrderStatusIntent('فين الطلب بتاعي؟')).toBe(true);
+    expect(detectOrderStatusIntent('الأوردر وصل ولا لسه؟')).toBe(true);
+    expect(detectOrderStatusIntent('What is the status of my order?')).toBe(true);
+    expect(detectOrderStatusIntent('بكام الحذاء ده؟')).toBe(false);
+  });
+
+  test('status reply wording is deterministic per status and dialect', () => {
+    const { orders } = makeStores();
+    const { order } = orders.upsertOrder('default', {
+      provider: 'generic', externalId: 'o1', status: 'shipped', totalCents: 5000, currency: 'EGP', phone: '+201001234567', items: [],
+    });
+    const ar = orderStatusReply(order, 'ar-EG');
+    expect(ar).toContain('o1');
+    expect(ar).toContain('اتشحن');
+    const en = orderStatusReply(order, 'en');
+    expect(en.toLowerCase()).toContain('shipped');
+    orders.close();
+  });
+
+  test('sales agent answers order status from sales_orders without calling the model', async () => {
+    const { orders, pipeline } = makeStores();
+    const catalog = new SalesCatalogStore({ dbPath: ':memory:' });
+    pipeline.saveConfig('default', { enabled: true });
+    orders.upsertOrder('default', {
+      provider: 'generic', externalId: 'ord-9', status: 'paid', totalCents: 10000, currency: 'EGP', phone: '+201001234567', items: [],
+    });
+    let modelCalls = 0;
+    const agent = new SalesAgent({
+      model: { generateContent: async () => { modelCalls += 1; return { text: '{}' }; } },
+      catalog, pipeline, orders,
+    });
+    const message: ChatMessage = {
+      id: 'm1', chatId: '201001234567@s.whatsapp.net', sender: '201001234567@s.whatsapp.net',
+      text: 'فين الطلب بتاعي؟', timestamp: Date.now(), isFromMe: false, type: 'text',
+    };
+    const result = await agent.handleTurn({ brandId: 'default', message, agentMode: 'autopilot' });
+    expect(modelCalls).toBe(0);
+    expect(result.decision.replyText).toContain('ord-9');
+    expect(result.decision.action).toBe('reply');
+    catalog.close(); orders.close(); pipeline.close();
+  });
+
+  test('recommendations carry the cover photo and voice presentation; out-of-stock items are not quoted', async () => {
+    const { orders, pipeline } = makeStores();
+    const catalog = new SalesCatalogStore({ dbPath: ':memory:' });
+    pipeline.saveConfig('default', { enabled: true });
+    catalog.upsertItem('default', {
+      sku: 'shoe1', name: 'حذاء رياضي', category: 'shoes', priceCents: 100000, currency: 'EGP', stockCount: 3, benefits: ['خفيف'],
+      imageUrls: ['https://cdn.example.com/shoe.jpg'], presentationText: 'ده حذاء رياضي خفيف ومريح للجري اليومي.',
+    });
+    catalog.upsertItem('default', {
+      sku: 'shoe2', name: 'حذاء جلد', category: 'shoes', priceCents: 200000, currency: 'EGP', stockCount: 0, benefits: [],
+    });
+    let prompt = '';
+    const agent = new SalesAgent({
+      model: {
+        generateContent: async (parts) => {
+          prompt = JSON.stringify(parts);
+          return { text: JSON.stringify({ replyText: 'الحذاء الرياضي بـ 1000 جنيه ومتاح دلوقتي.', nextStage: 'value_framing', recommendedSkus: ['shoe1'], appliedDiscountPct: 0, needsHumanApproval: false, followUpInHours: 0, nextBestAction: 'close' }) };
+        },
+      },
+      catalog, pipeline, orders,
+    });
+    const message: ChatMessage = {
+      id: 'm2', chatId: '201001234567@s.whatsapp.net', sender: '201001234567@s.whatsapp.net',
+      text: 'عايز حذاء رياضي، بكام؟', timestamp: Date.now(), isFromMe: false, type: 'text',
+    };
+    const result = await agent.handleTurn({ brandId: 'default', message, agentMode: 'autopilot' });
+    expect(prompt).toContain('https://cdn.example.com/shoe.jpg');
+    expect(prompt).toContain('غير متاح'); // shoe2 marked unavailable in context
+    expect(result.mediaAttachments?.some((m) => m.kind === 'image' && m.url === 'https://cdn.example.com/shoe.jpg')).toBe(true);
+    expect(result.mediaAttachments?.some((m) => m.kind === 'voice_presentation')).toBe(true);
+    expect(result.offer?.outOfStockSkus ?? []).not.toContain('shoe1');
+    catalog.close(); orders.close(); pipeline.close();
+  });
+
+  test('a reply quoting a stale feed price is held for the owner', async () => {
+    const { orders, pipeline } = makeStores();
+    const catalog = new SalesCatalogStore({ dbPath: ':memory:' });
+    pipeline.saveConfig('default', { enabled: true });
+    catalog.upsertItem('default', {
+      sku: 'stale1', name: 'منتج قديم المزامنة', category: 'g', priceCents: 50000, currency: 'EGP', stockCount: 2, benefits: [],
+      source: 'feed', syncedAt: Date.now() - 96 * 3_600_000,
+    });
+    const agent = new SalesAgent({
+      model: {
+        generateContent: async () => ({ text: JSON.stringify({ replyText: 'السعر 500 جنيه.', nextStage: 'value_framing', recommendedSkus: ['stale1'], appliedDiscountPct: 0, needsHumanApproval: false, followUpInHours: 0, nextBestAction: 'close' }) }),
+      },
+      catalog, pipeline, orders,
+    });
+    const message: ChatMessage = {
+      id: 'm3', chatId: '201001234567@s.whatsapp.net', sender: '201001234567@s.whatsapp.net',
+      text: 'بكام منتج قديم المزامنة؟', timestamp: Date.now(), isFromMe: false, type: 'text',
+    };
+    const result = await agent.handleTurn({ brandId: 'default', message, agentMode: 'autopilot' });
+    expect(result.decision.action).toBe('draft'); // stale price is not claim evidence → held
+    catalog.close(); orders.close(); pipeline.close();
+  });
+});

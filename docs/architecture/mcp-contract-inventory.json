@@ -7,14 +7,16 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 121,
+      "toolListJsonBytes": 48756,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
+        "whatsapp_apply_catalog_feed",
         "whatsapp_approve_draft",
         "whatsapp_audit_key_transparency",
         "whatsapp_call_external_mcp_tool",
+        "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
@@ -76,6 +78,7 @@
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
+        "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
         "whatsapp_list_drafts",
@@ -84,6 +87,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
+        "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
@@ -92,6 +96,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
@@ -134,10 +139,11 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 60,
-      "toolListJsonBytes": 21406,
+      "count": 63,
+      "toolListJsonBytes": 22309,
       "names": [
         "whatsapp_audit_key_transparency",
+        "whatsapp_catalog_sync_health",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_context_find",
@@ -174,6 +180,7 @@
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
+        "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
         "whatsapp_list_drafts",
@@ -182,6 +189,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
+        "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
         "whatsapp_list_webhooks",
         "whatsapp_memory_history",
@@ -222,14 +230,16 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 117,
-      "toolListJsonBytes": 46996,
+      "count": 122,
+      "toolListJsonBytes": 49389,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
+        "whatsapp_apply_catalog_feed",
         "whatsapp_approve_draft",
         "whatsapp_audit_key_transparency",
         "whatsapp_call_external_mcp_tool",
+        "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
@@ -292,6 +302,7 @@
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
+        "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
         "whatsapp_list_drafts",
@@ -300,6 +311,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
+        "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
@@ -308,6 +320,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
@@ -352,14 +365,16 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 117,
-      "toolListJsonBytes": 46996,
+      "count": 122,
+      "toolListJsonBytes": 49389,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
+        "whatsapp_apply_catalog_feed",
         "whatsapp_approve_draft",
         "whatsapp_audit_key_transparency",
         "whatsapp_call_external_mcp_tool",
+        "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
@@ -422,6 +437,7 @@
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
+        "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
         "whatsapp_list_drafts",
@@ -430,6 +446,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
+        "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
@@ -438,6 +455,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
@@ -480,14 +498,16 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 121,
+      "toolListJsonBytes": 48756,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
+        "whatsapp_apply_catalog_feed",
         "whatsapp_approve_draft",
         "whatsapp_audit_key_transparency",
         "whatsapp_call_external_mcp_tool",
+        "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
@@ -549,6 +569,7 @@
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
+        "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
         "whatsapp_list_drafts",
@@ -557,6 +578,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
+        "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
@@ -565,6 +587,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
@@ -607,14 +630,16 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 121,
+      "toolListJsonBytes": 48756,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
+        "whatsapp_apply_catalog_feed",
         "whatsapp_approve_draft",
         "whatsapp_audit_key_transparency",
         "whatsapp_call_external_mcp_tool",
+        "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
@@ -676,6 +701,7 @@
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
+        "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
         "whatsapp_list_drafts",
@@ -684,6 +710,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
+        "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
@@ -692,6 +719,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
@@ -842,6 +870,60 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_apply_catalog_feed",
+      "source": {
+        "path": "src/mcp/tools/sales.ts",
+        "directContextReferences": [
+          "capabilities"
+        ],
+        "explicitlyRequiredServices": [
+          "capabilities"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_apply_catalog_feed",
+        "description": "Apply a catalog feed sync. Price swings beyond the source threshold stay held unless their SKUs are confirmed.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
+            },
+            "sourceId": {
+              "type": "string",
+              "description": "Feed source ID"
+            },
+            "content": {
+              "type": "string",
+              "description": "Optional feed content (JSON/CSV/XML); fetched from the source URL when omitted"
+            },
+            "confirmSwings": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "SKUs whose price swings the owner confirms"
+            }
+          },
+          "required": [
+            "sourceId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_approve_draft",
       "source": {
         "path": "src/mcp/server.ts",
@@ -957,6 +1039,43 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_catalog_sync_health",
+      "source": {
+        "path": "src/mcp/tools/sales.ts",
+        "directContextReferences": [
+          "capabilities"
+        ],
+        "explicitlyRequiredServices": [
+          "capabilities"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_catalog_sync_health",
+        "description": "Catalog sync health per feed source: last run, stale and retired counts, plus parked store orders.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -3526,6 +3645,43 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_list_catalog_feed_sources",
+      "source": {
+        "path": "src/mcp/tools/sales.ts",
+        "directContextReferences": [
+          "capabilities"
+        ],
+        "explicitlyRequiredServices": [
+          "capabilities"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_list_catalog_feed_sources",
+        "description": "List catalog feed sources for a brand with their sync settings.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_chats",
       "source": {
         "path": "src/mcp/server.ts",
@@ -3785,6 +3941,51 @@
             "query": {
               "type": "string",
               "description": "Optional search query"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_list_sales_orders",
+      "source": {
+        "path": "src/mcp/tools/sales.ts",
+        "directContextReferences": [
+          "capabilities"
+        ],
+        "explicitlyRequiredServices": [
+          "capabilities"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_list_sales_orders",
+        "description": "List store orders for a brand, optionally only parked (unknown-phone) ones awaiting triage.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
+            },
+            "parked": {
+              "type": "boolean",
+              "description": "Only orders parked for triage"
+            },
+            "chatId": {
+              "type": "string",
+              "description": "Only orders for this chat"
             }
           }
         },
@@ -4184,6 +4385,53 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_plan_catalog_feed",
+      "source": {
+        "path": "src/mcp/tools/sales.ts",
+        "directContextReferences": [
+          "capabilities"
+        ],
+        "explicitlyRequiredServices": [
+          "capabilities"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_plan_catalog_feed",
+        "description": "Dry-run a catalog feed sync: added/changed/retired items, rejections, and held price swings. The catalog is untouched; the plan is recorded as a sync run.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
+            },
+            "sourceId": {
+              "type": "string",
+              "description": "Feed source ID"
+            },
+            "content": {
+              "type": "string",
+              "description": "Optional feed content (JSON/CSV/XML); fetched from the source URL when omitted"
+            }
+          },
+          "required": [
+            "sourceId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -5790,6 +6038,21 @@
             "description": {
               "type": "string",
               "description": "Optional description"
+            },
+            "externalId": {
+              "type": "string",
+              "description": "External system product ID for feed/store matching"
+            },
+            "imageUrls": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Up to 5 public https product photo URLs; first is the cover"
+            },
+            "presentationText": {
+              "type": "string",
+              "description": "Owner-approved spoken presentation sent as a voice note with recommendations"
             }
           },
           "required": [
@@ -5820,9 +6083,11 @@
     "missingDeclaredOutputSchemas": [
       "whatsapp_add_brand_source",
       "whatsapp_add_learning_rule",
+      "whatsapp_apply_catalog_feed",
       "whatsapp_approve_draft",
       "whatsapp_audit_key_transparency",
       "whatsapp_call_external_mcp_tool",
+      "whatsapp_catalog_sync_health",
       "whatsapp_chat_initiate",
       "whatsapp_check_reply_window",
       "whatsapp_check_temporal_freshness",
@@ -5885,6 +6150,7 @@
       "whatsapp_list_brand_conflicts",
       "whatsapp_list_brand_sources",
       "whatsapp_list_broadcasts",
+      "whatsapp_list_catalog_feed_sources",
       "whatsapp_list_chats",
       "whatsapp_list_crm_contacts",
       "whatsapp_list_drafts",
@@ -5893,6 +6159,7 @@
       "whatsapp_list_meta_templates",
       "whatsapp_list_quick_replies",
       "whatsapp_list_sales_catalog",
+      "whatsapp_list_sales_orders",
       "whatsapp_list_tags",
       "whatsapp_list_webhooks",
       "whatsapp_manage_contact_tags",
@@ -5901,6 +6168,7 @@
       "whatsapp_memory_history",
       "whatsapp_memory_search_federated",
       "whatsapp_memory_smart_search",
+      "whatsapp_plan_catalog_feed",
       "whatsapp_plan_retrieval",
       "whatsapp_preview_broadcast_audience",
       "whatsapp_query_sql_readonly",
@@ -5939,6 +6207,7 @@
     "unclassifiedEffectSemantics": [
       "whatsapp_add_brand_source",
       "whatsapp_add_learning_rule",
+      "whatsapp_apply_catalog_feed",
       "whatsapp_approve_draft",
       "whatsapp_chat_initiate",
       "whatsapp_clean_workspace",
@@ -5959,6 +6228,7 @@
       "whatsapp_manage_contact_tags",
       "whatsapp_manage_memory",
       "whatsapp_memory_consolidate",
+      "whatsapp_plan_catalog_feed",
       "whatsapp_recompute_predictive_scores",
       "whatsapp_reject_draft",
       "whatsapp_reset_funnel_circuit_breaker",
@@ -6054,6 +6324,41 @@
         ]
       },
       {
+        "tool": "whatsapp_apply_catalog_feed",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_apply_catalog_feed",
+        "mode": "full-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_apply_catalog_feed",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_apply_catalog_feed",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_apply_catalog_feed",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
         "tool": "whatsapp_call_external_mcp_tool",
         "mode": "standalone-managed",
         "absentServices": [
@@ -6086,6 +6391,48 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "mcpClientManager"
+        ]
+      },
+      {
+        "tool": "whatsapp_catalog_sync_health",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_catalog_sync_health",
+        "mode": "standalone-none",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_catalog_sync_health",
+        "mode": "full-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_catalog_sync_health",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_catalog_sync_health",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_catalog_sync_health",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "capabilities"
         ]
       },
       {
@@ -6796,6 +7143,48 @@
       },
       {
         "tool": "whatsapp_list_brand_sources",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_catalog_feed_sources",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_catalog_feed_sources",
+        "mode": "standalone-none",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_catalog_feed_sources",
+        "mode": "full-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_catalog_feed_sources",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_catalog_feed_sources",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_catalog_feed_sources",
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "capabilities"
@@ -6866,6 +7255,83 @@
       },
       {
         "tool": "whatsapp_list_sales_catalog",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_sales_orders",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_sales_orders",
+        "mode": "standalone-none",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_sales_orders",
+        "mode": "full-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_sales_orders",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_sales_orders",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_sales_orders",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_plan_catalog_feed",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_plan_catalog_feed",
+        "mode": "full-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_plan_catalog_feed",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_plan_catalog_feed",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_plan_catalog_feed",
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "capabilities"
