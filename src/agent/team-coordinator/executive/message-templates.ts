@@ -15,6 +15,7 @@ export const OVERRIDABLE_TEMPLATE_VARIABLES = {
   nudge1: ['name', 'task'],
   nudge2: ['name', 'task'],
   nudge3: ['name', 'task'],
+  nudgeBlocker: ['name', 'task', 'blocker'],
   escalation: ['label', 'count', 'task']
 } as const;
 export type OverridableTemplateKey = keyof typeof OVERRIDABLE_TEMPLATE_VARIABLES;
@@ -282,7 +283,7 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
       return renderTemplate(template(key), { name: employeeName || catalog.fallbackName, task });
     },
     nudgeAboutBlocker({ employeeName, task, blocker }) {
-      return renderTemplate(catalog.nudgeBlocker, { name: employeeName || catalog.fallbackName, task, blocker });
+      return renderTemplate(template('nudgeBlocker'), { name: employeeName || catalog.fallbackName, task, blocker });
     },
     checkIn({ employeeName, task, eta }) {
       return renderTemplate(catalog.checkIn, { name: employeeName || catalog.fallbackName, task, eta });

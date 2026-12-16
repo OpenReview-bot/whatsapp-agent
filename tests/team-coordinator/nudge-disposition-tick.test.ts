@@ -82,12 +82,92 @@ describe('due-time nudge decisions (#289)', () => {
 
   it('withdraws a completed task and still records why, so the CEO can see it', async () => {
     const f = setup();
+    const threadId = f.store.getFollowUpThread(EMPLOYEE)?.id ?? '';
     f.store.updateFollowUpThreadState(EMPLOYEE, { status: 'completed', state: 'completed' }, NOW - 60_000);
-    // A due thread that is completed is not even returned by the due query, so this asserts the record
-    // path the digest and the panel read: nothing sent, nothing pending.
     await f.autopilot.tick();
 
     expect(f.sent).toEqual([]);
     expect(f.store.getFollowUpThread(EMPLOYEE)?.nextNudgeAt ?? null).toBeNull();
+    const [decision] = f.store.listFollowUpDispositions(threadId);
+    expect(decision?.kind).toBe('withdraw');
+    expect(decision?.reason).toContain('no longer active');
+  });
+
+  it('checks the nudge limit before recording send/revise and deduplicates (thread_id, due_at)', async () => {
+    const f = setup();
+    const threadId = f.store.getFollowUpThread(EMPLOYEE)?.id ?? '';
+    f.store.updateFollowUpThreadState(EMPLOYEE, { nudgeCount: 2 }, NOW - 3 * 3_600_000);
+
+    const result = await f.autopilot.tick();
+    expect(result.escalated).toBe(1);
+    expect(result.nudged).toBe(0);
+    const decisions = f.store.listFollowUpDispositions(threadId);
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]?.kind).toBe('withdraw');
+
+    // Recording the exact same (thread_id, due_at) again is idempotent.
+    f.store.recordFollowUpDisposition({
+      threadId,
+      dueAt: decisions[0]?.dueAt ?? NOW,
+      kind: 'send',
+      reason: 'duplicate',
+    }, NOW + 1000);
+    expect(f.store.listFollowUpDispositions(threadId)).toHaveLength(1);
+  });
+
+  it('includes blocker context in grouped nudges, honors custom nudgeBlocker templates, and blocks roster leaks', async () => {
+    const f = setup({ state: 'blocked', blockerReason: 'مستني موافقة المدير' });
+    f.store.upsertFollowUpThread({
+      chatId: EMPLOYEE, employeeName: 'Sara', taskSummary: 'Budget review', ceoChatId: CEO_CHAT, nextNudgeAt: NOW - 500,
+    }, NOW - 2 * 3_600_000);
+
+    await f.autopilot.tick();
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]?.text).toContain('مستني موافقة المدير');
+
+    // Custom nudgeBlocker override on a single revised thread.
+    const fCustom = setup({ state: 'blocked', blockerReason: 'waiting on design' });
+    fCustom.store.updateSettings({
+      messageLocale: 'en',
+      messageTemplates: { nudgeBlocker: 'Custom {name}: "{task}" blocked by {blocker}' },
+    });
+    await fCustom.autopilot.tick();
+    expect(fCustom.sent[0]?.text).toBe('Custom Sara: "Q1 deck" blocked by waiting on design');
+
+    // Roster leakage in blocker falls back to a standard nudge without leaking peer details.
+    const fLeak = setup({ state: 'blocked', blockerReason: 'Call Khalid at +201112223334 who handles payroll secrets' });
+    fLeak.store.upsertRosterMember({
+      id: 'm-khalid', name: 'Khalid', role: 'Finance', phone: '201112223334',
+      context: 'handles payroll secrets and bank tokens',
+    });
+    await fLeak.autopilot.tick();
+    expect(fLeak.sent).toHaveLength(1);
+    expect(fLeak.sent[0]?.text).not.toContain('201112223334');
+    expect(fLeak.sent[0]?.text).not.toContain('payroll secrets');
+  });
+
+  it('preserves a concurrent reply ETA written while deliverToEmployee is awaiting send', async () => {
+    const f = setup();
+    const threadId = f.store.getFollowUpThread(EMPLOYEE)?.id ?? '';
+    const committedEta = NOW + 2 * 3_600_000;
+    const committedNextNudge = committedEta + 30 * 60_000;
+    const autopilot = new FollowUpAutopilot({
+      store: f.store,
+      memoryStore: { saveDraft: () => {}, getDraftOutcome: () => 'waiting' as const, getMessages: () => [] },
+      sendDirectMessage: async () => {
+        f.store.updateFollowUpThreadState(threadId, {
+          state: 'eta_committed',
+          etaAt: committedEta,
+          nextNudgeAt: committedNextNudge,
+        }, NOW + 500);
+      },
+      publishSse: () => {},
+      now: () => NOW,
+    });
+
+    await autopilot.tick();
+    const after = f.store.getFollowUpThread(threadId);
+    expect(after?.etaAt).toBe(committedEta);
+    expect(after?.nextNudgeAt).toBe(committedNextNudge);
   });
 });

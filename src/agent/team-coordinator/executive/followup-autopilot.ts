@@ -173,6 +173,19 @@ export class FollowUpAutopilot {
 
             // #289: a due nudge is decided from the thread and the conversation before anything is sent.
             const disposition = this.dueDisposition(thread, nowMs);
+            const intervals = settings.nudgeIntervalsMinutes;
+            if ((disposition.kind === 'send' || disposition.kind === 'revise') && thread.nudgeCount >= intervals.length) {
+              await this.escalate(thread, { kind: 'nudges_exhausted' }, messages, settings, nowMs);
+              this.deps.store.recordFollowUpDisposition({
+                threadId: thread.id,
+                dueAt: thread.nextNudgeAt ?? nowMs,
+                kind: 'withdraw',
+                reason: 'nudge limit reached; escalated to CEO',
+                untilAt: null,
+              }, nowMs);
+              escalated++;
+              continue;
+            }
             dispositions.set(thread.id, disposition);
             this.deps.store.recordFollowUpDisposition({
               threadId: thread.id,
@@ -182,19 +195,15 @@ export class FollowUpAutopilot {
               untilAt: disposition.kind === 'wait' ? disposition.until : null,
             }, nowMs);
             if (disposition.kind === 'withdraw') {
-              this.deps.store.updateFollowUpThreadState(thread.id, { nextNudgeAt: null }, nowMs);
-              this.deps.publishSse('chat_updated', { chatId: thread.chatId });
+              const current = this.deps.store.getFollowUpThread(thread.id);
+              if (current && current.updatedAt === thread.updatedAt) {
+                this.deps.store.updateFollowUpThreadState(thread.id, { nextNudgeAt: null }, nowMs);
+                this.deps.publishSse('chat_updated', { chatId: thread.chatId });
+              }
               continue;
             }
             if (disposition.kind === 'wait') {
               this.deps.store.updateFollowUpThreadState(thread.id, { nextNudgeAt: disposition.until }, nowMs);
-              continue;
-            }
-
-            const intervals = settings.nudgeIntervalsMinutes;
-            if (thread.nudgeCount >= intervals.length) {
-              await this.escalate(thread, { kind: 'nudges_exhausted' }, messages, settings, nowMs);
-              escalated++;
               continue;
             }
 
@@ -212,23 +221,33 @@ export class FollowUpAutopilot {
               const nextNudgeNumber = thread.nudgeCount + 1;
               const nextIntervalMin = intervals[nextNudgeNumber] ?? intervals[intervals.length - 1] ?? 180;
               const decision = dispositions.get(thread.id);
+              const safeBlocker = decision?.kind === 'revise' ? this.sanitizeBlockerForEmployee(thread, decision.blocker) : null;
               const delivered = await this.deliverToEmployee(
                 thread,
-                decision?.kind === 'revise'
-                  ? messages.nudgeAboutBlocker({ employeeName: thread.employeeName, task: thread.taskSummary, blocker: decision.blocker })
+                safeBlocker
+                  ? messages.nudgeAboutBlocker({ employeeName: thread.employeeName, task: thread.taskSummary, blocker: safeBlocker })
                   : messages.nudge({ nudgeNumber: nextNudgeNumber, employeeName: thread.employeeName, task: thread.taskSummary }),
                 { kind: 'nudge', number: nextNudgeNumber },
                 settings.executionMode, nowMs,
               );
               if (!delivered) continue;
 
-              this.deps.store.updateFollowUpThreadState(thread.id, {
-                nudgeCount: nextNudgeNumber,
-                nextNudgeAt: nowMs + nextIntervalMin * 60_000,
-                etaAt: null,
-                deliveryFailureCount: 0,
-                lastDeliveryError: null,
-              }, nowMs);
+              const latest = this.deps.store.getFollowUpThread(thread.id);
+              if (latest && latest.updatedAt === thread.updatedAt) {
+                this.deps.store.updateFollowUpThreadState(thread.id, {
+                  nudgeCount: nextNudgeNumber,
+                  nextNudgeAt: nowMs + nextIntervalMin * 60_000,
+                  etaAt: null,
+                  deliveryFailureCount: 0,
+                  lastDeliveryError: null,
+                }, nowMs);
+              } else if (latest && latest.status === 'active') {
+                this.deps.store.updateFollowUpThreadState(thread.id, {
+                  nudgeCount: latest.nudgeCount + 1,
+                  deliveryFailureCount: 0,
+                  lastDeliveryError: null,
+                }, nowMs);
+              }
               this.deps.publishSse('chat_updated', { chatId: thread.chatId });
               nudged++;
             } else {
@@ -237,7 +256,11 @@ export class FollowUpAutopilot {
               const nextNudgeNumber = maxNudgeCount + 1;
               const nextIntervalMin = intervals[nextNudgeNumber] ?? intervals[intervals.length - 1] ?? 180;
               const employeeName = rep.employeeName ?? 'يا بطل';
-              const tasksList = group.map((t, idx) => `${idx + 1}. "${t.taskSummary}"`).join('\n');
+              const tasksList = group.map((t, idx) => {
+                const decision = dispositions.get(t.id);
+                const safeBlocker = decision?.kind === 'revise' ? this.sanitizeBlockerForEmployee(t, decision.blocker) : null;
+                return safeBlocker ? `${idx + 1}. "${t.taskSummary}" — ${safeBlocker}` : `${idx + 1}. "${t.taskSummary}"`;
+              }).join('\n');
               const text = `أهلاً ${employeeName}، محتاجين تحديث سريع بخصوص المهام دي:\n${tasksList}\nطمنا وصلت لإيه فيهم؟`;
 
               const delivered = await this.deliverToEmployee(
@@ -249,13 +272,22 @@ export class FollowUpAutopilot {
               if (!delivered) continue;
 
               for (const thread of group) {
-                this.deps.store.updateFollowUpThreadState(thread.id, {
-                  nudgeCount: thread.nudgeCount + 1,
-                  nextNudgeAt: nowMs + nextIntervalMin * 60_000,
-                  etaAt: null,
-                  deliveryFailureCount: 0,
-                  lastDeliveryError: null,
-                }, nowMs);
+                const latest = this.deps.store.getFollowUpThread(thread.id);
+                if (latest && latest.updatedAt === thread.updatedAt) {
+                  this.deps.store.updateFollowUpThreadState(thread.id, {
+                    nudgeCount: thread.nudgeCount + 1,
+                    nextNudgeAt: nowMs + nextIntervalMin * 60_000,
+                    etaAt: null,
+                    deliveryFailureCount: 0,
+                    lastDeliveryError: null,
+                  }, nowMs);
+                } else if (latest && latest.status === 'active') {
+                  this.deps.store.updateFollowUpThreadState(thread.id, {
+                    nudgeCount: latest.nudgeCount + 1,
+                    deliveryFailureCount: 0,
+                    lastDeliveryError: null,
+                  }, nowMs);
+                }
                 nudged++;
               }
               this.deps.publishSse('chat_updated', { chatId });
@@ -271,20 +303,44 @@ export class FollowUpAutopilot {
     }
   }
 
-  /** #289: the decision for one due nudge, from the thread and what was said on the chat. */
+  /** #289: the decision for one due nudge, from fresh thread state and what was said on the chat. */
   private dueDisposition(thread: CeoFollowUpThread, nowMs: number) {
+    const fresh = this.deps.store.getFollowUpThread(thread.id);
+    if (!fresh) {
+      return { kind: 'withdraw' as const, reason: 'the thread no longer exists' };
+    }
     const read = this.deps.memoryStore.getMessages;
-    const messages = read ? read.call(this.deps.memoryStore, thread.chatId, 20) : [];
+    const messages = read ? read.call(this.deps.memoryStore, fresh.chatId, 20) : [];
     const employee = messages.filter((message) => !message.isFromMe).map((message) => ({ at: message.timestamp, text: message.text }));
     const ceo = messages.filter((message) => message.isFromMe).map((message) => ({ at: message.timestamp }));
     return decideDueNudge({
-      thread,
+      thread: fresh,
       scanRevision: thread.updatedAt,
       now: nowMs,
       recentEmployeeMessages: employee,
       recentCeoMessages: ceo,
       quietWindowMs: NUDGE_QUIET_WINDOW_MINUTES * 60_000,
     });
+  }
+
+  /** Strips phone/JID tokens and rejects roster context leakage before echoing a blocker to an employee. */
+  private sanitizeBlockerForEmployee(thread: CeoFollowUpThread, rawBlocker: string): string | null {
+    const cleaned = rawBlocker
+      .replace(/\+?\d[\d\s\-()]{6,}\d/g, '')
+      .replace(/\S+@[a-z0-9.-]+/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 140);
+    if (!cleaned) return null;
+    const lower = cleaned.toLowerCase();
+    for (const member of this.deps.store.listRoster(true)) {
+      if (member.chatId === thread.chatId) continue;
+      const phoneDigits = member.phone.replace(/\D/g, '');
+      if (phoneDigits.length >= 7 && rawBlocker.replace(/\D/g, '').includes(phoneDigits)) return null;
+      const ctx = member.context.replace(/\s+/g, ' ').trim().toLowerCase();
+      if (ctx.length >= 8 && lower.includes(ctx.slice(0, 24))) return null;
+    }
+    return cleaned;
   }
 
   /** Sends a private message to the employee, or drafts it in approval mode. False when the send failed. */

@@ -572,7 +572,9 @@ export class CeoCommandHandler {
       // answer, and a plain reminder the way any reply did before.
       const answered = thread.checkInSentAt !== null
         ? { state: 'replied' as const, etaAt: null, checkInSentAt: null, nextNudgeAt: now + firstInterval }
-        : thread.state === 'pending' || thread.state === 'replied' ? { state: 'replied' as const, nextNudgeAt: null } : {};
+        : thread.state === 'pending' || thread.state === 'replied'
+          ? { state: 'replied' as const, nextNudgeAt: now + firstInterval }
+          : {};
       this.deps.store.updateFollowUpThreadState(thread.id || thread.chatId, { lastEmployeeReplyAt: now, ...answered }, now);
       const text = settings.notifyPolicy === 'all'
         ? verbatim('📩 رد جديد')

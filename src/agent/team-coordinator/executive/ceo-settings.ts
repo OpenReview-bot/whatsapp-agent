@@ -387,8 +387,10 @@ export class CeoExecutiveSettingsStore {
         kind TEXT NOT NULL CHECK (kind IN ('send', 'wait', 'revise', 'withdraw')),
         reason TEXT NOT NULL,
         until_at INTEGER,
-        decided_at INTEGER NOT NULL
+        decided_at INTEGER NOT NULL,
+        UNIQUE(thread_id, due_at)
       ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_followup_dispositions_thread_due ON followup_dispositions(thread_id, due_at);
       CREATE INDEX IF NOT EXISTS idx_followup_dispositions_thread ON followup_dispositions(thread_id, decided_at DESC);
     `);
   }
@@ -398,7 +400,7 @@ export class CeoExecutiveSettingsStore {
     threadId: string; dueAt: number; kind: 'send' | 'wait' | 'revise' | 'withdraw';
     reason: string; untilAt?: number | null;
   }, now = Date.now()): void {
-    this.db.prepare(`INSERT INTO followup_dispositions (thread_id, due_at, kind, reason, until_at, decided_at)
+    this.db.prepare(`INSERT OR IGNORE INTO followup_dispositions (thread_id, due_at, kind, reason, until_at, decided_at)
                      VALUES (?, ?, ?, ?, ?, ?)`)
       .run(input.threadId, input.dueAt, input.kind, input.reason, input.untilAt ?? null, now);
   }
@@ -1068,6 +1070,15 @@ export class CeoExecutiveSettingsStore {
       snoozedUntil, blockerReason, waitingOnMemberId,
       lastEmployeeReplyAt, checkInSentAt, missedCommitments, deliveryFailureCount, lastDeliveryError, now, existing.id
     );
+    if (status === 'completed' && existing.status !== 'completed' && existing.nextNudgeAt !== null) {
+      this.recordFollowUpDisposition({
+        threadId: existing.id,
+        dueAt: existing.nextNudgeAt,
+        kind: 'withdraw',
+        reason: 'the task is no longer active',
+        untilAt: null,
+      }, now);
+    }
     return this.getFollowUpThread(existing.id);
   }
 

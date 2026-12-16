@@ -118,7 +118,9 @@ describe('employee reply triage (#306)', () => {
 
       f.store.updateFollowUpThreadState(EMPLOYEE, { state: 'pending', etaAt: null, checkInSentAt: null, nextNudgeAt: Date.now() + 60_000 });
       await f.reply('ok');
-      expect(f.store.getFollowUpThread(EMPLOYEE)).toMatchObject({ state: 'replied', nextNudgeAt: null });
+      const replied = f.store.getFollowUpThread(EMPLOYEE);
+      expect(replied).toMatchObject({ state: 'replied' });
+      expect(replied?.nextNudgeAt).toBeGreaterThan(Date.now() + 60_000);
     } finally {
       f.store.close();
     }
