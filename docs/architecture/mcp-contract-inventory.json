@@ -2925,7 +2925,8 @@
         "path": "src/mcp/server.ts",
         "directContextReferences": [
           "memoryStore",
-          "readOnly"
+          "readOnly",
+          "runtimeAttached"
         ],
         "explicitlyRequiredServices": []
       },
@@ -4860,6 +4861,7 @@
       "source": {
         "path": "src/mcp/server.ts",
         "directContextReferences": [
+          "runtimeAttached",
           "whatsappClient"
         ],
         "explicitlyRequiredServices": []
