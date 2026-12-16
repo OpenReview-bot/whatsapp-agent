@@ -122,6 +122,7 @@ export class SendIntentService {
     random?: () => number;
     publish?: (event: 'new_message' | 'send_intent' | 'message_reaction', data: unknown) => void;
     outboundLimits?: OutboundLimits;
+    cancelOnNewMessage?: () => 'remaining_bubbles' | 'never' | undefined;
   }) {
     this.limits = options.outboundLimits ?? outboundLimitsFromEnv();
     this.maxAttempts = Math.max(1, Math.min(10, options.maxAttempts ?? 3));
@@ -331,6 +332,21 @@ export class SendIntentService {
     // because a partial reply must not arrive out of order after a permanent gap.
     const predecessor = ledger.batchPredecessor(id);
     if (predecessor) {
+      // #332: the retry scanner must obey the same cancellation rule as live delivery.
+      // Use the persisted first bubble's inbound anchor, not a process-local timestamp.
+      if (current.sourceKind === 'autopilot') {
+        const first = ledger.batchFirst(id);
+        const answered = first?.replyToMessageId
+          ? this.options.memoryStore.getMessage(current.chatId, first.replyToMessageId)
+          : undefined;
+        const movedOn = this.options.cancelOnNewMessage?.() !== 'never' && answered && !answered.isFromMe &&
+          this.options.memoryStore.latestInboundAt(current.chatId) > answered.timestamp;
+        if (predecessor.state === 'superseded' || movedOn) {
+          const stopped = ledger.supersede(id, 'superseded_by_newer_inbound', now);
+          if (stopped) this.notify(stopped);
+          return this.result(stopped ?? this.requireIntent(id));
+        }
+      }
       if (predecessor.state === 'failed') {
         const stopped = ledger.failQueued(id, 'predecessor_failed', now);
         if (stopped) this.notify(stopped);

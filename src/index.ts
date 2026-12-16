@@ -1222,6 +1222,7 @@ export async function createFableWhatsAppAgent(options: {
   const sendIntents = new SendIntentService({
     memoryStore,
     diagnostics,
+    cancelOnNewMessage: () => moderatorAgent.getPersona().cancelOnNewMessage,
     brandId: recipientDirectory ? brandId : undefined,
     recipientDirectory,
     sendTemplate: metaClient ? (request) => metaClient.sendTemplate(request) : undefined,

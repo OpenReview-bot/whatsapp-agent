@@ -407,6 +407,48 @@ describe('S01 receipt correlation and deliberate retries', () => {
 });
 
 describe('S01 durable recovery', () => {
+  for (const cancel of [true, false]) {
+    it(`honors cancellation ${cancel} after a newer customer message and SQLite restart (#332)`, async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'wa-withdraw-recovery-'));
+    const dbPath = join(directory, 'messages.sqlite');
+    let memory: MemoryStore | undefined;
+    try {
+      const chatId = input().chatId;
+      const now = Date.now();
+      const sends: string[] = [];
+      const sender = async (_chatId: string, text: string) => {
+        sends.push(text);
+        return { messageId: `native-${sends.length}` };
+      };
+      memory = new MemoryStore({ dataDir: ':memory:', dbPath });
+      memory.setChatMode(chatId, 'autopilot');
+      memory.addMessage({ id: 'question', chatId, sender: chatId, text: 'question', timestamp: now - 2000, isFromMe: false, type: 'text' });
+      const service = new SendIntentService({ memoryStore: memory, sendText: sender });
+      const batch = await service.createTextBatch(['first', 'second', 'third'].map((text, i) => input({
+        sourceKind: 'autopilot', sourceId: `turn:part-${i + 1}-of-3`, text,
+        replyToMessageId: i === 0 ? 'question' : undefined
+      })));
+      const [first, second, third] = batch.map(item => item.intent);
+      if (!first || !second || !third) throw new Error('Expected three bubbles');
+      expect((await service.dispatch(first.id)).intent.state).toBe('accepted');
+      memory.addMessage({ id: 'newer', chatId, sender: chatId, text: 'changed question', timestamp: now - 1000, isFromMe: false, type: 'text' });
+      memory.close();
+      memory = new MemoryStore({ dataDir: ':memory:', dbPath });
+      const recovered = new SendIntentService({
+        memoryStore: memory, sendText: sender, cancelOnNewMessage: () => cancel ? 'remaining_bubbles' : 'never'
+      });
+      await recovered.dispatchDue(Date.now() + 1000);
+      expect(sends).toEqual(cancel ? ['first'] : ['first', 'second', 'third']);
+      expect(memory.getSendLedger().getIntent(second.id)?.state).toBe(cancel ? 'superseded' : 'accepted');
+      expect(memory.getSendLedger().getIntent(third.id)?.state).toBe(cancel ? 'superseded' : 'accepted');
+      expect(memory.getSendLedger().due(Date.now() + 1000)).toHaveLength(0);
+    } finally {
+      memory?.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+  }
+
   it('keeps an uncertain send and its audit history after a SQLite restart', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'wa-send-ledger-'));
     const dbPath = join(directory, 'messages.sqlite');
