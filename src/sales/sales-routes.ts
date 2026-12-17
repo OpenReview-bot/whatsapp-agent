@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 import { isRecord } from '../mcp/records';
 import type { SalesCatalogStore } from './catalog-store';
-import { InvalidSalesConfigError, type SalesPipelineStore } from './pipeline-store';
+import { InvalidSalesConfigError, StageTransitionError, type SalesPipelineStore } from './pipeline-store';
 import type { SalesAgent } from './sales-agent';
 import { isSalesDialect, isSalesPersonaStyle, type CatalogItem, type SalesPlaybookConfig } from './types';
 
@@ -130,6 +130,40 @@ export function registerSalesRoutes(
       deals: deps.pipeline.listPipeline(brandId, 100),
       metrics: deps.pipeline.getMetrics(brandId)
     });
+  });
+
+  // #460: append-only stage history for one deal.
+  app.get('/api/brands/:brandId/sales/pipeline/:chatId/transitions', (c) => {
+    const { brandId, chatId } = c.req.param();
+    if (!validBrand(brandId) || !chatId || chatId.length > 128) {
+      return c.json({ error: 'Invalid deal identity' }, 400);
+    }
+    if (!deps.pipeline.getDeal(brandId, chatId)) return c.json({ error: 'Deal not found' }, 404);
+    return c.json({ transitions: deps.pipeline.listStageTransitions(brandId, chatId) });
+  });
+
+  // #460: owner-only reopen of a terminal (post_sale/lost) deal to discovery.
+  // These routes sit behind the owner session; model writes cannot reopen.
+  app.post('/api/brands/:brandId/sales/pipeline/:chatId/reopen', async (c) => {
+    const { brandId, chatId } = c.req.param();
+    if (!validBrand(brandId) || !chatId || chatId.length > 128) {
+      return c.json({ error: 'Invalid deal identity' }, 400);
+    }
+    const body = await c.req.json().catch(() => null);
+    const reason =
+      body && typeof body === 'object' && !Array.isArray(body) && typeof body.reason === 'string'
+        ? body.reason.trim().slice(0, 300)
+        : '';
+    try {
+      const deal = deps.pipeline.reopenDeal(brandId, chatId, reason || 'owner reopen');
+      return c.json({ deal });
+    } catch (error) {
+      if (error instanceof StageTransitionError) return c.json({ error: error.teaching }, 409);
+      if (error instanceof Error && error.message === 'Sales deal not found') {
+        return c.json({ error: 'Deal not found' }, 404);
+      }
+      throw error;
+    }
   });
 
   app.post('/api/brands/:brandId/sales/simulate', async (c) => {

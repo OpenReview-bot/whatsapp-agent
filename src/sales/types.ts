@@ -88,6 +88,14 @@ export interface BundleOfferCalculation {
   outOfStockSkus: string[];
 }
 
+/** BANT qualification slots (#460); a deal is qualified when all four are known. */
+export interface SalesQualification {
+  budget?: string;
+  authority?: string;
+  need?: string;
+  timeline?: string;
+}
+
 export interface SalesDealState {
   brandId: string;
   chatId: string;
@@ -99,8 +107,21 @@ export interface SalesDealState {
   quotedTotalCents?: number;
   discountAppliedPct: number;
   nextBestAction: string;
+  qualification: SalesQualification;
+  qualified: boolean;
   turnCount: number;
   lastUpdatedAt: number;
+}
+
+/** One append-only stage change (#460); `fromStage` is null for deal creation. */
+export interface SalesStageTransition {
+  brandId: string;
+  chatId: string;
+  fromStage: SalesStage | null;
+  toStage: SalesStage;
+  reason: string;
+  actor: string;
+  at: number;
 }
 
 export interface SalesPlaybookConfig {
@@ -123,6 +144,9 @@ export interface SalesPipelineMetrics {
   avgIntentScore: number;
   totalQuotedCents: number;
   byStage: Record<SalesStage, number>;
+  /** Deals with all four BANT slots known, and their share of totalDeals (0..1). */
+  qualifiedDeals: number;
+  qualificationRate: number;
 }
 
 export interface SignalAnalysis {
