@@ -76,9 +76,11 @@ export interface VerificationRequestFacts {
   claim: string | null;
   ref: string;
   evidence: CompletionEvidence | null;
+  /** #304: the criteria the claim is checked against, when the task carries a contract. */
+  contract?: { doneWhen: string[]; revision: number } | null;
 }
 
-export function renderVerificationRequest({ locale, label, task, claim, ref, evidence }: VerificationRequestFacts): string {
+export function renderVerificationRequest({ locale, label, task, claim, ref, evidence, contract }: VerificationRequestFacts): string {
   const arabic = isArabic(locale);
   const head = arabic ? '⏳ بانتظار مراجعتك' : '⏳ Waiting for your check';
   const claimLine = claim ? (arabic ? `الادعاء: "${claim}"` : `Claim: "${claim}"`) : null;
@@ -96,6 +98,11 @@ export function renderVerificationRequest({ locale, label, task, claim, ref, evi
     evidenceLines.push(arabic
       ? '📎 مافيش مرفقات ولا روابط مع الادعاء.'
       : '📎 No attachments or links came with the claim.');
+  }
+  // #304: the check is against what the CEO asked for, not against the summary.
+  if (contract && contract.doneWhen.length > 0) {
+    evidenceLines.push(arabic ? `🎯 معايير الإنجاز (مراجعة ${contract.revision}):` : `🎯 Done criteria (revision ${contract.revision}):`);
+    for (const criterion of contract.doneWhen.slice(0, 3)) evidenceLines.push(`  - ${criterion}`);
   }
   return [head, `${label} — ${taskLine}`, ...(claimLine ? [claimLine] : []), ...evidenceLines, verificationInstructions(locale, ref)].join('\n');
 }

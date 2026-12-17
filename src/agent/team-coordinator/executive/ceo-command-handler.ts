@@ -4,7 +4,7 @@ import type { MemoryStore } from '../../../domain/memory-store';
 import type { ChatMessage } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
 import { isRecord } from '../../../domain/sqlite-values';
-import { describeRosterMember, normalizePhoneDigits, type CeoExecutiveSettingsStore, type CeoFollowUpThread, type DelegationContract, type FollowUpThreadState } from './ceo-settings';
+import { describeRosterMember, firstIntervalMinutes, normalizePhoneDigits, type CeoExecutiveSettingsStore, type CeoFollowUpThread, type DelegationContract, type FollowUpThreadState } from './ceo-settings';
 import { classifyEmployeeReply, type ClassifiedEmployeeReply } from './reply-classifier';
 import { isAcknowledgementOnly, messagesCeoNow, routeEmployeeReply, type ReplyRouting, type ReplyRoutingReason } from './reply-triage';
 import { EXECUTIVE_LOCALE_LANGUAGE, executiveMessages } from './message-templates';
@@ -757,7 +757,9 @@ export class CeoCommandHandler {
     const source = { chatId: thread.chatId, taskKey: thread.taskKey, messageId: message.id, routing: route.routing, reason: route.reason, summary };
     const record = (messagedCeo: boolean) => this.deps.store.recordReplyRouting({ ...source, messagedCeo }, now);
 
-    const firstInterval = (settings.nudgeIntervalsMinutes[0] ?? 180) * 60_000;
+    // #304: a task with its own contract cadence keeps it after a reply, instead of falling back to
+    // the global interval the rest of the team uses.
+    const firstInterval = firstIntervalMinutes(settings, thread.contract) * 60_000;
     // The first answer to a follow-up the CEO asked for is the answer they are waiting for: it
     // reaches them now, whatever the digest policy says about routine updates.
     // An owner who chose "digest_only" still gets nothing right away.
@@ -876,6 +878,8 @@ export class CeoCommandHandler {
         claim: settings.notifyPolicy === 'all' ? replyText.slice(0, 300) : (summary ? summary.slice(0, 300) : null),
         ref: completionClaimRef,
         evidence: settings.notifyPolicy === 'all' ? collectCompletionEvidence([message], thread.createdAt) : null,
+        // #304: a claim is checked against what the CEO asked for, so the criteria travel with it.
+        contract: thread.contract ? { doneWhen: thread.contract.doneWhen, revision: thread.contract.revision } : null,
       })
       : null;
     // 'all' keeps the word-for-word forward owners had before #306; the default sends a summary.
