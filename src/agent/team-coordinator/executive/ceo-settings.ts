@@ -368,6 +368,29 @@ function readStoredContract(raw: string): DelegationContract | null {
   return { deliverable, doneWhen, dueAt, authority, scopeNotes, checkInEveryMinutes, verifier, criticality, revision };
 }
 
+function hasPersistedContract(row: Record<string, unknown>): boolean {
+  return Object.entries(row).some(([key, value]) => key.startsWith('contract_') && value !== null);
+}
+
+function readVerifiedContractRevision(row: Record<string, unknown>): number | null {
+  try {
+    if (typeof row.contract_done_when !== 'string' || typeof row.contract_verifier !== 'string') return null;
+    return readStoredContract(JSON.stringify({
+      deliverable: row.contract_deliverable,
+      doneWhen: JSON.parse(row.contract_done_when),
+      dueAt: row.contract_due_at,
+      authority: row.contract_authority,
+      scopeNotes: row.contract_scope_notes,
+      checkInEveryMinutes: row.contract_checkin_minutes,
+      verifier: JSON.parse(row.contract_verifier),
+      criticality: row.contract_criticality,
+      revision: row.contract_revision,
+    }))?.revision ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * #295: a conflict written before the brief column existed has none, and a brief that no longer parses
  * is treated as absent rather than half-applied.
@@ -1250,9 +1273,9 @@ export class CeoExecutiveSettingsStore {
       // #304: the CEO has rewritten the contract since this claim was made, so approving it would
       // accept work against a promise the employee never saw. The claim stays open and is refused.
       const claimedRevision = thread.completionClaimRevision ?? null;
-      const currentRevision = thread.contract?.revision ?? null;
-      const unreadableContract = currentRevision === null && isRecord(row) &&
-        (row.contract_revision !== null || row.contract_deliverable !== null);
+      if (!isRecord(row)) return;
+      const currentRevision = readVerifiedContractRevision(row);
+      const unreadableContract = currentRevision === null && hasPersistedContract(row);
       if (unreadableContract || claimedRevision !== currentRevision) {
         outcome = { kind: 'stale', thread, claimedRevision, currentRevision };
         return;

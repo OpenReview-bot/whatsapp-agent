@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { Database } from 'bun:sqlite';
+import { dataFilePath } from '../../src/persistence/sqlite/data-files';
+import { testDataDir } from '../helpers/test-data-dir';
 import { CeoExecutiveSettingsStore, type DelegationContract } from '../../src/agent/team-coordinator/executive/ceo-settings';
 
 const CEO_CHAT = '201092677269@s.whatsapp.net';
@@ -119,6 +122,29 @@ it('keeps the contract cadence when a valid claim gets rejected', () => {
     }, 2_000);
     const outcome = store.settleCompletionClaim({ ref: 'current-ref', ceoChatId: CEO_CHAT, sender: CEO_CHAT, approve: false }, 3_000);
     expect(outcome).toMatchObject({ kind: 'settled', thread: { nextNudgeAt: 3_000 + 30 * 60_000, status: 'active' } });
+  } finally {
+    store.close();
+  }
+});
+
+it('fails closed on orphaned contract data and a corrupt versioned contract', () => {
+  const dir = testDataDir('claim-partial-contract');
+  const store = new CeoExecutiveSettingsStore(dir);
+  try {
+    store.updateSettings({ ceoPhone: '+201092677269', executionMode: 'direct' });
+    const partial = store.createFollowUpTask({ taskKey: 'partial', chatId: 'a@s.whatsapp.net', taskSummary: 'deck', ceoChatId: CEO_CHAT });
+    const invalid = store.createFollowUpTask({ taskKey: 'invalid', chatId: 'b@s.whatsapp.net', taskSummary: 'numbers', ceoChatId: CEO_CHAT });
+    store.setDelegationContract(invalid.id, contract(), 1_000);
+    using db = new Database(dataFilePath('executive', dir));
+    db.run('UPDATE ceo_followup_threads SET contract_done_when=? WHERE id=?', ['["one criterion"]', partial.id]);
+    db.run('UPDATE ceo_followup_threads SET contract_authority=? WHERE id=?', ['unknown', invalid.id]);
+    store.updateFollowUpThreadState(partial.id, { state: 'awaiting_verification', completionClaimRef: 'partial-ref', completionClaimRevision: null }, 2_000);
+    store.updateFollowUpThreadState(invalid.id, { state: 'awaiting_verification', completionClaimRef: 'invalid-ref', completionClaimRevision: 1 }, 2_000);
+    for (const ref of ['partial-ref', 'invalid-ref']) {
+      const result = store.settleCompletionClaim({ ref, ceoChatId: CEO_CHAT, sender: CEO_CHAT, approve: true }, 3_000);
+      expect(result.kind).toBe('stale');
+      if (result.kind === 'stale') expect(result.thread.status).toBe('active');
+    }
   } finally {
     store.close();
   }
