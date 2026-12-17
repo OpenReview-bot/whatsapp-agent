@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { DATA_FILES } from '../src/persistence/sqlite/data-files';
 import {
   appliedVersions, recordMigrations, runUpgradeMatrix, schemaSnapshot, versionGaps,
-  type RecordedMigrations,
+  type RecordedMigrations, type StoreUnderTest,
 } from '../src/persistence/sqlite/migration-matrix';
+import { openDatabase } from '../src/persistence/sqlite/datastore';
 import { observeMigrations, runMigrations, type SqliteMigration } from '../src/persistence/sqlite/migrations';
 import { AttributionStore } from '../src/attribution/store';
 import { PromptVersionStore } from '../src/prompts/prompt-versions';
@@ -117,10 +118,30 @@ describe('every store reaches the current schema from every earlier version', ()
         // A table the seeder could not fill would make the row-survival check vacuous, so the
         // matrix must be able to seed every table it compares.
         expect(report.cases.flatMap((entryCase) => entryCase.unseededTables)).toEqual([]);
+        // The rows a version wrote are still readable after the upgrade, column values included.
+        expect(report.cases.flatMap((entryCase) =>
+          entryCase.lostValues.map((loss) => `${loss.table}.${loss.column}@${entryCase.version}`))).toEqual([]);
+        expect(report.cases.flatMap((entryCase) => entryCase.lostRows.map((table) => `${table}@${entryCase.version}`)))
+          .toEqual([]);
       }
     });
   }
 });
+
+/** A store backed by a synthetic migration stream, so a bad rewrite can be tried without one. */
+function streamStore(migrations: SqliteMigration[]): StoreUnderTest {
+  return {
+    fileIn: (dir) => join(dir, 'unit.sqlite'),
+    open: (dir) => {
+      const db = openDatabase(join(dir, 'unit.sqlite'));
+      try {
+        runMigrations(db, 'unit', migrations);
+      } finally {
+        db.close();
+      }
+    },
+  };
+}
 
 function withDb(run: (db: Database, dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'matrix-unit-'));
@@ -163,6 +184,50 @@ describe('the matrix catches the failures it exists for', () => {
       runMigrations(db, 'unit', stream);
       expect(appliedVersions(db, 'unit')).toEqual([1, 3]);
     });
+  });
+
+  test('a rewrite that keeps only some of the rows is reported as lost data', () => {
+    const rewrite: SqliteMigration[] = [
+      { version: 1, name: 'base', up: (db) => db.run('CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT, flag INTEGER)') },
+      { version: 2, name: 'add-column', up: (db) => db.run('ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0') },
+      {
+        version: 3,
+        name: 'rewrite-keeping-one-row',
+        up: (db) => {
+          db.run('CREATE TABLE notes_new (id TEXT PRIMARY KEY, body TEXT, flag INTEGER, pinned INTEGER NOT NULL DEFAULT 0)');
+          db.run('INSERT INTO notes_new (id, body, flag, pinned) SELECT id, body, flag, pinned FROM notes LIMIT 1');
+          db.run('DROP TABLE notes');
+          db.run('ALTER TABLE notes_new RENAME TO notes');
+        },
+      },
+    ];
+    const report = runUpgradeMatrix({ storeName: 'unit', latest: rewrite.length, store: streamStore(rewrite) });
+    // A single seeded row would have survived this rewrite and hidden the loss.
+    expect(report.cases.filter((entryCase) => entryCase.lostRows.includes('notes')).map((entryCase) => entryCase.version))
+      .toEqual([1, 2]);
+    expect(report.clean).toBe(false);
+  });
+
+  test('a rewrite that keeps the rows but blanks a column is reported as lost values', () => {
+    const rewrite: SqliteMigration[] = [
+      { version: 1, name: 'base', up: (db) => db.run('CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT)') },
+      {
+        version: 2,
+        name: 'rewrite-blanking-body',
+        up: (db) => {
+          db.run('CREATE TABLE notes_new (id TEXT PRIMARY KEY, body TEXT)');
+          db.run("INSERT INTO notes_new (id, body) SELECT id, '' FROM notes");
+          db.run('DROP TABLE notes');
+          db.run('ALTER TABLE notes_new RENAME TO notes');
+        },
+      },
+    ];
+    const report = runUpgradeMatrix({ storeName: 'unit', latest: rewrite.length, store: streamStore(rewrite) });
+    // The row count is unchanged, so only a value check can see this.
+    expect(report.cases.flatMap((entryCase) => entryCase.lostRows)).toEqual([]);
+    expect(report.cases.flatMap((entryCase) => entryCase.lostValues.map((loss) => `${loss.table}.${loss.column}`)))
+      .toContain('notes.body');
+    expect(report.clean).toBe(false);
   });
 
   test('the runner refuses a list that is not numbered 1..N in order', () => {

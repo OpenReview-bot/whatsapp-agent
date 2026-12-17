@@ -120,10 +120,10 @@ export interface StoreUnderTest {
 }
 
 /**
- * Writes one row into every table that exists at this point, filling the NOT NULL columns the
- * schema requires. A row that was readable before an upgrade and is gone after it is a stranding
- * the schema comparison alone cannot see: the table and its columns can survive while the data
- * that a later migration rewrote does not.
+ * Writes rows into every table that exists at this point, using the columns that version actually
+ * had. A migration that rebuilds a table is where data goes missing: the table and its columns can
+ * survive the upgrade while the rows a rewrite did not copy are gone, so the matrix writes several
+ * distinguishable rows per table and checks both the row count and the values afterwards.
  */
 /** The values a column's `CHECK (column IN (...))` constraint allows, when it has one. */
 function checkAllowedValues(db: Database, table: string): Map<string, string[]> {
@@ -139,68 +139,228 @@ function checkAllowedValues(db: Database, table: string): Map<string, string[]> 
   return allowed;
 }
 
-export function seedCanaries(db: Database): Record<string, number> {
-  const seeded: Record<string, number> = {};
-  for (const name of Object.keys(schemaSnapshot(db).tables)) {
-    // A table the migration already filled (a singleton settings row, say) cannot take another
-    // row; its existing row is what the survival check should watch.
-    const existing = db.query<{ c: number }, []>(`SELECT COUNT(*) AS c FROM "${name}"`).get()?.c ?? 0;
-    if (existing > 0) {
-      seeded[name] = existing;
-      continue;
-    }
-    const columns = db.query<{ name: string; type: string; notnull: number; dflt_value: unknown; pk: number }, []>(
-      `PRAGMA table_info("${name}")`
-    ).all();
-    // A column needs a value when it is NOT NULL without a default, or when it is part of a
-    // primary key that SQLite will not fill in (anything but a single INTEGER PRIMARY KEY).
-    const needsValue = columns.filter((column) =>
-      (column.notnull === 1 && column.dflt_value === null) ||
-      (column.pk > 0 && !(columns.length === 1 && /^INTEGER$/i.test(column.type))));
-    // A CHECK (column IN (...)) constraint names the values that column will accept, so a
-    // placeholder can be a legal one instead of a guess that the table rejects.
-    const allowed = checkAllowedValues(db, name);
-    const valueFor = (column: { name: string; type: string }, candidate: string): string | number => {
-      const permitted = allowed.get(column.name);
-      if (permitted && permitted.length > 0) return permitted[0] ?? candidate;
-      return /INT|REAL/i.test(column.type) ? (candidate === 'canary' ? 1 : Number(candidate) || 1) : candidate;
-    };
-    // A CHECK constraint can reject a placeholder, so try a few plausible values before giving up.
-    const candidates = ['canary', 'open', 'pending', '1'];
-    let inserted = false;
-    for (const candidate of candidates) {
-      const names = needsValue.map((column) => `"${column.name}"`).join(', ');
-      const placeholders = needsValue.map(() => '?').join(', ');
-      const values = needsValue.map((column) => valueFor(column, candidate));
-      try {
-        db.run(
-          needsValue.length > 0
-            ? `INSERT INTO "${name}" (${names}) VALUES (${placeholders})`
-            : `INSERT INTO "${name}" DEFAULT VALUES`,
-          values
-        );
-        inserted = true;
-        break;
-      } catch {
-        // Try the next candidate.
+interface SeededColumn {
+  name: string;
+  type: string;
+}
+
+/** One table's seeded rows, as the values written, so the survival check knows what to look for. */
+export interface SeededRows {
+  /** The row count the table held before the upgrade; a fall below it is lost data. */
+  count: number;
+  /** Per written row, the value written into each column. */
+  rows: Record<string, string | number>[];
+  /** Columns written, in the order the table declares them. */
+  columns: string[];
+}
+
+const isNumericType = (type: string): boolean => /INT|REAL|NUM|DEC|FLOAT|DOUBLE/i.test(type);
+const isTimeColumn = (name: string): boolean => /(_at|_ts|_on)$|^ts$|^at$|date|time|expires|created|updated/i.test(name);
+const isJsonColumn = (name: string): boolean => /json|payload|metadata|config|state|data|detail|settings|context|snapshot|evidence|facts/i.test(name);
+
+/**
+ * A value for one column that is distinct per row, and shaped like what the column holds: a
+ * timestamp where the column stores time, an object where it stores JSON, a number where it stores
+ * a number. A migration that parses a column must not fail on the canary for a reason the real
+ * install would never hit.
+ */
+function canaryValue(table: string, column: SeededColumn, index: number, row: number): string | number {
+  const tag = `canary:${table}.${column.name}.${row}`;
+  if (isJsonColumn(column.name)) return JSON.stringify({ canary: tag });
+  if (isTimeColumn(column.name) && !isNumericType(column.type)) return `2024-01-0${(row % 9) + 1}T0${row % 10}:00:00.000Z`;
+  if (isNumericType(column.type)) return row * 100 + index + 1;
+  return tag;
+}
+
+function insertRow(db: Database, table: string, values: Record<string, string | number>): boolean {
+  const names = Object.keys(values).map((name) => `"${name}"`).join(', ');
+  const placeholders = Object.keys(values).map(() => '?').join(', ');
+  try {
+    db.run(`INSERT INTO "${table}" (${names}) VALUES (${placeholders})`, Object.values(values));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Seeds up to `rowsPerTable` rows per table. Tables the store fills itself (a singleton settings
+ * row) keep their existing rows and are watched as they are.
+ */
+export function seedRows(
+  db: Database,
+  options: { rowsPerTable?: number; preferred?: Map<string, string[]> } = {}
+): Record<string, SeededRows> {
+  const rowsPerTable = options.rowsPerTable ?? 3;
+  const preferred = options.preferred ?? new Map<string, string[]>();
+  const seeded: Record<string, SeededRows> = {};
+  const pending = Object.keys(schemaSnapshot(db).tables);
+  // A child table cannot be written before its parent, so a failed insert is retried on the next
+  // pass rather than counted as a table that cannot be seeded.
+  for (let pass = 0; pass <= pending.length && pending.length > 0; pass += 1) {
+    const deferred: string[] = [];
+    let progressed = false;
+    for (const table of pending) {
+      const existing = db.query<{ c: number }, []>(`SELECT COUNT(*) AS c FROM "${table}"`).get()?.c ?? 0;
+      if (existing > 0) {
+        seeded[table] = { count: existing, rows: [], columns: [] };
+        progressed = true;
+        continue;
+      }
+      const info = db.query<{ name: string; type: string; pk: number }, []>(`PRAGMA table_info("${table}")`).all();
+      // A single INTEGER PRIMARY KEY is filled by SQLite; every other column gets a value.
+      const autoId = info.length === 1 && info[0] && info[0].pk > 0 && /^INTEGER$/i.test(info[0].type) ? info[0].name : null;
+      const columns: SeededColumn[] = info.filter((column) => column.name !== autoId).map((column) => ({ name: column.name, type: column.type }));
+      const allowed = checkAllowedValues(db, table);
+      const rows: Record<string, string | number>[] = [];
+      for (let row = 0; row < rowsPerTable; row += 1) {
+        const values: Record<string, string | number> = {};
+        for (const [index, column] of columns.entries()) {
+          // A value the current schema accepts is the most realistic one to write: a later
+          // migration that sanitises out-of-domain values then leaves it alone, so a flagged
+          // loss means the row or the value really went missing rather than being normalised.
+          const current = preferred.get(`${table}.${column.name}`);
+          const permitted = current && current.length > 0 ? current : allowed.get(column.name);
+          if (permitted && permitted.length > 0) {
+            values[column.name] = permitted[row % permitted.length] ?? permitted[0] ?? '';
+          } else {
+            values[column.name] = canaryValue(table, column, index, row);
+          }
+        }
+        if (columns.length === 0 ? !insertDefaultRow(db, table) : !insertRow(db, table, values)) {
+          if (row === 0) {
+            // A constraint the canary cannot satisfy: try the plainer shapes the store's own
+            // schema may insist on before calling the table unseedable.
+            if (seedWithFallbacks(db, table, columns, allowed)) {
+              rows.push(fallbackRow(columns, allowed));
+              progressed = true;
+              continue;
+            }
+            deferred.push(table);
+          }
+          break;
+        }
+        rows.push(values);
+      }
+      if (!deferred.includes(table)) {
+        seeded[table] = { count: rows.length, rows, columns: columns.map((column) => column.name) };
+        progressed = true;
       }
     }
-    // A table this seeder still cannot fill is recorded as unseeded, and the test names those
-    // tables explicitly, so the gap can only shrink and never be mistaken for a pass.
-    seeded[name] = inserted ? 1 : 0;
+    pending.length = 0;
+    pending.push(...deferred);
+    if (!progressed && pending.length > 0) {
+      for (const table of pending) seeded[table] = { count: 0, rows: [], columns: [] };
+      break;
+    }
   }
   return seeded;
 }
 
-/** Tables whose seeded row is no longer there after the upgrade. */
-export function lostCanaries(db: Database, seeded: Record<string, number>): string[] {
+function insertDefaultRow(db: Database, table: string): boolean {
+  try {
+    db.run(`INSERT INTO "${table}" DEFAULT VALUES`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function fallbackRow(
+  columns: SeededColumn[],
+  allowed: Map<string, string[]>
+): Record<string, string | number> {
+  const values: Record<string, string | number> = {};
+  for (const column of columns) {
+    const permitted = allowed.get(column.name);
+    if (permitted && permitted.length > 0) values[column.name] = permitted[0] ?? '';
+    else if (isNumericType(column.type)) values[column.name] = 1;
+    else values[column.name] = 'canary';
+  }
+  return values;
+}
+
+function seedWithFallbacks(
+  db: Database,
+  table: string,
+  columns: SeededColumn[],
+  allowed: Map<string, string[]>
+): boolean {
+  const flavours = ['canary', 'open', 'pending', '1'] as const;
+  for (const flavour of flavours) {
+    const values: Record<string, string | number> = {};
+    for (const column of columns) {
+      const permitted = allowed.get(column.name);
+      if (permitted && permitted.length > 0) values[column.name] = permitted[0] ?? '';
+      else if (isNumericType(column.type)) values[column.name] = 1;
+      else values[column.name] = flavour;
+    }
+    if (columns.length === 0 ? insertDefaultRow(db, table) : insertRow(db, table, values)) return true;
+  }
+  return false;
+}
+
+/** Tables whose seeded rows are fewer than they were before the upgrade. */
+export function lostRows(db: Database, seeded: Record<string, SeededRows>): string[] {
   const lost: string[] = [];
-  for (const [table, count] of Object.entries(seeded)) {
-    if (count === 0) continue;
+  for (const [table, entry] of Object.entries(seeded)) {
+    if (entry.count === 0) continue;
     const present = db.query<{ c: number }, []>(`SELECT COUNT(*) AS c FROM "${table}"`).get()?.c ?? 0;
-    if (present < count) lost.push(table);
+    if (present < entry.count) lost.push(table);
   }
   return lost;
+}
+
+/** The values every `CHECK (column IN (...))` in this database accepts, keyed `table.column`. */
+export function allowedValuesAcross(db: Database): Map<string, string[]> {
+  const across = new Map<string, string[]>();
+  for (const table of Object.keys(schemaSnapshot(db).tables)) {
+    for (const [column, values] of checkAllowedValues(db, table)) across.set(`${table}.${column}`, values);
+  }
+  return across;
+}
+
+export interface LostValues {
+  table: string;
+  column: string;
+  /** Values written before the upgrade that the column no longer holds. */
+  missing: (string | number)[];
+}
+
+/**
+ * Columns that no longer hold the values they held before the upgrade. Only columns the current
+ * schema still has are checked: a column a migration deliberately replaces is a schema change the
+ * snapshot already covers, and holding its old values against it would be noise.
+ */
+export function lostValues(
+  db: Database,
+  seeded: Record<string, SeededRows>,
+  fresh: SchemaSnapshot
+): LostValues[] {
+  const losses: LostValues[] = [];
+  for (const [table, entry] of Object.entries(seeded)) {
+    if (entry.count === 0 || entry.rows.length === 0) continue;
+    const current = fresh.tables[table];
+    if (!current) continue;
+    for (const column of entry.columns) {
+      if (!current.includes(column)) continue;
+      const written = [...new Set(entry.rows.map((row) => row[column]))].filter((value) => value !== undefined);
+      if (written.length === 0) continue;
+      let present: Set<string>;
+      try {
+        present = new Set(
+          db.query<Record<string, unknown>, []>(`SELECT DISTINCT "${column}" AS value FROM "${table}"`)
+            .all()
+            .map((row) => String(row.value))
+        );
+      } catch {
+        continue;
+      }
+      const missing = written.filter((value) => !present.has(String(value)));
+      if (missing.length > 0) losses.push({ table, column, missing });
+    }
+  }
+  return losses;
 }
 
 /** Thrown from the observer to stop a store's migrations at a chosen version. */
@@ -234,8 +394,10 @@ export interface UpgradeCase {
   version: number;
   differences: SchemaDifference;
   gaps: number[];
-  /** Tables whose pre-upgrade row did not survive the upgrade. */
+  /** Tables whose pre-upgrade rows did not survive the upgrade. */
   lostRows: string[];
+  /** Columns that no longer hold the values they held before the upgrade. */
+  lostValues: LostValues[];
   /** Tables the seeder could not fill, so their rows were not checked. */
   unseededTables: string[];
 }
@@ -273,6 +435,13 @@ export function runUpgradeMatrix(
     mkdirSync(freshDir, { recursive: true });
     input.store.open(freshDir);
     const fresh = snapshotOf(freshDir);
+    const freshDb = openDatabase(input.store.fileIn(freshDir));
+    let preferred: Map<string, string[]>;
+    try {
+      preferred = allowedValuesAcross(freshDb);
+    } finally {
+      freshDb.close();
+    }
 
     for (let version = 1; version < input.latest; version += 1) {
       const dir = join(root, `at-${version}`);
@@ -281,9 +450,9 @@ export function runUpgradeMatrix(
       // A row per table before the upgrade, so the check is "the data is still there", not only
       // "the table is still there".
       const before = openDatabase(input.store.fileIn(dir));
-      let seeded: Record<string, number>;
+      let seeded: Record<string, SeededRows>;
       try {
-        seeded = seedCanaries(before);
+        seeded = seedRows(before, { preferred });
       } finally {
         before.close();
       }
@@ -295,8 +464,9 @@ export function runUpgradeMatrix(
           version,
           differences: compareSnapshots(fresh, snapshotOf(dir)),
           gaps: versionGaps(db, input.storeName),
-          lostRows: lostCanaries(db, seeded),
-          unseededTables: Object.entries(seeded).filter(([, count]) => count === 0).map(([table]) => table),
+          lostRows: lostRows(db, seeded),
+          lostValues: lostValues(db, seeded, fresh),
+          unseededTables: Object.entries(seeded).filter(([, entry]) => entry.count === 0).map(([table]) => table),
         });
       } finally {
         db.close();
@@ -309,6 +479,7 @@ export function runUpgradeMatrix(
     entry.gaps.length === 0 &&
     entry.differences.missingTables.length === 0 &&
     entry.differences.missingColumns.length === 0 &&
-    entry.lostRows.length === 0);
+    entry.lostRows.length === 0 &&
+    entry.lostValues.length === 0);
   return { store: input.storeName, latest: input.latest, cases, clean };
 }
