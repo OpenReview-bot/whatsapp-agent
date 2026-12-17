@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { classifyFailure } from '../domain/failure-classification';
 import type { WebhookArchiveStore } from '../domain/webhook-archive';
+import { buildMetaInteractiveMessage, parseMetaInteractiveTap, validateInteractivePayload, type InteractiveTap } from '../domain/interactive-message';
 import { isMetaTemplateName } from '../domain/meta-template-name';
 import { checkOutboundUrl } from '../security/ssrf-guard';
 import {
@@ -94,6 +95,8 @@ export type MetaCloudWebhookEvent =
   // on Meta until the runtime downloads them with downloadMedia(mediaId).
   | { kind: 'inbound_media'; chatId: string; nativeMessageId: string; timestampMs: number;
     media: MetaCloudInboundMedia; replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string }
+  | { kind: 'interactive_reply'; chatId: string; nativeMessageId: string; timestampMs: number;
+    quotedMessageId: string; tap: InteractiveTap }
   // WA-024: structurally valid content the transport does not support is surfaced
   // explicitly instead of being silently dropped.
   | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string }
@@ -376,7 +379,14 @@ function parseMessage(rawMessage: unknown, events: MetaCloudWebhookEvent[], drop
   // #333: the id of the message the customer replied to, so a quoted answer is read as one.
   const quoted = replyContext === 'quoted' && typeof context?.id === 'string' ? { quotedMessageId: context.id } : {};
   const media = parseInboundMedia(messageType, message);
-  if (media) {
+  const tap = messageType === 'interactive' && quoted.quotedMessageId
+    ? parseMetaInteractiveTap(message) : null;
+  if (tap && quoted.quotedMessageId) {
+    events.push({
+      kind: 'interactive_reply', chatId: `${messageFrom}@s.whatsapp.net`,
+      nativeMessageId: messageId, timestampMs, quotedMessageId: quoted.quotedMessageId, tap
+    });
+  } else if (media) {
     events.push({
       kind: 'inbound_media', chatId: `${messageFrom}@s.whatsapp.net`,
       nativeMessageId: messageId, timestampMs, media,
@@ -645,6 +655,13 @@ export class MetaCloudApi {
       messaging_product: 'whatsapp', to, type: 'text',
       text: { body: request.text, preview_url: false }
     });
+  }
+
+  async sendInteractive(request: { to: string; payload: unknown; lastInboundAtMs: number }): Promise<MetaCloudSendAccepted> {
+    this.assertServiceWindow(request.lastInboundAtMs, 'interactive prompts');
+    const result = validateInteractivePayload(request.payload);
+    if (!result.ok) throw new MetaCloudNotSentError('Invalid interactive prompt');
+    return this.send(buildMetaInteractiveMessage(recipientNumber(request.to), result.value));
   }
 
   async sendRichMedia(request: MetaCloudRichMediaRequest): Promise<MetaCloudSendAccepted> {

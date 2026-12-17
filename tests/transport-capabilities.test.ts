@@ -51,10 +51,12 @@ describe('WA-024 transport capability contract', () => {
     expect(supportsFeature(meta, 'reactions')).toBe(true);
     expect(supportsFeature(meta, 'voice-notes')).toBe(true);
     expect(supportsFeature(meta, 'group-messaging')).toBe(false);
+    expect(supportsFeature(meta, 'interactive')).toBe(true);
     expect(supportsFeature(meta, 'inbound-media')).toBe(true);
     expect(supportsFeature(meta, 'text')).toBe(true);
     expect(supportsFeature(meta, 'receipts')).toBe(true);
     const baileys = transportCapabilities('baileys');
+    expect(supportsFeature(baileys, 'interactive')).toBe(false);
     expect(supportsFeature(baileys, 'reactions')).toBe(true);
     expect(supportsFeature(baileys, 'voice-notes')).toBe(true);
     expect(supportsFeature(baileys, 'inbound-media')).toBe(true);

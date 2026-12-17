@@ -1,3 +1,4 @@
+import { validateInteractivePayload } from '../domain/interactive-message';
 import { secureHeaders } from 'hono/secure-headers';
 import { createHash } from 'node:crypto';
 import { decodeAssistantSettings, isVoiceProfile } from '../domain/assistant-settings';
@@ -1311,6 +1312,48 @@ export function createApiServer(deps: ApiDependencies): Hono {
           return { status: 409, body: { error: msg, code: 'idempotency_conflict' }, store: false };
         }
         return { status: 500, body: { error: msg } };
+      }
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  app.post('/api/chats/:chatId/interactive', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    const service = getDelivery();
+    if (!service.interactiveAvailable) return c.json({ error: 'Meta interactive delivery unavailable' }, 503);
+    const chatId = c.req.param('chatId');
+    if (!/^\d{5,20}@s\.whatsapp\.net$/.test(chatId)) return c.json({ error: 'A direct phone chat is required' }, 400);
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || Object.keys(body).some((key) => key !== 'payload')) {
+      return c.json({ error: 'Only an interactive payload is accepted' }, 400);
+    }
+    const validated = validateInteractivePayload(body.payload);
+    if (!validated.ok) return c.json({ error: 'Invalid interactive payload', fields: validated.errors }, 400);
+    const keyInfo = normalizeIdempotencyKey(c.req.header('Idempotency-Key'));
+    if (!keyInfo.key || keyInfo.invalid) return c.json({ error: 'A valid Idempotency-Key is required' }, 400);
+    const scope = `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/interactive`;
+    const sourceId = 'interactive:' + createHash('sha256').update(JSON.stringify([scope, keyInfo.key])).digest('hex');
+    const outcome = await runIdempotent(idempotency, {
+      scope, key: keyInfo.key, invalidKey: keyInfo.invalid, identity: { chatId, payload: validated.value },
+      chatId, route: 'POST /api/chats/:chatId/interactive'
+    }, async () => {
+      try {
+        const { intent, message } = await service.sendOwnerInteractive({ chatId, sourceId, payload: validated.value });
+        const success = ['accepted', 'delivered', 'read'].includes(intent.state);
+        supersedeHeldDraftsAfterHumanSend(chatId, intent.state, intent.createdAt);
+        return {
+          status: success ? 200 : intent.state === 'failed' ? 409 : 202,
+          body: { success, state: intent.state, intentId: intent.id, message,
+            needsReconciliation: intent.state === 'uncertain' }
+        };
+      } catch (error) {
+        if (error instanceof Error && error.name === 'SendIntentConflictError') {
+          return { status: 409, body: { error: 'Idempotency conflict', code: 'idempotency_conflict' }, store: false };
+        }
+        if (error instanceof Error && error.name === 'RecipientBindingChangedError') {
+          return { status: 409, body: { error: 'Current recipient identity is unavailable' }, store: false };
+        }
+        return { status: 500, body: { error: 'Unable to send interactive prompt' } };
       }
     });
     return respondIdempotent(c, outcome, 'dashboard');

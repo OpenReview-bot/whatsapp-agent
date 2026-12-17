@@ -745,3 +745,31 @@ describe('Meta explainer coverage on every Graph surface (#413 max pass)', () =>
     expect(JSON.stringify(events)).not.toContain('raw text');
   });
 });
+
+describe('interactive reply transport boundary', () => {
+  const payload = { kind: 'buttons', body: 'Pick one', buttons: [{id: 'one', title: 'One'}] } as const;
+  test('sends one validated native prompt and refuses invalid input before network', async () => {
+    const { fetcher, calls } = fakeFetch();
+    const api = client({ fetcher });
+    expect(await api.sendInteractive({ to: recipient, payload, lastInboundAtMs: fixedNow - 1000 })).toEqual({ messageId: nativeId });
+    expect(bodyOf(calls[0])).toMatchObject({to: recipient, type: 'interactive', interactive: {type: 'button', action: {buttons: [{type: 'reply', reply: {id: 'one', title: 'One'}}]}}});
+    await rejects(api.sendInteractive({ to: recipient, payload: { ...payload, buttons: [] }, lastInboundAtMs: fixedNow - 1000 }), MetaCloudNotSentError);
+    await rejects(api.sendInteractive({ to: recipient, payload, lastInboundAtMs: fixedNow - 86_400_000 }), MetaCloudNotSentError);
+    expect(calls).toHaveLength(1);
+  });
+
+  test('only delivers a typed native selection when the signed payload names the originating prompt', async () => {
+    const events: MetaCloudWebhookEvent[] = [];
+    const api = client({ onEvent: (event) => { events.push(event); } });
+    const message = {id: nativeId, from: recipient, timestamp: String(fixedNow / 1000), type: 'interactive',
+      interactive: {type: 'button_reply', button_reply: {id: 'one', title: 'One'}}};
+    const quoted = {...message, context: {id: 'wamid.prompt'}};
+    const rejected = await api.handleWebhookPost(signedWebhook(envelope({ messages: [quoted] }), 'invalid-secret'));
+    expect(rejected.status).toBe(401);
+    expect(events).toHaveLength(0);
+    await api.handleWebhookPost(signedWebhook(envelope({ messages: [message, { ...quoted, id: 'wamid.quoted' }, { ...quoted, id: 'wamid.other', interactive: { type: 'button_reply', button_reply: { id: ' one', title: 'One' } } }] })));
+    expect(events.map(e => e.kind)).toEqual(['unsupported_content', 'interactive_reply', 'unsupported_content']);
+    expect(events[1]).toMatchObject({chatId, nativeMessageId: 'wamid.quoted', quotedMessageId: 'wamid.prompt',
+      tap: {tapKind: 'button_reply', selectedId: 'one', selectedTitle: 'One'}});
+  });
+});
