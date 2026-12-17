@@ -407,6 +407,85 @@ describe('S01 receipt correlation and deliberate retries', () => {
 });
 
 describe('S01 durable recovery', () => {
+  for (const cancel of [true, false]) {
+    it(`honors cancellation ${cancel} after a newer customer message and SQLite restart (#332)`, async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'wa-withdraw-recovery-'));
+    const dbPath = join(directory, 'messages.sqlite');
+    let memory: MemoryStore | undefined;
+    try {
+      const chatId = input().chatId;
+      const now = Date.now();
+      const sends: string[] = [];
+      const sender = async (_chatId: string, text: string) => {
+        sends.push(text);
+        return { messageId: `native-${sends.length}` };
+      };
+      memory = new MemoryStore({ dataDir: ':memory:', dbPath });
+      memory.setChatMode(chatId, 'autopilot');
+      memory.saveInboundMessageWithJob({ id: 'question', chatId, sender: chatId, text: 'question', timestamp: now - 2000, isFromMe: false, type: 'text' }, { createJob: true });
+      const answeredIngress = memory.getInboundJobLedger().answeredIngress(chatId, ['question']);
+      const service = new SendIntentService({ memoryStore: memory, sendText: sender });
+      const batch = await service.createTextBatch(['first', 'second', 'third'].map((text, i) => input({
+        sourceKind: 'autopilot', sourceId: `turn:part-${i + 1}-of-3`, text,
+        replyToMessageId: i === 0 ? 'question' : undefined, answeredIngress
+      })));
+      const [first, second, third] = batch.map(item => item.intent);
+      if (!first || !second || !third) throw new Error('Expected three bubbles');
+      expect((await service.dispatch(first.id)).intent.state).toBe('accepted');
+      memory.saveInboundMessageWithJob({ id: 'newer', chatId, sender: chatId, text: 'changed question', timestamp: now - 2000, isFromMe: false, type: 'text' }, { createJob: true });
+      memory.close();
+      memory = new MemoryStore({ dataDir: ':memory:', dbPath });
+      const recovered = new SendIntentService({
+        memoryStore: memory, sendText: sender, cancelOnNewMessage: () => cancel ? 'remaining_bubbles' : 'never'
+      });
+      await recovered.dispatchDue(Date.now() + 1000);
+      expect(sends).toEqual(cancel ? ['first'] : ['first', 'second', 'third']);
+      expect(memory.getSendLedger().getIntent(second.id)?.state).toBe(cancel ? 'superseded' : 'accepted');
+      expect(memory.getSendLedger().getIntent(third.id)?.state).toBe(cancel ? 'superseded' : 'accepted');
+      expect(memory.getSendLedger().due(Date.now() + 1000)).toHaveLength(0);
+    } finally {
+      memory?.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+  }
+
+  it('withdraws a prepared bubble when a distinct message is admitted during pacing', async () => {
+    const memory = new MemoryStore({ dbPath: ':memory:', dataDir: ':memory:' });
+    try {
+      const chatId = input().chatId;
+      const now = Date.now();
+      const add = (id: string, timestamp: number) => memory.saveInboundMessageWithJob({
+        id, chatId, sender: chatId, text: id, timestamp, isFromMe: false, type: 'text'
+      }, { createJob: true });
+      memory.setChatMode(chatId, 'autopilot');
+      add('burst-a', now);
+      add('burst-b', now - 1000);
+      const answeredIngress = memory.getInboundJobLedger().answeredIngress(chatId, ['burst-a', 'burst-b']);
+      const sent: string[] = [];
+      const service = new SendIntentService({
+        memoryStore: memory,
+        sendText: async (_target, text) => { sent.push(text); return { messageId: 'first-native' }; },
+        prepareText: async (intent) => {
+          if (intent.batchOrdinal === 1) add('new-during-pacing', now - 1000);
+        },
+      });
+      const batch = await service.createTextBatch(['first', 'second'].map((text, index) => input({
+        sourceKind: 'autopilot', sourceId: `turn:part-${index + 1}-of-2`, text, answeredIngress,
+        replyToMessageId: index === 0 ? 'burst-b' : undefined
+      })));
+      const [first, second] = batch.map((item) => item.intent);
+      if (!first || !second) throw new Error('Expected two bubbles');
+      expect((await service.dispatch(first.id)).intent.state).toBe('accepted');
+      const stopped = await service.dispatch(second.id);
+      expect(stopped.intent.state).toBe('superseded');
+      expect(sent).toEqual(['first']);
+      expect(memory.getSendLedger().recentNetworkStarts(chatId, 0).map((row) => row.intent.id)).toEqual([first.id]);
+    } finally {
+      memory.close();
+    }
+  });
+
   it('keeps an uncertain send and its audit history after a SQLite restart', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'wa-send-ledger-'));
     const dbPath = join(directory, 'messages.sqlite');

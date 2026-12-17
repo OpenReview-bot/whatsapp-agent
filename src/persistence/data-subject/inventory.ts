@@ -103,6 +103,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // #419: lifecycle audit rows about one conversation (status, assignment, response times).
   conversation_lifecycle_events: { kind: 'contact', columns: cols('chat_id') },
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
+  inbound_job_clock: none('A single monotonic integer; no contact identifiers or messages'),
   webhook_archive_contacts: { kind: 'contact', columns: cols('chat_id') },
   webhook_archive: {
     kind: 'contact',

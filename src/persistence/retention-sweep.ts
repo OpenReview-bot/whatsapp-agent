@@ -115,7 +115,7 @@ interface TableSweepDef {
   readonly countDelete: (db: Database, cutoffs: RetentionCutoffs, now: number) => number;
 }
 
-const TERMINAL_SEND_STATES = "('accepted', 'delivered', 'read', 'failed')";
+const TERMINAL_SEND_STATES = "('accepted', 'delivered', 'read', 'failed', 'superseded')";
 const LIVE_SEND_STATES = "('queued', 'attempting', 'uncertain')";
 const DELIVERY_ERROR_KEEP_CHARS = 512;
 const RECEIPT_WRITER_TTL_MS = 86_400_000;

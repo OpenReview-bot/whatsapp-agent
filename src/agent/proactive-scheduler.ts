@@ -49,7 +49,7 @@ export interface ProactiveEligibility extends FollowUpEvaluation {
   };
 }
 
-export type ProactiveDeliveryState = 'queued' | 'attempting' | 'accepted' | 'delivered' | 'read' | 'uncertain' | 'failed';
+export type ProactiveDeliveryState = 'queued' | 'attempting' | 'accepted' | 'delivered' | 'read' | 'uncertain' | 'failed' | 'superseded';
 
 export interface ProactiveIntentResult {
   intentId: string;
