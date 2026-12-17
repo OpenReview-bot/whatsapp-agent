@@ -92,6 +92,19 @@ describe('CRM Engine & Routes (wacrm-inspired)', () => {
     expect(first).toMatchObject({ usageCount: 1 });
   });
 
+  test('contact import rejects a body larger than its documented budget', async () => {
+    const store = createTestStore();
+    try {
+      const response = await createTestApp(store).request('/api/crm/contacts/import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ csv: 'phone,name\n', padding: ' '.repeat(4 * 1024 * 1024) })
+      });
+      expect(response.status).toBe(413);
+      expect(store.listDossiers()).toEqual([]);
+    } finally { store.close(); }
+  });
+
   test('Contact tagging, stage filtering, and formula-safe CSV import/export', async () => {
     const store = createTestStore();
     const app = createTestApp(store);

@@ -1,12 +1,18 @@
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
 import type { Context, Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { getConnInfo } from 'hono/bun';
+import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
+import { isRecord } from '../mcp/records';
 import { hashChatId, logEvent } from '../observability/safe-log';
 import { evaluateHostPinning, resolveCookieSecure, resolveHostPinningConfig, type HostPinningConfig } from './host-pinning';
 
 const SESSION_COOKIE = 'wa_owner_session';
 const SESSION_SECONDS = 12 * 60 * 60;
+const SESSION_IDLE_MS = 2 * 60 * 60_000;
+const MAX_SESSIONS = 64;
+const LOGIN_BODY_LIMIT = 4096;
 // Non-secret UI epoch: independent randomness from the cookie, never accepted as proof of access.
 const SESSION_EPOCH_SPACE = 2 ** 21;
 const SESSION_EPOCH_BASE = randomInt(0, 2 ** 32) * SESSION_EPOCH_SPACE;
@@ -20,8 +26,6 @@ const MAX_BACKOFF_MS = 5 * 60_000;
 interface LoginFailures { count: number; lastFailure: number; blockedUntil: number }
 
 function loginPeer(c: Context): string {
-  // Only trust the actual transport peer. Forwarded headers are caller input
-  // unless a deployment separately establishes a trusted proxy boundary.
   try {
     return getConnInfo(c).remote.address ?? 'unknown';
   } catch {
@@ -29,7 +33,37 @@ function loginPeer(c: Context): string {
   }
 }
 
-interface BrowserSession { expiresAt: number; epoch: number }
+function canonicalIp(address: string): string | undefined {
+  const version = isIP(address);
+  if (!version || address.includes('%')) return undefined;
+  if (version === 4) return address;
+  const mappedIpv4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)?.[1];
+  if (mappedIpv4 && isIP(mappedIpv4) === 4) return mappedIpv4;
+  return new URL(`http://[${address}]/`).hostname.slice(1, -1);
+}
+
+export function readTrustedLoginProxies(value: string | undefined): ReadonlySet<string> {
+  const peers = new Set<string>();
+  for (const item of (value ?? '').split(',')) {
+    const address = canonicalIp(item.trim());
+    if (address) peers.add(address);
+  }
+  return peers;
+}
+
+/** The configured proxy must append the actual adjacent client address or overwrite the header. */
+export function dashboardLoginPeer(transportPeer: string, forwardedFor: string | undefined, trustedProxies: ReadonlySet<string>): string {
+  const peer = canonicalIp(transportPeer) ?? transportPeer;
+  if (!trustedProxies.has(peer) || !forwardedFor || forwardedFor.length > 1024) return peer;
+  const adjacent = forwardedFor.slice(forwardedFor.lastIndexOf(',') + 1).trim();
+  return canonicalIp(adjacent) ?? peer;
+}
+
+interface BrowserSession { expiresAt: number; lastSeenAt: number; epoch: number }
+
+function isLiveSession(session: BrowserSession, now: number): boolean {
+  return now < session.expiresAt && now - session.lastSeenAt < SESSION_IDLE_MS;
+}
 
 export interface DashboardAuth {
   (context: Context): boolean;
@@ -94,6 +128,7 @@ export function isAppLocalOwner(app: Hono): boolean {
 
 export function registerDashboardAuth(app: Hono, token: string, hostPinning?: HostPinningConfig): DashboardAuth {
   const pinning = hostPinning ?? resolveHostPinningConfig(process.env, { dashboardToken: token });
+  const trustedLoginProxies = readTrustedLoginProxies(process.env.AGENT_DASHBOARD_TRUSTED_PROXY);
   const sessions = new Map<string, BrowserSession>();
   const verifiedOwners = new WeakSet<Context>();
   const loginFailures = new Map<string, LoginFailures>();
@@ -138,10 +173,12 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
     if (!cookie) return undefined;
     const session = sessions.get(cookie);
     if (!session) return undefined;
-    if (session.expiresAt <= Date.now()) {
+    const now = Date.now();
+    if (!isLiveSession(session, now)) {
       sessions.delete(cookie);
       return undefined;
     }
+    session.lastSeenAt = Math.max(session.lastSeenAt, now);
     return session;
   }
 
@@ -166,20 +203,26 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
   app.post('/api/auth/session', async (c) => {
     c.header('Cache-Control', 'no-store');
     if (!token) return c.json({ authenticated: true });
-    const peer = loginPeer(c);
+    const peer = dashboardLoginPeer(loginPeer(c), c.req.header('x-forwarded-for'), trustedLoginProxies);
     const throttled = (seconds: number) => {
       c.header('Retry-After', String(seconds));
       return c.json({ error: 'Too many login attempts. Try again later.' }, 429);
     };
     const initialRetry = retryAfter(peer, Date.now());
     if (initialRetry > 0) return throttled(initialRetry);
-    const payload = await c.req.json().catch(() => null);
+    let payload: unknown;
+    try {
+      payload = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, LOGIN_BODY_LIMIT));
+    } catch (err) {
+      if (err instanceof MediaTooLargeError) return c.json({ error: 'Login request too large' }, 413);
+      payload = null;
+    }
     // Recheck after the asynchronous body read, so concurrent requests cannot
     // all pass the threshold before recording their failed attempts.
     const now = Date.now();
     const retry = retryAfter(peer, now);
     if (retry > 0) return throttled(retry);
-    if (!payload || typeof payload.token !== 'string' || payload.token.length > 512 ||
+    if (!isRecord(payload) || typeof payload.token !== 'string' || payload.token.length > 512 ||
         !matchesToken(payload.token, token)) {
       recordFailure(peer, now);
       return c.json({ error: 'Invalid owner access token' }, 401);
@@ -190,17 +233,19 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
       c.header('Cache-Control', 'no-store');
       return c.json({ error: 'Owner session unavailable' }, 503);
     }
+    let leastRecent: { id: string; at: number } | undefined;
     for (const [id, current] of sessions) {
-      if (current.expiresAt <= Date.now()) sessions.delete(id);
+      if (!isLiveSession(current, now)) {
+        sessions.delete(id);
+      } else if (!leastRecent || current.lastSeenAt < leastRecent.at) {
+        leastRecent = { id, at: current.lastSeenAt };
+      }
     }
-    if (sessions.size >= 64) {
-      const oldestKey = sessions.keys().next().value;
-      if (oldestKey !== undefined) sessions.delete(oldestKey);
-    }
+    if (sessions.size >= MAX_SESSIONS && leastRecent) sessions.delete(leastRecent.id);
 
     const sessionId = crypto.randomUUID();
     const epoch = SESSION_EPOCH_BASE + ++sessionEpochSequence;
-    sessions.set(sessionId, { expiresAt: Date.now() + SESSION_SECONDS * 1000, epoch });
+    sessions.set(sessionId, { expiresAt: now + SESSION_SECONDS * 1000, lastSeenAt: now, epoch });
     setCookie(c, SESSION_COOKIE, sessionId, {
       httpOnly: true,
       sameSite: 'Strict',
