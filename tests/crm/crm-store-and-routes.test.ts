@@ -192,7 +192,7 @@ describe('CRM Engine & Routes (wacrm-inspired)', () => {
       const app = createTestApp(store);
       const response = await app.request('/api/crm/contacts/import', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ csv: 'phone,name\n+201001234567,First\n00201001234567,Second\n201001234567@lid,Separate' })
+        body: JSON.stringify({ csv: 'phone,name\n+201001234567,First\n٠٠٢٠١٠٠١٢٣٤٥٦٧,Second\n201001234567@lid,Separate' })
       });
       expect(response.status).toBe(200);
       const duplicate = { requestedChatId: canonical, existingChatIds: [legacy] };
