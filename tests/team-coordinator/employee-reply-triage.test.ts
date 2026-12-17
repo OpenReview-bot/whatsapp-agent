@@ -118,7 +118,9 @@ describe('employee reply triage (#306)', () => {
 
       f.store.updateFollowUpThreadState(EMPLOYEE, { state: 'pending', etaAt: null, checkInSentAt: null, nextNudgeAt: Date.now() + 60_000 });
       await f.reply('ok');
-      expect(f.store.getFollowUpThread(EMPLOYEE)).toMatchObject({ state: 'replied', nextNudgeAt: null });
+      const replied = f.store.getFollowUpThread(EMPLOYEE);
+      expect(replied).toMatchObject({ state: 'replied' });
+      expect(replied?.nextNudgeAt).toBeGreaterThan(Date.now() + 60_000);
     } finally {
       f.store.close();
     }
@@ -396,8 +398,8 @@ describe('reply routing schema (#306)', () => {
         store.close();
       }
       const check = new Database(join(dir, 'executive-ceo.sqlite'));
-      // Later migrations (#295, #308, #250, CEO reminders, roster context, digest window) run on top of it too.
-      expect(readSchemaVersions(check)).toEqual([{ store: 'executive', version: 8 }]);
+      // Later migrations (#295, #308, #250, CEO reminders, roster context, digest window, follow-up dispositions) run on top of it too.
+      expect(readSchemaVersions(check)).toEqual([{ store: 'executive', version: 9 }]);
       check.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
