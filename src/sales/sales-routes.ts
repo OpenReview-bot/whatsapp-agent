@@ -16,6 +16,7 @@ import {
   type SalesPipelineStore
 } from './pipeline-store';
 import type { SalesAgent } from './sales-agent';
+import type { ProposalStore } from './proposal-store';
 import { isLossCategory } from './pipeline-intelligence';
 import {
   isFeedFormat,
@@ -80,6 +81,8 @@ export function registerSalesRoutes(
     salesAgent?: SalesAgent;
     /** #464: store orders + webhook intake; absent in runtimes without the orders store. */
     orders?: SalesOrdersStore;
+    /** #462: commercial proposals; absent in runtimes without the proposal store. */
+    proposals?: ProposalStore;
   }
 ): void {
   app.get('/api/brands/:brandId/sales/config', (c) => {
@@ -223,6 +226,25 @@ export function registerSalesRoutes(
     const brandId = c.req.param('brandId');
     if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
     return c.json(deps.pipeline.getIntelligence(brandId));
+  });
+
+  // #462: the proposal list and one proposal with its version chain. Rendering, sending and
+  // decisions are later slices; nothing here mutates a proposal.
+  app.get('/api/brands/:brandId/sales/proposals', (c) => {
+    const brandId = c.req.param('brandId');
+    if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
+    if (!deps.proposals) return c.json({ error: 'Proposals are not available in this runtime' }, 503);
+    return c.json({ proposals: deps.proposals.listProposals(brandId) });
+  });
+
+  app.get('/api/brands/:brandId/sales/proposals/:proposalId', (c) => {
+    const brandId = c.req.param('brandId');
+    const proposalId = c.req.param('proposalId');
+    if (!validBrand(brandId) || !validChat(proposalId)) return c.json({ error: 'Invalid proposal identity' }, 400);
+    if (!deps.proposals) return c.json({ error: 'Proposals are not available in this runtime' }, 503);
+    const proposal = deps.proposals.getProposal(proposalId);
+    if (!proposal || proposal.brandId !== brandId) return c.json({ error: 'Proposal not found' }, 404);
+    return c.json({ proposal, versions: deps.proposals.versions(brandId, proposal.number) });
   });
 
   app.get('/api/brands/:brandId/sales/pipeline/settings', (c) => {
