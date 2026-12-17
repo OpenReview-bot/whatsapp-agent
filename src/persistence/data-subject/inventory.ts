@@ -210,6 +210,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   store_erased_order_keys: none('keyed order digests kept to prevent reimport; no order or contact fields'),
   store_webhook_events: { kind: 'contact', columns: [{ name: 'chat_id' }, { name: 'phone', phone: true }] },
   sales_orders: { kind: 'contact', columns: [{ name: 'chat_id' }, { name: 'phone', phone: true }] },
+  // attribution.sqlite
+  attribution_touches: { kind: 'contact', columns: cols('chat_id') },
+  attribution_secret: none('private key for attribution proof hashes'),
   // other stores
   rsi_transitions: { kind: 'contact', columns: cols('chat_id') },
   rsi_generations: none('self-improvement generations, with no chat id'),

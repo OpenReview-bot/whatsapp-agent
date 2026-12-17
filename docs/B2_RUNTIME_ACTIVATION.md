@@ -120,3 +120,21 @@ calendar synchronization, or customer messages are enabled.
 Reservation records use the same SQLite file and contact export/erasure
 workflow as the conversation. Availability is local only; do not use it as
 proof that an external calendar is free.
+
+### Local click attribution
+
+Capture is off by default. To retain recent Click-to-WhatsApp attribution for
+one installation, set `WA_META_ATTRIBUTION_BRAND_ID` to its configured brand
+ID in Meta Cloud mode. Capture reads only signed, matching-account inbound
+text and media events. It stores bounded click/campaign identifiers, not ad
+creative or the referral URL, and suppresses duplicate clicks. A local
+retention sweep removes touches after 30 days; contact export and erasure
+also cover them. Capture does not send conversions or prove the customer's
+consent to a follow-up. The local integrity checksum does not replace
+the webhook provenance.
+
+With capture enabled, an authenticated dashboard owner can read local
+aggregates at `GET /api/sales/attribution/:brandId` for that brand.
+The report covers the latest 500 deal rows and labels amounts as reported
+deal value, not settled revenue. It includes no chat or click IDs. Campaign
+data is not added to model prompts and nothing is uploaded to ad platforms.
