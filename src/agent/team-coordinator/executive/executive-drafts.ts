@@ -1,5 +1,5 @@
 import type { MemoryStore } from '../../../domain/memory-store';
-import type { CeoExecutiveSettingsStore } from './ceo-settings';
+import type { CeoExecutiveSettingsStore, CeoFollowUpThread } from './ceo-settings';
 import type { AgentDraft, ChatMessage, ExecutiveDraftOrigin } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
 import { defaultArabicNormalizer } from '../../../domain/arabic-normalizer';
@@ -29,9 +29,16 @@ export function startSentCommandFollowUps(deps: {
   store: Pick<CeoExecutiveSettingsStore, 'syncPendingCommands'>;
   memoryStore: Pick<MemoryStore, 'getDraftOutcome'>;
   publishSse: (event: SSEEventType, data: unknown) => void;
+  /** #304: approval mode sends the contract briefing when the draft goes out, not into the draft. */
+  sendContractBriefing?: (thread: CeoFollowUpThread) => Promise<void>;
 }): void {
   for (const thread of deps.store.syncPendingCommands((draftId) => deps.memoryStore.getDraftOutcome(draftId))) {
     deps.publishSse('chat_updated', { chatId: thread.chatId });
+    if (thread.contract && deps.sendContractBriefing) {
+      void deps.sendContractBriefing(thread).catch(() => {
+        // The follow-up is already recorded; a briefing that fails to send is logged by the caller.
+      });
+    }
   }
 }
 

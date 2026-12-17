@@ -4,6 +4,7 @@ import type { MemoryStore } from '../../../domain/memory-store';
 import type { ChatMessage } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
 import { isRecord } from '../../../domain/sqlite-values';
+import { contractBriefingLogicalId, renderContractBriefing } from './contract-briefing';
 import { describeRosterMember, firstIntervalMinutes, normalizePhoneDigits, type CeoExecutiveSettingsStore, type CeoFollowUpThread, type DelegationContract, type FollowUpThreadState } from './ceo-settings';
 import { classifyEmployeeReply, type ClassifiedEmployeeReply } from './reply-classifier';
 import { isAcknowledgementOnly, messagesCeoNow, routeEmployeeReply, type ReplyRouting, type ReplyRoutingReason } from './reply-triage';
@@ -259,7 +260,13 @@ export class CeoCommandHandler {
 
   async tryHandle(message: ChatMessage): Promise<DecisionResult | null> {
     if (message.isFromMe) return null;
-    startSentCommandFollowUps(this.deps);
+    // #304: in approval mode the contract goes out when the draft does, as its own system message.
+    startSentCommandFollowUps({
+      ...this.deps,
+      sendContractBriefing: (thread) => this.sendContractBriefing(thread).catch((err: unknown) => {
+        logEvent('warn', 'executive_contract_briefing_failed', { error: describeErrorDetail(err) });
+      }),
+    });
     if (!this.deps.store.isVerifiedCeoSender(message.sender)) return this.handleStaffMessage(message);
     if ((message.type !== 'text' && message.type !== 'audio') || !message.text.trim()) return null;
 
@@ -579,8 +586,13 @@ export class CeoCommandHandler {
     }
     try {
       const task = { chatId: targetChatId, employeeName: resolvedName ?? null, taskSummary, ceoChatId: message.chatId };
-      if (contract) this.deps.store.recordDirectDelegation({ ...task, commandId, contract });
-      else this.deps.store.upsertFollowUpThread(task);
+      if (contract) {
+        const thread = this.deps.store.recordDirectDelegation({ ...task, commandId, contract });
+        // #304: the CEO's message stays exactly his; the contract follows as its own system message.
+        if (thread) await this.sendContractBriefing(thread).catch((err: unknown) => {
+          logEvent('warn', 'executive_contract_briefing_failed', { error: describeErrorDetail(err) });
+        });
+      } else this.deps.store.upsertFollowUpThread(task);
     } catch (err) {
       logEvent('warn', 'executive_followup_not_recorded', { error: describeErrorDetail(err) });
       return buildReplyDecision(`الرسالة لـ ${employeeLabel} اتبعتت، لكن ما قدرتش أسجل المتابعة.`);
@@ -590,6 +602,21 @@ export class CeoCommandHandler {
       `${asVoice ? '🎙️ تم إرسال فويس نوت' : '✅ تم إرسال الرسالة'} لـ ${employeeLabel} مباشرة:\n\n"${messageToSend}"\n\nوأنا متابع معاه الردود أول ما يرد.`
     );
 
+  }
+
+  /**
+   * #304: sends the contract as its own message, attributed to the system. Never merged into the
+   * CEO's words, and named by task so a retry cannot send it twice.
+   */
+  private async sendContractBriefing(thread: CeoFollowUpThread): Promise<void> {
+    const contract = thread.contract;
+    if (!contract) return;
+    const settings = this.deps.store.getSettings();
+    await this.deps.sendDirectMessage(
+      thread.chatId,
+      renderContractBriefing(contract, { locale: settings.messageLocale, timeZone: settings.timeZone }),
+      contractBriefingLogicalId(thread.chatId, thread.taskKey)
+    );
   }
 
   private async decideCompletionClaim(decision: VerificationDecision, message: ChatMessage): Promise<DecisionResult> {
