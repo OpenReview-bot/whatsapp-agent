@@ -141,6 +141,7 @@ export function evaluatePermission(
 export interface McpToolPermissionInput {
   agentMode: AgentMode;
   risk: 'readOnly' | 'mutating';
+  /** true: always hold. false: the server config opted this tool out by name. Absent: fail closed. */
   requiresHumanApproval?: boolean;
   /** #439: 'customer' on customer-triggered turns; owner turns keep the legacy read policy. */
   lane?: 'customer' | 'owner';
@@ -163,28 +164,32 @@ export function evaluateMcpToolPermission(input: McpToolPermissionInput): McpToo
   }
 
   if (input.risk === 'readOnly') {
-    // #439: in a customer-triggered turn a read executes silently only when it is
-    // proven chat-scoped or public catalog data. Brand-global and unproven reads
-    // hold for owner approval; excluded reads are denied outright.
+    if (input.lane === 'customer' && input.readScope === 'excluded') {
+      return { decision: 'deny', reason: 'customer_lane_read_excluded' };
+    }
+    if (input.requiresHumanApproval === true) {
+      return { decision: 'require_approval', reason: 'tool_requires_human_approval' };
+    }
     if (input.lane === 'customer') {
       if (input.readScope === 'chat_scoped' || input.readScope === 'public_catalog') {
         return { decision: 'execute', reason: 'customer_lane_scoped_read_allowed' };
-      }
-      if (input.readScope === 'excluded') {
-        return { decision: 'deny', reason: 'customer_lane_read_excluded' };
       }
       return { decision: 'require_approval', reason: 'customer_lane_read_requires_approval' };
     }
     return { decision: 'execute', reason: 'readonly_tool_allowed' };
   }
 
-  // Mutating or unknown tools require human approval in copilot mode or when explicitly flagged.
+  // Copilot cannot opt out of write approval.
   if (input.agentMode === 'copilot') {
     return { decision: 'require_approval', reason: 'copilot_mutating_approval_required' };
   }
 
-  if (input.requiresHumanApproval) {
-    return { decision: 'require_approval', reason: 'tool_requires_human_approval' };
+  // An external write can run on autopilot only after a per-tool config opt-out.
+  if (input.requiresHumanApproval !== false) {
+    return {
+      decision: 'require_approval',
+      reason: input.requiresHumanApproval === true ? 'tool_requires_human_approval' : 'mutating_tool_requires_approval_by_default'
+    };
   }
 
   return { decision: 'execute', reason: 'autopilot_mutating_allowed' };
