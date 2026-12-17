@@ -6,6 +6,7 @@ import type { CeoExecutiveSettings, CeoExecutiveSettingsStore, CeoFollowUpThread
 import { isInsideWorkingHours, zonedSlot } from '../../../domain/zoned-time';
 import { decideDueNudge } from './nudge-disposition';
 import { executiveMessages, type ExecutiveMessages } from './message-templates';
+import { rankDigestItems } from '../../../domain/digest-ranking';
 
 export interface FollowUpAutopilotDeps {
   store: CeoExecutiveSettingsStore;
@@ -528,12 +529,15 @@ export class FollowUpAutopilot {
 
     // #306: replies kept for the digest show here as the classifier's summary and the agreed time.
     const summaries = this.deps.store.latestReplySummaries();
+    // #307: what needs the CEO first, then what is late or nearly late, then the rest - so a stuck item
+    // is not the one cut at five lines.
+    const rankedOpen = rankDigestItems(open, { now: nowMs }).map((entry) => entry.task);
     for (const t of completed) {
       const label = t.employeeName || t.chatId.replace(/@.*/, '');
       const summary = summaries.get(t.taskKey) ?? summaries.get(t.chatId);
       done.push(`• ${label}: ${t.taskSummary}${summary ? ` · ${summary}` : ''}`);
     }
-    for (const t of open) {
+    for (const t of rankedOpen) {
       const label = t.employeeName || t.chatId.replace(/@.*/, '');
       const etaSlot = t.state === 'eta_committed' && t.etaAt !== null ? zonedSlot(t.etaAt, settings.timeZone) : null;
       const eta = etaSlot ? ` · ⏱️ ${etaSlot.dateKey === dateKey ? etaSlot.hhmm : `${etaSlot.dateKey} ${etaSlot.hhmm}`}` : '';
