@@ -47,6 +47,15 @@ export interface WhatsAppReactionEvent {
   fromMe: boolean;
 }
 
+/** #451: transport liveness facts consumed by mute detection and readiness. */
+export interface TransportLiveness {
+  state: PairingState['state'];
+  stateChangedAt: number;
+  connectedAt: number | null;
+  lastInboundAt: number | null;
+  lastReceiptAt: number | null;
+}
+
 export interface WhatsAppMessageStatusEvent {
   chatId: string;
   messageId: string;
@@ -319,6 +328,13 @@ export class WhatsAppSocketClient {
     state: 'disconnected',
     updatedAt: Date.now()
   };
+  // #451: transport liveness facts for mute detection. stateChangedAt moves
+  // only when the state value changes (updatedAt also moves on error-only
+  // updates), so stuck-connecting age measures time in state, not noise.
+  private stateChangedAt = Date.now();
+  private connectedAt: number | null = null;
+  private lastInboundAt: number | null = null;
+  private lastReceiptAt: number | null = null;
   private isConnecting = false;
   private isExplicitlyClosed = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -403,6 +419,38 @@ export class WhatsAppSocketClient {
     return { ...this.currentState };
   }
 
+  /** #451: in-memory liveness facts; the durable copies live in TransportHealthStore. */
+  getLiveness(): TransportLiveness {
+    return {
+      state: this.currentState.state,
+      stateChangedAt: this.stateChangedAt,
+      connectedAt: this.currentState.state === 'connected' ? this.connectedAt : null,
+      lastInboundAt: this.lastInboundAt,
+      lastReceiptAt: this.lastReceiptAt,
+    };
+  }
+
+  /**
+   * #451: recycle a silent-dead socket — end the current generation and
+   * reconnect through the normal start machinery, without flushing
+   * credentials (FL-055: a post-pairing session must survive reconnects).
+   * Only a connected or stuck-connecting socket may recycle; QR pairing,
+   * terminal failure and explicit disconnects belong to the owner. Returns
+   * false when a guard refuses, so the watchdog can count the attempt
+   * without pretending a recycle happened.
+   */
+  async recycle(): Promise<boolean> {
+    const state = this.currentState.state;
+    if (state !== 'connected' && state !== 'connecting') return false;
+    if (this.isExplicitlyClosed || this.pendingLogoutPurge ||
+        this.uncertainTeardown || this.uncertainCredentialWrites) return false;
+    if (this.activeStarts > 0 || this.activeTeardowns > 0) return false;
+    if (state === 'connecting' && !this.sock) return false;
+    logEvent('warn', 'whatsapp_socket_recycle', { state });
+    await this.start(undefined, { viaReconnect: true, recycle: true });
+    return true;
+  }
+
   private ensureSessionOwnership(): SessionOwnership {
     return this.sessionOwner ??= SessionOwnership.acquire(this.sessionDir);
   }
@@ -477,6 +525,10 @@ export class WhatsAppSocketClient {
   }
 
   private setState(updates: Partial<PairingState>) {
+    if (updates.state !== undefined && updates.state !== this.currentState.state) {
+      this.stateChangedAt = Date.now();
+      if (updates.state === 'connected') this.connectedAt = this.stateChangedAt;
+    }
     this.currentState = {
       ...this.currentState,
       ...updates,
@@ -499,7 +551,7 @@ export class WhatsAppSocketClient {
   /**
    * Initializes and starts the WhatsApp socket connection with serialization mutex
    */
-  async start(pairingPhoneNumber?: string, options?: { refresh?: boolean; viaReconnect?: boolean }): Promise<void> {
+  async start(pairingPhoneNumber?: string, options?: { refresh?: boolean; viaReconnect?: boolean; recycle?: boolean }): Promise<void> {
     // A deliberate start (UI, pairing request) is a new pairing epoch: retry budgets reset.
     // Timer-driven restarts keep counting so WA-014's bounded budget can actually exhaust.
     if (!options?.viaReconnect) {
@@ -525,7 +577,7 @@ export class WhatsAppSocketClient {
     }
   }
 
-  private async internalStart(pairingPhoneNumber?: string, options?: { refresh?: boolean; viaReconnect?: boolean }): Promise<void> {
+  private async internalStart(pairingPhoneNumber?: string, options?: { refresh?: boolean; viaReconnect?: boolean; recycle?: boolean }): Promise<void> {
     if (this.pendingLogoutPurge) {
       this.setState({ state: 'failed', error: 'Session logout cleanup is still pending' });
       return;
@@ -534,7 +586,9 @@ export class WhatsAppSocketClient {
       this.setState({ state: 'failed', error: 'Previous transport shutdown is still pending; retry after shutdown' });
       return;
     }
-    if (this.isConnecting && !options?.refresh) return;
+    // #451: a watchdog recycle replaces a stuck-connecting socket instead of
+    // deferring to it; unlike refresh it never clears credentials.
+    if (this.isConnecting && !options?.refresh && !options?.recycle) return;
     const generation = ++this.socketGeneration;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -759,6 +813,8 @@ export class WhatsAppSocketClient {
 
 
       const publishStatus = (remoteJid: string, messageId: string, status: NonNullable<ChatMessage['status']>) => {
+        // #451: any receipt is a confirmation that the socket still moves.
+        this.lastReceiptAt = Date.now();
         void this.canonicalizeJid(remoteJid)
           .then((chatId) => this.onMessageStatusCallback?.({ chatId, messageId, status }))
           .catch((error: unknown) => logEvent('warn', 'whatsapp_receipt_jid_unresolved', { error: describeErrorDetail(error) }));
@@ -786,6 +842,11 @@ export class WhatsAppSocketClient {
       // Handle incoming & synced messages (both real-time 'notify' and background 'append')
       sock.ev.on('messages.upsert', async ({ messages, type }) => {
         if (generation !== this.socketGeneration) return;
+        // #451: a real-time upsert proves the inbound channel is alive, even
+        // when every message in it turns out to be unparseable or a status.
+        if (type === 'notify' && messages.some((raw) => raw.key?.remoteJid && raw.key.remoteJid !== 'status@broadcast')) {
+          this.lastInboundAt = Date.now();
+        }
         for (const raw of messages) {
           if (!raw.message) {
             if (raw.messageStubType) {

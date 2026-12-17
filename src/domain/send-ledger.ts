@@ -3,6 +3,7 @@ import { isRecord } from './sqlite-values';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
+import { MUTE_EVIDENCE_HORIZON_MS, isTransportClassFailureCode } from '../transport/mute-signal';
 import type { RecipientBinding } from '../identity/contact-directory';
 import { isTeamSendProvenance, isTeamTextInput, teamApprovalDigest,
   type TeamDeliveryVerifier, type TeamSendProvenance } from '../agent/team-coordinator/delivery';
@@ -885,6 +886,47 @@ export class SendLedger {
         oldestUncertainAgeMs: oldest.at === null ? 0 : Math.max(0, now - readNumber(oldest, 'at'))
       };
     }, 'deferred');
+  }
+
+  /**
+   * #451: mute-watchdog evidence. Unacked sends are intents whose latest
+   * attempt reached the transport (network started) but never produced an
+   * acceptance — still `attempting` past their lease, or `uncertain`. An
+   * `accepted` intent got a native message id from the transport (server
+   * acknowledgement), so it never counts: a recipient phone that is off
+   * leaves sends accepted-but-undelivered, which is not a dead socket.
+   * Transport failures are uncertain attempts whose failure code classifies
+   * as transport/meta-side (the Meta mute variant's evidence).
+   */
+  getMuteEvidence(now = Date.now()): {
+    sends: { sentAt: number; ackLevel: 0 }[];
+    transportFailures: { failedAt: number }[];
+  } {
+    const since = now - MUTE_EVIDENCE_HORIZON_MS;
+    const unacked = this.db.prepare(`
+      SELECT MAX(a.network_started_at) AS sent_at
+      FROM send_intents AS i
+      JOIN send_attempts AS a ON a.intent_id = i.id
+      WHERE i.state IN ('attempting', 'uncertain')
+        AND a.network_started_at IS NOT NULL
+        AND a.network_started_at >= ?
+      GROUP BY i.id
+      ORDER BY sent_at ASC
+      LIMIT 200
+    `).all(since).map(readRow);
+    const failures = this.db.prepare(`
+      SELECT failure_code, finished_at FROM send_attempts
+      WHERE outcome = 'uncertain' AND network_started_at IS NOT NULL
+        AND finished_at IS NOT NULL AND finished_at >= ?
+      ORDER BY finished_at ASC
+      LIMIT 500
+    `).all(since).map(readRow);
+    return {
+      sends: unacked.map((row) => ({ sentAt: readNumber(row, 'sent_at'), ackLevel: 0 as const })),
+      transportFailures: failures
+        .filter((row) => isTransportClassFailureCode(typeof row.failure_code === 'string' ? row.failure_code : undefined))
+        .map((row) => ({ failedAt: readNumber(row, 'finished_at') })),
+    };
   }
 
   getAttempts(id: string): SendAttempt[] {

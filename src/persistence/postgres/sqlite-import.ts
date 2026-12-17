@@ -59,7 +59,13 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // the cutover instead of re-executing writes clients already made.
   table('main', 'idempotency_receipts',
     ['scope','idempotency_key','request_hash','state','status_code','response_json','chat_id','reserved_at','created_at','expires_at'],
-    ['scope','idempotency_key'])
+    ['scope','idempotency_key']),
+  // #451: durable watchdog state migrates with the main store so the recycle
+  // cap and alert dedupe survive a move to PostgreSQL.
+  table('main', 'transport_health',
+    ['id','state','state_changed_at','last_inbound_at','last_receipt_at','alert_active_since','alert_episode_started_at'], ['id']),
+  table('main', 'transport_recycle_attempts',
+    ['id','attempted_at','reason'], ['id'])
 ];
 
 export interface ImportManifest {
@@ -123,7 +129,9 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   engagement_triggers: ['due_at','updated_at'],
   engagement_optouts: ['created_at'],
   agent_evaluations: ['resolved','supported','created_at'],
-  idempotency_receipts: ['status_code','reserved_at','created_at','expires_at']
+  idempotency_receipts: ['status_code','reserved_at','created_at','expires_at'],
+  transport_health: ['id','state_changed_at','last_inbound_at','last_receipt_at','alert_active_since','alert_episode_started_at'],
+  transport_recycle_attempts: ['attempted_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {

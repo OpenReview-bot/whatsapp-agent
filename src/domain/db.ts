@@ -3,7 +3,8 @@ import { EXECUTIVE_DRAFT_PURPOSES } from './types';
 import type { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
+import { addColumnIfMissing, readSchemaVersions, runMigrations, type SchemaVersion } from '../persistence/sqlite/migrations';
+import { TransportHealthStore } from '../transport/transport-health-store';
 import { SendLedger } from './send-ledger';
 import { WebhookArchiveStore } from './webhook-archive';
 import { FoldRepository } from './fold-repository';
@@ -243,6 +244,7 @@ export class SqliteStore {
   private sendLedger: SendLedger;
   private webhookArchive: WebhookArchiveStore;
   private inboundJobLedger: InboundJobLedger;
+  private transportHealth: TransportHealthStore;
   private foldRepository: FoldRepository;
   private enterpriseMemory: EnterpriseMemoryStore;
   private entityGraph: EntityGraphStore;
@@ -271,6 +273,7 @@ export class SqliteStore {
       this.sendLedger = new SendLedger(this.db);
       this.webhookArchive = new WebhookArchiveStore(this.db);
       this.inboundJobLedger = new InboundJobLedger(this.db);
+      this.transportHealth = new TransportHealthStore(this.db);
       this.foldRepository = new FoldRepository(this.db);
       this.enterpriseMemory = new EnterpriseMemoryStore(this.db);
       this.entityGraph = new EntityGraphStore(this.db);
@@ -1023,6 +1026,21 @@ export class SqliteStore {
 
   getInboundJobLedger(): InboundJobLedger {
     return this.inboundJobLedger;
+  }
+
+  getTransportHealthStore(): TransportHealthStore {
+    return this.transportHealth;
+  }
+
+  /**
+   * #451: a real liveness probe — an actual round-trip query plus the
+   * recorded schema versions. Throws when the database cannot answer; the
+   * caller classifies the failure. A database that answers but records no
+   * schema version was never migrated by this app.
+   */
+  probeDatabase(): { schemaVersions: SchemaVersion[] } {
+    this.db.query('SELECT 1').get();
+    return { schemaVersions: readSchemaVersions(this.db) };
   }
 
   getBroadcastStore(): BroadcastStore {

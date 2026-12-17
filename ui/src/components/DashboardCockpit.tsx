@@ -387,6 +387,32 @@ export function DashboardCockpit() {
       }
     });
 
+    // #451: watchdog alert transitions update the connection surface live;
+    // the next status load reconciles the full facts.
+    eventSource.addEventListener('transport_alert', () => {
+      setStatus((prev) => prev ? {
+        ...prev,
+        transportHealth: {
+          mute: true,
+          capability: prev.transportHealth?.capability ?? 'ack',
+          episodeAgeMs: prev.transportHealth?.episodeAgeMs ?? 0,
+          unackedCount: prev.transportHealth?.unackedCount ?? 0,
+          transportFailureCount: prev.transportHealth?.transportFailureCount ?? 0,
+          lastConfirmationAt: prev.transportHealth?.lastConfirmationAt ?? null,
+          stuckConnecting: prev.transportHealth?.stuckConnecting ?? false,
+          recycleAttemptsInWindow: prev.transportHealth?.recycleAttemptsInWindow ?? 0,
+          alertActive: true,
+        },
+      } : prev);
+    });
+
+    eventSource.addEventListener('transport_alert_resolved', () => {
+      setStatus((prev) => prev?.transportHealth ? {
+        ...prev,
+        transportHealth: { ...prev.transportHealth, mute: false, alertActive: false },
+      } : prev);
+    });
+
     eventSource.addEventListener('open', () => {
       syncRef.current.noteStreamOpen();
       if (streamDroppedRef.current) {
@@ -811,8 +837,14 @@ export function DashboardCockpit() {
     },
   ];
 
+  // #451: connected-but-silent must not read as healthy. The watchdog
+  // recycles the socket; while mute lasts (or its alert is active) the
+  // device label says so instead of a plain "Connected".
+  const transportMute = status?.transportHealth?.mute === true || status?.transportHealth?.alertActive === true;
   const deviceStatusLabel =
-    status?.state === 'connected'
+    status?.state === 'connected' && transportMute
+      ? tr('متصل لكن صامت — جارٍ الإصلاح التلقائي', 'Connected but silent — auto-repair running')
+      : status?.state === 'connected'
       ? tr('متصل', 'Connected')
       : status?.state === 'connecting'
       ? tr('جارٍ الاتصال...', 'Connecting...')
@@ -864,9 +896,9 @@ export function DashboardCockpit() {
       icon: <Smartphone size={17} />,
       trailing: (
         <StatusDot
-          variant={status?.state === 'connected' ? 'success' : 'neutral'}
+          variant={status?.state === 'connected' && !transportMute ? 'success' : 'neutral'}
           label={deviceStatusLabel}
-          isPulsing={status?.state === 'connecting'}
+          isPulsing={status?.state === 'connecting' || transportMute}
         />
       ),
       onClick: () => setIsPairingOpen(true),
@@ -887,9 +919,9 @@ export function DashboardCockpit() {
         <button type="button" aria-pressed={language === 'ar'} className={language === 'ar' ? 'is-active' : ''} onClick={() => setLanguage('ar')}>عربي</button>
         <button type="button" aria-pressed={language === 'en'} className={language === 'en' ? 'is-active' : ''} onClick={() => setLanguage('en')}>EN</button>
       </fieldset>
-      <button type="button" className={'wa-connection ' + (status?.state === 'connected' ? 'is-connected' : 'is-disconnected')} onClick={() => setIsPairingOpen(true)} aria-label={tr('حالة ربط واتساب', 'WhatsApp connection status')}>
-        {status?.state === 'connected' ? <Wifi size={16} /> : <WifiOff size={16} />}
-        <span>{status?.state === 'connected' ? tr('متصل', 'Connected') : status?.state === 'connecting' ? tr('جارٍ الاتصال', 'Connecting') : tr('ربط واتساب', 'Link WhatsApp')}</span>
+      <button type="button" className={'wa-connection ' + (status?.state === 'connected' && !transportMute ? 'is-connected' : 'is-disconnected')} onClick={() => setIsPairingOpen(true)} aria-label={tr('حالة ربط واتساب', 'WhatsApp connection status')}>
+        {status?.state === 'connected' && !transportMute ? <Wifi size={16} /> : <WifiOff size={16} />}
+        <span>{status?.state === 'connected' && transportMute ? tr('متصل لكن صامت', 'Connected but silent') : status?.state === 'connected' ? tr('متصل', 'Connected') : status?.state === 'connecting' ? tr('جارٍ الاتصال', 'Connecting') : tr('ربط واتساب', 'Link WhatsApp')}</span>
       </button>
       {ownerAccess.required && (
         <>

@@ -241,6 +241,23 @@ describe('meta accept-before-ack with archive', () => {
     expect(rows[0]?.rawBody).toBe(body);
   });
 
+  test('distinguishes a live delivery from an archive retry for transport liveness', async () => {
+    const store = archiveStore();
+    const body = JSON.stringify(envelope({ messages: [textMessage()] }));
+    const origins: Array<string | undefined> = [];
+    const client = new MetaCloudApi({
+      config, now: () => fixedNow, archive: store,
+      onEvent: (_event, origin?: string) => {
+        origins.push(origin);
+        if (origins.length === 1) throw new Error('synthetic transient failure');
+      },
+    });
+    expect((await client.handleWebhookPost(signedRequest(body))).status).toBe(200);
+    const accepted = must(store.list(10, 'accepted')[0], 'accepted row');
+    expect(await client.replayArchived(accepted.id)).toBe('processed');
+    expect(origins).toEqual(['live', 'archive']);
+  });
+
   test('signature failure leaves a forensic error row and still returns 401', async () => {
     const store = archiveStore();
     const client = archivedClient(store, () => {});

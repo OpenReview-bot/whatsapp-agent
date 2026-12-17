@@ -36,6 +36,14 @@ export interface DoctorProbes {
   storageSize?: () => StorageSizeProbe;
   /** #413: reads Meta phone quality + messaging tier; only consulted in meta-cloud mode with complete variables. */
   metaPhoneHealth?: () => Promise<MetaPhoneHealth>;
+  /** #451: durable transport liveness snapshot; undefined when storage is unavailable. */
+  transportHealth?: () => {
+    state: string;
+    mute: boolean;
+    alertActive: boolean;
+    episodeAgeMs: number;
+    recycleAttemptsInWindow: number;
+  } | undefined;
   /** #417: synced Meta template lifecycle summary; undefined when storage is unavailable. */
   metaTemplateHealth?: () => {
     lastSyncAt?: number;
@@ -273,6 +281,27 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         : { id: 'transport', section: 'live', level: 'fail', label: 'No paired WhatsApp session', detail: 'Run `bun run cli pair`.' });
     } else {
       add({ id: 'transport', section: 'live', level: 'fail', label: `Unknown WHATSAPP_TRANSPORT "${printable(transport)}"`, detail: 'Use baileys or meta-cloud.' });
+    }
+
+    // #451: a saved session can still be silent-dead. The durable watchdog
+    // facts say whether the channel last flowed or is stuck mute; an active
+    // alert means bounded auto-repair already exhausted and a human is due.
+    if (probes.transportHealth) {
+      try {
+        const health = probes.transportHealth();
+        if (health) {
+          const minutes = Math.round(health.episodeAgeMs / 60_000);
+          if (health.alertActive) {
+            add({ id: 'transport-mute', section: 'live', level: 'fail', label: `Transport watchdog alert active: channel silent for ${minutes}m after ${health.recycleAttemptsInWindow} recycle attempt(s)`, detail: 'Check the phone connection and Meta webhook configuration, then restart the app. The alert clears automatically when inbound traffic or receipts resume.' });
+          } else if (health.mute) {
+            add({ id: 'transport-mute', section: 'live', level: 'warn', label: `Channel looks mute: no confirmed message flow for ${minutes}m`, detail: 'The watchdog recycles a mute Baileys socket automatically (bounded). If the app is running, watch /readyz; if it is stopped, this is the last recorded state.' });
+          } else {
+            add({ id: 'transport-mute', section: 'live', level: 'pass', label: `No mute episode recorded (last state ${printable(health.state)})` });
+          }
+        }
+      } catch (err) {
+        add({ id: 'transport-mute', section: 'live', level: 'warn', label: 'Transport health could not be read', detail: printable(err instanceof Error ? err.message : String(err)) });
+      }
     }
 
     const token = probes.env.AGENT_DASHBOARD_TOKEN ?? '';

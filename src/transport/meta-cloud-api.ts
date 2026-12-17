@@ -83,6 +83,8 @@ export interface MetaCloudReactionRequest {
   emoji: string;
   lastInboundAtMs: number;
 }
+export type MetaCloudDeliverySource = 'live' | 'archive';
+
 export type MetaCloudWebhookEvent =
   | { kind: 'receipt'; chatId: string; nativeMessageId: string; status: 'sent' | 'delivered' | 'read' }
   | { kind: 'delivery_failed'; chatId: string; nativeMessageId: string; metaError?: MetaErrorExplanation }
@@ -606,7 +608,7 @@ export class MetaCloudApi {
     config: MetaCloudApiConfig;
     fetch?: typeof fetch;
     now?: () => number;
-    onEvent?: (event: MetaCloudWebhookEvent) => void | Promise<void>;
+    onEvent?: (event: MetaCloudWebhookEvent, source: MetaCloudDeliverySource) => void | Promise<void>;
     /**
      * Durable raw archive. When present, intake is accept-before-ack: the
      * raw body is persisted and accepted before the 200, processing
@@ -1083,7 +1085,7 @@ export class MetaCloudApi {
   }
 
   /** Serialized dispatch so simultaneous retries cannot process an event twice. */
-  private async dispatchEvents(events: MetaCloudWebhookEvent[]): Promise<void> {
+  private async dispatchEvents(events: MetaCloudWebhookEvent[], source: MetaCloudDeliverySource): Promise<void> {
     const previous = this.dispatchTail;
     let release!: () => void;
     this.dispatchTail = new Promise<void>(resolve => { release = resolve; });
@@ -1092,7 +1094,7 @@ export class MetaCloudApi {
       for (const event of events) {
         const key = signedEventKey(event);
         if (this.recentlyHandled.has(key)) continue;
-        await this.options.onEvent?.(event);
+        await this.options.onEvent?.(event, source);
         this.recentlyHandled.set(key, true);
         if (this.recentlyHandled.size > MAX_RECENT_EVENTS) {
           const oldestKey = this.recentlyHandled.keys().next().value;
@@ -1151,7 +1153,7 @@ export class MetaCloudApi {
       return updated?.status === 'dead' ? 'dead' : 'error';
     }
     try {
-      await this.dispatchEvents(parsed.events);
+      await this.dispatchEvents(parsed.events, 'archive');
     } catch (error) {
       const updated = archive.markAttemptFailed(
         id,
@@ -1290,7 +1292,7 @@ export class MetaCloudApi {
     }
 
     try {
-      await this.dispatchEvents(parsed.events);
+      await this.dispatchEvents(parsed.events, 'live');
     } catch (error) {
       if (archive && archiveId) {
         // Accepted durably before the ACK: the replay ladder owns retries
