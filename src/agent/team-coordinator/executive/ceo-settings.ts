@@ -1737,6 +1737,13 @@ export class CeoExecutiveSettingsStore {
     this.db.query('DELETE FROM team_mediation_decisions WHERE closed_at IS NOT NULL AND closed_at < ?').run(now - 30 * 24 * 60 * 60_000);
   }
 
+  /** #295: true once the colleague has been asked privately since this task started. */
+  peerAskedSince(threadChatId: string, since: number): boolean {
+    return this.db
+      .query("SELECT 1 FROM team_mediation_decisions WHERE thread_chat_id = ? AND reason = 'peer_asked' AND created_at >= ? LIMIT 1")
+      .get(threadChatId, since) !== null;
+  }
+
   getMediationDecision(threadChatId: string, sourceMessageId: string): MediationDecision | undefined {
     const row = this.db.query<MediationDecisionRow, [string, string]>(
       'SELECT * FROM team_mediation_decisions WHERE thread_chat_id = ? AND source_message_id = ?'

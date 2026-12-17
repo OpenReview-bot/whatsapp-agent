@@ -55,6 +55,12 @@ function parseAnalysis(raw: string): MediationAnalysis | null {
 
 /** #295: how long a resumed wait whose run failed before deciding waits before the next try. */
 export const MEDIATION_RETRY_MINUTES = 15;
+/**
+ * #295: how long the colleague has to answer the private question before the mediator escalates
+ * without their side. Long enough to be answered in a working day, short enough that the employee
+ * who is blocked is not left waiting on the mediation itself.
+ */
+export const PEER_ASK_WINDOW_MINUTES = 45;
 
 export class ConflictMediator {
   /** #295: waits being mediated right now, so a resumed wait and a live message never both escalate. */
@@ -254,6 +260,13 @@ export class ConflictMediator {
       return resolved;
     }
 
+    // #295: the colleague has not been heard yet, so the next step is one neutral question to them
+    // privately - not an escalation that guesses their side. The wait this records brings the
+    // mediation back when they answer or when the window closes.
+    if (await this.askPeerFirst({ thread: current, peer, peerRef, brief: analysis.brief, peerThread, sourceMessageId: input.sourceMessageId, originMessageId: input.originMessageId, clockStart, now })) {
+      return null;
+    }
+
     const optionA = analysis.optionA?.trim() || `التصعيد والمتابعة العاجلة مع ${peer?.name ?? input.peerNameOrRole}`;
     const optionB = analysis.optionB?.trim() || 'إعادة إسناد المهمة أو تعديل الأولوية';
     // A proposed brief cannot author executable A/B options, grant approvals or resolve a conflict.
@@ -288,6 +301,88 @@ export class ConflictMediator {
       logEvent('warn', 'executive_conflict_escalation_failed', { error: describeErrorDetail(err) });
     });
     return conflict;
+  }
+
+  /**
+   * #295: whether the colleague should be asked for their side before the CEO is told about this.
+   * Asking is only useful when there is someone to ask, their answer could still change the outcome,
+   * and it has not already happened for this task.
+   */
+  private shouldAskPeer(input: {
+    thread: CeoFollowUpThread;
+    peer: TeamRosterMember | undefined;
+    peerThread: CeoFollowUpThread | undefined;
+    brief: MediationBrief | undefined;
+    now: number;
+  }): boolean {
+    if (!input.peer?.chatId) return false;
+    // Their side is already in the brief: nothing to ask.
+    if (input.brief?.sideB) return false;
+    // The employee's own commitment has passed: the delay is the fact, not the missing side.
+    if (input.thread.etaAt !== null && input.thread.etaAt < input.now) return false;
+    // A circular wait is a deadlock the CEO has to break, and the two sides are already known.
+    const employee = this.deps.store.getRosterMemberByChatId(input.thread.chatId);
+    if (employee && input.peerThread && input.peerThread.status === 'active' && input.peerThread.waitingOnMemberId === employee.id) return false;
+    return !this.deps.store.peerAskedSince(input.thread.chatId, input.thread.createdAt);
+  }
+
+  /**
+   * #295: one private, neutral question to the colleague, then a recorded wait for their answer.
+   * Returns true when the question went out (or waits as a draft) and the escalation should hold.
+   */
+  private async askPeerFirst(input: {
+    thread: CeoFollowUpThread;
+    peer: TeamRosterMember | undefined;
+    peerRef: MediationPeer;
+    brief: MediationBrief | undefined;
+    peerThread: CeoFollowUpThread | undefined;
+    sourceMessageId: string;
+    originMessageId?: string;
+    clockStart: number;
+    now: number;
+  }): Promise<boolean> {
+    const peer = input.peer;
+    if (!peer?.chatId) return false;
+    if (!this.shouldAskPeer({ thread: input.thread, peer, peerThread: input.peerThread, brief: input.brief, now: input.now })) return false;
+    const logicalId = `conflict_ask_peer:${input.thread.chatId}:${input.sourceMessageId}`;
+    // Neutral by construction: it names the work, never the colleague who complained, and quotes
+    // neither side. The colleague is asked what they need, not told they are at fault.
+    const question = `سؤال سريع بخصوص مهمة «${neutralizeUntrustedInlineText(input.thread.taskSummary)}»: في زميل مستني تسليم منها. إيه اللي محتاجه أو اللي معطّلك عشان تخلص؟`;
+    const needsApproval = this.deps.store.getSettings().executionMode === 'approval';
+    if (needsApproval) {
+      if (!this.deps.memoryStore.getDraft(logicalId)) {
+        saveExecutiveDraft(this.deps, {
+          id: logicalId,
+          chatId: peer.chatId,
+          incomingMessageId: input.sourceMessageId,
+          incomingText: '',
+          proposedReply: question,
+          reasoning: `وساطة: سؤال ${peer.name} قبل التصعيد`,
+          confidence: 0.8,
+          createdAt: this.deps.now?.() ?? Date.now(),
+        }, 'mediation');
+      }
+    } else {
+      try {
+        await this.deps.sendDirectMessage(peer.chatId, question, logicalId);
+      } catch (err) {
+        logEvent('warn', 'executive_peer_question_failed', { error: describeErrorDetail(err) });
+        // The question never reached them, so there is nothing to wait for: escalate as before.
+        return false;
+      }
+    }
+    this.deps.store.recordMediationDecision({
+      threadChatId: input.thread.chatId,
+      peer: input.peerRef,
+      sourceMessageId: input.sourceMessageId,
+      originMessageId: input.originMessageId,
+      clockStart: input.clockStart,
+      decision: 'wait',
+      reason: 'peer_asked',
+      waitUntil: input.now + PEER_ASK_WINDOW_MINUTES * 60_000,
+      conflictId: null,
+    }, input.now);
+    return true;
   }
 
   private canShareAdvisoryBrief(chatId: string): boolean {
