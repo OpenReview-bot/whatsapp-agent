@@ -16,6 +16,8 @@ import {
   type SalesPipelineStore
 } from './pipeline-store';
 import type { SalesAgent } from './sales-agent';
+import { campaignRevenue } from '../attribution/rollup';
+import type { AttributionStore } from '../attribution/store';
 import { isLossCategory } from './pipeline-intelligence';
 import {
   isFeedFormat,
@@ -80,6 +82,8 @@ export function registerSalesRoutes(
     salesAgent?: SalesAgent;
     /** #464: store orders + webhook intake; absent in runtimes without the orders store. */
     orders?: SalesOrdersStore;
+    /** #463: first-touch attribution; absent in runtimes that do not capture it. */
+    attribution?: AttributionStore;
   }
 ): void {
   app.get('/api/brands/:brandId/sales/config', (c) => {
@@ -223,6 +227,18 @@ export function registerSalesRoutes(
     const brandId = c.req.param('brandId');
     if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
     return c.json(deps.pipeline.getIntelligence(brandId));
+  });
+
+  // #463: which ads produced conversations, which of those became deals, and what they were worth.
+  app.get('/api/brands/:brandId/sales/attribution', (c) => {
+    const brandId = c.req.param('brandId');
+    if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
+    const attribution = deps.attribution;
+    if (!attribution) return c.json({ error: 'Attribution is not captured in this runtime' }, 503);
+    return c.json(campaignRevenue(
+      deps.pipeline.listPipeline(brandId),
+      (chatId) => attribution.getOrigin(brandId, chatId)
+    ));
   });
 
   app.get('/api/brands/:brandId/sales/pipeline/settings', (c) => {

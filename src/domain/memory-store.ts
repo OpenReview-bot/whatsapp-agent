@@ -4,6 +4,7 @@ import { SqliteStore } from './db';
 import type { InboundMessageOptions } from './inbound-job-ledger';
 import type { DraftOutcome } from './send-ledger';
 import { resolveDataDir } from './data-dir';
+import { AttributionStore } from '../attribution/store';
 import type { EntityGraphStore, Bounded1HopContext, Bounded1HopOptions, PreResolvedContext } from './entity-graph';
 import { computePredictiveScore, type PredictiveChatScore, type PredictiveScoreStore } from '../sales/predictive-scorer';
 import type {
@@ -36,7 +37,7 @@ import type {
   ContactStage
 } from './types';
 import type { AssignConversationResult, SetConversationStatusResult } from './db';
-import { DATA_DIRECTORIES, DATA_FILES } from '../persistence/sqlite/data-files';
+import { DATA_DIRECTORIES, DATA_FILES, dataFilePath } from '../persistence/sqlite/data-files';
 
 export interface MemoryStoreOptions {
   dataDir?: string;
@@ -49,6 +50,7 @@ export class MemoryStore {
   private dataDir: string;
   private sqlite: SqliteStore;
   private assistantSettings: AssistantSettingsStore;
+  private attributionStore?: AttributionStore;
 
   constructor(options: MemoryStoreOptions = {}) {
     this.dataDir = resolveDataDir(options.dataDir);
@@ -524,6 +526,12 @@ export class MemoryStore {
 
   getMetaTemplateStore() {
     return this.sqlite.getMetaTemplateStore();
+  }
+
+  /** #463: first-touch attribution, opened once per process against its own file. */
+  getAttributionStore(): AttributionStore {
+    this.attributionStore ??= new AttributionStore({ dbPath: dataFilePath('attribution', this.dataDir) });
+    return this.attributionStore;
   }
 
   getCrmStore() {

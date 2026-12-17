@@ -28,6 +28,7 @@ import {
   runDueCatalogFeedSyncs
 } from '../sales';
 import { describeError, logEvent } from '../observability/safe-log';
+import { AttributionStore } from '../attribution/store';
 import type { SalesFollowUpContactResolver } from '../sales/follow-up-routing';
 import { registerOfferLabTools } from './harness-tools';
 import { registerRufloHarnessTools } from './ruflo-harness-tools';
@@ -73,6 +74,8 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  const salesPipeline=new SalesPipelineStore({dbPath:path('salesPipeline')});
  // #464: store orders share the pipeline database file under their own migration stream.
  const salesOrders=new SalesOrdersStore({dbPath:path('salesPipeline')});
+ // #463: first-touch attribution, its own file and migration stream.
+ const attribution=new AttributionStore({dbPath:path('attribution')});
  const taskEngine=new TaskSwitchEngine({dbPath:path('taskClaims')});
  const documents=new DocumentExtractionService();
  const registry=new ToolRegistry(journal);
@@ -112,8 +115,8 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
- return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,salesAgent,documents,registry,operator,planner,webScout,registerSheet,
-  close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();taskEngine.close();}
+ return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,attribution,salesAgent,documents,registry,operator,planner,webScout,registerSheet,
+  close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();attribution.close();taskEngine.close();}
  };
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;
@@ -320,6 +323,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
   catalog:capabilities.salesCatalog,
   pipeline:capabilities.salesPipeline,
   salesAgent:capabilities.salesAgent,
-  orders:capabilities.salesOrders
+  orders:capabilities.salesOrders,
+  attribution:capabilities.attribution
  });
 }

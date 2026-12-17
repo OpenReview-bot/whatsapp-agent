@@ -74,7 +74,7 @@ import { RetentionScheduler } from './persistence/retention-sweep';
 import { isAbsolute, join } from 'node:path';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
-import { AttributionStore, captureMetaReferral, captureOrganic } from './attribution';
+import { captureMetaReferral, captureOrganic } from './attribution';
 import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
@@ -175,7 +175,7 @@ export async function createFableWhatsAppAgent(options: {
     return contactId ? { contactId } : { unavailable: 'unknown_contact' };
   };
   // #463: first-touch attribution, captured when a click arrives and never rewritten.
-  const attributionStore = new AttributionStore({ dbPath: dataFilePath('attribution', dataDir) });
+  const attributionStore = memoryStore.getAttributionStore();
   const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient, {
     resolveFollowUpContact,
     directoryContactId,

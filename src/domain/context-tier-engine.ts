@@ -1,3 +1,4 @@
+import { renderOriginLine } from '../attribution/context';
 import type { MemoryStore } from './memory-store';
 import type { ExperienceEvolutionLedger } from './experience-ledger';
 import type { EnterpriseMemoryRecord } from './enterprise-memory';
@@ -119,6 +120,15 @@ export class ContextTierEngine {
     }
   ) {}
 
+  /** Attribution is reporting context: if it cannot be read, the dossier still resolves. */
+  private originOf(brandId: string, chatId: string) {
+    try {
+      return this.deps.memoryStore.getAttributionStore().getOrigin(brandId, chatId);
+    } catch {
+      return undefined;
+    }
+  }
+
   abstract(uri: string): string | null {
     const item = this.resolve(uri, 0);
     return item ? item.abstractL0 : null;
@@ -145,9 +155,13 @@ export class ContextTierEngine {
       if (!dossier) return null;
       const facts = dossier.facts ?? [];
       const commitments = dossier.commitments ?? [];
-      const summary = `Stage: ${dossier.stage || 'lead'} | Facts: ${facts.length} | Commitments: ${commitments.length}`;
+      // #463: where this conversation came from, so the agent can weigh an ad lead against
+      // an organic one. The click id is deliberately not rendered here.
+      const origin = renderOriginLine(this.originOf(parsed.brandId, parsed.chatId));
+      const summary = `Stage: ${dossier.stage || 'lead'} | Facts: ${facts.length} | Commitments: ${commitments.length}${origin ? ` | Origin: ${origin}` : ''}`;
       const detail = [
         `Stage: ${dossier.stage || 'lead'}`,
+        ...(origin ? [`Origin: ${origin}`] : []),
         `Facts:\n${facts.map((f) => `- ${f}`).join('\n') || '- none'}`,
         `Commitments:\n${commitments.map((c) => `- ${c}`).join('\n') || '- none'}`,
       ].join('\n');
