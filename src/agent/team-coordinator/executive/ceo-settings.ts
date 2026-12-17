@@ -124,10 +124,21 @@ const REPLY_ROUTING_SCHEMA = `
 /** Routing records older than this are pruned as new ones arrive, except each task's newest. */
 const REPLY_ROUTING_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
-/**
- * #304: what the CEO actually delegated, captured once instead of guessed from a summary.
- * Every field is optional: a thread without a contract behaves exactly as it did before.
- */
+function validNudgeInterval(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 5 && value <= 10_080;
+}
+
+/** A valid per-task cadence overrides the owner's default first-check interval. */
+export function firstIntervalMinutes(
+  settings: { nudgeIntervalsMinutes: number[] },
+  contract?: DelegationContract | null
+): number {
+  const fromContract = contract?.checkInEveryMinutes;
+  if (validNudgeInterval(fromContract)) return fromContract;
+  return settings.nudgeIntervalsMinutes[0] ?? 180;
+}
+
+/** The owner's explicit deliverable, evidence criteria and delegation limits. */
 export interface DelegationContract {
   /** What is handed over, in the CEO's own terms ("final deck PDF in the shared folder"). */
   deliverable: string;
@@ -353,7 +364,7 @@ export function sanitizeNudgeIntervals(input: unknown): number[] {
   if (!Array.isArray(input)) return [...DEFAULT_NUDGE_INTERVALS];
   const valid = input
     .map((v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : NaN))
-    .filter((v) => v >= 5 && v <= 10_080);
+    .filter(validNudgeInterval);
   return valid.length > 0 ? valid.slice(0, 5) : [...DEFAULT_NUDGE_INTERVALS];
 }
 
@@ -1110,9 +1121,11 @@ export class CeoExecutiveSettingsStore {
     taskKey?: string;
     nextNudgeAt?: number | null;
     startedAt?: number;
+    /** #304: the contract's own check-in cadence applies from the first look. */
+    contract?: DelegationContract | null;
   }, now = Date.now()): CeoFollowUpThread {
     const settings = this.getSettings();
-    const firstIntervalMin = settings.nudgeIntervalsMinutes[0] ?? 180;
+    const firstIntervalMin = firstIntervalMinutes(settings, input.contract);
     const defaultNextNudge = input.nextNudgeAt !== undefined
       ? input.nextNudgeAt
       : (settings.autoFollowUpEnabled ? now + firstIntervalMin * 60_000 : null);
@@ -1297,6 +1310,7 @@ export class CeoExecutiveSettingsStore {
         ceoChatId: input.ceoChatId,
         employeeName: input.employeeName,
         taskSummary: input.taskSummary,
+        contract: input.contract,
       }, now);
       if (!this.setDelegationContract(task.id, input.contract, now)?.contract) throw new Error('Delegation contract not stored');
     }).immediate();
