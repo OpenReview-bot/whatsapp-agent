@@ -8,8 +8,14 @@ import type { CeoFollowUpThread, TeamRosterMember } from './ceo-settings';
 import { migrateOwnedDatabase } from '../../../persistence/sqlite/migrations';
 import { openDatabase } from '../../../persistence/sqlite/datastore';
 import { dataFilePath } from '../../../persistence/sqlite/data-files';
+import { summarizeConsensus } from './consensus-summary';
 
-export type ProposalStatus = 'open' | 'consensus_reached' | 'escalated_to_ceo';
+export type ProposalStatus =
+  | 'open'
+  | 'consensus_reached'
+  /** #296: the quorum was met, but the voters against it named a reason or held enough weight to matter. */
+  | 'consensus_reached_with_dissent'
+  | 'escalated_to_ceo';
 
 export interface ConsensusOption {
   key: string;
@@ -229,7 +235,12 @@ export class TeamConsensusEngine {
     optionKey: string;
     reason?: string;
     now?: number;
-  }): { proposal: ConsensusProposal; tally: Record<string, number>; totalWeight: number } {
+  }): {
+    proposal: ConsensusProposal;
+    tally: Record<string, number>;
+    totalWeight: number;
+    dissent: { ratio: number; reasons: string[]; weak: boolean };
+  } {
     const proposal = this.getProposal(input.proposalId);
     if (!proposal) throw new Error(`Proposal not found: ${input.proposalId}`);
     if (!proposal.eligibleVoters.includes(input.voterChatId)) {
@@ -248,23 +259,23 @@ export class TeamConsensusEngine {
     `).run(input.proposalId, input.voterChatId, input.optionKey, weight, input.reason?.trim() ?? null, now);
 
     const votes = this.listVotes(input.proposalId);
-    const totalPossibleWeight = proposal.eligibleVoters.reduce((sum, v) => sum + (proposal.weights[v] ?? 1), 0);
-    const tally: Record<string, number> = {};
-    for (const v of votes) {
-      tally[v.optionKey] = (tally[v.optionKey] ?? 0) + v.weight;
-    }
-
-    let winner: string | null = null;
-    for (const [optKey, optWeight] of Object.entries(tally)) {
-      if (totalPossibleWeight > 0 && optWeight / totalPossibleWeight >= proposal.quorumRatio) {
-        winner = optKey;
-        break;
-      }
-    }
+    // #296: the tally, the winner and the dissent all come from the votes; the status stays numeric.
+    const summary = summarizeConsensus({
+      votes: votes.map((vote) => ({
+        voterChatId: vote.voterChatId,
+        optionKey: vote.optionKey,
+        weight: vote.weight,
+        reason: vote.reason
+      })),
+      eligibleVoters: proposal.eligibleVoters,
+      weights: proposal.weights,
+      quorumRatio: proposal.quorumRatio
+    });
+    const { tally, totalPossibleWeight, winner } = summary;
 
     if (winner) {
       this.db.query('UPDATE team_consensus_proposals SET status = ?, winning_option = ?, updated_at = ? WHERE id = ?')
-        .run('consensus_reached', winner, now, input.proposalId);
+        .run(summary.weakConsensus ? 'consensus_reached_with_dissent' : 'consensus_reached', winner, now, input.proposalId);
     } else if (votes.length >= proposal.eligibleVoters.length) {
       this.db.query('UPDATE team_consensus_proposals SET status = ?, updated_at = ? WHERE id = ?')
         .run('escalated_to_ceo', now, input.proposalId);
@@ -276,6 +287,8 @@ export class TeamConsensusEngine {
       proposal: updated,
       tally,
       totalWeight: totalPossibleWeight,
+      // #296: additive, so a caller can tell a thin win from a unanimous one without re-counting.
+      dissent: { ratio: summary.dissentRatio, reasons: summary.dissentingReasons, weak: summary.weakConsensus },
     };
   }
 
