@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { readSqlRow } from '../src/persistence/postgres/sql-values';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SqliteStore } from '../src/domain/db';
@@ -13,7 +13,7 @@ import {
   getImportFingerprint
 } from '../src/persistence/postgres/sqlite-import';
 import {
-  getMigrationStatements,
+  getAllMigrationStatements,
   migratePostgres
 } from '../src/persistence/postgres/migrate';
 
@@ -34,14 +34,11 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(18);
+    expect(SQLITE_TABLES).toHaveLength(19);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(18);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(19);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
-    const statements = [
-      ...getMigrationStatements(),
-      ...getMigrationStatements(readFileSync(new URL('../src/persistence/postgres/migrations/003_webhook_archive.sql', import.meta.url), 'utf8')),
-    ];
+    const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
       expect(statements.some(s => s.includes(`CREATE TABLE IF NOT EXISTS wa_agent.${table.table} `))).toBe(true);
     }
@@ -65,7 +62,8 @@ describe('PostgreSQL migration contract', () => {
       store.saveChat({id:'123@s.whatsapp.net',name:'أحمد',unreadCount:0,isGroup:false,agentMode:'autopilot'});
       store.saveMessage({id:'m-1',chatId:'123@s.whatsapp.net',sender:'123',text:'مرحبا',timestamp:1760000000000,isFromMe:false,type:'text'});
       store.close();
-      // Exercise the original 16-table importer against its historical source contract.
+      // Exercise the importer against its historical source contract plus
+      // the #454 receipts table, which the importer now carries.
       // Current SQLite also creates S01, WA-005, learning, WCF, broadcast, Meta template lifecycle, and enterprise memory tables, all deliberately
       // excluded from this legacy fixture so the fingerprint assertion stays valid.
       const historical = new Database(join(data, 'fable_whatsapp.db'));
@@ -96,6 +94,7 @@ describe('PostgreSQL migration contract', () => {
       expect(first.tables.find(t => t.table === 'messages')?.count).toBe(1);
       expect(first.sources.filter(s => s.exists)).toHaveLength(1);
       expect(first.tables.find(t => t.table === 'brand_sources')?.count).toBe(0);
+      expect(first.tables.find(t => t.table === 'idempotency_receipts')?.count).toBe(0);
       expect(first.tables.find(t => t.table === 'chats')?.sha256).toMatch(/^[a-f0-9]{64}$/);
       expect(getImportFingerprint(first)).toBe(getImportFingerprint(second));
       expect(() => inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-2' })).not.toThrow();
@@ -326,7 +325,7 @@ class FakePg {
   }
 }
 
-test('offline import verifies all 18 tables and records a single successful fingerprint', async () => {
+test('offline import verifies all 19 tables and records a single successful fingerprint', async () => {
   await asyncFixture(async root => {
     const db = new Database(join(root, 'agent-quality.sqlite'));
     db.run('CREATE TABLE agent_evaluations(brand_id TEXT,scenario_id TEXT,intent TEXT,resolved INTEGER,supported INTEGER,missing_source TEXT,question_hash TEXT,created_at INTEGER)');
@@ -342,6 +341,39 @@ test('offline import verifies all 18 tables and records a single successful fing
     expect(pg.tables.size).toBe(1);
     expect(pg.executed.some(sql => /OFFSET/i.test(sql))).toBe(false);
     await expectRejection(importSqliteToPostgres({dataDir:root,legacyBrand:'store-1',apply:true,client:pg}), /already contains/i);
+  });
+});
+
+test('offline import carries idempotency receipts so the replay window survives cutover (#454)', async () => {
+  await asyncFixture(async root => {
+    const db = new Database(join(root, 'fable_whatsapp.db'));
+    db.run('CREATE TABLE chats(id TEXT,name TEXT,phone_number TEXT,unread_count INTEGER,last_message TEXT,last_timestamp INTEGER,is_group INTEGER,agent_mode TEXT,avatar_url TEXT)');
+    db.run('CREATE TABLE messages(id TEXT,chat_id TEXT,sender TEXT,sender_name TEXT,text TEXT,timestamp INTEGER,is_from_me INTEGER,type TEXT,reply_to_id TEXT,quoted_json TEXT,reactions_json TEXT,transcription TEXT,status TEXT)');
+    db.run('CREATE TABLE contact_dossiers(chat_id TEXT,name TEXT,phone TEXT,stage TEXT,facts_json TEXT,commitments_json TEXT,preferred_tone TEXT,notes TEXT,updated_at INTEGER)');
+    db.run('CREATE TABLE drafts(id TEXT,chat_id TEXT,incoming_message_id TEXT,incoming_text TEXT,proposed_reply TEXT,reasoning TEXT,confidence REAL,status TEXT,created_at INTEGER)');
+    db.run('CREATE TABLE contact_memories(id TEXT,brand_id TEXT,jid TEXT,content TEXT,created_at INTEGER)');
+    db.run('CREATE TABLE webhook_archive(id TEXT,dedupe_key TEXT,provider TEXT,received_at INTEGER,signature_valid INTEGER,status TEXT,attempts INTEGER,replay_count INTEGER,dropped_count INTEGER,last_error TEXT,reason_code TEXT,raw_body TEXT,truncated INTEGER,headers_json TEXT,historical INTEGER,next_attempt_at INTEGER,processed_at INTEGER,updated_at INTEGER)');
+    db.run('CREATE TABLE webhook_archive_contacts(archive_id TEXT,chat_id TEXT)');
+    db.run(`CREATE TABLE idempotency_receipts(
+      scope TEXT NOT NULL, idempotency_key TEXT NOT NULL, request_hash TEXT NOT NULL,
+      state TEXT NOT NULL, status_code INTEGER, response_json TEXT, chat_id TEXT,
+      reserved_at INTEGER NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+      PRIMARY KEY (scope, idempotency_key))`);
+    db.query('INSERT INTO idempotency_receipts VALUES (?,?,?,?,?,?,?,?,?,?)')
+      .run('v1:key-1:POST /api/v1/messages', 'order-1', 'abc123', 'completed', 201, '{"data":{"ok":true}}', '201@s.whatsapp.net', 1760000000000, 1760000000000, 1760086400000);
+    db.query('INSERT INTO idempotency_receipts VALUES (?,?,?,?,?,?,?,?,?,?)')
+      .run('dashboard:owner:POST /api/crm/tags', 'tag-1', 'def456', 'reserved', null, null, null, 1760000001000, 1760000001000, 1760086401000);
+    db.close();
+    const pg = new FakePg();
+    const result = await importSqliteToPostgres({ dataDir: root, legacyBrand: 'store-1', apply: true, client: pg });
+    expect(result.applied).toBe(true);
+    expect(result.manifest.tables.find(t => t.table === 'idempotency_receipts')?.count).toBe(2);
+    const receipts = pg.tables.get('idempotency_receipts') ?? [];
+    expect(receipts).toHaveLength(2);
+    expect(receipts.find(r => r.idempotency_key === 'order-1'))
+      .toMatchObject({ state: 'completed', status_code: 201, chat_id: '201@s.whatsapp.net' });
+    expect(receipts.find(r => r.idempotency_key === 'tag-1'))
+      .toMatchObject({ state: 'reserved', status_code: null, response_json: null });
   });
 });
 
