@@ -219,20 +219,25 @@ test('contact export and erasure cover proposal versions and line items without 
   const dir = mkdtempSync(join(tmpdir(), 'proposal-privacy-'));
   try {
     const dbPath = dataFilePath('salesPipeline', dir);
+    const otherChat = '201112223334@s.whatsapp.net';
+    const otherItems = [{ description: 'synthetic unrelated quote line', quantity: 2, unitPriceCents: 500 }];
     const s = new ProposalStore({ dbPath });
     try {
       const first = s.createDraft({ brandId: BRAND, chatId: CHAT, currency: 'EGP', items: priced() });
       s.revise(BRAND, first.id, [{ description: 'synthetic private quote line', quantity: 1 }]);
-      s.createDraft({ brandId: BRAND, chatId: '201112223334@s.whatsapp.net', currency: 'EGP', items: priced() });
+      s.createDraft({ brandId: BRAND, chatId: otherChat, currency: 'EGP', items: otherItems });
       const exported = JSON.stringify(exportContact({ dataDir: dir, phone: '+201112223333' }));
       expect(exported).toContain('synthetic private quote line');
+      expect(exported).not.toContain('synthetic unrelated quote line');
     } finally {
       s.close();
     }
     eraseContact({ dataDir: dir, phone: '+201112223333' });
     const reopened = new ProposalStore({ dbPath });
     try {
-      expect(reopened.listProposals(BRAND).map((row) => row.chatId)).toEqual(['201112223334@s.whatsapp.net']);
+      const remaining = reopened.listProposals(BRAND);
+      expect(remaining.map((row) => row.chatId)).toEqual([otherChat]);
+      expect(remaining[0]?.items).toMatchObject(otherItems);
       expect(reopened.createDraft({ brandId: BRAND, chatId: CHAT, currency: 'EGP', items: priced() }).number).toMatch(/-0003$/);
       expect(JSON.stringify(exportContact({ dataDir: dir, phone: '+201112223333' }))).not.toContain('synthetic private quote line');
     } finally {
