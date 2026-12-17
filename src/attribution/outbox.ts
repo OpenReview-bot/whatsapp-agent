@@ -20,7 +20,12 @@ export function nextConversionRetryAt(attempts: number, now: number): number {
   return now + (step ?? CONVERSION_RETRY_LADDER_MS[CONVERSION_RETRY_LADDER_MS.length - 1] ?? 60_000);
 }
 
-export type DueConversion = PlannedConversion & { attempts: number };
+/**
+ * A due conversion carries the time it was written down. That is the closest honest
+ * conversion time the ledger holds: the event is recorded when the deal reached the stage,
+ * so a retry an hour later still reports when the conversion happened, not when it was sent.
+ */
+export type DueConversion = PlannedConversion & { attempts: number; enqueuedAt: number };
 
 export interface FlushResult {
   sent: number;

@@ -281,6 +281,7 @@ export class AttributionStore {
       clickId: text('click_id') ?? '',
       idempotencyKey: text('idempotency_key') ?? '',
       attempts,
+      enqueuedAt: typeof rec.created_at === 'number' ? rec.created_at : 0,
       ...(typeof rec.value_cents === 'number' ? { valueCents: rec.value_cents } : {}),
       ...(text('currency') ? { currency: text('currency') } : {}),
     };
