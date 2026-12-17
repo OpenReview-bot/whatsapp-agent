@@ -53,7 +53,7 @@ import { MuteWatchdog } from './transport/mute-watchdog';
 import { isWhatsAppServiceChat } from './transport/service-chats';
 import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent, type MetaCloudDeliverySource } from './transport/meta-cloud-api';
 import { metaInboundMediaMessage } from './transport/meta-inbound-media';
-import { sharedMediaLimiter } from './agent/media-bounds';
+import { fetchGuardedImage, sharedMediaLimiter } from './agent/media-bounds';
 import { registerMetaCloudWebhookRoutes } from './server/meta-cloud-routes';
 import { ContactIdentityDirectory } from './identity/contact-directory';
 import { createDefaultFunnelEngine } from './funnel/default-engine';
@@ -536,6 +536,7 @@ export async function createFableWhatsAppAgent(options: {
               policyRevision: moderatorAgent.getPolicy().version
             })));
 
+            let bubblesAccepted = true;
             await sendIntents.withLiveBatch(batch, async () => {
               for (const [index, part] of batch.entries()) {
                 if (part.intent.state === 'queued') {
@@ -546,11 +547,56 @@ export async function createFableWhatsAppAgent(options: {
                 const deliveryResult = await sendIntents.dispatch(part.intent.id);
                 if (!['accepted', 'delivered', 'read'].includes(deliveryResult.intent.state)) {
                   logEvent('warn', 'reply_bubbles_stopped', { state: deliveryResult.intent.state });
+                  bubblesAccepted = false;
                   break;
                 }
                 sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
               }
             });
+
+            // #464: product media follows the text it belongs to — cover photo
+            // first, then the owner-approved voice presentation. Each is its
+            // own ledgered send; a media failure never unsends the reply.
+            if (bubblesAccepted && result.decision.mediaAttachments?.length) {
+              for (const attachment of result.decision.mediaAttachments) {
+                try {
+                  if (attachment.kind === 'image') {
+                    if (!whatsappClient || metaClient) continue;
+                    const imageResult = await sendIntents.sendImage({
+                      sourceKind: 'autopilot',
+                      sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:product-image-${attachment.sku ?? 'item'}`,
+                      sourceRevision: 1,
+                      actionKind: 'image',
+                      chatId: fusedMsg.chatId,
+                      text: attachment.caption ?? '',
+                      mediaUrl: attachment.url,
+                      replyToMessageId: fusedMsg.id,
+                      policyRevision: moderatorAgent.getPolicy().version
+                    });
+                    if (imageResult.intent.state !== 'accepted') {
+                      logEvent('warn', 'product_image_delivery_pending', { state: imageResult.intent.state });
+                    }
+                  } else if (voiceTransportReady) {
+                    const voiceResult = await sendIntents.sendVoice({
+                      sourceKind: 'autopilot',
+                      sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:product-presentation-${attachment.sku ?? 'item'}`,
+                      sourceRevision: 1,
+                      actionKind: 'voice',
+                      chatId: fusedMsg.chatId,
+                      text: attachment.text,
+                      replyToMessageId: fusedMsg.id,
+                      policyRevision: moderatorAgent.getPolicy().version
+                    });
+                    if (voiceResult.intent.state !== 'accepted') {
+                      logEvent('warn', 'product_presentation_delivery_pending', { state: voiceResult.intent.state });
+                    }
+                  }
+                } catch (err) {
+                  logEvent('warn', 'product_media_delivery_failed', { error: describeError(err) });
+                }
+              }
+              sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+            }
           });
         }
 
@@ -1137,6 +1183,13 @@ export async function createFableWhatsAppAgent(options: {
     sendReaction: sendChatReaction,
     sendSticker: transportMode === 'baileys' && whatsappClient
       ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
+      : undefined,
+    // Send the exact inspected bytes; Meta image delivery is not enabled here.
+    prepareImage: transportMode === 'baileys' && whatsappClient ? (mediaUrl) => fetchGuardedImage(mediaUrl) : undefined,
+    sendImage: transportMode === 'baileys' && whatsappClient
+      ? (chatId, bytes, sendOptions) => whatsappClient.sendRichMedia(chatId, {
+        kind: 'image', buffer: bytes, caption: sendOptions?.caption, mimetype: sendOptions?.mimetype
+      }, { replyToMessageId: sendOptions?.replyToMessageId })
       : undefined,
     prepareVoice: voiceSynthesizer && voiceTransportReady
       ? (text, chatId) => voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(moderatorAgent.getPersona(), chatId))

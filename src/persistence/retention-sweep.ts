@@ -288,10 +288,11 @@ const sendIntentsSweep: TableSweepDef = {
         skippedRows++;
         continue;
       }
-      const reclaimed = payload.text !== '' || payload.stickerBase64 !== undefined || payload.template !== undefined;
+      const reclaimed = payload.text !== '' || payload.stickerBase64 !== undefined || payload.template !== undefined || payload.mediaUrl !== undefined;
       payload.text = '';
       delete payload.stickerBase64;
       delete payload.template;
+      delete payload.mediaUrl;
       payload.retentionEmptiedAt = now;
       const changed = update.run(JSON.stringify(payload), row.id);
       if (changed.changes === 1 && reclaimed) emptied++;

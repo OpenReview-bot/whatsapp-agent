@@ -44,6 +44,18 @@ type SendVoice = (
   options?: { replyToMessageId?: string }
 ) => Promise<{ messageId: string }>;
 
+/** #464: product photo delivery — bytes are prepared (guarded fetch) before any WhatsApp call. */
+export interface PreparedImage {
+  bytes: Buffer | Uint8Array;
+  mimetype: string;
+}
+
+type SendImage = (
+  chatId: string,
+  bytes: Buffer | Uint8Array,
+  options?: { caption?: string; mimetype?: string; replyToMessageId?: string; mediaUrl?: string }
+) => Promise<{ messageId: string }>;
+
 export interface VerifiedTemplateAuthorization {
   consentRef: string;
   optedInAtMs: number;
@@ -110,6 +122,8 @@ export class SendIntentService {
     prepareText?: (intent: SendIntent, inboundId: string) => Promise<void>;
     prepareVoice?: (text: string, chatId: string) => Promise<Buffer | Uint8Array>;
     sendVoice?: SendVoice;
+    prepareImage?: (mediaUrl: string, chatId: string) => Promise<PreparedImage>;
+    sendImage?: SendImage;
     sendSticker?: SendVoice;
     sendReaction?: SendReaction;
     sendTemplate?: (input: MetaTemplateTransportRequest) => Promise<{ messageId: string }>;
@@ -145,6 +159,16 @@ export class SendIntentService {
 
   async sendVoice(input: SendIntentInput): Promise<SendResult> {
     if (input.actionKind !== 'voice') throw new Error('Voice delivery requires a voice intent');
+    this.requireAutopilotMode(input);
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient(input));
+    if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
+  async sendImage(input: SendIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'image' || input.sourceKind === 'team' || !this.options.prepareImage || !this.options.sendImage) {
+      throw new Error('Image delivery requires an image intent and a transport that sends images');
+    }
     this.requireAutopilotMode(input);
     const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient(input));
     if (created) this.observeCreated(intent);
@@ -375,6 +399,24 @@ export class SendIntentService {
         sent = await this.options.sendVoice(destination, audio, {
           replyToMessageId: intent.replyToMessageId
         });
+      } else if (intent.actionKind === 'image') {
+        // The guarded fetch finishes before the WhatsApp call starts, like voice synthesis.
+        if (!this.options.prepareImage || !this.options.sendImage || !intent.mediaUrl) {
+          throw new Error('Image adapter is not configured');
+        }
+        const prepared = await this.options.prepareImage(intent.mediaUrl, intent.chatId);
+        const destination = this.destinationFor(intent);
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) {
+          return this.result(this.requireIntent(intent.id));
+        }
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        sent = await this.options.sendImage(destination, prepared.bytes, {
+          caption: intent.text || undefined,
+          mimetype: prepared.mimetype,
+          replyToMessageId: intent.replyToMessageId,
+          mediaUrl: intent.mediaUrl
+        });
       } else if (intent.actionKind === 'sticker') {
         const bytes = decodeStickerBase64(intent.stickerBase64);
         if (!bytes || !this.options.sendSticker) throw new Error('Sticker adapter or payload unavailable');
@@ -602,6 +644,7 @@ export class SendIntentService {
       chatId: original.chatId,
       text: original.text,
       stickerBase64: original.stickerBase64,
+      mediaUrl: original.mediaUrl,
       replyToMessageId: original.replyToMessageId,
       policyRevision: original.policyRevision,
       recipientBinding: original.recipientBinding
@@ -645,9 +688,10 @@ export class SendIntentService {
             ? `[Meta template: ${intent.template?.name ?? 'approved'}]`
             : intent.text,
         transcription: intent.actionKind === 'voice' ? intent.text : undefined,
+        mediaUrl: intent.actionKind === 'image' ? intent.mediaUrl : undefined,
         timestamp: intent.updatedAt,
         isFromMe: true,
-        type: intent.actionKind === 'voice' ? 'audio' : 'text',
+        type: intent.actionKind === 'voice' ? 'audio' : intent.actionKind === 'image' ? 'image' : 'text',
         replyToId: intent.replyToMessageId,
         status: intent.state === 'read' ? 'read' : intent.state === 'delivered' ? 'delivered' : 'sent'
       });

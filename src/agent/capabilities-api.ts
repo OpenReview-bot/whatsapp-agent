@@ -19,10 +19,14 @@ import {CAPABILITY_CONTRACT_VERSION, describeCapabilities, negotiateCapabilityCo
 import {
   SalesAgent,
   SalesCatalogStore,
+  SalesOrdersStore,
   SalesPipelineStore,
+  processPendingStoreEvents,
   registerSalesRoutes,
-  registerSalesTools
+  registerSalesTools,
+  runDueCatalogFeedSyncs
 } from '../sales';
+import { describeError, logEvent } from '../observability/safe-log';
 import type { SalesFollowUpContactResolver } from '../sales/follow-up-routing';
 import { registerOfferLabTools } from './harness-tools';
 import { registerRufloHarnessTools } from './ruflo-harness-tools';
@@ -62,15 +66,35 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  const quality=new QualityLoop({dbPath:path('quality')});
  const salesCatalog=new SalesCatalogStore({dbPath:path('salesCatalog')});
  const salesPipeline=new SalesPipelineStore({dbPath:path('salesPipeline')});
+ // #464: store orders share the pipeline database file under their own migration stream.
+ const salesOrders=new SalesOrdersStore({dbPath:path('salesPipeline')});
  const taskEngine=new TaskSwitchEngine({dbPath:path('taskClaims')});
  const documents=new DocumentExtractionService();
  const registry=new ToolRegistry(journal);
  const webScout=model ? new WebScout(model) : undefined;
  const operator=new AutonomousOperator({knowledge,journal,registry,webScout});
  const planner=model ? new BoundedPlanner({model,registry,journal}) : undefined;
- const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,knowledge,followups,resolveFollowUpContact}) : undefined;
- registerSalesTools({registry,brandId:'default',catalog:salesCatalog,pipeline:salesPipeline,followups,resolveFollowUpContact,
+ const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,knowledge,followups,resolveFollowUpContact}) : undefined;
+ registerSalesTools({registry,brandId:'default',catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,followups,resolveFollowUpContact,
   workflowContact:journal.workflowContact.bind(journal)});
+ // #464: scheduled feed re-sync + a safety drain for store events whose
+ // intake-time processing was interrupted. Swings stay held for the owner.
+ let catalogSyncRunning=false;
+ const catalogSyncTimer=setInterval(()=>{
+  if(catalogSyncRunning)return;
+  catalogSyncRunning=true;
+  void (async()=>{
+   try{
+    await runDueCatalogFeedSyncs(salesCatalog);
+    await processPendingStoreEvents({orders:salesOrders,pipeline:salesPipeline});
+   }catch(error){
+    logEvent('warn','catalog_sync_tick_failed',{error:describeError(error)});
+   }finally{
+    catalogSyncRunning=false;
+   }
+  })();
+ },5*60_000);
+ catalogSyncTimer.unref();
  registerOfferLabTools(registry,'default');
  registerRufloHarnessTools(registry,'default',{taskEngine});
  const registerSheet=(brandId:string,sheetId:string,gid?:string)=>{
@@ -83,8 +107,8 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
- return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesAgent,documents,registry,operator,planner,webScout,registerSheet,
-  close:()=>{knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();taskEngine.close();}
+ return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,salesAgent,documents,registry,operator,planner,webScout,registerSheet,
+  close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();taskEngine.close();}
  };
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;
@@ -290,6 +314,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  registerSalesRoutes(app,{
   catalog:capabilities.salesCatalog,
   pipeline:capabilities.salesPipeline,
-  salesAgent:capabilities.salesAgent
+  salesAgent:capabilities.salesAgent,
+  orders:capabilities.salesOrders
  });
 }
