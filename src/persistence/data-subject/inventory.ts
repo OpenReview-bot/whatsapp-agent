@@ -214,7 +214,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   sales_proposals: { kind: 'contact', columns: cols('chat_id') },
   sales_proposal_items: {
     kind: 'contact',
-    via: [{ parent: 'sales_proposals', parentKey: 'proposal_id', columns: ['proposal_id'] }],
+    via: [{ parent: 'sales_proposals', parentKey: 'id', columns: ['proposal_id'] }],
   },
   sales_proposal_counters: none('per-brand proposal numbering, with no contact fields'),
   // attribution.sqlite
