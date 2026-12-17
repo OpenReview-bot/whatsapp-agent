@@ -38,7 +38,8 @@ import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
 import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
-import { extractCommercialClaims, unbackedCommercialClaims } from '../domain/commercial-claims';
+import { commercialClaimGate, extractCommercialClaims } from '../domain/commercial-claims';
+import { evidenceFromToolResults, isOfficialHarnessTool, type TurnToolResult } from '../domain/commercial-evidence';
 import { checkRegister } from './register-check';
 
 /** #335: the commercial claims a reply carries, in the order they appear, for the parity test. */
@@ -676,7 +677,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       ? this.toolRegistry.listManifests(this.brandId ?? 'default')
         .filter((t) => t.kind === 'write' || t.customerLane === 'chat_scoped' || t.customerLane === 'public_catalog' || t.customerLane === 'approval')
         .map((t) => {
-          const isOfficial = t.trust === 'official' || t.name.startsWith('catalog_') || t.name.startsWith('inventory_') || t.name.startsWith('brand_');
+          const isOfficial = isOfficialHarnessTool(t);
           return {
             namespacedName: t.name,
             serverName: 'harness',
@@ -693,6 +694,11 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       : [];
     const harnessToolNames = new Set(harnessTools.map((t) => t.namespacedName));
     const externalTools = [...mcpTools, ...harnessTools];
+    // #320: what an official tool returned in this turn, and only that, may back a commercial claim.
+    const toolTrust = new Map<string, 'official' | 'untrusted'>(
+      externalTools.map((tool) => [tool.namespacedName, tool.trust === 'official' ? 'official' : 'untrusted'])
+    );
+    const turnToolResults: TurnToolResult[] = [];
 
     // Route inbound turn with optional external Jev router, then orchestrate local model selection
     let jevDecision: RoutingDecision | undefined;
@@ -747,10 +753,18 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
                     // #439: execution-time scoping backs the manifest filter.
                     customerChatId: message.chatId
                   });
+                  const callOk = result.status === 'confirmed';
+                  // #320: only what an official tool returned in this turn may back a claim.
+                  turnToolResults.push({
+                    namespacedName,
+                    trust: toolTrust.get(namespacedName) ?? 'untrusted',
+                    ok: callOk,
+                    content: result.output
+                  });
                   return {
-                    ok: result.status === 'confirmed',
+                    ok: callOk,
                     content: result.output !== undefined ? JSON.stringify(result.output) : undefined,
-                    error: result.status === 'confirmed' ? undefined : (result.reason ?? `Tool status: ${result.status}`),
+                    error: callOk ? undefined : (result.reason ?? `Tool status: ${result.status}`),
                     durationMs: Date.now() - startedAt
                   };
                 } catch (err) {
@@ -767,7 +781,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
               if (!mcp) {
                 return { ok: false, content: null, error: `Tool '${namespacedName}' is unavailable`, durationMs: 0 };
               }
-              return mcp.callTool(namespacedName, args, callerCtx);
+              const called = await mcp.callTool(namespacedName, args, callerCtx);
+              return called;
             }
           },
           tools: externalTools,
@@ -1027,10 +1042,23 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     // #320: a price, a discount or a promise waits for the owner until owner-approved values exist.
     // A code check with no model call, on the model's own words (the disclosure line is added below);
     // it only ever lowers a send to a draft.
-    const unbacked = parsedDecision.replyText ? unbackedCommercialClaims(parsedDecision.replyText) : [];
-    if (unbacked.length > 0 && finalAction !== 'human' && finalAction !== 'ignore') {
-      parsedDecision.reasoning = `${parsedDecision.reasoning} [Claim gate: ${unbacked.join(', ')} held for the owner to confirm]`.trim();
-      if (sendsText(finalAction)) finalAction = 'draft';
+    // #320: evidence is only what an official tool returned in this turn; nothing else backs a claim.
+    const turnEvidence = evidenceFromToolResults(turnToolResults, turnNowMs);
+    const claimGate = parsedDecision.replyText
+      ? commercialClaimGate(parsedDecision.replyText, turnEvidence.evidence)
+      : undefined;
+    const unbacked = claimGate?.unverified ?? [];
+    if (claimGate && claimGate.claims.length > 0 && finalAction !== 'human' && finalAction !== 'ignore') {
+      // #320: the record travels with the decision and the draft, so the dashboard shows what held it.
+      parsedDecision.claimGate = { ...claimGate, evidence: turnEvidence.labels };
+      if (unbacked.length > 0) {
+        // FL-062: unverified commercial claims are always held in drafts for owner review,
+        // even if warn_only is configured in persona settings.
+        const warnOnly = this.persona.claimGate === 'warn_only';
+        const outcome = warnOnly ? 'held for owner review (warn_only cannot bypass claim gate)' : 'held for the owner to confirm';
+        parsedDecision.reasoning = `${parsedDecision.reasoning} [Claim gate: ${unbacked.join(', ')} ${outcome}]`.trim();
+        if (sendsText(finalAction)) finalAction = 'draft';
+      }
     }
     parsedDecision.action = finalAction;
 
@@ -1133,7 +1161,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         confidence: parsedDecision.confidence,
         status: 'pending',
         createdAt: Date.now(),
-        modelRouting: routing
+        modelRouting: routing,
+        claimGate: parsedDecision.claimGate
       };
       if (!options.dryRun) this.memoryStore.saveDraft(draftCreated);
       shouldSendImmediately = false;

@@ -76,3 +76,15 @@ test('invalid provider metadata cannot be presented as stock evidence',async()=>
   expect(typeof result.evidence[0]?.observedAt).toBe('number');
  } finally {knowledge.close();journal.close();}
 });
+
+test('#320 the operator reports the values its own reply states',async()=>{
+ const knowledge=new BrandKnowledgeStore({dbPath:':memory:'});
+ const journal=new ActionJournal({dbPath:':memory:'});
+ const registry=new ToolRegistry(journal);
+ registry.register('brand',{name:'inventory.lookup',kind:'read',customerLane:'public_catalog',scope:'inventory:read',validate:(v):v is {sku:string}=>isRecord(v) && typeof v.sku==='string',execute:async ({sku})=>({sku,stock:4,price:120,currency:'SAR'})});
+ try {
+  const operator=new AutonomousOperator({knowledge,registry,journal});
+  const result=await operator.resolve({brandId:'brand',contactId:'customer',text:'هل SKU-42 موجود وبكام؟'});
+  expect(result.claims?.amounts).toEqual([{value:120,currency:'SAR'}]);
+ } finally {knowledge.close();journal.close();}
+});

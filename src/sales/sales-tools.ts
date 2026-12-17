@@ -49,6 +49,7 @@ export function registerSalesTools({
   registry.register(brandId, {
     name: 'sales.catalog_search',
     kind: 'read',
+    trust: 'official',
     // #439: customer-facing catalog data; carries no contact PII.
     customerLane: 'public_catalog',
     scope: 'sales:read',

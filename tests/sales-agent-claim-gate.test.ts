@@ -118,3 +118,17 @@ describe('AgentTurnCoordinator saves held sales replies as drafts (#318)', () =>
     }
   });
 });
+
+describe('SalesAgent holds a promise the offer does not back (#320)', () => {
+  it('holds a free-delivery promise nothing in the offer supports', async () => {
+    const result = await turn(json('الباقة الذهبية بـ 5000 جنيه والشحن مجاني'));
+    expect(result.decision.action).toBe('draft');
+    expect(result.shouldSendImmediately).toBe(false);
+    expect(result.decision.reasoning).toContain('مجاني');
+  });
+
+  it('sends the offer price when the reply promises nothing', async () => {
+    const result = await turn(json('الباقة الذهبية بـ 5000 جنيه'));
+    expect(result.decision.action).toBe('reply');
+  });
+});
