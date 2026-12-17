@@ -7,6 +7,7 @@ import { CEO_REMINDERS_SCHEMA, CeoReminderStore } from './ceo-reminders';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { isRecord } from '../../../domain/sqlite-values';
+import { parseMediationBrief, type MediationBrief } from './mediation-brief';
 import {
   DEFAULT_EXECUTIVE_LOCALE, EXECUTIVE_LOCALES, isExecutiveLocale, validateTemplateOverrides,
   type ExecutiveLocale, type ExecutiveTemplateOverrides
@@ -251,9 +252,24 @@ export interface TeamConflict {
   summary: string;
   status: TeamConflictStatus;
   options: Array<{ key: 'A' | 'B'; label: string }>;
+  /** #295: the brief the proposal was built from, when the mediator produced one. */
+  brief?: MediationBrief | null;
   resolution: string | null;
   createdAt: number;
   updatedAt: number;
+}
+
+/**
+ * #295: a conflict written before the brief column existed has none, and a brief that no longer parses
+ * is treated as absent rather than half-applied.
+ */
+function readBrief(raw: unknown): MediationBrief | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    return parseMediationBrief(JSON.parse(raw));
+  } catch {
+    return null;
+  }
 }
 
 const DEFAULT_NUDGE_INTERVALS = [180, 360, 60];
@@ -368,6 +384,9 @@ export class CeoExecutiveSettingsStore {
         addColumnIfMissing(db, 'ceo_followup_threads', 'completion_claim_ref', 'completion_claim_ref TEXT');
         db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_ceo_completion_claim ON ceo_followup_threads(completion_claim_ref) WHERE completion_claim_ref IS NOT NULL');
       } },
+      // #295: a mediation records the structured brief it reasoned from, so a proposal can be
+      // reviewed part by part. Nullable: a conflict opened before this has no brief and reads as before.
+      { version: 11, name: 'mediation_brief', up: (db) => this.addMediationBriefColumns(db) },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
     this.reminders = new CeoReminderStore(this.db);
@@ -397,6 +416,16 @@ export class CeoExecutiveSettingsStore {
     addColumnIfMissing(db, 'ceo_executive_settings', 'last_digest_at', 'last_digest_at INTEGER');
     addColumnIfMissing(db, 'ceo_followup_threads', 'completed_at', 'completed_at INTEGER');
     addColumnIfMissing(db, 'ceo_followup_threads', 'ceo_ack_at', 'ceo_ack_at INTEGER');
+  }
+
+  /** #295: the structured brief behind a mediation, as nullable columns so old rows are unchanged. */
+  private addMediationBriefColumns(db: Database): void {
+    // A database that never held a conflict gets the table from the baseline; only add the columns
+    // when the table is there, so a legacy schema from before conflicts existed still upgrades.
+    const table = db.query<{ name: string }, []>('PRAGMA table_info(team_conflicts)').all();
+    if (table.length === 0) return;
+    addColumnIfMissing(db, 'team_conflicts', 'brief_json', 'brief_json TEXT');
+    addColumnIfMissing(db, 'team_conflicts', 'brief_stage', 'brief_stage TEXT');
   }
 
   /** #289: every due nudge records the one decision taken, so the CEO can see why one never arrived. */
@@ -1407,6 +1436,7 @@ export class CeoExecutiveSettingsStore {
       summary: row.summary,
       status,
       options: parseDecisionOptions(row.options_json),
+      brief: readBrief(row.brief_json),
       resolution: typeof row.resolution === 'string' ? row.resolution : null,
       createdAt: typeof row.created_at === 'number' ? row.created_at : 0,
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
@@ -1504,6 +1534,16 @@ export class CeoExecutiveSettingsStore {
           WHERE later.thread_chat_id = d.thread_chat_id AND later.peer_key = d.peer_key AND later.id > d.id)
       ORDER BY d.wait_until ASC, d.id ASC LIMIT ?
     `).all(now, limit).map(mapMediationDecision);
+  }
+
+  /**
+   * #295: records the brief a mediation reasoned from. A brief is written once per conflict: the
+   * first one is the evidence for the proposal, and a later pass must not quietly replace it.
+   */
+  setConflictBrief(id: string, brief: MediationBrief, now = Date.now()): TeamConflict | undefined {
+    this.db.query('UPDATE team_conflicts SET brief_json = ?, updated_at = ? WHERE id = ? AND brief_json IS NULL')
+      .run(JSON.stringify(brief), now, id);
+    return this.getConflict(id);
   }
 
   getConflict(id: string): TeamConflict | undefined {
