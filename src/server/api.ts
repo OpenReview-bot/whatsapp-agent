@@ -79,7 +79,7 @@ import { AiUsageLedger } from '../ai/usage-ledger';
 import { AiTrafficRadar } from './ai-traffic-radar';
 import { registerOpsSecurityRoutes } from './ops-security-routes';
 import { registerFounderRoutes } from './founder-routes';
-import { describeErrorDetail, logEvent } from '../observability/safe-log';
+import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import type { SalesPipelineStore } from '../sales/pipeline-store';
 import { RetentionScheduler, type RetentionSweepReport } from '../persistence/retention-sweep';
 import type { ResolvedRetentionPolicy } from '../persistence/retention-policy';
@@ -302,6 +302,21 @@ export function createApiServer(deps: ApiDependencies): Hono {
     originAgentCluster: false,
   }));
   const getWorkspaceDataDir = () => deps.dataDir ?? deps.memoryStore.getDataDir?.() ?? resolveDataDir();
+  // #415: an owner send answers the chat, so held stand-down drafts for it are stale.
+  const supersedeHeldDraftsAfterHumanSend = (chatId: string, state: string, createdAt: number) => {
+    if (!['accepted', 'delivered', 'read'].includes(state)) return;
+    let expired: string[];
+    try {
+      expired = deps.memoryStore.expireHeldDraftsForChat(chatId, undefined, createdAt);
+    } catch (error: unknown) {
+      logEvent('warn', 'held_drafts_expiry_failed', { error: describeErrorDetail(error) });
+      return;
+    }
+    if (expired.length === 0) return;
+    logEvent('info', 'held_drafts_superseded', { chat: hashChatId(chatId), count: expired.length, by: 'human_send' });
+    for (const draftId of expired) deps.sse.broadcast('draft_updated', { draftId, status: 'expired' });
+  };
+
   let delivery = deps.sendIntents;
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,
@@ -1261,6 +1276,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
           policyRevision: 1
         });
         const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
+        supersedeHeldDraftsAfterHumanSend(chatId, result.intent.state, result.intent.createdAt);
         const payload = {
           success,
           intentId: result.intent.id,
@@ -1314,6 +1330,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
           policyRevision: 1,
         });
         const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
+        supersedeHeldDraftsAfterHumanSend(chatId, result.intent.state, result.intent.createdAt);
         const payload = {
           success,
           intentId: result.intent.id,
@@ -1465,6 +1482,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
         intentId, String(body.clientMutationId || crypto.randomUUID())
       );
       const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
+      supersedeHeldDraftsAfterHumanSend(result.intent.chatId, result.intent.state, result.intent.createdAt);
       const payload = {
         success,
         intentId: result.intent.id,
@@ -1649,6 +1667,13 @@ export function createApiServer(deps: ApiDependencies): Hono {
     const body = await c.req.json().catch(() => ({}));
     const draft = deps.memoryStore.getDraft(draftId);
     if (!draft) return c.json({ error: 'Draft not found' }, 404);
+    // #415: a held draft past its expiry can never be approved into a send.
+    if (draft.status === 'expired' || (draft.status === 'pending' && draft.expiresAt !== undefined && draft.expiresAt <= Date.now())) {
+      if (draft.status === 'pending') deps.memoryStore.updateDraftStatus(draftId, 'expired');
+      deps.sse.broadcast('draft_updated', { draftId, status: 'expired' });
+      logEvent('info', 'draft_approve_expired', { draft: draftId });
+      return c.json({ error: 'Draft expired', code: 'draft_expired', draftId }, 410);
+    }
     let replyText = String(body.editedText || body.replyText || draft.proposedReply || '');
     const asVoice = Boolean(deps.voiceSynthesizer) &&
       (body.asVoice !== undefined ? Boolean(body.asVoice) : Boolean(draft.sendAsVoiceNote));
@@ -1734,6 +1759,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
   app.post('/api/drafts/:draftId/reject', (c) => {
     const draftId = c.req.param('draftId');
     const draft = deps.memoryStore.getDraft(draftId);
+    // #415: rejecting an expired draft is an idempotent no-op; expiry stays terminal.
+    if (draft?.status === 'expired') {
+      deps.sse.broadcast('draft_updated', { draftId, status: 'expired' });
+      return c.json({ success: true, draftId, status: 'expired', alreadyProcessed: true });
+    }
     deps.memoryStore.updateDraftStatus(draftId, 'rejected');
     deps.sse.broadcast('draft_updated', { draftId, status: 'rejected' });
 

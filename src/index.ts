@@ -4,6 +4,8 @@ import { createCapabilities, registerCapabilityRoutes } from './agent/capabiliti
 import type { SalesFollowUpContactResolver } from './sales/follow-up-routing';
 import { runInboundAutomations } from './crm/inbound-automations';
 import { isRecord } from './domain/sqlite-values';
+import { classifySendState, shouldStandDown, summarizeAutomationDispatches } from './agent/automation-standdown';
+import type { AutomationReplyDispatch } from './domain/types';
 import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
 import { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
@@ -338,6 +340,11 @@ export async function createFableWhatsAppAgent(options: {
 
       const isNewContact = newContactChats.delete(fusedMsg.chatId);
       const crmStore = memoryStore.getCrmStore();
+      // #415: precise per-reply dispatch outcomes decide the stand-down. Tag/stage-only
+      // automations dispatch nothing; a terminally failed reply never reached the
+      // customer, so the moderator may still answer; an unknown outcome holds the reply.
+      const automationDispatches: AutomationReplyDispatch[] = [];
+      let automationSignal = summarizeAutomationDispatches([]);
       if (crmStore.listAutomations().some((rule) => rule.enabled)) {
         try {
           let autoReplyIndex = 0;
@@ -349,33 +356,55 @@ export async function createFableWhatsAppAgent(options: {
             isNewContact,
             sendText: async (targetChatId, text) => {
               const sendIntents = deferredServices.sendIntents;
-              if (!sendIntents) return;
+              if (!sendIntents) return { disposition: 'failed' as const, state: 'unavailable' };
               const replyIdx = ++autoReplyIndex;
-              await rateLimiter.enqueue(targetChatId, async () => {
-                await sendIntents.sendText({
-                  sourceKind: 'autopilot',
-                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:automation:${replyIdx}`,
-                  sourceRevision: 1,
-                  actionKind: 'text',
-                  chatId: targetChatId,
-                  text,
-                  policyRevision: moderatorAgent.getPolicy().version
+              let dispatch: AutomationReplyDispatch = { disposition: 'unknown', state: 'dispatch_incomplete' };
+              try {
+                await rateLimiter.enqueue(targetChatId, async () => {
+                  const sent = await sendIntents.sendText({
+                    sourceKind: 'autopilot',
+                    sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:automation:${replyIdx}`,
+                    sourceRevision: 1,
+                    actionKind: 'text',
+                    chatId: targetChatId,
+                    text,
+                    policyRevision: moderatorAgent.getPolicy().version
+                  });
+                  dispatch = { disposition: classifySendState(sent.intent.state), intentId: sent.intent.id, state: sent.intent.state };
+                  sse.broadcast('chat_updated', { chatId: targetChatId });
                 });
-                sse.broadcast('chat_updated', { chatId: targetChatId });
-              });
+              } finally {
+                automationDispatches.push(dispatch);
+              }
+              return dispatch;
             }
           });
+          automationSignal = autoResult.automation;
           if (autoResult.appliedTags.length > 0 || autoResult.updatedStage) {
             sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
           }
         } catch (err) {
-          logEvent('warn', 'crm_inbound_automation_failed', { error: describeError(err) });
+          // A mid-run failure keeps the dispatches already recorded: partial success
+          // still stands the moderator down instead of double-texting.
+          automationSignal = summarizeAutomationDispatches(automationDispatches);
+          logEvent('warn', 'crm_inbound_automation_failed', { error: describeError(err), disposition: automationSignal.disposition });
         }
+      }
+      if (automationSignal.dispatches.length > 0) {
+        logEvent('info', 'automation_dispatch', {
+          chat: hashChatId(fusedMsg.chatId), disposition: automationSignal.disposition,
+          dispatched: automationSignal.dispatchedCount, failed: automationSignal.failedCount,
+          unknown: automationSignal.unknownCount, rules: automationSignal.ruleIds.join(',')
+        });
       }
 
       try {
         // #334: the burst size is what the reply shape needs; the fused text alone hides it.
-        const result = await coordinator.processInboundMessage(fusedMsg, { burstSize: burst.messages.length });
+        const result = await coordinator.processInboundMessage(fusedMsg, {
+          automation: automationSignal,
+          automationReplied: shouldStandDown(automationSignal),
+          burstSize: burst.messages.length
+        });
 
         // Broadcast thought & reasoning to live UI
         sse.broadcast('agent_thought', {
@@ -400,6 +429,17 @@ export async function createFableWhatsAppAgent(options: {
         if (result.draftCreated) {
           logEvent('info', 'draft_created', { chat: hashChatId(fusedMsg.chatId) });
           sse.broadcast('new_draft', result.draftCreated);
+        }
+
+        // #415: the stand-down rides the agent_thought decision above; broadcast it
+        // explicitly too so the cockpit can show why no autopilot reply followed.
+        if (result.decision.automationStandDown) {
+          sse.broadcast('automation_standdown', {
+            chatId: fusedMsg.chatId,
+            messageId: fusedMsg.id,
+            ...result.decision.automationStandDown
+          });
+          sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
         }
 
         // #333: an acknowledgement can be a reaction with no text; it is delivered on its own.
@@ -642,6 +682,16 @@ export async function createFableWhatsAppAgent(options: {
     if (persisted.isNew) {
       sse.broadcast('new_message', persisted.message);
       sse.broadcast('chat_updated', { chatId: msg.chatId });
+      // #415: a genuinely new owner-sent message (e.g. from the phone) answers the
+      // chat, so held stand-down drafts for it are stale. Ledger sends are already
+      // stored, so their echoes never reach this branch.
+      if (msg.isFromMe && delivery?.historical !== true && delivery?.replayed !== true) {
+        const expired = memoryStore.expireHeldDraftsForChat(msg.chatId, undefined, msg.timestamp);
+        if (expired.length > 0) {
+          logEvent('info', 'held_drafts_superseded', { chat: hashChatId(msg.chatId), count: expired.length, by: 'owner_message' });
+          for (const draftId of expired) sse.broadcast('draft_updated', { draftId, status: 'expired' });
+        }
+      }
     }
     // #419: the guarded reopen already committed with the message, before automations
     // or the coordinator see this turn; surface it to the cockpit and webhooks.
@@ -697,6 +747,21 @@ export async function createFableWhatsAppAgent(options: {
     }),
   });
   retentionScheduler.start();
+  // #415: held stand-down drafts expire with the service window; the sweep is
+  // idempotent and lazy reads expire too, so a missed tick never sends a stale draft.
+  const expireHeldDrafts = () => {
+    try {
+      const expired = memoryStore.expirePendingDrafts();
+      if (expired.length === 0) return;
+      logEvent('info', 'held_drafts_expired', { count: expired.length });
+      for (const draftId of expired) sse.broadcast('draft_updated', { draftId, status: 'expired' });
+    } catch (err) {
+      logEvent('warn', 'held_draft_expiry_failed', { error: describeError(err) });
+    }
+  };
+  expireHeldDrafts();
+  const heldDraftExpiryTimer = setInterval(expireHeldDrafts, 60_000);
+  heldDraftExpiryTimer.unref();
 
   // WA-023: the Baileys wrapper exists only for the Baileys transport. Meta mode never
   // constructs it, in any profile.
@@ -1333,6 +1398,7 @@ export async function createFableWhatsAppAgent(options: {
     muteWatchdog.stop();
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
     clearInterval(inboundRecoveryTimer);
+    clearInterval(heldDraftExpiryTimer);
     clearInterval(broadcastFollowUpTimer);
     retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();
@@ -1366,6 +1432,7 @@ export async function createFableWhatsAppAgent(options: {
   const unregSchedulers = defaultLifecycle.register('schedulers', 'stop_ingestion', async () => {
     muteWatchdog.stop();
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
+    clearInterval(heldDraftExpiryTimer);
     clearInterval(broadcastFollowUpTimer);
     retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();

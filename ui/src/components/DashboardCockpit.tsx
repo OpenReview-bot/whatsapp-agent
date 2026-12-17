@@ -86,7 +86,10 @@ function isDraft(value: EventPayload): value is EventPayload & AgentDraft {
   return [value.id, value.chatId, value.incomingMessageId, value.incomingText,
     value.proposedReply, value.reasoning].every((field) => typeof field === 'string') &&
     typeof value.confidence === 'number' && typeof value.createdAt === 'number' &&
-    (status === 'pending' || status === 'approved' || status === 'rejected' || status === 'sent') &&
+    (status === 'pending' || status === 'approved' || status === 'rejected' || status === 'sent' || status === 'expired') &&
+    (value.expiresAt === undefined || typeof value.expiresAt === 'number') &&
+    (value.hold === undefined || (isRecord(value.hold) && value.hold.kind === 'automation_standdown' &&
+      typeof value.hold.handoffNote === 'string' && Array.isArray(value.hold.ruleIds))) &&
     (value.sendAsVoiceNote === undefined || typeof value.sendAsVoiceNote === 'boolean') &&
     isRoutingTrace(value.modelRouting) &&
     (toolCall === undefined || (isRecord(toolCall) && typeof toolCall.namespacedName === 'string' &&
@@ -98,7 +101,10 @@ function isDraft(value: EventPayload): value is EventPayload & AgentDraft {
 function isThoughtDecision(value: unknown): value is ModeratorThought['decision'] {
   return isRecord(value) && typeof value.intent === 'string' &&
     typeof value.reasoning === 'string' && typeof value.confidence === 'number' &&
-    isRoutingTrace(value.modelRouting);
+    isRoutingTrace(value.modelRouting) &&
+    (value.automationStandDown === undefined || (isRecord(value.automationStandDown) &&
+      (value.automationStandDown.outcome === 'draft' || value.automationStandDown.outcome === 'suppressed') &&
+      typeof value.automationStandDown.handoffNote === 'string'));
 }
 
 function isConnectionState(value: unknown): value is SystemStatus['state'] {
@@ -553,6 +559,12 @@ export function DashboardCockpit() {
     });
 
     eventSource.addEventListener('chat_updated', () => {
+      void refreshChats(setChats);
+    });
+
+    // #415: a stand-down holds or suppresses the reply; the draft itself arrives via
+    // new_draft, this refresh keeps chat rows and counts honest for suppressions too.
+    eventSource.addEventListener('automation_standdown', () => {
       void refreshChats(setChats);
     });
 

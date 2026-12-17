@@ -276,11 +276,11 @@ describe('conversation lifecycle store (#419)', () => {
       before.closeForTesting();
 
       // Simulate a pre-#419 database: erase the lifecycle measurements and rewind the
-      // schema version so migration 3 runs again over the stored messages.
+      // schema version so migration 4 runs again over the stored messages.
       const rawBefore = new Database(dbPath);
       try {
         rawBefore.run('UPDATE chats SET first_inbound_at = NULL, first_response_at = NULL, first_response_kind = NULL, first_human_response_at = NULL;');
-        rawBefore.run("DELETE FROM schema_migrations WHERE store = 'memory.core' AND version = 3;");
+        rawBefore.run("DELETE FROM schema_migrations WHERE store = 'memory.core' AND version = 4;");
       } finally {
         rawBefore.close();
       }

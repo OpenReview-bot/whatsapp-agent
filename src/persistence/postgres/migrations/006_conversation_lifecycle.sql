@@ -1,6 +1,6 @@
 -- Version 6. Conversation lifecycle (#419): status, assignment, first-response
 -- measurement on chats, plus the lifecycle audit trail. Mirrors SQLite
--- memory.core migration 3. Group policy rides along: it existed in SQLite
+-- memory.core migration 4. Group policy rides along: it existed in SQLite
 -- without a PostgreSQL column.
 ALTER TABLE wa_agent.chats ADD COLUMN IF NOT EXISTS group_policy TEXT;
 ALTER TABLE wa_agent.chats ADD COLUMN IF NOT EXISTS conversation_status TEXT NOT NULL DEFAULT 'open';
