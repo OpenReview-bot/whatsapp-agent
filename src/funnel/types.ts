@@ -22,6 +22,8 @@ export interface FunnelTarget {
    * resolved address must be publicly routable. True: private and
    * loopback destinations (incl. plain http) are allowed, but cloud
    * metadata / link-local destinations stay blocked either way.
+   * HTTP does not encrypt configured authHeader or target headers;
+   * use HTTPS whenever credentials must be protected in transit.
    */
   allowInternal?: boolean;
   enabled: boolean;

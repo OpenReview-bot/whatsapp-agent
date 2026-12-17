@@ -49,7 +49,7 @@ describe('FableFunnelEngine (Scatter-Gather & Hedged Race)', () => {
     };
     registry.registerMethod(config);
 
-    const engine = new FableFunnelEngine({ registry, fetcher: mockMultiWhFetcher });
+    const engine = new FableFunnelEngine({ registry, fetcher: mockMultiWhFetcher, lookupImpl: async () => ['127.0.0.1'] });
 
     const receipt = await engine.dispatch({
       method: 'MULTI_WH_CHECK',
@@ -82,7 +82,7 @@ describe('FableFunnelEngine (Scatter-Gather & Hedged Race)', () => {
     };
     registry.registerMethod(config);
 
-    const engine = new FableFunnelEngine({ registry, fetcher: mockHedgedFetcher });
+    const engine = new FableFunnelEngine({ registry, fetcher: mockHedgedFetcher, lookupImpl: async () => ['127.0.0.1'] });
 
     const receipt = await engine.dispatch({
       method: 'LLM_HEDGED_PROMPT',
@@ -115,7 +115,7 @@ describe('FableFunnelEngine (Scatter-Gather & Hedged Race)', () => {
       throw new Error('Connection refused');
     };
 
-    const engine = new FableFunnelEngine({ registry, fetcher: mockFetcher });
+    const engine = new FableFunnelEngine({ registry, fetcher: mockFetcher, lookupImpl: async () => ['127.0.0.1'] });
 
     // Call 1 -> Fail
     await engine.dispatch({ method: 'UNSTABLE_API' });
@@ -146,7 +146,7 @@ describe('FableFunnelEngine (Scatter-Gather & Hedged Race)', () => {
       ]
     });
 
-    const engine = new FableFunnelEngine({ registry, fetcher: mockQuorumFetcher });
+    const engine = new FableFunnelEngine({ registry, fetcher: mockQuorumFetcher, lookupImpl: async () => ['127.0.0.1'] });
 
     const receipt = await engine.dispatch({ method: 'CONSENSUS_VOTE' });
     expect(receipt.successfulCount).toBe(1);

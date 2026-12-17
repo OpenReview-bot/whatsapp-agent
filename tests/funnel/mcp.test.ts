@@ -37,7 +37,7 @@ describe('Funnel MCP Tool Integration', () => {
       ]
     });
 
-    const funnelEngine = new FableFunnelEngine({ registry, fetcher: mockFetcher });
+    const funnelEngine = new FableFunnelEngine({ registry, fetcher: mockFetcher, lookupImpl: async () => ['127.0.0.1'] });
 
     const server = createWhatsAppMcpServer({
       memoryStore: memory,

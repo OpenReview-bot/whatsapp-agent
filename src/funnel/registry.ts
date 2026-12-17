@@ -1,3 +1,4 @@
+import { validateHeaderName, validateHeaderValue } from 'node:http';
 import { checkOutboundUrl } from '../security/ssrf-guard';
 import type { FunnelMethodConfig, FunnelTarget } from './types';
 
@@ -50,7 +51,7 @@ function parseTarget(raw: unknown): FunnelTarget {
   else if (raw.method !== undefined) throw new Error(`Funnel target '${raw.id}' has an unsupported method`);
   if (raw.headers !== undefined) {
     if (!isRecord(raw.headers)) throw new Error(`Funnel target '${raw.id}' headers must be an object`);
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = Object.create(null);
     for (const [name, value] of Object.entries(raw.headers)) {
       if (typeof value !== 'string') throw new Error(`Funnel target '${raw.id}' header '${name}' must be a string`);
       headers[name] = value;
@@ -124,11 +125,14 @@ function validateTarget(target: FunnelTarget, seenIds: Set<string>): void {
     }
     for (const [name, value] of entries) {
       if (typeof value !== 'string') throw new Error(`Funnel target '${target.id}' header '${name}' must be a string`);
+      validateHeaderName(name);
+      validateHeaderValue(name, value);
     }
   }
   if (target.authHeader !== undefined && typeof target.authHeader !== 'string') {
     throw new Error(`Funnel target '${target.id}' authHeader must be a string`);
   }
+  if (target.authHeader !== undefined) validateHeaderValue('Authorization', target.authHeader);
   // Fail fast on targets the dispatch-time SSRF guard would always
   // block. Private/loopback destinations (and plain http) require the
   // explicit allowInternal opt-in; metadata/link-local never pass.

@@ -82,7 +82,7 @@ function funnelDeclaredBodyTooLarge(c: Context, maxBytes: number): boolean {
 
 function stringRecordValue(value: unknown): Record<string, string> | undefined {
   if (!isRecordValue(value)) return undefined;
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null);
   for (const [k, v] of Object.entries(value)) if (typeof v === 'string') out[k] = v;
   return out;
 }
@@ -90,20 +90,18 @@ function stringRecordValue(value: unknown): Record<string, string> | undefined {
 /**
  * Read a funnel JSON body with a byte cap (#446). The declared
  * Content-Length is only a pre-check (chunked bodies carry none), so
- * the actual bytes are measured after read and before parsing.
+ * the actual bytes are capped while streaming, before parsing.
  */
 async function readFunnelJson(
   c: Context,
   maxBytes: number
 ): Promise<{ tooLarge: boolean; body: Record<string, unknown> | null }> {
-  const text = await c.req.text().catch(() => '');
-  if (new TextEncoder().encode(text).byteLength > maxBytes) return { tooLarge: true, body: null };
   try {
-    const parsed: unknown = JSON.parse(text);
+    const parsed: unknown = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, maxBytes));
     if (!isRecordValue(parsed)) return { tooLarge: false, body: null };
     return { tooLarge: false, body: parsed };
-  } catch {
-    return { tooLarge: false, body: null };
+  } catch (err) {
+    return { tooLarge: err instanceof MediaTooLargeError, body: null };
   }
 }
 

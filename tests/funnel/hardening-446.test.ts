@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { FableFunnelEngine, clampFunnelTimeoutMs, FUNNEL_MAX_RESPONSE_BYTES } from '../../src/funnel/engine';
 import { FunnelRegistry } from '../../src/funnel/registry';
 import type { FunnelMethodConfig, FunnelTarget } from '../../src/funnel/types';
@@ -48,6 +50,17 @@ describe('#446 registry: internal targets need an explicit flag', () => {
     expect(() => registry.registerMethod(methodWith({ url: 'http://127.0.0.1:3000/api/stock', allowInternal: true }))).not.toThrow();
     expect(() => registry.registerMethod(methodWith({ url: 'http://169.254.169.254/latest/meta-data', allowInternal: true }))).toThrow(/metadata/i);
     expect(() => registry.registerMethod(methodWith({ url: 'http://[fd00:ec2::254]/', allowInternal: true }))).toThrow();
+  });
+
+  test('rejects invalid header syntax without replacing a valid registration', () => {
+    const registry = new FunnelRegistry();
+    const valid = methodWith({ url: 'https://partner.example.com/stock' });
+    registry.registerMethod(valid);
+    const invalidTargets: Partial<FunnelTarget>[] = [{ headers: { 'X Bad': 'value' } }, { headers: { 'X-Test': 'bad\nvalue' } }, { authHeader: 'bad\nvalue' }];
+    for (const target of invalidTargets) {
+      expect(() => registry.registerMethod(methodWith({ url: 'https://partner.example.com/bad', ...target }))).toThrow();
+      expect(registry.getMethod('STOCK_CHECK')?.targets[0]?.url).toBe('https://partner.example.com/stock');
+    }
   });
 
   test('registration shape caps: target count, duplicate ids, header count', () => {
@@ -152,6 +165,21 @@ describe('#446 dispatch: SSRF guard at full width', () => {
 });
 
 describe('#446 dispatch: bounded response reads and caller-header hygiene', () => {
+  test('preserves upstream error status without consuming oversized body', async () => {
+    let cancelled = false;
+    const registry = new FunnelRegistry();
+    registry.registerMethod(methodWith({ url: 'https://partner.example.com/stock' }));
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) { controller.enqueue(new Uint8Array(FUNNEL_MAX_RESPONSE_BYTES + 1)); },
+      cancel() { cancelled = true; },
+    });
+    const engine = new FableFunnelEngine({ registry, lookupImpl: publicLookup,
+      fetcher: async () => new Response(stream, { status: 429 }) });
+    const receipt = await engine.dispatch({ method: 'STOCK_CHECK', payload: {} });
+    expect(receipt.results[0]?.statusCode).toBe(429);
+    expect(cancelled).toBe(true);
+  });
+
   test('oversized response body is aborted mid-stream at the cap', async () => {
     let produced = 0;
     const chunk = new Uint8Array(256 * 1024).fill(97);
@@ -197,6 +225,23 @@ describe('#446 dispatch: bounded response reads and caller-header hygiene', () =
     expect(seen.get('x-trace')).toBe('keep');
   });
 
+  test('pinned transport maps a response deadline to HTTP 504', async () => {
+    const server = createServer((request) => { request.resume(); });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Missing test listener');
+      const registry = new FunnelRegistry();
+      registry.registerMethod(methodWith({ url: `http://127.0.0.1:${address.port}/`, allowInternal: true, timeoutMs: 100 }));
+      const receipt = await new FableFunnelEngine({ registry }).dispatch({ method: 'STOCK_CHECK', payload: {} });
+      expect(receipt.results[0]?.statusCode).toBe(504);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
   test('timeout clamp bounds caller-supplied timeouts', () => {
     expect(clampFunnelTimeoutMs(999_999_999)).toBe(30_000);
     expect(clampFunnelTimeoutMs(0)).toBe(100);
@@ -222,7 +267,7 @@ describe('#446 key validation', () => {
   });
 });
 
-function setupApi(withDashboardToken = true) {
+function setupApi(withDashboardToken = true, observeUrl?: (url: string) => void) {
   const memory = new MemoryStore({ dataDir: testDataDir('funnel-446') });
   const mockGemini = new GeminiClient({ apiKey: 'test-key' });
   mockGemini.generateContent = async () => ({ text: '{}' });
@@ -244,7 +289,10 @@ function setupApi(withDashboardToken = true) {
   });
   const engine = new FableFunnelEngine({
     registry,
-    fetcher: async () => new Response(JSON.stringify({ available: 1 }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    fetcher: async (input) => {
+      observeUrl?.(input instanceof Request ? input.url : input.toString());
+      return new Response(JSON.stringify({ available: 1 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    },
     lookupImpl: async () => ['127.0.0.1'],
   });
   const app = createApiServer({
@@ -333,6 +381,39 @@ describe('#446 API surface', () => {
     const names = json.methods.map((m: unknown) =>
       typeof m === 'object' && m !== null && 'method' in m ? m.method : null);
     expect(names).not.toContain('STOCK_CHECK');
+  });
+
+  test('dispatch preserves own string-valued query keys and filters non-strings', async () => {
+    const urls: string[] = [];
+    const { app } = setupApi(true, (url) => urls.push(url));
+    const queryParams = Object.fromEntries([['__proto__', 'value'], ['sku', 'A'], ['bad', 123]]);
+    const response = await app.request('/api/funnel/dispatch', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': KEY },
+      body: JSON.stringify({ method: 'STOCK_CHECK', queryParams }),
+    });
+    expect(response.status).toBe(200);
+    expect(urls).toHaveLength(1);
+    const params = new URL(urls[0] ?? '').searchParams;
+    expect(params.get('__proto__')).toBe('value');
+    expect(params.get('sku')).toBe('A');
+    expect(params.has('bad')).toBe(false);
+  });
+
+  test('stops reading oversized streaming registration and dispatch bodies', async () => {
+    const { app } = setupApi();
+    for (const path of ['/api/funnel/methods', '/api/funnel/dispatch']) {
+      let produced = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (produced === 32) { controller.close(); return; }
+          produced++;
+          controller.enqueue(new Uint8Array(32 * 1024).fill(97));
+        },
+      });
+      const response = await app.request(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': KEY }, body: stream });
+      expect(response.status).toBe(413);
+      expect(produced).toBeLessThan(32);
+    }
   });
 
   test('POST /api/funnel/dispatch rejects oversized payloads with 413', async () => {

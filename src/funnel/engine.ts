@@ -1,5 +1,6 @@
 import {
   guardedFetch,
+  discardBody,
   type DnsLookup,
   type SsrfBlockReason,
 } from '../security/ssrf-guard';
@@ -398,7 +399,10 @@ export class FableFunnelEngine {
           throw new SsrfBlockedError(res.reason);
         }
 
-        const isSuccess = res.status >= 200 && res.status < 300;
+        if (res.status < 200 || res.status >= 300) {
+          await discardBody(res.body);
+          throw new TargetHttpError(res.status);
+        }
         let rawText: string;
         try {
           rawText = await readCappedBody(res.body);
@@ -422,10 +426,6 @@ export class FableFunnelEngine {
           } catch {
             data = rawText;
           }
-        }
-
-        if (!isSuccess) {
-          throw new TargetHttpError(res.status);
         }
 
         return {
