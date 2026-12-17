@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { readSqlRow } from '../src/persistence/postgres/sql-values';
+import { PGlite } from '@electric-sql/pglite';
+import { readSqlRow, readSqlRows } from '../src/persistence/postgres/sql-values';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -99,6 +100,43 @@ describe('PostgreSQL migration contract', () => {
       expect(getImportFingerprint(first)).toBe(getImportFingerprint(second));
       expect(() => inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-2' })).not.toThrow();
       expect(getImportFingerprint(first)).not.toBe(getImportFingerprint(inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-2' })));
+    });
+  });
+
+  test('imports a pre-lifecycle SQLite chat with defaults and an empty audit log', async () => {
+    await asyncFixture(async root => {
+      const sqlite = new Database(join(root, 'fable_whatsapp.db'));
+      try {
+        for (const spec of SQLITE_TABLES.filter(t => t.databaseFile === 'fable_whatsapp.db' && t.table !== 'conversation_lifecycle_events')) {
+          const columns = spec.table === 'chats' ? spec.columns.slice(0, 10) : spec.columns;
+          sqlite.run(`CREATE TABLE ${spec.table} (${columns.join(',')})`);
+        }
+        sqlite.run("INSERT INTO chats (id, name, unread_count, is_group, agent_mode) VALUES ('legacy', 'Legacy', 0, 0, 'human')");
+        sqlite.run("INSERT INTO transport_health (id, state, state_changed_at) VALUES (1, 'disconnected', 7)");
+      } finally {
+        sqlite.close();
+      }
+      const pg = new PGlite();
+      try {
+        const result = await importSqliteToPostgres({
+          dataDir: root, legacyBrand: 'legacy-shop', apply: true,
+          client: { begin: cb => pg.transaction(tx => cb({ unsafe: async (sql, params) => readSqlRows((await tx.query(sql, params)).rows) })) },
+        });
+        expect(result.applied).toBe(true);
+        expect(result.manifest.tables.find(t => t.table === 'conversation_lifecycle_events')?.count).toBe(0);
+        const row = await pg.query('SELECT id, brand_id, conversation_status, reopen_count, lifecycle_version FROM wa_agent.chats');
+        expect(row.rows).toEqual([{ id: 'legacy', brand_id: 'legacy-shop', conversation_status: 'open', reopen_count: 0, lifecycle_version: 0 }]);
+        expect((await pg.query('SELECT id, state FROM wa_agent.transport_health')).rows).toEqual([{ id: 1, state: 'disconnected' }]);
+        const partial = new Database(join(root, 'fable_whatsapp.db'));
+        try {
+          partial.run("ALTER TABLE chats ADD COLUMN conversation_status TEXT NOT NULL DEFAULT 'open'");
+        } finally {
+          partial.close();
+        }
+        expect(() => inspectSqliteSources({ dataDir: root, legacyBrand: 'legacy-shop' })).toThrow(/Missing expected SQLite table .*conversation_lifecycle_events/);
+      } finally {
+        await pg.close();
+      }
     });
   });
 

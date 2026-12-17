@@ -154,18 +154,29 @@ function hashRow(hash: ReturnType<typeof createHash>, values: unknown[]): void {
 function sourceValues(spec: TableSpec, row: Record<string, unknown>, brand: string): unknown[] {
   return columnNames(spec).map(col => col === 'brand_id' && spec.addLegacyBrand ? brand : numericSafe(row[col]));
 }
+const LEGACY_CHAT_DEFAULTS: Readonly<Partial<Record<string, string>>> = {
+  conversation_status: "'open'",
+  reopen_count: '0',
+  lifecycle_version: '0',
+};
+function sourceColumns(db: Database, tableName: string): Set<string> {
+  return new Set(
+    db.query(`PRAGMA table_info(${quoted(tableName)})`).all()
+      .map((value) => readSqlRow(value).name)
+      .filter((name): name is string => typeof name === 'string'),
+  );
+}
 function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, unknown>> {
   if (!ALLOWED_TABLES.has(spec.table)) {
     throw new Error(`Table not allowed: ${spec.table}`);
   }
-  // A source file written before a column existed (e.g. pre-#419 lifecycle columns)
-  // reads that column as NULL instead of failing the whole import.
-  const existing = new Set(
-    db.query(`PRAGMA table_info(${quoted(spec.table)})`).all()
-      .map((value) => readSqlRow(value).name)
-      .filter((name): name is string => typeof name === 'string'),
-  );
-  const columns = spec.columns.map((col) => existing.has(col) ? quoted(col) : `NULL AS ${quoted(col)}`).join(', ');
+  const existing = sourceColumns(db, spec.table);
+  if (spec.table === 'conversation_lifecycle_events' && existing.size === 0 && isPreLifecycleSource(db)) return;
+  const columns = spec.columns.map((col) => {
+    if (existing.has(col)) return quoted(col);
+    const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
+    return `${fallback ?? 'NULL'} AS ${quoted(col)}`;
+  }).join(', ');
   const keys = spec.primaryKey.map(quoted).join(', ');
   const selectQuery = `SELECT ${columns} FROM ${quoted(spec.table)} ORDER BY ${keys}`;
   for (const row of db.query(selectQuery).iterate()) yield readSqlRow(row);
@@ -197,6 +208,10 @@ function openReadonly(dataDir: string, filename: string): Database {
   }
   return db;
 }
+function isPreLifecycleSource(db: Database): boolean {
+  const columns = sourceColumns(db, 'chats');
+  return columns.size > 0 && Object.keys(LEGACY_CHAT_DEFAULTS).every(name => !columns.has(name));
+}
 function assertSourceTables(db: Database, filename: string): void {
   const names = db.query("SELECT name FROM sqlite_master WHERE type='table'").all();
   const found = new Set(names.map(value => {
@@ -206,6 +221,7 @@ function assertSourceTables(db: Database, filename: string): void {
   }));
   const known = new Set(SQLITE_TABLES.filter(t => t.databaseFile === filename).map(t => t.table));
   for (const expected of known) {
+    if (expected === 'conversation_lifecycle_events' && !found.has(expected) && isPreLifecycleSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a
@@ -288,7 +304,7 @@ async function targetDigest(tx: PgTransaction, spec: TableSpec): Promise<{count:
   const keys = [...(spec.addLegacyBrand ? ['brand_id'] : []), ...spec.primaryKey];
   // SQLite default BINARY comparison follows UTF-8 byte order; PostgreSQL's
   // "C" collation keeps the same ordering for deterministic fingerprints.
-  const order = keys.map(key => spec.table === 'knowledge_chunks' && key === 'id'
+  const order = keys.map(key => key === 'id' && (spec.table === 'knowledge_chunks' || spec.table === 'transport_health')
     ? quoted(key) : `${quoted(key)} COLLATE "C"`).join(', ');
   const hash = createHash('sha256');
   let count = 0;

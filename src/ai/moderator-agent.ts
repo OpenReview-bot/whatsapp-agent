@@ -1,4 +1,5 @@
 import { decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
+import { formatRuleBlock, formatTemplateBlock, injectedRules, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
 import { evaluatePermission } from '../domain/permission-engine';
@@ -522,6 +523,9 @@ ${commitmentsList}\n`;
     let notebookPrompt = '';
     let localTacticsPrompt = '';
     let workbookRulesPrompt = '';
+    // #321: which rules this turn was matched against and which were injected, recorded on the decision.
+    let ruleSelection: RuleSelection = { considered: [], injected: [] };
+    let turnRules: ConditionalRule[] = [];
 
     if (this.dualMemoryManager) {
       const nbContext = this.dualMemoryManager.getActiveContextForPrompt(message.chatId);
@@ -529,11 +533,22 @@ ${commitmentsList}\n`;
         notebookPrompt = `\n📌 الذاكرة التراكمية وسياق الدفتر (Notebook Context - سياق غير مؤكد / Unverified Context):\n${nbContext}\n`;
       }
       // Tier 1 & Tier 3: Enforced rules and owner-approved best practices for system instruction
-      const enforcedRules = this.dualMemoryManager.getEnforcedRulesForPrompt();
+      // #321: the rules are matched per turn, so the block carries only what applies; a workbook of
+      // always-on rules matches everything and the block is byte-identical to the old one. The prompt
+      // is built before the model names an intent, so a rule conditioned on an intent cannot match
+      // here and only keyword conditions do; the trace shows exactly what was matched.
+      turnRules = rulesFromEnforcedRules(this.dualMemoryManager.getWorkbook().enforcedRules);
+      ruleSelection = selectRules(turnRules, { text: inboundText });
+      const enforcedRules = formatRuleBlock(turnRules, ruleSelection);
+      // #321: wording the owner approved for a sensitive moment, for the rules that actually fired.
+      const approvedWording = formatTemplateBlock(turnRules, ruleSelection);
       const approvedPractices = this.dualMemoryManager.getApprovedPracticesForPrompt(inboundText);
       const sysSections: string[] = [];
       if (enforcedRules) {
         sysSections.push(enforcedRules);
+      }
+      if (approvedWording) {
+        sysSections.push(approvedWording);
       }
       if (approvedPractices) {
         sysSections.push(approvedPractices);
@@ -825,6 +840,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
           routing,
           trace: `${routingTrace}${toolSummary}`,
           externalToolCalls: loopResult.toolTrace,
+          ruleSelection,
         });
         // #334: the tool loop's answer is held to the same budget. It is not retried here: a second
         // loop could call the tools again, so the overage is recorded for the owner instead.
@@ -897,6 +913,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
           inboundText,
           routing,
           trace: `[Jev: ${routing.tier} -> ${routing.selectedModel} (${Math.round(routing.confidence * 100)}%, ${routing.routerLatencyMs}ms)]`,
+          ruleSelection,
         });
         if (budgetViolation && !budgetViolation.ok) {
           const stillOver = parsedDecision.replyText ? checkBudget(parsedDecision.replyText, turnBudget) : null;
@@ -1041,6 +1058,20 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       parsedDecision.styleMetrics = computeStyleMetrics(parsedDecision.replyText, this.persona.language);
     }
 
+    const applicableRules = selectRules(turnRules, { text: inboundText, intent: parsedDecision.intent });
+    const promptedRules = new Set(ruleSelection.injected);
+    const lateRuleIds = applicableRules.injected.filter((id) => !promptedRules.has(id));
+    const wordingNeedsReview = injectedRules(turnRules, applicableRules).some(({ template }) =>
+      template !== undefined && (templateSlots(template).length > 0 || template.trim() !== parsedDecision.replyText?.trim())
+    );
+    const heldByOwnerRule = lateRuleIds.length > 0 || wordingNeedsReview;
+    if (heldByOwnerRule && finalAction !== 'human' && finalAction !== 'ignore') {
+      if (sendsText(finalAction)) finalAction = 'draft';
+      if (lateRuleIds.length > 0) parsedDecision.reasoning += ` [Owner rules not in the prompt: ${lateRuleIds.join(', ')}]`;
+      if (wordingNeedsReview) parsedDecision.reasoning += ' [Approved wording requires owner review]';
+      parsedDecision.action = finalAction;
+    }
+
     // Extracts are saved only for turns the policy lets the agent act on, never for turns it
     // handed off or ignored (prompt injection, low confidence, spam).
     // A flagged group turn saves nothing about the group, where later replies could repeat it.
@@ -1049,7 +1080,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       // but must not save new promises that only exist in the draft.
       const extractedCommitments = unbacked.length > 0
         ? []
-        : heldByChecks
+        : (heldByChecks || heldByOwnerRule)
           ? parsedDecision.extractedCommitments?.filter((commitment) => inboundText.includes(commitment))
           : parsedDecision.extractedCommitments;
       await this.persistDossierExtracts(message, { ...parsedDecision, extractedCommitments });
@@ -1288,7 +1319,13 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
   /** #316: one mapping from parsed model output to a decision; output that did not parse is never sent. */
   private toAgentDecision(
     parsed: ParsedModeratorOutput,
-    context: { inboundText: string; routing: RoutingDecision; trace: string; externalToolCalls?: AgentDecision['externalToolCalls'] }
+    context: {
+      inboundText: string;
+      routing: RoutingDecision;
+      trace: string;
+      externalToolCalls?: AgentDecision['externalToolCalls'];
+      ruleSelection?: RuleSelection;
+    }
   ): AgentDecision {
     if (!parsed.ok) {
       logEvent('warn', 'moderator_output_unparseable', { reason: parsed.error });
@@ -1299,7 +1336,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         confidence: 0,
         simulatedDelayMs: 0,
         modelRouting: context.routing,
-        externalToolCalls: context.externalToolCalls
+        externalToolCalls: context.externalToolCalls,
+        ...(context.ruleSelection ? ruleTrace(context.ruleSelection) : {})
       };
     }
     const output = parsed.value;
@@ -1329,7 +1367,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       modelRouting: context.routing,
       externalToolCalls: context.externalToolCalls,
       // #294: the state the model stated for this turn, stamped by the caller.
-      customerState: output.customerState
+      customerState: output.customerState,
+      ...(context.ruleSelection ? ruleTrace(context.ruleSelection) : {})
     };
   }
 
