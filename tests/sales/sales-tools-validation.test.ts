@@ -129,19 +129,28 @@ describe('sales.calculate_offer (#262)', () => {
 describe('sales.log_deal_stage (#262)', () => {
   test('writes the stage, score and next action the turn reported', async () => {
     const h = harness();
+    // #460: stages follow a fixed graph, so a deal starts at discovery and then moves on.
+    const opened = await run(h, 'sales.log_deal_stage', {
+      chatId: CHAT,
+      stage: 'discovery',
+      intentScore: 20,
+      nextBestAction: 'ask what they need it for'
+    });
+    expect(opened.status).toBe('confirmed');
+
     const result = await run(h, 'sales.log_deal_stage', {
       chatId: CHAT,
-      stage: 'closing',
+      stage: 'value_framing',
       intentScore: 80,
       nextBestAction: 'send the quote',
       recommendedSkus: ['sku-1'],
       quotedTotalCents: 2500
-    });
+    }, 'test-key-2');
     expect(result.status).toBe('confirmed');
 
     const deal = h.pipeline.getDeal(BRAND, CHAT);
     expect(deal).toMatchObject({
-      stage: 'closing',
+      stage: 'value_framing',
       intentScore: 80,
       nextBestAction: 'send the quote',
       recommendedSkus: ['sku-1'],
