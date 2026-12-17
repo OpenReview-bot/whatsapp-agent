@@ -193,6 +193,11 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // sales
   sales_deals: { kind: 'contact', columns: cols('chat_id') },
   sales_stage_transitions: { kind: 'contact', columns: cols('chat_id') },
+  sales_deal_events: { kind: 'contact', columns: cols('chat_id') },
+  sales_next_action_proposals: { kind: 'contact', columns: cols('chat_id') },
+  sales_deal_checklist_items: { kind: 'contact', columns: cols('chat_id') },
+  sales_pipeline_settings: none('pipeline forecast settings'),
+  sales_loss_reasons: none('loss reason taxonomy'),
   sales_configs: none('sales settings'),
   sales_catalog: none('the product catalog'),
   // other stores

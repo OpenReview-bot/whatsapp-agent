@@ -124,6 +124,21 @@ export interface SalesDealDto {
   qualified?: boolean;
   turnCount: number;
   lastUpdatedAt: number;
+  valueCents?: number;
+  currency?: string;
+  expectedCloseAt?: number;
+  stageEnteredAt: number;
+  createdAt: number;
+  lostReason?: string;
+  lostFromStage?: string;
+  wonReason?: string;
+  outcomeAt?: number;
+  nextActionDueAt?: number;
+  nextActionState: string;
+  recurringValueCents?: number;
+  recurringPeriod?: string;
+  probabilityPct?: number;
+  quoteExpiresAt?: number;
 }
 
 export interface SalesPipelineMetricsDto {
@@ -133,6 +148,65 @@ export interface SalesPipelineMetricsDto {
   byStage: Record<string, number>;
   qualifiedDeals?: number;
   qualificationRate?: number;
+  openDeals: number;
+  atRiskCount: number;
+  weightedCentsByCurrency: Record<string, number>;
+}
+
+export interface CurrencyForecastDto {
+  currency: string;
+  openDeals: number;
+  openValueCents: number;
+  weightedCents: number;
+  recurringMonthlyCents: number;
+  recurringWeightedMonthlyCents: number;
+  buckets: { month: string; deals: number; valueCents: number; weightedCents: number; recurringMonthlyCents: number; recurringWeightedMonthlyCents: number }[];
+  semProbabilidade: { deals: number; valueCents: number };
+  semData: { deals: number; valueCents: number; weightedCents: number };
+  semValor: { deals: number };
+  goal?: { goalCents: number; wonThisMonthCents: number; forecastThisMonthWeightedCents: number; progressPct: number };
+}
+
+export interface PipelineSettingsDto {
+  brandId: string;
+  stageProbabilities: Record<string, number>;
+  probabilitySource: 'stage' | 'intent_when_present';
+  calibrationWindowDays: number;
+  calibrationSampleFloor: number;
+  coolingDays: Record<string, number>;
+  monthlyGoalCents?: number;
+  monthlyGoalCurrency?: string;
+  quoteValidityDays: number;
+  stageChecklists: Record<string, string[]>;
+  updatedAt: number;
+}
+
+export interface LossReasonDto { code: string; category: string; label: string; active: boolean }
+
+export interface NextActionProposalDto {
+  id: number;
+  seq: number;
+  brandId: string;
+  chatId: string | null;
+  kind: 'next_action' | 'loss_confirmation';
+  text: string;
+  dueAt?: number;
+  proposedReason?: string;
+  status: string;
+  inboxReason?: string;
+  actor: string;
+  createdAt: number;
+}
+
+export interface PipelineIntelligenceDto {
+  forecast: { generatedAt: number; currencies: CurrencyForecastDto[]; warnings: string[] };
+  calibration: { stage: string; sampleSize: number; wins: number; winRatePct: number | null; currentPct: number | null; suggestedPct: number | null; suppressed: boolean }[];
+  intentCalibration: { deciles: { decile: number; rangeLabel: string; sampleSize: number; wins: number; actualRatePct: number | null; expectedMidpointPct: number; drift: boolean }[]; driftFlagged: boolean; sampleSize: number };
+  losses: { reason: string; category: string; lostFromStage: string; currency: string; deals: number; valueCents: number }[];
+  atRisk: { chatId: string; stage: string; risks: { code: string; days: number; severity: string }[]; severityScore: number }[];
+  settings: PipelineSettingsDto;
+  lossReasons: LossReasonDto[];
+  inbox: NextActionProposalDto[];
 }
 
 export interface SalesSimulationDto {
@@ -176,6 +250,27 @@ export const salesAgentApi = {
   },
   simulate(scope: BrandScope, text: string) {
     return brandRequest(scope, brandPath(scope, '/sales/simulate'), (v): v is SalesSimulationDto => isRecordObj(v) && isRecordObj(v.decision), 'POST', { text });
+  },
+  intelligence(scope: BrandScope) {
+    return brandRequest(scope, brandPath(scope, '/sales/pipeline/intelligence'), (v): v is PipelineIntelligenceDto => isRecordObj(v) && isRecordObj(v.forecast) && Array.isArray(v.atRisk));
+  },
+  savePipelineSettings(scope: BrandScope, patch: Partial<PipelineSettingsDto>) {
+    return brandRequest(scope, brandPath(scope, '/sales/pipeline/settings'), (v): v is { settings: PipelineSettingsDto } => isRecordObj(v) && isRecordObj(v.settings), 'PUT', patch);
+  },
+  updateDeal(scope: BrandScope, chatId: string, patch: Record<string, unknown>) {
+    return brandRequest(scope, brandPath(scope, '/sales/pipeline/' + encodeURIComponent(chatId)), (v): v is { deal: SalesDealDto } => isRecordObj(v) && isRecordObj(v.deal), 'PUT', patch);
+  },
+  confirmLost(scope: BrandScope, chatId: string, reason: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/pipeline/' + encodeURIComponent(chatId) + '/lost'), (v): v is { deal: SalesDealDto } => isRecordObj(v) && isRecordObj(v.deal), 'POST', { reason });
+  },
+  confirmWon(scope: BrandScope, chatId: string, wonReason?: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/pipeline/' + encodeURIComponent(chatId) + '/won'), (v): v is { deal: SalesDealDto } => isRecordObj(v) && isRecordObj(v.deal), 'POST', { wonReason });
+  },
+  reopenDeal(scope: BrandScope, chatId: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/pipeline/' + encodeURIComponent(chatId) + '/reopen'), (v): v is { deal: SalesDealDto } => isRecordObj(v) && isRecordObj(v.deal), 'POST', {});
+  },
+  resolveProposal(scope: BrandScope, proposalId: number, body: { chatId?: string; dismiss?: boolean }) {
+    return brandRequest(scope, brandPath(scope, '/sales/pipeline/next-actions/' + proposalId + '/resolve'), (v): v is { proposal: NextActionProposalDto } => isRecordObj(v) && isRecordObj(v.proposal), 'POST', body);
   },
 };
 
