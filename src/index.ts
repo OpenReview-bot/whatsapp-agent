@@ -75,7 +75,7 @@ import { isAbsolute, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
-import { AttributionStore, campaignRevenue, captureMetaReferral, captureOrganic } from './attribution';
+import { AttributionStore, campaignRevenue, captureMetaReferral, captureOrganic, syncConversions } from './attribution';
 import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
@@ -197,6 +197,20 @@ export async function createFableWhatsAppAgent(options: {
       .filter((m) => !m.isFromMe && m.text.trim().length > 0)
       .map((m) => ({ id: m.id, text: m.text, at: m.timestamp }))
   });
+  // #463: keep the conversion ledger current for the brand this runtime captures attribution
+  // for. Nothing sends until a sender is configured: the conversions wait in the outbox
+  // instead of being lost, and a repeat sync cannot enqueue the same one twice.
+  const conversionSyncTimer = attributionStore && brandId
+    ? setInterval(() => {
+        try {
+          syncConversions(attributionStore, capabilities.salesPipeline.listPipeline(brandId, 500));
+        } catch (error) {
+          logEvent('warn', 'attribution_conversion_sync_failed', { error: describeError(error) });
+        }
+      }, 15 * 60_000)
+    : undefined;
+  conversionSyncTimer?.unref();
+
   const audioTranscriber = new AudioTranscriber(geminiClient);
   const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex', provider: modelProvider.provider, apiKey: process.env.GEMINI_API_KEY}) : undefined;
   const rateLimiter = new HumanRateLimiter();

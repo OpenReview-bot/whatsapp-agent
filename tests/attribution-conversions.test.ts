@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   AttributionStore, CONVERSION_RETRY_LADDER_MS, MAX_CONVERSION_ATTEMPTS, flushConversions,
-  planConversion, type AttributionOrigin, type ConversionSender, type PlannedConversion,
+  planConversion, syncConversions, type AttributionOrigin, type ConversionSender, type PlannedConversion,
 } from '../src/attribution';
 
 const BRAND = 'brand-1';
@@ -112,6 +112,38 @@ describe('#463 the conversion outbox', () => {
       const [row] = s.listConversions(BRAND);
       expect(row?.state).toBe('dead');
       expect(row?.attempts).toBe(MAX_CONVERSION_ATTEMPTS);
+    } finally {
+      s.close();
+    }
+  });
+});
+
+describe('#463 the stage-to-outbox sync', () => {
+  test('enqueues a conversion for a deal whose stage maps, and is a no-op when run again', () => {
+    const s = store();
+    try {
+      s.recordTouch({ brandId: BRAND, chatId: CHAT, platform: 'meta', clickId: 'clid-1', capturedAt: 1_000 });
+      const deals = [{ brandId: BRAND, chatId: CHAT, stage: 'post_sale', valueCents: 250_000, currency: 'EGP' }];
+      expect(syncConversions(s, deals)).toMatchObject({ planned: 1 });
+      expect(syncConversions(s, deals)).toMatchObject({ planned: 0 });
+      expect(s.listConversions(BRAND)).toHaveLength(1);
+    } finally {
+      s.close();
+    }
+  });
+
+  test('counts why a deal produced nothing instead of failing the whole sync', () => {
+    const s = store();
+    try {
+      s.recordTouch({ brandId: BRAND, chatId: CHAT, platform: 'meta', clickId: 'clid-1', capturedAt: 1_000 });
+      const result = syncConversions(s, [
+        { brandId: BRAND, chatId: CHAT, stage: 'discovery' },
+        { brandId: BRAND, chatId: 'organic@s.whatsapp.net', stage: 'post_sale' },
+      ]);
+      expect(result.planned).toBe(0);
+      expect(result.skipped.stage_not_mapped).toBe(1);
+      expect(result.skipped.no_origin).toBe(1);
+      expect(s.listConversions(BRAND)).toEqual([]);
     } finally {
       s.close();
     }

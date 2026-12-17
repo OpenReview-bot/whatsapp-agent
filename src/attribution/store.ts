@@ -170,6 +170,14 @@ export class AttributionStore {
     return this.decodeOrigin(row);
   }
 
+  /** Every brand with a recorded touch, so a periodic sync does not need a brand registry. */
+  listBrandIds(): string[] {
+    return this.db.query('SELECT DISTINCT brand_id FROM attribution_touches ORDER BY brand_id')
+      .all()
+      .map((row) => asRecord(row).brand_id)
+      .filter((brandId): brandId is string => typeof brandId === 'string' && brandId.length > 0);
+  }
+
   /** True when this chat already has any recorded touch, used to stamp organic only once. */
   hasAnyTouch(brandId: string, chatId: string): boolean {
     return this.db.query('SELECT 1 FROM attribution_touches WHERE brand_id = ? AND chat_id = ? LIMIT 1')
