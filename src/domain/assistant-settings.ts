@@ -1,5 +1,6 @@
 import { isRecord } from './sqlite-values';
 import { POLICY_RULE_INTENTS } from './moderator-intents';
+import { isConstitution } from './constitution';
 import type { DisclosurePolicy, ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
 
 const bounded = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
@@ -47,6 +48,7 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'charsPerSecond': return numeric(v,1,200) && Number.isInteger(v);
       case 'maxReplyLatencyMs': return numeric(v,0,120000);
       case 'readReceipts': return typeof v === 'boolean';
+      case 'constitution': return isConstitution(v);
       case 'temperature': return numeric(v,0,2);
       case 'minConfidence': return numeric(v,0,1);
       case 'simulateTypingDelay': return typeof v === 'boolean';

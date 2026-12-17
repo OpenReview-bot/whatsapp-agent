@@ -189,6 +189,10 @@ export interface AgentDecision {
   checks?: DecisionChecks;
   /** #294: what this turn says about the customer, when the model stated it and it parsed. */
   customerState?: CustomerTurnState;
+  /** #321: rule ids this turn was matched against. */
+  rulesConsidered?: string[];
+  /** #321: rule ids actually injected into the system instruction for this turn. */
+  rulesInjected?: string[];
 }
 
 /** #322: the short structured answers a model gives before it writes the reply. */
@@ -340,6 +344,8 @@ export interface ModeratorPersona {
   maxReplyLatencyMs?: number;
   /** #331: mark the customer's message read before the agent types. */
   readReceipts?: boolean;
+  /** #321: the always-on core, at most seven short lines; defaults live in domain/constitution. */
+  constitution?: string[];
 }
 
 export type RegisterCheckMode = 'off' | 'report' | 'fix';
