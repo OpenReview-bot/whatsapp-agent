@@ -132,7 +132,8 @@ describe('employee reply triage (#306)', () => {
       const file: ChatMessage = { ...message('تمام 👍'), type: 'document' };
       await f.handleRaw(file);
       expect(f.prompts.filter((p) => !p.includes('Write your next WhatsApp message'))).toHaveLength(1);
-      expect(f.store.getFollowUpThread(EMPLOYEE)?.status).toBe('completed');
+      // #305: the file is the evidence, and the claim waits for the CEO's check.
+      expect(f.store.getFollowUpThread(EMPLOYEE)?.state).toBe('awaiting_verification');
     } finally {
       f.store.close();
     }
@@ -398,8 +399,8 @@ describe('reply routing schema (#306)', () => {
         store.close();
       }
       const check = new Database(join(dir, 'executive-ceo.sqlite'));
-      // Later migrations (#295, #308, #250, CEO reminders, roster context, digest window, follow-up dispositions) run on top of it too.
-      expect(readSchemaVersions(check)).toEqual([{ store: 'executive', version: 9 }]);
+      // Later migrations (#295, #308, #250, CEO reminders, roster context, digest window, follow-up dispositions, completion claims) run on top of it too.
+      expect(readSchemaVersions(check)).toEqual([{ store: 'executive', version: 10 }]);
       check.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -19,14 +19,15 @@ import { openDatabase } from '../../../persistence/sqlite/datastore';
 import { dataFilePath } from '../../../persistence/sqlite/data-files';
 
 export type ExecutiveExecutionMode = 'approval' | 'direct';
-export type FollowUpThreadState =
-  | 'pending'
-  | 'replied'
-  | 'eta_committed'
-  | 'blocked'
-  | 'sick_snoozed'
-  | 'escalated'
-  | 'completed';
+/** Every state a follow-up thread can hold. One list, so the row mapper cannot drift from the type. */
+export const FOLLOW_UP_THREAD_STATES = [
+  'pending', 'replied', 'eta_committed', 'blocked', 'sick_snoozed', 'escalated',
+  /** #305: the employee says it is done; the verifier has not accepted it yet. */
+  'awaiting_verification',
+  'completed',
+] as const;
+
+export type FollowUpThreadState = (typeof FOLLOW_UP_THREAD_STATES)[number];
 
 export type TeamConflictStatus = 'open' | 'auto_resolved' | 'escalated_to_ceo' | 'resolved';
 
@@ -139,6 +140,7 @@ export interface CeoFollowUpThread {
   blockerReason: string | null;
   waitingOnMemberId: string | null;
   lastEmployeeReplyAt: number | null;
+  completionClaimRef?: string | null;
   /** #303: when the private check-in after a missed commitment went out (or was drafted); cleared by any reply. */
   checkInSentAt: number | null;
   /** #303: agreed times that passed on the current task; a reply does not reset it. */
@@ -362,6 +364,10 @@ export class CeoExecutiveSettingsStore {
       // #289 landed after the digest window, so its table takes the next version rather than
       // reusing 8: an install that already ran 8 must still get this one.
       { version: 9, name: 'followup_dispositions', up: (db) => this.addFollowUpDispositions(db) },
+      { version: 10, name: 'completion_claim_reference', up: (db) => {
+        addColumnIfMissing(db, 'ceo_followup_threads', 'completion_claim_ref', 'completion_claim_ref TEXT');
+        db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_ceo_completion_claim ON ceo_followup_threads(completion_claim_ref) WHERE completion_claim_ref IS NOT NULL');
+      } },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
     this.reminders = new CeoReminderStore(this.db);
@@ -805,6 +811,10 @@ export class CeoExecutiveSettingsStore {
     )`).run(now - REPLY_ROUTING_RETENTION_MS);
   }
 
+  markReplyRoutingNotified(chatId: string, messageId: string): void {
+    this.db.prepare('UPDATE ceo_reply_routing SET messaged_ceo = 1 WHERE chat_id = ? AND message_id = ?').run(chatId, messageId);
+  }
+
   /**
    * #306: the summary of the newest reply on each chat's current task, for the digest. An acknowledgement
    * does not replace it; a newer reply without a summary (an absence, an unreadable reply) clears it.
@@ -1049,6 +1059,26 @@ export class CeoExecutiveSettingsStore {
     return this.createFollowUpTask(input, now);
   }
 
+  settleCompletionClaim(input: { ref: string; ceoChatId: string; sender: string; approve: boolean }, now: number): CeoFollowUpThread | undefined {
+    let settled: CeoFollowUpThread | undefined;
+    this.db.transaction(() => {
+      if (!/^\d+(?::\d+)?@s\.whatsapp\.net$/.test(input.sender) ||
+        !this.isVerifiedCeoSender(input.sender) || input.ceoChatId !== `${this.getSettings().ceoPhone}@s.whatsapp.net`) return;
+      const row = this.db.query(`
+        SELECT * FROM ceo_followup_threads
+        WHERE completion_claim_ref = ? AND ceo_chat_id = ?
+          AND state = 'awaiting_verification' AND status = 'active'
+      `).get(input.ref, input.ceoChatId);
+      const thread = this.mapFollowUpRow(row);
+      if (!thread) return;
+      const firstInterval = (this.getSettings().nudgeIntervalsMinutes[0] ?? 180) * 60_000;
+      settled = this.updateFollowUpThreadState(thread.id, input.approve
+        ? { status: 'completed', state: 'completed', nextNudgeAt: null, etaAt: null }
+        : { state: 'replied', nextNudgeAt: now + firstInterval }, now);
+    }).immediate();
+    return settled;
+  }
+
   updateFollowUpThreadState(idOrChatId: string, patch: {
     status?: 'active' | 'completed';
     state?: FollowUpThreadState;
@@ -1059,6 +1089,8 @@ export class CeoExecutiveSettingsStore {
     blockerReason?: string | null;
     waitingOnMemberId?: string | null;
     lastEmployeeReplyAt?: number | null;
+    completionClaimRef?: string | null;
+    completionSource?: Omit<ReplyRoutingRecord, 'createdAt' | 'messagedCeo'>;
     checkInSentAt?: number | null;
     missedCommitments?: number;
     deliveryFailureCount?: number;
@@ -1070,6 +1102,9 @@ export class CeoExecutiveSettingsStore {
     if (!existing) return undefined;
     const status = patch.status ?? existing.status;
     const state = patch.state ?? existing.state;
+    const completionClaimRef = status === 'active' && state === 'awaiting_verification'
+      ? patch.completionClaimRef ?? existing.completionClaimRef ?? null
+      : null;
     const etaAt = patch.etaAt !== undefined ? patch.etaAt : existing.etaAt;
     const nudgeCount = patch.nudgeCount ?? existing.nudgeCount;
     // #289: a completed task has nothing left to nudge, whatever the caller passed.
@@ -1091,25 +1126,34 @@ export class CeoExecutiveSettingsStore {
     const reEscalated = state === 'escalated' && existing.state !== 'escalated';
     const leftEscalation = existing.state === 'escalated' && state !== 'escalated';
     const reopened = existing.status === 'completed' && status === 'active';
-    const clearAck = reEscalated || leftEscalation || reopened;
+    const clearAck = reEscalated || leftEscalation || reopened || (state === 'awaiting_verification' && patch.completionClaimRef !== undefined);
     const ceoAckAt = status === 'completed'
       ? existing.ceoAckAt
       : (patch.ceoAckAt !== undefined ? patch.ceoAckAt : (clearAck ? null : existing.ceoAckAt));
 
+    let applied = false;
     this.db.transaction(() => {
+      if (patch.completionSource) {
+        const source = patch.completionSource;
+        const seen = this.db.query('SELECT 1 FROM ceo_reply_routing WHERE chat_id = ? AND message_id = ?')
+          .get(source.chatId, source.messageId);
+        if (seen) return;
+        this.recordReplyRouting({ ...source, messagedCeo: false }, now);
+      }
       this.db.prepare(`
         UPDATE ceo_followup_threads
         SET status = ?, state = ?, eta_at = ?, nudge_count = ?, next_nudge_at = ?,
             snoozed_until = ?, blocker_reason = ?, waiting_on_member_id = ?,
             last_employee_reply_at = ?, check_in_sent_at = ?, missed_commitments = ?, delivery_failure_count = ?, last_delivery_error = ?,
-            completed_at = ?, ceo_ack_at = ?, updated_at = ?
+            completed_at = ?, ceo_ack_at = ?, completion_claim_ref = ?, updated_at = ?
         WHERE id = ?
       `).run(
         status, state, etaAt, nudgeCount, nextNudgeAt,
         snoozedUntil, blockerReason, waitingOnMemberId,
         lastEmployeeReplyAt, checkInSentAt, missedCommitments, deliveryFailureCount, lastDeliveryError,
-        completedAt, ceoAckAt, now, existing.id
+        completedAt, ceoAckAt, completionClaimRef, now, existing.id
       );
+      applied = true;
       if (status === 'completed' && existing.status !== 'completed' && existing.nextNudgeAt !== null) {
         this.recordFollowUpDisposition({
           threadId: existing.id,
@@ -1119,8 +1163,8 @@ export class CeoExecutiveSettingsStore {
           untilAt: null,
         }, now);
       }
-    })();
-    return this.getFollowUpThread(existing.id);
+    }).immediate();
+    return applied ? this.getFollowUpThread(existing.id) : undefined;
   }
 
   /**
@@ -1181,10 +1225,7 @@ export class CeoExecutiveSettingsStore {
     if (!isRecord(row) || typeof row.chat_id !== 'string' || typeof row.task_summary !== 'string' || typeof row.ceo_chat_id !== 'string') {
       return undefined;
     }
-    const validStates: readonly FollowUpThreadState[] = [
-      'pending', 'replied', 'eta_committed', 'blocked', 'sick_snoozed', 'escalated', 'completed',
-    ];
-    const matchedState = validStates.find((s) => s === row.state);
+    const matchedState = FOLLOW_UP_THREAD_STATES.find((s) => s === row.state);
     const rawState: FollowUpThreadState = matchedState ?? (row.status === 'completed' ? 'completed' : 'pending');
 
     const rawId = typeof row.id === 'string' && row.id
@@ -1217,6 +1258,7 @@ export class CeoExecutiveSettingsStore {
       missedCommitments: typeof row.missed_commitments === 'number' ? row.missed_commitments : 0,
       deliveryFailureCount: typeof row.delivery_failure_count === 'number' ? row.delivery_failure_count : 0,
       lastDeliveryError: typeof row.last_delivery_error === 'string' ? row.last_delivery_error : null,
+      completionClaimRef: typeof row.completion_claim_ref === 'string' ? row.completion_claim_ref : null,
       completedAt: typeof row.completed_at === 'number' ? row.completed_at : null,
       ceoAckAt: typeof row.ceo_ack_at === 'number' ? row.ceo_ack_at : null,
       createdAt: typeof row.created_at === 'number' ? row.created_at : 0,
