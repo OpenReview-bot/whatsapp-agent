@@ -17,6 +17,7 @@ import {
 } from './pipeline-store';
 import type { SalesAgent } from './sales-agent';
 import type { ProposalStore } from './proposal-store';
+import { previewProposalCatalog } from './proposal-catalog-preview';
 import { isLossCategory } from './pipeline-intelligence';
 import {
   isFeedFormat,
@@ -243,6 +244,20 @@ export function registerSalesRoutes(
     return c.json({ proposals: scope.store.listProposals(scope.brandId) });
   });
 
+  app.get('/api/brands/:brandId/sales/proposals/:proposalId/catalog-preview', (c) => {
+    const scope = proposalScope(c);
+    if (scope instanceof Response) return scope;
+    const proposalId = c.req.param('proposalId');
+    if (!validChat(proposalId)) return c.json({ error: 'Invalid proposal identity' }, 400);
+    const proposal = scope.store.getProposal(scope.brandId, proposalId);
+    if (!proposal) return c.json({ error: 'Proposal not found' }, 404);
+    if (proposal.status !== 'draft') return c.json({ error: 'Only draft proposals use current catalog terms' }, 409);
+    try {
+      return c.json(previewProposalCatalog(proposal, (brand, sku) => deps.catalog.getItem(brand, sku)));
+    } catch {
+      return c.json({ error: 'Catalog preview unavailable' }, 503);
+    }
+  });
   app.get('/api/brands/:brandId/sales/proposals/:proposalId', (c) => {
     const scope = proposalScope(c);
     if (scope instanceof Response) return scope;
