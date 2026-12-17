@@ -929,6 +929,11 @@ export async function createFableWhatsAppAgent(options: {
       transportHealth.recordInbound(receivedAt);
       if (event.kind === 'receipt') transportHealth.recordReceipt(receivedAt);
     }
+    if (event.kind === 'interactive_reply') {
+      // A verified webhook is not evidence that this chat was offered the choice.
+      // Do not turn the provider title into customer text or run CRM actions here.
+      return;
+    }
     if (event.kind === 'unsupported_content') {
       // WA-024: surface unsupported inbound content explicitly; never fake
       // parity by routing it into the text pipeline.
