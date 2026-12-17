@@ -23,6 +23,7 @@ type CatalogLookup = (brandId: string, sku: string) => CatalogItem | null;
 export function previewProposalCatalog(proposal: SalesProposal, getItem: CatalogLookup, now = Date.now()): {
   mode: 'preview_only'; currency: string; lines: CatalogPreviewLine[];
 } {
+  if (!Number.isSafeInteger(now) || now <= 0) throw new Error('Invalid catalog preview time');
   if (proposal.status !== 'draft') throw new Error('Only a draft can be compared with current catalog terms');
   const quantityBySku = new Map<string, number>();
   for (const line of proposal.items) {
@@ -42,7 +43,7 @@ export function previewProposalCatalog(proposal: SalesProposal, getItem: Catalog
     if (item.currency !== proposal.currency) return { itemId, status: 'currency_mismatch' };
     if ((item.source === 'feed' || item.source === 'store') &&
         (item.syncedAt === undefined || !Number.isSafeInteger(item.syncedAt) ||
-         item.syncedAt > now || now - item.syncedAt >= STALE_FEED_MS)) {
+         item.syncedAt <= 0 || item.syncedAt > now || now - item.syncedAt >= STALE_FEED_MS)) {
       return { itemId, status: 'stale_stock_or_price' };
     }
     if (!Number.isSafeInteger(item.stockCount) || item.stockCount < (quantityBySku.get(line.sku) ?? 1)) {

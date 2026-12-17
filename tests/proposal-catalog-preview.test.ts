@@ -72,3 +72,22 @@ test('owner catalog preview cannot be read for another brand and has no write ro
     caps.close();
   }
 });
+
+test('invalid clocks cannot make a synchronized price appear current', () => {
+  const store = new ProposalStore({ dbPath: ':memory:' });
+  try {
+    const quote = store.createDraft({ brandId: brand, chatId, currency: 'EGP', now, items: [
+      { sku: 'item', description: 'Line', quantity: 1 },
+    ] });
+    for (const time of [NaN, Infinity, 0, -1, now + 0.5]) {
+      expect(() => previewProposalCatalog(quote, () => item('item', { source: 'store', syncedAt: now }), time))
+        .toThrow('Invalid catalog preview time');
+    }
+    for (const syncedAt of [0, -1, now + 1]) {
+      expect(previewProposalCatalog(quote, () => item('item', { source: 'store', syncedAt }), now).lines[0]?.status)
+        .toBe('stale_stock_or_price');
+    }
+  } finally {
+    store.close();
+  }
+});
