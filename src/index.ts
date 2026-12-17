@@ -93,6 +93,8 @@ export async function createFableWhatsAppAgent(options: {
    * 0 (the default) turns the cap off. Global config, not a per-brand column.
    */
   maxAutopilotRepliesPerConversation?: number;
+  /** #294: apply the customer-state trajectory floor in the sales turn path. Off by default. */
+  salesCustomerStateFloor?: boolean;
   capabilityModel?: Pick<GeminiClient,'generateContent'>;
   transport?: 'baileys' | 'meta-cloud';
   /** WA-023: explicit runtime profile. Defaults to FULL (current behavior). */
@@ -167,7 +169,15 @@ export async function createFableWhatsAppAgent(options: {
     const contactId = directoryContactId(salesBrandId, chatId);
     return contactId ? { contactId } : { unavailable: 'unknown_contact' };
   };
-  const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient, { resolveFollowUpContact, directoryContactId });
+  const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient, {
+    resolveFollowUpContact,
+    directoryContactId,
+    // #294: off unless the owner turns it on; the reading is recomputed from stored messages.
+    customerStateFloor: options.salesCustomerStateFloor ?? process.env.AGENT_SALES_CUSTOMER_STATE_FLOOR === '1',
+    customerTurns: (chatId, beforeTimestamp) => memoryStore.getMessages(chatId, 20, beforeTimestamp - 1)
+      .filter((m) => !m.isFromMe && m.text.trim().length > 0)
+      .map((m) => ({ id: m.id, text: m.text, at: m.timestamp }))
+  });
   const audioTranscriber = new AudioTranscriber(geminiClient);
   const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex', provider: modelProvider.provider, apiKey: process.env.GEMINI_API_KEY}) : undefined;
   const rateLimiter = new HumanRateLimiter();
