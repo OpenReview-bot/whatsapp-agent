@@ -593,10 +593,19 @@ export class CeoCommandHandler {
   }
 
   private async decideCompletionClaim(decision: VerificationDecision, message: ChatMessage): Promise<DecisionResult> {
-    const thread = this.deps.store.settleCompletionClaim({
+    const settlement = this.deps.store.settleCompletionClaim({
       ref: decision.ref, ceoChatId: message.chatId, sender: message.sender, approve: decision.decision === 'approve',
     }, this.deps.now?.() ?? Date.now());
-    if (!thread) return buildReplyDecision('طلب التحقق ده مش متاح للمراجعة هنا.', 'executive_completion_unmatched');
+    if (settlement.kind === 'unmatched') return buildReplyDecision('طلب التحقق ده مش متاح للمراجعة هنا.', 'executive_completion_unmatched');
+    if (settlement.kind === 'stale') {
+      // #304: the contract moved on after this claim, so the claim is refused rather than settled
+      // against a promise the employee never answered.
+      return buildReplyDecision(
+        `⚠️ عقد المهمة "${settlement.thread.taskSummary}" اتغير بعد الادعاء ده (مراجعة ${settlement.claimedRevision} مقابل ${settlement.currentRevision}). محتاج تأكيد جديد من الموظف على النسخة الحالية قبل ما أعتمد.`,
+        'executive_completion_stale'
+      );
+    }
+    const thread = settlement.thread;
     if (decision.decision === 'approve') {
       return buildReplyDecision(`✅ اعتمدت إنجاز "${thread.taskSummary}". المهمة اتقفلت.`, 'executive_completion_approved');
     }
@@ -857,6 +866,8 @@ export class CeoCommandHandler {
     const updatedThread = this.deps.store.updateFollowUpThreadState(thread.id || thread.chatId, {
       state: nextState,
       completionClaimRef,
+      // #304: the claim answers the contract as it stands now; an approval settles that revision only.
+      completionClaimRevision: completionClaimRef ? thread.contract?.revision ?? null : null,
       ...(completionClaimRef ? { completionSource: source } : {}),
       etaAt,
       snoozedUntil,

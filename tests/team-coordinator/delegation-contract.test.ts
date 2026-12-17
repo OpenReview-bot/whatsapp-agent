@@ -117,6 +117,7 @@ describe('#304 the migration itself', () => {
       const db = openDatabase(dataFilePath('executive', dir));
       try {
         const version = readSchemaVersions(db).find((entry) => entry.store === 'executive')?.version;
+        // The contract columns must survive every later migration on the same store.
         expect(version).toBeGreaterThanOrEqual(11);
         expect(db.query('SELECT name FROM schema_migrations WHERE store = ? AND version = 11').get('executive')).toEqual({ name: 'delegation_contract' });
         const columns = db.query<{ name: string; notnull: number }, []>('PRAGMA table_info(ceo_followup_threads)').all()
