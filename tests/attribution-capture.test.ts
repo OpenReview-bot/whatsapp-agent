@@ -168,11 +168,12 @@ test('real Meta ingress writes only recent authenticated click ids for the expli
     accessToken: ['fixture', 'access', 'test'].join('-'), appSecret: ['fixture', 'app', 'secret'].join('-'),
     webhookVerifyToken: ['fixture', 'verify', 'code'].join('-')
   };
+  const dashboardToken = ['fixture', 'report', 'owner', 'verification'].join('-');
   const configured = testDataDir('attr-enabled');
   const disabled = testDataDir('attr-disabled');
-  const enabledAgent = await createFableWhatsAppAgent({ dataDir: configured, autoConnect: false, transport: 'meta-cloud',
+  const enabledAgent = await createFableWhatsAppAgent({ dataDir: configured, autoConnect: false, transport: 'meta-cloud', dashboardToken,
     capabilityAutopilotBrandId: BRAND, metaAttributionBrandId: BRAND, metaCloud: { config } });
-  const disabledAgent = await createFableWhatsAppAgent({ dataDir: disabled, autoConnect: false, transport: 'meta-cloud',
+  const disabledAgent = await createFableWhatsAppAgent({ dataDir: disabled, autoConnect: false, transport: 'meta-cloud', dashboardToken,
     capabilityAutopilotBrandId: BRAND, metaAttributionBrandId: 'different-brand', metaCloud: { config } });
   const stamp = Math.floor(Date.now() / 1000);
   const msg = (id: string, clickId: string, timestamp = stamp) => ({
@@ -198,6 +199,14 @@ test('real Meta ingress writes only recent authenticated click ids for the expli
       msg('wamid.stale', 'stale-id', stamp - 86_401), msg('wamid.future', 'future-id', stamp + 60),
     ])).status).toBe(200);
     expect(existsSync(dataFilePath('attribution', disabled))).toBe(false);
+    const path = `/api/sales/attribution/${BRAND}`;
+    const headers = { authorization: `Bearer ${dashboardToken}` };
+    expect((await disabledAgent.app.request(path, { headers })).status).toBe(404);
+    expect((await enabledAgent.app.request(path)).status).toBe(401);
+    expect((await enabledAgent.app.request('/api/sales/attribution/other', { headers })).status).toBe(404);
+    const report = await enabledAgent.app.request(path, { headers });
+    expect(report.status).toBe(200);
+    expect(await report.json()).toMatchObject({ valueBasis: 'reported_deal_value_not_payments' });
   } finally {
     await closeTestRuntime(enabledAgent);
     await closeTestRuntime(disabledAgent);

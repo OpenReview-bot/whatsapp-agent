@@ -132,3 +132,9 @@ retention sweep removes touches after 30 days; contact export and erasure
 also cover them. Capture does not send conversions or prove the customer's
 consent to a follow-up. The local integrity checksum does not replace
 the webhook provenance.
+
+With capture enabled, an authenticated dashboard owner can read local
+aggregates at `GET /api/sales/attribution/:brandId` for that brand.
+The report covers the latest 500 deal rows and labels amounts as reported
+deal value, not settled revenue. It includes no chat or click IDs. Campaign
+data is not added to model prompts and nothing is uploaded to ad platforms.

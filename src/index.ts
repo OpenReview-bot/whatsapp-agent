@@ -75,7 +75,7 @@ import { isAbsolute, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
-import { AttributionStore, captureMetaReferral, captureOrganic } from './attribution';
+import { AttributionStore, campaignRevenue, captureMetaReferral, captureOrganic } from './attribution';
 import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
@@ -1469,6 +1469,16 @@ export async function createFableWhatsAppAgent(options: {
   // Create API App
   const app = createApiServer({
     ownerAgenda,
+    ownerAttributionReport: captureAttribution && brandId && attributionStore ? {
+      brandId,
+      read: () => {
+        const cutoff = Date.now() - 30 * 86_400_000;
+        return campaignRevenue(capabilities.salesPipeline.listPipeline(brandId, 500), (chatId) => {
+          const origin = attributionStore.getOrigin(brandId, chatId);
+          return origin && origin.capturedAt > cutoff ? origin : undefined;
+        });
+      }
+    } : undefined,
     registerRuntimeReadMcp: options.registerRuntimeReadMcp,
     memoryStore,
     whatsappClient,
