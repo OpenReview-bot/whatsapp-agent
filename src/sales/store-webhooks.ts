@@ -5,14 +5,14 @@
  * A generic adapter covers any store that posts a full order payload;
  * Nuvemshop/Tiendanube gets a concrete adapter for its event names and
  * order shape. Nuvemshop's id-only deliveries (no embedded order) are
- * recorded as ignored with a reason: fetching the order needs store API
- * credentials, which is a separate connection the owner has not granted.
+ * acknowledged without storing them. Fetching the order would require
+ * separate store API credentials.
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { normalizePhoneToChatId } from '../crm/csv';
 import { isRecord } from '../mcp/records';
 import { describeError, logEvent } from '../observability/safe-log';
-import type { SalesOrdersStore, StoreOrderInput } from './orders-store';
+import { ErasedStoreOrderError, type SalesOrdersStore, type StoreOrderInput } from './orders-store';
 import type { SalesPipelineStore } from './pipeline-store';
 import { parseFeedPriceToCents } from './catalog-feed';
 import type { SalesDialect, SalesOrder, SalesOrderStatus } from './types';
@@ -115,7 +115,7 @@ const genericAdapter: StoreAdapter = {
     const eventType = asText(payload.type ?? payload.event ?? payload.event_type) ?? 'order.updated';
     const orderRaw = isRecord(payload.order) ? payload.order : payload;
     const order = parseGenericOrder(orderRaw, 'generic', eventType);
-    const eventId = asText(payload.id ?? payload.event_id ?? payload.eventId)
+    const eventId = asText(payload.event_id ?? payload.eventId ?? (orderRaw === payload ? undefined : payload.id))
       ?? (order ? `${eventType}:${order.externalId}:${order.status}` : `evt:${eventType}`);
     if (!order) return { eventId, eventType, kind: 'ignore', ignoreReason: 'payload carries no order' };
     return { eventId, eventType, kind: 'order', order };
@@ -194,18 +194,24 @@ export function intakeStoreWebhook(
 
   const adapter = getStoreAdapter(provider);
   const parsed = adapter.parseEvent(payload);
-  // Contact keys ride on the log row so data-subject erasure can find it.
-  const matched = parsed.order?.phone ? normalizePhoneToChatId(parsed.order.phone) : null;
-  const { event, duplicate } = deps.orders.recordWebhookEvent({
+  if (parsed.kind !== 'order' || !parsed.order) return { status: 200 };
+  const { order } = parsed;
+  const matched = order.phone ? normalizePhoneToChatId(order.phone) : null;
+  // Keep only fields the drain needs, not the provider's raw customer payload.
+  const { duplicate } = deps.orders.recordWebhookEvent({
     brandId: input.brandId,
     provider,
     eventId: parsed.eventId,
     eventType: parsed.eventType,
-    payloadJson: input.rawBody,
-    chatId: matched?.chatId,
-    phone: matched?.phone ?? parsed.order?.phone,
+    externalId: order.externalId,
+    payloadJson: JSON.stringify({
+      id: order.externalId, status: order.status, total_cents: order.totalCents,
+      currency: order.currency, contact_name: order.customerName,
+      contact_phone: matched?.phone ?? order.phone, items: order.items
+    }),
+    phone: matched?.phone ?? order.phone,
   });
-  return { status: 200, duplicate, eventId: event.eventId };
+  return { status: 200, duplicate, eventId: parsed.eventId };
 }
 
 /**
@@ -224,13 +230,13 @@ export async function processPendingStoreEvents(
     try {
       const payload: unknown = JSON.parse(event.payloadJson);
       if (!isRecord(payload)) throw new Error('stored payload is not an object');
-      const parsed = getStoreAdapter(event.provider).parseEvent(payload);
-      if (parsed.kind === 'ignore' || !parsed.order) {
-        deps.orders.markEventProcessed(event.id, 'ignored', parsed.ignoreReason);
+      const toStore = parseGenericOrder(payload, event.provider, event.eventType);
+      if (!toStore) {
+        deps.orders.markEventProcessed(event.id, 'ignored', 'No order found in staged event');
         ignored += 1;
         continue;
       }
-      const { order, previousStatus } = deps.orders.upsertOrder(event.brandId, parsed.order);
+      const { order, previousStatus } = deps.orders.upsertOrder(event.brandId, toStore);
       const paid = ['paid', 'fulfilled', 'shipped', 'delivered'].includes(order.status);
       if (order.chatId && paid && previousStatus === 'pending') {
         const existing = deps.pipeline.getDeal(event.brandId, order.chatId);
@@ -241,6 +247,11 @@ export async function processPendingStoreEvents(
       deps.orders.markEventProcessed(event.id, 'processed');
       processed += 1;
     } catch (error) {
+      if (error instanceof ErasedStoreOrderError) {
+        deps.orders.markEventProcessed(event.id, 'ignored');
+        ignored += 1;
+        continue;
+      }
       deps.orders.markEventProcessed(event.id, 'failed', describeError(error));
       failed += 1;
     }

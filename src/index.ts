@@ -536,7 +536,7 @@ export async function createFableWhatsAppAgent(options: {
               policyRevision: moderatorAgent.getPolicy().version
             })));
 
-            let bubblesDelivered = true;
+            let bubblesAccepted = true;
             await sendIntents.withLiveBatch(batch, async () => {
               for (const [index, part] of batch.entries()) {
                 if (part.intent.state === 'queued') {
@@ -547,7 +547,7 @@ export async function createFableWhatsAppAgent(options: {
                 const deliveryResult = await sendIntents.dispatch(part.intent.id);
                 if (!['accepted', 'delivered', 'read'].includes(deliveryResult.intent.state)) {
                   logEvent('warn', 'reply_bubbles_stopped', { state: deliveryResult.intent.state });
-                  bubblesDelivered = false;
+                  bubblesAccepted = false;
                   break;
                 }
                 sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
@@ -557,7 +557,7 @@ export async function createFableWhatsAppAgent(options: {
             // #464: product media follows the text it belongs to — cover photo
             // first, then the owner-approved voice presentation. Each is its
             // own ledgered send; a media failure never unsends the reply.
-            if (bubblesDelivered && result.decision.mediaAttachments?.length) {
+            if (bubblesAccepted && result.decision.mediaAttachments?.length) {
               for (const attachment of result.decision.mediaAttachments) {
                 try {
                   if (attachment.kind === 'image') {

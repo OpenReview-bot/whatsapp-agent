@@ -203,6 +203,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   catalog_feed_sources: none('catalog feed settings'),
   catalog_sync_runs: none('catalog sync run summaries'),
   store_connections: none('store webhook settings'),
+  store_order_privacy_key: none('private key for order erasure markers'),
+  store_erased_order_keys: none('keyed order digests kept to prevent reimport; no order or contact fields'),
   store_webhook_events: { kind: 'contact', columns: [{ name: 'chat_id' }, { name: 'phone', phone: true }] },
   sales_orders: { kind: 'contact', columns: [{ name: 'chat_id' }, { name: 'phone', phone: true }] },
   // other stores

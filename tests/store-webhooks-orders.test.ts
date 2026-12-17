@@ -1,3 +1,8 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { eraseContact, exportContact } from '../src/persistence/data-subject/data-subject';
+import { dataFilePath } from '../src/persistence/sqlite/data-files';
 import { Hono } from 'hono';
 import { registerDashboardAuth } from '../src/server/dashboard-auth';
 import { registerSalesRoutes } from '../src/sales/sales-routes';
@@ -101,6 +106,42 @@ describe('store webhook intake (#464)', () => {
     await processPendingStoreEvents({ orders, pipeline });
     expect(orders.listOrders('default')).toHaveLength(1);
     orders.close(); pipeline.close();
+  });
+
+  test('erasure removes parked orders and pending events, and subsequent copies stay suppressed', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'store-privacy-'));
+    const dbPath = dataFilePath('salesPipeline', dataDir);
+    const phone = '+201001234567';
+    try {
+      const orders = new SalesOrdersStore({ dbPath });
+      const pipeline = new SalesPipelineStore({ dbPath });
+      try {
+        orders.createStoreConnection('default', 'generic', SECRET);
+        const initial = orderPayload({ unrelated_checkout_notes: 'discard this provider metadata' });
+        expect(intakeStoreWebhook({ orders }, { brandId: 'default', provider: 'generic', rawBody: initial, signature: sign(initial) }).status).toBe(200);
+        expect((await processPendingStoreEvents({ orders, pipeline })).processed).toBe(1);
+        const pending = orderPayload({ id: 'pending-only-event', order: { id: 'pending-only', status: 'pending', phone } });
+        expect(intakeStoreWebhook({ orders }, { brandId: 'default', provider: 'generic', rawBody: pending, signature: sign(pending) }).status).toBe(200);
+        const exported = JSON.stringify(exportContact({ dataDir, phone }));
+        expect(exported).toContain('pending-only');
+        expect(exported).toContain('ord-100');
+        expect(exported).not.toContain('discard this provider metadata');
+      } finally { pipeline.close(); orders.close(); }
+
+      const result = eraseContact({ dataDir, phone });
+      expect(result.removed['sales-pipeline.sqlite/sales_orders']).toBe(1);
+      expect(result.removed['sales-pipeline.sqlite/store_webhook_events']).toBe(2);
+
+      const restored = new SalesOrdersStore({ dbPath });
+      try {
+        const repeated = orderPayload({ id: 'provider-copy' });
+        expect(intakeStoreWebhook({ orders: restored }, { brandId: 'default', provider: 'generic', rawBody: repeated, signature: sign(repeated) })).toMatchObject({ status: 200, duplicate: true });
+        const pending = orderPayload({ id: 'pending-new-event', order: { id: 'pending-only', status: 'paid', phone } });
+        expect(intakeStoreWebhook({ orders: restored }, { brandId: 'default', provider: 'generic', rawBody: pending, signature: sign(pending) })).toMatchObject({ status: 200, duplicate: true });
+        expect(restored.listOrders('default')).toEqual([]);
+        expect(restored.listPendingEvents()).toEqual([]);
+      } finally { restored.close(); }
+    } finally { rmSync(dataDir, { recursive: true, force: true }); }
   });
 
   test('orders with an unknown phone are parked for triage and can be assigned', async () => {
@@ -250,7 +291,9 @@ describe('order-status intelligence (#464)', () => {
       text: 'عايز حذاء رياضي، بكام؟', timestamp: Date.now(), isFromMe: false, type: 'text',
     };
     const result = await agent.handleTurn({ brandId: 'default', message, agentMode: 'autopilot' });
-    expect(prompt).toContain('https://cdn.example.com/shoe.jpg');
+    expect(prompt).not.toContain('https://cdn.example.com/shoe.jpg');
+    expect(prompt).not.toContain('ده حذاء رياضي خفيف ومريح للجري اليومي.');
+    expect(result.mediaAttachments?.find((m) => m.kind === 'image')).toEqual({ kind: 'image', url: 'https://cdn.example.com/shoe.jpg', sku: 'shoe1' });
     expect(prompt).toContain('غير متاح'); // shoe2 marked unavailable in context
     expect(result.mediaAttachments?.some((m) => m.kind === 'image' && m.url === 'https://cdn.example.com/shoe.jpg')).toBe(true);
     expect(result.mediaAttachments?.some((m) => m.kind === 'voice_presentation')).toBe(true);

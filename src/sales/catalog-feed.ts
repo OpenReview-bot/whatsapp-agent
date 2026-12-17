@@ -454,10 +454,8 @@ export function buildFeedPlan(
           sku, externalId: candidate.externalId, kind: 'retired',
           before: { priceCents: existing.priceCents, stockCount: existing.stockCount, name: existing.name },
         });
-      } else if (!existing) {
-        // An inactive row we never carried: nothing to retire, nothing to add.
-        changes.push({ sku, externalId: candidate.externalId, kind: 'unchanged' });
       } else {
+        // Neither a new inactive row nor a retired row needs a catalog write.
         changes.push({ sku, externalId: candidate.externalId, kind: 'unchanged' });
       }
       continue;

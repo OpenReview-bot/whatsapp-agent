@@ -4,7 +4,7 @@
  * links a direct recipient before the order can enter a conversation.
  */
 import type { Database } from 'bun:sqlite';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { normalizePhoneToChatId } from '../crm/csv';
@@ -135,14 +135,20 @@ const STATUS_RANK: Record<SalesOrderStatus, number> = {
   pending: 0, paid: 1, fulfilled: 2, shipped: 3, delivered: 4, cancelled: 5, refunded: 5,
 };
 
+export class ErasedStoreOrderError extends Error {}
+
 export class SalesOrdersStore {
   private readonly db: Database;
+  private readonly orderKeySecret: string;
 
   constructor({ dbPath = dataFilePath('salesPipeline') }: { dbPath?: string } = {}) {
     if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
     this.db = openDatabase(dbPath);
     migrateOwnedDatabase(this.db, 'sales.orders', [
       { version: 1, name: 'store-orders', up: (db) => {
+        db.run('CREATE TABLE IF NOT EXISTS store_order_privacy_key (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), secret TEXT NOT NULL)');
+        db.query('INSERT OR IGNORE INTO store_order_privacy_key (singleton, secret) VALUES (1, ?)').run(randomBytes(32).toString('hex'));
+        db.run('CREATE TABLE IF NOT EXISTS store_erased_order_keys (order_key TEXT PRIMARY KEY)');
         db.run(`
           CREATE TABLE IF NOT EXISTS store_connections (
             id TEXT PRIMARY KEY,
@@ -161,6 +167,7 @@ export class SalesOrdersStore {
             provider TEXT NOT NULL,
             event_id TEXT NOT NULL,
             event_type TEXT NOT NULL,
+            order_key TEXT NOT NULL,
             payload_json TEXT NOT NULL,
             chat_id TEXT,
             phone TEXT,
@@ -178,6 +185,7 @@ export class SalesOrdersStore {
             brand_id TEXT NOT NULL,
             provider TEXT NOT NULL,
             external_id TEXT NOT NULL,
+            order_key TEXT NOT NULL,
             chat_id TEXT,
             phone TEXT,
             customer_name TEXT,
@@ -195,8 +203,23 @@ export class SalesOrdersStore {
         `);
         db.run('CREATE INDEX IF NOT EXISTS idx_sales_orders_chat ON sales_orders(brand_id, chat_id, updated_at DESC)');
         db.run('CREATE INDEX IF NOT EXISTS idx_sales_orders_parked ON sales_orders(brand_id, parked, updated_at DESC)');
+        db.run(`CREATE TRIGGER IF NOT EXISTS store_order_erased AFTER DELETE ON sales_orders
+          BEGIN INSERT OR IGNORE INTO store_erased_order_keys (order_key) VALUES (OLD.order_key); END`);
+        db.run(`CREATE TRIGGER IF NOT EXISTS store_order_event_erased AFTER DELETE ON store_webhook_events
+          BEGIN INSERT OR IGNORE INTO store_erased_order_keys (order_key) VALUES (OLD.order_key); END`);
       } },
     ]);
+    const key = this.db.query<{ secret: string }, []>('SELECT secret FROM store_order_privacy_key WHERE singleton = 1').get();
+    if (!key) throw new Error('Store order privacy key missing');
+    this.orderKeySecret = key.secret;
+  }
+
+  private orderKey(brandId: string, provider: string, externalId: string): string {
+    return createHmac('sha256', this.orderKeySecret).update(JSON.stringify([brandId.trim(), provider, externalId.trim()])).digest('hex');
+  }
+
+  private orderWasErased(orderKey: string): boolean {
+    return this.db.query<{ found: number }, [string]>('SELECT 1 AS found FROM store_erased_order_keys WHERE order_key = ?').get(orderKey) !== null;
   }
 
   // --- Store connections ---------------------------------------------------
@@ -254,22 +277,21 @@ export class SalesOrdersStore {
     provider: string;
     eventId: string;
     eventType: string;
+    externalId: string;
     payloadJson: string;
     chatId?: string;
     phone?: string;
-  }): { event: StoreWebhookEventRecord; duplicate: boolean } {
-    const existing = this.db.query<RawEventRow, [string, string, string]>(
-      'SELECT * FROM store_webhook_events WHERE brand_id=? AND provider=? AND event_id=? LIMIT 1'
-    ).get(input.brandId, input.provider, input.eventId);
-    if (existing) return { event: mapEvent(existing), duplicate: true };
-    const id = `evt_${randomUUID()}`;
-    this.db.query(
-      `INSERT INTO store_webhook_events (id, brand_id, provider, event_id, event_type, payload_json, chat_id, phone, status, received_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
-    ).run(id, input.brandId, input.provider, input.eventId, input.eventType, input.payloadJson.slice(0, 256 * 1024), input.chatId ?? null, input.phone ?? null, Date.now());
-    const row = this.db.query<RawEventRow, [string]>('SELECT * FROM store_webhook_events WHERE id=? LIMIT 1').get(id);
-    if (!row) throw new Error('Webhook event was not persisted');
-    return { event: mapEvent(row), duplicate: false };
+  }): { duplicate: boolean } {
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const orderKey = this.orderKey(input.brandId, input.provider, input.externalId);
+      if (this.orderWasErased(orderKey)) return { duplicate: true };
+      const result = this.db.query(
+        `INSERT INTO store_webhook_events (id, brand_id, provider, event_id, event_type, order_key, payload_json, chat_id, phone, status, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+         ON CONFLICT(brand_id, provider, event_id) DO NOTHING`
+      ).run(`evt_${randomUUID()}`, input.brandId, input.provider, input.eventId, input.eventType, orderKey, input.payloadJson, input.chatId ?? null, input.phone ?? null, Date.now());
+      return { duplicate: result.changes === 0 };
+    });
   }
 
   listPendingEvents(limit = 50): StoreWebhookEventRecord[] {
@@ -296,6 +318,8 @@ export class SalesOrdersStore {
     if (!Number.isSafeInteger(input.totalCents) || input.totalCents < 0) throw new Error('Order total must be a non-negative integer in minor units');
     return sqliteTransaction(this.db, 'immediate', () => {
       const now = Date.now();
+      const orderKey = this.orderKey(brandId, input.provider, input.externalId);
+      if (this.orderWasErased(orderKey)) throw new ErasedStoreOrderError();
       const existing = this.getOrderByExternalId(brandId, input.provider, input.externalId);
       const matched = input.phone ? normalizePhoneToChatId(input.phone) : null;
       const chatId = existing?.chatId;
@@ -305,15 +329,15 @@ export class SalesOrdersStore {
         const id = `ord_${randomUUID()}`;
         this.db.query(
           `INSERT INTO sales_orders (
-            id, brand_id, provider, external_id, chat_id, phone, customer_name, status,
+            id, brand_id, provider, external_id, order_key, chat_id, phone, customer_name, status,
             total_cents, currency, items_json, parked, parked_reason, paid_at, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
-          id, brandId.trim(), input.provider, input.externalId.trim(),
+          id, brandId.trim(), input.provider, input.externalId.trim(), orderKey,
           chatId ?? null, matched?.phone ?? input.phone ?? null, input.customerName?.trim().slice(0, 160) ?? null,
           input.status, input.totalCents, (input.currency || 'EGP').trim().toUpperCase().slice(0, 8),
           JSON.stringify(input.items.slice(0, 100)), parked ? 1 : 0, parked ? (matched ? 'needs_owner_confirmation' : 'unknown_phone') : null,
-          input.status === 'paid' || STATUS_RANK[input.status] > STATUS_RANK.paid ? now : null, now, now
+          STATUS_RANK[input.status] >= STATUS_RANK.paid && STATUS_RANK[input.status] < STATUS_RANK.cancelled ? now : null, now, now
         );
         const order = this.getOrder(brandId, id);
         if (!order) throw new Error('Order was not persisted');
