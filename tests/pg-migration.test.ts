@@ -72,7 +72,7 @@ describe('PostgreSQL migration contract', () => {
       historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
       for (const name of [
         'send_intent_events', 'send_attempts', 'send_intents',
-        'inbound_jobs', 'inbound_job_events',
+        'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
         'learning_states', 'learning_reflections',
         'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
         'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
