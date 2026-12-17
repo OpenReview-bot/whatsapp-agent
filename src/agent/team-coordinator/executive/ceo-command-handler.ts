@@ -549,6 +549,9 @@ export class CeoCommandHandler {
         employeeName: resolvedName ?? null,
         taskSummary,
         ceoChatId: message.chatId,
+        // #304: the contract is read from the CEO's own message now, so approval mode does not lose
+        // it between the draft and the follow-up that starts when the draft is approved.
+        contract: parseDelegationFields(message.text),
       });
 
       return buildReplyDecision(
