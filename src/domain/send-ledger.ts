@@ -7,6 +7,12 @@ import { MUTE_EVIDENCE_HORIZON_MS, isTransportClassFailureCode } from '../transp
 import type { RecipientBinding } from '../identity/contact-directory';
 import { isTeamSendProvenance, isTeamTextInput, teamApprovalDigest,
   type TeamDeliveryVerifier, type TeamSendProvenance } from '../agent/team-coordinator/delivery';
+import { checkOutboundUrl } from '../security/ssrf-guard';
+
+/** #464: an image intent carries one public https URL; the bytes are fetched under the SSRF guard at dispatch. */
+export function isValidImageMediaUrl(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 2048 && checkOutboundUrl(value, { allowPrivate: false }).ok;
+}
 
 export type SendIntentState = 'queued' | 'attempting' | 'accepted' | 'delivered' | 'read' | 'uncertain' | 'failed';
 /** States in which the transport has taken the message. */
@@ -21,8 +27,8 @@ export interface PersistedSendSummary {
   states: Record<SendIntentState, number>;
   oldestUncertainAgeMs: number;
 }
-export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction';
-const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction'];
+export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image';
+const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image'];
 const isSendActionKind = (value: unknown): value is SendActionKind => SEND_ACTION_KINDS.some((kind) => kind === value);
 
 /** #329: a reaction carries one emoji (no spaces, Meta's 32-unit limit) and the message it reacts to. */
@@ -57,6 +63,8 @@ export interface SendIntentInput {
   chatId: string;
   text: string;
   stickerBase64?: string;
+  /** #464: public https image URL for 'image' intents; text carries the caption. */
+  mediaUrl?: string;
   replyToMessageId?: string;
   simulatedDelayMs?: number;
   policyRevision: number;
@@ -181,6 +189,7 @@ const payloadHash = (input: SendIntentInput): string => {
       input.templateEligibility ?? null, input.expiresAt ?? null);
   }
   if (input.actionKind === 'sticker') parts.push(input.stickerBase64);
+  if (input.actionKind === 'image') parts.push(input.mediaUrl ?? null);
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 };
 
@@ -327,7 +336,7 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team } = data;
+    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team } = data;
     // #452: a retention-emptied terminal intent keeps its row, hash and state
     // but loses text/sticker/template content. The marker is the only thing
     // that relaxes payload validation, and only in the emptying direction:
@@ -345,6 +354,7 @@ export class SendLedger {
         (stickerBase64 !== undefined && typeof stickerBase64 !== 'string') ||
         stickerInvalid ||
         reactionInvalid ||
+        (actionKind === 'image' ? (payloadRedactedAt === undefined ? !isValidImageMediaUrl(mediaUrl) : mediaUrl !== undefined) : mediaUrl !== undefined) ||
         (replyToMessageId !== undefined && typeof replyToMessageId !== 'string') ||
         (simulatedDelayMs !== undefined && typeof simulatedDelayMs !== 'number') ||
         (recipientBinding !== undefined && !isRecipientBinding(recipientBinding)) ||
@@ -363,7 +373,8 @@ export class SendLedger {
       batchOrdinal: row.batch_ordinal === null ? undefined : readNumber(row, 'batch_ordinal'),
       actionKind,
       chatId: readText(row, 'chat_id'),
-      text, stickerBase64, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility,
+      text, stickerBase64, mediaUrl: typeof mediaUrl === 'string' ? mediaUrl : undefined,
+      replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility,
       ...(isTeamSendProvenance(team) ? { team } : {}),
       policyRevision: readNumber(row, 'policy_revision'),
       expiresAt: row.expires_at === null ? undefined : readNumber(row, 'expires_at'),
@@ -402,7 +413,8 @@ export class SendLedger {
       return existing;
     }
     const validJid = /^[0-9A-Za-z._:-]+@(s\.whatsapp\.net|g\.us|lid)$/.test(input.chatId);
-    if (!input.sourceId.trim() || (input.actionKind !== 'template' && !input.text.trim()) || !validJid) {
+    // An image caption may be empty; every other kind still needs its text.
+    if (!input.sourceId.trim() || (input.actionKind !== 'template' && input.actionKind !== 'image' && !input.text.trim()) || !validJid) {
       throw new Error('Invalid send intent identity, recipient, or text');
     }
     if (!isSendActionKind(input.actionKind)) throw new Error('Unsupported send action');
@@ -411,6 +423,9 @@ export class SendLedger {
     }
     if (input.actionKind === 'sticker' ? (input.sourceKind !== 'ui' || !decodeStickerBase64(input.stickerBase64)) : input.stickerBase64 !== undefined) {
       throw new Error('Invalid sticker intent payload');
+    }
+    if (input.actionKind === 'image' ? !isValidImageMediaUrl(input.mediaUrl) : input.mediaUrl !== undefined) {
+      throw new Error('Invalid image intent payload');
     }
     if (input.recipientBinding && (input.recipientBinding.jid !== input.chatId ||
         !input.recipientBinding.brandId || !input.recipientBinding.contactId ||
@@ -435,7 +450,7 @@ export class SendLedger {
       id, input.sourceKind, input.sourceId, input.sourceRevision, input.parentIntentId ?? null, input.actionKind,
       input.chatId, payloadHash(input),
       JSON.stringify({
-        text: input.text, stickerBase64: input.stickerBase64, replyToMessageId: input.replyToMessageId,
+        text: input.text, stickerBase64: input.stickerBase64, mediaUrl: input.mediaUrl, replyToMessageId: input.replyToMessageId,
         simulatedDelayMs: input.simulatedDelayMs,
         recipientBinding: input.recipientBinding,
         template: input.template,

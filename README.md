@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 128 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 133 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
 - **Persistence, security and migration**: Chat, draft and capability runtime stores use SQLite WAL with sandboxed `DATA_DIR` test isolation. Hardened dashboard security headers (`CSP`, `HSTS`, `X-Frame-Options`), login failure rate-limiting, structured safe runtime logging, and PostgreSQL migration tooling. See [Implementation status](docs/IMPLEMENTATION_STATUS.md).
@@ -134,7 +134,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 128 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 133 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 | Tool | Parameters | Description |
 |---|---|---|
@@ -229,8 +229,13 @@ The MCP server exposes 128 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_get_sales_config` | `brandId?: string` | Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement). |
 | `whatsapp_update_sales_config` | `brandId?: string`, `enabled?: boolean`, `personaStyle?: string`, `dialect?: string`, `maxDiscountPct?: number`, `requireApprovalAboveCents?: number`, `autoFollowUpHours?: number`, `followUpTemplate?: string`, `valueProposition?: string`, `guaranteeStatement?: string` | Update Sales Agent playbook configuration for a brand. |
 | `whatsapp_list_sales_catalog` | `brandId?: string`, `query?: string` | List or search products in the brand sales catalog. |
-| `whatsapp_upsert_sales_product` | `brandId?: string`, `sku: string`, `name: string`, `category?: string`, `priceCents: number`, `currency?: string`, `stockCount: number`, `description?: string` | Create or update a product in the brand sales catalog. |
+| `whatsapp_upsert_sales_product` | `brandId?: string`, `sku: string`, `name: string`, `category?: string`, `priceCents: number`, `currency?: string`, `stockCount: number`, `description?: string`, `externalId?: string`, `imageUrls?: string[]`, `presentationText?: string` | Create or update a product in the brand sales catalog. |
 | `whatsapp_delete_sales_product` | `brandId?: string`, `sku: string` | Delete a product from the brand sales catalog by SKU. |
+| `whatsapp_list_catalog_feed_sources` | `brandId?: string` | List feed configuration summaries without remote URLs. |
+| `whatsapp_plan_catalog_feed` | `brandId?: string`, `sourceId: string`, `content?: string` | Record a dry-run import plan without changing the catalog. |
+| `whatsapp_apply_catalog_feed` | `brandId?: string`, `sourceId: string`, `content?: string` | Apply the catalog update while holding large price changes for dashboard approval. |
+| `whatsapp_catalog_sync_health` | `brandId?: string` | Report sync status and the number of orders awaiting verification. |
+| `whatsapp_list_sales_orders` | `brandId?: string`, `parked?: boolean`, `chatId?: string` | List order states without customer details. |
 | `whatsapp_get_sales_pipeline` | `brandId?: string` | Get active sales deals and pipeline metrics for a brand. |
 | `whatsapp_get_pipeline_intelligence` | `brandId?: string` | Get pipeline intelligence for a brand: per-currency weighted forecast with explicit unknown buckets, suggest-only stage calibration, intentScore calibration, loss analytics by reason/category/stage/currency, at-risk radar, monthly goal progress and the owner next-action inbox. |
 | `whatsapp_update_sales_deal` | `brandId?: string`, `chatId: string`, `stage?: string`, `valueCents?: number`, `currency?: string`, `expectedCloseAt?: number`, `probabilityPct?: number`, `recurringValueCents?: number`, `recurringPeriod?: string`, `nextBestAction?: string`, `nextActionDueAt?: number`, `lostReason?: string`, `wonReason?: string` | Owner update of a sales deal forecast fields (value, currency, expected close, probability, recurring, next action), or confirm an outcome: stage lost requires a taxonomy lostReason, stage post_sale records a win, stage discovery reopens a closed deal. |
@@ -269,7 +274,11 @@ The MCP server exposes 128 tools (`whatsapp_funnel_scatter_gather` is registered
 
 Graph history recorded before the version-history migration cannot be reconstructed reliably. The migration establishes a baseline at upgrade time; knowledge-cutoff queries before that baseline omit those legacy rows. The HTTP memory-graph endpoint also accepts the optional `asOf` and `knownAt` cutoffs. The legacy PostgreSQL importer does not yet support these durable graph tables and refuses databases containing them rather than silently dropping history.
 
-### Meta template lifecycle
+#### Catalog feed and store orders
+
+Feed plans are reviewable before applying, and a held price change requires the confirmation ID for that exact price change. A missing or incomplete feed cannot retire listings implicitly. Store events retain submitted phone numbers as candidates; an owner must verify and assign a direct recipient before the agent can report order status in a conversation. Catalog picture delivery uses checked bytes on Baileys; Meta Cloud catalog pictures are not enabled.
+
+## Meta template lifecycle
 
 Meta Cloud template broadcasts are gated on Meta's approval lifecycle. Sync the WhatsApp Business Account's templates with `bun run cli templates sync`, `POST /api/broadcasts/templates/sync`, or the `whatsapp_sync_meta_templates` MCP tool; `GET /api/broadcasts/templates` and `whatsapp_list_meta_templates` report each template's normalized status (`approved`, `pending`, `rejected`, `paused`, `disabled`, `unknown`), sendability, and last-sync state, and `doctor` warns when the sync is missing, stale, or holding non-sendable templates. Provider statuses are normalized (`PENDING_REVIEW`/`IN_APPEAL` → `pending`, `LIMIT_EXCEEDED` → `paused`, unrecognized → `unknown`), `message_template_status_update` and quality webhooks update the stored status between syncs, and a complete sync marks templates Meta stopped returning as missing. Campaign creation and dispatch fail fast — pausing mid-campaign with recipients intact — when the synced status is not `approved`; templates with no sync record at all keep the pre-sync behavior until the first successful sync.
 
