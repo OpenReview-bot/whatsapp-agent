@@ -272,7 +272,18 @@ export interface ExecutiveMessages {
   digest(input: { time: string; done: string[]; blocked: string[]; waiting: string[] }): string;
   /** #306: a reply summary for the CEO; an absence uses a fixed neutral line and no summary. */
   employeeReply(input: EmployeeReplyFacts): string;
+  /** #307: what the store holds about one thread, in the CEO's language; times are wall-clock. */
+  statusLine(input: StatusLineFacts): string;
   conflictLabel: string;
+}
+
+export interface StatusLineFacts {
+  label: string;
+  task: string;
+  /** When the task went out; the anchor for "no reply since". */
+  sentAt: string;
+  lastReplyAt: string | null;
+  blocker: string | null;
 }
 
 export interface EmployeeReplyFacts {
@@ -343,6 +354,13 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
         ...(body ? [body] : []),
         ...(deadlineChange ? [renderTemplate(catalog.briefDeadlineChange, deadlineChange), catalog.briefDeadlineNeeded]
           : decisionNeeded ? [catalog.briefNeeded] : [])
+      ].join('\n');
+    },
+    statusLine({ label, task, sentAt, lastReplyAt, blocker }) {
+      return [
+        `${label} — "${task}"`,
+        lastReplyAt ? renderTemplate(catalog.briefLastReply, { time: lastReplyAt }) : renderTemplate(catalog.briefNoReply, { time: sentAt }),
+        ...(blocker ? [renderTemplate(catalog.briefBlocker, { reason: blocker })] : [])
       ].join('\n');
     },
     conflictLabel: catalog.conflict
