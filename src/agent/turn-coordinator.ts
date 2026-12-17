@@ -1,5 +1,6 @@
 import { describeError } from '../observability/safe-log';
-import type {AgentDecision, AgentDraft, ChatMessage} from '../domain/types';
+import { automationSignalFromLegacy, planStandDown } from './automation-standdown';
+import type {AgentDecision, AgentDraft, AutomationTurnSignal, ChatMessage} from '../domain/types';
 import type {ModeratorAgent} from '../ai/moderator-agent';
 import type {MemoryStore} from '../domain/memory-store';
 import type {AutonomousOperator} from './autonomous-operator';
@@ -13,8 +14,8 @@ import {hashChatId, logEvent} from '../observability/safe-log';
 type DecisionResult=Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>;
 type CoordinatorDependencies={
   moderator:Pick<ModeratorAgent,'processInboundMessage'>;
-  /** saveDraft keeps a held sales reply for the owner; without it a held reply is only dropped. */
-  memory:Pick<MemoryStore,'getChat'>&Partial<Pick<MemoryStore,'saveDraft'>>;
+  /** saveDraft keeps a held reply for the owner; without it a held reply is only dropped. */
+  memory:Pick<MemoryStore,'getChat'>&Partial<Pick<MemoryStore,'saveDraft'|'getDraft'|'setDraftHold'|'expireHeldDraftsForChat'>>;
   operator:Pick<AutonomousOperator,'resolve'>;
   /** Explicit owner opt-in supplied by createInboundPlanner. */
   planner?:Pick<InboundPlanner,'process'>;
@@ -32,7 +33,7 @@ export class AgentTurnCoordinator {
     this.turnTimeoutMs = options.turnTimeoutMs ?? 45_000;
     this.queue = new ExecutionQueue({ timeoutMs: this.turnTimeoutMs, maxKeys: options.maxChats ?? 1000 });
   }
-  async processInboundMessage(message:ChatMessage,delivery?:{historical?:boolean;replayed?:boolean;burstSize?:number}):Promise<DecisionResult>{
+  async processInboundMessage(message:ChatMessage,delivery?:{historical?:boolean;replayed?:boolean;automationReplied?:boolean;automation?:AutomationTurnSignal;burstSize?:number}):Promise<DecisionResult>{
     if(delivery?.historical||delivery?.replayed)return {
       decision:{action:'ignore',intent:'replay',reasoning:'Historical or replayed inbound message',confidence:1,simulatedDelayMs:0},
       shouldSendImmediately:false
@@ -61,7 +62,7 @@ export class AgentTurnCoordinator {
     // A timed-out Promise is not a cancelled operation: an expired turn keeps
     // exclusive ownership of the chat so no successor can overlap its late
     // tool writes, and its eventual result is discarded rather than published.
-    const processPromise = this.process(message, delivery?.burstSize);
+    const processPromise = this.process(message, delivery?.automation ?? automationSignalFromLegacy(delivery?.automationReplied), delivery?.burstSize);
     void processPromise.then(() => release(), () => release());
 
     let turnTimer: ReturnType<typeof setTimeout> | undefined;
@@ -116,7 +117,7 @@ export class AgentTurnCoordinator {
     }
     return { decision, draftCreated, shouldSendImmediately: false };
   }
-  private async process(message:ChatMessage,burstSize?:number):Promise<DecisionResult>{
+  private async process(message:ChatMessage,automation:AutomationTurnSignal,burstSize?:number):Promise<DecisionResult>{
     if (this.deps.ceoCommand && !message.isFromMe) {
       try {
         const ceoDecision = await this.deps.ceoCommand.tryHandle(message);
@@ -125,6 +126,63 @@ export class AgentTurnCoordinator {
         // Non-executive or failed parse falls through to normal chat handling.
       }
     }
+    return this.standDownAfterAutomation(message, await this.processCustomerTurn(message, burstSize), automation);
+  }
+  /**
+   * #415: deterministic automation output wins the turn. The moderator stands down only
+   * when a reply dispatched or may have dispatched ('unknown' holds, never sends and
+   * never drops); when every dispatch provably failed the moderator answers as usual.
+   * A would-be autopilot reply becomes an expiring held draft; a reaction-only reply is
+   * suppressed; an already-held copilot draft is annotated, not duplicated. If the draft
+   * cannot be saved the reply is still held — it never falls through to an immediate send.
+   */
+  private standDownAfterAutomation(message:ChatMessage,result:DecisionResult,automation:AutomationTurnSignal):DecisionResult{
+    const plan=planStandDown(message,result,automation,Date.now());
+    if(plan.kind==='pass'){
+      if(automation.disposition==='failed'&&result.shouldSendImmediately){
+        logEvent('info','automation_dispatch_failed',{chat:hashChatId(message.chatId),failed:automation.failedCount,rules:automation.ruleIds.join(',')});
+      }
+      return result;
+    }
+    const audit={chat:hashChatId(message.chatId),disposition:automation.disposition,
+      dispatched:automation.dispatchedCount,failed:automation.failedCount,unknown:automation.unknownCount,
+      rules:automation.ruleIds.join(',')};
+    if(plan.kind==='suppressed'){
+      logEvent('info','automation_standdown',{...audit,outcome:'suppressed',reaction:plan.decision.automationStandDown?.suppressedReaction??false});
+      return {decision:plan.decision,shouldSendImmediately:false};
+    }
+    if(plan.kind==='already_held'){
+      let draftCreated=result.draftCreated;
+      try{
+        const updated=this.deps.memory.setDraftHold?.(plan.draftId,plan.hold,plan.expiresAt);
+        if(updated)draftCreated=updated;
+        else if(draftCreated)draftCreated={...draftCreated,hold:plan.hold,expiresAt:plan.expiresAt};
+      }catch(err:unknown){
+        logEvent('warn','automation_standdown_hold_failed',{error:describeError(err)});
+      }
+      logEvent('info','automation_standdown',{...audit,outcome:'draft',alreadyHeld:true,draft:plan.draftId});
+      return {decision:plan.decision,draftCreated,shouldSendImmediately:false};
+    }
+    logEvent('info','automation_standdown',{...audit,outcome:'draft',draft:plan.draft.id,reaction:plan.decision.automationStandDown?.suppressedReaction??false});
+    if(!this.deps.memory.saveDraft)return {decision:plan.decision,shouldSendImmediately:false};
+    const existing=this.deps.memory.getDraft?.(plan.draft.id);
+    if(existing){
+      if(existing.status==='pending')return {decision:plan.decision,draftCreated:existing,shouldSendImmediately:false};
+      // A duplicate delivery must never resurrect a draft the owner already decided on.
+      logEvent('warn','automation_standdown_draft_not_resurrected',{draft:plan.draft.id,status:existing.status});
+      return {decision:plan.decision,shouldSendImmediately:false};
+    }
+    try{
+      const superseded=this.deps.memory.expireHeldDraftsForChat?.(message.chatId,plan.draft.id)??[];
+      if(superseded.length>0)logEvent('info','held_drafts_superseded',{chat:hashChatId(message.chatId),count:superseded.length});
+      this.deps.memory.saveDraft(plan.draft);
+    }catch(err:unknown){
+      logEvent('warn','automation_standdown_draft_save_failed',{error:describeError(err)});
+      return {decision:plan.decision,shouldSendImmediately:false};
+    }
+    return {decision:plan.decision,draftCreated:plan.draft,shouldSendImmediately:false};
+  }
+  private async processCustomerTurn(message:ChatMessage,burstSize?:number):Promise<DecisionResult>{
     const activeMode=this.deps.memory.getChat(message.chatId)?.agentMode??'autopilot';
     if(this.deps.planner&&activeMode==='autopilot'&&!message.isFromMe&&message.type==='text'&&
        !message.chatId.endsWith('@g.us')){

@@ -191,6 +191,19 @@ export class MemoryStore {
     return this.sqlite.updateDraftStatus(id, status, newReply);
   }
 
+  /** #415: expire due held drafts; idempotent, returns ids expired by this call. */
+  expirePendingDrafts(now: number = Date.now()): string[] {
+    return this.sqlite.expirePendingDrafts(now);
+  }
+
+  setDraftHold(id: string, hold: AgentDraft['hold'], expiresAt?: number): AgentDraft | undefined {
+    return this.sqlite.setDraftHold(id, hold, expiresAt);
+  }
+
+  expireHeldDraftsForChat(chatId: string, exceptId?: string, createdThrough?: number): string[] {
+    return this.sqlite.expireHeldDraftsForChat(chatId, exceptId, createdThrough);
+  }
+
   // --- Entity Cognition & Dossier API ---
   getDossier(chatId: string, asOfTimestamp?: number): ContactDossier | undefined {
     return this.sqlite.getDossier(chatId, asOfTimestamp);
