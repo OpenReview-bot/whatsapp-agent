@@ -474,6 +474,34 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     return c.json({ deliveries: crmStore.listWebhookDeliveries(c.req.param('id')) });
   });
 
+  app.get('/api/crm/webhooks/alerts', (c) => {
+    return c.json({ alerts: crmStore.listWebhookAlerts() });
+  });
+
+  app.post('/api/crm/webhooks/:id/deliveries/:deliveryId/redrive', (c) => {
+    const delivery = crmStore.getWebhookDelivery(c.req.param('deliveryId'));
+    if (!delivery || delivery.endpointId !== c.req.param('id')) {
+      return c.json({ error: 'Webhook delivery not found' }, 404);
+    }
+    const redriven = crmStore.redriveWebhookDelivery(delivery.id);
+    if (!redriven) {
+      return c.json({ error: 'Delivery cannot be redriven (already delivered or no stored payload)' }, 409);
+    }
+    return c.json({ delivery: redriven });
+  });
+
+  app.post('/api/crm/webhooks/:id/resume', async (c) => {
+    const resumed = await crmStore.resumeWebhookEndpoint(c.req.param('id'));
+    if (!resumed) return c.json({ error: 'Webhook not found' }, 404);
+    return c.json({ webhook: resumed.endpoint, probe: resumed.probe ?? null });
+  });
+
+  app.post('/api/crm/webhooks/:id/disable', async (c) => {
+    const disabled = await crmStore.setWebhookEnabled(c.req.param('id'), false);
+    if (!disabled) return c.json({ error: 'Webhook not found' }, 404);
+    return c.json({ webhook: disabled.endpoint });
+  });
+
   app.post('/api/crm/webhooks/:id/test', async (c) => {
     const endpointId = c.req.param('id');
     const exists = crmStore.listWebhooks().some((w) => w.id === endpointId);

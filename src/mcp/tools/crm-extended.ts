@@ -335,6 +335,44 @@ export const crmExtendedTools: McpToolDefinition[] = [
     },
   },
   {
+    name: 'whatsapp_redrive_webhook_delivery',
+    description:
+      'Redrive a dead or failed CRM webhook delivery: starts a fresh retry chain under the same delivery id (X-WA-Delivery-Id), so receivers can dedupe. Deliveries are durable and at-least-once; redrive only works while the payload is stored.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: { deliveryId: { type: 'string', description: 'Delivery ledger ID' } },
+      required: ['deliveryId'],
+    },
+    handler: async (args, ctx) => {
+      const deliveryId = requiredString(args.deliveryId, 'deliveryId');
+      const delivery = ctx.memoryStore.getCrmStore().redriveWebhookDelivery(deliveryId);
+      if (!delivery) {
+        throw new Error('Delivery not found, already delivered, or has no stored payload to redrive');
+      }
+      return { delivery };
+    },
+  },
+  {
+    name: 'whatsapp_resume_webhook',
+    description:
+      'Resume a circuit-breaker-paused CRM webhook endpoint. The oldest queued delivery is attempted at once as a half-open probe: success closes the breaker, failure re-pauses the endpoint.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'Webhook ID' } },
+      required: ['id'],
+    },
+    handler: async (args, ctx) => {
+      const id = requiredString(args.id, 'id');
+      const resumed = await ctx.memoryStore.getCrmStore().resumeWebhookEndpoint(id);
+      if (!resumed) throw new Error('Webhook not found');
+      return { webhook: resumed.endpoint, probe: resumed.probe ?? null };
+    },
+  },
+  {
     name: 'whatsapp_list_api_keys',
     description: 'List scoped CRM API keys (metadata and prefixes only; never exposes raw secret hashes).',
     readOnly: true,

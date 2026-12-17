@@ -70,8 +70,26 @@ export interface WebhookEndpointDto {
   events: string[];
   enabled: boolean;
   failureCount: number;
+  paused?: boolean;
+  pausedReason?: string;
   lastTriggeredAt?: number;
+  lastSuccessAt?: number;
   createdAt: number;
+}
+
+export interface WebhookDeliveryDto {
+  id: string;
+  endpointId: string;
+  event: string;
+  statusCode?: number;
+  ok: boolean;
+  error?: string;
+  durationMs: number;
+  createdAt: number;
+  state: 'pending' | 'failed' | 'delivered' | 'dead';
+  attemptCount: number;
+  nextAttemptAt?: number;
+  lastError?: string;
 }
 
 export interface CrmOverviewDto {
@@ -87,6 +105,8 @@ export interface CrmOverviewDto {
     total: number;
     succeeded: number;
     failed: number;
+    pending?: number;
+    dead?: number;
   };
 }
 
@@ -295,6 +315,26 @@ export const crmApi = {
       `/api/crm/webhooks/${encodeURIComponent(id)}/test`,
       (v): v is { delivery: { ok: boolean; statusCode?: number; error?: string; durationMs: number } | null } =>
         record(v) && 'delivery' in v,
+      { method: 'POST' },
+    ),
+
+  listWebhookDeliveries: (id: string) =>
+    crmJson(
+      `/api/crm/webhooks/${encodeURIComponent(id)}/deliveries`,
+      (v): v is { deliveries: WebhookDeliveryDto[] } => hasArrayProp(v, 'deliveries'),
+    ),
+
+  redriveWebhookDelivery: (id: string, deliveryId: string) =>
+    crmJson(
+      `/api/crm/webhooks/${encodeURIComponent(id)}/deliveries/${encodeURIComponent(deliveryId)}/redrive`,
+      (v): v is { delivery: WebhookDeliveryDto } => hasObjectProp(v, 'delivery'),
+      { method: 'POST' },
+    ),
+
+  resumeWebhook: (id: string) =>
+    crmJson(
+      `/api/crm/webhooks/${encodeURIComponent(id)}/resume`,
+      (v): v is { webhook: WebhookEndpointDto; probe: WebhookDeliveryDto | null } => hasObjectProp(v, 'webhook'),
       { method: 'POST' },
     ),
 };

@@ -115,6 +115,8 @@ export interface WebhookDeliveryResult {
   error?: string;
   /** SSRF guard reason category when the delivery was blocked before/at send. */
   blockReason?: SsrfBlockReason;
+  /** Receiver's Retry-After, parsed to ms, when a 429/503 carried one. */
+  retryAfterMs?: number;
   durationMs: number;
 }
 
@@ -123,6 +125,76 @@ export interface WebhookDeliveryOptions {
   lookupImpl?: WebhookDnsLookup;
   senderImpl?: GuardedSender;
   allowPrivate?: boolean;
+  /** Stable id of the delivery ledger row; receivers dedupe on it (at-least-once contract). */
+  deliveryId?: string;
+  /** 1-based attempt number within the delivery's current attempt chain. */
+  attempt?: number;
+  /** Clock override for the signing timestamp (tests, drain sweeps). */
+  nowMs?: number;
+}
+
+// --- Durable delivery policy (#453) ------------------------------------
+// Inspired by DeskcommCRM `lib/event-log/drain.ts` + `dispatcher.ts`:
+// a persisted retry ladder, permanent failures dead-lettered at once,
+// and Retry-After honored within a bound (`reenvio-desacelerado.ts`).
+// Delivery is at-least-once: every attempt carries the same
+// `X-WA-Delivery-Id`, so a receiver can dedupe a retry of an event it
+// already processed (e.g. we crashed after it answered 200).
+
+/** Delays before attempts 2..6: 1m / 5m / 15m / 1h / 6h. */
+export const WEBHOOK_RETRY_LADDER_MS: readonly number[] = [60_000, 300_000, 900_000, 3_600_000, 21_600_000];
+/** Initial attempt + one retry per ladder step. */
+export const WEBHOOK_MAX_ATTEMPTS = WEBHOOK_RETRY_LADDER_MS.length + 1;
+/** Consecutive endpoint failures that trip the circuit-breaker. */
+export const WEBHOOK_BREAKER_THRESHOLD = 5;
+/** A delivery still undelivered this long after enqueue goes dead. */
+export const WEBHOOK_MAX_QUEUE_AGE_MS = 24 * 3_600_000;
+/** Retry-After is honored up to this cap. */
+export const WEBHOOK_RETRY_AFTER_CAP_MS = 3_600_000;
+/** How long a drain worker owns a claimed row before another may reclaim it. */
+export const WEBHOOK_CLAIM_LEASE_MS = 30_000;
+
+const PERMANENT_STATUSES: ReadonlySet<number> = new Set([400, 401, 403, 404, 410, 422]);
+
+export type WebhookFailureClass = 'permanent' | 'transient';
+
+/**
+ * Permanent = the receiver rejected this delivery in a way no retry can
+ * fix (bad request, auth, gone, unprocessable) or the SSRF guard refused
+ * the destination itself. Everything else — 429, 5xx, timeouts, network
+ * errors, DNS hiccups — is transient: in doubt, retry.
+ */
+export function classifyWebhookFailure(statusCode?: number, blockReason?: SsrfBlockReason): WebhookFailureClass {
+  if (blockReason) return blockReason === 'dns_resolution_failed' ? 'transient' : 'permanent';
+  if (statusCode !== undefined && PERMANENT_STATUSES.has(statusCode)) return 'permanent';
+  return 'transient';
+}
+
+/** Parse a Retry-After header (delta-seconds or HTTP-date) to ms from `nowMs`. */
+export function parseRetryAfterMs(header: string | null | undefined, nowMs: number): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) return Math.max(0, dateMs - nowMs);
+  return undefined;
+}
+
+/**
+ * Delay before the next attempt after `attemptsSoFar` failed attempts,
+ * or undefined when the ladder is exhausted. ±20% jitter spreads
+ * retries of many endpoints failing together. A Retry-After from a
+ * 429/503 raises (never lowers) the delay, capped at 1h.
+ */
+export function nextWebhookRetryDelayMs(
+  attemptsSoFar: number,
+  { retryAfterMs, random = Math.random }: { retryAfterMs?: number; random?: () => number } = {},
+): number | undefined {
+  const step = WEBHOOK_RETRY_LADDER_MS[attemptsSoFar - 1];
+  if (step === undefined) return undefined;
+  const jittered = Math.round(step * (0.8 + 0.4 * random()));
+  if (retryAfterMs === undefined) return jittered;
+  return Math.max(jittered, Math.min(retryAfterMs, WEBHOOK_RETRY_AFTER_CAP_MS));
 }
 
 export async function deliverWebhookEvent(
@@ -136,7 +208,9 @@ export async function deliverWebhookEvent(
   const options: WebhookDeliveryOptions =
     typeof fetchImplOrOptions === 'function' ? { fetchImpl: fetchImplOrOptions } : fetchImplOrOptions;
 
-  const timestamp = Math.floor(started / 1000);
+  // Each attempt re-signs with a fresh timestamp: a receiver enforcing a
+  // signature freshness window must not reject a legitimate retry.
+  const timestamp = Math.floor((options.nowMs ?? started) / 1000);
   const body = JSON.stringify({ event, timestamp, data: payload });
   const signature = signWebhookPayload(secret, timestamp, body);
 
@@ -155,6 +229,8 @@ export async function deliverWebhookEvent(
           'X-WA-Event': event,
           'X-WA-Timestamp': String(timestamp),
           'X-WA-Signature-256': signature,
+          ...(options.deliveryId ? { 'X-WA-Delivery-Id': options.deliveryId } : {}),
+          ...(options.attempt !== undefined ? { 'X-WA-Attempt': String(options.attempt) } : {}),
         },
         body,
       },
@@ -185,10 +261,15 @@ export async function deliverWebhookEvent(
       await iterator.return?.().catch(() => undefined);
     }
     const ok = result.status >= 200 && result.status < 300;
+    const retryAfterMs =
+      result.status === 429 || result.status === 503
+        ? parseRetryAfterMs(result.headers.get('retry-after'), options.nowMs ?? started)
+        : undefined;
     return {
       statusCode: result.status,
       ok,
       error: ok ? undefined : `HTTP ${result.status}`,
+      ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
       durationMs: Date.now() - started,
     };
   } catch (err) {
