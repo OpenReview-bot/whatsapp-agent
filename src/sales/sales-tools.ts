@@ -14,6 +14,7 @@ import {
 } from './stage-machine';
 import { isRecurringPeriod, isSalesStage, type RecurringPeriod, type SalesQualification, type SalesStage } from './types';
 import { proactiveDeliveryOff, scheduleSalesFollowUp, type SalesFollowUpContactResolver } from './follow-up-routing';
+import { hashChatId, logEvent } from '../observability/safe-log';
 
 const LOG_DEAL_STAGE_KEYS = new Set([
   'chatId', 'stage', 'intentScore', 'recommendedSkus', 'quotedTotalCents', 'nextBestAction', 'qualification', 'reason', 'valueCents', 'currency', 'expectedCloseAt', 'probabilityPct',
@@ -405,11 +406,23 @@ export function registerSalesTools({
       // The conversation that is running is the only one whose consent this follow-up may cite.
       execute: async ({ reason, delayHours }, ctx) => {
         const chatId = workflowContact(brandId, ctx.workflowId);
-        if (!chatId) return { scheduled: false, reason: 'unknown_contact' };
-        return scheduleSalesFollowUp(
+        if (!chatId) {
+          // #509: a refusal the model is told about is still invisible to the owner.
+          logEvent('info', 'sales_followup_not_scheduled', { reason: 'unknown_contact', via: 'tool' });
+          return { scheduled: false, reason: 'unknown_contact' };
+        }
+        const result = scheduleSalesFollowUp(
           { followups, resolveContact: resolveFollowUpContact, followUpTemplate: pipeline.getConfig(brandId).followUpTemplate },
           { brandId, chatId, reason, dueAt: Date.now() + delayHours * 3_600_000, sourceWorkflowId: ctx.workflowId }
         );
+        // #509: the automatic path already logs a refused follow-up (sales-agent); the tool
+        // path returned the refusal to the model and nothing else, so a brand with no approved
+        // template lost every follow-up the assistant promised without a trace. Same event
+        // name, `via` tells the two paths apart, `chat` stays hashed.
+        if (!result.scheduled) {
+          logEvent('info', 'sales_followup_not_scheduled', { reason: result.reason, via: 'tool', chat: hashChatId(chatId) });
+        }
+        return result;
       }
     });
   }
