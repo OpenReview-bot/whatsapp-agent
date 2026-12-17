@@ -1,3 +1,4 @@
+import { OwnerAgenda } from '../agenda/owner-agenda';
 import { isRecord } from './sqlite-values';
 import { EXECUTIVE_DRAFT_PURPOSES, type ClaimGateTrace } from './types';
 import type { Database } from 'bun:sqlite';
@@ -1465,6 +1466,10 @@ export class SqliteStore {
     return this.experienceLedger;
   }
 
+  createOwnerAgenda(brand: string, isKnownContact: (chatId: string) => boolean): OwnerAgenda {
+    return new OwnerAgenda(this.db, brand, isKnownContact);
+  }
+
   getSendLedger(): SendLedger {
     return this.sendLedger;
   }
@@ -1548,11 +1553,19 @@ export class SqliteStore {
     this.db.close();
   }
 
+  private deleteAgendaReservations(chatId?: string): boolean {
+    if (!this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agenda_reservations'").get()) return false;
+    if (chatId === undefined) this.db.run('DELETE FROM agenda_reservations');
+    else this.db.run('DELETE FROM agenda_reservations WHERE contact_id=?', [chatId]);
+    return true;
+  }
+
   /**
    * Deletes a single chat and all associated data (messages, folds, drafts, dossier, memories, intents)
    */
   deleteChat(chatId: string): boolean {
     const transaction = this.db.transaction(() => {
+      this.deleteAgendaReservations(chatId);
       this.db.prepare('DELETE FROM messages WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_folds WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM drafts WHERE chat_id = ?').run(chatId);
@@ -1815,6 +1828,7 @@ export class SqliteStore {
     ];
 
     const transaction = this.db.transaction(() => {
+      if (this.deleteAgendaReservations()) clearedTables.push('agenda_reservations');
       this.db.prepare('DELETE FROM messages;').run();
       this.db.prepare('DELETE FROM conversation_folds;').run();
       this.db.prepare('DELETE FROM drafts;').run();

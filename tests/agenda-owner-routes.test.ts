@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { createFableWhatsAppAgent } from '../src/index';
+import { closeTestRuntime } from './helpers/close-test-runtime';
 import { Database } from 'bun:sqlite';
 import { Hono } from 'hono';
 import { OwnerAgenda, registerOwnerAgendaRoutes } from '../src/agenda/owner-agenda';
@@ -51,4 +53,36 @@ test('a hold cannot be confirmed when its verified availability was withdrawn', 
   expect(agenda.configure({ ...schedule, weekly: {} })).toBe(true);
   expect(agenda.confirm(appointment.id)).toBeUndefined();
   expect(agenda.cancel(appointment.id)?.status).toBe('cancelled');
+});
+
+test('the real runtime mounts local agenda only with explicit enablement, owner auth and brand', async () => {
+  const owner = ['fixture', 'agenda', 'dashboard', 'owner', 'only'].join('-');
+  const enabled = await createFableWhatsAppAgent({
+    dataDir: ':memory:', autoConnect: false, dashboardToken: owner, capabilityAutopilotBrandId: 'brand-a',
+    ownerAgendaEnabled: true, transport: 'meta-cloud', metaCloud: { config: {
+      graphVersion: 'v24.0', phoneNumberId: '11111111', businessAccountId: '22222222',
+      accessToken: ['fixture', 'meta', 'token'].join('-'), appSecret: ['fixture', 'meta', 'secret'].join('-'),
+      webhookVerifyToken: ['fixture', 'meta', 'verify'].join('-')
+    } }
+  });
+  const disabled = await createFableWhatsAppAgent({
+    dataDir: ':memory:', autoConnect: false, dashboardToken: owner, capabilityAutopilotBrandId: 'brand-a',
+    ownerAgendaEnabled: false, transport: 'meta-cloud', metaCloud: { config: {
+      graphVersion: 'v24.0', phoneNumberId: '11111111', businessAccountId: '22222222',
+      accessToken: ['fixture', 'meta', 'token'].join('-'), appSecret: ['fixture', 'meta', 'secret'].join('-'),
+      webhookVerifyToken: ['fixture', 'meta', 'verify'].join('-')
+    } }
+  });
+  const req = {
+    method: 'PUT', body: JSON.stringify(schedule),
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${owner}` },
+  };
+  try {
+    expect((await disabled.app.request('/api/agenda/schedule', req)).status).toBe(404);
+    expect((await enabled.app.request('/api/agenda/schedule', { ...req, headers: {} })).status).toBe(401);
+    expect((await enabled.app.request('/api/agenda/schedule', req)).status).toBe(200);
+  } finally {
+    await closeTestRuntime(enabled);
+    await closeTestRuntime(disabled);
+  }
 });

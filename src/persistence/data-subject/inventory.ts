@@ -85,6 +85,8 @@ const team = (reason: string): TableEntry => ({ kind: 'team', reason });
 
 export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // fable_whatsapp.db: conversations
+  agenda_reservations: { kind: 'contact', columns: cols('contact_id') },
+  agenda_owner_schedules: none('Owner-configured service availability; no customer identifiers'),
   chats: { kind: 'contact', columns: [...cols('id'), phone('phone_number')] },
   messages: { kind: 'contact', columns: cols('chat_id', 'sender') },
   drafts: { kind: 'contact', columns: cols('chat_id') },

@@ -1,3 +1,4 @@
+import { registerOwnerAgendaRoutes, type OwnerAgenda } from '../agenda/owner-agenda';
 import { validateInteractivePayload } from '../domain/interactive-message';
 import { secureHeaders } from 'hono/secure-headers';
 import { createHash } from 'node:crypto';
@@ -192,6 +193,7 @@ export interface ApiDependencies {
   fablePatchPlanner?: (brief: string, current?: FablePatchConfig) => Promise<FablePatchDocument>;
   funnelEngine?: FableFunnelEngine;
   dashboardToken?: string;
+  ownerAgenda?: OwnerAgenda;
   /** #442 host pinning overrides; default to AGENT_ALLOWED_HOSTS / AGENT_TRUSTED_PROXY / HOST env. */
   allowedHosts?: string[];
   trustedProxy?: boolean;
@@ -413,6 +415,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
   });
   app.use('*', cors({origin:(origin,c)=>trustedOrigin(origin)||origin===getEffectiveRequestOrigin(c)?origin:''}));
   const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken, hostPinning);
+  if (deps.ownerAgenda && dashboardToken.trim()) registerOwnerAgendaRoutes(app, deps.ownerAgenda, isVerifiedDashboardOwner);
   // #454: dashboard writes reserve idempotency receipts scoped to the
   // owner session (browser epoch) or the shared owner identity for
   // bearer/local callers, so one session's keys never replay into another.
