@@ -4,7 +4,7 @@ import type { MemoryStore } from '../../../domain/memory-store';
 import type { ChatMessage } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
 import { isRecord } from '../../../domain/sqlite-values';
-import { describeRosterMember, normalizePhoneDigits, type CeoExecutiveSettingsStore, type CeoFollowUpThread, type FollowUpThreadState } from './ceo-settings';
+import { describeRosterMember, normalizePhoneDigits, type CeoExecutiveSettingsStore, type CeoFollowUpThread, type DelegationContract, type FollowUpThreadState } from './ceo-settings';
 import { classifyEmployeeReply, type ClassifiedEmployeeReply } from './reply-classifier';
 import { isAcknowledgementOnly, messagesCeoNow, routeEmployeeReply, type ReplyRouting, type ReplyRoutingReason } from './reply-triage';
 import { EXECUTIVE_LOCALE_LANGUAGE, executiveMessages } from './message-templates';
@@ -52,6 +52,42 @@ interface ParsedCeoCommand {
   remindAtLocal?: string;
   reminderAck?: string;
   cancelReminderId?: string;
+  /** #304: the contract the CEO stated, when the model could read one out of the message. */
+  contract?: DelegationContract;
+}
+
+/**
+ * #304: a contract is only recorded when the model read the parts that make it checkable: what is
+ * handed over and at least one done criterion. Anything less is not a contract, and the thread keeps
+ * today's free-text behaviour rather than carrying a half-filled one.
+ */
+function parseContract(raw: unknown): DelegationContract | undefined {
+  if (!isRecord(raw)) return undefined;
+  const deliverable = typeof raw.deliverable === 'string' ? raw.deliverable.trim().slice(0, 300) : '';
+  if (!deliverable) return undefined;
+  const doneWhen = Array.isArray(raw.doneWhen)
+    ? raw.doneWhen.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+      .map((entry) => entry.trim().slice(0, 200)).slice(0, 3)
+    : [];
+  if (doneWhen.length === 0) return undefined;
+  const authority = raw.authority === 'report_only' || raw.authority === 'needs_ceo_approval' ? raw.authority : 'decide_within_scope';
+  const criticality = raw.criticality === 'low' || raw.criticality === 'high' ? raw.criticality : 'normal';
+  const checkIn = typeof raw.checkInEveryMinutes === 'number' && Number.isFinite(raw.checkInEveryMinutes)
+    ? Math.min(1440, Math.max(15, Math.round(raw.checkInEveryMinutes)))
+    : null;
+  return {
+    deliverable,
+    doneWhen,
+    dueAt: typeof raw.dueAt === 'number' && Number.isFinite(raw.dueAt) ? raw.dueAt : null,
+    authority,
+    scopeNotes: typeof raw.scopeNotes === 'string' && raw.scopeNotes.trim() ? raw.scopeNotes.trim().slice(0, 300) : null,
+    checkInEveryMinutes: checkIn,
+    verifier: typeof raw.verifierMemberId === 'string' && raw.verifierMemberId.trim()
+      ? { rosterMemberId: raw.verifierMemberId.trim() }
+      : 'ceo',
+    criticality,
+    revision: 1,
+  };
 }
 
 type DecisionResult = Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>;
@@ -131,6 +167,7 @@ function parseJsonResponse(raw: string): ParsedCeoCommand | null {
       messageToSend: typeof parsed.messageToSend === 'string' ? parsed.messageToSend : undefined,
       taskSummary: typeof parsed.taskSummary === 'string' ? parsed.taskSummary : undefined,
       sendAsVoiceNote: typeof parsed.sendAsVoiceNote === 'boolean' ? parsed.sendAsVoiceNote : undefined,
+      contract: parseContract(parsed.contract),
       isReminder: typeof parsed.isReminder === 'boolean' ? parsed.isReminder : undefined,
       reminderTopic: typeof parsed.reminderTopic === 'string' ? parsed.reminderTopic : undefined,
       reminderMessage: typeof parsed.reminderMessage === 'string' ? parsed.reminderMessage : undefined,
@@ -539,12 +576,15 @@ export class CeoCommandHandler {
       } else {
         await this.deps.sendDirectMessage(targetChatId, messageToSend, `command:${message.chatId}:${message.id}`);
       }
-      this.deps.store.upsertFollowUpThread({
+      const startedThread = this.deps.store.upsertFollowUpThread({
         chatId: targetChatId,
         employeeName: resolvedName ?? null,
         taskSummary,
         ceoChatId: message.chatId,
       });
+      // #304: the contract the CEO stated is recorded with the task, so later turns read it instead
+      // of guessing from the summary.
+      if (parsed.contract) this.deps.store.setDelegationContract(startedThread.id, parsed.contract);
       this.deps.publishSse('chat_updated', { chatId: targetChatId });
       return buildReplyDecision(
         `${asVoice ? '🎙️ تم إرسال فويس نوت' : '✅ تم إرسال الرسالة'} لـ ${employeeLabel} مباشرة:\n\n"${messageToSend}"\n\nوأنا متابع معاه الردود أول ما يرد.`

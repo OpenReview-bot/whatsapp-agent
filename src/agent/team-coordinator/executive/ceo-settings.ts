@@ -123,6 +123,27 @@ const REPLY_ROUTING_SCHEMA = `
 /** Routing records older than this are pruned as new ones arrive, except each task's newest. */
 const REPLY_ROUTING_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
+/**
+ * #304: what the CEO actually delegated, captured once instead of guessed from a summary.
+ * Every field is optional: a thread without a contract behaves exactly as it did before.
+ */
+export interface DelegationContract {
+  /** What is handed over, in the CEO's own terms ("final deck PDF in the shared folder"). */
+  deliverable: string;
+  /** 1-3 checkable lines that say when it is done. */
+  doneWhen: string[];
+  /** The owner's deadline, separate from the employee's own ETA. */
+  dueAt: number | null;
+  authority: 'report_only' | 'decide_within_scope' | 'needs_ceo_approval';
+  scopeNotes: string | null;
+  /** Per-task check-in cadence; null keeps the global nudge intervals. */
+  checkInEveryMinutes: number | null;
+  verifier: 'ceo' | { rosterMemberId: string } | 'none';
+  criticality: 'low' | 'normal' | 'high';
+  /** Bumped on every change; a reply is matched against the revision it answered. */
+  revision: number;
+}
+
 export interface CeoFollowUpThread {
   id: string;
   chatId: string;
@@ -153,6 +174,8 @@ export interface CeoFollowUpThread {
   completedAt: number | null;
   /** #302: when the CEO acknowledged the escalation, so the digest stops asking for a decision. */
   ceoAckAt: number | null;
+  /** #304: the delegation contract, when the CEO stated one. Absent means today's free-text behaviour. */
+  contract?: DelegationContract | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -254,6 +277,49 @@ export interface TeamConflict {
   resolution: string | null;
   createdAt: number;
   updatedAt: number;
+}
+
+/**
+ * #304: the contract columns are nullable, and a row written before they existed has none of them.
+ * Reading is total: a partial or unreadable contract is treated as absent rather than half-applied.
+ */
+function readContract(row: Record<string, unknown>): DelegationContract | null {
+  const deliverable = typeof row.contract_deliverable === 'string' ? row.contract_deliverable : '';
+  if (!deliverable.trim()) return null;
+  let doneWhen: string[] = [];
+  if (typeof row.contract_done_when === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(row.contract_done_when);
+      if (Array.isArray(parsed)) doneWhen = parsed.filter((entry): entry is string => typeof entry === 'string').slice(0, 5);
+    } catch {
+      doneWhen = [];
+    }
+  }
+  let verifier: DelegationContract['verifier'] = 'ceo';
+  if (typeof row.contract_verifier === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(row.contract_verifier);
+      if (parsed === 'ceo' || parsed === 'none') verifier = parsed;
+      else if (isRecord(parsed) && typeof parsed.rosterMemberId === 'string') verifier = { rosterMemberId: parsed.rosterMemberId };
+    } catch {
+      verifier = 'ceo';
+    }
+  }
+  const authority = row.contract_authority === 'report_only' || row.contract_authority === 'needs_ceo_approval'
+    ? row.contract_authority
+    : 'decide_within_scope';
+  const criticality = row.contract_criticality === 'low' || row.contract_criticality === 'high' ? row.contract_criticality : 'normal';
+  return {
+    deliverable,
+    doneWhen,
+    dueAt: typeof row.contract_due_at === 'number' ? row.contract_due_at : null,
+    authority,
+    scopeNotes: typeof row.contract_scope_notes === 'string' ? row.contract_scope_notes : null,
+    checkInEveryMinutes: typeof row.contract_checkin_minutes === 'number' ? row.contract_checkin_minutes : null,
+    verifier,
+    criticality,
+    revision: typeof row.contract_revision === 'number' ? row.contract_revision : 1,
+  };
 }
 
 const DEFAULT_NUDGE_INTERVALS = [180, 360, 60];
@@ -368,6 +434,10 @@ export class CeoExecutiveSettingsStore {
         addColumnIfMissing(db, 'ceo_followup_threads', 'completion_claim_ref', 'completion_claim_ref TEXT');
         db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_ceo_completion_claim ON ceo_followup_threads(completion_claim_ref) WHERE completion_claim_ref IS NOT NULL');
       } },
+      // #304: a delegated task carries an explicit contract. Every column is nullable, so a thread
+      // created before this migration keeps exactly today's behaviour. Numbered above #305's
+      // completion_claim_reference (10) because that one is already on main.
+      { version: 11, name: 'delegation_contract', up: (db) => this.addDelegationContractColumns(db) },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
     this.reminders = new CeoReminderStore(this.db);
@@ -397,6 +467,19 @@ export class CeoExecutiveSettingsStore {
     addColumnIfMissing(db, 'ceo_executive_settings', 'last_digest_at', 'last_digest_at INTEGER');
     addColumnIfMissing(db, 'ceo_followup_threads', 'completed_at', 'completed_at INTEGER');
     addColumnIfMissing(db, 'ceo_followup_threads', 'ceo_ack_at', 'ceo_ack_at INTEGER');
+  }
+
+  /** #304: the contract a delegated task carries, as nullable columns so old rows are unchanged. */
+  private addDelegationContractColumns(db: Database): void {
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_deliverable', 'contract_deliverable TEXT');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_done_when', 'contract_done_when TEXT');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_due_at', 'contract_due_at INTEGER');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_authority', 'contract_authority TEXT');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_scope_notes', 'contract_scope_notes TEXT');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_checkin_minutes', 'contract_checkin_minutes INTEGER');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_verifier', 'contract_verifier TEXT');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_criticality', 'contract_criticality TEXT');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_revision', 'contract_revision INTEGER');
   }
 
   /** #289: every due nudge records the one decision taken, so the CEO can see why one never arrived. */
@@ -1168,6 +1251,36 @@ export class CeoExecutiveSettingsStore {
   }
 
   /**
+   * #304: records the contract for a thread. A revision is bumped on every write, because a reply
+   * matched against the previous revision is answering an older promise.
+   */
+  setDelegationContract(idOrChatId: string, contract: DelegationContract, now = Date.now()): CeoFollowUpThread | undefined {
+    const existing = this.getFollowUpThread(idOrChatId);
+    if (!existing) return undefined;
+    const revision = Math.max(existing.contract?.revision ?? 0, contract.revision) + (existing.contract ? 1 : 0) || 1;
+    this.db.prepare(`
+      UPDATE ceo_followup_threads
+      SET contract_deliverable = ?, contract_done_when = ?, contract_due_at = ?, contract_authority = ?,
+          contract_scope_notes = ?, contract_checkin_minutes = ?, contract_verifier = ?, contract_criticality = ?,
+          contract_revision = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      contract.deliverable,
+      JSON.stringify(contract.doneWhen),
+      contract.dueAt,
+      contract.authority,
+      contract.scopeNotes,
+      contract.checkInEveryMinutes,
+      JSON.stringify(contract.verifier),
+      contract.criticality,
+      revision,
+      now,
+      existing.id
+    );
+    return this.getFollowUpThread(existing.id);
+  }
+
+  /**
    * #302: the CEO has seen this escalation. It leaves the digest's "needs your decision" list
    * without closing the task, so the employee follow-up itself is untouched.
    */
@@ -1261,6 +1374,7 @@ export class CeoExecutiveSettingsStore {
       completionClaimRef: typeof row.completion_claim_ref === 'string' ? row.completion_claim_ref : null,
       completedAt: typeof row.completed_at === 'number' ? row.completed_at : null,
       ceoAckAt: typeof row.ceo_ack_at === 'number' ? row.ceo_ack_at : null,
+      contract: readContract(row),
       createdAt: typeof row.created_at === 'number' ? row.created_at : 0,
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
     };
