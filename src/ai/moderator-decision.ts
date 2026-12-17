@@ -9,6 +9,9 @@ import { parseDecisionChecks, type DecisionChecks } from './decision-checks';
  * #316 (WA-AUDIT): the one decision contract the moderator accepts from a model, on every
  * generation branch. Model text reaches a customer only as `replyText` of a parsed decision.
  */
+import type { CustomerTurnState } from '../domain/customer-state';
+import { parseCustomerTurnState } from '../domain/customer-state';
+
 export interface ModeratorOutput {
   action: AutonomyAction;
   intent: string;
@@ -26,6 +29,8 @@ export interface ModeratorOutput {
   groupIntervention?: GroupIntervention;
   /** #322: the checks the model stated before writing the reply, when it stated any code can read. */
   checks?: DecisionChecks;
+  /** #294: what this turn says about where the conversation is going; absent when it does not parse. */
+  customerState?: CustomerTurnState;
 }
 
 export type ParsedModeratorOutput = { ok: true; value: ModeratorOutput } | { ok: false; error: string };
@@ -127,6 +132,9 @@ export function parseModeratorDecision(raw: string): ParsedModeratorOutput {
       contactStage: isStage(value.contactStage) ? value.contactStage : undefined,
       groupIntervention: groupInterventionOf(value.groupIntervention),
       checks: parseDecisionChecks(value.checks),
+      // #294: the turn is stamped with its own time by the caller; an unreadable reading is dropped,
+      // never guessed, because the floor it sets can hold a real reply.
+      customerState: parseCustomerTurnState(value.customerState, 0),
     },
   };
 }
