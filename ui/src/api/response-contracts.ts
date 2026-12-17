@@ -93,6 +93,19 @@ const metaPhoneHealth = fields({
   fbtraceId: optionalString,
 });
 
+// #451: silent-dead session facts from the mute watchdog.
+const transportHealth = fields({
+  mute: boolean,
+  capability: oneOf('ack', 'webhook-silence', 'none'),
+  episodeAgeMs: number,
+  unackedCount: number,
+  transportFailureCount: number,
+  lastConfirmationAt: nullable(number),
+  stuckConnecting: boolean,
+  recycleAttemptsInWindow: number,
+  alertActive: boolean,
+});
+
 const pairingStatus = fields({
   state: connectionState,
   qrDataUrl: optionalString,
@@ -101,6 +114,7 @@ const pairingStatus = fields({
   error: optionalString,
   pendingDraftsCount: number,
   updatedAt: number,
+  transportHealth: optional(transportHealth),
   metaPhoneHealth: optional(metaPhoneHealth),
 });
 const disabledStatus = fields({
@@ -108,6 +122,7 @@ const disabledStatus = fields({
   transportMode: string,
   metaCloudConfigured: boolean,
   reason: string,
+  transportHealth: optional(transportHealth),
   metaPhoneHealth: optional(metaPhoneHealth),
 });
 

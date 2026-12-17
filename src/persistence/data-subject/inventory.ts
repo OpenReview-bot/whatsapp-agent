@@ -172,6 +172,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   idempotency_receipts: { kind: 'contact', columns: cols('chat_id') },
   data_subject_erasures: none('the erasure audit itself: a hashed number and a date'),
   schema_migrations: none('schema versions'),
+  transport_health: none('transport liveness timestamps and watchdog alert state, with no chat id'),
+  transport_recycle_attempts: none('watchdog socket-recycle timestamps, with no chat id'),
   // agent-followups.sqlite
   engagement_triggers: { kind: 'contact', columns: cols('contact_id') },
   engagement_optouts: {
