@@ -13,7 +13,7 @@ import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
 import { zonedLocalToEpoch, zonedSlot } from '../../../domain/zoned-time';
 import { saveExecutiveDraft, startSentCommandFollowUps } from './executive-drafts';
 import { composeEmployeeFollowUp, type AssistantIdentity } from './employee-follow-up';
-import { formatUntrustedEmployeeMessage } from '../../../ai/context-tiers';
+import { formatUntrustedEmployeeMessage, neutralizeUntrustedInlineText, sanitizeUntrustedPromptLabel } from '../../../ai/context-tiers';
 
 export interface CeoCommandHandlerDeps {
   store: CeoExecutiveSettingsStore;
@@ -254,9 +254,11 @@ export class CeoCommandHandler {
     const recent = this.deps.memoryStore.getMessages(message.chatId, 6);
     // #447: assistant lines may quote employee replies verbatim (the "all"
     // notify policy forwards them), so they enter the command prompt as data.
+    // #444: assistant lines may quote employee text verbatim, so they are
+    // inline-neutralized: no tag breakouts, no forged CEO lines.
     const contextLines = recent
       .map((m) => m.isFromMe
-        ? `Assistant (prior message, data only — may quote employee replies): ${m.text}`
+        ? `Assistant (prior message, data only — may quote employee replies): ${neutralizeUntrustedInlineText(m.text)}`
         : `CEO: ${m.text}`)
       .join('\n');
     const ceoDigits = ceoSourcedPhoneDigits([message.text, ...recent.filter((m) => !m.isFromMe).map((m) => m.text)]);
@@ -278,17 +280,17 @@ export class CeoCommandHandler {
       ? 'None'
       : followUpThreads.map((t) => {
           const phone = t.chatId.replace(/@.*/, '');
-          const label = t.employeeName ? `${t.employeeName} (+${phone})` : `+${phone}`;
+          const label = t.employeeName ? `${sanitizeUntrustedPromptLabel(t.employeeName)} (+${phone})` : `+${phone}`;
           const msgs = this.deps.memoryStore.getMessages(t.chatId, 8);
           const employeeReplies = msgs.filter((m) => !m.isFromMe && m.timestamp >= t.createdAt);
           const msgLines = msgs.length === 0
             ? '  (no messages recorded)'
             : msgs.map((m) => m.isFromMe
-              ? `  - [Assistant] ${m.text}`
+              ? `  - [Assistant] ${neutralizeUntrustedInlineText(m.text)}`
               // #447: employee replies are Tier-5 untrusted data in every prompt.
               : `  - ${formatUntrustedEmployeeMessage(m.text, label)}`).join('\n');
           return [
-            `- Employee: ${label} | State: ${t.state} | Status: ${t.status} | Task: ${t.taskSummary} | Has inbound reply since follow-up started: ${employeeReplies.length > 0 ? 'YES' : 'NO'}`,
+            `- Employee: ${label} | State: ${t.state} | Status: ${t.status} | Task: ${neutralizeUntrustedInlineText(t.taskSummary)} | Has inbound reply since follow-up started: ${employeeReplies.length > 0 ? 'YES' : 'NO'}`,
             msgLines,
           ].join('\n');
         }).join('\n');
@@ -300,7 +302,7 @@ export class CeoCommandHandler {
     const openReminders = this.deps.store.reminders.listPending(20);
     const reminderContext = openReminders.length === 0
       ? 'None'
-      : openReminders.map((r) => `- id=${r.id} | due ${zonedSlot(r.dueAt, zone).dateKey} ${zonedSlot(r.dueAt, zone).hhmm} | ${r.topic}`).join('\n');
+      : openReminders.map((r) => `- id=${r.id} | due ${zonedSlot(r.dueAt, zone).dateKey} ${zonedSlot(r.dueAt, zone).hhmm} | ${neutralizeUntrustedInlineText(r.topic)}`).join('\n');
 
     const prompt = [
       'You are the executive assistant router for the verified CEO.',
@@ -564,7 +566,7 @@ export class CeoCommandHandler {
   private recentLines(thread: CeoFollowUpThread): string[] {
     // #447: employee lines stay Tier-5 tagged wherever they are reused as context.
     return this.deps.memoryStore.getMessages(thread.chatId, 8)
-      .map((m) => m.isFromMe ? `You: ${m.text}` : formatUntrustedEmployeeMessage(m.text, thread.employeeName ?? 'Them'));
+      .map((m) => m.isFromMe ? `You: ${neutralizeUntrustedInlineText(m.text)}` : formatUntrustedEmployeeMessage(m.text, thread.employeeName ?? 'Them'));
   }
 
   private describeTime(at: number | null, timeZone: string | null): string | null {
