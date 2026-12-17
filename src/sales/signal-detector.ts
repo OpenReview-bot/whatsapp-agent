@@ -1,3 +1,4 @@
+import { clampToLegalAdvance } from './stage-machine';
 import type {
   BuyingSignal,
   ObjectionType,
@@ -76,14 +77,8 @@ const OBJECTION_PATTERNS: ReadonlyArray<{ type: ObjectionType; pattern: RegExp }
   }
 ];
 
-const STAGE_TRANSITION_TABLE: Record<SalesStage, ReadonlyArray<SalesStage>> = {
-  discovery: ['discovery', 'value_framing', 'objection_handling', 'closing', 'lost'],
-  value_framing: ['value_framing', 'objection_handling', 'closing', 'lost'],
-  objection_handling: ['objection_handling', 'value_framing', 'closing', 'lost'],
-  closing: ['closing', 'objection_handling', 'post_sale', 'lost'],
-  post_sale: ['post_sale', 'discovery'],
-  lost: ['lost', 'discovery']
-};
+// #460: the transition graph lives in stage-machine.ts; this deterministic
+// path clamps its candidate to the nearest legal advance instead of jumping.
 
 export function extractRequestedDiscountPct(text: string): number {
   const match = text.match(/(?:خصم|تخفيض|discount|off)\s*[:-]?\s*(\d{1,2})\s*%/iu)
@@ -116,8 +111,7 @@ function resolveNextStage(currentStage: SalesStage, signals: BuyingSignal[], obj
   } else if (signals.includes('feature_question') && currentStage === 'discovery') {
     candidate = 'value_framing';
   }
-  const allowed = STAGE_TRANSITION_TABLE[currentStage];
-  return allowed.includes(candidate) ? candidate : currentStage;
+  return clampToLegalAdvance(currentStage, candidate);
 }
 
 /**
