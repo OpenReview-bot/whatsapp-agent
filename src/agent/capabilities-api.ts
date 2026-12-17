@@ -15,6 +15,7 @@ import { pageQuery } from '../server/page-query';
 import {QualityLoop} from './quality-loop';
 import {DocumentExtractionService} from './media-service';
 import {clockTruth} from '../ai/temporal-guard';
+import {CAPABILITY_CONTRACT_VERSION, describeCapabilities, negotiateCapabilityContract} from './capability-contract';
 import {
   SalesAgent,
   SalesCatalogStore,
@@ -103,7 +104,16 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  app.use('/api/brands/*',auth);
  app.use('/api/agent/*',auth);
 
- app.get('/api/agent/status',(c)=>c.json({available:true,configuredTools:capabilities.registry.list('default').length,clock:clockTruth()}));
+ app.get('/api/agent/status',(c)=>c.json({available:true,configuredTools:capabilities.registry.list('default').length,clock:clockTruth(),contractVersion:CAPABILITY_CONTRACT_VERSION}));
+
+ // #208: what this runtime can offer right now, and whether the caller speaks the same contract.
+ // A missing dependency is reported per capability with 200, so a partial install never crashes a
+ // caller; only a contract version this runtime does not serve is refused.
+ app.get('/api/agent/capabilities',(c)=>{
+  const negotiation=negotiateCapabilityContract(c.req.header('x-agent-contract-version'));
+  if(!negotiation.ok)return c.json({error:negotiation.code,contractVersion:CAPABILITY_CONTRACT_VERSION},negotiation.code==='VERSION_MISMATCH'?409:400);
+  return c.json({contractVersion:negotiation.version,capabilities:describeCapabilities((key)=>capabilities[key] != null)});
+ });
 
  // Owner-authenticated planner runtime. Callers are trusted owners, never inbound WhatsApp contacts.
  app.post('/api/agent/plan',async(c)=>{
