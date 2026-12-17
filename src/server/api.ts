@@ -65,6 +65,7 @@ import { UserMemoryManager } from '../domain/user-memory';
 import { handleGitHubWebhook } from './github-webhook';
 import { cleanWorkspaceData } from './workspace-cleaner';
 import { registerBroadcastRoutes } from './broadcast-routes';
+import { registerOwnerIdentityReview, type OwnerIdentityReview } from './owner-identity-review';
 import { registerCrmRoutes } from '../crm/crm-routes';
 import { IDEMPOTENCY_RESERVATION_MS, IDEMPOTENCY_TTL_MS, normalizeIdempotencyKey } from '../domain/idempotency-receipts';
 import { respondIdempotent, runIdempotent } from './idempotency';
@@ -196,6 +197,7 @@ export interface ApiDependencies {
   dashboardToken?: string;
   ownerAgenda?: OwnerAgenda;
   ownerAttributionReport?: OwnerAttributionReport;
+  ownerIdentityReview?: OwnerIdentityReview;
   /** #442 host pinning overrides; default to AGENT_ALLOWED_HOSTS / AGENT_TRUSTED_PROXY / HOST env. */
   allowedHosts?: string[];
   trustedProxy?: boolean;
@@ -420,6 +422,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
   app.use('*', cors({origin:(origin,c)=>trustedOrigin(origin)||origin===getEffectiveRequestOrigin(c)?origin:''}));
   const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken, hostPinning);
   if (deps.ownerAgenda && dashboardToken.trim()) registerOwnerAgendaRoutes(app, deps.ownerAgenda, isVerifiedDashboardOwner);
+  if (deps.ownerIdentityReview && dashboardToken.trim()) {
+    registerOwnerIdentityReview(app, deps.ownerIdentityReview, isVerifiedDashboardOwner);
+  }
   if (deps.ownerAttributionReport && dashboardToken.trim()) {
     registerOwnerAttributionReport(app, deps.ownerAttributionReport, isVerifiedDashboardOwner);
   }
