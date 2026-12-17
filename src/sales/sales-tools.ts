@@ -3,8 +3,19 @@ import type { ToolRegistry } from '../agent/tools';
 import type { FollowUpStore } from '../agent/follow-ups';
 import type { SalesCatalogStore } from './catalog-store';
 import type { SalesPipelineStore } from './pipeline-store';
-import { isSalesStage, type SalesStage } from './types';
+import {
+  InvalidQualificationError,
+  parseQualification,
+  StageTransitionError,
+  VacuousNextActionError,
+  validNextStages
+} from './stage-machine';
+import { isSalesStage, type SalesQualification, type SalesStage } from './types';
 import { proactiveDeliveryOff, scheduleSalesFollowUp, type SalesFollowUpContactResolver } from './follow-up-routing';
+
+const LOG_DEAL_STAGE_KEYS = new Set([
+  'chatId', 'stage', 'intentScore', 'recommendedSkus', 'quotedTotalCents', 'nextBestAction', 'qualification', 'reason'
+]);
 
 export interface RegisterSalesToolsDeps {
   registry: ToolRegistry;
@@ -92,7 +103,8 @@ export function registerSalesTools({
     name: 'sales.log_deal_stage',
     kind: 'write',
     scope: 'sales:write',
-    description: 'Persist updated CRM deal stage, intent score, recommended SKUs, and next best action',
+    description:
+      'Persist a CRM deal stage move. Stages follow a fixed graph (discovery -> value_framing -> objection_handling/closing -> post_sale, lost from any open stage; post_sale/lost are terminal). Illegal moves return a teaching error with the valid next stages instead of persisting. nextBestAction must name a concrete step. qualification slots: budget, authority, need, timeline.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -104,10 +116,22 @@ export function registerSalesTools({
         intentScore: { type: 'INTEGER' },
         recommendedSkus: { type: 'ARRAY', items: { type: 'STRING' } },
         quotedTotalCents: { type: 'INTEGER' },
-        nextBestAction: { type: 'STRING' }
+        nextBestAction: { type: 'STRING' },
+        qualification: {
+          type: 'OBJECT',
+          properties: {
+            budget: { type: 'STRING' },
+            authority: { type: 'STRING' },
+            need: { type: 'STRING' },
+            timeline: { type: 'STRING' }
+          }
+        },
+        reason: { type: 'STRING' }
       },
       required: ['chatId', 'stage', 'intentScore', 'nextBestAction']
     },
+    // #460 strict whitelist: any key outside the payload contract (a forged
+    // brandId, __proto__, ...) fails validation before execution.
     validate: (v): v is {
       chatId: string;
       stage: SalesStage;
@@ -115,8 +139,11 @@ export function registerSalesTools({
       recommendedSkus?: string[];
       quotedTotalCents?: number;
       nextBestAction: string;
+      qualification?: SalesQualification;
+      reason?: string;
     } =>
       isRecord(v) &&
+      Object.keys(v).every((key) => LOG_DEAL_STAGE_KEYS.has(key)) &&
       typeof v.chatId === 'string' &&
       v.chatId.trim().length > 0 &&
       v.chatId.length <= 128 &&
@@ -131,21 +158,38 @@ export function registerSalesTools({
       (v.recommendedSkus === undefined ||
         (Array.isArray(v.recommendedSkus) && v.recommendedSkus.every((s) => typeof s === 'string'))) &&
       (v.quotedTotalCents === undefined ||
-        (typeof v.quotedTotalCents === 'number' && Number.isSafeInteger(v.quotedTotalCents) && v.quotedTotalCents >= 0)),
-    execute: async (input) => {
-      const existing = pipeline.getDeal(brandId, input.chatId);
-      return pipeline.upsertDeal({
-        brandId,
-        chatId: input.chatId,
-        stage: input.stage,
-        intentScore: input.intentScore,
-        detectedSignals: existing?.detectedSignals ?? [],
-        activeObjection: existing?.activeObjection,
-        recommendedSkus: input.recommendedSkus ?? existing?.recommendedSkus ?? [],
-        quotedTotalCents: input.quotedTotalCents ?? existing?.quotedTotalCents,
-        discountAppliedPct: existing?.discountAppliedPct ?? 0,
-        nextBestAction: input.nextBestAction
-      });
+        (typeof v.quotedTotalCents === 'number' && Number.isSafeInteger(v.quotedTotalCents) && v.quotedTotalCents >= 0)) &&
+      (v.qualification === undefined || parseQualification(v.qualification) !== null) &&
+      (v.reason === undefined || (typeof v.reason === 'string' && v.reason.length <= 300)),
+    execute: async (input, ctx) => {
+      // #460: identity comes from the runtime turn when it names one; the
+      // model-supplied chatId is only a fallback for direct/CLI contexts.
+      const chatId = ctx.customerChatId ?? workflowContact(brandId, ctx.workflowId) ?? input.chatId;
+      const existing = pipeline.getDeal(brandId, chatId);
+      try {
+        const deal = pipeline.upsertDeal(
+          {
+            brandId,
+            chatId,
+            stage: input.stage,
+            intentScore: input.intentScore,
+            detectedSignals: existing?.detectedSignals ?? [],
+            activeObjection: existing?.activeObjection,
+            recommendedSkus: input.recommendedSkus ?? existing?.recommendedSkus ?? [],
+            quotedTotalCents: input.quotedTotalCents ?? existing?.quotedTotalCents,
+            discountAppliedPct: existing?.discountAppliedPct ?? 0,
+            nextBestAction: input.nextBestAction,
+            qualification: input.qualification
+          },
+          { actor: 'tool', reason: input.reason }
+        );
+        return { ...deal, validNextStages: validNextStages(deal.stage) };
+      } catch (error) {
+        if (error instanceof StageTransitionError) return { ok: false, ...error.teaching };
+        if (error instanceof VacuousNextActionError) return { ok: false, code: error.code, message: error.message };
+        if (error instanceof InvalidQualificationError) return { ok: false, code: error.code, message: error.message };
+        throw error;
+      }
     }
   });
 

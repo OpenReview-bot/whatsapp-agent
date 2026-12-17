@@ -102,6 +102,13 @@ export interface SalesCatalogItemDto {
   anchorPriceCents?: number;
 }
 
+export interface SalesQualificationDto {
+  budget?: string;
+  authority?: string;
+  need?: string;
+  timeline?: string;
+}
+
 export interface SalesDealDto {
   brandId: string;
   chatId: string;
@@ -113,6 +120,8 @@ export interface SalesDealDto {
   quotedTotalCents?: number;
   discountAppliedPct: number;
   nextBestAction: string;
+  qualification?: SalesQualificationDto;
+  qualified?: boolean;
   turnCount: number;
   lastUpdatedAt: number;
 }
@@ -122,6 +131,8 @@ export interface SalesPipelineMetricsDto {
   avgIntentScore: number;
   totalQuotedCents: number;
   byStage: Record<string, number>;
+  qualifiedDeals?: number;
+  qualificationRate?: number;
 }
 
 export interface SalesSimulationDto {
