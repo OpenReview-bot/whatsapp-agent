@@ -30,7 +30,12 @@ export interface CrmTagLike {
   color: string;
 }
 
-export type LabelSyncConflictCode = 'duplicate_label_name' | 'invalid_label' | 'unknown_label_membership';
+export type LabelSyncConflictCode =
+  | 'duplicate_label_name'
+  | 'invalid_label'
+  | 'unknown_label_membership'
+  | 'unknown_contact'
+  | 'ambiguous_crm_tag';
 
 export interface LabelSyncConflict {
   code: LabelSyncConflictCode;
@@ -53,15 +58,37 @@ export interface LabelSyncInput {
   tags: readonly CrmTagLike[];
   /** The chat's current tag names, for the chats this pass is about. */
   tagsByChat: ReadonlyMap<string, readonly string[]>;
+  /**
+   * The chats the CRM actually knows. Required, not optional: associating a label with a
+   * chat the CRM has never seen would write a tag onto a contact that does not exist, and a
+   * sync that invents contacts is worse than one that reports what it could not place.
+   */
+  knownChats: ReadonlySet<string>;
 }
 
 const nameKey = (name: string): string => name.trim().toLowerCase();
 
 export function planLabelSync(input: LabelSyncInput): LabelSyncPlan {
   const plan: LabelSyncPlan = { createTags: [], associate: [], conflicts: [], alreadyAssociated: 0 };
-  const tagsByName = new Map(input.tags.map((tag) => [nameKey(tag.name), tag] as const));
-  const labelById = new Map<string, WhatsAppLabel>();
   const seenNames = new Map<string, string>();
+  const ambiguousLabels = new Set<string>();
+  const ambiguousTags = new Set<string>();
+  const labelById = new Map<string, WhatsAppLabel>();
+
+  // A CRM tag name that appears twice cannot be picked between, so it is never a target.
+  const tagsByName = new Map<string, CrmTagLike>();
+  for (const tag of input.tags) {
+    const key = nameKey(tag.name);
+    const existing = tagsByName.get(key);
+    if (existing) {
+      if (!ambiguousTags.has(key)) {
+        ambiguousTags.add(key);
+        plan.conflicts.push({ code: 'ambiguous_crm_tag', detail: existing.name.trim() });
+      }
+      continue;
+    }
+    tagsByName.set(key, tag);
+  }
 
   for (const label of input.labels) {
     const name = label.name?.trim() ?? '';
@@ -71,31 +98,44 @@ export function planLabelSync(input: LabelSyncInput): LabelSyncPlan {
     }
     const key = nameKey(name);
     const previous = seenNames.get(key);
-    const duplicate = previous !== undefined && previous !== label.id;
-    if (duplicate) {
-      // Two labels with one name cannot both own the tag: the first wins and the second is
-      // reported, but its memberships still feed the one tag rather than becoming orphans.
-      plan.conflicts.push({ code: 'duplicate_label_name', detail: name });
-    } else {
-      seenNames.set(key, label.id);
+    if (previous !== undefined && previous !== label.id) {
+      // Two labels with one name cannot be told apart: report it once and associate neither.
+      if (!ambiguousLabels.has(key)) {
+        ambiguousLabels.add(key);
+        plan.conflicts.push({ code: 'duplicate_label_name', detail: name });
+      }
+      labelById.set(label.id, label);
+      continue;
     }
+    seenNames.set(key, label.id);
     labelById.set(label.id, label);
-    if (!duplicate && !tagsByName.has(key)) {
+    if (ambiguousTags.has(key)) continue;
+    if (!tagsByName.has(key)) {
       plan.createTags.push({ labelId: label.id, name, ...(label.color ? { color: label.color } : {}) });
-      // The tag does not exist yet, but its name is now taken for the association pass.
       tagsByName.set(key, { id: '', name, color: label.color ?? '' });
     }
   }
 
+  // A membership repeated in the same report is one membership, not two.
+  const seenMemberships = new Set<string>();
   for (const membership of input.memberships) {
+    const pair = `${membership.labelId}\u0000${membership.chatId}`;
+    if (seenMemberships.has(pair)) continue;
+    seenMemberships.add(pair);
     const label = labelById.get(membership.labelId);
     if (!label) {
       plan.conflicts.push({ code: 'unknown_label_membership', detail: membership.labelId });
       continue;
     }
-    const canonical = tagsByName.get(nameKey(label.name))?.name ?? label.name.trim();
+    const key = nameKey(label.name);
+    if (ambiguousLabels.has(key) || ambiguousTags.has(key)) continue;
+    if (!input.knownChats.has(membership.chatId)) {
+      plan.conflicts.push({ code: 'unknown_contact', detail: membership.chatId });
+      continue;
+    }
+    const canonical = tagsByName.get(key)?.name.trim() ?? label.name.trim();
     const current = input.tagsByChat.get(membership.chatId) ?? [];
-    if (current.some((name) => nameKey(name) === nameKey(canonical))) {
+    if (current.some((name) => nameKey(name) === key)) {
       plan.alreadyAssociated += 1;
       continue;
     }

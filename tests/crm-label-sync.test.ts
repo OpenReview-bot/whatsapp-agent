@@ -11,6 +11,7 @@ describe('#502 label to tag reconciliation', () => {
       memberships: [],
       tags: tags(['vip']),
       tagsByChat: new Map(),
+      knownChats: new Set(),
     });
     expect(plan.createTags).toEqual([{ labelId: 'L2', name: 'wholesale', color: '#ff0000' }]);
     expect(plan.conflicts).toEqual([]);
@@ -29,6 +30,7 @@ describe('#502 label to tag reconciliation', () => {
         ['a@s.whatsapp.net', ['VIP']],
         ['b@s.whatsapp.net', []],
       ]),
+      knownChats: new Set(['a@s.whatsapp.net', 'b@s.whatsapp.net']),
     });
     expect(plan.associate.map((entry) => `${entry.chatId}:${entry.tagName}`)).toEqual([
       'b@s.whatsapp.net:VIP',
@@ -45,10 +47,11 @@ describe('#502 label to tag reconciliation', () => {
       memberships: [{ labelId: 'L2', chatId: 'a@s.whatsapp.net' }],
       tags: tags(['VIP']),
       tagsByChat: new Map(),
+      knownChats: new Set(['a@s.whatsapp.net']),
     });
     expect(plan.conflicts).toEqual([{ code: 'duplicate_label_name', detail: 'vip' }]);
-    // The second label's memberships still feed the one tag, under the tag's own spelling.
-    expect(plan.associate).toEqual([{ tagName: 'VIP', chatId: 'a@s.whatsapp.net', labelId: 'L2' }]);
+    // Two labels with one name cannot be told apart, so neither one is associated.
+    expect(plan.associate).toEqual([]);
   });
 
   test('reports an unusable label and a membership for a label it never saw', () => {
@@ -57,6 +60,7 @@ describe('#502 label to tag reconciliation', () => {
       memberships: [{ labelId: 'L9', chatId: 'a@s.whatsapp.net' }],
       tags: [],
       tagsByChat: new Map(),
+      knownChats: new Set(['a@s.whatsapp.net']),
     });
     expect(plan.conflicts).toEqual([
       { code: 'invalid_label', detail: '(no id)' },
@@ -75,6 +79,7 @@ describe('#502 label to tag reconciliation', () => {
       memberships: [{ labelId: 'L1', chatId: 'a@s.whatsapp.net' }],
       tags: [],
       tagsByChat: new Map(),
+      knownChats: new Set(['a@s.whatsapp.net']),
     });
     expect(applyLabelSync(store, first)).toEqual({ tagsCreated: 1, associationsAdded: 1, conflicts: [] });
     expect(written).toEqual({ tags: ['VIP'], associations: ['a@s.whatsapp.net:VIP'] });
@@ -85,6 +90,7 @@ describe('#502 label to tag reconciliation', () => {
       memberships: [{ labelId: 'L1', chatId: 'a@s.whatsapp.net' }],
       tags: tags(['VIP']),
       tagsByChat: new Map([['a@s.whatsapp.net', ['VIP']]]),
+      knownChats: new Set(['a@s.whatsapp.net']),
     });
     expect(applyLabelSync(store, second)).toEqual({ tagsCreated: 0, associationsAdded: 0, conflicts: [] });
     expect(written.associations).toHaveLength(1);
@@ -101,6 +107,7 @@ describe('#502 label to tag reconciliation', () => {
       memberships: [{ labelId: 'L1', chatId: 'a@s.whatsapp.net' }],
       tags: [],
       tagsByChat: new Map(),
+      knownChats: new Set(['a@s.whatsapp.net']),
     });
     expect(applyLabelSync(store, plan, { dryRun: true })).toMatchObject({ tagsCreated: 1, associationsAdded: 1 });
     expect(written).toEqual([]);
@@ -115,5 +122,67 @@ describe('#502 label to tag reconciliation', () => {
       { name: 'no id' },
     ])).toEqual([{ id: 'L1', name: 'VIP', color: '#fff' }]);
     expect(parseWhatsAppLabels(null)).toEqual([]);
+  });
+});
+
+describe('#502 planner defects found in review', () => {
+  test('a duplicated membership is counted once, not once per report', () => {
+    const plan = planLabelSync({
+      labels: [{ id: 'L1', name: 'VIP' }],
+      memberships: [
+        { labelId: 'L1', chatId: 'a@s.whatsapp.net' },
+        { labelId: 'L1', chatId: 'a@s.whatsapp.net' },
+      ],
+      tags: tags(['VIP']),
+      tagsByChat: new Map(),
+      knownChats: new Set(['a@s.whatsapp.net']),
+    });
+    expect(plan.associate).toHaveLength(1);
+    expect(plan.conflicts).toEqual([]);
+  });
+
+  test('a label membership for a chat the CRM does not know is reported, never associated', () => {
+    const plan = planLabelSync({
+      labels: [{ id: 'L1', name: 'VIP' }],
+      memberships: [
+        { labelId: 'L1', chatId: 'known@s.whatsapp.net' },
+        { labelId: 'L1', chatId: 'stranger@s.whatsapp.net' },
+      ],
+      tags: tags(['VIP']),
+      tagsByChat: new Map(),
+      knownChats: new Set(['known@s.whatsapp.net']),
+    });
+    expect(plan.associate.map((entry) => entry.chatId)).toEqual(['known@s.whatsapp.net']);
+    expect(plan.conflicts).toEqual([{ code: 'unknown_contact', detail: 'stranger@s.whatsapp.net' }]);
+  });
+
+  test('two CRM tags that differ only in case make the name ambiguous, so nothing is associated', () => {
+    const plan = planLabelSync({
+      labels: [{ id: 'L1', name: 'VIP' }],
+      memberships: [{ labelId: 'L1', chatId: 'a@s.whatsapp.net' }],
+      tags: [
+        { id: 't1', name: 'VIP', color: '#111' },
+        { id: 't2', name: 'vip', color: '#222' },
+      ],
+      tagsByChat: new Map(),
+      knownChats: new Set(['a@s.whatsapp.net']),
+    });
+    expect(plan.associate).toEqual([]);
+    expect(plan.conflicts).toEqual([{ code: 'ambiguous_crm_tag', detail: 'VIP' }]);
+  });
+
+  test('a duplicated label name makes that name ambiguous: neither label is associated', () => {
+    const plan = planLabelSync({
+      labels: [{ id: 'L1', name: 'VIP' }, { id: 'L2', name: 'vip' }],
+      memberships: [
+        { labelId: 'L1', chatId: 'a@s.whatsapp.net' },
+        { labelId: 'L2', chatId: 'b@s.whatsapp.net' },
+      ],
+      tags: tags(['VIP']),
+      tagsByChat: new Map(),
+      knownChats: new Set(['a@s.whatsapp.net', 'b@s.whatsapp.net']),
+    });
+    expect(plan.associate).toEqual([]);
+    expect(plan.conflicts.map((conflict) => conflict.code)).toEqual(['duplicate_label_name']);
   });
 });
