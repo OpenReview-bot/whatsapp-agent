@@ -7,6 +7,8 @@ import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { dataFilePath } from '../persistence/sqlite/data-files';
 import type { AttributionOrigin, AttributionPlatform, AttributionTouch, AttributionTouchInput } from './types';
+import type { PlannedConversion } from './conversions';
+import type { DueConversion } from './outbox';
 
 const RETENTION_MS = 30 * 86_400_000;
 
@@ -69,6 +71,29 @@ export class AttributionStore {
       { version: 2, name: 'bounded-touch-retention', up: (db) => {
         db.run('CREATE INDEX IF NOT EXISTS attribution_by_expiry ON attribution_touches (captured_at, id)');
         db.run('CREATE INDEX IF NOT EXISTS attribution_by_click ON attribution_touches (brand_id, chat_id, platform, click_id)');
+      } },
+      { version: 3, name: 'conversion-outbox', up: (db) => {
+        // #463: a conversion is written down before it is sent, so a restart cannot lose it
+        // and a repeat sync cannot send it twice.
+        db.run(`
+          CREATE TABLE IF NOT EXISTS attribution_conversions (
+            idempotency_key TEXT PRIMARY KEY,
+            brand_id TEXT NOT NULL,
+            chat_id TEXT NOT NULL,
+            platform TEXT NOT NULL,
+            event_name TEXT NOT NULL,
+            click_id TEXT NOT NULL,
+            value_cents INTEGER,
+            currency TEXT,
+            state TEXT NOT NULL DEFAULT 'pending',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            next_attempt_at INTEGER NOT NULL,
+            last_error TEXT,
+            created_at INTEGER NOT NULL,
+            sent_at INTEGER
+          )`);
+        db.run('CREATE INDEX IF NOT EXISTS attribution_conversions_due ON attribution_conversions (state, next_attempt_at)');
+        db.run('CREATE INDEX IF NOT EXISTS attribution_conversions_by_brand ON attribution_conversions (brand_id, state, created_at)');
       } }
     ]);
     const secretRow = asRecord(this.db.query('SELECT secret FROM attribution_secret WHERE singleton = 1').get());
@@ -166,6 +191,91 @@ export class AttributionStore {
         SELECT id FROM attribution_touches WHERE captured_at <= ? ORDER BY captured_at, id LIMIT 1000
       )
     `, [now - RETENTION_MS]).changes;
+  }
+
+  /** Records a planned conversion. A repeat with the same key is a no-op, not a second send. */
+  enqueueConversion(conversion: PlannedConversion, now = Date.now()): boolean {
+    const existing = this.db
+      .query('SELECT 1 FROM attribution_conversions WHERE idempotency_key = ? LIMIT 1')
+      .get(conversion.idempotencyKey);
+    if (existing !== null) return false;
+    this.db.run(
+      `INSERT OR IGNORE INTO attribution_conversions
+         (idempotency_key, brand_id, chat_id, platform, event_name, click_id, value_cents, currency,
+          state, attempts, next_attempt_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
+      [
+        conversion.idempotencyKey, conversion.brandId, conversion.chatId, conversion.platform,
+        conversion.eventName, conversion.clickId, conversion.valueCents ?? null,
+        conversion.currency ?? null, now, now
+      ]
+    );
+    return true;
+  }
+
+  /** Conversions due for a delivery attempt, oldest first. */
+  dueConversions(now: number, limit = 25): DueConversion[] {
+    const rows = this.db.query(
+      `SELECT * FROM attribution_conversions
+        WHERE state = 'pending' AND next_attempt_at <= ?
+        ORDER BY next_attempt_at, idempotency_key LIMIT ?`
+    ).all(now, limit);
+    return rows.map((row) => {
+      const rec = asRecord(row);
+      return this.decodeConversion(rec, typeof rec.attempts === 'number' ? rec.attempts : 0);
+    });
+  }
+
+  markConversionSent(idempotencyKey: string, now = Date.now()): void {
+    this.db.run(
+      "UPDATE attribution_conversions SET state = 'sent', sent_at = ?, last_error = NULL WHERE idempotency_key = ?",
+      [now, idempotencyKey]
+    );
+  }
+
+  markConversionFailed(
+    idempotencyKey: string,
+    { attempts, nextAttemptAt, dead, error }: { attempts: number; nextAttemptAt: number; dead: boolean; error: string }
+  ): void {
+    this.db.run(
+      'UPDATE attribution_conversions SET state = ?, attempts = ?, next_attempt_at = ?, last_error = ? WHERE idempotency_key = ?',
+      [dead ? 'dead' : 'pending', attempts, nextAttemptAt, error.slice(0, 200), idempotencyKey]
+    );
+  }
+
+  /** The owner's view of the ledger: what was planned, what went, and what did not. */
+  listConversions(brandId: string, limit = 100): { idempotencyKey: string; eventName: string; state: string; attempts: number }[] {
+    return this.db.query(
+      'SELECT * FROM attribution_conversions WHERE brand_id = ? ORDER BY created_at DESC, idempotency_key LIMIT ?'
+    ).all(brandId, limit).map((row) => {
+      const rec = asRecord(row);
+      return {
+        idempotencyKey: typeof rec.idempotency_key === 'string' ? rec.idempotency_key : '',
+        eventName: typeof rec.event_name === 'string' ? rec.event_name : '',
+        state: typeof rec.state === 'string' ? rec.state : 'pending',
+        attempts: typeof rec.attempts === 'number' ? rec.attempts : 0,
+      };
+    });
+  }
+
+  private decodeConversion(rec: Record<string, unknown>, attempts: number): DueConversion {
+    const text = (key: string): string | undefined => {
+      const value = rec[key];
+      return typeof value === 'string' && value ? value : undefined;
+    };
+    const platform = text('platform');
+    if (platform !== 'meta' && platform !== 'google') throw new Error('conversion row has an unknown platform');
+    return {
+      brandId: text('brand_id') ?? '',
+      chatId: text('chat_id') ?? '',
+      platform,
+      eventName: text('event_name') ?? '',
+      clickId: text('click_id') ?? '',
+      idempotencyKey: text('idempotency_key') ?? '',
+      attempts,
+      ...(typeof rec.value_cents === 'number' ? { valueCents: rec.value_cents } : {}),
+      ...(text('currency') ? { currency: text('currency') } : {}),
+    };
   }
 
   close(): void {

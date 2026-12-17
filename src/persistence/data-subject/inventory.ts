@@ -212,6 +212,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   sales_orders: { kind: 'contact', columns: [{ name: 'chat_id' }, { name: 'phone', phone: true }] },
   // attribution.sqlite
   attribution_touches: { kind: 'contact', columns: cols('chat_id') },
+  attribution_conversions: { kind: 'contact', columns: cols('chat_id') },
   attribution_secret: none('private key for attribution proof hashes'),
   // other stores
   rsi_transitions: { kind: 'contact', columns: cols('chat_id') },
