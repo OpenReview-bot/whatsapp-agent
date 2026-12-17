@@ -27,7 +27,7 @@ export interface RankedTask<T> {
 const BAND: Record<DigestReason, number> = { decision_needed: 0, overdue: 1, due_soon: 2, waiting: 3 };
 const DEFAULT_DUE_SOON_MS = 24 * 60 * 60 * 1000;
 /** States that are waiting on the CEO rather than on the employee. */
-const DECISION_STATES = new Set(['escalated', 'blocked', 'sick_snoozed']);
+const DECISION_STATES = new Set(['escalated', 'blocked', 'sick_snoozed', 'awaiting_verification']);
 
 /** Which band a task falls in, from its state and the time it was promised for. */
 export function digestReason(task: RankableTask, now: number, dueSoonMs = DEFAULT_DUE_SOON_MS): DigestReason {
