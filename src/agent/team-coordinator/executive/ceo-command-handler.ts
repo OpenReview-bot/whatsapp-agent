@@ -15,6 +15,10 @@ import { saveExecutiveDraft, startSentCommandFollowUps } from './executive-draft
 import { composeEmployeeFollowUp, type AssistantIdentity } from './employee-follow-up';
 import { formatUntrustedEmployeeMessage, neutralizeUntrustedInlineText, sanitizeUntrustedPromptLabel } from '../../../ai/context-tiers';
 import { buildStatusFacts, fallbackStatusAnswer, renderStatusFacts, ungroundedTimeClaims } from './status-facts';
+import {
+  collectCompletionEvidence, parseVerificationDecision, renderVerificationRejection, renderVerificationRequest,
+  type VerificationDecision,
+} from './completion-verification';
 
 export interface CeoCommandHandlerDeps {
   store: CeoExecutiveSettingsStore;
@@ -252,6 +256,11 @@ export class CeoCommandHandler {
       }
     }
 
+    if (/^\/verify(?:\s|$)/i.test(message.text.trim())) {
+      const verification = message.type === 'text' ? parseVerificationDecision(message.text) : null;
+      if (!verification) return buildReplyDecision('استخدم أمر المراجعة المكتوب في طلب التحقق.', 'executive_completion_unmatched');
+      return this.decideCompletionClaim(verification, message);
+    }
     const recent = this.deps.memoryStore.getMessages(message.chatId, 6);
     // #447: assistant lines may quote employee replies verbatim (the "all"
     // notify policy forwards them), so they enter the command prompt as data.
@@ -548,6 +557,27 @@ export class CeoCommandHandler {
     }
   }
 
+  private async decideCompletionClaim(decision: VerificationDecision, message: ChatMessage): Promise<DecisionResult> {
+    const thread = this.deps.store.settleCompletionClaim({
+      ref: decision.ref, ceoChatId: message.chatId, sender: message.sender, approve: decision.decision === 'approve',
+    }, this.deps.now?.() ?? Date.now());
+    if (!thread) return buildReplyDecision('طلب التحقق ده مش متاح للمراجعة هنا.', 'executive_completion_unmatched');
+    if (decision.decision === 'approve') {
+      return buildReplyDecision(`✅ اعتمدت إنجاز "${thread.taskSummary}". المهمة اتقفلت.`, 'executive_completion_approved');
+    }
+    try {
+      await this.deps.sendDirectMessage(
+        thread.chatId,
+        renderVerificationRejection({ locale: this.deps.store.getSettings().messageLocale, task: thread.taskSummary, reason: decision.reason }),
+        `completion_rejected:${decision.ref}`
+      );
+      return buildReplyDecision(`↩️ رجّعت "${thread.taskSummary}" للمتابعة، وأبلغت الموظف بالسبب.`, 'executive_completion_rejected');
+    } catch (err) {
+      logEvent('warn', 'executive_completion_rejection_failed', { error: describeErrorDetail(err) });
+      return buildReplyDecision(`↩️ رجّعت "${thread.taskSummary}" للمتابعة، لكن ما قدرتش أبلغ الموظف بالسبب.`, 'executive_completion_rejected');
+    }
+  }
+
   private async handleStaffMessage(message: ChatMessage): Promise<DecisionResult | null> {
     const activeThreads = this.deps.store.listFollowUpThreadsForChat(message.chatId, 'active');
     const thread = activeThreads.length > 0
@@ -672,6 +702,10 @@ export class CeoCommandHandler {
         ceoLanguage: EXECUTIVE_LOCALE_LANGUAGE[settings.messageLocale],
         recentLines,
       });
+    const current = this.deps.store.getFollowUpThread(thread.id);
+    if (!current || current.status !== 'active' || current.state !== thread.state ||
+      current.updatedAt !== thread.updatedAt || current.completionClaimRef !== thread.completionClaimRef) return;
+    if (thread.state === 'awaiting_verification' && (acknowledgement || classified.unreadable || classified.noTaskNews)) return;
     // A later time than the one the employee committed to is a slip, not a routine new time: the
     // CEO decides it, and the time already agreed stands until they do.
     const committedEta = thread.etaAt;
@@ -683,10 +717,13 @@ export class CeoCommandHandler {
       : classified.asksCeo && !classified.unreadable && classified.intent !== 'blocked' ? { routing: 'decide', reason: 'asks_ceo' }
       : classified.noTaskNews ? { routing: 'ignore', reason: 'no_task_news' }
       : routeEmployeeReply(classified.intent, classified.unreadable === true);
-    const summary = classified.intent === 'sick_leave' ? null : classified.ceoSummary;
-    const record = (messagedCeo: boolean) => this.deps.store.recordReplyRouting({
-      chatId: thread.chatId, taskKey: thread.taskKey, messageId: message.id, routing: route.routing, reason: route.reason, messagedCeo, summary,
-    }, now);
+    const summary = classified.intent === 'sick_leave'
+      ? null
+      : classified.intent === 'done'
+        ? classified.ceoSummary?.replace(/https?:\/\/[^\s<>"']+/gi, '[link omitted]') ?? null
+        : classified.ceoSummary;
+    const source = { chatId: thread.chatId, taskKey: thread.taskKey, messageId: message.id, routing: route.routing, reason: route.reason, summary };
+    const record = (messagedCeo: boolean) => this.deps.store.recordReplyRouting({ ...source, messagedCeo }, now);
 
     const firstInterval = (settings.nudgeIntervalsMinutes[0] ?? 180) * 60_000;
     // The first answer to a follow-up the CEO asked for is the answer they are waiting for: it
@@ -726,7 +763,7 @@ export class CeoCommandHandler {
     }
 
     let nextState: FollowUpThreadState = 'replied';
-    let nextStatus: 'active' | 'completed' = 'active';
+    const completionClaimRef = classified.intent === 'done' ? crypto.randomUUID() : null;
     let etaAt: number | null = null;
     let snoozedUntil: number | null = null;
     let nextNudgeAt: number | null = null;
@@ -734,9 +771,10 @@ export class CeoCommandHandler {
     let badge = '📩 رد جديد';
 
     if (classified.intent === 'done') {
-      nextState = 'completed';
-      nextStatus = 'completed';
-      badge = '✅ تم الإنجاز';
+      // #305: a "done" the model read out of one message is a claim, not the settled state. The task
+      // stays active and keeps its next look, so a claim nobody answers never quietly ends follow-up.
+      nextState = 'awaiting_verification';
+      badge = '⏳ بانتظار مراجعتك';
     } else if (classified.intent === 'sick_leave') {
       nextState = 'sick_snoozed';
       snoozedUntil = now + 24 * 60 * 60_000;
@@ -775,13 +813,14 @@ export class CeoCommandHandler {
 
     // #289: a reply never freezes the follow-up. Whatever the employee said, an active task gets a
     // later look; without this, "شغال عليها" left the thread silent for good.
-    if (nextStatus === 'active' && nextNudgeAt === null && nextState !== 'sick_snoozed') {
+    if (nextNudgeAt === null && nextState !== 'sick_snoozed') {
       nextNudgeAt = now + firstInterval;
     }
 
     const updatedThread = this.deps.store.updateFollowUpThreadState(thread.id || thread.chatId, {
-      status: nextStatus,
       state: nextState,
+      completionClaimRef,
+      ...(completionClaimRef ? { completionSource: source } : {}),
       etaAt,
       snoozedUntil,
       nextNudgeAt,
@@ -791,10 +830,22 @@ export class CeoCommandHandler {
       lastEmployeeReplyAt: now,
       checkInSentAt: null,
     }, now);
+    if (!updatedThread) return;
     // #295: any other report means the employee is no longer waiting the way they said.
     // A wait that names nobody also ends the waits on whoever was named before.
     if (classified.intent !== 'waiting_on_peer' || !classified.peerNameOrRole) this.deps.store.closeMediationWaits(thread.chatId, now);
 
+    const verificationRequest = completionClaimRef
+      ? renderVerificationRequest({
+        locale: settings.messageLocale,
+        label,
+        task: thread.taskSummary,
+        // #306 keeps the employee's words out of the CEO's default notices; "all" is the owner's choice.
+        claim: settings.notifyPolicy === 'all' ? replyText.slice(0, 300) : (summary ? summary.slice(0, 300) : null),
+        ref: completionClaimRef,
+        evidence: settings.notifyPolicy === 'all' ? collectCompletionEvidence([message], thread.createdAt) : null,
+      })
+      : null;
     // 'all' keeps the word-for-word forward owners had before #306; the default sends a summary.
     const notifyText = settings.notifyPolicy === 'all'
       ? verbatim(badge)
@@ -810,8 +861,13 @@ export class CeoCommandHandler {
           deadlineChange: { from: this.describeTime(committedEta, settings.timeZone) ?? '', to: this.describeTime(requestedEta, settings.timeZone) ?? '' },
         } : {}),
       });
-    const ceoTold = messageCeo && await this.forwardToCeo(thread, message, notifyText);
-    record(ceoTold);
+    const ceoTold = messageCeo && (!completionClaimRef || thread.ceoChatId === `${settings.ceoPhone}@s.whatsapp.net`)
+      && await this.forwardToCeo(thread, message, verificationRequest ?? notifyText);
+    if (completionClaimRef) {
+      if (ceoTold) this.deps.store.markReplyRoutingNotified(thread.chatId, message.id);
+    } else {
+      record(ceoTold);
+    }
 
     await this.replyToEmployee(thread, message, classified, {
       agreedTime: this.describeTime(etaAt, settings.timeZone),
@@ -823,7 +879,7 @@ export class CeoCommandHandler {
     })
       .catch((err: unknown) => logEvent('warn', 'executive_employee_followup_failed', { error: describeErrorDetail(err) }));
 
-    if (classified.intent === 'waiting_on_peer' && classified.peerNameOrRole && this.deps.conflictMediator && updatedThread) {
+    if (classified.intent === 'waiting_on_peer' && classified.peerNameOrRole && this.deps.conflictMediator) {
       await this.deps.conflictMediator.mediate({
         thread: updatedThread,
         employeeMessageText: replyText,

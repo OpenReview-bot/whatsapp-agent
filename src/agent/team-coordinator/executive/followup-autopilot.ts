@@ -1,3 +1,4 @@
+import { verificationInstructions } from './completion-verification';
 import type { MemoryStore } from '../../../domain/memory-store';
 import { saveExecutiveDraft, startSentCommandFollowUps } from './executive-drafts';
 import type { SSEEventType } from '../../../server/sse';
@@ -125,7 +126,8 @@ export class FollowUpAutopilot {
           for (const snapshot of threads) {
             const thread = this.currentFollowUp(snapshot);
             if (!thread) continue;
-            if (thread.state === 'sick_snoozed' || thread.state === 'escalated' || thread.state === 'completed') continue;
+            // #305: a claim waiting for the verifier is not late work, so it is not nudged.
+            if (thread.state === 'sick_snoozed' || thread.state === 'escalated' || thread.state === 'completed' || thread.state === 'awaiting_verification') continue;
             if (thread.snoozedUntil && nowMs < thread.snoozedUntil) continue;
 
             const rosterMember = this.deps.store.getRosterMemberByChatId(thread.chatId);
@@ -543,7 +545,10 @@ export class FollowUpAutopilot {
       const eta = etaSlot ? ` · ⏱️ ${etaSlot.dateKey === dateKey ? etaSlot.hhmm : `${etaSlot.dateKey} ${etaSlot.hhmm}`}` : '';
       const summary = summaries.get(t.taskKey) ?? summaries.get(t.chatId);
       const latest = `${eta}${summary ? ` · ${summary}` : ''}`;
-      if (t.state === 'blocked' || t.state === 'sick_snoozed' || t.state === 'escalated') {
+      if (t.state === 'awaiting_verification') {
+        if (!t.completionClaimRef || t.ceoChatId !== `${settings.ceoPhone}@s.whatsapp.net`) continue;
+        blocked.push(`• ${label}: ${t.taskSummary}${latest}\n${verificationInstructions(settings.messageLocale, t.completionClaimRef)}`);
+      } else if (t.state === 'blocked' || t.state === 'sick_snoozed' || t.state === 'escalated') {
         // The summary usually restates the blocker, so the line shows one or the other.
         const why = summary ? '' : t.blockerReason ? ` · ${t.blockerReason}` : '';
         blocked.push(`• ${label} (${t.state}): ${t.taskSummary}${why}${latest}`);
