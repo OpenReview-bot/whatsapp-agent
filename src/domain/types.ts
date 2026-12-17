@@ -347,6 +347,8 @@ export interface ModeratorPersona {
   readReceipts?: boolean;
   /** #321: the always-on core, at most seven short lines; defaults live in domain/constitution. */
   constitution?: string[];
+  /** #332: whether a newer customer message withdraws the rest of a multi-bubble reply; default is yes. */
+  cancelOnNewMessage?: 'remaining_bubbles' | 'never';
 }
 
 export type RegisterCheckMode = 'off' | 'report' | 'fix';
@@ -356,9 +358,6 @@ export interface RegisterFinding {
   kind: RegisterFindingKind;
   /** What was found, for the owner reading the draft; never the whole reply. */
   detail: string;
-  /** #332: whether a newer customer message withdraws the rest of a multi-bubble reply; default is yes. */
-  cancelOnNewMessage?: 'remaining_bubbles' | 'never';
-
 }
 
 export type DisclosureMode = 'off' | 'first_message' | 'always_signature';
