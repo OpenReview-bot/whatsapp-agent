@@ -15,6 +15,7 @@ import { describeError, logEvent } from '../observability/safe-log';
 import { ErasedStoreOrderError, type SalesOrdersStore, type StoreOrderInput } from './orders-store';
 import type { SalesPipelineStore } from './pipeline-store';
 import { parseFeedPriceToCents } from './catalog-feed';
+import { capturedPaymentTime } from './payment-evidence';
 import type { SalesDialect, SalesOrder, SalesOrderStatus } from './types';
 
 export const MAX_STORE_WEBHOOK_BYTES = 256 * 1024;
@@ -196,6 +197,7 @@ export function intakeStoreWebhook(
   const parsed = adapter.parseEvent(payload);
   if (parsed.kind !== 'order' || !parsed.order) return { status: 200 };
   const { order } = parsed;
+  const paymentAt = capturedPaymentTime(provider, payload, Date.now());
   const matched = order.phone ? normalizePhoneToChatId(order.phone) : null;
   // Keep only fields the drain needs, not the provider's raw customer payload.
   const { duplicate } = deps.orders.recordWebhookEvent({
@@ -207,7 +209,8 @@ export function intakeStoreWebhook(
     payloadJson: JSON.stringify({
       id: order.externalId, status: order.status, total_cents: order.totalCents,
       currency: order.currency, contact_name: order.customerName,
-      contact_phone: matched?.phone ?? order.phone, items: order.items
+      contact_phone: matched?.phone ?? order.phone, items: order.items,
+      ...(paymentAt !== undefined ? { capturedPaymentAtMs: paymentAt } : {})
     }),
     phone: matched?.phone ?? order.phone,
   });

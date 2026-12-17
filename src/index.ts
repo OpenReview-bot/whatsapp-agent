@@ -1475,6 +1475,7 @@ export async function createFableWhatsAppAgent(options: {
     ownerIdentityReview: brandId && recipientDirectory ? { brandId, directory: recipientDirectory } : undefined,
     ownerAttributionReport: captureAttribution && brandId && attributionStore ? {
       brandId,
+      readPaymentPreview: () => capabilities.salesOrders.paymentEvidencePreview(brandId),
       read: () => {
         const cutoff = Date.now() - 30 * 86_400_000;
         return campaignRevenue(capabilities.salesPipeline.listPipeline(brandId, 500), (chatId) => {
