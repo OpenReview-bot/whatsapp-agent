@@ -1469,6 +1469,7 @@ export async function createFableWhatsAppAgent(options: {
   // Create API App
   const app = createApiServer({
     ownerAgenda,
+    ownerIdentityReview: brandId && recipientDirectory ? { brandId, directory: recipientDirectory } : undefined,
     ownerAttributionReport: captureAttribution && brandId && attributionStore ? {
       brandId,
       read: () => {
