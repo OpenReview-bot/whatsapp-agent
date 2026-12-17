@@ -21,17 +21,18 @@ export function IdentityReviewPanel({ id }: { id: string }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void crmApi.listIdentityReviews({ after: request.after, signal: controller.signal }).then(
-      (data) => {
+    const loadPage = async () => {
+      try {
+        const data = await crmApi.listIdentityReviews({ after: request.after, signal: controller.signal });
         if (!controller.signal.aborted) setResult({ request, page: data });
-      },
-      (error: unknown) => {
+      } catch (error) {
         if (!controller.signal.aborted) setResult({
           request,
           unavailable: error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 404),
         });
-      },
-    );
+      }
+    };
+    void loadPage();
     return () => controller.abort();
   }, [request]);
 
@@ -49,16 +50,18 @@ export function IdentityReviewPanel({ id }: { id: string }) {
           <p>{tr('دي حالات للمراجعة، مش دليل إن الرقمين لنفس الشخص', 'These are candidates to review, not proof that they are the same person')}</p>
         </div>
       </div>
-      {!current && <p role="status" className="crm-state">{tr('جاري تحميل الحالات المحتملة', 'Loading candidates')}</p>}
+      {!current && <output className="crm-state">{tr('جاري تحميل الحالات المحتملة', 'Loading candidates')}</output>}
       {current && 'unavailable' in current && (
-        <div className="crm-state" role="status">
-          {current.unavailable
-            ? tr('المراجعة مش متاحة للحساب ده', 'Identity review is unavailable for this account')
-            : tr('تعذّر تحميل الحالات المحتملة', 'Could not load candidates')}
+        <div className="crm-state">
+          <output>
+            {current.unavailable
+              ? tr('المراجعة مش متاحة للحساب ده', 'Identity review is unavailable for this account')
+              : tr('تعذّر تحميل الحالات المحتملة', 'Could not load candidates')}
+          </output>
           {!current.unavailable && <button type="button" className="crm-button" onClick={() => setRequest({ ...request })}>{tr('حاول تاني', 'Try again')}</button>}
         </div>
       )}
-      {page && page.reviews.length === 0 && <p className="crm-state" role="status">{tr('مفيش حالات في الصفحة دي', 'No candidates on this page')}</p>}
+      {page && page.reviews.length === 0 && <output className="crm-state">{tr('مفيش حالات في الصفحة دي', 'No candidates on this page')}</output>}
       {page && page.reviews.length > 0 && (
         <ul className="crm-list">
           {page.reviews.map((item) => (

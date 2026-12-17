@@ -39,6 +39,6 @@ void test('possible duplicates are collapsed by default and opening the view is 
   assert.doesNotMatch(english, /id="crm-identity-review"/);
   const panel = renderToStaticMarkup(createElement(LocaleProvider, { initial: 'en' }, createElement(IdentityReviewPanel, { id: 'test-review' })));
   assert.match(panel, /not proof that they are the same person/);
-  assert.match(panel, /role="status"[^>]*>Loading candidates/);
+  assert.match(panel, /<output[^>]*>Loading candidates/);
   assert.doesNotMatch(panel, /<button[^>]*>Merge|<form/);
 });
