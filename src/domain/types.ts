@@ -86,6 +86,82 @@ export interface ChatSummary {
   avatarUrl?: string;
   /** #292: when the assistant may speak in a group; absent on groups stored before the rule existed. */
   groupPolicy?: GroupPolicy;
+  /**
+   * #419: conversation lifecycle, orthogonal to agentMode. Always populated by the store;
+   * optional in the type so fixtures and legacy payloads without it stay valid.
+   */
+  conversationStatus?: ConversationStatus;
+  /** #419: 'owner' or a team-coordinator roster member id; absent when unassigned. */
+  assignee?: string;
+  statusChangedAt?: number;
+  resolvedAt?: number;
+  reopenedAt?: number;
+  reopenCount?: number;
+  /** #419: optimistic-concurrency guard for lifecycle transitions; bumped on every change. */
+  lifecycleVersion?: number;
+  /** #419: first inbound message time, claimed atomically; the first-response clock start. */
+  firstInboundAt?: number;
+  /** #419: first conversational outbound after firstInboundAt (see recordFirstResponse). */
+  firstResponseAt?: number;
+  firstResponseKind?: FirstResponseKind;
+  /** #419: first outbound sent by the owner (manual send or approved draft). */
+  firstHumanResponseAt?: number;
+}
+
+/** #419: where a conversation sits in its handling lifecycle, independent of agentMode. */
+export const CONVERSATION_STATUSES = ['open', 'pending', 'resolved'] as const;
+export type ConversationStatus = (typeof CONVERSATION_STATUSES)[number];
+
+/**
+ * #419: who produced the first response. 'human' is an owner send (manual UI send or an
+ * approved copilot draft); 'agent' is an autopilot or automation send; 'unknown' marks a
+ * response backfilled from pre-#419 history, whose author was not recorded.
+ */
+export type FirstResponseKind = 'human' | 'agent' | 'unknown';
+
+export interface ChatListFilter {
+  status?: ConversationStatus;
+  assignee?: string;
+  unassigned?: boolean;
+  /** Open or pending: the conversation still needs handling. */
+  needsAttention?: boolean;
+}
+
+export interface DurationAggregate {
+  count: number;
+  averageMs?: number;
+  medianMs?: number;
+}
+
+export interface ConversationMetrics {
+  totalChats: number;
+  statusCounts: Record<ConversationStatus, number>;
+  /** Open + pending conversations. */
+  needsAttention: number;
+  /** Open or pending conversations with no assignee. */
+  unassignedNeedsAttention: number;
+  reopenedConversations: number;
+  totalReopens: number;
+  /** Has a first inbound, no first response yet, and is not resolved. */
+  awaitingFirstResponse: number;
+  firstResponse: DurationAggregate;
+  firstHumanResponse: DurationAggregate;
+}
+
+export type ConversationLifecycleEventKind =
+  | 'status_changed' | 'reopened' | 'assigned' | 'unassigned'
+  | 'first_inbound' | 'first_response' | 'first_human_response';
+
+export interface ConversationLifecycleEvent {
+  id: string;
+  chatId: string;
+  kind: ConversationLifecycleEventKind;
+  fromStatus?: ConversationStatus;
+  toStatus?: ConversationStatus;
+  assignee?: string;
+  /** 'owner' for cockpit/API/MCP actions, 'inbound' for customer-driven changes, 'agent' for sends. */
+  actor: 'owner' | 'system' | 'inbound' | 'agent';
+  createdAt: number;
 }
 
 /**

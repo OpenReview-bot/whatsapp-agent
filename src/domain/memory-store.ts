@@ -24,6 +24,10 @@ import type {
 import type {
   AgentDraft,
   AgentMode,
+  ChatListFilter,
+  ConversationLifecycleEvent,
+  ConversationMetrics,
+  ConversationStatus,
   GroupPolicy,
   ChatMessage,
   ConversationFold,
@@ -31,6 +35,7 @@ import type {
   ContactDossier,
   ContactStage
 } from './types';
+import type { AssignConversationResult, SetConversationStatusResult } from './db';
 import { DATA_DIRECTORIES, DATA_FILES } from '../persistence/sqlite/data-files';
 
 export interface MemoryStoreOptions {
@@ -140,8 +145,30 @@ export class MemoryStore {
     this.sqlite.saveChat(chat);
   }
 
-  listChats(): ChatSummary[] {
-    return this.sqlite.listChats();
+  listChats(filter: ChatListFilter = {}): ChatSummary[] {
+    return this.sqlite.listChats(filter);
+  }
+
+  // --- Conversation lifecycle (#419) ---
+
+  setConversationStatus(chatId: string, status: ConversationStatus, actor: ConversationLifecycleEvent['actor'] = 'owner', now = Date.now()): SetConversationStatusResult {
+    return this.sqlite.setConversationStatus(chatId, status, actor, now);
+  }
+
+  assignConversation(chatId: string, assignee: string | null, actor: ConversationLifecycleEvent['actor'] = 'owner', now = Date.now()): AssignConversationResult {
+    return this.sqlite.assignConversation(chatId, assignee, actor, now);
+  }
+
+  recordFirstResponse(chatId: string, timestamp: number, kind: 'human' | 'agent'): { firstResponse: boolean; firstHumanResponse: boolean } {
+    return this.sqlite.recordFirstResponse(chatId, timestamp, kind);
+  }
+
+  listLifecycleEvents(chatId: string, limit = 50): ConversationLifecycleEvent[] {
+    return this.sqlite.listLifecycleEvents(chatId, limit);
+  }
+
+  getConversationMetrics(): ConversationMetrics {
+    return this.sqlite.getConversationMetrics();
   }
 
   loadAssistantSettings(scope: string): unknown { return this.assistantSettings.load(scope); }

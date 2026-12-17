@@ -25,13 +25,25 @@ import type {
   AgentDraft,
   ExecutiveDraftOrigin,
   AgentMode,
+  ChatListFilter,
   ChatMessage,
   ChatSummary,
   ContactDossier,
   ContactStage,
+  ConversationLifecycleEvent,
+  ConversationLifecycleEventKind,
+  ConversationMetrics,
+  ConversationStatus,
   GroupPolicy
 } from './types';
 import { GROUP_POLICIES } from './types';
+import {
+  aggregateDurations,
+  canTransitionConversation,
+  isValidAssignee,
+  mostAttentiveStatus,
+  parseConversationStatus
+} from './conversation-lifecycle';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { dataFilePath } from '../persistence/sqlite/data-files';
@@ -163,9 +175,58 @@ function decodeChat(value: unknown): ChatSummary {
     // An unreadable stored value falls back to the quietest default rather than to every message.
     groupPolicy: row.group_policy === null || row.group_policy === undefined
       ? undefined
-      : GROUP_POLICIES.find((policy) => policy === row.group_policy) ?? 'mentions_only'
+      : GROUP_POLICIES.find((policy) => policy === row.group_policy) ?? 'mentions_only',
+    // #419: an unreadable stored status falls back to open so the conversation stays visible
+    // as needing attention instead of silently disappearing from the cockpit filters.
+    conversationStatus: parseConversationStatus(row.conversation_status) ?? 'open',
+    assignee: optionalText(row, 'assignee'),
+    statusChangedAt: optionalNumber(row, 'status_changed_at'),
+    resolvedAt: optionalNumber(row, 'resolved_at'),
+    reopenedAt: optionalNumber(row, 'reopened_at'),
+    reopenCount: optionalNumber(row, 'reopen_count') ?? 0,
+    lifecycleVersion: optionalNumber(row, 'lifecycle_version') ?? 0,
+    firstInboundAt: optionalNumber(row, 'first_inbound_at'),
+    firstResponseAt: optionalNumber(row, 'first_response_at'),
+    firstResponseKind: row.first_response_kind === 'human' || row.first_response_kind === 'agent' || row.first_response_kind === 'unknown'
+      ? row.first_response_kind
+      : undefined,
+    firstHumanResponseAt: optionalNumber(row, 'first_human_response_at')
   };
 }
+
+function decodeLifecycleEvent(value: unknown): ConversationLifecycleEvent {
+  const row = sqliteRow(value);
+  const actor = row.actor;
+  return {
+    id: textColumn(row, 'id'),
+    chatId: textColumn(row, 'chat_id'),
+    kind: enumColumn(row, 'kind', 'status_changed', 'reopened', 'assigned', 'unassigned', 'first_inbound', 'first_response', 'first_human_response'),
+    fromStatus: parseConversationStatus(row.from_status),
+    toStatus: parseConversationStatus(row.to_status),
+    assignee: optionalText(row, 'assignee'),
+    actor: actor === 'owner' || actor === 'inbound' || actor === 'agent' ? actor : 'system',
+    createdAt: numberColumn(row, 'created_at')
+  };
+}
+
+function minDefined(...values: Array<number | undefined>): number | null {
+  const defined = values.filter((v): v is number => v !== undefined);
+  return defined.length > 0 ? Math.min(...defined) : null;
+}
+
+function maxDefined(...values: Array<number | undefined>): number | null {
+  const defined = values.filter((v): v is number => v !== undefined);
+  return defined.length > 0 ? Math.max(...defined) : null;
+}
+
+export type SetConversationStatusResult =
+  | { ok: true; chat: ChatSummary; changed: boolean; reopened: boolean }
+  | { ok: false; reason: 'not_found' }
+  | { ok: false; reason: 'invalid_transition'; from: ConversationStatus; to: ConversationStatus };
+
+export type AssignConversationResult =
+  | { ok: true; chat: ChatSummary; changed: boolean }
+  | { ok: false; reason: 'not_found' | 'invalid_assignee' };
 
 function decodeMessage(value: unknown): ChatMessage {
   const row = sqliteRow(value);
@@ -312,6 +373,54 @@ export class SqliteStore {
           db.query(`UPDATE drafts SET executive = json_object('purpose', ?, 'employeeChatId', chat_id)
             WHERE executive IS NULL AND substr(id, 1, ?) = ?`).run(purpose, prefix.length, prefix);
         }
+      } },
+      // #419: conversation lifecycle (status + assignment + first-response measurement),
+      // orthogonal to agent_mode. Existing chats start open/unassigned, exactly the
+      // behaviour before the lifecycle existed; first-inbound/first-response are backfilled
+      // from stored messages, with the response author marked 'unknown' (not recorded then).
+      { version: 3, name: 'conversation_lifecycle', up: (db) => {
+        addColumnIfMissing(db, 'chats', 'conversation_status', "conversation_status TEXT NOT NULL DEFAULT 'open'");
+        addColumnIfMissing(db, 'chats', 'assignee', 'assignee TEXT');
+        addColumnIfMissing(db, 'chats', 'status_changed_at', 'status_changed_at INTEGER');
+        addColumnIfMissing(db, 'chats', 'resolved_at', 'resolved_at INTEGER');
+        addColumnIfMissing(db, 'chats', 'reopened_at', 'reopened_at INTEGER');
+        addColumnIfMissing(db, 'chats', 'reopen_count', 'reopen_count INTEGER NOT NULL DEFAULT 0');
+        addColumnIfMissing(db, 'chats', 'lifecycle_version', 'lifecycle_version INTEGER NOT NULL DEFAULT 0');
+        addColumnIfMissing(db, 'chats', 'first_inbound_at', 'first_inbound_at INTEGER');
+        addColumnIfMissing(db, 'chats', 'first_response_at', 'first_response_at INTEGER');
+        addColumnIfMissing(db, 'chats', 'first_response_kind', 'first_response_kind TEXT');
+        addColumnIfMissing(db, 'chats', 'first_human_response_at', 'first_human_response_at INTEGER');
+        db.run(`
+          CREATE TABLE IF NOT EXISTS conversation_lifecycle_events (
+            id TEXT PRIMARY KEY,
+            chat_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            from_status TEXT,
+            to_status TEXT,
+            assignee TEXT,
+            actor TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+          );
+        `);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_chats_conversation_status ON chats(conversation_status, COALESCE(last_timestamp, 0) DESC);`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_chats_assignee ON chats(assignee);`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_lifecycle_events_chat ON conversation_lifecycle_events(chat_id, created_at DESC);`);
+        db.run(`
+          UPDATE chats SET first_inbound_at = (
+            SELECT MIN(timestamp) FROM messages WHERE messages.chat_id = chats.id AND messages.is_from_me = 0
+          ) WHERE first_inbound_at IS NULL;
+        `);
+        db.run(`
+          UPDATE chats SET
+            first_response_at = (
+              SELECT MIN(timestamp) FROM messages
+              WHERE messages.chat_id = chats.id AND messages.is_from_me = 1
+                AND chats.first_inbound_at IS NOT NULL AND messages.timestamp >= chats.first_inbound_at
+            ),
+            first_response_kind = 'unknown'
+          WHERE first_response_at IS NULL AND first_inbound_at IS NOT NULL;
+        `);
+        db.run(`UPDATE chats SET first_response_kind = NULL WHERE first_response_at IS NULL;`);
       } },
     ]);
   }
@@ -477,10 +586,17 @@ export class SqliteStore {
 
   // --- Chats ---
   saveChat(chat: ChatSummary) {
+    // On update, lifecycle state belongs to the dedicated transition methods.
+    // A summary may carry an outdated snapshot of that state.
     const stmt = this.db.prepare(`
-      INSERT INTO chats (id, name, phone_number, unread_count, last_message, last_timestamp, is_group, agent_mode, avatar_url, group_policy)
+      INSERT INTO chats (id, name, phone_number, unread_count, last_message, last_timestamp, is_group, agent_mode, avatar_url, group_policy,
+        conversation_status, assignee, status_changed_at, resolved_at, reopened_at, reopen_count, lifecycle_version,
+        first_inbound_at, first_response_at, first_response_kind, first_human_response_at)
       VALUES ($id, $name, $phone_number, $unread_count, $last_message, $last_timestamp, $is_group, $agent_mode, $avatar_url,
-        COALESCE($group_policy, CASE WHEN $is_group = 1 THEN 'mentions_only' END))
+        COALESCE($group_policy, CASE WHEN $is_group = 1 THEN 'mentions_only' END),
+        COALESCE($conversation_status, 'open'), $assignee, $status_changed_at, $resolved_at, $reopened_at,
+        COALESCE($reopen_count, 0), COALESCE($lifecycle_version, 0),
+        $first_inbound_at, $first_response_at, $first_response_kind, $first_human_response_at)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
         phone_number = COALESCE(excluded.phone_number, chats.phone_number),
@@ -503,7 +619,18 @@ export class SqliteStore {
       $is_group: chat.isGroup ? 1 : 0,
       $agent_mode: chat.agentMode ?? 'autopilot',
       $avatar_url: chat.avatarUrl ?? null,
-      $group_policy: chat.groupPolicy ?? null
+      $group_policy: chat.groupPolicy ?? null,
+      $conversation_status: chat.conversationStatus ?? null,
+      $assignee: chat.assignee ?? null,
+      $status_changed_at: chat.statusChangedAt ?? null,
+      $resolved_at: chat.resolvedAt ?? null,
+      $reopened_at: chat.reopenedAt ?? null,
+      $reopen_count: chat.reopenCount ?? null,
+      $lifecycle_version: chat.lifecycleVersion ?? null,
+      $first_inbound_at: chat.firstInboundAt ?? null,
+      $first_response_at: chat.firstResponseAt ?? null,
+      $first_response_kind: chat.firstResponseKind ?? null,
+      $first_human_response_at: chat.firstHumanResponseAt ?? null
     });
   }
 
@@ -516,8 +643,254 @@ export class SqliteStore {
     return row === null ? undefined : decodeChat(row);
   }
 
-  listChats(): ChatSummary[] {
-    return this.db.query('SELECT * FROM chats ORDER BY COALESCE(last_timestamp, 0) DESC;').all().map(decodeChat);
+  listChats(filter: ChatListFilter = {}): ChatSummary[] {
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+    if (filter.status) {
+      clauses.push('conversation_status = ?');
+      params.push(filter.status);
+    }
+    if (filter.needsAttention) clauses.push("conversation_status IN ('open', 'pending')");
+    if (filter.assignee) {
+      clauses.push('assignee = ?');
+      params.push(filter.assignee);
+    }
+    if (filter.unassigned) clauses.push('assignee IS NULL');
+    const where = clauses.length > 0 ? ` WHERE ${clauses.join(' AND ')}` : '';
+    return this.db.query(`SELECT * FROM chats${where} ORDER BY COALESCE(last_timestamp, 0) DESC;`).all(...params).map(decodeChat);
+  }
+
+  // --- Conversation lifecycle (#419) ---
+
+  /** Runs fn atomically, joining the caller's transaction when one is already open. */
+  private withLifecycleTxn(fn: () => void): void {
+    if (this.db.inTransaction) {
+      fn();
+      return;
+    }
+    this.db.transaction(fn).immediate();
+  }
+
+  private recordLifecycleEvent(event: {
+    chatId: string;
+    kind: ConversationLifecycleEventKind;
+    fromStatus?: ConversationStatus;
+    toStatus?: ConversationStatus;
+    assignee?: string;
+    actor: ConversationLifecycleEvent['actor'];
+    createdAt: number;
+  }): void {
+    this.db.run(
+      `INSERT INTO conversation_lifecycle_events (id, chat_id, kind, from_status, to_status, assignee, actor, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
+      [crypto.randomUUID(), event.chatId, event.kind, event.fromStatus ?? null, event.toStatus ?? null,
+        event.assignee ?? null, event.actor, event.createdAt],
+    );
+  }
+
+  /**
+   * Validated status transition. Same-status writes are idempotent no-ops (no event, no
+   * version bump). Resolving stamps resolved_at; reopening a resolved chat stamps
+   * reopened_at and counts the reopen. Mode is never touched.
+   */
+  setConversationStatus(
+    chatId: string,
+    status: ConversationStatus,
+    actor: ConversationLifecycleEvent['actor'] = 'owner',
+    now = Date.now(),
+  ): SetConversationStatusResult {
+    let result: SetConversationStatusResult | undefined;
+    this.withLifecycleTxn(() => {
+      const chat = this.getChat(chatId);
+      if (!chat) {
+        result = { ok: false, reason: 'not_found' };
+        return;
+      }
+      const from = chat.conversationStatus ?? 'open';
+      if (from === status) {
+        result = { ok: true, chat, changed: false, reopened: false };
+        return;
+      }
+      if (!canTransitionConversation(from, status)) {
+        result = { ok: false, reason: 'invalid_transition', from, to: status };
+        return;
+      }
+      const reopened = from === 'resolved' && status === 'open';
+      this.db.run(
+        `UPDATE chats SET conversation_status = ?, status_changed_at = ?, lifecycle_version = lifecycle_version + 1,
+           resolved_at = CASE WHEN ? = 'resolved' THEN ? ELSE resolved_at END,
+           reopened_at = CASE WHEN ? THEN ? ELSE reopened_at END,
+           reopen_count = reopen_count + CASE WHEN ? THEN 1 ELSE 0 END
+         WHERE id = ?;`,
+        [status, now, status, now, reopened ? 1 : 0, now, reopened ? 1 : 0, chatId],
+      );
+      this.recordLifecycleEvent({
+        chatId, kind: reopened ? 'reopened' : 'status_changed', fromStatus: from, toStatus: status, actor, createdAt: now,
+      });
+      result = { ok: true, chat: this.getChat(chatId) ?? chat, changed: true, reopened };
+    });
+    if (result === undefined) throw new Error('Lifecycle status transaction did not run');
+    return result;
+  }
+
+  /** Validated assignment: 'owner', a roster-shaped member id, or null to unassign. */
+  assignConversation(
+    chatId: string,
+    assignee: string | null,
+    actor: ConversationLifecycleEvent['actor'] = 'owner',
+    now = Date.now(),
+  ): AssignConversationResult {
+    if (assignee !== null && !isValidAssignee(assignee)) return { ok: false, reason: 'invalid_assignee' };
+    let result: AssignConversationResult | undefined;
+    this.withLifecycleTxn(() => {
+      const chat = this.getChat(chatId);
+      if (!chat) {
+        result = { ok: false, reason: 'not_found' };
+        return;
+      }
+      if ((chat.assignee ?? null) === assignee) {
+        result = { ok: true, chat, changed: false };
+        return;
+      }
+      this.db.run(
+        'UPDATE chats SET assignee = ?, lifecycle_version = lifecycle_version + 1 WHERE id = ?;',
+        [assignee, chatId],
+      );
+      this.recordLifecycleEvent({
+        chatId, kind: assignee === null ? 'unassigned' : 'assigned', assignee: assignee ?? undefined, actor, createdAt: now,
+      });
+      result = { ok: true, chat: this.getChat(chatId) ?? chat, changed: true };
+    });
+    if (result === undefined) throw new Error('Lifecycle assignment transaction did not run');
+    return result;
+  }
+
+  /**
+   * Guarded reopen for inbound traffic on a resolved chat. The UPDATE re-checks the
+   * resolved status and the lifecycle version observed by the caller, so a concurrent
+   * re-close (which bumps the version) deterministically wins over a stale reopen.
+   */
+  reopenResolvedConversation(chatId: string, now: number, expectedVersion?: number): boolean {
+    const chat = this.getChat(chatId);
+    if (!chat || chat.conversationStatus !== 'resolved') return false;
+    const guardVersion = expectedVersion ?? chat.lifecycleVersion ?? 0;
+    let reopened = false;
+    this.withLifecycleTxn(() => {
+      const res = this.db.run(
+        `UPDATE chats SET conversation_status = 'open', status_changed_at = ?, reopened_at = ?,
+           reopen_count = reopen_count + 1, lifecycle_version = lifecycle_version + 1
+         WHERE id = ? AND conversation_status = 'resolved' AND lifecycle_version = ?;`,
+        [now, now, chatId, guardVersion],
+      );
+      reopened = res.changes > 0;
+      if (reopened) {
+        this.recordLifecycleEvent({
+          chatId, kind: 'reopened', fromStatus: 'resolved', toStatus: 'open', actor: 'inbound', createdAt: now,
+        });
+      }
+    });
+    return reopened;
+  }
+
+  /**
+   * Atomically claims first_inbound_at. Returns true only for the writer that set it from
+   * NULL; a later-arriving earlier message (history sync) lowers the value without
+   * re-claiming, so response-time math uses the true first inbound.
+   */
+  claimFirstInbound(chatId: string, timestamp: number): boolean {
+    let claimed = false;
+    this.withLifecycleTxn(() => {
+      const res = this.db.run(
+        'UPDATE chats SET first_inbound_at = ? WHERE id = ? AND first_inbound_at IS NULL;',
+        [timestamp, chatId],
+      );
+      claimed = res.changes > 0;
+      if (claimed) {
+        this.recordLifecycleEvent({ chatId, kind: 'first_inbound', actor: 'inbound', createdAt: timestamp });
+      } else {
+        this.db.run(
+          'UPDATE chats SET first_inbound_at = ? WHERE id = ? AND first_inbound_at > ?;',
+          [timestamp, chatId, timestamp],
+        );
+      }
+    });
+    return claimed;
+  }
+
+  /**
+   * Claims the first conversational response to the first inbound. A response counts when
+   * an outbound text/voice message is delivered through the send-intent funnel at or after
+   * first_inbound_at: 'human' for owner sends (manual UI send or approved draft), 'agent'
+   * for autopilot/automation sends. Broadcasts, templates and reactions never claim.
+   * The first human response is claimed separately so human response time stays measurable
+   * even when the agent answered first.
+   */
+  recordFirstResponse(chatId: string, timestamp: number, kind: 'human' | 'agent'): { firstResponse: boolean; firstHumanResponse: boolean } {
+    let firstResponse = false;
+    let firstHumanResponse = false;
+    this.withLifecycleTxn(() => {
+      const res = this.db.run(
+        `UPDATE chats SET first_response_at = ?, first_response_kind = ?
+         WHERE id = ? AND first_response_at IS NULL AND first_inbound_at IS NOT NULL AND first_inbound_at <= ?;`,
+        [timestamp, kind, chatId, timestamp],
+      );
+      firstResponse = res.changes > 0;
+      if (firstResponse) {
+        this.recordLifecycleEvent({ chatId, kind: 'first_response', actor: kind === 'human' ? 'owner' : 'agent', createdAt: timestamp });
+      }
+      if (kind === 'human') {
+        const human = this.db.run(
+          `UPDATE chats SET first_human_response_at = ?
+           WHERE id = ? AND first_human_response_at IS NULL AND first_inbound_at IS NOT NULL AND first_inbound_at <= ?;`,
+          [timestamp, chatId, timestamp],
+        );
+        firstHumanResponse = human.changes > 0;
+        if (firstHumanResponse) {
+          this.recordLifecycleEvent({ chatId, kind: 'first_human_response', actor: 'owner', createdAt: timestamp });
+        }
+      }
+    });
+    return { firstResponse, firstHumanResponse };
+  }
+
+  listLifecycleEvents(chatId: string, limit = 50): ConversationLifecycleEvent[] {
+    const bounded = Math.max(1, Math.min(200, Math.floor(limit || 50)));
+    return this.db.query(
+      'SELECT * FROM conversation_lifecycle_events WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?;',
+    ).all(chatId, bounded).map(decodeLifecycleEvent);
+  }
+
+  getConversationMetrics(): ConversationMetrics {
+    const statusCounts: Record<ConversationStatus, number> = { open: 0, pending: 0, resolved: 0 };
+    const rows = this.db.query<{ conversation_status: string; c: number }, []>(
+      'SELECT conversation_status, COUNT(*) AS c FROM chats GROUP BY conversation_status;',
+    ).all();
+    for (const row of rows) {
+      const status = parseConversationStatus(row.conversation_status) ?? 'open';
+      statusCounts[status] += row.c;
+    }
+    const scalar = (sql: string): number => {
+      const row = this.db.query<{ c: number }, []>(sql).get();
+      return row?.c ?? 0;
+    };
+    const durations = (column: 'first_response_at' | 'first_human_response_at'): number[] =>
+      this.db.query<{ d: number }, []>(
+        `SELECT (${column} - first_inbound_at) AS d FROM chats
+         WHERE ${column} IS NOT NULL AND first_inbound_at IS NOT NULL AND ${column} >= first_inbound_at;`,
+      ).all().map((row) => row.d);
+    return {
+      totalChats: statusCounts.open + statusCounts.pending + statusCounts.resolved,
+      statusCounts,
+      needsAttention: statusCounts.open + statusCounts.pending,
+      unassignedNeedsAttention: scalar("SELECT COUNT(*) AS c FROM chats WHERE conversation_status IN ('open', 'pending') AND assignee IS NULL;"),
+      reopenedConversations: scalar('SELECT COUNT(*) AS c FROM chats WHERE reopen_count > 0;'),
+      totalReopens: scalar('SELECT COALESCE(SUM(reopen_count), 0) AS c FROM chats;'),
+      awaitingFirstResponse: scalar(
+        "SELECT COUNT(*) AS c FROM chats WHERE first_inbound_at IS NOT NULL AND first_response_at IS NULL AND conversation_status != 'resolved';",
+      ),
+      firstResponse: aggregateDurations(durations('first_response_at')),
+      firstHumanResponse: aggregateDurations(durations('first_human_response_at')),
+    };
   }
 
   setChatMode(id: string, mode: AgentMode) {
@@ -533,9 +906,9 @@ export class SqliteStore {
   }
 
   // --- Messages ---
-  saveMessage(msg: ChatMessage) {
-    if (!msg.text?.trim() && msg.type === 'text') return;
-    if (msg.text === '[رسالة]') return;
+  saveMessage(msg: ChatMessage): { reopened: boolean; firstInboundClaimed: boolean } {
+    if (!msg.text?.trim() && msg.type === 'text') return { reopened: false, firstInboundClaimed: false };
+    if (msg.text === '[رسالة]') return { reopened: false, firstInboundClaimed: false };
 
     const pendingKey = `${msg.chatId}::${msg.id}`;
     const previous = msg.isFromMe ? this.getMessage(msg.chatId, msg.id)?.status : undefined;
@@ -596,6 +969,22 @@ export class SqliteStore {
       lastMessage: msg.text || (msg.type === 'audio' ? '🎵 [رسالة صوتية]' : `[${msg.type}]`),
       lastTimestamp: msg.timestamp
     });
+
+    // #419: inbound lifecycle side effects run inside the caller's transaction (the
+    // message and its response job commit together), before any automation or
+    // coordinator handling sees the turn. A lifecycle failure never aborts inbound
+    // processing: the message stays stored and the turn proceeds.
+    let reopened = false;
+    let firstInboundClaimed = false;
+    if (!msg.isFromMe) {
+      try {
+        firstInboundClaimed = this.claimFirstInbound(msg.chatId, msg.timestamp);
+        reopened = this.reopenResolvedConversation(msg.chatId, msg.timestamp);
+      } catch (error) {
+        logEvent('warn', 'conversation_lifecycle_inbound_failed', { error: describeErrorDetail(error) });
+      }
+    }
+    return { reopened, firstInboundClaimed };
   }
 
   updateMessageStatus(chatId: string, messageId: string, status: NonNullable<ChatMessage['status']>): ChatMessage['status'] | undefined {
@@ -1074,17 +1463,17 @@ export class SqliteStore {
     msg: ChatMessage,
     options: InboundMessageOptions,
     now = Date.now()
-  ): { message?: ChatMessage; job?: InboundJob; created: boolean; isNew: boolean } {
+  ): { message?: ChatMessage; job?: InboundJob; created: boolean; isNew: boolean; reopened: boolean; firstInboundClaimed: boolean } {
     const persist = () => {
       // A replayed delivery must not re-run saveMessage (it would bump the
       // chat unread counter and broadcast state the original delivery set).
       const existing = this.getMessage(msg.chatId, msg.id);
-      if (!existing) this.saveMessage(msg);
+      const lifecycle = existing ? { reopened: false, firstInboundClaimed: false } : this.saveMessage(msg);
       const message = this.getMessage(msg.chatId, msg.id);
-      if (!message) return { message: undefined, created: false, isNew: false };
-      if (!options.createJob) return { message, created: false, isNew: !existing };
+      if (!message) return { message: undefined, created: false, isNew: false, ...lifecycle };
+      if (!options.createJob) return { message, created: false, isNew: !existing, ...lifecycle };
       const { job, created } = this.inboundJobLedger.createJobInTransaction(message, now, options.provenance);
-      return { message, job, created, isNew: !existing };
+      return { message, job, created, isNew: !existing, ...lifecycle };
     };
     // Older Bun type declarations omit the return value of immediate().
     let result: ReturnType<typeof persist> | undefined;
@@ -1111,6 +1500,7 @@ export class SqliteStore {
       this.db.prepare('DELETE FROM contact_memories WHERE jid = ?').run(chatId);
       this.db.prepare('DELETE FROM learning_reflections WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM send_intents WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
       const res = this.db.prepare('DELETE FROM chats WHERE id = ?').run(chatId);
       return res.changes > 0;
     });
@@ -1138,6 +1528,7 @@ export class SqliteStore {
         ['contact_dossiers', 'chat_id'], ['contact_memories', 'jid'], ['learning_reflections', 'chat_id'],
         ['chat_pre_resolved_context', 'chat_id'], ['predictive_scores', 'chat_id'],
         ['experience_trajectories', 'chat_id'], ['crm_contact_tags', 'chat_id'], ['broadcast_opt_outs', 'chat_id'],
+        ['conversation_lifecycle_events', 'chat_id'],
       ];
       for (const [table, column] of moves) {
         if (!tables.has(table)) continue;
@@ -1155,13 +1546,34 @@ export class SqliteStore {
       const name = fromName && !/^\+?\d+$/.test(fromName) && (!toName || /^\+?\d+$/.test(toName)) ? fromName : toName;
       const fromTs = typeof from.last_timestamp === 'number' ? from.last_timestamp : 0;
       const toTs = typeof to.last_timestamp === 'number' ? to.last_timestamp : 0;
+      // #419: the merged thread keeps the most-attentive lifecycle state and the earliest
+      // first-inbound/first-response measurements from either side.
+      const fromChat = decodeChat(from);
+      const toChat = decodeChat(to);
+      const mergedStatus = mostAttentiveStatus(fromChat.conversationStatus ?? 'open', toChat.conversationStatus ?? 'open');
+      const earlierResponse = [fromChat, toChat]
+        .filter((c) => c.firstResponseAt !== undefined)
+        .toSorted((a, b) => (a.firstResponseAt ?? 0) - (b.firstResponseAt ?? 0))[0];
       this.db.prepare(`
         UPDATE chats SET name = ?, unread_count = COALESCE(unread_count, 0) + ?,
-          last_message = ?, last_timestamp = ?, agent_mode = COALESCE(?, agent_mode), avatar_url = COALESCE(avatar_url, ?)
+          last_message = ?, last_timestamp = ?, agent_mode = COALESCE(?, agent_mode), avatar_url = COALESCE(avatar_url, ?),
+          conversation_status = ?, assignee = COALESCE(assignee, ?),
+          status_changed_at = ?, resolved_at = ?, reopened_at = ?,
+          reopen_count = COALESCE(reopen_count, 0) + ?, lifecycle_version = lifecycle_version + 1,
+          first_inbound_at = ?, first_response_at = ?, first_response_kind = ?, first_human_response_at = ?
         WHERE id = ?
       `).run(name, typeof from.unread_count === 'number' ? from.unread_count : 0,
         lastMessageOf(toTs >= fromTs ? to : from), Math.max(fromTs, toTs),
-        typeof from.agent_mode === 'string' ? from.agent_mode : null, typeof from.avatar_url === 'string' ? from.avatar_url : null, toId);
+        typeof from.agent_mode === 'string' ? from.agent_mode : null, typeof from.avatar_url === 'string' ? from.avatar_url : null,
+        mergedStatus, fromChat.assignee ?? null,
+        maxDefined(fromChat.statusChangedAt, toChat.statusChangedAt),
+        mergedStatus === 'resolved' ? maxDefined(fromChat.resolvedAt, toChat.resolvedAt) : (toChat.resolvedAt ?? fromChat.resolvedAt ?? null),
+        maxDefined(fromChat.reopenedAt, toChat.reopenedAt),
+        fromChat.reopenCount ?? 0,
+        minDefined(fromChat.firstInboundAt, toChat.firstInboundAt),
+        earlierResponse?.firstResponseAt ?? null, earlierResponse?.firstResponseKind ?? null,
+        minDefined(fromChat.firstHumanResponseAt, toChat.firstHumanResponseAt),
+        toId);
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(fromId);
       return true;
     });
@@ -1175,7 +1587,15 @@ export class SqliteStore {
     const transaction = this.db.transaction(() => {
       this.db.prepare('DELETE FROM messages WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_folds WHERE chat_id = ?').run(chatId);
-      this.db.prepare('UPDATE chats SET last_message = \'\', last_timestamp = ?, unread_count = 0 WHERE id = ?').run(Date.now(), chatId);
+      // #419: a cleared thread starts a fresh lifecycle measurement; mode and assignee stay.
+      this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
+      this.db.prepare(
+        `UPDATE chats SET last_message = '', last_timestamp = ?, unread_count = 0,
+           conversation_status = 'open', status_changed_at = NULL, resolved_at = NULL, reopened_at = NULL,
+           reopen_count = 0, lifecycle_version = lifecycle_version + 1,
+           first_inbound_at = NULL, first_response_at = NULL, first_response_kind = NULL, first_human_response_at = NULL
+         WHERE id = ?`,
+      ).run(Date.now(), chatId);
       return true;
     });
     return transaction();

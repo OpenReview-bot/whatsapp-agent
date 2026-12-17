@@ -646,6 +646,19 @@ export class SendIntentService {
       });
       this.options.publish?.('new_message', message);
     }
+    // #419: a delivered conversational text/voice send is the conversation's first
+    // response when it lands at or after the first inbound. Owner sends (manual UI or
+    // approved draft) count as human; autopilot/automation sends as agent. Templates
+    // and reactions never claim. Metrics are advisory: a failure here must not change
+    // the persisted send result.
+    if (intent.actionKind === 'text' || intent.actionKind === 'voice') {
+      try {
+        const kind = intent.sourceKind === 'ui' || intent.sourceKind === 'draft' ? 'human' : 'agent';
+        this.options.memoryStore.recordFirstResponse(intent.chatId, message.timestamp, kind);
+      } catch {
+        // First-response measurement is best-effort; delivery state stays authoritative.
+      }
+    }
     const caughtUp = message.status === 'delivered' || message.status === 'read'
       ? this.options.memoryStore.getSendLedger().advanceReceipt(intent.chatId, intent.nativeMessageId, message.status)
       : undefined;

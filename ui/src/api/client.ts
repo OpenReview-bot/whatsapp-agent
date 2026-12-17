@@ -1,5 +1,5 @@
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
-import type { ChatMessage, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
+import type { ChatMessage, ChatSummary, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
 const BASE_URL = '/api';
@@ -328,8 +328,14 @@ export const api = {
     return handleResponse(res, 'Failed to fetch runtime capabilities', responseContracts.capabilities);
   },
 
-  async listChats(): Promise<{ chats: ChatSummary[] }> {
-    const res = await fetch(`${BASE_URL}/chats`);
+  async listChats(filter?: { status?: ConversationStatus; assignee?: string; unassigned?: boolean; needsAttention?: boolean }): Promise<{ chats: ChatSummary[] }> {
+    const qs = new URLSearchParams();
+    if (filter?.status) qs.set('status', filter.status);
+    if (filter?.assignee) qs.set('assignee', filter.assignee);
+    if (filter?.unassigned) qs.set('unassigned', '1');
+    if (filter?.needsAttention) qs.set('needsAttention', '1');
+    const query = qs.toString();
+    const res = await fetch(`${BASE_URL}/chats${query ? `?${query}` : ''}`);
     return handleResponse(res, 'Failed to list chats', responseContracts.chats);
   },
 
@@ -372,6 +378,29 @@ export const api = {
       body: JSON.stringify({ mode })
     });
     return handleResponse(res, 'Failed to set chat mode', responseContracts.success);
+  },
+
+  async setConversationStatus(chatId: string, status: ConversationStatus): Promise<{ success: boolean }> {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status })
+    });
+    return handleResponse(res, 'Failed to set conversation status', responseContracts.success);
+  },
+
+  async setConversationAssignee(chatId: string, assignee: string | null): Promise<{ success: boolean }> {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/assignee`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ assignee })
+    });
+    return handleResponse(res, 'Failed to set conversation assignee', responseContracts.success);
+  },
+
+  async getConversationLifecycle(chatId: string): Promise<{ chat: ChatSummary; events: ConversationLifecycleEvent[] }> {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/lifecycle`);
+    return handleResponse(res, 'Failed to fetch conversation lifecycle', responseContracts.conversationLifecycle);
   },
 
   async sendReaction(chatId: string, messageId: string, emoji: string): Promise<{ success: boolean }> {

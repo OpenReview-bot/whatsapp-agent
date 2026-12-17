@@ -31,6 +31,10 @@ export interface ChatMessage {
   nativeMessageId?: string;
 }
 
+/** #419: conversation lifecycle status, independent of agentMode. */
+export type ConversationStatus = 'open' | 'pending' | 'resolved';
+export type FirstResponseKind = 'human' | 'agent' | 'unknown';
+
 export interface ChatSummary {
   id: string;
   name: string;
@@ -42,9 +46,43 @@ export interface ChatSummary {
   agentMode: AgentMode;
   avatarUrl?: string;
   groupPolicy?: GroupPolicy;
+  conversationStatus?: ConversationStatus;
+  assignee?: string;
+  statusChangedAt?: number;
+  resolvedAt?: number;
+  reopenedAt?: number;
+  reopenCount?: number;
+  lifecycleVersion?: number;
+  firstInboundAt?: number;
+  firstResponseAt?: number;
+  firstResponseKind?: FirstResponseKind;
+  firstHumanResponseAt?: number;
   predictiveClassification?: 'hot_lead' | 'churn_risk' | 'warm' | 'neutral';
   buyProbability?: number;
   churnRisk?: number;
+}
+
+export interface ConversationMetrics {
+  totalChats: number;
+  statusCounts: Record<ConversationStatus, number>;
+  needsAttention: number;
+  unassignedNeedsAttention: number;
+  reopenedConversations: number;
+  totalReopens: number;
+  awaitingFirstResponse: number;
+  firstResponse: { count: number; averageMs?: number; medianMs?: number };
+  firstHumanResponse: { count: number; averageMs?: number; medianMs?: number };
+}
+
+export interface ConversationLifecycleEvent {
+  id: string;
+  chatId: string;
+  kind: 'status_changed' | 'reopened' | 'assigned' | 'unassigned' | 'first_inbound' | 'first_response' | 'first_human_response';
+  fromStatus?: ConversationStatus;
+  toStatus?: ConversationStatus;
+  assignee?: string;
+  actor: 'owner' | 'system' | 'inbound' | 'agent';
+  createdAt: number;
 }
 
 export interface ModelRoutingTrace {

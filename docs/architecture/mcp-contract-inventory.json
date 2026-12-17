@@ -7,12 +7,13 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 119,
-      "toolListJsonBytes": 47490,
+      "count": 123,
+      "toolListJsonBytes": 49646,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_approve_draft",
+        "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_chat_initiate",
@@ -55,6 +56,8 @@
         "whatsapp_get_chat_folds",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
+        "whatsapp_get_conversation_lifecycle",
+        "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_learning_state",
@@ -114,6 +117,7 @@
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
+        "whatsapp_set_conversation_status",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_sync_meta_templates",
@@ -137,8 +141,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 60,
-      "toolListJsonBytes": 21406,
+      "count": 62,
+      "toolListJsonBytes": 22587,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_check_reply_window",
@@ -156,6 +160,8 @@
         "whatsapp_get_chat_folds",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
+        "whatsapp_get_conversation_lifecycle",
+        "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_learning_state",
@@ -209,7 +215,7 @@
       "authorization": "owner-allowlist-and-read-filter",
       "configuredOptionalServices": [],
       "count": 4,
-      "toolListJsonBytes": 1452,
+      "toolListJsonBytes": 1927,
       "names": [
         "whatsapp_get_messages",
         "whatsapp_get_status",
@@ -225,12 +231,13 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 120,
-      "toolListJsonBytes": 48123,
+      "count": 124,
+      "toolListJsonBytes": 50279,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_approve_draft",
+        "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_chat_initiate",
@@ -274,6 +281,8 @@
         "whatsapp_get_chat_folds",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
+        "whatsapp_get_conversation_lifecycle",
+        "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_learning_state",
@@ -333,6 +342,7 @@
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
+        "whatsapp_set_conversation_status",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_sync_meta_templates",
@@ -358,12 +368,13 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 120,
-      "toolListJsonBytes": 48123,
+      "count": 124,
+      "toolListJsonBytes": 50279,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_approve_draft",
+        "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_chat_initiate",
@@ -407,6 +418,8 @@
         "whatsapp_get_chat_folds",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
+        "whatsapp_get_conversation_lifecycle",
+        "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_learning_state",
@@ -466,6 +479,7 @@
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
+        "whatsapp_set_conversation_status",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_sync_meta_templates",
@@ -489,12 +503,13 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 119,
-      "toolListJsonBytes": 47490,
+      "count": 123,
+      "toolListJsonBytes": 49646,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_approve_draft",
+        "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_chat_initiate",
@@ -537,6 +552,8 @@
         "whatsapp_get_chat_folds",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
+        "whatsapp_get_conversation_lifecycle",
+        "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_learning_state",
@@ -596,6 +613,7 @@
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
+        "whatsapp_set_conversation_status",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_sync_meta_templates",
@@ -619,12 +637,13 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 119,
-      "toolListJsonBytes": 47490,
+      "count": 123,
+      "toolListJsonBytes": 49646,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_approve_draft",
+        "whatsapp_assign_conversation",
         "whatsapp_audit_key_transparency",
         "whatsapp_call_external_mcp_tool",
         "whatsapp_chat_initiate",
@@ -667,6 +686,8 @@
         "whatsapp_get_chat_folds",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
+        "whatsapp_get_conversation_lifecycle",
+        "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_learning_state",
@@ -726,6 +747,7 @@
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
+        "whatsapp_set_conversation_status",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_sync_meta_templates",
@@ -885,6 +907,45 @@
           },
           "required": [
             "draftId"
+          ]
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_assign_conversation",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_assign_conversation",
+        "description": "Assign a conversation to the owner or a roster member (team-coordinator member id). Omit assignee or pass null to unassign.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "assignee": {
+              "type": "string",
+              "description": "owner or a roster member id; omit or null to unassign"
+            }
+          },
+          "required": [
+            "chatId"
           ]
         }
       },
@@ -2788,6 +2849,74 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_get_conversation_lifecycle",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_conversation_lifecycle",
+        "description": "Lifecycle state and audit trail (status changes, assignments, reopens, first inbound/response) for one conversation.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "limit": {
+              "type": "number",
+              "description": "Maximum audit events to return (default 50)"
+            }
+          },
+          "required": [
+            "chatId"
+          ]
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_conversation_metrics",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_conversation_metrics",
+        "description": "Conversation lifecycle metrics: counts by status, unassigned/needs-attention totals, reopens, conversations awaiting a first response, and average/median first-response and first-human-response times.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_get_crm_overview",
       "source": {
         "path": "src/mcp/server.ts",
@@ -3653,7 +3782,7 @@
       },
       "schema": {
         "name": "whatsapp_list_chats",
-        "description": "List recent WhatsApp chats, contacts, unread message counts, and current agent modes.",
+        "description": "List recent WhatsApp chats, contacts, unread message counts, current agent modes, and conversation lifecycle state (status, assignee, first-response times).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3664,6 +3793,27 @@
             "unreadOnly": {
               "type": "boolean",
               "description": "Filter only chats with unread messages"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "open",
+                "pending",
+                "resolved"
+              ],
+              "description": "Filter by conversation lifecycle status"
+            },
+            "assignee": {
+              "type": "string",
+              "description": "Filter by assignee: owner or a roster member id"
+            },
+            "unassigned": {
+              "type": "boolean",
+              "description": "Filter only chats with no assignee"
+            },
+            "needsAttention": {
+              "type": "boolean",
+              "description": "Filter only open or pending chats (still need handling)"
             }
           }
         }
@@ -5165,6 +5315,51 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_set_conversation_status",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_set_conversation_status",
+        "description": "Set a conversation lifecycle status: open (needs handling), pending (parked, still handled), or resolved (done; a new customer message reopens it). Status is independent of agent mode. A resolved conversation must reopen to open before it can become pending.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "open",
+                "pending",
+                "resolved"
+              ],
+              "description": "The lifecycle status to set"
+            }
+          },
+          "required": [
+            "chatId",
+            "status"
+          ]
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_simulate_reply",
       "source": {
         "path": "src/mcp/tools/settings.ts",
@@ -5938,6 +6133,7 @@
       "whatsapp_add_brand_source",
       "whatsapp_add_learning_rule",
       "whatsapp_approve_draft",
+      "whatsapp_assign_conversation",
       "whatsapp_audit_key_transparency",
       "whatsapp_call_external_mcp_tool",
       "whatsapp_chat_initiate",
@@ -5981,6 +6177,8 @@
       "whatsapp_get_chat_folds",
       "whatsapp_get_contact_dossier",
       "whatsapp_get_context_status",
+      "whatsapp_get_conversation_lifecycle",
+      "whatsapp_get_conversation_metrics",
       "whatsapp_get_crm_overview",
       "whatsapp_get_current_time",
       "whatsapp_get_learning_state",
@@ -6040,6 +6238,7 @@
       "whatsapp_send_reaction",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
+      "whatsapp_set_conversation_status",
       "whatsapp_simulate_reply",
       "whatsapp_simulate_sales",
       "whatsapp_sync_meta_templates",
@@ -6060,6 +6259,7 @@
       "whatsapp_add_brand_source",
       "whatsapp_add_learning_rule",
       "whatsapp_approve_draft",
+      "whatsapp_assign_conversation",
       "whatsapp_chat_initiate",
       "whatsapp_clean_workspace",
       "whatsapp_compact_learning",
@@ -6091,6 +6291,7 @@
       "whatsapp_send_reaction",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
+      "whatsapp_set_conversation_status",
       "whatsapp_sync_meta_templates",
       "whatsapp_task_switch",
       "whatsapp_team_consensus",

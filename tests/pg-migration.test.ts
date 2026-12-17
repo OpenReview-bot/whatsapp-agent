@@ -34,9 +34,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(21);
+    expect(SQLITE_TABLES).toHaveLength(22);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(21);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(22);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -48,7 +48,7 @@ describe('PostgreSQL migration contract', () => {
 
   test('requires explicit brand ownership for legacy chat tables', () => {
     expect(SQLITE_TABLES.filter(t => t.addLegacyBrand).map(t => t.table).toSorted())
-      .toEqual(['chats', 'contact_dossiers', 'drafts', 'messages', 'webhook_archive', 'webhook_archive_contacts']);
+      .toEqual(['chats', 'contact_dossiers', 'conversation_lifecycle_events', 'drafts', 'messages', 'webhook_archive', 'webhook_archive_contacts']);
     fixture(root => {
       expect(() => inspectSqliteSources({ dataDir: root, legacyBrand: '' })).toThrow(/brand/i);
     });
@@ -325,7 +325,7 @@ class FakePg {
   }
 }
 
-test('offline import verifies all 21 tables and records a single successful fingerprint', async () => {
+test('offline import verifies all 22 tables and records a single successful fingerprint', async () => {
   await asyncFixture(async root => {
     const db = new Database(join(root, 'agent-quality.sqlite'));
     db.run('CREATE TABLE agent_evaluations(brand_id TEXT,scenario_id TEXT,intent TEXT,resolved INTEGER,supported INTEGER,missing_source TEXT,question_hash TEXT,created_at INTEGER)');
@@ -347,7 +347,8 @@ test('offline import verifies all 21 tables and records a single successful fing
 test('offline import carries idempotency receipts so the replay window survives cutover (#454)', async () => {
   await asyncFixture(async root => {
     const db = new Database(join(root, 'fable_whatsapp.db'));
-    db.run('CREATE TABLE chats(id TEXT,name TEXT,phone_number TEXT,unread_count INTEGER,last_message TEXT,last_timestamp INTEGER,is_group INTEGER,agent_mode TEXT,avatar_url TEXT)');
+    db.run("CREATE TABLE chats(id TEXT,name TEXT,phone_number TEXT,unread_count INTEGER,last_message TEXT,last_timestamp INTEGER,is_group INTEGER,agent_mode TEXT,avatar_url TEXT,group_policy TEXT,conversation_status TEXT DEFAULT 'open',assignee TEXT,status_changed_at INTEGER,resolved_at INTEGER,reopened_at INTEGER,reopen_count INTEGER,lifecycle_version INTEGER,first_inbound_at INTEGER,first_response_at INTEGER,first_response_kind TEXT,first_human_response_at INTEGER)");
+    db.run('CREATE TABLE conversation_lifecycle_events(id TEXT,chat_id TEXT,kind TEXT,from_status TEXT,to_status TEXT,assignee TEXT,actor TEXT,created_at INTEGER)');
     db.run('CREATE TABLE messages(id TEXT,chat_id TEXT,sender TEXT,sender_name TEXT,text TEXT,timestamp INTEGER,is_from_me INTEGER,type TEXT,reply_to_id TEXT,quoted_json TEXT,reactions_json TEXT,transcription TEXT,status TEXT)');
     db.run('CREATE TABLE contact_dossiers(chat_id TEXT,name TEXT,phone TEXT,stage TEXT,facts_json TEXT,commitments_json TEXT,preferred_tone TEXT,notes TEXT,updated_at INTEGER)');
     db.run('CREATE TABLE drafts(id TEXT,chat_id TEXT,incoming_message_id TEXT,incoming_text TEXT,proposed_reply TEXT,reasoning TEXT,confidence REAL,status TEXT,created_at INTEGER)');
