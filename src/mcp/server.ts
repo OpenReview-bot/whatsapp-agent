@@ -42,6 +42,8 @@ export type WhatsAppMcpServerDeps = Omit<McpToolContext, 'getDelivery' | 'whatsa
   sendIntents?: SendIntentService;
   /** Trusted owner-side discovery and invocation restriction, never caller supplied. */
   allowedTools?: ReadonlySet<string>;
+  /** Attached delivery calls need an explicit idempotency key; reads never mutate state. */
+  runtimeAttached?: boolean;
 };
 
 const isReadOnlyTool = (name: string): boolean =>
@@ -247,7 +249,7 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
                 description: 'Stable mutation ID for safe retries of this send action'
               }
             },
-            required: ['chatId', 'text']
+            required: deps.runtimeAttached ? ['chatId', 'text', 'mutationId'] : ['chatId', 'text']
           }
         },
         {
@@ -583,7 +585,7 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         const chatId = requiredString(args?.chatId, 'chatId');
         const limit = Number(args?.limit ?? 20);
         const messages = deps.memoryStore.getMessages(chatId, limit);
-        if (!deps.readOnly) deps.memoryStore.markChatRead(chatId);
+        if (!deps.readOnly && !deps.runtimeAttached) deps.memoryStore.markChatRead(chatId);
         return {
           content: [
             {
@@ -714,7 +716,9 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         const text = requiredString(args?.text, 'text');
         if (!text.trim()) throw new Error('Message text is required');
         const replyToMessageId = optionalString(args?.replyToMessageId, 'replyToMessageId') || undefined;
-        const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const suppliedMutationId = optionalString(args?.mutationId, 'mutationId');
+        if (deps.runtimeAttached && !suppliedMutationId?.trim()) throw new Error('mutationId is required for attached sends');
+        const mutationId = suppliedMutationId || crypto.randomUUID();
         const chatId = deps.whatsappClient.canonicalizeJid
           ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
           : requestedChatId;

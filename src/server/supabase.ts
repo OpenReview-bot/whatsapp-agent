@@ -49,7 +49,8 @@ export async function testDatabaseConnection() {
 
   try {
     const authRes = await fetch(`${supabaseUrl}/auth/v1/health`, {
-      headers: { apikey: supabaseKey }
+      headers: { apikey: supabaseKey },
+      redirect: 'error'
     });
     results.supabaseApi = authRes.ok;
   } catch (err) {

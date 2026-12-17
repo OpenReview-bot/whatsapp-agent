@@ -29,6 +29,7 @@ import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
 import { planReplyBubbles } from './domain/reply-pacing';
+import { pacingDelays, planPacing } from './domain/pacing-plan';
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
@@ -455,8 +456,24 @@ export async function createFableWhatsAppAgent(options: {
             }
 
             // Natural multi-bubble human splitting for text replies
-            const bubbles = planReplyBubbles(replyText, moderatorAgent.getPersona(), fusedMsg.id);
-            logEvent('info', 'auto_reply_started', { bubbles: bubbles.length });
+            const replyPersona = moderatorAgent.getPersona();
+            const bubbles = planReplyBubbles(replyText, replyPersona, fusedMsg.id);
+            // #331: one timeline for the turn. The model's own time counts toward the think pause, the
+            // typing wait per bubble comes from the plan, and the whole thing stays under the owner's
+            // ceiling. The customer's message is marked read before the first indicator.
+            const pacing = planPacing({
+              inboundChars: (fusedMsg.text ?? '').length,
+              bubbles: bubbles.map((bubble) => ({ chars: bubble.text.length })),
+              elapsedSinceBurstMs: Math.max(0, Date.now() - fusedMsg.timestamp),
+              settings: {
+                charsPerSecond: replyPersona.charsPerSecond,
+                maxReplyLatencyMs: replyPersona.maxReplyLatencyMs,
+                readReceipts: replyPersona.readReceipts,
+                simulateTypingDelay: replyPersona.simulateTypingDelay
+              }
+            });
+            const typingDelays = pacingDelays(bubbles, pacing);
+            logEvent('info', 'auto_reply_started', { bubbles: bubbles.length, pacingMs: pacing.totalMs });
 
             // WA-015: commit every bubble durably as one batch BEFORE the first dispatch.
             // A crash mid-replay resumes from the ledger instead of re-splitting, and the
@@ -469,18 +486,25 @@ export async function createFableWhatsAppAgent(options: {
               chatId: fusedMsg.chatId,
               text: bubble.text,
               replyToMessageId: i === 0 ? fusedMsg.id : undefined,
-              simulatedDelayMs: bubble.simulatedDelayMs,
+              simulatedDelayMs: typingDelays[i] ?? bubble.simulatedDelayMs,
               policyRevision: moderatorAgent.getPolicy().version
             })));
 
-            for (const part of batch) {
-              const deliveryResult = await sendIntents.dispatch(part.intent.id);
-              if (!['accepted', 'delivered', 'read'].includes(deliveryResult.intent.state)) {
-                logEvent('warn', 'reply_bubbles_stopped', { state: deliveryResult.intent.state });
-                break;
+            await sendIntents.withLiveBatch(batch, async () => {
+              for (const [index, part] of batch.entries()) {
+                if (part.intent.state === 'queued') {
+                  const pause = index === 0 ? pacing.thinkMs
+                    : batch[index - 1]?.intent.state === 'queued' ? pacing.bubbles[index - 1]?.gapMs ?? 0 : 0;
+                  if (pause > 0) await Bun.sleep(pause);
+                }
+                const deliveryResult = await sendIntents.dispatch(part.intent.id);
+                if (!['accepted', 'delivered', 'read'].includes(deliveryResult.intent.state)) {
+                  logEvent('warn', 'reply_bubbles_stopped', { state: deliveryResult.intent.state });
+                  break;
+                }
+                sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
               }
-              sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
-            }
+            });
           });
         }
 
@@ -897,6 +921,22 @@ export async function createFableWhatsAppAgent(options: {
     verifyTemplateEligibility: metaClient && options.proactiveEligibility
       ? verifyProactiveTemplateAuthorization
       : undefined,
+    prepareText: async (intent, inboundId) => {
+      const readReceipts = moderatorAgent.getPersona().readReceipts !== false;
+      const typingMs = Math.max(0, intent.simulatedDelayMs ?? 0);
+      if (metaClient) {
+        const startedAt = Date.now();
+        // Meta's typing indicator necessarily marks the inbound read, so respect the owner's privacy switch.
+        if (readReceipts) {
+          if (typingMs > 0) await metaClient.sendTypingIndicator(inboundId);
+          else if (intent.batchOrdinal === 0) await metaClient.markRead(inboundId);
+        }
+        const remaining = Math.max(0, typingMs - (Date.now() - startedAt));
+        if (remaining > 0) await Bun.sleep(remaining);
+      } else if (readReceipts && intent.batchOrdinal === 0 && whatsappClient) {
+        await whatsappClient.markRead(intent.chatId, inboundId);
+      }
+    },
     sendText: (chatId, text, sendOptions) => {
       if (!metaClient) {
         if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');

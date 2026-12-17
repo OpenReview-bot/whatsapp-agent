@@ -42,7 +42,7 @@ import type { CapabilityEngine } from '../agent/capabilities-api';
 import { executeApprovedPlannerAction, PLANNER_DRAFT_SERVER } from '../agent/bounded-planner';
 import { executeApprovedHarnessTool } from '../agent/approved-tool-execution';
 import { createMcpHttpHandler, registerMcpHttpRoute, type McpHttpRouteDeps } from '../mcp/http-endpoint';
-import type { RuntimeReadMcpHandler } from './runtime-attach';
+import { runtimeAttachAllowedTools, type RuntimeReadMcpHandler } from './runtime-attach';
 import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
 import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
 import { registerCeoExecutiveSettingsRoutes } from './team-coordinator-executive-routes';
@@ -1071,6 +1071,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
   });
 
   // Drafts
+  const toolApprovalsInFlight = new Set<string>();
+
   app.get('/api/drafts', (c) => {
     const drafts = deps.memoryStore.getPendingDrafts();
     return c.json({ drafts });
@@ -1093,40 +1095,44 @@ export function createApiServer(deps: ApiDependencies): Hono {
       (body.asVoice !== undefined ? Boolean(body.asVoice) : Boolean(draft.sendAsVoiceNote));
 
     if (draft.toolCall && draft.status === 'pending') {
-      // #447: a held customer-lane planner write executes through the planner's
-      // journaled registry, never the external MCP manager. Fail-closed: an
-      // unconfirmed outcome leaves the draft pending and sends nothing.
-      if (draft.toolCall.serverName === PLANNER_DRAFT_SERVER) {
-        if (!deps.capabilities?.planner) {
-          return c.json({ error: 'Planner is not configured to execute the held action' }, 503);
+      // #200 review: the send ledger already makes a repeated approval idempotent, but the tool call
+      // sits before it, so two approvals arriving together ran a side-effecting tool twice. One runtime
+      // serves one data directory, so the approvals in flight for a draft are enough to run it once.
+      if (toolApprovalsInFlight.has(draftId)) return c.json({ error: 'Draft approval is already running' }, 409);
+      toolApprovalsInFlight.add(draftId);
+      try {
+        // #439: harness tool drafts execute through the tool registry in the owner
+        // lane; only external MCP drafts go to the MCP client manager.
+        if (draft.toolCall.serverName === PLANNER_DRAFT_SERVER) {
+          if (!deps.capabilities?.planner) return c.json({ error: 'Planner is not configured to execute the held action' }, 503);
+          try {
+            const executed = await executeApprovedPlannerAction(deps.capabilities.planner, draft);
+            if (!replyText.trim()) replyText = executed.followUpText;
+          } catch (err) {
+            return c.json({ error: err instanceof Error ? err.message : 'Held planner action failed' }, 502);
+          }
+        } else if (draft.toolCall.serverName === 'harness') {
+          if (!deps.capabilities?.registry) {
+            return c.json({ error: 'Harness tool registry is not configured to execute tool draft' }, 503);
+          }
+          const harnessResult = await executeApprovedHarnessTool(deps.capabilities.registry, draft.toolCall, draftId);
+          if (!harnessResult.ok) {
+            return c.json({ error: harnessResult.error || 'Harness tool execution failed' }, 502);
+          }
+        } else {
+          if (!deps.mcpClientManager) {
+            return c.json({ error: 'External MCP client manager is not configured to execute tool draft' }, 503);
+          }
+          const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
+          if (!toolResult.ok) {
+            return c.json({ error: toolResult.error || 'External MCP tool execution failed', toolResult }, 502);
+          }
         }
-        try {
-          const executed = await executeApprovedPlannerAction(deps.capabilities.planner, draft);
-          if (!replyText.trim()) replyText = executed.followUpText;
-        } catch (err) {
-          return c.json({ error: err instanceof Error ? err.message : 'Held planner action failed' }, 502);
+        if (!replyText.trim()) {
+          replyText = draft.toolCall.proposedFollowUp?.trim() || `Done — executed ${draft.toolCall.toolName}.`;
         }
-      // #439: harness tool drafts execute through the tool registry in the owner
-      // lane; only external MCP drafts go to the MCP client manager.
-      } else if (draft.toolCall.serverName === 'harness') {
-        if (!deps.capabilities?.registry) {
-          return c.json({ error: 'Harness tool registry is not configured to execute tool draft' }, 503);
-        }
-        const harnessResult = await executeApprovedHarnessTool(deps.capabilities.registry, draft.toolCall, draftId);
-        if (!harnessResult.ok) {
-          return c.json({ error: harnessResult.error || 'Harness tool execution failed' }, 502);
-        }
-      } else {
-        if (!deps.mcpClientManager) {
-          return c.json({ error: 'External MCP client manager is not configured to execute tool draft' }, 503);
-        }
-        const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
-        if (!toolResult.ok) {
-          return c.json({ error: toolResult.error || 'External MCP tool execution failed', toolResult }, 502);
-        }
-      }
-      if (!replyText.trim()) {
-        replyText = draft.toolCall.proposedFollowUp?.trim() || `Done — executed ${draft.toolCall.toolName}.`;
+      } finally {
+        toolApprovalsInFlight.delete(draftId);
       }
     }
 
@@ -1725,7 +1731,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!body || !body.method) {
       return c.json({ error: 'Invalid method configuration' }, 400);
     }
-    funnelEngine.registry.registerMethod(body);
+    try {
+      funnelEngine.registry.registerMethod(body);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'Invalid method configuration' }, 400);
+    }
     return c.json({ status: 'registered', method: body.method });
   });
 
@@ -2005,11 +2015,16 @@ export function createApiServer(deps: ApiDependencies): Hono {
   registerMcpHttpRoute(app, { ...mcpDeps, isAuthorized: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c) });
   // The attach credential grants only core owner reads. Existing read-only annotations
   // also cover model calls, arbitrary SQL and administrative data; they are not grants.
-  deps.registerRuntimeReadMcp?.(createMcpHttpHandler({
+  // #200: an owner who opted into writes gets the two delivery tools as well; everything else stays read-only.
+  const attachHandler = (write: boolean) => createMcpHttpHandler({
     ...mcpDeps,
-    readOnly: true,
-    allowedTools: new Set(['whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_get_messages', 'whatsapp_search_chat_memory']),
-  }));
+    readOnly: !write,
+    runtimeAttached: true,
+    allowedTools: runtimeAttachAllowedTools(write),
+  });
+  const attachReadHandler = attachHandler(false);
+  const attachWriteHandler = attachHandler(true);
+  deps.registerRuntimeReadMcp?.((request, write) => (write ? attachWriteHandler : attachReadHandler)(request));
 
   return app;
 }

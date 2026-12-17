@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { isMetaTemplateName } from '../domain/meta-template-name';
+import { checkOutboundUrl } from '../security/ssrf-guard';
 import {
   ambiguousAcceptanceExplanation,
   explainMetaError,
@@ -328,7 +329,8 @@ function validateMediaSource(source: unknown): MetaCloudMediaSource {
     throw new TypeError('Unsupported template parameter');
   }
   const { link, id, filename } = source;
-  const hasLink = typeof link === 'string' && /^https:\/\/\S{1,2040}$/.test(link);
+  const hasLink = typeof link === 'string' && link.length <= 2048 &&
+    checkOutboundUrl(link, { allowPrivate: false }).ok;
   const hasId = typeof id === 'string' && id.trim().length > 0 && id.length <= 256;
   if (!hasLink && !hasId) {
     throw new TypeError('Unsupported template parameter');
@@ -487,8 +489,12 @@ export class MetaCloudApi {
     if (!['image', 'video', 'document', 'audio'].includes(request.kind)) {
       throw new TypeError('Unsupported Meta rich media kind');
     }
-    if (typeof request.mediaUrl !== 'string' || !/^https:\/\/\S{1,2040}$/.test(request.mediaUrl)) {
-      throw new TypeError('Meta rich media requires an https:// URL');
+    // The link is fetched by Meta, not by this server, but it is still
+    // caller-influenced outbound data: require a public HTTPS URL with
+    // no credentials and no private/internal literal host.
+    if (typeof request.mediaUrl !== 'string' || request.mediaUrl.length > 2048 ||
+        !checkOutboundUrl(request.mediaUrl, { allowPrivate: false }).ok) {
+      throw new TypeError('Meta rich media requires a public https:// URL');
     }
     const mediaBody: Record<string, unknown> = { link: request.mediaUrl };
     if (request.kind !== 'audio' && typeof request.caption === 'string' && request.caption.trim()) {
@@ -617,6 +623,42 @@ export class MetaCloudApi {
   }
 
   /**
+   * #331: mark the customer's message read before the reply. Meta answers with a plain success body
+   * rather than a message id, and a failure here must never hold the reply, so this reports a boolean.
+   */
+  async markRead(messageId: string): Promise<boolean> {
+    if (typeof messageId !== 'string' || !META_MESSAGE_ID.test(messageId)) return false;
+    return this.post({ messaging_product: 'whatsapp', status: 'read', message_id: messageId });
+  }
+
+  /**
+   * #331: mark the inbound message read and show typing. Meta expires it after 25 seconds or when the
+   * message is sent, so the caller asks for it per bubble rather than once per turn.
+   */
+  async sendTypingIndicator(messageId: string): Promise<boolean> {
+    if (typeof messageId !== 'string' || !META_MESSAGE_ID.test(messageId)) return false;
+    return this.post({ messaging_product: 'whatsapp', status: 'read', message_id: messageId, typing_indicator: { type: 'text' } });
+  }
+
+  /** A best-effort control call: the reply does not depend on it, so a failure is reported, not thrown. */
+  private async post(body: unknown): Promise<boolean> {
+    const { graphVersion, phoneNumberId, accessToken } = this.options.config;
+    const url = `https://graph.facebook.com/${graphVersion}/${phoneNumberId}/messages`;
+    try {
+      const response = await this.fetcher(url, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000)
+      });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * #417: lists the WABA's message templates for lifecycle sync. Pagination
    * follows the opaque cursor on this same endpoint; the provider's
    * paging.next URL is never followed, so the access token only ever goes
@@ -685,6 +727,8 @@ export class MetaCloudApi {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify(body),
+        // The bearer token must never bounce to another host.
+        redirect: 'error',
         signal: AbortSignal.timeout(20_000)
       });
     } catch {
@@ -757,7 +801,8 @@ export class MetaCloudApi {
     } catch {
       throw new MetaCloudMediaError('Meta media lookup returned no usable URL', 'invalid');
     }
-    if (mediaUrl.protocol !== 'https:' || !isMetaMediaHost(mediaUrl.hostname)) {
+    if (mediaUrl.protocol !== 'https:' || mediaUrl.username || mediaUrl.password ||
+        !isMetaMediaHost(mediaUrl.hostname)) {
       throw new MetaCloudMediaError('Meta media URL is not on a Meta host', 'invalid');
     }
     let download: Response;

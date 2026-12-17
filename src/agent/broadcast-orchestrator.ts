@@ -32,6 +32,13 @@ import {
   validateTemplateVariableValues,
 } from '../domain/template-variables';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
+import {
+  checkOutboundUrl,
+  checkOutboundUrlDeliverable,
+  guardedFetch,
+  readBodyCapped,
+  type DnsLookup,
+} from '../security/ssrf-guard';
 import { MetaCloudNotSentError, MetaCloudTransportError, type MetaCloudApi, type MetaCloudTemplateComponent } from '../transport/meta-cloud-api';
 import { metaRetryDecision } from '../transport/meta-error';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
@@ -71,6 +78,10 @@ export interface BroadcastOrchestratorDeps {
   publish?: (event: 'broadcast_updated' | 'broadcast_recipient_updated', data: unknown) => void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** SSRF guard seams for broadcast media URLs (tests); production uses pinned DNS-validated fetch. */
+  mediaFetchImpl?: typeof fetch;
+  mediaLookupImpl?: DnsLookup;
+  mediaAllowPrivate?: boolean;
 }
 
 function isWithinQuietHours(pacing: BroadcastPacingConfig, now: number): boolean {
@@ -251,6 +262,8 @@ export class BroadcastOrchestrator {
     if (input.richContent.compositionMode && (input.transport === 'meta-cloud' || (input.transport !== 'baileys' && this.deps.defaultTransport === 'meta-cloud'))) throw new Error('Studio requires verified Meta template consent integration before enabling Meta transport');
     if (input.richContent.compositionMode && input.richContent.kind === 'template') throw new Error('Studio does not support unverified templates');
     if (input.richContent.compositionMode && input.followUp?.enabled) throw new Error('Studio follow-ups require a new reviewed campaign');
+    this.assertMediaUrlLiteral(input.richContent.mediaUrl);
+    this.assertMediaUrlLiteral(input.richContent.templateHeaderMediaUrl);
     const approvalMode: BroadcastApprovalMode = input.approvalMode ?? 'preview_approve';
     const transport: BroadcastTransport = input.transport ?? 'auto';
     const followUp: BroadcastFollowUpConfig = {
@@ -599,19 +612,65 @@ export class BroadcastOrchestrator {
     throw new Error('No WhatsApp transport is configured');
   }
 
+  private mediaGuardOptions(): { allowPrivate: boolean; lookupImpl?: DnsLookup; fetchImpl?: typeof fetch } {
+    return {
+      allowPrivate: this.deps.mediaAllowPrivate ?? process.env.NODE_ENV === 'test',
+      lookupImpl: this.deps.mediaLookupImpl,
+      fetchImpl: this.deps.mediaFetchImpl,
+    };
+  }
+
+  /** Fail fast at campaign creation: media links must be public HTTPS without credentials. */
+  private assertMediaUrlLiteral(url: string | undefined): void {
+    if (!url) return;
+    const check = checkOutboundUrl(url, { allowPrivate: this.mediaGuardOptions().allowPrivate });
+    if (!check.ok) throw new Error(`Broadcast media URL rejected: ${check.message}`);
+  }
+
+  /** Send-time DNS deliverability check for media links handed to Meta (Meta resolves independently). */
+  private async assertMediaUrlDeliverable(url: string): Promise<void> {
+    const { allowPrivate, lookupImpl } = this.mediaGuardOptions();
+    const check = await checkOutboundUrlDeliverable(url, { allowPrivate, lookupImpl });
+    if (!check.ok) throw new Error(`Broadcast media URL rejected: ${check.message}`);
+  }
+
   private async resolveMediaBuffer(content: BroadcastRichContent): Promise<Buffer> {
     if (content.mediaBase64) {
       const cleaned = content.mediaBase64.includes(',') ? (content.mediaBase64.split(',')[1] ?? '') : content.mediaBase64;
       return Buffer.from(cleaned, 'base64');
     }
     if (content.mediaUrl) {
-      const res = await fetch(content.mediaUrl, { signal: AbortSignal.timeout(15_000) });
-      if (!res.ok) throw new Error(`Failed to fetch media URL (HTTP ${res.status})`);
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.byteLength > MAX_MEDIA_FETCH_BYTES) {
+      // The media URL is caller/agent-influenced and this server fetches
+      // it: run the SSRF guard (public HTTPS, DNS-validated, pinned
+      // connect, bounded cross-origin GET redirects re-validated per
+      // hop) and enforce the size cap during transfer, not after.
+      const { allowPrivate, lookupImpl, fetchImpl } = this.mediaGuardOptions();
+      const res = await guardedFetch(
+        content.mediaUrl,
+        { method: 'GET', headers: { Accept: '*/*' } },
+        {
+          surface: 'broadcast-media',
+          allowPrivate,
+          lookupImpl,
+          fetchImpl,
+          redirectPolicy: 'media',
+          maxRedirects: 5,
+          timeoutMs: 15_000,
+        },
+      );
+      if (!res.ok) throw new Error(`Failed to fetch media URL: ${res.message}`);
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(`Failed to fetch media URL (HTTP ${res.status})`);
+      }
+      const declared = Number(res.headers.get('content-length'));
+      if (Number.isFinite(declared) && declared > MAX_MEDIA_FETCH_BYTES) {
         throw new Error('Media exceeds 16 MB limit');
       }
-      return buf;
+      try {
+        return await readBodyCapped(res.body, MAX_MEDIA_FETCH_BYTES);
+      } catch {
+        throw new Error('Media exceeds 16 MB limit');
+      }
     }
     throw new Error('Rich media requires mediaBase64 or mediaUrl');
   }
@@ -700,6 +759,7 @@ export class BroadcastOrchestrator {
               : undefined;
       const headerMediaType = richContent.templateHeaderMediaType ?? syncedHeaderMedia;
       if (headerMediaType && richContent.templateHeaderMediaUrl) {
+        await this.assertMediaUrlDeliverable(richContent.templateHeaderMediaUrl);
         const headerParam =
           headerMediaType === 'image'
             ? { type: 'image' as const, image: { link: richContent.templateHeaderMediaUrl } }
@@ -794,6 +854,7 @@ export class BroadcastOrchestrator {
     }
 
     if ((richContent.kind === 'image' || richContent.kind === 'video' || richContent.kind === 'document' || richContent.kind === 'voice_note') && richContent.mediaUrl) {
+      await this.assertMediaUrlDeliverable(richContent.mediaUrl);
       const kind = richContent.kind === 'voice_note' ? 'audio' : richContent.kind;
       const res = await meta.sendRichMedia({
         to: recipient.chatId,
