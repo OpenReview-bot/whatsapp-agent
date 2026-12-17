@@ -31,6 +31,8 @@ import { ModeratorAgent } from './ai/moderator-agent';
 import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
+import { deliverBubbles } from './domain/bubble-delivery';
+import type { DecisionResult } from './agent/turn-coordinator';
 import { planReplyBubbles } from './domain/reply-pacing';
 import { pacingDelays, planPacing } from './domain/pacing-plan';
 import { MemoryStore } from './domain/memory-store';
@@ -415,213 +417,218 @@ export async function createFableWhatsAppAgent(options: {
       }
 
       try {
-        // #334: the burst size is what the reply shape needs; the fused text alone hides it.
-        const result = await coordinator.processInboundMessage(fusedMsg, {
-          automation: automationSignal,
-          automationReplied: shouldStandDown(automationSignal),
-          burstSize: burst.messages.length
-        });
 
-        // Broadcast thought & reasoning to live UI
-        sse.broadcast('agent_thought', {
-          chatId: fusedMsg.chatId,
-          messageId: fusedMsg.id,
-          decision: result.decision
-        });
-
-        if (result.decision.securityAlert?.detected) {
-          logEvent('warn', 'security_prompt_injection_detected', {
-            chat: hashChatId(fusedMsg.chatId),
-            categories: result.decision.securityAlert.categories.join(',')
-          });
-          sse.broadcast('security_alert', {
+        const inboundLedger = memoryStore.getInboundJobLedger();
+        const answeredIngress = inboundLedger.answeredIngress(fusedMsg.chatId, burst.messages.map((message) => message.id));
+        const deliverDecision = async (result: DecisionResult) => {
+          // Broadcast thought & reasoning to live UI
+          sse.broadcast('agent_thought', {
             chatId: fusedMsg.chatId,
             messageId: fusedMsg.id,
-            ...result.decision.securityAlert
+            decision: result.decision
           });
-          sse.broadcast('chat_updated', { chatId: fusedMsg.chatId, agentMode: 'human' });
-        }
 
-        if (result.draftCreated) {
-          logEvent('info', 'draft_created', { chat: hashChatId(fusedMsg.chatId) });
-          sse.broadcast('new_draft', result.draftCreated);
-        }
+          if (result.decision.securityAlert?.detected) {
+            logEvent('warn', 'security_prompt_injection_detected', {
+              chat: hashChatId(fusedMsg.chatId),
+              categories: result.decision.securityAlert.categories.join(',')
+            });
+            sse.broadcast('security_alert', {
+              chatId: fusedMsg.chatId,
+              messageId: fusedMsg.id,
+              ...result.decision.securityAlert
+            });
+            sse.broadcast('chat_updated', { chatId: fusedMsg.chatId, agentMode: 'human' });
+          }
 
-        // #415: the stand-down rides the agent_thought decision above; broadcast it
-        // explicitly too so the cockpit can show why no autopilot reply followed.
-        if (result.decision.automationStandDown) {
-          sse.broadcast('automation_standdown', {
-            chatId: fusedMsg.chatId,
-            messageId: fusedMsg.id,
-            ...result.decision.automationStandDown
-          });
-          sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
-        }
+          if (result.draftCreated) {
+            logEvent('info', 'draft_created', { chat: hashChatId(fusedMsg.chatId) });
+            sse.broadcast('new_draft', result.draftCreated);
+          }
 
-        // #333: an acknowledgement can be a reaction with no text; it is delivered on its own.
-        if (result.shouldSendImmediately && (result.decision.replyText || result.decision.suggestedReaction)) {
-          await rateLimiter.enqueue(fusedMsg.chatId, async () => {
-            const capHold = coordinator.checkAutopilotReplyCap(fusedMsg);
-            if (capHold) {
-              if (capHold.draftCreated) sse.broadcast('new_draft', capHold.draftCreated);
-              sse.broadcast('agent_thought', { chatId: fusedMsg.chatId, messageId: fusedMsg.id, decision: capHold.decision });
-              sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
-              return;
-            }
-            const sendIntents = deferredServices.sendIntents;
-            if (!sendIntents) throw new Error('SendIntentService not initialized');
+          // #415: the stand-down rides the agent_thought decision above; broadcast it
+          // explicitly too so the cockpit can show why no autopilot reply followed.
+          if (result.decision.automationStandDown) {
+            sse.broadcast('automation_standdown', {
+              chatId: fusedMsg.chatId,
+              messageId: fusedMsg.id,
+              ...result.decision.automationStandDown
+            });
+            sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+          }
 
-            // 1. #329: the reaction is a ledgered send; it is recorded only after the transport accepted it.
-            const emoji = result.decision.suggestedReaction;
-            // #333: true only when the ledger proves the reaction never left; an uncertain send may have arrived.
-            let reactionNotSent = false;
-            if (emoji) {
-              try {
-                const reaction = await sendIntents.sendReaction({
+          // #333: an acknowledgement can be a reaction with no text; it is delivered on its own.
+          if (result.shouldSendImmediately && (result.decision.replyText || result.decision.suggestedReaction)) {
+            await rateLimiter.enqueue(fusedMsg.chatId, async () => {
+              const capHold = coordinator.checkAutopilotReplyCap(fusedMsg);
+              if (capHold) {
+                if (capHold.draftCreated) sse.broadcast('new_draft', capHold.draftCreated);
+                sse.broadcast('agent_thought', { chatId: fusedMsg.chatId, messageId: fusedMsg.id, decision: capHold.decision });
+                sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+                return;
+              }
+              const sendIntents = deferredServices.sendIntents;
+              if (!sendIntents) throw new Error('SendIntentService not initialized');
+
+              // 1. #329: the reaction is a ledgered send; it is recorded only after the transport accepted it.
+              const emoji = result.decision.suggestedReaction;
+              // #333: true only when the ledger proves the reaction never left; an uncertain send may have arrived.
+              let reactionNotSent = false;
+              if (emoji) {
+                try {
+                  const reaction = await sendIntents.sendReaction({
+                    sourceKind: 'autopilot',
+                    sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:reaction`,
+                    sourceRevision: 1,
+                    actionKind: 'reaction',
+                    chatId: fusedMsg.chatId,
+                    text: emoji,
+                    replyToMessageId: fusedMsg.id,
+                    policyRevision: moderatorAgent.getPolicy().version
+                  });
+                  reactionNotSent = reaction.intent.state === 'failed';
+                  if (reaction.intent.state !== 'accepted') {
+                    logEvent('warn', 'reaction_delivery_pending', { state: reaction.intent.state });
+                  }
+                } catch (err) {
+                  reactionNotSent = true;
+                  logEvent('warn', 'reaction_delivery_failed', { error: describeError(err) });
+                }
+              }
+
+              // #333: an acknowledgement whose reaction could not be delivered is answered in a few words.
+              const replyText = result.decision.replyText
+                ?? (reactionNotSent ? result.decision.acknowledgement?.fallbackText ?? '' : '');
+              if (!replyText) {
+                sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+                return;
+              }
+
+              // 2. Decide between Voice Note (PTT) vs Split Text Bubbles
+              if (result.decision.sendAsVoiceNote && voiceTransportReady) {
+                const voiceResult = await sendIntents.sendVoice({
                   sourceKind: 'autopilot',
-                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:reaction`,
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:voice`,
                   sourceRevision: 1,
-                  actionKind: 'reaction',
+                  actionKind: 'voice',
                   chatId: fusedMsg.chatId,
-                  text: emoji,
+                  text: replyText,
                   replyToMessageId: fusedMsg.id,
                   policyRevision: moderatorAgent.getPolicy().version
                 });
-                reactionNotSent = reaction.intent.state === 'failed';
-                if (reaction.intent.state !== 'accepted') {
-                  logEvent('warn', 'reaction_delivery_pending', { state: reaction.intent.state });
+                if (voiceResult.intent.state !== 'accepted') {
+                  logEvent('warn', 'voice_delivery_pending', { state: voiceResult.intent.state });
                 }
-              } catch (err) {
-                reactionNotSent = true;
-                logEvent('warn', 'reaction_delivery_failed', { error: describeError(err) });
+                sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+                return;
               }
-            }
 
-            // #333: an acknowledgement whose reaction could not be delivered is answered in a few words.
-            const replyText = result.decision.replyText
-              ?? (reactionNotSent ? result.decision.acknowledgement?.fallbackText ?? '' : '');
-            if (!replyText) {
-              sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
-              return;
-            }
-
-            // 2. Decide between Voice Note (PTT) vs Split Text Bubbles
-            if (result.decision.sendAsVoiceNote && voiceTransportReady) {
-              const voiceResult = await sendIntents.sendVoice({
-                sourceKind: 'autopilot',
-                sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:voice`,
-                sourceRevision: 1,
-                actionKind: 'voice',
-                chatId: fusedMsg.chatId,
-                text: replyText,
-                replyToMessageId: fusedMsg.id,
-                policyRevision: moderatorAgent.getPolicy().version
+              // Natural multi-bubble human splitting for text replies
+              const replyPersona = moderatorAgent.getPersona();
+              const bubbles = planReplyBubbles(replyText, replyPersona, fusedMsg.id);
+              // #331: one timeline for the turn. The model's own time counts toward the think pause, the
+              // typing wait per bubble comes from the plan, and the whole thing stays under the owner's
+              // ceiling. The customer's message is marked read before the first indicator.
+              const pacing = planPacing({
+                inboundChars: (fusedMsg.text ?? '').length,
+                bubbles: bubbles.map((bubble) => ({ chars: bubble.text.length })),
+                elapsedSinceBurstMs: Math.max(0, Date.now() - fusedMsg.timestamp),
+                settings: {
+                  charsPerSecond: replyPersona.charsPerSecond,
+                  maxReplyLatencyMs: replyPersona.maxReplyLatencyMs,
+                  readReceipts: replyPersona.readReceipts,
+                  simulateTypingDelay: replyPersona.simulateTypingDelay
+                }
               });
-              if (voiceResult.intent.state !== 'accepted') {
-                logEvent('warn', 'voice_delivery_pending', { state: voiceResult.intent.state });
-              }
-              sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
-              return;
-            }
+              const typingDelays = pacingDelays(bubbles, pacing);
+              logEvent('info', 'auto_reply_started', { bubbles: bubbles.length, pacingMs: pacing.totalMs });
 
-            // Natural multi-bubble human splitting for text replies
-            const replyPersona = moderatorAgent.getPersona();
-            const bubbles = planReplyBubbles(replyText, replyPersona, fusedMsg.id);
-            // #331: one timeline for the turn. The model's own time counts toward the think pause, the
-            // typing wait per bubble comes from the plan, and the whole thing stays under the owner's
-            // ceiling. The customer's message is marked read before the first indicator.
-            const pacing = planPacing({
-              inboundChars: (fusedMsg.text ?? '').length,
-              bubbles: bubbles.map((bubble) => ({ chars: bubble.text.length })),
-              elapsedSinceBurstMs: Math.max(0, Date.now() - fusedMsg.timestamp),
-              settings: {
-                charsPerSecond: replyPersona.charsPerSecond,
-                maxReplyLatencyMs: replyPersona.maxReplyLatencyMs,
-                readReceipts: replyPersona.readReceipts,
-                simulateTypingDelay: replyPersona.simulateTypingDelay
-              }
-            });
-            const typingDelays = pacingDelays(bubbles, pacing);
-            logEvent('info', 'auto_reply_started', { bubbles: bubbles.length, pacingMs: pacing.totalMs });
+              // WA-015: commit every bubble durably as one batch BEFORE the first dispatch.
+              // A crash mid-replay resumes from the ledger instead of re-splitting, and the
+              // predecessor gate keeps bubbles strictly ordered across retries.
+              const batch = await sendIntents.createTextBatch(bubbles.map((bubble, i) => ({
+                sourceKind: 'autopilot',
+                sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:part-${i + 1}-of-${bubbles.length}`,
+                sourceRevision: 1,
+                actionKind: 'text' as const,
+                chatId: fusedMsg.chatId,
+                text: bubble.text,
+                replyToMessageId: i === 0 ? fusedMsg.id : undefined,
+                simulatedDelayMs: typingDelays[i] ?? bubble.simulatedDelayMs,
+                answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
+                policyRevision: moderatorAgent.getPolicy().version
+              })));
 
-            // WA-015: commit every bubble durably as one batch BEFORE the first dispatch.
-            // A crash mid-replay resumes from the ledger instead of re-splitting, and the
-            // predecessor gate keeps bubbles strictly ordered across retries.
-            const batch = await sendIntents.createTextBatch(bubbles.map((bubble, i) => ({
-              sourceKind: 'autopilot',
-              sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:part-${i + 1}-of-${bubbles.length}`,
-              sourceRevision: 1,
-              actionKind: 'text' as const,
-              chatId: fusedMsg.chatId,
-              text: bubble.text,
-              replyToMessageId: i === 0 ? fusedMsg.id : undefined,
-              simulatedDelayMs: typingDelays[i] ?? bubble.simulatedDelayMs,
-              policyRevision: moderatorAgent.getPolicy().version
-            })));
+              const delivery = await sendIntents.withLiveBatch(batch, () => deliverBubbles(batch, {
+                dispatch: async (intentId) => {
+                  const index = batch.findIndex((part) => part.intent.id === intentId);
+                  if (batch[index]?.intent.state === 'queued') {
+                    const pause = index === 0 ? pacing.thinkMs
+                      : batch[index - 1]?.intent.state === 'queued' ? pacing.bubbles[index - 1]?.gapMs ?? 0 : 0;
+                    if (pause > 0) await Bun.sleep(pause);
+                  }
+                  return sendIntents.dispatch(intentId);
+                },
+                supersede: (intentId, reason) => memoryStore.getSendLedger().supersede(intentId, reason) !== undefined,
+                onAccepted: () => sse.broadcast('chat_updated', { chatId: fusedMsg.chatId }),
+              }));
+              const bubblesAccepted = delivery.sent.length === batch.length;
+              if (delivery.stoppedAt) logEvent('warn', 'reply_bubbles_stopped', { state: delivery.stoppedAt });
 
-            let bubblesAccepted = true;
-            await sendIntents.withLiveBatch(batch, async () => {
-              for (const [index, part] of batch.entries()) {
-                if (part.intent.state === 'queued') {
-                  const pause = index === 0 ? pacing.thinkMs
-                    : batch[index - 1]?.intent.state === 'queued' ? pacing.bubbles[index - 1]?.gapMs ?? 0 : 0;
-                  if (pause > 0) await Bun.sleep(pause);
-                }
-                const deliveryResult = await sendIntents.dispatch(part.intent.id);
-                if (!['accepted', 'delivered', 'read'].includes(deliveryResult.intent.state)) {
-                  logEvent('warn', 'reply_bubbles_stopped', { state: deliveryResult.intent.state });
-                  bubblesAccepted = false;
-                  break;
+              // #464: product media follows the text it belongs to — cover photo
+              // first, then the owner-approved voice presentation. Each is its
+              // own ledgered send; a media failure never unsends the reply.
+              if (bubblesAccepted && result.decision.mediaAttachments?.length) {
+                for (const attachment of result.decision.mediaAttachments) {
+                  if (replyPersona.cancelOnNewMessage !== 'never' && answeredIngress > 0 &&
+                      inboundLedger.latestIngress(fusedMsg.chatId) > answeredIngress) break;
+                  try {
+                    if (attachment.kind === 'image') {
+                      if (!whatsappClient || metaClient) continue;
+                      const imageResult = await sendIntents.sendImage({
+                        sourceKind: 'autopilot',
+                        sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:product-image-${attachment.sku ?? 'item'}`,
+                        sourceRevision: 1,
+                        actionKind: 'image',
+                        chatId: fusedMsg.chatId,
+                        text: attachment.caption ?? '',
+                        mediaUrl: attachment.url,
+                        replyToMessageId: fusedMsg.id,
+                        policyRevision: moderatorAgent.getPolicy().version
+                      });
+                      if (imageResult.intent.state !== 'accepted') {
+                        logEvent('warn', 'product_image_delivery_pending', { state: imageResult.intent.state });
+                      }
+                    } else if (voiceTransportReady) {
+                      const voiceResult = await sendIntents.sendVoice({
+                        sourceKind: 'autopilot',
+                        sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:product-presentation-${attachment.sku ?? 'item'}`,
+                        sourceRevision: 1,
+                        actionKind: 'voice',
+                        chatId: fusedMsg.chatId,
+                        text: attachment.text,
+                        replyToMessageId: fusedMsg.id,
+                        policyRevision: moderatorAgent.getPolicy().version
+                      });
+                      if (voiceResult.intent.state !== 'accepted') {
+                        logEvent('warn', 'product_presentation_delivery_pending', { state: voiceResult.intent.state });
+                      }
+                    }
+                  } catch (err) {
+                    logEvent('warn', 'product_media_delivery_failed', { error: describeError(err) });
+                  }
                 }
                 sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
               }
             });
+          }
 
-            // #464: product media follows the text it belongs to — cover photo
-            // first, then the owner-approved voice presentation. Each is its
-            // own ledgered send; a media failure never unsends the reply.
-            if (bubblesAccepted && result.decision.mediaAttachments?.length) {
-              for (const attachment of result.decision.mediaAttachments) {
-                try {
-                  if (attachment.kind === 'image') {
-                    if (!whatsappClient || metaClient) continue;
-                    const imageResult = await sendIntents.sendImage({
-                      sourceKind: 'autopilot',
-                      sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:product-image-${attachment.sku ?? 'item'}`,
-                      sourceRevision: 1,
-                      actionKind: 'image',
-                      chatId: fusedMsg.chatId,
-                      text: attachment.caption ?? '',
-                      mediaUrl: attachment.url,
-                      replyToMessageId: fusedMsg.id,
-                      policyRevision: moderatorAgent.getPolicy().version
-                    });
-                    if (imageResult.intent.state !== 'accepted') {
-                      logEvent('warn', 'product_image_delivery_pending', { state: imageResult.intent.state });
-                    }
-                  } else if (voiceTransportReady) {
-                    const voiceResult = await sendIntents.sendVoice({
-                      sourceKind: 'autopilot',
-                      sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:product-presentation-${attachment.sku ?? 'item'}`,
-                      sourceRevision: 1,
-                      actionKind: 'voice',
-                      chatId: fusedMsg.chatId,
-                      text: attachment.text,
-                      replyToMessageId: fusedMsg.id,
-                      policyRevision: moderatorAgent.getPolicy().version
-                    });
-                    if (voiceResult.intent.state !== 'accepted') {
-                      logEvent('warn', 'product_presentation_delivery_pending', { state: voiceResult.intent.state });
-                    }
-                  }
-                } catch (err) {
-                  logEvent('warn', 'product_media_delivery_failed', { error: describeError(err) });
-                }
-              }
-              sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
-            }
-          });
-        }
+        };
+        const result = await coordinator.processInboundMessage(fusedMsg, {
+          automation: automationSignal,
+          automationReplied: shouldStandDown(automationSignal),
+          burstSize: burst.messages.length
+        }, deliverDecision);
 
         // WA-005: the turn's durable jobs are done once the decision executed.
         // A fail-closed rejection means the turn NEVER processed: release the
@@ -1174,6 +1181,7 @@ export async function createFableWhatsAppAgent(options: {
   const sendIntents = new SendIntentService({
     memoryStore,
     diagnostics,
+    cancelOnNewMessage: () => moderatorAgent.getPersona().cancelOnNewMessage,
     brandId: recipientDirectory ? brandId : undefined,
     recipientDirectory,
     sendTemplate: metaClient ? (request) => metaClient.sendTemplate(request) : undefined,
@@ -1192,8 +1200,11 @@ export async function createFableWhatsAppAgent(options: {
         }
         const remaining = Math.max(0, typingMs - (Date.now() - startedAt));
         if (remaining > 0) await Bun.sleep(remaining);
-      } else if (readReceipts && intent.batchOrdinal === 0 && whatsappClient) {
-        await whatsappClient.markRead(intent.chatId, inboundId);
+      } else {
+        if (readReceipts && intent.batchOrdinal === 0 && whatsappClient) {
+          await whatsappClient.markRead(intent.chatId, inboundId);
+        }
+        if (typingMs > 0) await Bun.sleep(typingMs);
       }
     },
     sendText: (chatId, text, sendOptions) => {

@@ -137,6 +137,7 @@ export class SendIntentService {
     random?: () => number;
     publish?: (event: 'new_message' | 'send_intent' | 'message_reaction', data: unknown) => void;
     outboundLimits?: OutboundLimits;
+    cancelOnNewMessage?: () => 'remaining_bubbles' | 'never' | undefined;
   }) {
     this.limits = options.outboundLimits ?? outboundLimitsFromEnv();
     this.maxAttempts = Math.max(1, Math.min(10, options.maxAttempts ?? 3));
@@ -345,6 +346,13 @@ export class SendIntentService {
     return false;
   }
 
+  private hasNewerInbound(intent: SendIntent): boolean {
+    if (intent.sourceKind !== 'autopilot' || !intent.batchOrdinal ||
+        this.options.cancelOnNewMessage?.() === 'never') return false;
+    const jobs = this.options.memoryStore.getInboundJobLedger();
+    return intent.answeredIngress !== undefined && jobs.latestIngress(intent.chatId) > intent.answeredIngress;
+  }
+
   async dispatch(id: string, now = Date.now()): Promise<SendResult> {
     const ledger = this.options.memoryStore.getSendLedger();
     const current = ledger.getIntent(id);
@@ -356,6 +364,15 @@ export class SendIntentService {
     // because a partial reply must not arrive out of order after a permanent gap.
     const predecessor = ledger.batchPredecessor(id);
     if (predecessor) {
+      // #332: the retry scanner must obey the same cancellation rule as live delivery.
+      // Use the persisted first bubble's inbound anchor, not a process-local timestamp.
+      if (current.sourceKind === 'autopilot') {
+        if (predecessor.state === 'superseded' || this.hasNewerInbound(current)) {
+          const stopped = ledger.supersede(id, 'superseded_by_newer_inbound', now);
+          if (stopped) this.notify(stopped);
+          return this.result(stopped ?? this.requireIntent(id));
+        }
+      }
       if (predecessor.state === 'failed') {
         const stopped = ledger.failQueued(id, 'predecessor_failed', now);
         if (stopped) this.notify(stopped);
@@ -447,10 +464,14 @@ export class SendIntentService {
           eligibility: { optedInAtMs: policy.optedInAtMs, approvedTemplate: true }
         });
       } else {
-        // The first durable bubble retains the inbound anchor; accepted parts never reach this path again.
-        if (intent.sourceKind === 'autopilot' && intent.batchId && this.options.prepareText) {
-          const inboundId = ledger.batchFirst(intent.id)?.replyToMessageId;
-          if (inboundId) await this.options.prepareText(intent, inboundId);
+        const inboundId = intent.sourceKind === 'autopilot' && intent.batchId
+          ? ledger.batchFirst(intent.id)?.replyToMessageId : undefined;
+        const preparedText = Boolean(inboundId && this.options.prepareText);
+        if (inboundId && this.options.prepareText) await this.options.prepareText(intent, inboundId);
+        if (this.hasNewerInbound(intent)) {
+          const stopped = ledger.supersedePreparing(intent.id, attempt.id);
+          if (stopped) this.notify(stopped);
+          return this.result(stopped ?? this.requireIntent(intent.id));
         }
         const destination = intent.sourceKind === 'team' ? intent.chatId : this.destinationFor(intent);
         if (!this.fenceNetworkStart(intent.id, attempt.id)) {
@@ -460,7 +481,7 @@ export class SendIntentService {
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendText(destination, intent.text, {
           replyToMessageId: intent.replyToMessageId,
-          simulatedDelayMs: intent.simulatedDelayMs
+          simulatedDelayMs: preparedText ? undefined : intent.simulatedDelayMs
         });
       }
       if (!sent.messageId) throw new Error('Transport acceptance did not include a native message ID');

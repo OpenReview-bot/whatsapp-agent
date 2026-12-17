@@ -426,6 +426,7 @@ export interface ModeratorPersona {
   reactions?: 'on' | 'off';
   /** #333: answer thanks, "تمام", "ثواني" and friendly emoji without a model call; off by default. */
   acknowledgements?: AcknowledgementPreference;
+
   /**
    * #335: what to do with assistant-style register. 'off' checks nothing, 'report' records the findings
    * on the decision and the draft, 'fix' also applies the safe edits. Default 'report'.
@@ -439,6 +440,8 @@ export interface ModeratorPersona {
   readReceipts?: boolean;
   /** #321: the always-on core, at most seven short lines; defaults live in domain/constitution. */
   constitution?: string[];
+  /** #332: whether a newer customer message withdraws the rest of a multi-bubble reply; default is yes. */
+  cancelOnNewMessage?: 'remaining_bubbles' | 'never';
 }
 
 export type RegisterCheckMode = 'off' | 'report' | 'fix';
