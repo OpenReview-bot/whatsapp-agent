@@ -1117,7 +1117,7 @@ export class MetaCloudApi {
     const archive = this.options.archive;
     if (!archive) return 'skipped';
     const row = archive.get(id);
-    if (!row || row.provider !== 'meta-cloud' || row.status === 'processed' || row.truncated) return 'skipped';
+    if (!row || row.provider !== 'meta-cloud' || row.status === 'processed' || row.truncated || !row.rawBody) return 'skipped';
     const configuredWaba = this.options.config.businessAccountId;
     if (!configuredWaba) return 'skipped';
     const now = this.now();
