@@ -84,3 +84,17 @@ bun run build
 ```
 
 The Meta integration tests use fake network responses and signed webhook fixtures. Before a real Meta deployment, validate account onboarding, template approval, app-secret rotation, webhook retries, provider rate limits, business data evidence and recoverable shutdown in a separate test account.
+
+
+### Manual reply buttons and lists
+
+A verified dashboard owner can call `POST /api/chats/:chatId/interactive` with an
+`Idempotency-Key` and a JSON body such as
+`{"payload":{"kind":"buttons","body":"Pick a color","buttons":[{"id":"green","title":"Green"}]}}`.
+List prompts use `kind: "list"`, `buttonLabel`, and `sections[].rows[]`.
+The Meta runtime needs a configured brand, a currently bound direct recipient,
+and signed inbound activity on the same account within 24 hours. Prompts use
+the normal outbound ledger and are never silently sent as plain text.
+A valid tap appears in the owner's conversation history using the originally
+offered label. It does not trigger a workflow, booking, or AI reply. Baileys
+and WhatsApp groups do not support this endpoint.

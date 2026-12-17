@@ -446,7 +446,7 @@ export class SendLedger {
    * Consume only a currently bound, accepted native prompt. Caller supplies the
    * current verified recipient from signed ingress, never a user-provided binding.
    */
-  consumeInteractiveReply(input: InteractiveReplyInput): InteractiveSelection | undefined {
+  consumeInteractiveReply(input: InteractiveReplyInput, record?: (selection: InteractiveSelection) => void): InteractiveSelection | undefined {
     const { recipient, nativePromptId, transportAccountId, providerTimestamp, receivedAt, tap } = input;
     if (!nativePromptId || !/^\d{5,20}$/.test(transportAccountId) ||
         !Number.isSafeInteger(providerTimestamp) || !Number.isSafeInteger(receivedAt) ||
@@ -490,7 +490,9 @@ export class SendLedger {
       if (selection.status !== 'matched') return undefined;
       const claim = this.db.prepare('UPDATE send_intents SET interactive_consumed_at=? WHERE id=? AND interactive_consumed_at IS NULL')
         .run(receivedAt, intent.id);
-      return claim.changes === 1 ? selection : undefined;
+      if (claim.changes !== 1) return undefined;
+      record?.(selection);
+      return selection;
     });
   }
 

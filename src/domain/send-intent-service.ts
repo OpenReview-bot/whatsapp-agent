@@ -1,3 +1,4 @@
+import { renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
 import { decodeStickerBase64 } from '../agent/media-bounds';
 import { randomUUID } from 'node:crypto';
 import type { TeamDeliveryVerifier } from '../agent/team-coordinator/delivery';
@@ -126,6 +127,10 @@ export class SendIntentService {
     sendImage?: SendImage;
     sendSticker?: SendVoice;
     sendReaction?: SendReaction;
+    interactiveTransport?: {
+      accountId: string;
+      send: (to: string, payload: InteractivePayload) => Promise<{ messageId: string }>;
+    };
     sendTemplate?: (input: MetaTemplateTransportRequest) => Promise<{ messageId: string }>;
     verifyTemplateEligibility?: (intent: SendIntent, now: number) => Promise<VerifiedTemplateAuthorization>;
     verifyTeamDelivery?: TeamDeliveryVerifier;
@@ -205,6 +210,25 @@ export class SendIntentService {
     }
     const { intent, created } = this.options.memoryStore.getSendLedger()
       .createIntentWithStatus(this.captureRecipient(input));
+    if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
+  get interactiveAvailable(): boolean {
+    return Boolean(this.options.interactiveTransport && this.options.recipientDirectory && this.options.brandId);
+  }
+
+  async sendOwnerInteractive(input: { chatId: string; sourceId: string; payload: InteractivePayload }): Promise<SendResult> {
+    const transport = this.options.interactiveTransport;
+    if (!transport || !this.interactiveAvailable) throw new Error('Interactive delivery unavailable');
+    const validated = validateInteractivePayload(input.payload);
+    if (!validated.ok) throw new Error('Invalid interactive payload');
+    const ledger = this.options.memoryStore.getSendLedger();
+    const { intent, created } = ledger.createIntentWithStatus(this.captureRecipient({
+      sourceKind: 'ui', sourceId: input.sourceId, sourceRevision: 1, actionKind: 'interactive',
+      text: validated.value.body, chatId: input.chatId, interactive: validated.value,
+      transportAccountId: transport.accountId, policyRevision: 1
+    }));
     if (created) this.observeCreated(intent);
     return this.dispatch(intent.id);
   }
@@ -450,9 +474,17 @@ export class SendIntentService {
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendReaction(destination, intent.replyToMessageId, intent.text);
       } else if (intent.actionKind === 'interactive') {
-        const failed = ledger.failAttempt(intent.id, attempt.id, 'interactive_adapter_unavailable');
-        if (failed) this.notify(failed);
-        return this.result(failed ?? this.requireIntent(intent.id));
+        const transport = this.options.interactiveTransport;
+        if (!this.interactiveAvailable || !transport || !intent.interactive || transport.accountId !== intent.transportAccountId) {
+          const failed = ledger.failAttempt(intent.id, attempt.id, 'interactive_adapter_unavailable');
+          if (failed) this.notify(failed);
+          return this.result(failed ?? this.requireIntent(intent.id));
+        }
+        const destination = this.destinationFor(intent);
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        sent = await transport.send(destination, intent.interactive);
       } else if (intent.actionKind === 'template') {
         const policy = await this.verifyTemplate(intent, Date.now());
         const destination = this.destinationFor(intent);
@@ -515,6 +547,13 @@ export class SendIntentService {
       const explicitPreNetwork = !whatsappCallMayHaveStarted ||
         (typeof error === 'object' && error !== null && 'code' in error &&
           (error.code === 'WHATSAPP_NOT_CONNECTED' || error.code === 'WHATSAPP_NOT_SENT'));
+      if (intent.actionKind === 'interactive' && error instanceof MetaCloudNotSentError && !error.metaError) {
+        const failed = ledger.failAttempt(intent.id, attempt.id, 'interactive_not_sent');
+        if (failed) {
+          this.notify(failed);
+          return this.result(failed);
+        }
+      }
       // #413: a classified Meta explanation refines the outcome. A proven Meta
       // rejection is not ambiguous: permanent rejections (bad token, paused
       // template, unreachable recipient) fail terminally instead of sitting
@@ -714,7 +753,7 @@ export class SendIntentService {
           ? `🎵 [رسالة صوتية صادرة: ${intent.text}]`
           : intent.actionKind === 'template'
             ? `[Meta template: ${intent.template?.name ?? 'approved'}]`
-            : intent.text,
+            : intent.interactive ? renderInteractiveSummary(intent.interactive) : intent.text,
         transcription: intent.actionKind === 'voice' ? intent.text : undefined,
         mediaUrl: intent.actionKind === 'image' ? intent.mediaUrl : undefined,
         timestamp: intent.updatedAt,

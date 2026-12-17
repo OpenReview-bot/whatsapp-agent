@@ -930,8 +930,24 @@ export async function createFableWhatsAppAgent(options: {
       if (event.kind === 'receipt') transportHealth.recordReceipt(receivedAt);
     }
     if (event.kind === 'interactive_reply') {
-      // A verified webhook is not evidence that this chat was offered the choice.
-      // Do not turn the provider title into customer text or run CRM actions here.
+      if (!recipientDirectory || !brandId || isWhatsAppServiceChat(event.chatId)) return;
+      const alias = recipientDirectory.resolve({ brandId, jid: event.chatId });
+      if (alias?.kind !== 'direct' || memoryStore.getMessage(event.chatId, event.nativeMessageId)) return;
+      const recipient = recipientDirectory.bindRecipient({ brandId, jid: event.chatId });
+      let message: ChatMessage | undefined;
+      memoryStore.getSendLedger().consumeInteractiveReply({
+        recipient, transportAccountId: metaConfig.phoneNumberId, nativePromptId: event.quotedMessageId,
+        providerTimestamp: event.timestampMs, receivedAt: Date.now(), tap: event.tap
+      }, (selection) => {
+        const persisted = memoryStore.saveInboundMessageWithJob({
+          id: event.nativeMessageId, chatId: event.chatId, sender: event.chatId, text: selection.selectedTitle,
+          timestamp: event.timestampMs, isFromMe: false, type: 'text', replyToId: event.quotedMessageId
+        }, { createJob: false });
+        if (!persisted.isNew || !persisted.message) throw new Error('Interactive selection could not be persisted');
+        message = persisted.message;
+      });
+      // Advisory conversation history only: do not trigger broadcast, CRM or agent work.
+      if (message) sse.broadcast('new_message', message);
       return;
     }
     if (event.kind === 'unsupported_content') {
@@ -1192,6 +1208,20 @@ export async function createFableWhatsAppAgent(options: {
     cancelOnNewMessage: () => moderatorAgent.getPersona().cancelOnNewMessage,
     brandId: recipientDirectory ? brandId : undefined,
     recipientDirectory,
+    interactiveTransport: metaClient && recipientDirectory && brandId ? {
+      accountId: metaConfig.phoneNumberId,
+      send: (to, payload) => {
+        const ledger = memoryStore.getInboundJobLedger();
+        const now = Date.now();
+        const recent = memoryStore.getMessages(to, 100).find(message => {
+          if (message.isFromMe || message.timestamp <= now - 86_400_000 || message.timestamp > now) return false;
+          const source = ledger.getJob(InboundJobLedger.jobIdFor(to, message.id))?.provenance;
+          return source?.provider === 'meta-cloud' && source.providerMessageId === message.id &&
+            source.transportAccountId === metaConfig.phoneNumberId && source.brandId === brandId;
+        });
+        return metaClient.sendInteractive({ to, payload, lastInboundAtMs: recent?.timestamp ?? 0 });
+      }
+    } : undefined,
     sendTemplate: metaClient ? (request) => metaClient.sendTemplate(request) : undefined,
     verifyTemplateEligibility: metaClient && options.proactiveEligibility
       ? verifyProactiveTemplateAuthorization
