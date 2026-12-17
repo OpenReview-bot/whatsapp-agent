@@ -1,5 +1,6 @@
 import { describeError } from '../observability/safe-log';
 import { automationSignalFromLegacy, planStandDown } from './automation-standdown';
+import { planReplyCapHold } from './reply-cap';
 import type {AgentDecision, AgentDraft, AutomationTurnSignal, ChatMessage} from '../domain/types';
 import type {ModeratorAgent} from '../ai/moderator-agent';
 import type {MemoryStore} from '../domain/memory-store';
@@ -15,7 +16,11 @@ type DecisionResult=Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>
 type CoordinatorDependencies={
   moderator:Pick<ModeratorAgent,'processInboundMessage'>;
   /** saveDraft keeps a held reply for the owner; without it a held reply is only dropped. */
-  memory:Pick<MemoryStore,'getChat'>&Partial<Pick<MemoryStore,'saveDraft'|'getDraft'|'setDraftHold'|'expireHeldDraftsForChat'>>;
+  memory:Pick<MemoryStore,'getChat'>&Partial<Pick<MemoryStore,'saveDraft'|'getDraft'|'setDraftHold'|'expireHeldDraftsForChat'>>
+  /** #416: only the per-chat ledger read the cap needs, so a stub is enough in tests. */
+  &Partial<{getSendLedger:()=>{countAutopilotReplyTurns:(chatId:string,messageId:string,cap:number)=>number}}>;
+  /** #416: owner setting, 0 or absent turns the cap off, which is the default. */
+  autopilotReplyCap?:number;
   operator:Pick<AutonomousOperator,'resolve'>;
   /** Explicit owner opt-in supplied by createInboundPlanner. */
   planner?:Pick<InboundPlanner,'process'>;
@@ -126,6 +131,8 @@ export class AgentTurnCoordinator {
         // Non-executive or failed parse falls through to normal chat handling.
       }
     }
+    const capHold = this.checkAutopilotReplyCap(message);
+    if (capHold) return capHold;
     return this.standDownAfterAutomation(message, await this.processCustomerTurn(message, burstSize), automation);
   }
   /**
@@ -181,6 +188,32 @@ export class AgentTurnCoordinator {
       return {decision:plan.decision,shouldSendImmediately:false};
     }
     return {decision:plan.decision,draftCreated:plan.draft,shouldSendImmediately:false};
+  }
+  /** Also called inside the serialized send queue, since several drafts can be computed before dispatch. */
+  checkAutopilotReplyCap(message: ChatMessage): DecisionResult | undefined {
+    const cap = this.deps.autopilotReplyCap ?? 0;
+    if (!Number.isFinite(cap) || cap <= 0 || message.isFromMe ||
+        (this.deps.memory.getChat(message.chatId)?.agentMode ?? 'autopilot') !== 'autopilot') return undefined;
+    let used: number | null = null;
+    try {
+      used = this.deps.memory.getSendLedger?.().countAutopilotReplyTurns(message.chatId, message.id, cap) ?? null;
+    } catch (err) {
+      logEvent('warn', 'reply_cap_ledger_unavailable', { error: describeError(err) });
+    }
+    const plan = planReplyCapHold(message, { cap, used }, Date.now());
+    if (!plan) return undefined;
+    try {
+      const existing = this.deps.memory.getDraft?.(plan.draft.id);
+      if (existing?.status === 'pending') return { decision: plan.decision, shouldSendImmediately: false, draftCreated: existing };
+      if (!existing && this.deps.memory.saveDraft) {
+        this.deps.memory.expireHeldDraftsForChat?.(message.chatId, plan.draft.id);
+        this.deps.memory.saveDraft(plan.draft);
+        return { decision: plan.decision, shouldSendImmediately: false, draftCreated: plan.draft };
+      }
+    } catch (err) {
+      logEvent('warn', 'reply_cap_draft_save_failed', { error: describeError(err) });
+    }
+    return { decision: plan.decision, shouldSendImmediately: false };
   }
   private async processCustomerTurn(message:ChatMessage,burstSize?:number):Promise<DecisionResult>{
     const activeMode=this.deps.memory.getChat(message.chatId)?.agentMode??'autopilot';

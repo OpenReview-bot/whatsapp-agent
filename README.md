@@ -87,6 +87,7 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `GEMINI_TRANSCRIBE_MODEL` | string | `gemini-3.8-flash` | Voice note audio transcription model (e.g. `gemini-4-hydrogen` or `gemini-4-neon`) |
 | `MAX_MESSAGES_PER_CHAT_PER_MINUTE` | number | `20` | Per-chat outbound cap for every send path (auto, manual, drafts, MCP); refused sends are recorded as `rate_limited` |
 | `AGENT_DASHBOARD_TOKEN` | string | | Secret token (24+ characters) required to access web cockpit |
+| `AGENT_MAX_AUTOPILOT_REPLIES_PER_CHAT` | integer | `0` | Maximum AI reply turns per chat since the last confirmed dashboard reply, within retained ledger history; 0 disables it |
 | `AGENT_DASHBOARD_TRUSTED_PROXY` | string | | Optional exact IPs of controlled immediate proxies for per-client login throttling; proxy must overwrite or append the adjacent client to X-Forwarded-For |
 | `AGENT_ALLOWED_ORIGINS` | string | | Comma-separated allowed origins when running behind a reverse proxy |
 | `AGENT_ALLOWED_HOSTS` | string | | Comma-separated pinned Host values (`host`, `host:port`, `*.domain`); requests with any other non-loopback Host are rejected (DNS-rebinding guard) |

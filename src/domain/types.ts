@@ -328,15 +328,25 @@ export interface AutomationTurnSignal {
 }
 
 /** #415: why a draft is being held instead of sent; #416 reuses this shape for cap handoffs. */
-export interface DraftHold {
-  kind: 'automation_standdown';
-  reason: 'automation_already_replied' | 'automation_dispatch_unknown';
-  disposition: 'dispatched' | 'unknown';
-  ruleIds: string[];
-  heldAt: number;
-  /** Deterministic internal note for the owner; no model call, bounded quote of the inbound. */
-  handoffNote: string;
-}
+export type DraftHold =
+  | {
+    kind: 'automation_standdown';
+    reason: 'automation_already_replied' | 'automation_dispatch_unknown';
+    disposition: 'dispatched' | 'unknown';
+    ruleIds: string[];
+    heldAt: number;
+    /** Deterministic internal note for the owner; no model call, bounded quote of the inbound. */
+    handoffNote: string;
+  }
+  | {
+    /** #416: the conversation reached the owner's autopilot reply cap, so a human takes over. */
+    kind: 'reply_cap';
+    reason: 'autopilot_reply_cap' | 'autopilot_reply_cap_unavailable';
+    used: number | null;
+    cap: number;
+    heldAt: number;
+    handoffNote: string;
+  };
 
 /** #415: why no autopilot reply was sent after an automation reply. */
 export interface AutomationStandDownTrace {

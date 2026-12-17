@@ -606,6 +606,9 @@ export class SendIntentService {
       jid: draft.chatId
     });
     const replyText = text?.trim() || draft.proposedReply;
+    if (draft.hold?.kind === 'reply_cap' && !text?.trim()) {
+      return { created: false };
+    }
     // Text drafts go out as the same WhatsApp bubbles an autopilot reply would ("|||" markers,
     // paragraphs, long replies); a voice note carries the whole reply as one recording.
     const parts = asVoice ? undefined : draftSplitter.split(replyText);
