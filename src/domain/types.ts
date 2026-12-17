@@ -1,3 +1,4 @@
+import type { CustomerTurnState } from './customer-state';
 export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
 export type PolicyEffect = 'allow' | 'require_approval' | 'deny';
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
@@ -184,6 +185,8 @@ export interface AgentDecision {
   styleMetrics?: StyleMetrics;
   /** #322: the checks the model stated before writing the reply. */
   checks?: DecisionChecks;
+  /** #294: what this turn says about the customer, when the model stated it and it parsed. */
+  customerState?: CustomerTurnState;
 }
 
 /** #322: the short structured answers a model gives before it writes the reply. */
