@@ -672,7 +672,9 @@ export class CeoCommandHandler {
       // answer, and a plain reminder the way any reply did before.
       const answered = thread.checkInSentAt !== null
         ? { state: 'replied' as const, etaAt: null, checkInSentAt: null, nextNudgeAt: now + firstInterval }
-        : thread.state === 'pending' || thread.state === 'replied' ? { state: 'replied' as const, nextNudgeAt: null } : {};
+        : thread.state === 'pending' || thread.state === 'replied'
+          ? { state: 'replied' as const, nextNudgeAt: now + firstInterval }
+          : {};
       this.deps.store.updateFollowUpThreadState(thread.id || thread.chatId, { lastEmployeeReplyAt: now, ...answered }, now);
       const text = settings.notifyPolicy === 'all'
         ? verbatim('📩 رد جديد')
@@ -728,6 +730,12 @@ export class CeoCommandHandler {
     } else if (thread.checkInSentAt !== null || (route.routing === 'digest' && settings.notifyPolicy !== 'all')) {
       // #303: an answer to the check-in that names no new time keeps the missed task followed up.
       // #306: so does a reply kept for the digest, since the CEO was not told about it right away.
+      nextNudgeAt = now + firstInterval;
+    }
+
+    // #289: a reply never freezes the follow-up. Whatever the employee said, an active task gets a
+    // later look; without this, "شغال عليها" left the thread silent for good.
+    if (nextStatus === 'active' && nextNudgeAt === null && nextState !== 'sick_snoozed') {
       nextNudgeAt = now + firstInterval;
     }
 

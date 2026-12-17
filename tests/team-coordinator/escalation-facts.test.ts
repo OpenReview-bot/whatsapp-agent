@@ -132,8 +132,11 @@ describe('escalation facts and private check-in (#303)', () => {
       f.at(offset);
       await f.autopilot.tick();
     }
-    const [brief] = f.toCeo();
-    expect(brief).toContain('Q2 plan');
+    // #289: the earlier blocked task is followed up again instead of going silent, so the CEO may get
+    // more than one brief here; the new task's brief is the one that must not carry the old reply.
+    const briefs = f.toCeo();
+    const brief = briefs.find((message) => message.includes('Q2 plan'));
+    expect(brief).toBeDefined();
     expect(brief).toContain('No reply since the task was sent at 12:00');
     expect(brief).not.toMatch(/Last reply|waiting on design/u);
   });
