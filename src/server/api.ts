@@ -1,4 +1,5 @@
 import { secureHeaders } from 'hono/secure-headers';
+import { createHash } from 'node:crypto';
 import { decodeAssistantSettings, isVoiceProfile } from '../domain/assistant-settings';
 import { unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -53,6 +54,8 @@ import { handleGitHubWebhook } from './github-webhook';
 import { cleanWorkspaceData } from './workspace-cleaner';
 import { registerBroadcastRoutes } from './broadcast-routes';
 import { registerCrmRoutes } from '../crm/crm-routes';
+import { IDEMPOTENCY_RESERVATION_MS, IDEMPOTENCY_TTL_MS, normalizeIdempotencyKey } from '../domain/idempotency-receipts';
+import { respondIdempotent, runIdempotent } from './idempotency';
 import { BroadcastComposer } from '../agent/broadcast-composer';
 import { BroadcastOrchestrator } from '../agent/broadcast-orchestrator';
 import type { DualMemoryManager } from '../domain/learning-memory';
@@ -367,6 +370,14 @@ export function createApiServer(deps: ApiDependencies): Hono {
   });
   app.use('*', cors({origin:(origin,c)=>trustedOrigin(origin)||origin===getEffectiveRequestOrigin(c)?origin:''}));
   const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken, hostPinning);
+  // #454: dashboard writes reserve idempotency receipts scoped to the
+  // owner session (browser epoch) or the shared owner identity for
+  // bearer/local callers, so one session's keys never replay into another.
+  const idempotency = deps.memoryStore.getIdempotencyReceipts();
+  const ownerScope = (c: Context): string => {
+    const epoch = isVerifiedDashboardOwner.browserSessionEpoch(c);
+    return epoch === undefined ? 'owner' : `session-${epoch}`;
+  };
   if (deps.teamCoordinatorProductionHost) registerTeamCoordinatorHostRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorProductionHost, getEffectiveRequestOrigin);
   registerCeoExecutiveSettingsRoutes(
     app,
@@ -724,6 +735,17 @@ export function createApiServer(deps: ApiDependencies): Hono {
     return c.json(report, report.ok ? 200 : 500);
   });
 
+  // #454: operator view of the idempotency receipt ledger — how many keys
+  // are in flight vs replayable, and the windows that bound them. Counts
+  // only: keys and stored bodies never leave through this surface.
+  app.get('/api/db/idempotency', (c) => {
+    return c.json({
+      receipts: idempotency.counts(),
+      ttlMs: IDEMPOTENCY_TTL_MS,
+      reservationMs: IDEMPOTENCY_RESERVATION_MS,
+    });
+  });
+
   app.post('/api/connect', async (c) => {
     if (deps.transportMode === 'meta-cloud') {
       return c.json({ error: 'Baileys pairing is disabled in Meta Cloud transport mode' }, 409);
@@ -1022,32 +1044,51 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
     if (!messageText.trim()) return c.json({ error: 'Text is required' }, 400);
 
-    try {
-      const result = await getDelivery().sendText({
-        sourceKind: 'ui',
-        sourceId: String(body.clientMutationId || c.req.header('Idempotency-Key') || crypto.randomUUID()),
-        sourceRevision: Number(body.sourceRevision ?? 1),
-        actionKind: 'text',
-        chatId,
-        text: messageText,
-        replyToMessageId,
-        policyRevision: 1
-      });
-      const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
-      const payload = {
-        success,
-        intentId: result.intent.id,
-        state: result.intent.state,
-        message: result.message,
-        needsReconciliation: result.intent.state === 'uncertain',
-        ...(result.metaError ? { metaError: result.metaError, error: result.metaError.summary } : {})
-      };
-      return success ? c.json(payload) : c.json(payload, 202);
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : String(error);
-      const name = error instanceof Error ? error.name : '';
-      return c.json({ error: msg }, name === 'SendIntentConflictError' ? 409 : 500);
-    }
+    const sourceRevision = Number(body.sourceRevision ?? 1);
+    const keyInfo = normalizeIdempotencyKey(
+      body.clientMutationId !== undefined && body.clientMutationId !== null
+        ? String(body.clientMutationId)
+        : c.req.header('Idempotency-Key'),
+    );
+    const outcome = await runIdempotent(idempotency, {
+      scope: `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/messages`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { chatId, text: messageText, replyToMessageId, sourceRevision },
+      chatId,
+      route: 'POST /api/chats/:chatId/messages',
+    }, async () => {
+      try {
+        const result = await getDelivery().sendText({
+          sourceKind: 'ui',
+          sourceId: keyInfo.key ?? crypto.randomUUID(),
+          sourceRevision,
+          actionKind: 'text',
+          chatId,
+          text: messageText,
+          replyToMessageId,
+          policyRevision: 1
+        });
+        const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
+        const payload = {
+          success,
+          intentId: result.intent.id,
+          state: result.intent.state,
+          message: result.message,
+          needsReconciliation: result.intent.state === 'uncertain',
+          ...(result.metaError ? { metaError: result.metaError, error: result.metaError.summary } : {})
+        };
+        return { status: success ? 200 : 202, body: payload };
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : String(error);
+        const name = error instanceof Error ? error.name : '';
+        if (name === 'SendIntentConflictError') {
+          return { status: 409, body: { error: msg, code: 'idempotency_conflict' }, store: false };
+        }
+        return { status: 500, body: { error: msg } };
+      }
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   // Owner-sent voice note in the assistant's configured voice, through the same send ledger,
@@ -1060,27 +1101,45 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!isRecord(body) || typeof body.text !== 'string' || !body.text.trim() || body.text.length > 2000) {
       return c.json({ error: 'Text (up to 2000 characters) is required' }, 400);
     }
-    const sourceId = typeof body.clientMutationId === 'string' && body.clientMutationId.trim()
-      ? body.clientMutationId.slice(0, 128) : (c.req.header('Idempotency-Key') || crypto.randomUUID());
-    try {
-      const result = await getDelivery().sendVoice({
-        sourceKind: 'ui', sourceId, sourceRevision: 1, actionKind: 'voice', chatId, text: body.text,
-        replyToMessageId: typeof body.replyToMessageId === 'string' ? body.replyToMessageId : undefined,
-        policyRevision: 1,
-      });
-      const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
-      const payload = {
-        success,
-        intentId: result.intent.id,
-        state: result.intent.state,
-        message: result.message,
-        ...(result.metaError ? { metaError: result.metaError, error: result.metaError.summary } : {})
-      };
-      return c.json(payload, success ? 200 : 202);
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : String(error);
-      return c.json({ error: msg }, error instanceof Error && error.name === 'SendIntentConflictError' ? 409 : 500);
-    }
+    const voiceText = body.text;
+    const replyToMessageId = typeof body.replyToMessageId === 'string' ? body.replyToMessageId : undefined;
+    const keyInfo = normalizeIdempotencyKey(
+      typeof body.clientMutationId === 'string' && body.clientMutationId.trim()
+        ? body.clientMutationId
+        : c.req.header('Idempotency-Key'),
+    );
+    const outcome = await runIdempotent(idempotency, {
+      scope: `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/voice`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { chatId, text: voiceText, replyToMessageId },
+      chatId,
+      route: 'POST /api/chats/:chatId/voice',
+    }, async () => {
+      try {
+        const result = await getDelivery().sendVoice({
+          sourceKind: 'ui', sourceId: keyInfo.key ?? crypto.randomUUID(), sourceRevision: 1, actionKind: 'voice', chatId, text: voiceText,
+          replyToMessageId,
+          policyRevision: 1,
+        });
+        const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
+        const payload = {
+          success,
+          intentId: result.intent.id,
+          state: result.intent.state,
+          message: result.message,
+          ...(result.metaError ? { metaError: result.metaError, error: result.metaError.summary } : {})
+        };
+        return { status: success ? 200 : 202, body: payload };
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (error instanceof Error && error.name === 'SendIntentConflictError') {
+          return { status: 409, body: { error: msg, code: 'idempotency_conflict' }, store: false };
+        }
+        return { status: 500, body: { error: msg } };
+      }
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   app.post('/api/chats/:chatId/stickers', async (c) => {
@@ -1101,19 +1160,38 @@ export function createApiServer(deps: ApiDependencies): Hono {
         !payload.clientMutationId.trim() || payload.clientMutationId.length > 128) {
       return c.json({ error: 'A valid WebP sticker and client mutation ID are required' }, 400);
     }
-    try {
-      const chatId = await deps.whatsappClient.canonicalizeJid(c.req.param('chatId'));
-      const result = await getDelivery().sendSticker({
-        sourceKind: 'ui', sourceId: payload.clientMutationId, sourceRevision: 1,
-        actionKind: 'sticker', chatId, text: '[Sticker]', stickerBase64: payload.stickerBase64, policyRevision: 1,
-      });
-      const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
-      const response = { success, intentId: result.intent.id, state: result.intent.state, message: result.message };
-      return c.json(response, success ? 200 : 202);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Sticker delivery failed';
-      return c.json({ error: message }, err instanceof Error && err.name === 'SendIntentConflictError' ? 409 : 500);
-    }
+    const stickerBase64 = payload.stickerBase64;
+    const clientMutationId = payload.clientMutationId;
+    const chatId = await deps.whatsappClient.canonicalizeJid(c.req.param('chatId'));
+    const keyInfo = normalizeIdempotencyKey(clientMutationId);
+    const outcome = await runIdempotent(idempotency, {
+      scope: `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/stickers`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: {
+        chatId,
+        stickerSha256: createHash('sha256').update(stickerBase64).digest('hex'),
+      },
+      chatId,
+      route: 'POST /api/chats/:chatId/stickers',
+    }, async () => {
+      try {
+        const result = await getDelivery().sendSticker({
+          sourceKind: 'ui', sourceId: clientMutationId, sourceRevision: 1,
+          actionKind: 'sticker', chatId, text: '[Sticker]', stickerBase64, policyRevision: 1,
+        });
+        const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
+        const response = { success, intentId: result.intent.id, state: result.intent.state, message: result.message };
+        return { status: success ? 200 : 202, body: response };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Sticker delivery failed';
+        if (err instanceof Error && err.name === 'SendIntentConflictError') {
+          return { status: 409, body: { error: message, code: 'idempotency_conflict' }, store: false };
+        }
+        return { status: 500, body: { error: message } };
+      }
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   // Inbound durability ops: raw archive + inbound job inspection, requeue, replay.
@@ -1255,33 +1333,51 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!isValidReaction(emoji, messageId)) {
       return c.json({ error: 'messageId and a single emoji are required' }, 400);
     }
-    const mutationId = typeof body?.clientMutationId === 'string' && body.clientMutationId.trim()
-      ? body.clientMutationId
-      : c.req.header('Idempotency-Key') || crypto.randomUUID();
-    try {
-      const result = await getDelivery().sendReaction({
-        sourceKind: 'ui',
-        sourceId: mutationId,
-        sourceRevision: 1,
-        actionKind: 'reaction',
-        chatId,
-        text: emoji,
-        replyToMessageId: messageId,
-        policyRevision: 1
-      });
-      const { state, id } = result.intent;
-      const success = ['accepted', 'delivered', 'read'].includes(state);
-      const payload = { success, intentId: id, state };
-      if (success) return c.json(payload);
-      if (state !== 'failed') return c.json(payload, 202);
-      const reason = deps.memoryStore.getSendLedger().getEvents(id).at(-1)?.reason;
-      return c.json({ ...payload, reason }, reason === 'rate_limited' ? 429 : 502);
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : String(error);
-      const name = error instanceof Error ? error.name : '';
-      const conflict = name === 'SendIntentConflictError' || name === 'RecipientBindingChangedError';
-      return c.json({ error: msg }, conflict ? 409 : 503);
-    }
+    const keyInfo = normalizeIdempotencyKey(
+      typeof body?.clientMutationId === 'string' && body.clientMutationId.trim()
+        ? body.clientMutationId
+        : c.req.header('Idempotency-Key'),
+    );
+    const outcome = await runIdempotent(idempotency, {
+      scope: `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/reaction`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { chatId, messageId, emoji },
+      chatId,
+      route: 'POST /api/chats/:chatId/reaction',
+    }, async () => {
+      try {
+        const result = await getDelivery().sendReaction({
+          sourceKind: 'ui',
+          sourceId: keyInfo.key ?? crypto.randomUUID(),
+          sourceRevision: 1,
+          actionKind: 'reaction',
+          chatId,
+          text: emoji,
+          replyToMessageId: messageId,
+          policyRevision: 1
+        });
+        const { state, id } = result.intent;
+        const success = ['accepted', 'delivered', 'read'].includes(state);
+        const payload = { success, intentId: id, state };
+        if (success) return { status: 200, body: payload };
+        if (state !== 'failed') return { status: 202, body: payload };
+        const reason = deps.memoryStore.getSendLedger().getEvents(id).at(-1)?.reason;
+        // A rate-limit refusal is transient: release the key so the retry
+        // re-executes once the window resets instead of replaying a 429.
+        return reason === 'rate_limited'
+          ? { status: 429, body: { ...payload, reason }, store: false }
+          : { status: 502, body: { ...payload, reason } };
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : String(error);
+        const name = error instanceof Error ? error.name : '';
+        const conflict = name === 'SendIntentConflictError' || name === 'RecipientBindingChangedError';
+        return conflict
+          ? { status: 409, body: { error: msg, code: 'idempotency_conflict' }, store: false }
+          : { status: 503, body: { error: msg } };
+      }
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   // Drafts
@@ -1668,10 +1764,21 @@ export function createApiServer(deps: ApiDependencies): Hono {
     const fact = String(body.fact || '').trim();
     if (!fact) return c.json({ error: 'Fact is required' }, 400);
 
-    deps.memoryStore.addFactToDossier(chatId, fact);
-    const updated = deps.memoryStore.getDossier(chatId);
-    deps.sse.broadcast('dossier_updated', { chatId, dossier: updated });
-    return c.json({ success: true, dossier: updated });
+    const keyInfo = normalizeIdempotencyKey(c.req.header('Idempotency-Key'));
+    const outcome = await runIdempotent(idempotency, {
+      scope: `dashboard:${ownerScope(c)}:POST /api/contacts/:chatId/dossier/facts`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { chatId, fact },
+      chatId,
+      route: 'POST /api/contacts/:chatId/dossier/facts',
+    }, async () => {
+      deps.memoryStore.addFactToDossier(chatId, fact);
+      const updated = deps.memoryStore.getDossier(chatId);
+      deps.sse.broadcast('dossier_updated', { chatId, dossier: updated });
+      return { status: 200, body: { success: true, dossier: updated } };
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   app.post('/api/contacts/:chatId/dossier/commitments', async (c) => {
@@ -1683,10 +1790,21 @@ export function createApiServer(deps: ApiDependencies): Hono {
     const commitment = String(body.commitment || '').trim();
     if (!commitment) return c.json({ error: 'Commitment is required' }, 400);
 
-    deps.memoryStore.addCommitmentToDossier(chatId, commitment);
-    const updated = deps.memoryStore.getDossier(chatId);
-    deps.sse.broadcast('dossier_updated', { chatId, dossier: updated });
-    return c.json({ success: true, dossier: updated });
+    const keyInfo = normalizeIdempotencyKey(c.req.header('Idempotency-Key'));
+    const outcome = await runIdempotent(idempotency, {
+      scope: `dashboard:${ownerScope(c)}:POST /api/contacts/:chatId/dossier/commitments`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { chatId, commitment },
+      chatId,
+      route: 'POST /api/contacts/:chatId/dossier/commitments',
+    }, async () => {
+      deps.memoryStore.addCommitmentToDossier(chatId, commitment);
+      const updated = deps.memoryStore.getDossier(chatId);
+      deps.sse.broadcast('dossier_updated', { chatId, dossier: updated });
+      return { status: 200, body: { success: true, dossier: updated } };
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   // Keep preview requests outside live conversations and customer history.
@@ -2067,12 +2185,22 @@ export function createApiServer(deps: ApiDependencies): Hono {
     const manager = new UserMemoryManager(deps.memoryStore.getSqliteStore());
 
     const commandText = body.command || `Remember that ${body.content || ''}`;
-    const result = await manager.handleCommand('default', jid, commandText);
-
-    if (result.status === 'rejected_credential') {
-      return c.json(result, 422);
-    }
-    return c.json(result);
+    const keyInfo = normalizeIdempotencyKey(c.req.header('Idempotency-Key'));
+    const outcome = await runIdempotent(idempotency, {
+      scope: `dashboard:${ownerScope(c)}:POST /api/contacts/:jid/memories`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { jid, commandText: String(commandText) },
+      chatId: jid,
+      route: 'POST /api/contacts/:jid/memories',
+    }, async () => {
+      const result = await manager.handleCommand('default', jid, commandText);
+      // A credential rejection is re-screened on retry, never replayed.
+      return result.status === 'rejected_credential'
+        ? { status: 422, body: result, store: false }
+        : { status: 200, body: result };
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   app.delete('/api/contacts/:jid/memories/:id', (c) => {
@@ -2220,6 +2348,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
       memoryStore: deps.memoryStore,
       sse: deps.sse,
       getDelivery,
+      idempotency,
+      ownerScope,
     });
   }
 

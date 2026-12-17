@@ -467,6 +467,10 @@ export class MemoryStore {
     return this.sqlite.getCrmStore();
   }
 
+  getIdempotencyReceipts() {
+    return this.sqlite.getIdempotencyReceipts();
+  }
+
   queryReadOnly(sql: string, maxRows?: number) {
     return this.sqlite.queryReadOnly(sql, maxRows);
   }
