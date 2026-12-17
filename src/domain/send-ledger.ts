@@ -7,6 +7,7 @@ import { MUTE_EVIDENCE_HORIZON_MS, isTransportClassFailureCode } from '../transp
 import type { RecipientBinding } from '../identity/contact-directory';
 import { isTeamSendProvenance, isTeamTextInput, teamApprovalDigest,
   type TeamDeliveryVerifier, type TeamSendProvenance } from '../agent/team-coordinator/delivery';
+import { resolveInteractiveTap, validateInteractivePayload, type InteractivePayload, type InteractiveSelection, type InteractiveTap } from './interactive-message';
 import { checkOutboundUrl } from '../security/ssrf-guard';
 
 /** #464: an image intent carries one public https URL; the bytes are fetched under the SSRF guard at dispatch. */
@@ -27,8 +28,8 @@ export interface PersistedSendSummary {
   states: Record<SendIntentState, number>;
   oldestUncertainAgeMs: number;
 }
-export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image';
-const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image'];
+export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive';
+const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive'];
 const isSendActionKind = (value: unknown): value is SendActionKind => SEND_ACTION_KINDS.some((kind) => kind === value);
 
 /** #329: a reaction carries one emoji (no spaces, Meta's 32-unit limit) and the message it reacts to. */
@@ -72,9 +73,28 @@ export interface SendIntentInput {
   policyRevision: number;
   expiresAt?: number;
   recipientBinding?: RecipientBinding;
+  interactive?: InteractivePayload;
+  transportAccountId?: string;
   template?: SendTemplatePayload;
   templateEligibility?: SendTemplateEligibility;
   team?: TeamSendProvenance;
+}
+
+export interface SendInteractiveIntentInput extends SendIntentInput {
+  sourceKind: 'ui';
+  actionKind: 'interactive';
+  recipientBinding: RecipientBinding;
+  interactive: InteractivePayload;
+  transportAccountId: string;
+}
+
+interface InteractiveReplyInput {
+  recipient: RecipientBinding;
+  transportAccountId: string;
+  nativePromptId: string;
+  providerTimestamp: number;
+  receivedAt: number;
+  tap: InteractiveTap;
 }
 
 export interface SendTemplateIntentInput extends SendIntentInput {
@@ -192,6 +212,10 @@ const payloadHash = (input: SendIntentInput): string => {
   }
   if (input.actionKind === 'sticker') parts.push(input.stickerBase64);
   if (input.actionKind === 'image') parts.push(input.mediaUrl ?? null);
+  if (input.actionKind === 'interactive') {
+    const validated = validateInteractivePayload(input.interactive);
+    parts.push(validated.ok ? validated.value : null, input.transportAccountId ?? null);
+  }
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 };
 
@@ -250,7 +274,11 @@ function isTemplateEligibility(value: unknown): value is SendTemplateEligibility
 
 export class SendLedger {
   constructor(private readonly db: Database) {
-    runMigrations(db, 'memory.send_ledger', [{ version: 1, name: 'baseline', up: () => this.createBaselineSchema() }]);
+    runMigrations(db, 'memory.send_ledger', [
+      { version: 1, name: 'baseline', up: () => this.createBaselineSchema() },
+      { version: 2, name: 'interactive-consumption', up: () =>
+        addColumnIfMissing(db, 'send_intents', 'interactive_consumed_at', 'interactive_consumed_at INTEGER') }
+    ]);
   }
 
   /** The schema as releases up to 1.9 created it; safe to run on any of their databases. */
@@ -338,7 +366,7 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress } = data;
+    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, transportAccountId } = data;
     // #452: a retention-emptied terminal intent keeps its row, hash and state
     // but loses text/sticker/template content. The marker is the only thing
     // that relaxes payload validation, and only in the emptying direction:
@@ -347,6 +375,14 @@ export class SendLedger {
     const payloadRedactedAt = typeof data.retentionEmptiedAt === 'number' && Number.isFinite(data.retentionEmptiedAt)
       ? data.retentionEmptiedAt
       : undefined;
+    const validatedInteractive = actionKind === 'interactive' && payloadRedactedAt === undefined
+      ? validateInteractivePayload(interactive) : undefined;
+    const invalidInteractive = actionKind === 'interactive'
+      ? (sourceKind !== 'ui' || (payloadRedactedAt === undefined
+        ? !validatedInteractive?.ok || validatedInteractive.value.body !== text || !isRecipientBinding(recipientBinding) ||
+          typeof transportAccountId !== 'string' || !/^\d{5,20}$/.test(transportAccountId)
+        : interactive !== undefined || transportAccountId !== undefined))
+      : interactive !== undefined || transportAccountId !== undefined;
     const stickerInvalid = actionKind === 'sticker'
       ? sourceKind !== 'ui' || (payloadRedactedAt === undefined ? !decodeStickerBase64(stickerBase64) : stickerBase64 !== undefined)
       : stickerBase64 !== undefined;
@@ -354,7 +390,7 @@ export class SendLedger {
       && (typeof text !== 'string' || !isValidReaction(text, typeof replyToMessageId === 'string' ? replyToMessageId : undefined));
     if (typeof text !== 'string' ||
         (stickerBase64 !== undefined && typeof stickerBase64 !== 'string') ||
-        stickerInvalid ||
+        stickerInvalid || invalidInteractive ||
         reactionInvalid ||
         (actionKind === 'image' ? (payloadRedactedAt === undefined ? !isValidImageMediaUrl(mediaUrl) : mediaUrl !== undefined) : mediaUrl !== undefined) ||
         (answeredIngress !== undefined && (sourceKind !== 'autopilot' || actionKind !== 'text' ||
@@ -379,6 +415,8 @@ export class SendLedger {
       chatId: readText(row, 'chat_id'),
       text, stickerBase64, mediaUrl: typeof mediaUrl === 'string' ? mediaUrl : undefined,
       replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility,
+      ...(validatedInteractive?.ok && typeof transportAccountId === 'string'
+        ? { interactive: validatedInteractive.value, transportAccountId } : {}),
       ...(typeof answeredIngress === 'number' ? { answeredIngress } : {}),
       ...(isTeamSendProvenance(team) ? { team } : {}),
       policyRevision: readNumber(row, 'policy_revision'),
@@ -402,6 +440,58 @@ export class SendLedger {
   getIntent(id: string): SendIntent | undefined {
     const row = this.db.prepare('SELECT * FROM send_intents WHERE id = ? LIMIT 1').get(id);
     return row ? this.rowToIntent(row) : undefined;
+  }
+
+  /**
+   * Consume only a currently bound, accepted native prompt. Caller supplies the
+   * current verified recipient from signed ingress, never a user-provided binding.
+   */
+  consumeInteractiveReply(input: InteractiveReplyInput): InteractiveSelection | undefined {
+    const { recipient, nativePromptId, transportAccountId, providerTimestamp, receivedAt, tap } = input;
+    if (!nativePromptId || !/^\d{5,20}$/.test(transportAccountId) ||
+        !Number.isSafeInteger(providerTimestamp) || !Number.isSafeInteger(receivedAt) ||
+        providerTimestamp <= 0 || providerTimestamp > receivedAt) return undefined;
+    return this.atomic(() => {
+      const candidates = this.db.prepare(`
+        SELECT i.*, (SELECT MIN(a.finished_at) FROM send_attempts a WHERE a.intent_id=i.id
+          AND a.outcome='accepted' AND a.network_started_at IS NOT NULL
+          AND a.finished_at >= a.network_started_at) AS accepted_at
+        FROM send_intents i
+        WHERE i.chat_id=? AND i.action_kind='interactive'
+          AND i.state IN ('accepted', 'delivered', 'read')
+          AND json_extract(i.payload_json,'$.transportAccountId')=?
+          AND json_extract(i.payload_json,'$.recipientBinding.brandId')=?
+          AND i.native_message_id=?
+        LIMIT 2
+      `).all(recipient.jid, transportAccountId, recipient.brandId, nativePromptId).map(readRow);
+      const row = candidates[0];
+      if (!row || candidates.length !== 1 || row.interactive_consumed_at !== null) return undefined;
+      const intent = this.rowToIntent(row);
+      const bound = intent.recipientBinding;
+      const acceptedAt = row.accepted_at;
+      if (!bound || !intent.interactive || bound.jid !== recipient.jid || bound.aliasId !== recipient.aliasId ||
+          bound.contactId !== recipient.contactId || bound.rawContactId !== recipient.rawContactId ||
+          bound.identityVersion !== recipient.identityVersion || typeof acceptedAt !== 'number' ||
+          providerTimestamp < Math.floor(acceptedAt / 1000) * 1000) return undefined;
+      const newer = this.db.prepare(`
+        SELECT 1 FROM send_intents i JOIN send_attempts a ON a.intent_id=i.id
+        WHERE i.chat_id=? AND i.id<>? AND i.action_kind='interactive'
+          AND i.state IN ('accepted','delivered','read') AND i.native_message_id IS NOT NULL
+          AND json_extract(i.payload_json,'$.transportAccountId')=?
+          AND json_extract(i.payload_json,'$.recipientBinding.brandId')=?
+          AND a.outcome='accepted' AND a.network_started_at IS NOT NULL AND a.finished_at >= ?
+        LIMIT 1
+      `).get(recipient.jid, intent.id, transportAccountId, recipient.brandId, acceptedAt);
+      if (newer) return undefined;
+      const selection = resolveInteractiveTap({
+        tap, prompt: { intentId: intent.id, nativeMessageId: nativePromptId, payload: intent.interactive,
+          sentAtMs: acceptedAt, isLatest: true }, contextMessageId: nativePromptId, nowMs: receivedAt
+      });
+      if (selection.status !== 'matched') return undefined;
+      const claim = this.db.prepare('UPDATE send_intents SET interactive_consumed_at=? WHERE id=? AND interactive_consumed_at IS NULL')
+        .run(receivedAt, intent.id);
+      return claim.changes === 1 ? selection : undefined;
+    });
   }
 
   getBySource(input: Pick<SendIntentInput, 'sourceKind' | 'sourceId' | 'sourceRevision' | 'actionKind'>): SendIntent | undefined {
@@ -441,6 +531,16 @@ export class SendLedger {
     } else if (input.template || input.templateEligibility) {
       throw new Error('Template data requires a template intent');
     }
+    const interactiveResult = input.actionKind === 'interactive' ? validateInteractivePayload(input.interactive) : undefined;
+    if (input.actionKind === 'interactive') {
+      if (input.sourceKind !== 'ui' || !input.recipientBinding || !/^\d{5,20}@s\.whatsapp\.net$/.test(input.chatId) ||
+          !interactiveResult?.ok || interactiveResult.value.body !== input.text ||
+          typeof input.transportAccountId !== 'string' || !/^\d{5,20}$/.test(input.transportAccountId)) {
+        throw new Error('Interactive prompt requires a verified direct recipient, provider account and validated UI payload');
+      }
+    } else if (input.interactive !== undefined || input.transportAccountId !== undefined) {
+      throw new Error('Interactive data requires an interactive intent');
+    }
     if (!Number.isSafeInteger(input.sourceRevision) || !Number.isSafeInteger(input.policyRevision)) {
       throw new Error('Invalid send intent revision');
     }
@@ -459,6 +559,7 @@ export class SendLedger {
         simulatedDelayMs: input.simulatedDelayMs,
         answeredIngress: input.answeredIngress,
         recipientBinding: input.recipientBinding,
+        ...(interactiveResult?.ok ? { interactive: interactiveResult.value, transportAccountId: input.transportAccountId } : {}),
         template: input.template,
         templateEligibility: input.templateEligibility,
         team: input.team

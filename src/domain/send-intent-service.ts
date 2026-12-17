@@ -449,6 +449,10 @@ export class SendIntentService {
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendReaction(destination, intent.replyToMessageId, intent.text);
+      } else if (intent.actionKind === 'interactive') {
+        const failed = ledger.failAttempt(intent.id, attempt.id, 'interactive_adapter_unavailable');
+        if (failed) this.notify(failed);
+        return this.result(failed ?? this.requireIntent(intent.id));
       } else if (intent.actionKind === 'template') {
         const policy = await this.verifyTemplate(intent, Date.now());
         const destination = this.destinationFor(intent);
