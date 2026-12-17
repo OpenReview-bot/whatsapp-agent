@@ -461,6 +461,27 @@ describe('replay sweep and deduped alert', () => {
     expect(calls).toBe(0);
   });
 
+  test('replay sweep leaves old terminal rows to the central retention policy', async () => {
+    const store = archiveStore();
+    const { row } = store.record({ provider: 'baileys', rawBody: '{}', headers: {}, receivedAt: fixedNow });
+    store.markProcessed(row.id, fixedNow);
+    const replay = new WebhookReplayService({ store, processors: {} });
+    const result = await replay.sweep(fixedNow + 40 * 86_400_000);
+    expect(result.pruned).toBe(0);
+    expect(store.get(row.id)?.status).toBe('processed');
+  });
+
+  test('archive with a removed payload cannot be manually replayed or requeued', async () => {
+    const store = archiveStore();
+    const { row } = store.record({ provider: 'baileys', rawBody: '', headers: {}, receivedAt: fixedNow });
+    store.markError(row.id, 'payload_removed', fixedNow);
+    let calls = 0;
+    const replay = new WebhookReplayService({ store, processors: { baileys: async () => { calls++; return 'processed'; } } });
+    expect(store.requeue(row.id, fixedNow)).toBeUndefined();
+    expect(await replay.replayOne(row.id, fixedNow)).toBe('skipped');
+    expect(calls).toBe(0);
+  });
+
   test('alert resolves when dead count returns to zero', async () => {
     const store = archiveStore();
     const alerts: string[] = [];

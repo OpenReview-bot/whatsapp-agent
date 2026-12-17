@@ -328,7 +328,7 @@ export class WebhookArchiveStore {
     const bounded = Math.max(1, Math.min(200, Math.floor(limit) || 20));
     const rows = this.db.prepare(`
       SELECT * FROM webhook_archive
-      WHERE truncated = 0 AND ((status = 'accepted' AND next_attempt_at <= ?)
+      WHERE truncated = 0 AND raw_body <> '' AND ((status = 'accepted' AND next_attempt_at <= ?)
          OR (status = 'received' AND received_at <= ?))
       ORDER BY received_at ASC LIMIT ?
     `).all(now, now, bounded);
@@ -340,7 +340,7 @@ export class WebhookArchiveStore {
     const updated = this.db.prepare(`
       UPDATE webhook_archive SET status = 'accepted', attempts = 0, next_attempt_at = ?,
         reason_code = NULL, last_error = NULL, updated_at = ?
-      WHERE id = ? AND truncated = 0 AND status IN ('dead', 'error', 'accepted')
+      WHERE id = ? AND truncated = 0 AND raw_body <> '' AND status IN ('dead', 'error', 'accepted')
     `).run(now, now, id);
     return updated.changes === 1 ? this.get(id) : undefined;
   }
@@ -438,7 +438,7 @@ export interface WebhookReplayServiceOptions {
 /**
  * Replay sweep: re-drives due archive rows through their provider processor
  * (the same parse+dispatch path as live traffic), dead-letters exhausted
- * rows via the store ladder, prunes retention, and raises one deduped
+ * rows via the store ladder and raises one deduped
  * operator alert per dead-letter episode.
  */
 export class WebhookReplayService {
@@ -468,9 +468,10 @@ export class WebhookReplayService {
       if (outcome === 'processed') processed++;
       if (outcome === 'dead') dead++;
     }
-    const pruned = store.prune(now);
+    // Central RetentionScheduler owns deletion and respects the configured policy.
+    // Keep the response field for compatibility; a replay sweep never deletes records.
     this.updateAlert(now);
-    return { attempted, processed, dead, pruned };
+    return { attempted, processed, dead, pruned: 0 };
   }
 
   /** Manual replay of one row (operator surface); bypasses the due-time gate. */
@@ -485,7 +486,7 @@ export class WebhookReplayService {
   /** One runtime owns replay of an archive id; inbound ledger ids remain the durable dedupe. */
   private async drive(row: WebhookArchiveRow, now: number): Promise<ArchiveReplayOutcome> {
     const { store } = this.options;
-    if (row.status === 'processed' || row.truncated || this.replaying.has(row.id)) return 'skipped';
+    if (row.status === 'processed' || row.truncated || !row.rawBody || this.replaying.has(row.id)) return 'skipped';
     const processor = this.options.processors[row.provider];
     if (!processor) return 'skipped';
     this.replaying.add(row.id);

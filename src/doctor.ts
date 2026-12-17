@@ -1,4 +1,5 @@
 import { resolveGeminiProviderConfig } from './ai/provider-config';
+import { resolveRetentionPolicy } from './persistence/retention-policy';
 import { formatMessagingLimit, metaNextActionText, type MetaPhoneHealth } from './transport/meta-error';
 import { MetaCloudTransportError } from './transport/meta-cloud-api';
 import { resolveHostPinningConfig } from './server/host-pinning';
@@ -31,6 +32,8 @@ export interface DoctorProbes {
   verifyModelKey?: () => Promise<boolean>;
   /** Optional external MCP client health check (returns empty array when unconfigured). */
   checkExternalMcp?: () => Promise<Array<{ name: string; status: string; toolCount: number; lastError?: string }>>;
+  /** #452: local database and per-table sizes for the retention size warning. */
+  storageSize?: () => StorageSizeProbe;
   /** #413: reads Meta phone quality + messaging tier; only consulted in meta-cloud mode with complete variables. */
   metaPhoneHealth?: () => Promise<MetaPhoneHealth>;
   /** #417: synced Meta template lifecycle summary; undefined when storage is unavailable. */
@@ -39,6 +42,14 @@ export interface DoctorProbes {
     total: number;
     nonSendable: Array<{ name: string; language: string; status: string }>;
   } | undefined;
+}
+
+/** #452: the size facts the doctor's retention warning is computed from. */
+export interface StorageSizeProbe {
+  dbSizeBytes: number;
+  freelistBytes: number;
+  pageCount: number;
+  tables: ReadonlyArray<{ name: string; bytes: number; rows: number }>;
 }
 
 /**
@@ -68,6 +79,10 @@ const META_VARS = [
   // createFableWhatsAppAgent throws at startup in meta-cloud mode without it.
   'AGENT_AUTOPILOT_BRAND_ID'
 ];
+
+function formatMb(bytes: number): string {
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
 
 /** Environment text is printed to an operator terminal: drop control characters and cap length. */
 function printable(value: string): string {
@@ -107,6 +122,42 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
     }
   } catch (err) {
     add({ id: 'storage', section: 'preflight', level: 'fail', label: 'Local storage error', detail: err instanceof Error ? err.message : String(err) });
+  }
+
+  if (probes.storageSize) {
+    // #452: size is a warning, never a failure — a large database still serves,
+    // but the operator should hear about it before growth becomes an outage.
+    try {
+      const sizes = probes.storageSize();
+      const policy = resolveRetentionPolicy(probes.env);
+      const mb = formatMb;
+      const oversized = sizes.tables.filter((t) => t.bytes > policy.tableWarnBytes).toSorted((a, b) => b.bytes - a.bytes);
+      const dbOver = sizes.dbSizeBytes > policy.dbWarnBytes;
+      const freelistOver = sizes.dbSizeBytes > 0
+        && sizes.freelistBytes >= policy.freelistWarnMinBytes
+        && sizes.freelistBytes / sizes.dbSizeBytes >= policy.freelistWarnRatio;
+      if (oversized.length === 0 && !dbOver && !freelistOver) {
+        add({ id: 'storage-size', section: 'preflight', level: 'pass', label: `Local storage size healthy (${mb(sizes.dbSizeBytes)})` });
+      } else {
+        const top = oversized[0];
+        const label = top
+          ? `Local storage is large: ${top.name} holds ${mb(top.bytes)}`
+          : freelistOver
+            ? `Local storage holds ${mb(sizes.freelistBytes)} of freed pages`
+            : `Local storage is large: database holds ${mb(sizes.dbSizeBytes)}`;
+        const details: string[] = [];
+        if (oversized.length > 0 || dbOver) {
+          const listed = oversized.slice(0, 3).map((t) => `${t.name} ${mb(t.bytes)} (${t.rows} rows)`).join(', ');
+          details.push(`Retention sweeps run automatically every 6h; run one now with POST /api/db/retention/run, or widen WA_RETENTION_* windows deliberately.${listed ? ` Largest tables: ${listed}.` : ''}`);
+        }
+        if (freelistOver) {
+          details.push(`Freed pages are ${Math.round((sizes.freelistBytes / sizes.dbSizeBytes) * 100)}% of the file; reclaim them with a vacuum: POST /api/db/retention/run with {"vacuum": true}.`);
+        }
+        add({ id: 'storage-size', section: 'preflight', level: 'warn', label, detail: details.join(' ') });
+      }
+    } catch (err) {
+      add({ id: 'storage-size', section: 'preflight', level: 'warn', label: 'Local storage size could not be measured', detail: err instanceof Error ? err.message : String(err) });
+    }
   }
 
   if (probes.baileysPatched) {
