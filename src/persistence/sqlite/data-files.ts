@@ -77,6 +77,11 @@ export const DATA_FILES = {
     owner: 'src/sales/pipeline-store.ts',
     holds: 'sales deals, sales settings, store orders, and store webhook events',
   },
+  attribution: {
+    file: 'attribution.sqlite',
+    owner: 'src/attribution/store.ts',
+    holds: 'first-touch ad attribution: click ids, campaign fields and later touches',
+  },
   taskClaims: {
     file: 'task-claims.sqlite',
     owner: 'src/agent/task-switch-engine.ts',
