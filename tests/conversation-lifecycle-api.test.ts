@@ -117,9 +117,9 @@ test('#419 assignee endpoint validates roster pattern and supports unassign', as
 
 test('#419 lifecycle endpoint returns the chat and its audit events; overview carries metrics', async () => {
   const { app, memoryStore } = createTestApp();
-  memoryStore.addMessage({
+  memoryStore.saveInboundMessageWithJob({
     id: 'm1', chatId: CHAT, sender: CHAT, text: 'hi', timestamp: 1000, isFromMe: false, type: 'text',
-  });
+  }, { createJob: false, trackLifecycle: true });
   memoryStore.recordFirstResponse(CHAT, 3000, 'human');
   memoryStore.setConversationStatus(CHAT, 'resolved');
 
@@ -136,4 +136,14 @@ test('#419 lifecycle endpoint returns the chat and its audit events; overview ca
   const conversations = record(record(overview.overview).conversations);
   expect(record(conversations.statusCounts).resolved).toBe(1);
   expect(record(conversations.firstResponse).averageMs).toBe(2000);
+});
+
+test('clearing a chat with pending inbound work returns 409 without removing the message', async () => {
+  const { app, memoryStore } = createTestApp();
+  memoryStore.saveInboundMessageWithJob({
+    id: 'pending', chatId: CHAT, sender: CHAT, text: 'hi', timestamp: 1000, isFromMe: false, type: 'text',
+  }, { createJob: true, trackLifecycle: true });
+  const response = await app.request(`/api/chats/${encodeURIComponent(CHAT)}/messages`, { method: 'DELETE' });
+  expect(response.status).toBe(409);
+  expect(memoryStore.getMessage(CHAT, 'pending')?.text).toBe('hi');
 });
