@@ -620,7 +620,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
         )}
         <div className="wa-composer-hint" id="wa-composer-hint"><span>{tr('/ للردود السريعة', '/ for quick replies')}</span><span className="wa-composer-key-hint">{tr('Enter للإرسال · Shift + Enter لسطر جديد', 'Enter to send · Shift + Enter for a new line')}</span></div>
       </form>
-      {chat && canComposeInteractive(chat.id, chat.isGroup, interactiveEnabled) && (
+      {canComposeInteractive(chat.id, chat.isGroup, interactiveEnabled) && (
         <InteractiveComposer key={chat.id} chatId={chat.id} />
       )}
       {showManageModal && (
