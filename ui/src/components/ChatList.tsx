@@ -11,7 +11,7 @@ interface ChatListProps {
   onSelectChat: (chatId: string) => void;
 }
 
-type ChatFilter = 'all' | 'unread' | 'review';
+type ChatFilter = 'all' | 'unread' | 'review' | 'attention' | 'resolved';
 
 export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingDraftChatIds, onSelectChat }: ChatListProps) {
   const { tr } = useLocale();
@@ -19,6 +19,11 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
   const [filter, setFilter] = useState<ChatFilter>('all');
   const query = search.trim().toLocaleLowerCase();
   const pendingDraftSet = useMemo(() => new Set(pendingDraftChatIds), [pendingDraftChatIds]);
+  // #419: open/pending conversations still need handling; resolved ones are done.
+  const attentionCount = useMemo(
+    () => chats.filter((chat) => (chat.conversationStatus ?? 'open') !== 'resolved').length,
+    [chats],
+  );
 
   const filtered = chats.filter((chat) => {
     const matchesQuery = !query || [chat.name, chat.id, chat.lastMessage ?? '']
@@ -26,6 +31,8 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
     if (!matchesQuery) return false;
     if (filter === 'unread') return chat.unreadCount > 0;
     if (filter === 'review') return pendingDraftSet.has(chat.id);
+    if (filter === 'attention') return (chat.conversationStatus ?? 'open') !== 'resolved';
+    if (filter === 'resolved') return chat.conversationStatus === 'resolved';
     return true;
   });
 
@@ -49,8 +56,10 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
         <fieldset className="wa-filters" style={{ minInlineSize: 0, border: 0, marginInline: 0, paddingInline: 0, paddingTop: 0 }} aria-label={tr('تصفية المحادثات', 'Chat filters')}>
           {([
             ['all', tr('الكل', 'All')],
+            ['attention', tr('محتاجة متابعة', 'Needs attention')],
             ['unread', tr('غير المقروءة', 'Unread')],
-            ['review', tr('تحتاج مراجعة', 'Needs review')]
+            ['review', tr('تحتاج مراجعة', 'Needs review')],
+            ['resolved', tr('اتقفلت', 'Resolved')]
           ] as const).map(([key, label]) => (
             <button
               key={key}
@@ -62,6 +71,9 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
               {label}
               {key === 'review' && pendingDraftSet.size > 0 && (
                 <span className="wa-filter-count">{pendingDraftSet.size}</span>
+              )}
+              {key === 'attention' && attentionCount > 0 && (
+                <span className="wa-filter-count">{attentionCount}</span>
               )}
             </button>
           ))}
@@ -93,8 +105,12 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
 
                   {chat.unreadCount > 0 && <span className="wa-count" aria-label={chat.unreadCount+' '+tr('غير مقروءة','unread')}>{chat.unreadCount}</span>}
                 </span>
-                {(chat.agentMode !== 'autopilot' || hasDraft || chat.predictiveClassification === 'hot_lead' || chat.predictiveClassification === 'churn_risk') && <span className="wa-chat-bottom">
+                {(chat.agentMode !== 'autopilot' || hasDraft || chat.predictiveClassification === 'hot_lead' || chat.predictiveClassification === 'churn_risk' || chat.conversationStatus === 'pending' || chat.conversationStatus === 'resolved' || chat.assignee) && <span className="wa-chat-bottom">
                   {chat.agentMode !== 'autopilot' && <span className={'wa-mode-chip wa-mode-' + chat.agentMode}>{chat.agentMode === 'copilot' ? tr('بالموافقة', 'Co-Pilot') : tr('يدوي', 'Human')}</span>}
+                  {chat.conversationStatus === 'pending' && <span className="wa-mode-chip wa-status-pending">{tr('معلّقة', 'Pending')}</span>}
+                  {chat.conversationStatus === 'resolved' && <span className="wa-mode-chip wa-status-resolved">{tr('اتقفلت', 'Resolved')}</span>}
+                  {chat.assignee === 'owner' && <span className="wa-mode-chip wa-assignee">{tr('مسندة ليك', 'Assigned to you')}</span>}
+                  {chat.assignee && chat.assignee !== 'owner' && <span className="wa-mode-chip wa-assignee">{tr('مسندة', 'Assigned')}</span>}
                   {hasDraft && <span className="wa-needs-review">{tr('بانتظار موافقة', 'Awaiting approval')}</span>}
                   {chat.predictiveClassification === 'hot_lead' && <span className="wa-mode-chip wa-predictive-hot">{tr('عميل جاهز', 'Hot Lead')}</span>}
                   {chat.predictiveClassification === 'churn_risk' && <span className="wa-mode-chip wa-predictive-churn">{tr('خطر اختفاء', 'Churn Risk')}</span>}

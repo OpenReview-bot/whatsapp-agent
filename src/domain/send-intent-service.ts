@@ -8,6 +8,7 @@ import { RecipientBindingChangedError } from '../identity/contact-directory';
 import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import type { DiagnosticsCore, DiagnosticStage, DiagnosticOutcome, ReceiptState } from '../observability/diagnostics-core';
 import { MessageSplitter } from './message-splitter';
+import { describeError, logEvent } from '../observability/safe-log';
 import { metaRetryDecision, type MetaErrorExplanation } from '../transport/meta-error';
 import { MetaCloudNotSentError, MetaCloudTransportError } from '../transport/meta-cloud-api';
 
@@ -624,6 +625,7 @@ export class SendIntentService {
     const intent = this.options.memoryStore.getSendLedger().advanceReceipt(chatId, nativeMessageId, status);
     if (intent) {
       this.observeReceipt(intent, status === 'sent' ? 'accepted' : status);
+      this.recordDeliveredResponse(intent, this.options.memoryStore.getMessage(chatId, nativeMessageId));
       this.notify(intent);
     }
     return intent;
@@ -658,7 +660,21 @@ export class SendIntentService {
       this.observeReceipt(caughtUp, caughtUp.state === 'read' ? 'read' : 'delivered');
       this.notify(caughtUp);
     }
-    return { intent: caughtUp ?? intent, message };
+    const deliveredIntent = caughtUp ?? intent;
+    this.recordDeliveredResponse(deliveredIntent, message);
+    return { intent: deliveredIntent, message };
+  }
+
+  private recordDeliveredResponse(intent: SendIntent, message: ChatMessage | undefined): void {
+    if ((intent.state !== 'delivered' && intent.state !== 'read') ||
+        (intent.actionKind !== 'text' && intent.actionKind !== 'voice') ||
+        intent.sourceKind === 'team' || !message?.isFromMe) return;
+    try {
+      const kind = intent.sourceKind === 'ui' || intent.sourceKind === 'draft' ? 'human' : 'agent';
+      this.options.memoryStore.recordFirstResponse(intent.chatId, message.timestamp, kind);
+    } catch (error) {
+      logEvent('warn', 'conversation_response_metric_failed', { error: describeError(error) });
+    }
   }
 
   /** Metrics are advisory and must never change the persisted send result. */

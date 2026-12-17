@@ -1,6 +1,6 @@
 import { ApiError } from './client';
 import { record, type ResponseContract } from './response-contracts';
-import type { ContactDossier } from './types';
+import type { ContactDossier, ConversationMetrics } from './types';
 
 export type ContactStage = 'lead' | 'qualified' | 'negotiation' | 'customer' | 'vip' | 'archived';
 
@@ -108,6 +108,8 @@ export interface CrmOverviewDto {
     pending?: number;
     dead?: number;
   };
+  /** #419: conversation lifecycle counts and first-response aggregates. */
+  conversations?: ConversationMetrics;
 }
 
 function hasObjectProp(value: unknown, key: string): boolean {

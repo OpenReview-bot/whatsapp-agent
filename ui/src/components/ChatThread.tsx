@@ -2,8 +2,8 @@ import { Fragment, memo, useEffect, useRef, useState, type FormEvent, type React
 import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
 import { Gemini } from '@lobehub/icons';
 import { ChatAvatar } from './ChatAvatar';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from './ui/dropdown-menu';
-import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus, GroupPolicy } from '../api/types';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
+import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus, ConversationStatus, GroupPolicy } from '../api/types';
 import { api } from '../api/client';
 import { crmApi, type QuickReplyDto } from '../api/crm';
 import { useLocale, type Language } from '../locale-context';
@@ -22,6 +22,10 @@ interface ChatThreadProps {
   onChangeMode: (mode: AgentMode) => Promise<void>;
   /** #292: sets when the assistant may speak in a group chat. */
   onChangeGroupPolicy?: (policy: GroupPolicy) => Promise<void>;
+  /** #419: sets the conversation lifecycle status (open/pending/resolved). */
+  onChangeStatus?: (status: ConversationStatus) => Promise<void>;
+  /** #419: assigns the conversation to the owner or a roster member; null unassigns. */
+  onChangeAssignee?: (assignee: string | null) => Promise<void>;
   onBack: () => void;
   onOpenInspector: () => void;
   onDeleteChat?: (chatId: string) => Promise<void>;
@@ -32,6 +36,12 @@ const modeOptions = [
   { value: 'autopilot', ar: 'تلقائي', en: 'Auto-Pilot', descriptionAr: 'المساعد يرد تلقائيًا', descriptionEn: 'AI replies automatically', icon: Bot },
   { value: 'copilot', ar: 'بالموافقة', en: 'Co-Pilot', descriptionAr: 'تراجع الرد قبل الإرسال', descriptionEn: 'Review replies before sending', icon: ShieldCheck },
   { value: 'human', ar: 'يدوي', en: 'Human', descriptionAr: 'أنت تتولى الردود', descriptionEn: 'You handle replies', icon: UserRound },
+] as const;
+
+const statusOptions = [
+  { value: 'open', ar: 'مفتوحة', en: 'Open', descriptionAr: 'محتاجة متابعة', descriptionEn: 'Needs handling', icon: MessageCircle },
+  { value: 'pending', ar: 'معلّقة', en: 'Pending', descriptionAr: 'متوقفة مؤقتًا ولسه بتتابع', descriptionEn: 'Parked, still handled', icon: Clock3 },
+  { value: 'resolved', ar: 'اتقفلت', en: 'Resolved', descriptionAr: 'خلصت؛ رسالة جديدة هتفتحها تاني', descriptionEn: 'Done; a new message reopens it', icon: CheckCheck },
 ] as const;
 
 const groupPolicyOptions = [
@@ -72,12 +82,13 @@ function isMediaMarker(text:string,type:ChatMessage['type']) {
     type==='video'?/^(?:🎥\s*)?\[(?:فيديو|video)\]$/i.test(text.trim()):false;
 }
 
-export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true }: ChatThreadProps) {
+export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true }: ChatThreadProps) {
   const { language, tr, direction } = useLocale();
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
   const [changingMode, setChangingMode] = useState(false);
   const [changingGroupPolicy, setChangingGroupPolicy] = useState(false);
+  const [changingStatus, setChangingStatus] = useState(false);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [error, setError] = useState('');
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -209,6 +220,32 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
     }
   };
 
+  const changeStatus = async (status: ConversationStatus) => {
+    if (!chat || !onChangeStatus || changingStatus || (chat.conversationStatus ?? 'open') === status) return;
+    setChangingStatus(true);
+    try {
+      await onChangeStatus(status);
+      setError('');
+    } catch {
+      setError(tr('تعذّر تغيير حالة المحادثة', 'Could not change the conversation status'));
+    } finally {
+      setChangingStatus(false);
+    }
+  };
+
+  const changeAssignee = async (assignee: string | null) => {
+    if (!chat || !onChangeAssignee || changingStatus || (chat.assignee ?? null) === assignee) return;
+    setChangingStatus(true);
+    try {
+      await onChangeAssignee(assignee);
+      setError('');
+    } catch {
+      setError(tr('تعذّر تغيير المسؤول عن المحادثة', 'Could not change the conversation assignee'));
+    } finally {
+      setChangingStatus(false);
+    }
+  };
+
   const changeGroupPolicy = async (policy: GroupPolicy) => {
     if (!chat || !onChangeGroupPolicy || changingGroupPolicy || (chat.groupPolicy ?? 'all') === policy) return;
     setChangingGroupPolicy(true);
@@ -246,6 +283,13 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
   );
 
   const currentMode = modeOptions.find((mode) => mode.value === chat.agentMode) ?? modeOptions[0];
+  const currentStatus = statusOptions.find((option) => option.value === (chat.conversationStatus ?? 'open')) ?? statusOptions[0];
+  // #419: a resolved conversation reopens to open before it can be parked as pending.
+  const availableStatuses = statusOptions.filter(
+    (option) => !(currentStatus.value === 'resolved' && option.value === 'pending'),
+  );
+  const statusLabel = tr('حالة المحادثة', 'Conversation status') + ': ' + tr(currentStatus.ar, currentStatus.en)
+    + (chat.assignee === 'owner' ? ' · ' + tr('مسندة ليك', 'Assigned to you') : chat.assignee ? ' · ' + tr('مسندة', 'Assigned') : '');
   // A group stored before the reply rule existed keeps the old behaviour: every message.
   const currentGroupPolicy = groupPolicyOptions.find((option) => option.value === (chat.groupPolicy ?? 'all')) ?? groupPolicyOptions[0];
   const groupPolicyLabel = tr('الرد في المجموعة', 'When to reply in this group') + ': ' + tr(currentGroupPolicy.ar, currentGroupPolicy.en);
@@ -294,6 +338,51 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+
+        {onChangeStatus && (
+          <div className="wa-thread-mode">
+            <DropdownMenu dir={direction} modal={false}>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className={'wa-mode-trigger wa-status-trigger is-' + currentStatus.value} disabled={changingStatus} aria-label={statusLabel} title={statusLabel}>
+                  <currentStatus.icon size={16} aria-hidden="true" />
+                  <span>{changingStatus ? tr('جارٍ التغيير', 'Changing…') : tr(currentStatus.ar, currentStatus.en)}</span>
+                  <ChevronDown size={14} aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="wa-mode-menu" sideOffset={8}>
+                <DropdownMenuLabel>{tr('حالة المحادثة', 'Conversation status')}</DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={currentStatus.value} onValueChange={(value) => {
+                  const option = availableStatuses.find((candidate) => candidate.value === value);
+                  if (option) void changeStatus(option.value);
+                }}>
+                  {availableStatuses.map((option) => (
+                    <DropdownMenuRadioItem key={option.value} value={option.value} className="wa-mode-option">
+                      <option.icon size={17} aria-hidden="true" />
+                      <span><strong>{tr(option.ar, option.en)}</strong><small>{tr(option.descriptionAr, option.descriptionEn)}</small></span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+                {onChangeAssignee && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel>{tr('المسؤول عنها', 'Assigned to')}</DropdownMenuLabel>
+                    {chat.assignee !== 'owner' ? (
+                      <DropdownMenuItem className="wa-mode-option" onSelect={() => void changeAssignee('owner')}>
+                        <UserRound size={17} aria-hidden="true" />
+                        <span><strong>{tr('اسندها ليا', 'Assign to me')}</strong></span>
+                      </DropdownMenuItem>
+                    ) : (
+                      <DropdownMenuItem className="wa-mode-option" onSelect={() => void changeAssignee(null)}>
+                        <X size={17} aria-hidden="true" />
+                        <span><strong>{tr('شيل الإسناد', 'Unassign')}</strong></span>
+                      </DropdownMenuItem>
+                    )}
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
 
         {chat.isGroup && onChangeGroupPolicy && (
           <div className="wa-thread-mode">
