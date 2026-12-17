@@ -8,6 +8,7 @@ import { ChatRequestCoordinator } from '../lib/chat-request-coordinator';
 import { DashboardSync, type SyncHealth } from '../lib/dashboard-sync';
 import { featureEnabled, type CapabilityRow } from '../lib/capabilities';
 import type { AgentDraft, AgentMode, ChatMessage, ConversationStatus, GroupPolicy, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus } from '../api/types';
+import { isRenderableHold } from '../api/draft-hold-guard';
 import { ChatList } from './ChatList';
 import { BrandBrainPage } from './BrandBrainPage';
 import { BroadcastPage } from './BroadcastPage';
@@ -88,8 +89,8 @@ function isDraft(value: EventPayload): value is EventPayload & AgentDraft {
     typeof value.confidence === 'number' && typeof value.createdAt === 'number' &&
     (status === 'pending' || status === 'approved' || status === 'rejected' || status === 'sent' || status === 'expired') &&
     (value.expiresAt === undefined || typeof value.expiresAt === 'number') &&
-    (value.hold === undefined || (isRecord(value.hold) && value.hold.kind === 'automation_standdown' &&
-      typeof value.hold.handoffNote === 'string' && Array.isArray(value.hold.ruleIds))) &&
+    // #416: any hold with a note renders; an unknown kind is a generic held draft, never hidden.
+    (value.hold === undefined || isRenderableHold(value.hold)) &&
     (value.sendAsVoiceNote === undefined || typeof value.sendAsVoiceNote === 'boolean') &&
     isRoutingTrace(value.modelRouting) &&
     (toolCall === undefined || (isRecord(toolCall) && typeof toolCall.namespacedName === 'string' &&

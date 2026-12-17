@@ -1688,6 +1688,10 @@ export function createApiServer(deps: ApiDependencies): Hono {
       logEvent('info', 'draft_approve_expired', { draft: draftId });
       return c.json({ error: 'Draft expired', code: 'draft_expired', draftId }, 410);
     }
+    if (draft.status === 'pending' && draft.hold?.kind === 'reply_cap' &&
+        !(typeof body.editedText === 'string' && body.editedText.trim())) {
+      return c.json({ error: 'Write a reply before approving this handoff', code: 'reply_required' }, 400);
+    }
     let replyText = String(body.editedText || body.replyText || draft.proposedReply || '');
     const asVoice = Boolean(deps.voiceSynthesizer) &&
       (body.asVoice !== undefined ? Boolean(body.asVoice) : Boolean(draft.sendAsVoiceNote));

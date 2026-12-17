@@ -111,7 +111,9 @@ describe('#415 max: partial-failure semantics', () => {
     expect(result.shouldSendImmediately).toBe(false);
     expect(result.decision.automationStandDown?.ruleIds).toEqual(['rule-1', 'rule-2']);
     expect(result.decision.automationStandDown?.failedCount).toBe(1);
-    expect(result.draftCreated?.hold?.ruleIds).toEqual(['rule-1', 'rule-2']);
+    const hold = result.draftCreated?.hold;
+    expect(hold?.kind).toBe('automation_standdown');
+    expect(hold?.kind === 'automation_standdown' ? hold.ruleIds : null).toEqual(['rule-1', 'rule-2']);
   });
 });
 
@@ -218,7 +220,8 @@ describe('#415 max: store expiry lifecycle', () => {
     expect(store.expirePendingDrafts(3000)).toEqual(['draft_exp_1']);
     expect(store.expirePendingDrafts(3000)).toEqual([]);
     expect(store.getDraft('draft_exp_1')?.status).toBe('expired');
-    expect(store.getDraft('draft_exp_1')?.hold?.ruleIds).toEqual(['rule-1']);
+    const expiredHold = store.getDraft('draft_exp_1')?.hold;
+    expect(expiredHold?.kind === 'automation_standdown' ? expiredHold.ruleIds : null).toEqual(['rule-1']);
     expect(store.getPendingDrafts().map((d) => d.id)).toEqual(['draft_live_1']);
     expect(store.getDraftOutcome('draft_exp_1')).toBe('dropped');
   });

@@ -754,6 +754,32 @@ export class SendLedger {
     });
   }
 
+  /** Count distinct reply turns in retained ledger evidence. The current turn is a replay, not a new slot. */
+  countAutopilotReplyTurns(chatId: string, currentMessageId: string, stopAt: number): number {
+    const rows = this.db.query<{ source_id: string }, [string, string]>(`
+      SELECT source_id FROM send_intents
+      WHERE chat_id = ? AND source_kind = 'autopilot' AND state != 'failed'
+        AND action_kind IN ('text', 'voice', 'reaction')
+        AND created_at >= coalesce((
+          SELECT MAX(a.network_started_at)
+          FROM send_intents owner JOIN send_attempts a ON a.intent_id = owner.id
+          WHERE owner.chat_id = ? AND owner.source_kind IN ('ui', 'draft')
+            AND owner.action_kind IN ('text', 'voice')
+            AND owner.state IN ('accepted', 'delivered', 'read')
+        ), 0)
+    `).iterate(chatId, chatId);
+    const prefix = `${chatId}:`;
+    const seen = new Set<string>();
+    for (const row of rows) {
+      if (!row.source_id.startsWith(prefix)) continue;
+      const turn = /^(.*):(?:part-\d+-of-\d+|voice|reaction)$/.exec(row.source_id.slice(prefix.length))?.[1];
+      if (!turn || turn === currentMessageId) continue;
+      seen.add(turn);
+      if (seen.size >= stopAt) break;
+    }
+    return seen.size;
+  }
+
   due(now = Date.now(), limit = 20): SendIntent[] {
     const rows = this.db.prepare(`
       SELECT * FROM send_intents WHERE state='queued' AND next_attempt_at <= ?

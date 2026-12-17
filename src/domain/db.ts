@@ -249,10 +249,17 @@ function decodeMessage(value: unknown): ChatMessage {
 }
 
 function decodeDraftHold(value: unknown): AgentDraft['hold'] {
-  if (!isRecord(value) || value.kind !== 'automation_standdown') return undefined;
+  if (!isRecord(value) || typeof value.heldAt !== 'number' || typeof value.handoffNote !== 'string') return undefined;
+  if (value.kind === 'reply_cap') {
+    if ((value.reason !== 'autopilot_reply_cap' && value.reason !== 'autopilot_reply_cap_unavailable') ||
+        typeof value.cap !== 'number' || !Number.isInteger(value.cap) || value.cap <= 0 || value.cap > 100 ||
+        (value.used !== null && (typeof value.used !== 'number' || !Number.isInteger(value.used) || value.used < value.cap)) ||
+        ((value.used === null) !== (value.reason === 'autopilot_reply_cap_unavailable'))) return undefined;
+    return { kind: 'reply_cap', reason: value.reason, used: value.used, cap: value.cap, heldAt: value.heldAt, handoffNote: value.handoffNote };
+  }
+  if (value.kind !== 'automation_standdown') return undefined;
   if (value.reason !== 'automation_already_replied' && value.reason !== 'automation_dispatch_unknown') return undefined;
   if (value.disposition !== 'dispatched' && value.disposition !== 'unknown') return undefined;
-  if (typeof value.heldAt !== 'number' || typeof value.handoffNote !== 'string') return undefined;
   const ruleIds = Array.isArray(value.ruleIds) ? value.ruleIds.filter((id): id is string => typeof id === 'string') : [];
   return { kind: 'automation_standdown', reason: value.reason, disposition: value.disposition, ruleIds, heldAt: value.heldAt, handoffNote: value.handoffNote };
 }

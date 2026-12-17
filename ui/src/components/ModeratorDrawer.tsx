@@ -209,7 +209,11 @@ export function ModeratorDrawer({
                   <div className="wa-tool-approval-note">
                     <strong>{draft.hold.reason === 'automation_dispatch_unknown'
                       ? tr('محتجزة: تسليم رد الأتمتة غير مؤكد', 'Held: automation reply delivery unconfirmed')
-                      : tr('محتجزة: الأتمتة ردت بالفعل', 'Held: an automation already replied')}</strong>
+                      : draft.hold.reason === 'autopilot_reply_cap'
+                        ? tr('محتجزة: وصلت لحد ردود الأوتوبايلوت في المحادثة', 'Held: the autopilot reply cap was reached')
+                        : draft.hold.reason === 'autopilot_reply_cap_unavailable'
+                          ? tr('محتجزة: تعذر التحقق من عدد الردود', 'Held: could not verify the reply count')
+                          : tr('محتجزة للمراجعة', 'Held for review')}</strong>
                     <span>{draft.hold.handoffNote}</span>
                     {draft.expiresAt && <span>{tr('تنتهي', 'Expires')} <bdi dir="ltr">{new Date(draft.expiresAt).toLocaleString()}</bdi></span>}
                   </div>

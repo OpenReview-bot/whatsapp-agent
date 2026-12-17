@@ -88,6 +88,11 @@ export async function createFableWhatsAppAgent(options: {
   /** #442: bind host pinned alongside loopback/configured hosts. Defaults to HOST env. */
   bindHost?: string;
   capabilityAutopilotBrandId?: string;
+  /**
+   * #416: how many autopilot replies one conversation may get before a human takes over.
+   * 0 (the default) turns the cap off. Global config, not a per-brand column.
+   */
+  maxAutopilotRepliesPerConversation?: number;
   capabilityModel?: Pick<GeminiClient,'generateContent'>;
   transport?: 'baileys' | 'meta-cloud';
   /** WA-023: explicit runtime profile. Defaults to FULL (current behavior). */
@@ -308,7 +313,8 @@ export async function createFableWhatsAppAgent(options: {
     salesAgent: capabilities.salesAgent,
     ceoCommand,
     brandId,
-    enabled: process.env.AGENT_CAPABILITIES_AUTOPILOT === '1' || Boolean(options.capabilityAutopilotBrandId)
+    enabled: process.env.AGENT_CAPABILITIES_AUTOPILOT === '1' || Boolean(options.capabilityAutopilotBrandId),
+    autopilotReplyCap: resolveAutopilotReplyCap(options)
   });
 
   let participantAuthorization: ProductionParticipantAuthorization | undefined;
@@ -445,6 +451,13 @@ export async function createFableWhatsAppAgent(options: {
         // #333: an acknowledgement can be a reaction with no text; it is delivered on its own.
         if (result.shouldSendImmediately && (result.decision.replyText || result.decision.suggestedReaction)) {
           await rateLimiter.enqueue(fusedMsg.chatId, async () => {
+            const capHold = coordinator.checkAutopilotReplyCap(fusedMsg);
+            if (capHold) {
+              if (capHold.draftCreated) sse.broadcast('new_draft', capHold.draftCreated);
+              sse.broadcast('agent_thought', { chatId: fusedMsg.chatId, messageId: fusedMsg.id, decision: capHold.decision });
+              sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+              return;
+            }
             const sendIntents = deferredServices.sendIntents;
             if (!sendIntents) throw new Error('SendIntentService not initialized');
 
@@ -1604,4 +1617,17 @@ if (import.meta.main) {
     await defaultLifecycle.shutdown('STARTUP_FAILURE');
     throw error;
   }
+}
+
+/**
+ * #416: the owner's reply cap. An explicit option wins; the env var is the deployment knob, and a
+ * missing or invalid value means off, which is the shipped default.
+ */
+export function resolveAutopilotReplyCap(
+  options: { maxAutopilotRepliesPerConversation?: number },
+  env: Readonly<Record<string, string | undefined>> = process.env
+): number {
+  const raw = options.maxAutopilotRepliesPerConversation ?? Number(env.AGENT_MAX_AUTOPILOT_REPLIES_PER_CHAT ?? 0);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.min(100, Math.floor(raw));
 }
