@@ -82,6 +82,8 @@ export interface WebhookArchiveRecordInput {
   dedupeKey?: string;
   signatureValid?: boolean | null;
   historical?: boolean;
+  /** True when the provider stream exceeded the capture budget. */
+  truncated?: boolean;
 }
 
 const CREDENTIAL_HEADERS = new Set([
@@ -189,8 +191,11 @@ export class WebhookArchiveStore {
     const dedupeKey = dedupeKeyFor(input);
     const existing = this.getByDedupeKey(dedupeKey);
     if (existing) return { row: existing, created: false };
-    const truncated = input.rawBody.length > MAX_ARCHIVE_RAW_BYTES;
-    const rawBody = truncated ? input.rawBody.slice(0, MAX_ARCHIVE_RAW_BYTES) : input.rawBody;
+    const rawBytes = Buffer.from(input.rawBody, 'utf8');
+    const truncated = input.truncated === true || rawBytes.byteLength > MAX_ARCHIVE_RAW_BYTES;
+    const rawBody = rawBytes.byteLength > MAX_ARCHIVE_RAW_BYTES
+      ? new TextDecoder('utf-8', { ignoreBOM: true }).decode(rawBytes.subarray(0, MAX_ARCHIVE_RAW_BYTES), { stream: true })
+      : input.rawBody;
     const id = randomUUID();
     this.db.prepare(`
       INSERT INTO webhook_archive (
@@ -323,8 +328,8 @@ export class WebhookArchiveStore {
     const bounded = Math.max(1, Math.min(200, Math.floor(limit) || 20));
     const rows = this.db.prepare(`
       SELECT * FROM webhook_archive
-      WHERE (status = 'accepted' AND next_attempt_at <= ?)
-         OR (status = 'received' AND received_at <= ?)
+      WHERE truncated = 0 AND ((status = 'accepted' AND next_attempt_at <= ?)
+         OR (status = 'received' AND received_at <= ?))
       ORDER BY received_at ASC LIMIT ?
     `).all(now, now, bounded);
     return rows.map(row => this.rowToArchive(readSqliteRow(row)));
@@ -335,7 +340,7 @@ export class WebhookArchiveStore {
     const updated = this.db.prepare(`
       UPDATE webhook_archive SET status = 'accepted', attempts = 0, next_attempt_at = ?,
         reason_code = NULL, last_error = NULL, updated_at = ?
-      WHERE id = ? AND status IN ('dead', 'error', 'accepted')
+      WHERE id = ? AND truncated = 0 AND status IN ('dead', 'error', 'accepted')
     `).run(now, now, id);
     return updated.changes === 1 ? this.get(id) : undefined;
   }
@@ -438,6 +443,7 @@ export interface WebhookReplayServiceOptions {
  */
 export class WebhookReplayService {
   private alertRaised = false;
+  private readonly replaying = new Set<string>();
 
   constructor(private readonly options: WebhookReplayServiceOptions) {}
 
@@ -449,68 +455,57 @@ export class WebhookReplayService {
   }> {
     const { store } = this.options;
     const due = store.claimDue(now, limit);
+    let attempted = 0;
     let processed = 0;
     let dead = 0;
     for (const row of due) {
-      const processor = this.options.processors[row.provider];
-      if (!processor) continue;
-      // Processors count their own replay drive (noteReplay) so a manual
-      // replay through a provider API is counted exactly once.
-      try {
-        const outcome = await processor(store.get(row.id) ?? row);
-        if (outcome === 'processed') {
-          processed++;
-          // Backstop: processors own transitions (drops -> error), but a
-          // processor that reports success without transitioning must not
-          // leave the row due forever.
-          const current = store.get(row.id);
-          if (current && (current.status === 'accepted' || current.status === 'received')) {
-            store.markProcessed(row.id, now);
-          }
-        }
-        if (outcome === 'dead') dead++;
-      } catch (error) {
-        const updated = store.markAttemptFailed(
-          row.id,
-          error instanceof Error ? error.message : 'replay_failed',
-          classifyFailure(error),
-          now,
-        );
-        if (updated?.status === 'dead') dead++;
-      }
+      const current = store.get(row.id);
+      if (!current || (current.status !== 'accepted' && current.status !== 'received')
+        || current.nextAttemptAt > now || this.replaying.has(row.id)) continue;
+      const outcome = await this.drive(current, now);
+      if (outcome === 'skipped') continue;
+      attempted++;
+      if (outcome === 'processed') processed++;
+      if (outcome === 'dead') dead++;
     }
     const pruned = store.prune(now);
     this.updateAlert(now);
-    return { attempted: due.length, processed, dead, pruned };
+    return { attempted, processed, dead, pruned };
   }
 
   /** Manual replay of one row (operator surface); bypasses the due-time gate. */
   async replayOne(id: string, now = this.options.now?.() ?? Date.now()): Promise<ArchiveReplayOutcome> {
-    const { store } = this.options;
-    const row = store.get(id);
+    const row = this.options.store.get(id);
     if (!row) return 'skipped';
-    const processor = this.options.processors[row.provider];
-    if (!processor) return 'skipped';
-    let outcome: ArchiveReplayOutcome;
-    try {
-      outcome = await processor(store.get(id) ?? row);
-      if (outcome === 'processed') {
-        const current = store.get(id);
-        if (current && (current.status === 'accepted' || current.status === 'received')) {
-          store.markProcessed(id, now);
-        }
-      }
-    } catch (error) {
-      const updated = store.markAttemptFailed(
-        id,
-        error instanceof Error ? error.message : 'replay_failed',
-        classifyFailure(error),
-        now,
-      );
-      outcome = updated?.status === 'dead' ? 'dead' : 'error';
-    }
+    const outcome = await this.drive(row, now);
     this.updateAlert(now);
     return outcome;
+  }
+
+  /** One runtime owns replay of an archive id; inbound ledger ids remain the durable dedupe. */
+  private async drive(row: WebhookArchiveRow, now: number): Promise<ArchiveReplayOutcome> {
+    const { store } = this.options;
+    if (row.status === 'processed' || row.truncated || this.replaying.has(row.id)) return 'skipped';
+    const processor = this.options.processors[row.provider];
+    if (!processor) return 'skipped';
+    this.replaying.add(row.id);
+    try {
+      const outcome = await processor(row);
+      if (outcome === 'processed') {
+        const current = store.get(row.id);
+        if (current && (current.status === 'accepted' || current.status === 'received')) {
+          store.markProcessed(row.id, now);
+        }
+      }
+      return outcome;
+    } catch (error) {
+      const updated = store.markAttemptFailed(
+        row.id, error instanceof Error ? error.message : 'replay_failed', classifyFailure(error), now,
+      );
+      return updated?.status === 'dead' ? 'dead' : 'error';
+    } finally {
+      this.replaying.delete(row.id);
+    }
   }
 
   /** Re-evaluate the deduped dead-letter alert (archive dead + failed inbound jobs). */

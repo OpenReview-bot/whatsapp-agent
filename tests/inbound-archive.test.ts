@@ -146,6 +146,15 @@ describe('webhook archive store', () => {
     expect(row.truncated).toBe(true);
   });
 
+  test('caps multibyte archive text by UTF-8 bytes', () => {
+    const store = archiveStore();
+    const rawBody = 'ع'.repeat(MAX_ARCHIVE_RAW_BYTES);
+    const { row } = store.record({ provider: 'baileys', rawBody, headers: {}, receivedAt: fixedNow });
+    expect(Buffer.byteLength(row.rawBody, 'utf8')).toBeLessThanOrEqual(MAX_ARCHIVE_RAW_BYTES);
+    expect(row.truncated).toBe(true);
+    expect(row.rawBody).not.toContain('�');
+  });
+
   test('transient errors climb the ladder to dead; permanent errors do not auto-replay', () => {
     const store = archiveStore();
     const { row } = store.record({ provider: 'meta-cloud', rawBody: '{}', headers: {}, receivedAt: fixedNow });
@@ -243,6 +252,41 @@ describe('meta accept-before-ack with archive', () => {
     expect(rows[0]?.status).toBe('error');
     expect(rows[0]?.signatureValid).toBe(false);
     expect(rows[0]?.reasonCode).toBe('signature_invalid');
+  });
+
+  test('forged first delivery cannot poison the authenticated replay signature', async () => {
+    const store = archiveStore();
+    const body = JSON.stringify(envelope({ messages: [textMessage()] }));
+    let fail = true;
+    const events: MetaCloudWebhookEvent[] = [];
+    const client = archivedClient(store, e => { if (fail) throw new Error('database is locked'); events.push(e); });
+    expect((await client.handleWebhookPost(signedRequest(body, 'wrong-secret'))).status).toBe(401);
+    expect((await client.handleWebhookPost(signedRequest(body))).status).toBe(200);
+    const accepted = must(store.list(10, 'accepted')[0], 'accepted row');
+    fail = false;
+    expect(await client.replayArchived(accepted.id)).toBe('processed');
+    expect(events).toHaveLength(1);
+  });
+
+  test('forged duplicate cannot downgrade an accepted authenticated delivery', async () => {
+    const store = archiveStore();
+    const body = JSON.stringify(envelope({ messages: [textMessage()] }));
+    const client = archivedClient(store, () => { throw new Error('database is locked'); });
+    expect((await client.handleWebhookPost(signedRequest(body))).status).toBe(200);
+    const accepted = must(store.list(10, 'accepted')[0], 'accepted row');
+    expect((await client.handleWebhookPost(signedRequest(body, 'wrong-secret'))).status).toBe(401);
+    expect(store.get(accepted.id)?.status).toBe('accepted');
+    expect(store.get(accepted.id)?.signatureValid).toBe(true);
+  });
+
+  test('manual replay of processed archive does not dispatch after restart', async () => {
+    const store = archiveStore();
+    const events: MetaCloudWebhookEvent[] = [];
+    const body = JSON.stringify(envelope({ messages: [textMessage()] }));
+    expect((await archivedClient(store, e => { events.push(e); }).handleWebhookPost(signedRequest(body))).status).toBe(200);
+    const row = must(store.list(1)[0], 'processed row');
+    expect(await archivedClient(store, e => { events.push(e); }).replayArchived(row.id)).toBe('skipped');
+    expect(events).toHaveLength(1);
   });
 
   test('archive-write failure returns 503 so the provider redelivers', async () => {
@@ -378,6 +422,43 @@ describe('replay sweep and deduped alert', () => {
     expect(result.attempted).toBe(1); // still failing processor: back on the ladder
     // Requeue is operator action: dead returned to zero, so the episode resolved.
     expect(alerts).toEqual(['raised', 'resolved']);
+  });
+
+  test('overlapping sweeps and manual replay do not drive the same archive concurrently', async () => {
+    const store = archiveStore();
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    let calls = 0;
+    const replay = new WebhookReplayService({ store, processors: { baileys: async () => {
+      calls++;
+      started.resolve();
+      await gate.promise;
+      return 'processed';
+    } } });
+    const { row } = store.record({ provider: 'baileys', rawBody: '{}', headers: {}, receivedAt: fixedNow });
+    store.markAccepted(row.id, null, fixedNow);
+    const first = replay.sweep(fixedNow);
+    await started.promise;
+    const second = replay.sweep(fixedNow);
+    const manual = replay.replayOne(row.id, fixedNow);
+    gate.resolve();
+    await first;
+    await second;
+    await manual;
+    expect(calls).toBe(1);
+    expect(await replay.replayOne(row.id, fixedNow)).toBe('skipped');
+    expect(calls).toBe(1);
+  });
+
+  test('truncated archive cannot be requeued or manually replayed', async () => {
+    const store = archiveStore();
+    const { row } = store.record({ provider: 'baileys', rawBody: '{}', headers: {}, receivedAt: fixedNow, truncated: true });
+    store.markError(row.id, 'payload_too_large', fixedNow);
+    let calls = 0;
+    const replay = new WebhookReplayService({ store, processors: { baileys: async () => { calls++; return 'processed'; } } });
+    expect(store.requeue(row.id, fixedNow)).toBeUndefined();
+    expect(await replay.replayOne(row.id, fixedNow)).toBe('skipped');
+    expect(calls).toBe(0);
   });
 
   test('alert resolves when dead count returns to zero', async () => {

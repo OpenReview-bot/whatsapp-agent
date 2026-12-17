@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { classifyFailure } from '../domain/failure-classification';
 import type { WebhookArchiveStore } from '../domain/webhook-archive';
 import { isMetaTemplateName } from '../domain/meta-template-name';
@@ -1117,7 +1117,7 @@ export class MetaCloudApi {
     const archive = this.options.archive;
     if (!archive) return 'skipped';
     const row = archive.get(id);
-    if (!row || row.provider !== 'meta-cloud') return 'skipped';
+    if (!row || row.provider !== 'meta-cloud' || row.status === 'processed' || row.truncated) return 'skipped';
     const configuredWaba = this.options.config.businessAccountId;
     if (!configuredWaba) return 'skipped';
     const now = this.now();
@@ -1187,9 +1187,11 @@ export class MetaCloudApi {
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
+        const remaining = MAX_WEBHOOK_BYTES - totalBytes;
         totalBytes += value.byteLength;
         if (totalBytes > MAX_WEBHOOK_BYTES) {
           oversize = true;
+          chunks.push(Buffer.from(value.subarray(0, remaining)));
           await reader.cancel();
           break;
         }
@@ -1202,6 +1204,9 @@ export class MetaCloudApi {
     }
     const bytes = Buffer.concat(chunks).subarray(0, MAX_WEBHOOK_BYTES);
 
+    // Authenticate exact bytes before selecting a dedupe namespace. Invalid
+    // or incomplete attempts must never mutate an authenticated archive row.
+    const signature = oversize ? 'oversize' : this.verifySignature(bytes, request.headers.get('x-hub-signature-256'));
     const archive = this.options.archive;
     const now = this.now();
     let archiveId: string | undefined;
@@ -1212,10 +1217,12 @@ export class MetaCloudApi {
           rawBody: bytes.toString('utf8'),
           headers: Object.fromEntries(request.headers.entries()),
           receivedAt: now,
+          signatureValid: oversize ? null : signature === 'ok',
+          truncated: oversize,
+          dedupeKey: `meta-cloud:${signature}:${createHash('sha256').update(bytes).digest('hex')}`,
         });
         archiveId = recorded.row.id;
-        // Durable dedupe is checked after signature verification below: a
-        // forged redelivery of a processed body must still fail HMAC.
+        // Persist before processing, including rejected forensic attempts.
       } catch {
         // Accept-before-ack fails closed: without a durable record the
         // provider must redeliver.
@@ -1227,8 +1234,6 @@ export class MetaCloudApi {
       return new Response('Payload too large', { status: 413 });
     }
 
-    // Verify HMAC on the exact unparsed bytes, before any JSON decoding.
-    const signature = this.verifySignature(bytes, request.headers.get('x-hub-signature-256'));
     if (signature !== 'ok') {
       if (archive && archiveId) {
         // A forged redelivery must not downgrade an already-processed row.
@@ -1249,8 +1254,7 @@ export class MetaCloudApi {
     if (archive && archiveId) {
       try {
         const row = archive.get(archiveId);
-        // A previously failed row (e.g. forged-signature attempt with the
-        // same body) re-enters once a valid signature proves the delivery.
+        // Only a previously authenticated row can re-enter this namespace.
         if (row && (row.status === 'error' || row.status === 'dead')) archive.requeue(archiveId, now);
         archive.markAccepted(archiveId, true, now);
       } catch {
