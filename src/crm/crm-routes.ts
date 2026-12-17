@@ -1,3 +1,4 @@
+import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
 import type { Context, Hono } from 'hono';
 import { normalizeIdempotencyKey, type IdempotencyReceiptStore } from '../domain/idempotency-receipts';
 import type { MemoryStore } from '../domain/memory-store';
@@ -11,6 +12,8 @@ import type { CrmStore } from './crm-store';
 import { exportContactsToCsv, normalizePhoneToChatId, parseContactsCsv } from './csv';
 import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord } from './types';
 import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from './webhook-dispatcher';
+
+const MAX_CONTACT_IMPORT_BYTES = 4 * 1024 * 1024;
 
 const VALID_STAGES: readonly ContactStage[] = [
   'lead',
@@ -152,8 +155,14 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
   });
 
   app.post('/api/crm/contacts/import', async (c) => {
-    const body = await c.req.json().catch(() => null);
-    const csv = typeof body?.csv === 'string' ? body.csv : '';
+    let body: unknown;
+    try {
+      body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, MAX_CONTACT_IMPORT_BYTES));
+    } catch (err) {
+      if (err instanceof MediaTooLargeError) return c.json({ error: 'Contact import is too large' }, 413);
+      body = null;
+    }
+    const csv = isRecord(body) && typeof body.csv === 'string' ? body.csv : '';
     if (!csv.trim()) {
       return c.json({ error: 'csv text is required' }, 400);
     }
