@@ -178,6 +178,21 @@ test('persona settings survive recreation of the moderator', async () => {
   expect(recreated.getPersona()).toMatchObject({name:'Support assistant',language:'en',minConfidence:0.95,rules:['Confirm stock before promising']});
 });
 
+test('customer knowledge sharing fields require a verified dashboard owner', async () => {
+  const deps = createTestDeps();
+  const app = createApiServer(deps);
+  const before = deps.moderatorAgent.getPersona();
+  const response = await app.request('/api/persona', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ persona: {
+      consultBeforeReply: true, knowledgeMode: 'direct_read',
+      customerKnowledgeSources: [{ sourceId: 'a'.repeat(64), versionId: '10000000-0000-4000-8000-000000000001' }],
+    } }),
+  });
+  expect(response.status).toBe(401);
+  expect(deps.moderatorAgent.getPersona()).toEqual(before);
+});
+
 test('unauthenticated callers cannot modify persona.claimGate via PUT /api/persona', async () => {
   const deps = createTestDeps();
   const app = createApiServer(deps);

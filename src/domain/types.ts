@@ -266,6 +266,8 @@ export interface AgentDecision {
   automationStandDown?: AutomationStandDownTrace;
   /** #320: the commercial claims a reply states and which of them nothing in the turn backs up. */
   claimGate?: ClaimGateTrace;
+  grounding?: { mode: KnowledgeMode; state: 'evidence' | 'empty' | 'unavailable'; hits: number; truncated: boolean };
+
   /** #335: what the register check found in the reply that goes out or waits as a draft. */
   registerFindings?: RegisterFinding[];
   /** #324: what the reply actually sounds like, for the drift indicator. */
@@ -419,6 +421,13 @@ export interface VoiceProfile {
   enabled: boolean;
 }
 
+export type KnowledgeMode = 'search' | 'direct_read';
+
+export interface CustomerKnowledgeSource {
+  sourceId: string;
+  versionId: string;
+}
+
 export interface ModeratorPersona {
   name: string;
   language: string;
@@ -446,6 +455,11 @@ export interface ModeratorPersona {
    * the decision. Only the owner can choose 'warn_only'.
    */
   claimGate?: ClaimGateMode;
+  /** Only explicitly shared current document versions can enter customer prompts. */
+  customerKnowledgeSources?: CustomerKnowledgeSource[];
+  consultBeforeReply?: boolean;
+  knowledgeMode?: KnowledgeMode;
+
   /**
    * #335: what to do with assistant-style register. 'off' checks nothing, 'report' records the findings
    * on the decision and the draft, 'fix' also applies the safe edits. Default 'report'.
