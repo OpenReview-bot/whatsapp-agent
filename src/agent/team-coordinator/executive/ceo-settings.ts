@@ -7,6 +7,7 @@ import { CEO_REMINDERS_SCHEMA, CeoReminderStore } from './ceo-reminders';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { isRecord } from '../../../domain/sqlite-values';
+import { parseMediationBrief, type MediationBrief } from './mediation-brief';
 import {
   DEFAULT_EXECUTIVE_LOCALE, EXECUTIVE_LOCALES, isExecutiveLocale, validateTemplateOverrides,
   type ExecutiveLocale, type ExecutiveTemplateOverrides
@@ -323,6 +324,19 @@ function readContract(row: Record<string, unknown>): DelegationContract | null {
   };
 }
 
+/**
+ * #295: a conflict written before the brief column existed has none, and a brief that no longer parses
+ * is treated as absent rather than half-applied.
+ */
+function readBrief(raw: unknown): MediationBrief | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    return parseMediationBrief(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
 const DEFAULT_NUDGE_INTERVALS = [180, 360, 60];
 const DEFAULT_DIGEST_TIMES = ['10:00', '18:00'];
 
@@ -439,6 +453,9 @@ export class CeoExecutiveSettingsStore {
       // created before this migration keeps exactly today's behaviour. Numbered above #305's
       // completion_claim_reference (10) because that one is already on main.
       { version: 11, name: 'delegation_contract', up: (db) => this.addDelegationContractColumns(db) },
+      // #295: a mediation records the structured brief it reasoned from, so a proposal can be
+      // reviewed part by part. Nullable: a conflict opened before this has no brief and reads as before.
+      { version: 12, name: 'mediation_brief', up: (db) => this.addMediationBriefColumns(db) },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
     this.reminders = new CeoReminderStore(this.db);
@@ -481,6 +498,16 @@ export class CeoExecutiveSettingsStore {
     addColumnIfMissing(db, 'ceo_followup_threads', 'contract_verifier', 'contract_verifier TEXT');
     addColumnIfMissing(db, 'ceo_followup_threads', 'contract_criticality', 'contract_criticality TEXT');
     addColumnIfMissing(db, 'ceo_followup_threads', 'contract_revision', 'contract_revision INTEGER');
+  }
+
+  /** #295: the structured brief behind a mediation, as nullable columns so old rows are unchanged. */
+  private addMediationBriefColumns(db: Database): void {
+    // A database that never held a conflict gets the table from the baseline; only add the columns
+    // when the table is there, so a legacy schema from before conflicts existed still upgrades.
+    const table = db.query<{ name: string }, []>('PRAGMA table_info(team_conflicts)').all();
+    if (table.length === 0) return;
+    addColumnIfMissing(db, 'team_conflicts', 'brief_json', 'brief_json TEXT');
+    addColumnIfMissing(db, 'team_conflicts', 'brief_stage', 'brief_stage TEXT');
   }
 
   /** #289: every due nudge records the one decision taken, so the CEO can see why one never arrived. */
@@ -1647,6 +1674,23 @@ export class CeoExecutiveSettingsStore {
           WHERE later.thread_chat_id = d.thread_chat_id AND later.peer_key = d.peer_key AND later.id > d.id)
       ORDER BY d.wait_until ASC, d.id ASC LIMIT ?
     `).all(now, limit).map(mapMediationDecision);
+  }
+
+  /** Internal assistant note, deliberately omitted from generic conflict/dashboard/MCP projections. */
+  getConflictBrief(id: string): MediationBrief | null {
+    const row = this.db.query<{ brief_json: string | null }, [string]>(
+      "SELECT brief_json FROM team_conflicts WHERE id=? AND brief_stage='advisory'"
+    ).get(id);
+    return readBrief(row?.brief_json);
+  }
+
+  /** First valid advisory note wins; it cannot change a conflict decision or its update time. */
+  setConflictBrief(id: string, input: MediationBrief): MediationBrief | null {
+    const brief = parseMediationBrief(input);
+    if (!brief) return null;
+    this.db.query("UPDATE team_conflicts SET brief_json=?, brief_stage='advisory' WHERE id=? AND status='escalated_to_ceo' AND brief_json IS NULL")
+      .run(JSON.stringify(brief), id);
+    return this.getConflictBrief(id);
   }
 
   getConflict(id: string): TeamConflict | undefined {
