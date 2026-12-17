@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -92,6 +93,23 @@ describe('#444 untrusted-tag breakout: formatters', () => {
     expect(attrValue).not.toContain('"');
     expect(attrValue).not.toContain('<');
     expect(attrValue).not.toContain('>');
+  });
+
+  test('handles large malformed tag candidates and whitespace in bounded time', () => {
+    // A separate process makes a pathological regex failure interruptible.
+    const script = `
+      import { escapeUntrustedTagBreakout, neutralizeUntrustedInlineText } from './src/ai/context-tiers';
+      const malformed = '<untrusted' + 'a'.repeat(80) + '_';
+      const whitespace = ' '.repeat(100000);
+      if (escapeUntrustedTagBreakout(malformed) !== malformed) process.exit(1);
+      if (escapeUntrustedTagBreakout('<' + whitespace + 'ordinary') !== '<' + whitespace + 'ordinary') process.exit(2);
+      if (neutralizeUntrustedInlineText('a' + whitespace + 'b') !== 'a' + whitespace + 'b') process.exit(3);
+      if (neutralizeUntrustedInlineText('a' + whitespace + '\u2028' + whitespace + 'b') !== 'a b') process.exit(4);
+    `;
+    const child = spawnSync(process.execPath, ['-e', script], {
+      cwd: join(import.meta.dir, '..'), timeout: 3000, encoding: 'utf8',
+    });
+    expect(child.error?.message ?? child.status).toBe(0);
   });
 
   test('escape helper leaves ordinary text untouched', () => {

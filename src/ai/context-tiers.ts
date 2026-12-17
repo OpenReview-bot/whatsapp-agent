@@ -140,12 +140,13 @@ export function renderContextBlocks(blocks: ContextBlock[]): string {
  * passes through unchanged. This is the one canonical neutralization every
  * untrusted prompt path must use.
  */
+// Keep whitespace runs and tag-name segments disjoint to avoid backtracking.
 const TAG_BREAKOUT_PATTERN =
-  /<[\s\u200B-\u200D\uFEFF]*(\/?)[\s\u200B-\u200D\uFEFF]*(untrusted(?:[-_ ]?[a-z]+)+|system|assistant|user|developer|instructions?|prompt)\b/gi;
+  /<[\s\u200B-\u200D\uFEFF]*(\/[\s\u200B-\u200D\uFEFF]*)?(untrusted[-_ ]?[a-z]+(?:[-_ ][a-z]+)*|system|assistant|user|developer|instructions?|prompt)\b/gi;
 
 export function escapeUntrustedTagBreakout(text: string): string {
   return text
-    .replace(TAG_BREAKOUT_PATTERN, '&lt;$1$2')
+    .replace(TAG_BREAKOUT_PATTERN, (_match: string, slash: string | undefined, tag: string) => `&lt;${slash ? '/' : ''}${tag}`)
     .replace(/<!--/g, '&lt;!--')
     .replace(/<\|/g, '&lt;|');
 }
@@ -157,7 +158,7 @@ export function escapeUntrustedTagBreakout(text: string): string {
  * new speaker/section line at line start.
  */
 export function neutralizeUntrustedInlineText(text: string): string {
-  return escapeUntrustedTagBreakout(text).replace(/\s*[\n\u2028\u2029]\s*/g, ' ');
+  return escapeUntrustedTagBreakout(text).replace(/\s+/g, (run) => /[\n\u2028\u2029]/.test(run) ? ' ' : run);
 }
 
 /**
