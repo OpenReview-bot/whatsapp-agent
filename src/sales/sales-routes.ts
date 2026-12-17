@@ -17,6 +17,7 @@ import {
 } from './pipeline-store';
 import type { SalesAgent } from './sales-agent';
 import type { ProposalStore } from './proposal-store';
+import { decideProposal, ProposalDecisionError } from './proposal-decisions';
 import { isLossCategory } from './pipeline-intelligence';
 import {
   isFeedFormat,
@@ -238,14 +239,41 @@ export function registerSalesRoutes(
   });
 
   app.get('/api/brands/:brandId/sales/proposals/:proposalId', (c) => {
-    const brandId = c.req.param('brandId');
-    const proposalId = c.req.param('proposalId');
-    if (!validBrand(brandId) || !validChat(proposalId)) return c.json({ error: 'Invalid proposal identity' }, 400);
+    const { brandId, proposalId } = c.req.param();
+    if (!brandId || !proposalId || !validBrand(brandId) || !validChat(proposalId)) {
+      return c.json({ error: 'Invalid proposal identity' }, 400);
+    }
     if (!deps.proposals) return c.json({ error: 'Proposals are not available in this runtime' }, 503);
     const proposal = deps.proposals.getProposal(proposalId);
     if (!proposal || proposal.brandId !== brandId) return c.json({ error: 'Proposal not found' }, 404);
     return c.json({ proposal, versions: deps.proposals.versions(brandId, proposal.number) });
   });
+
+  // #462: the customer's answer. Accepting moves the deal to post_sale; a deal that cannot be
+  // advanced does not undo the acceptance. Declining leaves the deal and its value untouched.
+  const decide = (decision: 'accepted' | 'declined') => async (c: Context) => {
+    const params = c.req.param();
+    const brandId = params.brandId ?? '';
+    const proposalId = params.proposalId ?? '';
+    if (!validBrand(brandId) || !validChat(proposalId)) return c.json({ error: 'Invalid proposal identity' }, 400);
+    if (!deps.proposals) return c.json({ error: 'Proposals are not available in this runtime' }, 503);
+    const raw: unknown = await c.req.json().catch(() => ({}));
+    const reason = isRecord(raw) && typeof raw.reason === 'string' ? raw.reason : undefined;
+    try {
+      return c.json(decideProposal(
+        { proposals: deps.proposals, pipeline: deps.pipeline },
+        { brandId, proposalId, decision, ...(reason ? { reason } : {}) }
+      ));
+    } catch (error) {
+      if (error instanceof ProposalDecisionError) {
+        return c.json({ error: error.message, code: error.code }, error.code === 'not_found' ? 404 : 409);
+      }
+      throw error;
+    }
+  };
+
+  app.post('/api/brands/:brandId/sales/proposals/:proposalId/accept', decide('accepted'));
+  app.post('/api/brands/:brandId/sales/proposals/:proposalId/decline', decide('declined'));
 
   app.get('/api/brands/:brandId/sales/pipeline/settings', (c) => {
     const brandId = c.req.param('brandId');

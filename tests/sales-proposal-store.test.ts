@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 import { createCapabilities, registerCapabilityRoutes } from '../src/agent/capabilities-api';
 import { ProposalStore, type ProposalItemInput } from '../src/sales/proposal-store';
+import type { SalesStage } from '../src/sales/types';
 
 const BRAND = 'brand-1';
 const CHAT = '201112223333@s.whatsapp.net';
@@ -147,6 +148,104 @@ describe('#462 the proposal routes', () => {
       // A proposal from another brand is not visible through this brand's route.
       const other = await server.request(`/api/brands/other/sales/proposals/${draft.id}`, { headers });
       expect(other.status).toBe(404);
+    } finally {
+      caps.close();
+    }
+  });
+});
+
+function sentProposal(caps: ReturnType<typeof createCapabilities>) {
+  const draft = caps.proposals.createDraft({ brandId: 'default', chatId: CHAT, currency: 'EGP', items: priced() });
+  caps.proposals.transition(draft.id, 'sending');
+  return caps.proposals.transition(draft.id, 'sent');
+}
+
+function ownerServer(caps: ReturnType<typeof createCapabilities>) {
+  const app = new Hono();
+  registerCapabilityRoutes(app, caps, 'test-owner-token');
+  return { app, headers: { 'x-agent-owner-token': 'test-owner-token', 'content-type': 'application/json' } };
+}
+
+describe('#462 deciding a proposal', () => {
+  test('accepting moves the deal to post_sale, and accepting twice answers 409', async () => {
+    const caps = createCapabilities(':memory:');
+    try {
+      const walk: SalesStage[] = ['value_framing', 'objection_handling', 'closing'];
+      for (const stage of walk) {
+        caps.salesPipeline.upsertDeal({
+          brandId: 'default', chatId: CHAT, stage, intentScore: 70, recommendedSkus: [], detectedSignals: [],
+          discountAppliedPct: 0, nextBestAction: 'Send the winter bundle quote with delivery date',
+          qualification: { budget: 'approved', authority: 'owner', need: 'bundle', timeline: 'this week' },
+          valueCents: 64_500, currency: 'EGP',
+        });
+      }
+      const proposal = sentProposal(caps);
+      const { app, headers } = ownerServer(caps);
+      const accepted = await app.request(`/api/brands/default/sales/proposals/${proposal.id}/accept`, { method: 'POST', headers });
+      expect(accepted.status).toBe(200);
+      const body: unknown = await accepted.json();
+      expect(JSON.stringify(body)).toContain('"dealWon":true');
+      expect(caps.salesPipeline.getDeal('default', CHAT)?.stage).toBe('post_sale');
+
+      const again = await app.request(`/api/brands/default/sales/proposals/${proposal.id}/accept`, { method: 'POST', headers });
+      expect(again.status).toBe(409);
+      const conflict: unknown = await again.json();
+      expect(JSON.stringify(conflict)).toContain('not_sent');
+    } finally {
+      caps.close();
+    }
+  });
+
+  test('declining keeps the deal and its value exactly as they were', async () => {
+    const caps = createCapabilities(':memory:');
+    try {
+      caps.salesPipeline.upsertDeal({
+        brandId: 'default', chatId: CHAT, stage: 'value_framing', intentScore: 70, recommendedSkus: [], detectedSignals: [],
+        discountAppliedPct: 0, nextBestAction: 'Send the winter bundle quote with delivery date',
+        qualification: { budget: 'approved', authority: 'owner', need: 'bundle', timeline: 'this week' },
+        valueCents: 64_500, currency: 'EGP',
+      });
+      const proposal = sentProposal(caps);
+      const { app, headers } = ownerServer(caps);
+      const declined = await app.request(`/api/brands/default/sales/proposals/${proposal.id}/decline`, {
+        method: 'POST', headers, body: JSON.stringify({ reason: 'too expensive this month' }),
+      });
+      expect(declined.status).toBe(200);
+      const deal = caps.salesPipeline.getDeal('default', CHAT);
+      expect(deal?.stage).toBe('value_framing');
+      expect(deal?.valueCents).toBe(64_500);
+      expect(caps.proposals.getProposal(proposal.id)).toMatchObject({ status: 'declined', decisionReason: 'too expensive this month' });
+    } finally {
+      caps.close();
+    }
+  });
+
+  test('an acceptance stands even when there is no deal to advance', async () => {
+    const caps = createCapabilities(':memory:');
+    try {
+      const proposal = sentProposal(caps);
+      const { app, headers } = ownerServer(caps);
+      const accepted = await app.request(`/api/brands/default/sales/proposals/${proposal.id}/accept`, { method: 'POST', headers });
+      expect(accepted.status).toBe(200);
+      const body: unknown = await accepted.json();
+      // The customer's answer is recorded; the missing deal is bookkeeping, reported not thrown.
+      expect(caps.proposals.getProposal(proposal.id)?.status).toBe('accepted');
+      expect(JSON.stringify(body)).toContain('"dealWon":false');
+      expect(JSON.stringify(body)).toContain('dealNote');
+    } finally {
+      caps.close();
+    }
+  });
+
+  test('a proposal that was never sent cannot be decided, and an unknown one is 404', async () => {
+    const caps = createCapabilities(':memory:');
+    try {
+      const draft = caps.proposals.createDraft({ brandId: 'default', chatId: CHAT, currency: 'EGP', items: priced() });
+      const { app, headers } = ownerServer(caps);
+      const early = await app.request(`/api/brands/default/sales/proposals/${draft.id}/accept`, { method: 'POST', headers });
+      expect(early.status).toBe(409);
+      const missing = await app.request('/api/brands/default/sales/proposals/does-not-exist/accept', { method: 'POST', headers });
+      expect(missing.status).toBe(404);
     } finally {
       caps.close();
     }
