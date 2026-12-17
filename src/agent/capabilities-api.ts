@@ -112,7 +112,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  app.get('/api/agent/capabilities',(c)=>{
   const negotiation=negotiateCapabilityContract(c.req.header('x-agent-contract-version'));
   if(!negotiation.ok)return c.json({error:negotiation.code,contractVersion:CAPABILITY_CONTRACT_VERSION},negotiation.code==='VERSION_MISMATCH'?409:400);
-  return c.json({contractVersion:negotiation.version,capabilities:describeCapabilities((key)=>capabilities[key] != null)});
+  return c.json({contractVersion:negotiation.version,capabilities:describeCapabilities((key)=>capabilities[key] !== undefined)});
  });
 
  // Owner-authenticated planner runtime. Callers are trusted owners, never inbound WhatsApp contacts.

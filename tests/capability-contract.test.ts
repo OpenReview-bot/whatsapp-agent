@@ -68,7 +68,7 @@ describe('capability contract negotiation (#208)', () => {
       expect(body.capabilities.map((capability) => capability.id)).toContain('knowledge');
       expect(body.capabilities.every((capability) => capability.available)).toBe(true);
       const noScout = await app({ ...full, webScout: undefined }).request('/api/agent/capabilities');
-      const { capabilities: partial } = await noScout.json() as typeof body;
+      const { capabilities: partial }: typeof body = await noScout.json();
       expect(partial.find((item) => item.id === 'web_scout')?.available).toBe(false);
       expect(partial.find((item) => item.id === 'planner')?.available).toBe(true);
 
