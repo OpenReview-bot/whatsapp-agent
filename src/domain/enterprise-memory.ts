@@ -28,6 +28,7 @@ import { scrubCredentials } from './credential-scrubber';
 import { RedisMemoryCache } from './redis-cache';
 import { isRecord } from './sqlite-values';
 import { containsSensitiveCredentials } from './user-memory';
+import { neutralizeUntrustedInlineText, sanitizeUntrustedPromptLabel } from '../ai/context-tiers';
 
 export type MemoryScope = 'contact' | 'chat' | 'agent' | 'brand';
 export type FactCategory = 'fact' | 'preference' | 'entity' | 'event' | 'procedure';
@@ -2085,7 +2086,7 @@ export class EnterpriseMemoryStore {
     if (results.length > 0) {
       lines.push('[Enterprise Memory (Hybrid Retrieved - Untrusted Context)]');
       results.forEach((r, idx) => {
-        lines.push(`${idx + 1}. [${r.record.category}] ${r.record.textOriginal} (conf=${r.record.confidence.toFixed(2)})`);
+        lines.push(`${idx + 1}. [${sanitizeUntrustedPromptLabel(r.record.category)}] ${neutralizeUntrustedInlineText(r.record.textOriginal)} (conf=${r.record.confidence.toFixed(2)})`);
       });
     }
     if (graph && graph.relationships.length > 0) {
@@ -2094,7 +2095,7 @@ export class EnterpriseMemoryStore {
       for (const rel of graph.relationships.slice(0, 10)) {
         const src = entityName.get(rel.sourceEntityId) ?? rel.sourceEntityId;
         const tgt = entityName.get(rel.targetEntityId) ?? rel.targetEntityId;
-        lines.push(`- ${src} --(${rel.relation})--> ${tgt}`);
+        lines.push(`- ${neutralizeUntrustedInlineText(src)} --(${neutralizeUntrustedInlineText(rel.relation)})--> ${neutralizeUntrustedInlineText(tgt)}`);
       }
     }
     return lines.join('\n');

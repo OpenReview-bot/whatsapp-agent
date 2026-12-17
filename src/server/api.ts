@@ -23,9 +23,9 @@ import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import { diffPhoneHealth, type MetaHealthTransition, type MetaPhoneHealth } from '../transport/meta-error';
 import { MetaCloudTransportError } from '../transport/meta-cloud-api';
 import type { SSEBroadcaster } from './sse';
-import type { FableFunnelEngine } from '../funnel';
+import { parseFunnelMethodConfig, type FableFunnelEngine } from '../funnel';
 import { createDefaultFunnelEngine } from '../funnel/default-engine';
-import { registerDashboardAuth, isAppOwnerSession } from './dashboard-auth';
+import { registerDashboardAuth, isAppLocalOwner, isAppOpenLocal, isAppOwnerSession } from './dashboard-auth';
 import { evaluateHostPinning, resolveHostPinningConfig, type HostPinningConfig } from './host-pinning';
 import { registerTeamCoordinatorApprovalPreviewRoutes } from './team-coordinator-approval-preview-routes';
 import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
@@ -59,6 +59,7 @@ import type { DualMemoryManager } from '../domain/learning-memory';
 import type { ReflectionWorker } from '../agent/reflection-worker';
 import type { ReflectionEngine } from '../ai/reflection-engine';
 import type { DiagnosticsCore } from '../observability/diagnostics-core';
+import { isWebhookArchiveStatus, type WebhookArchiveRow, type WebhookReplayService } from '../domain/webhook-archive';
 import type { RsiLedger } from '../domain/rsi-ledger';
 import type { RsiCycleOrchestrator } from '../ai/rsi-loop';
 import type { JepaWorldModel } from '../ai/jepa-world-model';
@@ -73,6 +74,39 @@ import { RetentionScheduler, type RetentionSweepReport } from '../persistence/re
 import type { ResolvedRetentionPolicy } from '../persistence/retention-policy';
 import { registerFablePatchRoutes } from './fable-patch-routes';
 import type { FablePatchConfig, FablePatchDocument } from '../domain/fable-patch';
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function funnelDeclaredBodyTooLarge(c: Context, maxBytes: number): boolean {
+  return Number(c.req.header('content-length') ?? 0) > maxBytes;
+}
+
+function stringRecordValue(value: unknown): Record<string, string> | undefined {
+  if (!isRecordValue(value)) return undefined;
+  const out: Record<string, string> = Object.create(null);
+  for (const [k, v] of Object.entries(value)) if (typeof v === 'string') out[k] = v;
+  return out;
+}
+
+/**
+ * Read a funnel JSON body with a byte cap (#446). The declared
+ * Content-Length is only a pre-check (chunked bodies carry none), so
+ * the actual bytes are capped while streaming, before parsing.
+ */
+async function readFunnelJson(
+  c: Context,
+  maxBytes: number
+): Promise<{ tooLarge: boolean; body: Record<string, unknown> | null }> {
+  try {
+    const parsed: unknown = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, maxBytes));
+    if (!isRecordValue(parsed)) return { tooLarge: false, body: null };
+    return { tooLarge: false, body: parsed };
+  } catch (err) {
+    return { tooLarge: err instanceof MediaTooLargeError, body: null };
+  }
+}
 
 function effectiveOriginFor(c: Context, hostPinning: HostPinningConfig): string {
   const result = evaluateHostPinning(
@@ -173,6 +207,7 @@ export interface ApiDependencies {
   sendIntents?: SendIntentService;
   diagnostics?: DiagnosticsCore;
   transportMode?: 'baileys' | 'meta-cloud';
+  webhookReplay?: WebhookReplayService;
   /** #413: Meta phone quality + messaging tier for the status surface (meta-cloud mode only). */
   metaPhoneHealth?: () => Promise<MetaPhoneHealth>;
   /**
@@ -198,6 +233,27 @@ export interface ApiDependencies {
   salesPipeline?: SalesPipelineStore;
   /** #452: retention lifecycle owner; an unstarted one is created when absent. */
   retention?: RetentionScheduler;
+}
+
+function archiveRowView(row: WebhookArchiveRow, includeRaw = false): Record<string, unknown> {
+  return {
+    id: row.id,
+    provider: row.provider,
+    status: row.status,
+    receivedAt: row.receivedAt,
+    signatureValid: row.signatureValid,
+    attempts: row.attempts,
+    replayCount: row.replayCount,
+    droppedCount: row.droppedCount,
+    reasonCode: row.reasonCode,
+    lastError: row.lastError,
+    truncated: row.truncated,
+    historical: row.historical,
+    nextAttemptAt: row.nextAttemptAt,
+    processedAt: row.processedAt,
+    rawBytes: row.rawBody.length,
+    ...(includeRaw ? { rawBody: row.rawBody, headers: row.headers } : {}),
+  };
 }
 
 export function createApiServer(deps: ApiDependencies): Hono {
@@ -388,6 +444,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
     return c.json({
       persisted: deps.memoryStore.getSendLedger().getDiagnosticsSummary(),
+      inboundArchive: deps.memoryStore.getWebhookArchive().summary(Date.now()),
+      inboundJobs: { failed: deps.memoryStore.getInboundJobLedger().failedCount() },
       process: {
         scope: 'current_process',
         status: snapshot ? 'available' : 'unavailable',
@@ -610,6 +668,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
       transportMode: deps.transportMode ?? 'baileys',
       metaCloudConfigured: deps.transportMode === 'meta-cloud',
       pendingDraftsCount: pendingDrafts.length,
+      inboundArchive: deps.memoryStore.getWebhookArchive().summary(Date.now()),
+      inboundJobs: { failed: deps.memoryStore.getInboundJobLedger().failedCount() },
       ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
     });
   });
@@ -1054,6 +1114,77 @@ export function createApiServer(deps: ApiDependencies): Hono {
       const message = err instanceof Error ? err.message : 'Sticker delivery failed';
       return c.json({ error: message }, err instanceof Error && err.name === 'SendIntentConflictError' ? 409 : 500);
     }
+  });
+
+  // Inbound durability ops: raw archive + inbound job inspection, requeue, replay.
+  app.get('/api/ops/inbound-archive', (c) => {
+    const archive = deps.memoryStore.getWebhookArchive();
+    const statusParam = c.req.query('status');
+    const status = statusParam !== undefined && isWebhookArchiveStatus(statusParam) ? statusParam : undefined;
+    const limit = Number(c.req.query('limit') ?? 50);
+    return c.json({
+      summary: archive.summary(Date.now()),
+      rows: archive.list(Number.isFinite(limit) ? limit : 50, status).map(row => archiveRowView(row))
+    });
+  });
+
+  app.get('/api/ops/inbound-archive/:id', (c) => {
+    const row = deps.memoryStore.getWebhookArchive().get(c.req.param('id'));
+    if (!row) return c.json({ error: 'Archive row not found' }, 404);
+    return c.json({ row: archiveRowView(row, true) });
+  });
+
+  app.post('/api/ops/inbound-archive/:id/requeue', async (c) => {
+    const archive = deps.memoryStore.getWebhookArchive();
+    const id = c.req.param('id');
+    const requeued = archive.requeue(id, Date.now());
+    if (!requeued) return c.json({ error: 'Archive row not found or not requeueable' }, 404);
+    if (deps.webhookReplay) {
+      const outcome = await deps.webhookReplay.replayOne(id);
+      return c.json({ success: true, outcome, row: archiveRowView(archive.get(id) ?? requeued) });
+    }
+    return c.json({ success: true, outcome: 'queued', row: archiveRowView(requeued) });
+  });
+
+  app.post('/api/ops/inbound-archive/:id/replay', async (c) => {
+    if (!deps.webhookReplay) return c.json({ error: 'Replay service unavailable' }, 503);
+    const id = c.req.param('id');
+    const archive = deps.memoryStore.getWebhookArchive();
+    const existing = archive.get(id);
+    if (!existing) return c.json({ error: 'Archive row not found' }, 404);
+    const outcome = await deps.webhookReplay.replayOne(id);
+    return c.json({ success: outcome !== 'skipped', outcome, row: archiveRowView(archive.get(id) ?? existing) });
+  });
+
+  app.post('/api/ops/inbound-archive/sweep', async (c) => {
+    if (!deps.webhookReplay) return c.json({ error: 'Replay service unavailable' }, 503);
+    const result = await deps.webhookReplay.sweep();
+    return c.json({
+      success: true,
+      ...result,
+      summary: deps.memoryStore.getWebhookArchive().summary(Date.now())
+    });
+  });
+
+  app.get('/api/ops/inbound-jobs', (c) => {
+    const ledger = deps.memoryStore.getInboundJobLedger();
+    const limit = Number(c.req.query('limit') ?? 50);
+    const bounded = Number.isFinite(limit) ? limit : 50;
+    return c.json({
+      failed: ledger.failedCount(),
+      jobs: ledger.listByState('failed', bounded).map(job => ({
+        id: job.id, chatId: job.chatId, messageId: job.messageId, state: job.state,
+        attemptCount: job.attemptCount, lastError: job.lastError, updatedAt: job.updatedAt
+      }))
+    });
+  });
+
+  app.post('/api/ops/inbound-jobs/:id/requeue', (c) => {
+    const ledger = deps.memoryStore.getInboundJobLedger();
+    const job = ledger.requeue(c.req.param('id'), Date.now());
+    if (!job) return c.json({ error: 'Inbound job not found or not failed' }, 404);
+    deps.webhookReplay?.refreshAlert();
+    return c.json({ success: true, job: { id: job.id, state: job.state, attemptCount: job.attemptCount } });
   });
 
   app.post('/api/send-intents/:intentId/retry', async (c) => {
@@ -1779,11 +1910,35 @@ export function createApiServer(deps: ApiDependencies): Hono {
   });
 
   // Funnel Engine Routes (Scatter-Gather & Hedged Dispatches)
+  // #446: /api/funnel/ is exempt from the owner-session middleware
+  // because dispatch is a machine API keyed by the funnel API key, so
+  // every funnel route authorizes explicitly here: owner session,
+  // local-owner mode, or a valid funnel key. Read routes used to be
+  // public and exposed target URLs and header names.
+  const funnelAuthorized = (c: Context): boolean => {
+    if (!funnelEngine) return false;
+    if (isAppOwnerSession(app, c) || isAppLocalOwner(app)) return true;
+    const authHeader = c.req.header('authorization') || c.req.header('x-api-key');
+    const token = authHeader?.replace(/^Bearer\s+/i, '').trim();
+    return funnelEngine.registry.validateKey(token);
+  };
+  // Reads additionally follow the rest of /api in open-local mode (no
+  // dashboard token: the server is loopback-bound and every route is
+  // local-only), so the cockpit's local contracts keep working.
+  // Mutations and dispatch always require owner or key.
+  const funnelReadAuthorized = (c: Context): boolean =>
+    isAppOpenLocal(app) || funnelAuthorized(c);
+  const FUNNEL_MAX_METHOD_BODY_BYTES = 64 * 1024;
+  const FUNNEL_MAX_DISPATCH_BODY_BYTES = 256 * 1024;
+
   app.get('/api/funnel/methods', (c) => {
     if (!funnelEngine) {
       return c.json({ error: 'Funnel engine is disabled in this runtime profile' }, 503);
     }
-    // Unauthenticated route: never expose per-target credentials.
+    if (!funnelReadAuthorized(c)) {
+      return c.json({ error: 'Unauthorized: funnel owner session or API key required' }, 401);
+    }
+    // Authenticated route: still never expose per-target credentials.
     const rawMethods = funnelEngine.registry.listMethods();
     const methods = [];
     for (const m of rawMethods) {
@@ -1802,45 +1957,71 @@ export function createApiServer(deps: ApiDependencies): Hono {
   });
 
   app.post('/api/funnel/methods', async (c) => {
-    const authHeader = c.req.header('authorization') || c.req.header('x-api-key');
-    const token = authHeader?.replace(/^Bearer\s+/i, '').trim();
     if (!funnelEngine) {
       return c.json({ error: 'Funnel engine is disabled in this runtime profile' }, 503);
     }
-    if (!funnelEngine.registry.validateKey(token)) {
+    if (!funnelAuthorized(c)) {
       return c.json({ error: 'Unauthorized: Invalid funnel API key' }, 401);
     }
-    const body = await c.req.json().catch(() => null);
-    if (!body || !body.method) {
+    if (funnelDeclaredBodyTooLarge(c, FUNNEL_MAX_METHOD_BODY_BYTES)) {
+      return c.json({ error: 'Method configuration exceeds maximum allowable size' }, 413);
+    }
+    const { tooLarge: methodTooLarge, body } = await readFunnelJson(c, FUNNEL_MAX_METHOD_BODY_BYTES);
+    if (methodTooLarge) {
+      return c.json({ error: 'Method configuration exceeds maximum allowable size' }, 413);
+    }
+    if (!body || typeof body.method !== 'string' || !body.method) {
       return c.json({ error: 'Invalid method configuration' }, 400);
     }
     try {
-      funnelEngine.registry.registerMethod(body);
+      // parseFunnelMethodConfig + registerMethod validate the full
+      // shape and every target URL at runtime (#446).
+      funnelEngine.registry.registerMethod(parseFunnelMethodConfig(body));
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : 'Invalid method configuration' }, 400);
     }
     return c.json({ status: 'registered', method: body.method });
   });
 
-  app.post('/api/funnel/dispatch', async (c) => {
-    const authHeader = c.req.header('authorization') || c.req.header('x-api-key');
-    const token = authHeader?.replace(/^Bearer\s+/i, '').trim();
+  app.delete('/api/funnel/methods/:method', (c) => {
     if (!funnelEngine) {
       return c.json({ error: 'Funnel engine is disabled in this runtime profile' }, 503);
     }
-    if (!funnelEngine.registry.validateKey(token)) {
+    if (!funnelAuthorized(c)) {
       return c.json({ error: 'Unauthorized: Invalid funnel API key' }, 401);
     }
-    const body = await c.req.json().catch(() => ({}));
-    if (!body.method) {
+    const method = c.req.param('method');
+    const removed = funnelEngine.registry.unregisterMethod(method);
+    if (!removed) {
+      return c.json({ error: `Unknown funnel method '${method}'` }, 404);
+    }
+    return c.json({ status: 'unregistered', method });
+  });
+
+  app.post('/api/funnel/dispatch', async (c) => {
+    if (!funnelEngine) {
+      return c.json({ error: 'Funnel engine is disabled in this runtime profile' }, 503);
+    }
+    if (!funnelAuthorized(c)) {
+      return c.json({ error: 'Unauthorized: Invalid funnel API key' }, 401);
+    }
+    if (funnelDeclaredBodyTooLarge(c, FUNNEL_MAX_DISPATCH_BODY_BYTES)) {
+      return c.json({ error: 'Dispatch payload exceeds maximum allowable size' }, 413);
+    }
+    const { tooLarge: dispatchTooLarge, body: parsedBody } = await readFunnelJson(c, FUNNEL_MAX_DISPATCH_BODY_BYTES);
+    if (dispatchTooLarge) {
+      return c.json({ error: 'Dispatch payload exceeds maximum allowable size' }, 413);
+    }
+    const body = parsedBody ?? {};
+    if (typeof body.method !== 'string' || !body.method) {
       return c.json({ error: 'Missing method parameter' }, 400);
     }
     const receipt = await funnelEngine.dispatch({
       method: body.method,
-      payload: body.payload,
-      queryParams: body.queryParams,
-      headers: body.headers,
-      timeoutMs: body.timeoutMs
+      payload: isRecordValue(body.payload) ? body.payload : undefined,
+      queryParams: stringRecordValue(body.queryParams),
+      headers: stringRecordValue(body.headers),
+      timeoutMs: typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined
     });
     return c.json(receipt);
   });
@@ -1849,6 +2030,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!funnelEngine) {
       return c.json({ error: 'Funnel engine is disabled in this runtime profile' }, 503);
     }
+    if (!funnelReadAuthorized(c)) {
+      return c.json({ error: 'Unauthorized: funnel owner session or API key required' }, 401);
+    }
     return c.json({
       circuitBreakers: funnelEngine.getCircuitBreakerStats(),
       activeMethodsCount: funnelEngine.registry.listMethods().length
@@ -1856,12 +2040,10 @@ export function createApiServer(deps: ApiDependencies): Hono {
   });
 
   app.post('/api/funnel/circuit-breaker/reset', async (c) => {
-    const authHeader = c.req.header('authorization') || c.req.header('x-api-key');
-    const token = authHeader?.replace(/^Bearer\s+/i, '').trim();
     if (!funnelEngine) {
       return c.json({ error: 'Funnel engine is disabled in this runtime profile' }, 503);
     }
-    if (!funnelEngine.registry.validateKey(token)) {
+    if (!funnelAuthorized(c)) {
       return c.json({ error: 'Unauthorized' }, 401);
     }
     const body = await c.req.json().catch(() => ({}));

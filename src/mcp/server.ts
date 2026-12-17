@@ -287,6 +287,38 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
           }
         },
         {
+          name: 'whatsapp_inbound_archive_status',
+          description: 'Inspect inbound durability: raw webhook archive counts (received/accepted/processed/error/dead), replay and drop totals, failed inbound jobs, and recent dead/error rows needing operator action.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              limit: { type: 'number', description: 'Recent problem rows to include (default 10)' }
+            }
+          }
+        },
+        {
+          name: 'whatsapp_inbound_archive_requeue',
+          description: 'Requeue a dead or error inbound archive row for replay. The running agent replay sweep re-drives it through the same parser and dispatch; delivery is idempotent by message id.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: 'Archive row ID from whatsapp_inbound_archive_status' }
+            },
+            required: ['id']
+          }
+        },
+        {
+          name: 'whatsapp_inbound_job_requeue',
+          description: 'Requeue a terminally failed inbound job (durable response work for one customer message) with a fresh attempt budget.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: 'Inbound job ID (chatId:messageId) from whatsapp_inbound_archive_status' }
+            },
+            required: ['id']
+          }
+        },
+        {
           name: 'whatsapp_set_chat_mode',
           description: 'Set the agent operation mode for a specific chat: autopilot (AI replies automatically), copilot (AI prepares drafts for human approval), or human (AI disabled).',
           inputSchema: {
@@ -794,6 +826,55 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               )
             }
           ]
+        };
+      }
+
+      case 'whatsapp_inbound_archive_status': {
+        const archive = deps.memoryStore.getWebhookArchive();
+        const ledger = deps.memoryStore.getInboundJobLedger();
+        const limit = Math.max(1, Math.min(50, Math.floor(Number(args?.limit ?? 10)) || 10));
+        const problems = [...archive.list(limit, 'dead'), ...archive.list(limit, 'error')]
+          .slice(0, limit)
+          .map(row => ({
+            id: row.id, provider: row.provider, status: row.status,
+            reasonCode: row.reasonCode, attempts: row.attempts,
+            droppedCount: row.droppedCount, receivedAt: row.receivedAt
+          }));
+        const failedJobs = ledger.listByState('failed', limit).map(job => ({
+          id: job.id, chatId: job.chatId, messageId: job.messageId,
+          attemptCount: job.attemptCount, lastError: job.lastError
+        }));
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({ summary: archive.summary(Date.now()), problems, failedJobs }, null, 2)
+          }]
+        };
+      }
+
+      case 'whatsapp_inbound_archive_requeue': {
+        const id = typeof args?.id === 'string' ? args.id.trim() : '';
+        if (!id) throw new Error('Archive row id is required');
+        const requeued = deps.memoryStore.getWebhookArchive().requeue(id, Date.now());
+        if (!requeued) throw new Error(`Archive row ${id} not found or not requeueable`);
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({ success: true, id, status: requeued.status, note: 'Queued for the replay sweep' })
+          }]
+        };
+      }
+
+      case 'whatsapp_inbound_job_requeue': {
+        const id = typeof args?.id === 'string' ? args.id.trim() : '';
+        if (!id) throw new Error('Inbound job id is required');
+        const job = deps.memoryStore.getInboundJobLedger().requeue(id, Date.now());
+        if (!job) throw new Error(`Inbound job ${id} not found or not failed`);
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({ success: true, id, state: job.state, note: 'Queued for the inbound recovery sweep' })
+          }]
         };
       }
 

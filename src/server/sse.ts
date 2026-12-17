@@ -11,6 +11,7 @@ export type SSEEventType =
   | 'draft_updated'
   | 'chat_updated'
   | 'message_reaction'
+  | 'inbound_archive_alert'
   | 'dossier_updated'
   | 'chat_deleted'
   | 'messages_cleared'

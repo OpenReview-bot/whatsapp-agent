@@ -10,7 +10,7 @@ import {
   jidNormalizedUser,
   type AuthenticationState,
   type WASocket,
-  type proto,
+  proto,
   type WAMessage
 } from '@whiskeysockets/baileys';
 import QRCode from 'qrcode';
@@ -18,6 +18,7 @@ import type { Readable } from 'node:stream';
 import { readStreamWithCap, MediaTooLargeError } from '../agent/media-bounds';
 import pino from 'pino';
 import { SessionOwnership } from './session-ownership';
+import { isRecord } from '../domain/sqlite-values';
 import { isPairedCreds } from './paired-creds';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
@@ -124,6 +125,18 @@ export type WhatsAppSocketOptions = {
   onTeamProviderMessage?: (event: TeamProviderMessage) => void;
   onReaction?: (reaction: WhatsAppReactionEvent) => void;
   onMessageStatus?: (event: WhatsAppMessageStatusEvent) => void;
+  /**
+   * Normalization drops that used to vanish silently (undecryptable/stub
+   * bodies, unresolved LIDs, unsupported types, parse exceptions). The
+   * caller archives the sanitized raw message for replay; protocol and
+   * reaction traffic is handled separately and never reported here.
+   */
+  onDroppedMessage?: (drop: {
+    reason: string;
+    raw: unknown;
+    historical: boolean;
+    messageId?: string;
+  }) => void;
   /** WA-013/WA-014 test seams; production defaults preserve the current Baileys wiring. */
   versionProvider?: () => Promise<{ version: [number, number, number] }>;
   reconnectDelays?: { baseMs: number; maxMs: number };
@@ -137,6 +150,48 @@ export type WhatsAppSocketOptions = {
   socketFactory: (config: SocketConfig & { auth: SocketAuthState }) => WhatsAppSocketPort;
   authStateFactory?: AuthStateFactory<SocketAuthState>;
 });
+
+export interface BaileysParseOutcome {
+  message?: ChatMessage;
+  dropReason?: string;
+}
+
+const STRIPPED_RAW_KEYS = new Set(['jpegThumbnail', 'mediaKey']);
+
+/**
+ * JSON-safe copy of a raw WAMessage for the inbound archive: media bytes
+ * and decryption keys never reach disk, media metadata (mimetype, caption,
+ * file name) is kept, and protobuf Long timestamps become numbers.
+ */
+function readOptionalText(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function readStubType(value: unknown): proto.WebMessageInfo.StubType | undefined {
+  if (typeof value !== 'number') return undefined;
+  const candidates: proto.WebMessageInfo.StubType[] = Object.values(proto.WebMessageInfo.StubType)
+    .filter((stub): stub is proto.WebMessageInfo.StubType => typeof stub === 'number');
+  return candidates.find(stub => (stub as number) === value);
+}
+
+export function sanitizeBaileysRawMessage(raw: unknown): unknown {
+  if (raw === null || typeof raw !== 'object') return raw;
+  if (raw instanceof Uint8Array) return undefined;
+  if (Array.isArray(raw)) return raw.map(item => sanitizeBaileysRawMessage(item));
+  if (!isRecord(raw)) return raw;
+  const record = raw;
+  if (typeof record.low === 'number' && typeof record.high === 'number' &&
+      Object.keys(record).every(key => ['low', 'high', 'unsigned'].includes(key))) {
+    return record.low + record.high * 4_294_967_296;
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (STRIPPED_RAW_KEYS.has(key)) continue;
+    const sanitized = sanitizeBaileysRawMessage(value);
+    if (sanitized !== undefined) clean[key] = sanitized;
+  }
+  return clean;
+}
 
 function prepareSocket<State extends SocketAuthState>(
   loadAuth: AuthStateFactory<State>,
@@ -184,6 +239,7 @@ export class WhatsAppSocketClient {
   private readonly onTeamProviderMessage?: (event: TeamProviderMessage) => void;
   private onMessageCallback?: (message: ChatMessage, metadata?: { historical: boolean }) => void;
   private onReactionCallback?: (reaction: WhatsAppReactionEvent) => void;
+  private onDroppedMessageCallback?: WhatsAppSocketOptions['onDroppedMessage'];
   private onMessageStatusCallback?: (event: WhatsAppMessageStatusEvent) => void;
   // WA-016: every insertion path into these caches enforces the bound (FIFO eviction).
   private static readonly MAX_RAW_MESSAGES = 500;
@@ -285,6 +341,7 @@ export class WhatsAppSocketClient {
     this.onMessageCallback = options.onMessage;
     this.onTeamProviderMessage = options.onTeamProviderMessage;
     this.onReactionCallback = options.onReaction;
+    this.onDroppedMessageCallback = options.onDroppedMessage;
     this.onMessageStatusCallback = options.onMessageStatus;
     this.loadSocket = options.socketFactory
       ? prepareSocket(options.authStateFactory ?? useMultiFileAuthState, options.socketFactory)
@@ -734,10 +791,11 @@ export class WhatsAppSocketClient {
             if (raw.messageStubType) {
               logEvent('warn', 'whatsapp_message_without_payload', { type, stubType: raw.messageStubType, chat: hashChatId(raw.key?.remoteJid ?? 'unknown') });
             }
+            if (raw.key?.remoteJid !== 'status@broadcast') this.reportDrop(raw, type !== 'notify');
             continue;
           }
           // Ignore status broadcasts
-          if (raw.key.remoteJid === 'status@broadcast') continue;
+          if (raw.key?.remoteJid === 'status@broadcast') continue;
 
           // Cache raw message for replying/quoting (bounded, composite identity)
           if (raw.key?.id && raw.key.remoteJid && raw.message) {
@@ -746,13 +804,18 @@ export class WhatsAppSocketClient {
 
           try {
             if (await this.interceptTeamCommand(raw,type,sock,generation)) continue;
-            const parsed = await this.parseIncomingMessage(raw);
+            const outcome = await this.parseIncomingMessageDetailed(raw);
             if (generation !== this.socketGeneration || this.sock !== sock) continue;
-            if (parsed) {
-              this.onMessageCallback?.(parsed, { historical: type !== "notify" });
+            if (outcome.message && !outcome.dropReason) {
+              this.onMessageCallback?.(outcome.message, { historical: type !== "notify" });
+            } else if (outcome.dropReason) {
+              // Unresolved-LID messages are held for replay instead of being
+              // delivered under a fragmented identity.
+              this.reportDrop(raw, type !== 'notify', outcome.dropReason);
             }
           } catch {
             logEvent('warn', 'whatsapp_inbound_parse_failed');
+            this.reportDrop(raw, type !== 'notify', 'parse_exception');
           }
         }
       });
@@ -762,20 +825,26 @@ export class WhatsAppSocketClient {
         if (generation !== this.socketGeneration) return;
         if (!historyMessages || !Array.isArray(historyMessages)) return;
         for (const raw of historyMessages) {
-          if (!raw.message) continue;
-          if (raw.key.remoteJid === 'status@broadcast') continue;
+          if (raw.key?.remoteJid === 'status@broadcast') continue;
+          if (!raw.message) {
+            this.reportDrop(raw, true);
+            continue;
+          }
 
           if (raw.key?.id && raw.key.remoteJid && raw.message) {
             this.boundedCacheSet(this.rawMessages, this.quoteKey(raw.key.remoteJid, raw.key.id), raw, WhatsAppSocketClient.MAX_RAW_MESSAGES);
           }
 
           try {
-            const parsed = await this.parseIncomingMessage(raw);
-            if (parsed) {
-              this.onMessageCallback?.(parsed, { historical: true });
+            const outcome = await this.parseIncomingMessageDetailed(raw);
+            if (outcome.message && !outcome.dropReason) {
+              this.onMessageCallback?.(outcome.message, { historical: true });
+            } else if (outcome.dropReason) {
+              this.reportDrop(raw, true, outcome.dropReason);
             }
           } catch (err) {
             logEvent('warn', 'whatsapp_history_parse_failed', { error: describeErrorDetail(err) });
+            this.reportDrop(raw, true, 'parse_exception');
           }
         }
       });
@@ -869,19 +938,74 @@ export class WhatsAppSocketClient {
     return msg;
   }
 
+  /** Report a normalization drop for archiving; protocol/reaction traffic never reaches here. */
+  private reportDrop(raw: WAMessage, historical: boolean, reason?: string): void {
+    if (!this.onDroppedMessageCallback) return;
+    this.onDroppedMessageCallback({
+      reason: reason ?? (raw.messageStubType ? 'message_stub' : 'missing_message_body'),
+      raw: sanitizeBaileysRawMessage(raw),
+      historical,
+      messageId: raw.key?.id ?? undefined,
+    });
+  }
+
   /**
-   * Parses a raw Baileys message into clean ChatMessage
+   * Re-parse an archived raw WAMessage (JSON) through the live normalization
+   * path. Returns the message when parseable plus the drop reason when it
+   * still cannot be delivered (e.g. the LID mapping has not arrived yet).
    */
-  private async parseIncomingMessage(raw: WAMessage): Promise<ChatMessage | null> {
+  async replayArchivedMessage(rawJson: string): Promise<BaileysParseOutcome> {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch {
+      return { dropReason: 'malformed_archive' };
+    }
+    if (!isRecord(parsed) || !isRecord(parsed.key)) return { dropReason: 'malformed_archive' };
+    const key = parsed.key;
+    let message: proto.IMessage | undefined;
+    try {
+      message = isRecord(parsed.message) ? proto.Message.fromObject(parsed.message) : undefined;
+    } catch {
+      return { dropReason: 'malformed_archive' };
+    }
+    const raw: WAMessage = {
+      key: {
+        id: readOptionalText(key.id) ?? '',
+        remoteJid: readOptionalText(key.remoteJid) ?? '',
+        remoteJidAlt: readOptionalText(key.remoteJidAlt),
+        participant: readOptionalText(key.participant),
+        participantAlt: readOptionalText(key.participantAlt),
+        fromMe: key.fromMe === true,
+      },
+      message,
+      messageTimestamp: typeof parsed.messageTimestamp === 'number' ? parsed.messageTimestamp : undefined,
+      pushName: readOptionalText(parsed.pushName),
+      messageStubType: readStubType(parsed.messageStubType),
+    };
+    try {
+      return await this.parseIncomingMessageDetailed(raw);
+    } catch {
+      return { dropReason: 'parse_exception' };
+    }
+  }
+
+  /**
+   * Parses a raw Baileys message into clean ChatMessage, reporting the
+   * normalization drop reason when it cannot be delivered.
+   */
+  private async parseIncomingMessageDetailed(raw: WAMessage): Promise<BaileysParseOutcome> {
     const key = raw.key;
-    if (!key?.remoteJid) return null;
+    if (!key?.remoteJid) return { dropReason: 'missing_remote_jid' };
 
     const chatId = await this.canonicalizeJid(key.remoteJid, key.remoteJidAlt);
     const rawMessage = raw.message;
-    if (!rawMessage) return null;
+    if (!rawMessage) {
+      return { dropReason: raw.messageStubType ? 'message_stub' : 'missing_message_body' };
+    }
 
     const message = this.unwrapMessage(rawMessage);
-    if (!message) return null;
+    if (!message) return { dropReason: 'missing_message_body' };
 
     // Handle reaction messages without creating phantom message bubbles
     if (message.reactionMessage) {
@@ -896,7 +1020,7 @@ export class WhatsAppSocketClient {
           fromMe: Boolean(key.fromMe)
         });
       }
-      return null;
+      return {};
     }
 
     // Filter out internal sync and protocol messages
@@ -906,7 +1030,8 @@ export class WhatsAppSocketClient {
       message.keepInChatMessage ||
       message.pollUpdateMessage
     ) {
-      return null;
+      // Expected non-customer protocol traffic: handled, not a drop.
+      return {};
     }
 
     const isFromMe = Boolean(key.fromMe);
@@ -972,7 +1097,7 @@ export class WhatsAppSocketClient {
 
     // Do NOT generate phantom bubbles for empty / unsupported messages
     if (!text.trim() && type === 'text') {
-      return null;
+      return { dropReason: 'unsupported_message_type' };
     }
 
     const contextInfo =
@@ -1030,8 +1155,8 @@ export class WhatsAppSocketClient {
       };
     }
 
-    return {
-      id: key.id || `msg_${Date.now()}`,
+    const parsed: ChatMessage = {
+      id: key.id || `msg_${Date.now()}`, 
       chatId,
       sender,
       senderName: raw.pushName || undefined,
@@ -1047,6 +1172,10 @@ export class WhatsAppSocketClient {
       ...(quotesMe ? { quotesMe } : {}),
       status: isFromMe ? (mapWhatsAppMessageStatus(raw.status) ?? 'sent') : 'delivered'
     };
+    if (chatId.endsWith('@lid')) {
+      return { message: parsed, dropReason: 'unresolved_lid' };
+    }
+    return { message: parsed };
   }
 
   private notConnectedError(): Error & { code: string } {

@@ -101,6 +101,11 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   experience_trajectories: { kind: 'contact', columns: cols('chat_id') },
   learning_reflections: { kind: 'contact', columns: cols('chat_id') },
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
+  webhook_archive_contacts: { kind: 'contact', columns: cols('chat_id') },
+  webhook_archive: {
+    kind: 'contact',
+    via: [{ parent: 'webhook_archive_contacts', parentKey: 'archive_id', columns: ['id'] }],
+  },
   inbound_job_events: { kind: 'contact', via: [{ parent: 'inbound_jobs', parentKey: 'id', columns: ['job_id'] }] },
   send_intents: {
     kind: 'ledger',

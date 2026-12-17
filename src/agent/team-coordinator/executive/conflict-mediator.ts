@@ -6,7 +6,7 @@ import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
 import { revealsPrivateChat, saveExecutiveDraft, type ExecutiveDraftDeps } from './executive-drafts';
 import { zonedSlot } from '../../../domain/zoned-time';
 import { decideWhen, type WhenDecision } from './mediation-timing';
-import { formatUntrustedEmployeeMessage } from '../../../ai/context-tiers';
+import { formatUntrustedEmployeeMessage, neutralizeUntrustedInlineText, sanitizeUntrustedPromptLabel } from '../../../ai/context-tiers';
 
 /** #447: a mediated message to an employee is a short WhatsApp note, never a payload. */
 const MAX_MEDIATION_MESSAGE_CHARS = 600;
@@ -170,7 +170,7 @@ export class ConflictMediator {
     const peerHistory = peerMsgs.length === 0
       ? 'No recorded messages from peer.'
       : peerMsgs.map((m) => m.isFromMe
-        ? `- [Assistant] ${m.text}`
+        ? `- [Assistant] ${neutralizeUntrustedInlineText(m.text)}`
         // #447: peer text is Tier-5 untrusted data in the mediation prompt.
         : `- ${formatUntrustedEmployeeMessage(m.text, peer?.name ?? 'Peer')}`).join('\n');
 
@@ -184,9 +184,9 @@ export class ConflictMediator {
       '- If Peer B has NOT delivered it or there is a genuine deadlock/priority clash, set outcome="escalate_to_ceo", summarize neutrally in 1 sentence, and propose two concrete short options: optionA and optionB.',
       'Return ONLY valid JSON: { "outcome": "auto_resolved"|"escalate_to_ceo", "summary": "...", "messageToEmployee"?: "...", "optionA"?: "...", "optionB"?: "..." }.',
       '',
-      `Employee A (${input.thread.employeeName ?? input.thread.chatId}) task: ${input.thread.taskSummary}`,
+      `Employee A (${sanitizeUntrustedPromptLabel(input.thread.employeeName ?? input.thread.chatId)}) task: ${neutralizeUntrustedInlineText(input.thread.taskSummary)}`,
       `Employee A message: ${formatUntrustedEmployeeMessage(input.employeeMessageText, input.thread.employeeName ?? undefined)}`,
-      `Peer B (${peer ? `${peer.name} / ${peer.role}` : input.peerNameOrRole}) thread status: ${peerThread?.state ?? 'none'}`,
+      `Peer B (${peer ? `${sanitizeUntrustedPromptLabel(peer.name)} / ${sanitizeUntrustedPromptLabel(peer.role)}` : sanitizeUntrustedPromptLabel(input.peerNameOrRole)}) thread status: ${peerThread?.state ?? 'none'}`,
       'Peer B recent messages:',
       peerHistory,
     ].join('\n');

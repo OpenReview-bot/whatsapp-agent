@@ -1,6 +1,6 @@
 import {
-  checkOutboundUrlDeliverable,
-  reportSsrfBlock,
+  guardedFetch,
+  discardBody,
   type DnsLookup,
   type SsrfBlockReason,
 } from '../security/ssrf-guard';
@@ -35,6 +35,20 @@ class SsrfBlockedError extends Error {
 /** Headers a dispatch caller must never override: they would re-target or corrupt the request. */
 const FORBIDDEN_DISPATCH_HEADERS = new Set(['host', 'content-length', 'connection']);
 
+/**
+ * Credential headers a dispatch caller may never inject (#446): target
+ * credentials come from registration (authHeader / target headers), so
+ * a key holder cannot relay their own credentials — or a victim's —
+ * through the funnel to a registered target.
+ */
+const FORBIDDEN_CALLER_HEADERS = new Set([
+  ...FORBIDDEN_DISPATCH_HEADERS,
+  'authorization',
+  'cookie',
+  'proxy-authorization',
+  'x-funnel-trace-id',
+]);
+
 function sanitizeDispatchHeaders(headers: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(headers)) {
@@ -43,15 +57,68 @@ function sanitizeDispatchHeaders(headers: Record<string, string>): Record<string
   return out;
 }
 
+function sanitizeCallerHeaders(headers: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers ?? {})) {
+    if (!FORBIDDEN_CALLER_HEADERS.has(key.toLowerCase())) out[key] = value;
+  }
+  return out;
+}
+
+/** Response body cap (#446): abort oversized target responses mid-stream. */
+export const FUNNEL_MAX_RESPONSE_BYTES = 1024 * 1024;
+
+export const FUNNEL_MIN_TIMEOUT_MS = 100;
+export const FUNNEL_MAX_TIMEOUT_MS = 30_000;
+export const FUNNEL_DEFAULT_TIMEOUT_MS = 5000;
+
+/** Clamp caller/method timeouts so a dispatch cannot hold resources unboundedly. */
+export function clampFunnelTimeoutMs(timeoutMs: number): number {
+  if (!Number.isFinite(timeoutMs)) return FUNNEL_DEFAULT_TIMEOUT_MS;
+  return Math.min(FUNNEL_MAX_TIMEOUT_MS, Math.max(FUNNEL_MIN_TIMEOUT_MS, Math.round(timeoutMs)));
+}
+
+class ResponseTooLargeError extends Error {
+  constructor() {
+    super(`Target response exceeded the ${FUNNEL_MAX_RESPONSE_BYTES}-byte cap`);
+  }
+}
+
+/**
+ * Read a guarded response body with a hard byte cap: chunks are
+ * counted as they arrive and the stream is cancelled the moment the
+ * cap is exceeded, so memory stays bounded regardless of what the
+ * target sends (Content-Length is never trusted).
+ */
+async function readCappedBody(body: AsyncIterable<Uint8Array> | null): Promise<string> {
+  if (!body) return '';
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const iterator = body[Symbol.asyncIterator]();
+  try {
+    for (;;) {
+      const { done, value } = await iterator.next();
+      if (done) break;
+      total += value.byteLength;
+      if (total > FUNNEL_MAX_RESPONSE_BYTES) throw new ResponseTooLargeError();
+      chunks.push(value);
+    }
+  } finally {
+    await iterator.return?.().catch(() => undefined);
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
+}
+
 export class FableFunnelEngine {
   readonly registry: FunnelRegistry;
-  private readonly fetcher: typeof fetch;
+  /** Injected fetch seam (tests); undefined uses the guard's pinned sender. */
+  private readonly fetcher?: typeof fetch;
   private readonly lookupImpl?: DnsLookup;
   private readonly circuitBreakers = new Map<string, CircuitBreaker>();
 
   constructor(options: FableFunnelEngineOptions) {
     this.registry = options.registry;
-    this.fetcher = options.fetcher ?? fetch;
+    this.fetcher = options.fetcher;
     this.lookupImpl = options.lookupImpl;
   }
 
@@ -106,7 +173,7 @@ export class FableFunnelEngine {
       };
     }
 
-    const timeoutMs = req.timeoutMs ?? methodConfig.timeoutMs ?? 5000;
+    const timeoutMs = clampFunnelTimeoutMs(req.timeoutMs ?? methodConfig.timeoutMs ?? FUNNEL_DEFAULT_TIMEOUT_MS);
 
     if (methodConfig.mode === 'FIRST_SUCCESS') {
       return this.dispatchHedgedRace(request, methodConfig, targets, traceId, startedAt, startTime, timeoutMs);
@@ -193,7 +260,7 @@ export class FableFunnelEngine {
           const res = await this.executeTarget(
             target,
             req,
-            target.timeoutMs ?? timeoutMs,
+            clampFunnelTimeoutMs(target.timeoutMs ?? timeoutMs),
             config.circuitBreakerThreshold,
             config.circuitBreakerCooldownMs,
             targetController.signal
@@ -276,104 +343,110 @@ export class FableFunnelEngine {
           }
         }
 
-        // Funnel targets are operator-registered internal backends, so
-        // private/loopback destinations are legitimate here — but
-        // cloud-metadata/link-local destinations never are, URL
-        // credentials are never needed, and only http(s) may leave.
-        const guard = await checkOutboundUrlDeliverable(urlObj.toString(), {
-          allowHttp: true,
-          blockMode: 'metadata-only',
-          lookupImpl: this.lookupImpl,
-        });
-        if (!guard.ok) {
-          reportSsrfBlock('funnel', guard.reason, urlObj.hostname);
-          throw new SsrfBlockedError(guard.reason);
-        }
-
         const httpMethod = target.method || (req.payload ? 'POST' : 'GET');
         const headers: Record<string, string> = sanitizeDispatchHeaders({
           'Content-Type': 'application/json',
           'X-Funnel-Trace-Id': req.traceId || crypto.randomUUID(),
           ...target.headers,
-          ...req.headers
+          ...sanitizeCallerHeaders(req.headers)
         });
 
         if (target.authHeader) {
           headers['Authorization'] = target.authHeader;
         }
 
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-        const onExternalAbort = () => controller.abort(externalSignal?.reason);
-        if (externalSignal) {
-          if (externalSignal.aborted) {
-            clearTimeout(timeoutId);
-            if (externalSignal.reason instanceof HedgedRequestCancelled) throw externalSignal.reason;
-            throw new DOMException('Dispatch timed out', 'AbortError');
-          }
-          externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+        if (externalSignal?.aborted) {
+          if (externalSignal.reason instanceof HedgedRequestCancelled) throw externalSignal.reason;
+          throw new DOMException('Dispatch timed out', 'AbortError');
         }
 
+        // Dispatch under the shared SSRF guard (#446, composing with
+        // #420): literal + DNS validation before every connection,
+        // pinned connect to validated addresses (no check-then-fetch
+        // rebinding window), and bounded same-origin 307/308 redirects
+        // with per-hop revalidation so a target cannot bounce the
+        // dispatch — and its registered auth header — to an
+        // unvalidated destination. Private/loopback destinations
+        // require the target's explicit allowInternal opt-in;
+        // metadata/link-local destinations are blocked either way.
+        let res;
         try {
-          const res = await this.fetcher(urlObj.toString(), {
-            method: httpMethod,
-            headers,
-            body: req.payload && httpMethod !== 'GET' ? JSON.stringify(req.payload) : undefined,
-            // A target must not bounce the dispatch (and its auth
-            // header) to an unvalidated destination.
-            redirect: 'error',
-            signal: controller.signal
-          });
-
-          const durationMs = Math.round(performance.now() - start);
-          const isSuccess = res.status >= 200 && res.status < 300;
-
-          let data: unknown;
-          const contentType = res.headers.get('content-type') || '';
-          if (contentType.includes('application/json')) {
-            data = await res.json().catch(() => null);
-          } else {
-            const rawText = await res.text().catch(() => '');
-            try {
-              data = JSON.parse(rawText);
-            } catch {
-              data = rawText;
-            }
-          }
-
-          if (!isSuccess) {
-            throw new TargetHttpError(res.status);
-          }
-
-          return {
-            targetId: target.id,
-            targetName: target.name,
-            url: target.url,
-            statusCode: res.status,
-            durationMs,
-            success: true,
-            data
-          };
+          res = await guardedFetch(
+            urlObj.toString(),
+            {
+              method: httpMethod,
+              headers,
+              body: req.payload && httpMethod !== 'GET' ? JSON.stringify(req.payload) : undefined,
+            },
+            {
+              surface: 'funnel',
+              redirectPolicy: 'webhook',
+              allowHttp: target.allowInternal === true,
+              allowPrivate: false,
+              blockMode: target.allowInternal === true ? 'metadata-only' : 'public-only',
+              timeoutMs,
+              signal: externalSignal,
+              lookupImpl: this.lookupImpl,
+              fetchImpl: this.fetcher,
+            },
+          );
         } catch (err) {
-          if (controller.signal.reason instanceof HedgedRequestCancelled) throw controller.signal.reason;
+          if (externalSignal?.reason instanceof HedgedRequestCancelled) throw externalSignal.reason;
           throw err;
-        } finally {
-          clearTimeout(timeoutId);
-          if (externalSignal) {
-            externalSignal.removeEventListener('abort', onExternalAbort);
+        }
+
+        if (!res.ok) {
+          throw new SsrfBlockedError(res.reason);
+        }
+
+        if (res.status < 200 || res.status >= 300) {
+          await discardBody(res.body);
+          throw new TargetHttpError(res.status);
+        }
+        let rawText: string;
+        try {
+          rawText = await readCappedBody(res.body);
+        } catch (err) {
+          if (externalSignal?.reason instanceof HedgedRequestCancelled) throw externalSignal.reason;
+          throw err;
+        }
+        const durationMs = Math.round(performance.now() - start);
+
+        let data: unknown;
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          try {
+            data = JSON.parse(rawText);
+          } catch {
+            data = null;
+          }
+        } else {
+          try {
+            data = JSON.parse(rawText);
+          } catch {
+            data = rawText;
           }
         }
+
+        return {
+          targetId: target.id,
+          targetName: target.name,
+          url: target.url,
+          statusCode: res.status,
+          durationMs,
+          success: true,
+          data
+        };
       });
     } catch (err: unknown) {
       const durationMs = Math.round(performance.now() - start);
       const cancelled = err instanceof HedgedRequestCancelled;
-      const isAbort = err instanceof Error && err.name === 'AbortError';
+      const isAbort = err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError');
       return {
         targetId: target.id,
         targetName: target.name,
         url: target.url,
-        statusCode: cancelled ? 499 : err instanceof SsrfBlockedError ? 403 : err instanceof TargetHttpError ? err.statusCode : isAbort ? 504 : 500,
+        statusCode: cancelled ? 499 : err instanceof SsrfBlockedError ? 403 : err instanceof TargetHttpError ? err.statusCode : err instanceof ResponseTooLargeError ? 502 : isAbort ? 504 : 500,
         ...(cancelled ? { cancelled: true } : {}),
         durationMs,
         success: false,

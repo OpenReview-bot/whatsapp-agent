@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import {
   checkOutboundUrl,
   checkOutboundUrlDeliverable,
@@ -79,6 +81,7 @@ describe('ssrf-guard classifier additions (#412 max pass)', () => {
       '::ffff:a9fe:a9fe',
       '::ffff:169.254.169.254',
       '2002:a9fe:a9fe::',
+      'fd00:ec2::254', // EC2 IMDS IPv6 endpoint (#446)
     ]) {
       expect(isMetadataOrLinkLocalIp(ip)).toBe(true);
     }
@@ -192,7 +195,7 @@ describe('checkOutboundUrlDeliverable DNS guard', () => {
     if (res.ok) expect(res.addresses).toEqual([PUBLIC_V4, PUBLIC_V6]);
   });
 
-  test('metadata-only DNS check blocks metadata resolutions, tolerates DNS failure', async () => {
+  test('metadata-only DNS check blocks metadata resolutions and fails closed on DNS failure', async () => {
     const funnel = { allowHttp: true, blockMode: 'metadata-only' as const };
     const blocked = await checkOutboundUrlDeliverable('http://wh1.internal/stock', {
       ...funnel,
@@ -213,8 +216,12 @@ describe('checkOutboundUrlDeliverable DNS guard', () => {
         throw new Error('ENOTFOUND');
       },
     });
-    expect(dnsDown.ok).toBe(true);
-    if (dnsDown.ok) expect(dnsDown.addresses).toEqual([]);
+    expect(dnsDown.ok).toBe(false);
+    if (!dnsDown.ok) expect(dnsDown.reason).toBe('dns_resolution_failed');
+    for (const lookupImpl of [lookupReturning([]), nonArrayLookup, lookupReturning(['invalid-address'])]) {
+      const result = await checkOutboundUrlDeliverable('http://wh1.internal/stock', { ...funnel, lookupImpl });
+      expect(result.ok).toBe(false);
+    }
   });
 });
 
@@ -225,6 +232,74 @@ describe('guardedFetch redirect + pinning behavior', () => {
     lookupImpl: lookupReturning([PUBLIC_V4]),
     timeoutMs: 5_000,
   };
+
+  test('aborted DNS wait settles before lookup completes and never sends', async () => {
+    const controller = new AbortController();
+    const lookup = Promise.withResolvers<string[]>();
+    let sends = 0;
+    const pending = guardedFetch('https://hooks.example.com/wa', {}, {
+      ...baseOpts, redirectPolicy: 'none', signal: controller.signal,
+      lookupImpl: () => lookup.promise,
+      senderImpl: async () => { sends++; return senderResponse(200); },
+    });
+    controller.abort(new DOMException('Cancelled', 'AbortError'));
+    const outcome = await Promise.race([pending.catch((err: unknown) => err), Bun.sleep(100).then(() => 'still pending')]);
+    lookup.resolve([PUBLIC_V4]);
+    await pending.catch(() => undefined);
+    expect(outcome).toBeInstanceOf(DOMException);
+    expect(sends).toBe(0);
+  });
+
+  test('pinned POST can fall back after confirmed connection refusal', async () => {
+    let received = 0;
+    const server = createServer((request, response) => {
+      request.resume();
+      request.on('end', () => { received++; response.end('ok'); });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Missing test listener');
+      const result = await guardedFetch(`http://test.internal:${address.port}/`, { method: 'POST', body: '{}' }, {
+        surface: 'test', allowHttp: true, allowPrivate: false, blockMode: 'metadata-only', redirectPolicy: 'none',
+        lookupImpl: lookupReturning(['::1', '127.0.0.1']), timeoutMs: 1000,
+      });
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.status).toBe(200);
+      expect(received).toBe(1);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  test('pinned POST never replays a request after an ambiguous response failure', async () => {
+    let received = 0;
+    const server = createServer((request, response) => {
+      request.resume();
+      request.on('end', () => {
+        received++;
+        if (received === 1) request.socket.destroy();
+        else response.end('ok');
+      });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Missing test listener');
+      const outcome = await guardedFetch(`http://test.internal:${address.port}/`, { method: 'POST', body: '{}' }, {
+        surface: 'test', allowHttp: true, allowPrivate: false, blockMode: 'metadata-only', redirectPolicy: 'none',
+        lookupImpl: lookupReturning(['127.0.0.1', '127.0.0.1']), timeoutMs: 1000,
+      }).then(() => null, (err: unknown) => err);
+      expect(outcome).toBeInstanceOf(Error);
+      expect(received).toBe(1);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
 
   test('webhook policy follows same-origin 307 and re-validates the hop', async () => {
     const calls: string[] = [];

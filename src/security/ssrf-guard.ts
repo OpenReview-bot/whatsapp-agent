@@ -176,6 +176,13 @@ export function isMetadataOrLinkLocalIp(ip: string): boolean {
   if (zerosThrough(16)) return true; // :: unspecified
   if (zerosThrough(10) && v6[10] === 0xff && v6[11] === 0xff) return isMetadataIPv4(v6.slice(12));
   if (v6[0] === 0x20 && v6[1] === 0x02) return isMetadataIPv4(v6.slice(2, 6));
+  // fd00:ec2::254 — the EC2 Instance Metadata Service IPv6 endpoint.
+  // It sits inside ULA space (legitimate for internal backends), so it
+  // needs this exact carve-out in metadata-only mode (#446).
+  if (
+    v6[0] === 0xfd && v6[1] === 0x00 && v6[2] === 0x0e && v6[3] === 0xc2 &&
+    v6.slice(4, 14).every((x) => x === 0) && v6[14] === 0x02 && v6[15] === 0x54
+  ) return true;
   return v6[0] === 0xfe && ((v6[1] ?? 0) & 0xc0) === 0x80;
 }
 
@@ -387,10 +394,9 @@ export function checkOutboundUrl(rawUrl: unknown, options: OutboundUrlOptions = 
 /**
  * DNS stage: resolve the host and classify every answer. In
  * public-only mode any non-public answer blocks, and resolution
- * failure/empty blocks (fail closed). In metadata-only mode only
- * metadata/link-local answers block, and resolution failure returns
- * no addresses (the transport will fail naturally; the literal stage
- * has already excluded metadata literals).
+ * failure/empty blocks (fail closed). In metadata-only mode private
+ * answers are permitted but metadata/link-local addresses and invalid
+ * or absent DNS answers still block; never re-resolve at connect time.
  */
 export async function resolveOutboundAddresses(
   check: Extract<OutboundUrlCheck, { ok: true }>,
@@ -404,10 +410,10 @@ export async function resolveOutboundAddresses(
   try {
     addresses = await lookupImpl(check.host);
   } catch {
-    return blockMode === 'metadata-only' ? { ...check, addresses: [] } : blocked('dns_resolution_failed');
+    return blocked('dns_resolution_failed');
   }
-  if (!Array.isArray(addresses) || addresses.length === 0 || !addresses.every((a) => typeof a === 'string')) {
-    return blockMode === 'metadata-only' ? { ...check, addresses: [] } : blocked('dns_resolution_failed');
+  if (!Array.isArray(addresses) || addresses.length === 0 || !addresses.every((a) => typeof a === 'string' && isIP(a) !== 0)) {
+    return blocked('dns_resolution_failed');
   }
   const list: string[] = addresses;
   if (blockMode === 'metadata-only') {
@@ -527,18 +533,22 @@ function pinnedAttempt(req: GuardedSenderRequest, address: string): Promise<Guar
         });
       },
     );
-    const onAbort = () => clientReq.destroy(new Error('Request aborted'));
-    if (req.signal.aborted) {
-      onAbort();
-      reject(new Error('Request aborted'));
-      return;
-    }
-    req.signal.addEventListener('abort', onAbort, { once: true });
+    const onAbort = () => {
+      const reason: unknown = req.signal.reason;
+      const error = reason instanceof Error ? reason : new DOMException('Request aborted', 'AbortError');
+      reject(error);
+      clientReq.destroy(error);
+    };
     clientReq.on('error', (err) => {
       req.signal.removeEventListener('abort', onAbort);
       reject(err);
     });
     clientReq.on('close', () => req.signal.removeEventListener('abort', onAbort));
+    if (req.signal.aborted) {
+      onAbort();
+      return;
+    }
+    req.signal.addEventListener('abort', onAbort, { once: true });
     if (req.body !== undefined) clientReq.write(req.body);
     clientReq.end();
   });
@@ -548,7 +558,8 @@ function pinnedAttempt(req: GuardedSenderRequest, address: string): Promise<Guar
  * Default sender: connects directly to a guard-validated address
  * (resolve-then-connect pinning, closing the DNS-rebinding TOCTOU
  * window), preserving TLS SNI/certificate/Host semantics. Addresses
- * are tried in order until one accepts the connection. Note: direct
+ * are tried in order for safe reads and confirmed pre-send failures.
+ * Ambiguous write failures are never replayed. Note: direct
  * connections do not honor HTTP(S)_PROXY env settings — a proxy would
  * re-resolve DNS and defeat pinning.
  */
@@ -561,6 +572,12 @@ export const pinnedSender: GuardedSender = async (req) => {
     } catch (err) {
       lastError = err;
       if (req.signal.aborted) throw err;
+      const safeRead = req.method === 'GET' || req.method === 'HEAD';
+      // Refusal at connect time proves no request reached the peer. Other
+      // errors can occur after the remote side applied a write.
+      const preSendRefusal = err instanceof Error && 'code' in err && err.code === 'ECONNREFUSED'
+        && 'syscall' in err && err.syscall === 'connect';
+      if (!safeRead && !preSendRefusal) throw err;
     }
   }
   throw lastError instanceof Error ? lastError : new Error('Connection failed');
@@ -629,7 +646,7 @@ export type GuardedFetchResult =
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const SENSITIVE_HEADERS = new Set(['authorization', 'cookie', 'proxy-authorization', 'x-wa-signature-256']);
 
-async function discardBody(body: AsyncIterable<Uint8Array> | null): Promise<void> {
+export async function discardBody(body: AsyncIterable<Uint8Array> | null): Promise<void> {
   if (!body) return;
   const iterator = body[Symbol.asyncIterator]();
   await iterator.return?.().catch(() => undefined);
@@ -641,6 +658,19 @@ function stripSensitiveHeaders(headers: Record<string, string>): Record<string, 
     if (!SENSITIVE_HEADERS.has(key.toLowerCase())) out[key] = value;
   }
   return out;
+}
+
+/** Stop waiting on an asynchronous operation when the request deadline expires. */
+async function awaitWithAbort<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  const aborted = Promise.withResolvers<never>();
+  const onAbort = () => aborted.reject(signal.reason);
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    if (signal.aborted) onAbort();
+    return await Promise.race([pending, aborted.promise]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
 }
 
 /**
@@ -675,7 +705,9 @@ export async function guardedFetch(
   const visited = new Set<string>();
 
   for (let hop = 0; ; hop++) {
-    const deliverable = await checkOutboundUrlDeliverable(current, options);
+    deadline.throwIfAborted();
+    const deliverable = await awaitWithAbort(checkOutboundUrlDeliverable(current, options), deadline);
+    deadline.throwIfAborted();
     if (!deliverable.ok) return fail(deliverable.reason, current);
     if (visited.has(deliverable.url)) return fail('too_many_redirects', current);
     visited.add(deliverable.url);

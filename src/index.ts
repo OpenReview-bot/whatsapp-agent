@@ -3,6 +3,7 @@ import { compress } from 'hono/compress';
 import { createCapabilities, registerCapabilityRoutes } from './agent/capabilities-api';
 import type { SalesFollowUpContactResolver } from './sales/follow-up-routing';
 import { runInboundAutomations } from './crm/inbound-automations';
+import { isRecord } from './domain/sqlite-values';
 import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
 import { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
@@ -33,6 +34,8 @@ import { pacingDelays, planPacing } from './domain/pacing-plan';
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
+import { WebhookReplayService } from './domain/webhook-archive';
+import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
@@ -310,6 +313,7 @@ export async function createFableWhatsAppAgent(options: {
   const newContactChats = new Set<string>();
 
   // Burst Accumulator: fuses multi-line rapid messages before calling Gemini
+  const webhookReplayRef: { current?: WebhookReplayService } = {};
   const burstAccumulator = new BurstAccumulator({
     windowMs: 2000,
     maxBurstMessages: 6,
@@ -522,6 +526,7 @@ export async function createFableWhatsAppAgent(options: {
             memoryStore.getInboundJobLedger().complete(jobId);
           }
         }
+        webhookReplayRef.current?.refreshAlert();
       } catch (err: unknown) {
         logEvent('error', 'agent_processing_error', { error: describeError(err) });
         for (const m of burst.messages) {
@@ -529,6 +534,7 @@ export async function createFableWhatsAppAgent(options: {
             InboundJobLedger.jobIdFor(m.chatId, m.id), describeError(err)
           );
         }
+        webhookReplayRef.current?.refreshAlert();
       }
     }
   });
@@ -709,7 +715,30 @@ export async function createFableWhatsAppAgent(options: {
         });
       }
     },
-    onMessage: handleInboundMessage
+    onMessage: handleInboundMessage,
+    onDroppedMessage: ({ reason, raw, historical, messageId }) => {
+      const archive = memoryStore.getWebhookArchive();
+      const now = Date.now();
+      try {
+        const recorded = archive.record({
+          provider: 'baileys',
+          rawBody: JSON.stringify(raw),
+          headers: {},
+          receivedAt: now,
+          dedupeKey: messageId ? `baileys:${messageId}` : undefined,
+          historical
+        });
+        if (recorded.created) {
+          archive.markAttemptFailed(recorded.row.id, reason, classifyFailure({ code: reason }), now, reason);
+        }
+        const rawKey = isRecord(raw) && isRecord(raw.key) ? raw.key : undefined;
+        archive.linkContacts(recorded.row.id, [rawKey?.remoteJid, rawKey?.participant].filter(
+          (jid): jid is string => typeof jid === 'string' && jid.length > 0
+        ));
+      } catch (error) {
+        logEvent('warn', 'inbound_archive_baileys_drop_failed', { error: describeError(error) });
+      }
+    }
     };
     whatsappClient = new WhatsAppSocketClient(options.baileys ? {...socketOptions,...options.baileys} : socketOptions);
     // The CEO and the team can write from a LID chat that carries no phone number; let the
@@ -857,9 +886,54 @@ export async function createFableWhatsAppAgent(options: {
       config: metaConfig,
       fetch: options.metaCloud?.fetch,
       now: options.metaCloud?.now,
-      onEvent: handleMetaEvent
+      onEvent: handleMetaEvent,
+      archive: memoryStore.getWebhookArchive()
     })
     : undefined;
+
+  // Replay sweep: re-drives unfinished accepted archive rows through the
+  // same parse+dispatch as live traffic; InboundJobLedger job ids and
+  // message-id dedupe keep redelivery idempotent across restarts.
+  const webhookReplay = new WebhookReplayService({
+    store: memoryStore.getWebhookArchive(),
+    extraDeadCount: () => memoryStore.getInboundJobLedger().failedCount(),
+    processors: {
+      'meta-cloud': async (row) => metaClient ? metaClient.replayArchived(row.id) : 'skipped',
+      baileys: async (row) => {
+        if (!whatsappClient) return 'skipped';
+        const archive = memoryStore.getWebhookArchive();
+        const now = Date.now();
+        archive.noteReplay(row.id, now);
+        const outcome = await whatsappClient.replayArchivedMessage(row.rawBody);
+        if (outcome.message && !outcome.dropReason) {
+          await handleInboundMessage(outcome.message, { historical: row.historical });
+          archive.markProcessed(row.id, now);
+          return 'processed';
+        }
+        const reason = outcome.dropReason ?? 'unknown_drop';
+        const updated = archive.markAttemptFailed(
+          row.id, reason, classifyFailure({ code: reason }), now, reason
+        );
+        return updated?.status === 'dead' ? 'dead' : 'error';
+      }
+    },
+    onAlert: (kind, summary) => {
+      sse.broadcast('inbound_archive_alert', {
+        kind, summary, failedInboundJobs: memoryStore.getInboundJobLedger().failedCount()
+      });
+      if (kind === 'raised') {
+        logEvent('warn', 'inbound_dead_letter_alert', {
+          deadArchiveRows: summary.dead,
+          failedInboundJobs: memoryStore.getInboundJobLedger().failedCount()
+        });
+        try {
+          const traceId = diagnostics.startTrace();
+          diagnostics.recordStage({ traceId, stage: 'received', outcome: 'failed' });
+        } catch { /* diagnostics must never break intake */ }
+      }
+    }
+  });
+  webhookReplayRef.current = webhookReplay;
 
   // Meta's 24-hour service window opens with the customer's latest inbound message.
   const lastInboundAtMs = (chatId: string): number => memoryStore.getMessages(chatId, 100)
@@ -1147,6 +1221,7 @@ export async function createFableWhatsAppAgent(options: {
     rsiOrchestrator,
     jepaWorldModel,
     transportMode,
+    webhookReplay,
     // #413: phone quality + messaging tier on the status surface, with
     // transitions pushed to the operator cockpit as they happen.
     metaPhoneHealth: metaClient ? () => metaClient.fetchPhoneHealth() : undefined,
@@ -1204,10 +1279,13 @@ export async function createFableWhatsAppAgent(options: {
   }
   let deliveryRetryTimer: ReturnType<typeof setInterval> | undefined;
   if (options.autoConnect) {
+    // Crash-between-ack recovery: rows accepted before a restart replay now.
+    void webhookReplay.sweep().catch((error) => logEvent('warn', 'inbound_archive_boot_replay_failed', { error: describeError(error) }));
     deliveryRetryTimer = setInterval(() => {
       if (metaClient || whatsappClient?.getState().state === 'connected') {
         void sendIntents.dispatchDue().catch((error) => logEvent('warn', 'delivery_retry_scan_failed', { error: describeError(error) }));
       }
+      void webhookReplay.sweep().catch((error) => logEvent('warn', 'inbound_archive_replay_sweep_failed', { error: describeError(error) }));
     }, 5000);
     deliveryRetryTimer.unref();
     if (whatsappClient) void whatsappClient.start();
@@ -1306,6 +1384,7 @@ export async function createFableWhatsAppAgent(options: {
     dualMemoryManager,
     reflectionWorker,
     reflectionEngine,
+    webhookReplay,
     shutdown,
     unregisterLifecycle: () => {
       unregSchedulers();
