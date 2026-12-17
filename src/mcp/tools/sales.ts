@@ -7,6 +7,7 @@ import {
   type SalesDealState,
   type SalesPlaybookConfig,
 } from '../../sales/types';
+import { syncCatalogFeed } from '../../sales/catalog-feed';
 import {
   type McpToolDefinition,
   optionalBoolean,
@@ -129,6 +130,9 @@ export const salesTools: McpToolDefinition[] = [
         currency: { type: 'string', description: 'Currency code (default: EGP)' },
         stockCount: { type: 'number', description: 'Available stock (>= 0 integer)' },
         description: { type: 'string', description: 'Optional description' },
+        externalId: { type: 'string', description: 'External system product ID for feed/store matching' },
+        imageUrls: { type: 'array', items: { type: 'string' }, description: 'Up to 5 public https product photo URLs; first is the cover' },
+        presentationText: { type: 'string', description: 'Owner-approved spoken presentation sent as a voice note with recommendations' },
       },
       required: ['sku', 'name', 'priceCents', 'stockCount'],
     },
@@ -152,6 +156,11 @@ export const salesTools: McpToolDefinition[] = [
         currency: optionalString(args.currency, 'currency')?.trim().slice(0, 8) || 'EGP',
         stockCount,
         benefits: [],
+        externalId: optionalString(args.externalId, 'externalId')?.trim().slice(0, 128) || undefined,
+        imageUrls: Array.isArray(args.imageUrls)
+          ? args.imageUrls.filter((u): u is string => typeof u === 'string')
+          : undefined,
+        presentationText: optionalString(args.presentationText, 'presentationText')?.trim().slice(0, 1000) || undefined,
       };
       return { item: caps.salesCatalog.upsertItem(brandId, item) };
     },
@@ -325,6 +334,111 @@ export const salesTools: McpToolDefinition[] = [
           type: 'text',
         },
       });
+    },
+  },
+  {
+    name: 'whatsapp_list_catalog_feed_sources',
+    description: 'List catalog feed sources for a brand with their sync settings.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: { brandId: { type: 'string' } },
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      return { sources: caps.salesCatalog.listFeedSources(brandId).map(({ url, ...source }) => ({ ...source, hasRemoteUrl: Boolean(url) })) };
+    },
+  },
+  {
+    name: 'whatsapp_plan_catalog_feed',
+    description: 'Dry-run a catalog feed sync: added/changed/retired items, rejections, and held price swings. The catalog is untouched; the plan is recorded as a sync run.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brandId: { type: 'string' },
+        sourceId: { type: 'string', description: 'Feed source ID' },
+        content: { type: 'string', description: 'Optional feed content (JSON/CSV/XML); fetched from the source URL when omitted' },
+      },
+      required: ['sourceId'],
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      const sourceId = requiredString(args.sourceId, 'sourceId').trim();
+      const content = optionalString(args.content, 'content');
+      const result = await syncCatalogFeed(caps.salesCatalog, brandId, sourceId, { content, dryRun: true });
+      return { plan: result.plan, run: result.run };
+    },
+  },
+  {
+    name: 'whatsapp_apply_catalog_feed',
+    description: 'Apply a catalog feed sync. Price swings stay held for owner confirmation in the dashboard.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brandId: { type: 'string' },
+        sourceId: { type: 'string', description: 'Feed source ID' },
+        content: { type: 'string', description: 'Optional feed content (JSON/CSV/XML); fetched from the source URL when omitted' },
+      },
+      required: ['sourceId'],
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      const sourceId = requiredString(args.sourceId, 'sourceId').trim();
+      const content = optionalString(args.content, 'content');
+      const result = await syncCatalogFeed(caps.salesCatalog, brandId, sourceId, { content, dryRun: false });
+      return { applied: result.applied, heldSwings: result.heldSwings, summary: result.plan.summary, run: result.run };
+    },
+  },
+  {
+    name: 'whatsapp_catalog_sync_health',
+    description: 'Catalog sync health per feed source: last run, stale and retired counts, plus parked store orders.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: { brandId: { type: 'string' } },
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      return {
+        health: caps.salesCatalog.getSyncHealth(brandId),
+        parkedOrders: caps.salesOrders.parkedOrderCount(brandId),
+      };
+    },
+  },
+  {
+    name: 'whatsapp_list_sales_orders',
+    description: 'List store order states for a brand with no customer details, optionally only those awaiting triage.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brandId: { type: 'string' },
+        parked: { type: 'boolean', description: 'Only orders parked for triage' },
+        chatId: { type: 'string', description: 'Only orders for this chat' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      return {
+        orders: caps.salesOrders.listOrders(brandId, {
+          parked: optionalBoolean(args.parked, 'parked'),
+          chatId: optionalString(args.chatId, 'chatId')?.trim() || undefined,
+          limit: 100,
+        }).map(order => ({ status: order.status, parked: order.parked })),
+        parkedCount: caps.salesOrders.parkedOrderCount(brandId),
+      };
     },
   },
 ];

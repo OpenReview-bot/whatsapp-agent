@@ -1,0 +1,394 @@
+/**
+ * #464: store orders — the bridge from an external store into the
+ * conversation. Orders land here from signed store webhooks, retain the submitted phone as a candidate only. The owner verifies and
+ * links a direct recipient before the order can enter a conversation.
+ */
+import type { Database } from 'bun:sqlite';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { normalizePhoneToChatId } from '../crm/csv';
+import { isRecord } from '../mcp/records';
+import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
+import { openDatabase } from '../persistence/sqlite/datastore';
+import { sqliteTransaction } from '../domain/sqlite-values';
+import { dataFilePath } from '../persistence/sqlite/data-files';
+import {
+  isSalesOrderStatus,
+  type SalesOrder,
+  type SalesOrderItem,
+  type SalesOrderStatus,
+  type StoreConnection,
+} from './types';
+
+export interface StoreOrderInput {
+  provider: string;
+  externalId: string;
+  status: SalesOrderStatus;
+  totalCents: number;
+  currency: string;
+  customerName?: string;
+  phone?: string;
+  items: SalesOrderItem[];
+}
+
+export interface StoreWebhookEventRecord {
+  id: string;
+  brandId: string;
+  provider: string;
+  eventId: string;
+  eventType: string;
+  payloadJson: string;
+  status: 'pending' | 'processed' | 'ignored' | 'failed';
+  error?: string;
+  receivedAt: number;
+  processedAt?: number;
+}
+
+interface RawOrderRow {
+  id: string;
+  brand_id: string;
+  provider: string;
+  external_id: string;
+  chat_id: string | null;
+  phone: string | null;
+  customer_name: string | null;
+  status: string;
+  total_cents: number;
+  currency: string;
+  items_json: string;
+  parked: number;
+  parked_reason: string | null;
+  paid_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+function safeParseItems(raw: string): SalesOrderItem[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(isRecord).map((entry) => ({
+      sku: typeof entry.sku === 'string' ? entry.sku : undefined,
+      name: typeof entry.name === 'string' ? entry.name : 'item',
+      qty: typeof entry.qty === 'number' && Number.isSafeInteger(entry.qty) && entry.qty > 0 ? entry.qty : 1,
+      priceCents: typeof entry.priceCents === 'number' && Number.isSafeInteger(entry.priceCents) && entry.priceCents >= 0 ? entry.priceCents : 0,
+    })).slice(0, 100);
+  } catch {
+    return [];
+  }
+}
+
+function mapOrder(row: RawOrderRow): SalesOrder {
+  return {
+    id: row.id,
+    brandId: row.brand_id,
+    provider: row.provider,
+    externalId: row.external_id,
+    chatId: row.chat_id ?? undefined,
+    phone: row.phone ?? undefined,
+    customerName: row.customer_name ?? undefined,
+    status: isSalesOrderStatus(row.status) ? row.status : 'pending',
+    totalCents: row.total_cents,
+    currency: row.currency,
+    items: safeParseItems(row.items_json),
+    parked: row.parked === 1,
+    parkedReason: row.parked_reason ?? undefined,
+    paidAt: row.paid_at ?? undefined,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+interface RawEventRow {
+  id: string;
+  brand_id: string;
+  provider: string;
+  event_id: string;
+  event_type: string;
+  payload_json: string;
+  status: string;
+  error: string | null;
+  received_at: number;
+  processed_at: number | null;
+}
+
+function mapEvent(row: RawEventRow): StoreWebhookEventRecord {
+  return {
+    id: row.id,
+    brandId: row.brand_id,
+    provider: row.provider,
+    eventId: row.event_id,
+    eventType: row.event_type,
+    payloadJson: row.payload_json,
+    status: row.status === 'processed' || row.status === 'ignored' || row.status === 'failed' ? row.status : 'pending',
+    error: row.error ?? undefined,
+    receivedAt: row.received_at,
+    processedAt: row.processed_at ?? undefined,
+  };
+}
+
+const PROVIDER_SLUG = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+/** Forward-only status order; cancelled/refunded are terminal overrides. */
+const STATUS_RANK: Record<SalesOrderStatus, number> = {
+  pending: 0, paid: 1, fulfilled: 2, shipped: 3, delivered: 4, cancelled: 5, refunded: 5,
+};
+
+export class SalesOrdersStore {
+  private readonly db: Database;
+
+  constructor({ dbPath = dataFilePath('salesPipeline') }: { dbPath?: string } = {}) {
+    if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
+    this.db = openDatabase(dbPath);
+    migrateOwnedDatabase(this.db, 'sales.orders', [
+      { version: 1, name: 'store-orders', up: (db) => {
+        db.run(`
+          CREATE TABLE IF NOT EXISTS store_connections (
+            id TEXT PRIMARY KEY,
+            brand_id TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            secret TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at INTEGER NOT NULL,
+            UNIQUE (brand_id, provider)
+          )
+        `);
+        db.run(`
+          CREATE TABLE IF NOT EXISTS store_webhook_events (
+            id TEXT PRIMARY KEY,
+            brand_id TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            event_id TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            chat_id TEXT,
+            phone TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            error TEXT,
+            received_at INTEGER NOT NULL,
+            processed_at INTEGER,
+            UNIQUE (brand_id, provider, event_id)
+          )
+        `);
+        db.run('CREATE INDEX IF NOT EXISTS idx_store_webhook_events_pending ON store_webhook_events(status, received_at)');
+        db.run(`
+          CREATE TABLE IF NOT EXISTS sales_orders (
+            id TEXT PRIMARY KEY,
+            brand_id TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            chat_id TEXT,
+            phone TEXT,
+            customer_name TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            total_cents INTEGER NOT NULL DEFAULT 0,
+            currency TEXT NOT NULL DEFAULT 'EGP',
+            items_json TEXT NOT NULL DEFAULT '[]',
+            parked INTEGER NOT NULL DEFAULT 0,
+            parked_reason TEXT,
+            paid_at INTEGER,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            UNIQUE (brand_id, provider, external_id)
+          )
+        `);
+        db.run('CREATE INDEX IF NOT EXISTS idx_sales_orders_chat ON sales_orders(brand_id, chat_id, updated_at DESC)');
+        db.run('CREATE INDEX IF NOT EXISTS idx_sales_orders_parked ON sales_orders(brand_id, parked, updated_at DESC)');
+      } },
+    ]);
+  }
+
+  // --- Store connections ---------------------------------------------------
+
+  createStoreConnection(brandId: string, provider: string, secret: string): StoreConnection {
+    const slug = provider.trim().toLowerCase();
+    if (!brandId.trim() || !PROVIDER_SLUG.test(slug)) throw new Error('Invalid store provider');
+    if (typeof secret !== 'string' || secret.length < 16 || secret.length > 512) {
+      throw new Error('Store webhook secret must be 16-512 characters');
+    }
+    const id = `store_${randomUUID()}`;
+    this.db.query(
+      `INSERT INTO store_connections (id, brand_id, provider, secret, enabled, created_at)
+       VALUES (?, ?, ?, ?, 1, ?)
+       ON CONFLICT(brand_id, provider) DO UPDATE SET secret=excluded.secret, enabled=1`
+    ).run(id, brandId.trim(), slug, secret, Date.now());
+    const created = this.listStoreConnections(brandId.trim()).find((c) => c.provider === slug);
+    if (!created) throw new Error('Store connection was not persisted');
+    return created;
+  }
+
+  listStoreConnections(brandId: string): StoreConnection[] {
+    const rows = this.db.query<{ id: string; brand_id: string; provider: string; enabled: number; created_at: number }, [string]>(
+      'SELECT id, brand_id, provider, enabled, created_at FROM store_connections WHERE brand_id=? ORDER BY provider ASC LIMIT 50'
+    ).all(brandId);
+    return rows.map((row) => ({
+      id: row.id, brandId: row.brand_id, provider: row.provider,
+      enabled: row.enabled === 1, createdAt: row.created_at,
+    }));
+  }
+
+  deleteStoreConnection(brandId: string, provider: string): boolean {
+    const res = this.db.query('DELETE FROM store_connections WHERE brand_id=? AND provider=?')
+      .run(brandId, provider.trim().toLowerCase());
+    return res.changes === 1;
+  }
+
+  /** Internal: the HMAC secret for verification. Never serialized to API responses. */
+  getStoreConnectionSecret(brandId: string, provider: string): string | null {
+    const row = this.db.query<{ secret: string }, [string, string]>(
+      'SELECT secret FROM store_connections WHERE brand_id=? AND provider=? AND enabled=1 LIMIT 1'
+    ).get(brandId, provider.trim().toLowerCase());
+    return row?.secret ?? null;
+  }
+
+  // --- Webhook event log (idempotent) --------------------------------------
+
+  /**
+   * Logs one verified webhook delivery. The (brand, provider, eventId)
+   * uniqueness makes replays idempotent: a duplicate returns the original
+   * record and is never processed twice.
+   */
+  recordWebhookEvent(input: {
+    brandId: string;
+    provider: string;
+    eventId: string;
+    eventType: string;
+    payloadJson: string;
+    chatId?: string;
+    phone?: string;
+  }): { event: StoreWebhookEventRecord; duplicate: boolean } {
+    const existing = this.db.query<RawEventRow, [string, string, string]>(
+      'SELECT * FROM store_webhook_events WHERE brand_id=? AND provider=? AND event_id=? LIMIT 1'
+    ).get(input.brandId, input.provider, input.eventId);
+    if (existing) return { event: mapEvent(existing), duplicate: true };
+    const id = `evt_${randomUUID()}`;
+    this.db.query(
+      `INSERT INTO store_webhook_events (id, brand_id, provider, event_id, event_type, payload_json, chat_id, phone, status, received_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+    ).run(id, input.brandId, input.provider, input.eventId, input.eventType, input.payloadJson.slice(0, 256 * 1024), input.chatId ?? null, input.phone ?? null, Date.now());
+    const row = this.db.query<RawEventRow, [string]>('SELECT * FROM store_webhook_events WHERE id=? LIMIT 1').get(id);
+    if (!row) throw new Error('Webhook event was not persisted');
+    return { event: mapEvent(row), duplicate: false };
+  }
+
+  listPendingEvents(limit = 50): StoreWebhookEventRecord[] {
+    const bounded = Math.max(1, Math.min(limit, 200));
+    const rows = this.db.query<RawEventRow, [number]>(
+      "SELECT * FROM store_webhook_events WHERE status='pending' ORDER BY received_at ASC LIMIT ?"
+    ).all(bounded);
+    return rows.map(mapEvent);
+  }
+
+  markEventProcessed(id: string, status: 'processed' | 'ignored' | 'failed', error?: string): void {
+    this.db.query('UPDATE store_webhook_events SET status=?, error=?, processed_at=? WHERE id=?')
+      .run(status, error?.slice(0, 300) ?? null, Date.now(), id);
+  }
+
+  // --- Orders ---------------------------------------------------------------
+
+  /**
+   * Inserts or advances an order. Provider events never assign a recipient
+   * or rewrite the original order terms. The first terminal status wins.
+   */
+  upsertOrder(brandId: string, input: StoreOrderInput): { order: SalesOrder; created: boolean; previousStatus?: SalesOrderStatus } {
+    if (!brandId.trim() || !input.externalId.trim()) throw new Error('Brand ID and order external id are required');
+    if (!Number.isSafeInteger(input.totalCents) || input.totalCents < 0) throw new Error('Order total must be a non-negative integer in minor units');
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const now = Date.now();
+      const existing = this.getOrderByExternalId(brandId, input.provider, input.externalId);
+      const matched = input.phone ? normalizePhoneToChatId(input.phone) : null;
+      const chatId = existing?.chatId;
+      const parked = !chatId;
+
+      if (!existing) {
+        const id = `ord_${randomUUID()}`;
+        this.db.query(
+          `INSERT INTO sales_orders (
+            id, brand_id, provider, external_id, chat_id, phone, customer_name, status,
+            total_cents, currency, items_json, parked, parked_reason, paid_at, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          id, brandId.trim(), input.provider, input.externalId.trim(),
+          chatId ?? null, matched?.phone ?? input.phone ?? null, input.customerName?.trim().slice(0, 160) ?? null,
+          input.status, input.totalCents, (input.currency || 'EGP').trim().toUpperCase().slice(0, 8),
+          JSON.stringify(input.items.slice(0, 100)), parked ? 1 : 0, parked ? (matched ? 'needs_owner_confirmation' : 'unknown_phone') : null,
+          input.status === 'paid' || STATUS_RANK[input.status] > STATUS_RANK.paid ? now : null, now, now
+        );
+        const order = this.getOrder(brandId, id);
+        if (!order) throw new Error('Order was not persisted');
+        return { order, created: true };
+      }
+
+      if (STATUS_RANK[input.status] <= STATUS_RANK[existing.status]) {
+        return { order: existing, created: false, previousStatus: existing.status };
+      }
+      const paidAt = existing.paidAt ?? (STATUS_RANK[input.status] >= STATUS_RANK.paid && STATUS_RANK[input.status] < STATUS_RANK.cancelled ? now : undefined);
+      this.db.query('UPDATE sales_orders SET status=?, paid_at=?, updated_at=? WHERE id=?')
+        .run(input.status, paidAt ?? null, now, existing.id);
+      const order = this.getOrder(brandId, existing.id);
+      if (!order) throw new Error('Order was not persisted');
+      return { order, created: false, previousStatus: existing.status };
+    });
+  }
+
+  getOrder(brandId: string, id: string): SalesOrder | null {
+    const row = this.db.query<RawOrderRow, [string, string]>(
+      'SELECT * FROM sales_orders WHERE brand_id=? AND id=? LIMIT 1'
+    ).get(brandId, id);
+    return row ? mapOrder(row) : null;
+  }
+
+  getOrderByExternalId(brandId: string, provider: string, externalId: string): SalesOrder | null {
+    const row = this.db.query<RawOrderRow, [string, string, string]>(
+      'SELECT * FROM sales_orders WHERE brand_id=? AND provider=? AND external_id=? LIMIT 1'
+    ).get(brandId, provider, externalId);
+    return row ? mapOrder(row) : null;
+  }
+
+  listOrders(brandId: string, options: { chatId?: string; parked?: boolean; limit?: number } = {}): SalesOrder[] {
+    const bounded = Math.max(1, Math.min(options.limit ?? 50, 500));
+    const conditions = ['brand_id=?'];
+    const params: Array<string | number> = [brandId];
+    if (options.chatId) { conditions.push('chat_id=?'); params.push(options.chatId); }
+    if (options.parked !== undefined) { conditions.push('parked=?'); params.push(options.parked ? 1 : 0); }
+    const rows = this.db.query<RawOrderRow, Array<string | number>>(
+      `SELECT * FROM sales_orders WHERE ${conditions.join(' AND ')} ORDER BY updated_at DESC LIMIT ?`
+    ).all(...params, bounded);
+    return rows.map(mapOrder);
+  }
+
+  latestOrderForChat(brandId: string, chatId: string): SalesOrder | null {
+    return this.listOrders(brandId, { chatId, limit: 1 })[0] ?? null;
+  }
+
+  parkedOrderCount(brandId: string): number {
+    const row = this.db.query<{ n: number }, [string]>(
+      'SELECT COUNT(*) AS n FROM sales_orders WHERE brand_id=? AND parked=1'
+    ).get(brandId);
+    return row?.n ?? 0;
+  }
+
+  /** Triage: attach a parked order to a contact by chat id or phone. */
+  assignOrderToChat(brandId: string, orderId: string, chatIdOrPhone: string): SalesOrder | null {
+    const input = chatIdOrPhone.trim();
+    const direct = /^(?:\+([1-9]\d{7,14})|([1-9]\d{7,14})@s\.whatsapp\.net)$/.exec(input);
+    const digits = direct?.[1] ?? direct?.[2];
+    if (!digits) throw new Error('Use a verified international phone number or a direct phone JID');
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const existing = this.getOrder(brandId, orderId);
+      if (!existing) return null;
+      const chatId = `${digits}@s.whatsapp.net`;
+      if (!existing.parked && existing.chatId !== chatId) throw new Error('Order is already linked to a verified recipient');
+      if (existing.parked) {
+        this.db.query('UPDATE sales_orders SET chat_id=?, phone=?, parked=0, parked_reason=NULL, updated_at=? WHERE id=? AND brand_id=?')
+          .run(chatId, `+${digits}`, Date.now(), orderId, brandId);
+      }
+      return this.getOrder(brandId, orderId);
+    });
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

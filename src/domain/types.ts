@@ -233,11 +233,18 @@ export interface SecurityAlertTrace {
  */
 export type GroupIntervention = 'correction' | 'dispute' | 'personal' | 'unspecified';
 
+/** #464: media a reply carries with it — a product cover photo, or an owner-approved voice presentation. */
+export type MediaAttachment =
+  | { kind: 'image'; url: string; caption?: string; sku?: string }
+  | { kind: 'voice_presentation'; text: string; sku?: string };
+
 export interface AgentDecision {
   action: AutonomyAction;
   intent: string;
   replyText?: string;
   sendAsVoiceNote?: boolean;
+  /** #464: product media sent after the text reply, through the send ledger. */
+  mediaAttachments?: MediaAttachment[];
   reasoning: string;
   confidence: number;
   simulatedDelayMs: number;
