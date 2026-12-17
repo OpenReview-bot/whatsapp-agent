@@ -4,6 +4,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SqliteStore } from '../src/domain/db';
+import { MemoryStore } from '../src/domain/memory-store';
+import { SendIntentService } from '../src/domain/send-intent-service';
+import type { SendIntentInput } from '../src/domain/send-ledger';
 import type { ChatMessage, ChatSummary } from '../src/domain/types';
 
 const CHAT = '201000000001@s.whatsapp.net';
@@ -377,6 +380,57 @@ describe('conversation lifecycle store (#419)', () => {
       expect(store.listLifecycleEvents(CHAT)).toEqual([]);
     } finally {
       store.closeForTesting();
+    }
+  });
+});
+
+describe('conversation delivery metrics', () => {
+  const request: SendIntentInput = {
+    actionKind: 'text', chatId: CHAT, sourceKind: 'ui', sourceId: 'owner-reply',
+    sourceRevision: 1, text: 'Reply', policyRevision: 1,
+  };
+
+  it('waits for a confirmed receipt, ignoring accepted and failed sends', async () => {
+    const memory = new MemoryStore({ dataDir: ':memory:' });
+    try {
+      memory.saveInboundMessageWithJob(inbound('m1', CHAT, 1000), { createJob: false, trackLifecycle: true });
+      let counter = 0;
+      const service = new SendIntentService({ memoryStore: memory, sendText: async () => ({ messageId: `native-${++counter}` }) });
+      expect((await service.sendText(request)).intent.state).toBe('accepted');
+      expect(memory.getChat(CHAT)?.firstResponseAt).toBeUndefined();
+      service.deliveryFailed(CHAT, 'native-1');
+      expect(memory.getChat(CHAT)?.firstResponseAt).toBeUndefined();
+      const next = await service.sendText({ ...request, sourceId: 'owner-next', text: 'A new reply' });
+      if (!next.message) throw new Error("Expected the accepted message to be stored");
+      expect(next.intent.state).toBe('accepted');
+      service.receipt(CHAT, 'native-2', 'sent');
+      expect(memory.getChat(CHAT)?.firstResponseAt).toBeUndefined();
+      service.receipt(CHAT, 'native-2', 'delivered');
+      service.receipt(CHAT, 'native-2', 'read');
+      expect(memory.getChat(CHAT)?.firstResponseAt).toBe(next.message.timestamp);
+      expect(memory.getChat(CHAT)?.firstHumanResponseAt).toBe(next.message.timestamp);
+      expect(memory.listLifecycleEvents(CHAT).filter(event => event.kind === 'first_response')).toHaveLength(1);
+    } finally {
+      memory.close();
+    }
+  });
+
+  it('counts a buffered read receipt when the local message arrives', async () => {
+    const memory = new MemoryStore({ dataDir: ':memory:' });
+    try {
+      memory.saveInboundMessageWithJob(inbound('m1', CHAT, 1000), { createJob: false, trackLifecycle: true });
+      const service = new SendIntentService({ memoryStore: memory, sendText: async () => {
+        memory.updateMessageStatus(CHAT, 'native-early', 'read');
+        return { messageId: 'native-early' };
+      } });
+      const result = await service.sendText({ ...request, sourceKind: 'autopilot' });
+      if (!result.message) throw new Error("Expected the read message to be stored");
+      expect(result.intent.state).toBe('read');
+      expect(memory.getChat(CHAT)?.firstResponseAt).toBe(result.message.timestamp);
+      expect(memory.getChat(CHAT)?.firstResponseKind).toBe('agent');
+      expect(memory.getChat(CHAT)?.firstHumanResponseAt).toBeUndefined();
+    } finally {
+      memory.close();
     }
   });
 });
