@@ -9,6 +9,7 @@ import type { SalesOrdersStore } from './orders-store';
 import type { SalesPipelineStore } from './pipeline-store';
 import { detectOrderStatusIntent, orderStatusReply } from './store-webhooks';
 import { extractCommercialClaims, verifyCommercialClaims, type ClaimEvidence } from '../domain/commercial-claims';
+import { applyFloor, pragmaticIntentOf, stateThroughTurn, trajectoryFloor, trajectoryOf, type CustomerTurnHistory, type ActionFloor } from './customer-state';
 import { analyzeSalesSignals } from './signal-detector';
 import { formatUntrustedCustomerMessage, neutralizeUntrustedInlineText } from '../ai/context-tiers';
 import { proactiveDeliveryOff, scheduleSalesFollowUp, type SalesFollowUpContactResolver } from './follow-up-routing';
@@ -200,6 +201,10 @@ export class SalesAgent {
       knowledge?: Pick<BrandKnowledgeStore, 'retrieve'>;
       followups?: Pick<FollowUpStore, 'schedule' | 'isOptedOut'>;
       resolveFollowUpContact?: SalesFollowUpContactResolver;
+      /** #294: the customer's own recent messages, oldest first, for the trajectory reading. */
+      customerTurns?: CustomerTurnHistory;
+      /** #294: off by default; when on, a cooling trajectory can only make the action more conservative. */
+      customerStateFloor?: boolean;
     }
   ) {}
 
@@ -383,9 +388,32 @@ export class SalesAgent {
           ? parsed.lostReason
           : OBJECTION_LOSS_REASON[analysis.objection ?? existingDeal?.activeObjection ?? ''] ?? 'other')
       : undefined;
+    // #294: an optional hold, composed after approval, loss and commercial-claim policy.
+    let floor: ActionFloor = 'reply';
+    let trajectoryReason = '';
+    if (this.deps.customerStateFloor && agentMode !== 'human') {
+      const at = message.timestamp;
+      try {
+        if (!this.deps.customerTurns || !Number.isFinite(at) || at <= 0) {
+          floor = 'draft';
+          trajectoryReason = 'customer history unavailable; owner review required';
+        } else {
+          const prior = this.deps.customerTurns(message.chatId, at);
+          const trajectory = trajectoryOf(stateThroughTurn(prior, { id: message.id, text, at }));
+          floor = trajectoryFloor(pragmaticIntentOf(analysis), trajectory);
+          if (floor !== 'reply') {
+            trajectoryReason = `customer trajectory is ${trajectory}, which holds this turn for ${floor === 'human' ? 'a human' : 'owner review'}`;
+          }
+        }
+      } catch (error) {
+        logEvent('warn', 'sales_trajectory_history_unavailable', { error: describeError(error) });
+        floor = 'draft';
+        trajectoryReason = 'customer history unavailable; owner review required';
+      }
+    }
     const holdForOwner = requiresApproval || unparseable || unverifiedClaims.length > 0 || lossProposed;
-    const finalAction: AgentDecision['action'] =
-      agentMode === 'human' ? 'ignore' : agentMode === 'copilot' || holdForOwner ? 'draft' : 'reply';
+    const policyAction = agentMode === 'human' ? 'ignore' : agentMode === 'copilot' || holdForOwner ? 'draft' : 'reply';
+    const finalAction: AgentDecision['action'] = applyFloor(policyAction, floor);
     const holdReasons = [
       unparseable ? 'model output was not the reply JSON, nothing was sent' : '',
       unverifiedClaims.length ? `not in the computed offer: ${unverifiedClaims.map((claim) => claim.text).join(', ')}` : '',
@@ -546,6 +574,7 @@ export class SalesAgent {
         reasoning: [
           `SalesAgent [${analysis.tactic}] signals=[${analysis.signals.join(',')}] score=${nextScore}`,
           ...holdReasons.map((reason) => `[Claim gate: ${reason}]`),
+          ...(trajectoryReason ? [`[Sales hold: ${trajectoryReason}]`] : []),
           ...stageNotes,
           ...(followUpSkipped ? [`[Follow-up not scheduled: ${followUpSkipped}]`] : []),
         ].join(' '),

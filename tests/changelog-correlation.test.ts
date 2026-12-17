@@ -232,15 +232,22 @@ describe("local git history backfill (PR02)", () => {
 
     // Full-history assertions apply when the checkout is not shallow (fetch-depth: 1).
     if (history.commits.length > 10) {
-      expect(history.tags.some((t) => t.name === "v1.5.0")).toBe(true);
+      const release = history.tags.find((tag) => tag.name === "v1.5.0");
+      if (!release) throw new Error("Full checkout is missing the v1.5.0 fixture tag");
 
-      // Verify Brand Source Retirement (d2f2417 + 59a12ac) is not duplicated
-      const brandGroups = groupsA.filter(
-        (g) =>
-          g.commits.some((c) => c.startsWith("d2f2417")) ||
-          g.commits.some((c) => c.startsWith("59a12ac")),
+      // Anchor the historical fixture to its release, not the rolling HEAD window.
+      const archived = readLocalGitHistory(repoRoot, { ref: release.targetSha, maxCommits: 500 });
+      const releaseGroups = correlateChanges({
+        commits: archived.commits,
+        prs: archived.inferredPrs,
+        issues: [],
+      });
+      const brandGroups = releaseGroups.filter((group) =>
+        group.commits.some((commit) => commit.startsWith("d2f2417") || commit.startsWith("59a12ac")),
       );
       expect(brandGroups).toHaveLength(1);
+      expect(brandGroups[0]?.commits.some((commit) => commit.startsWith("d2f2417"))).toBe(true);
+      expect(brandGroups[0]?.commits.some((commit) => commit.startsWith("59a12ac"))).toBe(true);
     }
   });
 });
