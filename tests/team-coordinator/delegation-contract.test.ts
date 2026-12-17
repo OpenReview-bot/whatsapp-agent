@@ -106,7 +106,7 @@ describe('#304 a delegated task carries a contract', () => {
 });
 
 describe('#304 the migration itself', () => {
-  it('is version 11 and leaves every contract column nullable', async () => {
+  it('preserves the version 11 contract migration and keeps every contract column nullable', async () => {
     const { openDatabase } = await import('../../src/persistence/sqlite/datastore');
     const { readSchemaVersions } = await import('../../src/persistence/sqlite/migrations');
     const { dataFilePath } = await import('../../src/persistence/sqlite/data-files');
@@ -117,7 +117,8 @@ describe('#304 the migration itself', () => {
       const db = openDatabase(dataFilePath('executive', dir));
       try {
         const version = readSchemaVersions(db).find((entry) => entry.store === 'executive')?.version;
-        expect(version).toBe(11);
+        expect(version).toBe(12);
+        expect(db.query('SELECT name FROM schema_migrations WHERE store = ? AND version = 11').get('executive')).toEqual({ name: 'delegation_contract' });
         const columns = db.query<{ name: string; notnull: number }, []>('PRAGMA table_info(ceo_followup_threads)').all()
           .filter((column) => column.name.startsWith('contract_'));
         expect(columns.map((column) => column.name).toSorted()).toEqual([
