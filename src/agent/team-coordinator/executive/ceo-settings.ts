@@ -156,6 +156,12 @@ export interface DelegationContract {
   revision: number;
 }
 
+/** #304: what happened to a completion claim the CEO answered. */
+export type CompletionSettlement =
+  | { kind: 'settled'; thread: CeoFollowUpThread }
+  | { kind: 'stale'; thread: CeoFollowUpThread; claimedRevision: number | null; currentRevision: number | null }
+  | { kind: 'unmatched' };
+
 export interface CeoFollowUpThread {
   id: string;
   chatId: string;
@@ -174,6 +180,8 @@ export interface CeoFollowUpThread {
   waitingOnMemberId: string | null;
   lastEmployeeReplyAt: number | null;
   completionClaimRef?: string | null;
+  /** #304: the contract revision the claim answered; null when the task carries no contract. */
+  completionClaimRevision?: number | null;
   /** #303: when the private check-in after a missed commitment went out (or was drafted); cleared by any reply. */
   checkInSentAt: number | null;
   /** #303: agreed times that passed on the current task; a reply does not reset it. */
@@ -495,6 +503,10 @@ export class CeoExecutiveSettingsStore {
       // #304: a command waiting for its draft to be approved carries its contract, so a follow-up
       // started later in approval mode keeps what the CEO asked for. Nullable: old rows are unchanged.
       { version: 13, name: 'pending_command_contract', up: (db) => this.addPendingCommandContractColumn(db) },
+      // #304: a claim records the contract revision it answered, so an approval cannot settle a
+      // claim the CEO has since rewritten. Nullable: a thread without a contract has no revision.
+      // Numbered 14 because the pending-command contract took 13 on main.
+      { version: 14, name: 'completion_claim_revision', up: (db) => this.addCompletionClaimRevisionColumn(db) },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
     this.reminders = new CeoReminderStore(this.db);
@@ -544,6 +556,11 @@ export class CeoExecutiveSettingsStore {
     const table = db.query<{ name: string }, []>('PRAGMA table_info(ceo_pending_commands)').all();
     if (table.length === 0) return;
     addColumnIfMissing(db, 'ceo_pending_commands', 'contract_json', 'contract_json TEXT');
+  }
+
+  /** #304: the contract revision a completion claim answered. */
+  private addCompletionClaimRevisionColumn(db: Database): void {
+    addColumnIfMissing(db, 'ceo_followup_threads', 'completion_claim_revision', 'completion_claim_revision INTEGER');
   }
 
   /** #295: the structured brief behind a mediation, as nullable columns so old rows are unchanged. */
@@ -1218,8 +1235,8 @@ export class CeoExecutiveSettingsStore {
     return this.createFollowUpTask(input, now);
   }
 
-  settleCompletionClaim(input: { ref: string; ceoChatId: string; sender: string; approve: boolean }, now: number): CeoFollowUpThread | undefined {
-    let settled: CeoFollowUpThread | undefined;
+  settleCompletionClaim(input: { ref: string; ceoChatId: string; sender: string; approve: boolean }, now: number): CompletionSettlement {
+    let outcome: CompletionSettlement = { kind: 'unmatched' };
     this.db.transaction(() => {
       if (!/^\d+(?::\d+)?@s\.whatsapp\.net$/.test(input.sender) ||
         !this.isVerifiedCeoSender(input.sender) || input.ceoChatId !== `${this.getSettings().ceoPhone}@s.whatsapp.net`) return;
@@ -1230,12 +1247,23 @@ export class CeoExecutiveSettingsStore {
       `).get(input.ref, input.ceoChatId);
       const thread = this.mapFollowUpRow(row);
       if (!thread) return;
-      const firstInterval = (this.getSettings().nudgeIntervalsMinutes[0] ?? 180) * 60_000;
-      settled = this.updateFollowUpThreadState(thread.id, input.approve
+      // #304: the CEO has rewritten the contract since this claim was made, so approving it would
+      // accept work against a promise the employee never saw. The claim stays open and is refused.
+      const claimedRevision = thread.completionClaimRevision ?? null;
+      const currentRevision = thread.contract?.revision ?? null;
+      const unreadableContract = currentRevision === null && isRecord(row) &&
+        (row.contract_revision !== null || row.contract_deliverable !== null);
+      if (unreadableContract || claimedRevision !== currentRevision) {
+        outcome = { kind: 'stale', thread, claimedRevision, currentRevision };
+        return;
+      }
+      const firstInterval = firstIntervalMinutes(this.getSettings(), thread.contract) * 60_000;
+      const settled = this.updateFollowUpThreadState(thread.id, input.approve
         ? { status: 'completed', state: 'completed', nextNudgeAt: null, etaAt: null }
         : { state: 'replied', nextNudgeAt: now + firstInterval }, now);
+      if (settled) outcome = { kind: 'settled', thread: settled };
     }).immediate();
-    return settled;
+    return outcome;
   }
 
   updateFollowUpThreadState(idOrChatId: string, patch: {
@@ -1249,6 +1277,7 @@ export class CeoExecutiveSettingsStore {
     waitingOnMemberId?: string | null;
     lastEmployeeReplyAt?: number | null;
     completionClaimRef?: string | null;
+    completionClaimRevision?: number | null;
     completionSource?: Omit<ReplyRoutingRecord, 'createdAt' | 'messagedCeo'>;
     checkInSentAt?: number | null;
     missedCommitments?: number;
@@ -1262,8 +1291,15 @@ export class CeoExecutiveSettingsStore {
     const status = patch.status ?? existing.status;
     const state = patch.state ?? existing.state;
     const completionClaimRef = status === 'active' && state === 'awaiting_verification'
-      ? patch.completionClaimRef ?? existing.completionClaimRef ?? null
+      ? (patch.completionClaimRef !== undefined ? patch.completionClaimRef : existing.completionClaimRef ?? null)
       : null;
+    // #304: the revision travels with the claim and is dropped with it, so a settled claim can never
+    // be read against a contract it never saw.
+    const completionClaimRevision = completionClaimRef === null
+      ? null
+      : (patch.completionClaimRevision !== undefined
+        ? patch.completionClaimRevision
+        : completionClaimRef === existing.completionClaimRef ? existing.completionClaimRevision ?? null : null);
     const etaAt = patch.etaAt !== undefined ? patch.etaAt : existing.etaAt;
     const nudgeCount = patch.nudgeCount ?? existing.nudgeCount;
     // #289: a completed task has nothing left to nudge, whatever the caller passed.
@@ -1304,13 +1340,13 @@ export class CeoExecutiveSettingsStore {
         SET status = ?, state = ?, eta_at = ?, nudge_count = ?, next_nudge_at = ?,
             snoozed_until = ?, blocker_reason = ?, waiting_on_member_id = ?,
             last_employee_reply_at = ?, check_in_sent_at = ?, missed_commitments = ?, delivery_failure_count = ?, last_delivery_error = ?,
-            completed_at = ?, ceo_ack_at = ?, completion_claim_ref = ?, updated_at = ?
+            completed_at = ?, ceo_ack_at = ?, completion_claim_ref = ?, completion_claim_revision = ?, updated_at = ?
         WHERE id = ?
       `).run(
         status, state, etaAt, nudgeCount, nextNudgeAt,
         snoozedUntil, blockerReason, waitingOnMemberId,
         lastEmployeeReplyAt, checkInSentAt, missedCommitments, deliveryFailureCount, lastDeliveryError,
-        completedAt, ceoAckAt, completionClaimRef, now, existing.id
+        completedAt, ceoAckAt, completionClaimRef, completionClaimRevision, now, existing.id
       );
       applied = true;
       if (status === 'completed' && existing.status !== 'completed' && existing.nextNudgeAt !== null) {
@@ -1369,13 +1405,12 @@ export class CeoExecutiveSettingsStore {
         contract.doneWhen.length > 3 || contract.doneWhen.some((entry) => !entry.trim() || entry.length > 200)) {
       throw new Error('A contract requires a deliverable and one to three criteria');
     }
-    const revision = (existing.contract?.revision ?? 0) + 1;
-    this.db.prepare(`
+    const updated = this.db.prepare(`
       UPDATE ceo_followup_threads
       SET contract_deliverable = ?, contract_done_when = ?, contract_due_at = ?, contract_authority = ?,
           contract_scope_notes = ?, contract_checkin_minutes = ?, contract_verifier = ?, contract_criticality = ?,
-          contract_revision = ?, updated_at = ?
-      WHERE id = ?
+          contract_revision = COALESCE(contract_revision, 0) + 1, updated_at = ?
+      WHERE id = ? AND COALESCE(contract_revision, 0) >= 0 AND COALESCE(contract_revision, 0) < 9007199254740991
     `).run(
       contract.deliverable,
       JSON.stringify(contract.doneWhen),
@@ -1385,11 +1420,10 @@ export class CeoExecutiveSettingsStore {
       contract.checkInEveryMinutes,
       JSON.stringify(contract.verifier),
       contract.criticality,
-      revision,
       now,
       existing.id
     );
-    return this.getFollowUpThread(existing.id);
+    return updated.changes === 1 ? this.getFollowUpThread(existing.id) : undefined;
   }
 
   /**
@@ -1487,6 +1521,7 @@ export class CeoExecutiveSettingsStore {
       completedAt: typeof row.completed_at === 'number' ? row.completed_at : null,
       ceoAckAt: typeof row.ceo_ack_at === 'number' ? row.ceo_ack_at : null,
       contract: readContract(row),
+      completionClaimRevision: typeof row.completion_claim_revision === 'number' ? row.completion_claim_revision : null,
       createdAt: typeof row.created_at === 'number' ? row.created_at : 0,
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
     };

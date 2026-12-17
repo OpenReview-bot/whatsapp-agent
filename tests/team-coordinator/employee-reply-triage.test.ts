@@ -399,7 +399,7 @@ describe('reply routing schema (#306)', () => {
         store.close();
       }
       const check = new Database(join(dir, 'executive-ceo.sqlite'));
-      expect(readSchemaVersions(check)).toEqual([{ store: 'executive', version: 13 }]);
+      expect(readSchemaVersions(check)).toEqual([{ store: 'executive', version: 14 }]);
       check.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
