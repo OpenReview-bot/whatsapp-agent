@@ -74,6 +74,8 @@ import { RetentionScheduler } from './persistence/retention-sweep';
 import { isAbsolute, join } from 'node:path';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
+import { AttributionStore, captureMetaReferral, captureOrganic } from './attribution';
+import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
 import { McpClientManager } from './mcp/client-manager';
@@ -172,6 +174,8 @@ export async function createFableWhatsAppAgent(options: {
     const contactId = directoryContactId(salesBrandId, chatId);
     return contactId ? { contactId } : { unavailable: 'unknown_contact' };
   };
+  // #463: first-touch attribution, captured when a click arrives and never rewritten.
+  const attributionStore = new AttributionStore({ dbPath: dataFilePath('attribution', dataDir) });
   const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient, {
     resolveFollowUpContact,
     directoryContactId,
@@ -923,6 +927,25 @@ export async function createFableWhatsAppAgent(options: {
   });
   if (options.autoConnect) muteWatchdog.start();
 
+  /**
+   * #463: stamp where the conversation came from, at the moment the inbound arrives.
+   * A capture failure never drops a customer message, but it is logged, not swallowed.
+   */
+  const recordAttribution = (event: { chatId: string; attribution?: CtwaAttribution }): void => {
+    if (!brandId) return;
+    try {
+      if (event.attribution) {
+        captureMetaReferral(attributionStore, { brandId, chatId: event.chatId }, event.attribution);
+      } else {
+        captureOrganic(attributionStore, { brandId, chatId: event.chatId });
+      }
+    } catch (error) {
+      logEvent('warn', 'attribution_capture_failed', {
+        chat: hashChatId(event.chatId), error: describeError(error)
+      });
+    }
+  };
+
   const handleMetaEvent = async (event: MetaCloudWebhookEvent, source: MetaCloudDeliverySource): Promise<void> => {
     // A replay proves only that stored work was drained, not that the provider is reachable now.
     if (source === 'live') {
@@ -934,6 +957,7 @@ export async function createFableWhatsAppAgent(options: {
       if (!recipientDirectory || !brandId || isWhatsAppServiceChat(event.chatId)) return;
       const alias = recipientDirectory.resolve({ brandId, jid: event.chatId });
       if (alias?.kind !== 'direct' || memoryStore.getMessage(event.chatId, event.nativeMessageId)) return;
+      recordAttribution(event);
       const recipient = recipientDirectory.bindRecipient({ brandId, jid: event.chatId });
       let message: ChatMessage | undefined;
       memoryStore.getSendLedger().consumeInteractiveReply({
@@ -967,6 +991,7 @@ export async function createFableWhatsAppAgent(options: {
       // transcribed, other media carries its caption or a label.
       const client = metaClient;
       if (!client) throw new Error('Meta Cloud transport is not initialized');
+      recordAttribution(event);
       const { message, audio } = await metaInboundMediaMessage(event, {
         download: (mediaId, capBytes) => client.downloadMedia(mediaId, capBytes),
         transcriber: audioTranscriber,
@@ -992,6 +1017,7 @@ export async function createFableWhatsAppAgent(options: {
       return;
     }
     if (event.kind === 'inbound_text') {
+      recordAttribution(event);
       await handleInboundMessage({
         id: event.nativeMessageId,
         chatId: event.chatId,

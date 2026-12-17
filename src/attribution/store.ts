@@ -1,0 +1,196 @@
+import type { Database } from 'bun:sqlite';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { sqliteTransaction } from '../domain/sqlite-values';
+import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
+import { openDatabase } from '../persistence/sqlite/datastore';
+import { dataFilePath } from '../persistence/sqlite/data-files';
+import type { AttributionOrigin, AttributionPlatform, AttributionTouch, AttributionTouchInput } from './types';
+
+const PLATFORM_NAMES = new Set<string>(['meta', 'google', 'organic']);
+
+const isPlatform = (value: unknown): value is AttributionPlatform =>
+  typeof value === 'string' && PLATFORM_NAMES.has(value);
+
+/** Narrows a driver row to plain fields without asserting a shape the driver did not promise. */
+function asRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('attribution row is not an object');
+  return Object.fromEntries(Object.entries(value));
+}
+
+/** A touch that carries the platform's click id is the only kind that can own an origin. */
+const claimsOrigin = (platform: AttributionPlatform): boolean => platform === 'meta' || platform === 'google';
+
+const proofFields = (input: AttributionTouchInput): string => JSON.stringify([
+  input.brandId, input.chatId, input.platform, input.clickId ?? '', input.sourceUrl ?? '',
+  input.sourceId ?? '', input.sourceType ?? '', input.utmSource ?? '', input.utmMedium ?? '',
+  input.utmCampaign ?? '', input.capturedAt,
+]);
+
+/**
+ * #463: first-touch attribution, captured at the moment the click arrives and never
+ * rewritten afterwards. A partial unique index on (brand_id, chat_id) WHERE first_touch = 1
+ * makes "first touch wins" a database rule, not a convention the code has to remember.
+ */
+export class AttributionStore {
+  private readonly db: Database;
+  private readonly secret: string;
+
+  constructor({ dbPath = dataFilePath('attribution') }: { dbPath?: string } = {}) {
+    if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
+    this.db = openDatabase(dbPath);
+    migrateOwnedDatabase(this.db, 'attribution', [
+      { version: 1, name: 'attribution-touches', up: (db) => {
+        db.run('CREATE TABLE IF NOT EXISTS attribution_secret (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), secret TEXT NOT NULL)');
+        db.query('INSERT OR IGNORE INTO attribution_secret (singleton, secret) VALUES (1, ?)').run(randomBytes(32).toString('hex'));
+        db.run(`
+          CREATE TABLE IF NOT EXISTS attribution_touches (
+            id TEXT PRIMARY KEY,
+            brand_id TEXT NOT NULL,
+            chat_id TEXT NOT NULL,
+            platform TEXT NOT NULL,
+            click_id TEXT,
+            source_url TEXT,
+            source_id TEXT,
+            source_type TEXT,
+            utm_source TEXT,
+            utm_medium TEXT,
+            utm_campaign TEXT,
+            captured_at INTEGER NOT NULL,
+            first_touch INTEGER NOT NULL DEFAULT 0,
+            proof_hash TEXT NOT NULL
+          )`);
+        db.run('CREATE UNIQUE INDEX IF NOT EXISTS attribution_one_first_touch ON attribution_touches (brand_id, chat_id) WHERE first_touch = 1');
+        db.run('CREATE INDEX IF NOT EXISTS attribution_by_chat ON attribution_touches (brand_id, chat_id, captured_at)');
+      } }
+    ]);
+    const secretRow = asRecord(this.db.query('SELECT secret FROM attribution_secret WHERE singleton = 1').get());
+    const secret = secretRow.secret;
+    if (typeof secret !== 'string' || !secret) throw new Error('attribution secret is missing');
+    this.secret = secret;
+  }
+
+  private hash(input: AttributionTouchInput): string {
+    return createHmac('sha256', this.secret).update(proofFields(input)).digest('hex');
+  }
+
+  /** True when the stored hash still matches the touch's own fields. */
+  verifyProof(touch: AttributionTouch): boolean {
+    return this.hash(touch) === touch.proofHash;
+  }
+
+  /**
+   * Records one touch. A click-id touch claims the origin when the chat has none yet;
+   * an organic touch never claims it, because an organic inbound that arrives before a
+   * real ad click would otherwise permanently hide the campaign that actually paid.
+   * Returns the stored touch and whether it became the origin.
+   */
+  recordTouch(input: AttributionTouchInput): { touch: AttributionTouch; claimedOrigin: boolean } {
+    if (!isPlatform(input.platform)) throw new Error(`unknown attribution platform: ${String(input.platform)}`);
+    if (input.platform !== 'organic' && !input.clickId) {
+      throw new Error('an attributed touch needs a click id');
+    }
+    const proofHash = this.hash(input);
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const existingOrigin = this.db
+        .query('SELECT id FROM attribution_touches WHERE brand_id = ? AND chat_id = ? AND first_touch = 1 LIMIT 1')
+        .get(input.brandId, input.chatId);
+      const claimedOrigin = claimsOrigin(input.platform) && existingOrigin === null;
+      const id = randomUUID();
+      this.db.run(
+        `INSERT INTO attribution_touches
+           (id, brand_id, chat_id, platform, click_id, source_url, source_id, source_type,
+            utm_source, utm_medium, utm_campaign, captured_at, first_touch, proof_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id, input.brandId, input.chatId, input.platform, input.clickId ?? null,
+          input.sourceUrl ?? null, input.sourceId ?? null, input.sourceType ?? null,
+          input.utmSource ?? null, input.utmMedium ?? null, input.utmCampaign ?? null,
+          input.capturedAt, claimedOrigin ? 1 : 0, proofHash
+        ]
+      );
+      return { touch: { ...input, id, firstTouch: claimedOrigin, proofHash }, claimedOrigin };
+    });
+  }
+
+  /**
+   * Where this conversation came from: the origin touch when a click id claimed it,
+   * otherwise the earliest click-id touch, otherwise the earliest organic one. A late
+   * ad click therefore still becomes the origin when only organic traffic was seen first.
+   */
+  getOrigin(brandId: string, chatId: string): AttributionOrigin | undefined {
+    const row = this.db.query(
+      `SELECT * FROM attribution_touches
+        WHERE brand_id = ? AND chat_id = ?
+        ORDER BY CASE WHEN click_id IS NULL THEN 1 ELSE 0 END, captured_at, id
+        LIMIT 1`
+    ).get(brandId, chatId);
+    if (!row) return undefined;
+    return this.decodeOrigin(row);
+  }
+
+  /** True when this chat already has any recorded touch, used to stamp organic only once. */
+  hasAnyTouch(brandId: string, chatId: string): boolean {
+    return this.db.query('SELECT 1 FROM attribution_touches WHERE brand_id = ? AND chat_id = ? LIMIT 1')
+      .get(brandId, chatId) !== null;
+  }
+
+  /** Every touch for the chat, oldest first, including the ones that lost the origin. */
+  listTouches(brandId: string, chatId: string): AttributionTouch[] {
+    const rows = this.db.query(
+      'SELECT * FROM attribution_touches WHERE brand_id = ? AND chat_id = ? ORDER BY captured_at, id'
+    ).all(brandId, chatId);
+    return rows.map((row) => this.decodeTouch(row));
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  private decodeOrigin(row: unknown): AttributionOrigin {
+    const touch = this.decodeTouch(row);
+    return {
+      platform: touch.platform,
+      ...(touch.clickId ? { clickId: touch.clickId } : {}),
+      ...(touch.sourceUrl ? { sourceUrl: touch.sourceUrl } : {}),
+      ...(touch.sourceId ? { sourceId: touch.sourceId } : {}),
+      ...(touch.sourceType ? { sourceType: touch.sourceType } : {}),
+      ...(touch.utmSource ? { utmSource: touch.utmSource } : {}),
+      ...(touch.utmMedium ? { utmMedium: touch.utmMedium } : {}),
+      ...(touch.utmCampaign ? { utmCampaign: touch.utmCampaign } : {}),
+      capturedAt: touch.capturedAt,
+      proofHash: touch.proofHash,
+    };
+  }
+
+  private decodeTouch(row: unknown): AttributionTouch {
+    const rec = asRecord(row);
+    const text = (key: string): string | undefined => {
+      const value = rec[key];
+      return typeof value === 'string' && value ? value : undefined;
+    };
+    const platform = rec.platform;
+    if (!isPlatform(platform)) throw new Error('attribution row has an unknown platform');
+    if (typeof rec.id !== 'string' || typeof rec.brand_id !== 'string' || typeof rec.chat_id !== 'string' ||
+        typeof rec.captured_at !== 'number' || typeof rec.proof_hash !== 'string') {
+      throw new Error('attribution row is incomplete');
+    }
+    return {
+      id: rec.id,
+      brandId: rec.brand_id,
+      chatId: rec.chat_id,
+      platform,
+      ...(text('click_id') ? { clickId: text('click_id') } : {}),
+      ...(text('source_url') ? { sourceUrl: text('source_url') } : {}),
+      ...(text('source_id') ? { sourceId: text('source_id') } : {}),
+      ...(text('source_type') ? { sourceType: text('source_type') } : {}),
+      ...(text('utm_source') ? { utmSource: text('utm_source') } : {}),
+      ...(text('utm_medium') ? { utmMedium: text('utm_medium') } : {}),
+      ...(text('utm_campaign') ? { utmCampaign: text('utm_campaign') } : {}),
+      capturedAt: rec.captured_at,
+      firstTouch: rec.first_touch === 1,
+      proofHash: rec.proof_hash,
+    };
+  }
+}

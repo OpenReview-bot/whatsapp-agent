@@ -4,6 +4,7 @@ import type { WebhookArchiveStore } from '../domain/webhook-archive';
 import { buildMetaInteractiveMessage, parseMetaInteractiveTap, validateInteractivePayload, type InteractiveTap } from '../domain/interactive-message';
 import { isMetaTemplateName } from '../domain/meta-template-name';
 import { checkOutboundUrl } from '../security/ssrf-guard';
+import { extractCtwaAttribution, type CtwaAttribution } from '../crm/compliance-guard';
 import {
   ambiguousAcceptanceExplanation,
   explainMetaError,
@@ -90,13 +91,14 @@ export type MetaCloudWebhookEvent =
   | { kind: 'receipt'; chatId: string; nativeMessageId: string; status: 'sent' | 'delivered' | 'read' }
   | { kind: 'delivery_failed'; chatId: string; nativeMessageId: string; metaError?: MetaErrorExplanation }
   | { kind: 'inbound_text'; chatId: string; nativeMessageId: string; text: string; timestampMs: number;
-    replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string }
+    replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string; attribution?: CtwaAttribution }
   // #259: inbound audio, image, video and document messages. The media bytes stay
   // on Meta until the runtime downloads them with downloadMedia(mediaId).
   | { kind: 'inbound_media'; chatId: string; nativeMessageId: string; timestampMs: number;
-    media: MetaCloudInboundMedia; replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string }
+    media: MetaCloudInboundMedia; replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string;
+    attribution?: CtwaAttribution }
   | { kind: 'interactive_reply'; chatId: string; nativeMessageId: string; timestampMs: number;
-    quotedMessageId: string; tap: InteractiveTap }
+    quotedMessageId: string; tap: InteractiveTap; attribution?: CtwaAttribution }
   // WA-024: structurally valid content the transport does not support is surfaced
   // explicitly instead of being silently dropped.
   | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string }
@@ -379,24 +381,29 @@ function parseMessage(rawMessage: unknown, events: MetaCloudWebhookEvent[], drop
   // #333: the id of the message the customer replied to, so a quoted answer is read as one.
   const quoted = replyContext === 'quoted' && typeof context?.id === 'string' ? { quotedMessageId: context.id } : {};
   const media = parseInboundMedia(messageType, message);
+  // #463: a click-to-WhatsApp message carries the ad referral on the message itself.
+  // Capture is perishable, so it is read here, where the evidence first exists, and
+  // travels on the event; dropping it here loses it forever.
+  const ctwa = extractCtwaAttribution(message.referral);
+  const attribution = ctwa ? { attribution: ctwa } : {};
   const tap = messageType === 'interactive' && quoted.quotedMessageId
     ? parseMetaInteractiveTap(message) : null;
   if (tap && quoted.quotedMessageId) {
     events.push({
       kind: 'interactive_reply', chatId: `${messageFrom}@s.whatsapp.net`,
-      nativeMessageId: messageId, timestampMs, quotedMessageId: quoted.quotedMessageId, tap
+      nativeMessageId: messageId, timestampMs, quotedMessageId: quoted.quotedMessageId, tap, ...attribution
     });
   } else if (media) {
     events.push({
       kind: 'inbound_media', chatId: `${messageFrom}@s.whatsapp.net`,
       nativeMessageId: messageId, timestampMs, media,
-      ...(replyContext ? { replyContext } : {}), ...quoted
+      ...(replyContext ? { replyContext } : {}), ...quoted, ...attribution
     });
   } else if (messageType === 'text' && typeof text?.body === 'string' && text.body) {
     events.push({
       kind: 'inbound_text', chatId: `${messageFrom}@s.whatsapp.net`,
       nativeMessageId: messageId, text: text.body, timestampMs,
-      ...(replyContext ? { replyContext } : {}), ...quoted
+      ...(replyContext ? { replyContext } : {}), ...quoted, ...attribution
     });
   } else {
     events.push({
