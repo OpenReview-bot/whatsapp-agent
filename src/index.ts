@@ -1372,6 +1372,32 @@ export async function createFableWhatsAppAgent(options: {
       onError: (error) => logEvent('warn', 'proactive_scheduler_tick_failed', { error: describeError(error) })
     });
   }
+  // #453: durable CRM webhook delivery. Enqueue happens at the event
+  // site; this sweep claims due ledger rows under a lease, retries on
+  // the ladder, and dead-letters with an operator alert. It runs
+  // regardless of WhatsApp connectivity — receivers are independent.
+  const crmWebhookStore = memoryStore.getCrmStore();
+  crmWebhookStore.onWebhookAlert = (alert) =>
+    logEvent('warn', 'crm_webhook_alert', { endpointId: alert.endpointId, kind: alert.kind, message: alert.message });
+  let webhookDrain: Promise<void> | undefined;
+  let webhookDrainStopping = false;
+  const drainWebhooks = () => {
+    if (webhookDrain || webhookDrainStopping) return;
+    webhookDrain = crmWebhookStore
+      .drainDueWebhookDeliveries({ shouldContinue: () => !webhookDrainStopping })
+      .then(() => undefined)
+      .catch((error) => logEvent('warn', 'crm_webhook_drain_failed', { error: describeError(error) }))
+      .finally(() => { webhookDrain = undefined; });
+  };
+  drainWebhooks();
+  const webhookDrainTimer = setInterval(drainWebhooks, 30_000);
+  webhookDrainTimer.unref();
+  const stopWebhookDrain = () => {
+    webhookDrainStopping = true;
+    clearInterval(webhookDrainTimer);
+    return webhookDrain;
+  };
+
   let deliveryRetryTimer: ReturnType<typeof setInterval> | undefined;
   if (options.autoConnect) {
     // Crash-between-ack recovery: rows accepted before a restart replay now.
@@ -1388,6 +1414,7 @@ export async function createFableWhatsAppAgent(options: {
 
   const shutdown = async () => {
     muteWatchdog.stop();
+    const webhookDrainFinished = stopWebhookDrain();
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
     clearInterval(inboundRecoveryTimer);
     clearInterval(heldDraftExpiryTimer);
@@ -1408,6 +1435,7 @@ export async function createFableWhatsAppAgent(options: {
     if (transportMode === 'baileys') {
       await whatsappClient?.disconnect(false);
     }
+    await webhookDrainFinished;
     memoryStore.close();
     rsiLedger.close();
     shadowIngress?.close();
@@ -1423,6 +1451,7 @@ export async function createFableWhatsAppAgent(options: {
 
   const unregSchedulers = defaultLifecycle.register('schedulers', 'stop_ingestion', async () => {
     muteWatchdog.stop();
+    void stopWebhookDrain();
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
     clearInterval(heldDraftExpiryTimer);
     clearInterval(broadcastFollowUpTimer);
@@ -1446,6 +1475,7 @@ export async function createFableWhatsAppAgent(options: {
   });
   const unregDatastores = defaultLifecycle.register('datastores', 'close_datastores', async () => {
     await dualMemoryManager.flushPendingWrites();
+    await stopWebhookDrain();
     memoryStore.close();
     rsiLedger.close();
     shadowIngress?.close();

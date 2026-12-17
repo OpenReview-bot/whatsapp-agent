@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 119,
-      "toolListJsonBytes": 47537,
+      "count": 121,
+      "toolListJsonBytes": 48397,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -99,10 +99,12 @@
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_rollback_rsi_generation",
@@ -225,8 +227,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 120,
-      "toolListJsonBytes": 48170,
+      "count": 122,
+      "toolListJsonBytes": 49030,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -318,10 +320,12 @@
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_rollback_rsi_generation",
@@ -358,8 +362,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 120,
-      "toolListJsonBytes": 48170,
+      "count": 122,
+      "toolListJsonBytes": 49030,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -451,10 +455,12 @@
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_rollback_rsi_generation",
@@ -489,8 +495,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 119,
-      "toolListJsonBytes": 47537,
+      "count": 121,
+      "toolListJsonBytes": 48397,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -581,10 +587,12 @@
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_rollback_rsi_generation",
@@ -619,8 +627,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 119,
-      "toolListJsonBytes": 47537,
+      "count": 121,
+      "toolListJsonBytes": 48397,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -711,10 +719,12 @@
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_rollback_rsi_generation",
@@ -4462,6 +4472,44 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_redrive_webhook_delivery",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_redrive_webhook_delivery",
+        "description": "Redrive a dead or failed CRM webhook delivery: starts a fresh retry chain under the same delivery id (X-WA-Delivery-Id), so receivers can dedupe. Deliveries are durable and at-least-once; redrive only works while the payload is stored.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "deliveryId": {
+              "type": "string",
+              "description": "Delivery ledger ID"
+            }
+          },
+          "required": [
+            "deliveryId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_reject_draft",
       "source": {
         "path": "src/mcp/tools/chats-extended.ts",
@@ -4644,6 +4692,44 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_resume_webhook",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_resume_webhook",
+        "description": "Resume a circuit-breaker-paused CRM webhook endpoint. The oldest queued delivery is attempted at once as a half-open probe: success closes the breaker, failure re-pauses the endpoint.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Webhook ID"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -6025,10 +6111,12 @@
       "whatsapp_preview_broadcast_audience",
       "whatsapp_query_sql_readonly",
       "whatsapp_recompute_predictive_scores",
+      "whatsapp_redrive_webhook_delivery",
       "whatsapp_reject_draft",
       "whatsapp_render_quick_reply",
       "whatsapp_reset_funnel_circuit_breaker",
       "whatsapp_reset_workspace",
+      "whatsapp_resume_webhook",
       "whatsapp_retrieve_brand_knowledge",
       "whatsapp_retry_send_intent",
       "whatsapp_rollback_rsi_generation",
@@ -6083,8 +6171,10 @@
       "whatsapp_manage_memory",
       "whatsapp_memory_consolidate",
       "whatsapp_recompute_predictive_scores",
+      "whatsapp_redrive_webhook_delivery",
       "whatsapp_reject_draft",
       "whatsapp_reset_funnel_circuit_breaker",
+      "whatsapp_resume_webhook",
       "whatsapp_retry_send_intent",
       "whatsapp_run_agent_plan",
       "whatsapp_send_message",

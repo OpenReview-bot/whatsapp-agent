@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 120 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 122 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -100,6 +100,8 @@ Contact management, custom fields, interaction notes, CRM tags, API keys, and ou
 | `whatsapp_delete_tag` | Delete a CRM tag by ID. | **tagId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_delete_webhook` | Delete a CRM outbound webhook endpoint by ID. | **id*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_webhook_deliveries` | Inspect recent delivery logs for a CRM webhook endpoint. | **id***, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_redrive_webhook_delivery` | Redrive a dead/failed webhook delivery: fresh retry chain under the same delivery id. | **deliveryId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_resume_webhook` | Resume a circuit-breaker-paused webhook endpoint with a half-open probe delivery. | **id*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_api_keys` | List scoped CRM API keys (metadata and prefixes only; never exposes raw secret hashes). | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_crm_contacts` | List CRM contacts with stage, tags, dossier facts/commitments, and predictive scores. | stage, tag, search | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_webhooks` | List configured CRM outbound webhook endpoints. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
