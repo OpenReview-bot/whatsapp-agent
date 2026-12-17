@@ -2,6 +2,8 @@ import { Fragment, memo, useEffect, useRef, useState, type FormEvent, type React
 import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
 import { Gemini } from '@lobehub/icons';
 import { ChatAvatar } from './ChatAvatar';
+import { InteractiveComposer } from './InteractiveComposer';
+import { canComposeInteractive } from '../lib/interactive-composer';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
 import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus, ConversationStatus, GroupPolicy } from '../api/types';
 import { api } from '../api/client';
@@ -19,6 +21,7 @@ interface ChatThreadProps {
   onSendReaction: (messageId: string, emoji: string) => Promise<void>;
   /** WA-024: false when the active transport cannot send reactions. */
   reactionsEnabled?: boolean;
+  interactiveEnabled?: boolean;
   onChangeMode: (mode: AgentMode) => Promise<void>;
   /** #292: sets when the assistant may speak in a group chat. */
   onChangeGroupPolicy?: (policy: GroupPolicy) => Promise<void>;
@@ -82,7 +85,7 @@ function isMediaMarker(text:string,type:ChatMessage['type']) {
     type==='video'?/^(?:🎥\s*)?\[(?:فيديو|video)\]$/i.test(text.trim()):false;
 }
 
-export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true }: ChatThreadProps) {
+export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true, interactiveEnabled = false }: ChatThreadProps) {
   const { language, tr, direction } = useLocale();
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
@@ -617,6 +620,9 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
         )}
         <div className="wa-composer-hint" id="wa-composer-hint"><span>{tr('/ للردود السريعة', '/ for quick replies')}</span><span className="wa-composer-key-hint">{tr('Enter للإرسال · Shift + Enter لسطر جديد', 'Enter to send · Shift + Enter for a new line')}</span></div>
       </form>
+      {chat && canComposeInteractive(chat.id, chat.isGroup, interactiveEnabled) && (
+        <InteractiveComposer key={chat.id} chatId={chat.id} />
+      )}
       {showManageModal && (
         <div
           className="wa-modal-backdrop"
