@@ -50,6 +50,7 @@ services:
       - DATABASE_URL=${DATABASE_URL:-}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379}
       - AGENT_MAX_AUTOPILOT_REPLIES_PER_CHAT=${AGENT_MAX_AUTOPILOT_REPLIES_PER_CHAT:-0}
+      - WHATSAPP_DEFAULT_CALLING_CODE=${WHATSAPP_DEFAULT_CALLING_CODE:-20}
       - WHATSAPP_TRANSPORT=${WHATSAPP_TRANSPORT:-baileys}
     volumes:
       # Named volume: initialized with the image's bun:bun ownership so the

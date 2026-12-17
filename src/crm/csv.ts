@@ -1,3 +1,4 @@
+import { normalizeCrmAddress } from './phone-normalization';
 import type { ContactDossier, ContactStage } from '../domain/types';
 
 const VALID_STAGES: readonly ContactStage[] = [
@@ -78,15 +79,7 @@ function parseCsvLine(line: string): string[] {
 }
 
 export function normalizePhoneToChatId(phoneOrJid: string): { chatId: string; phone?: string } | null {
-  const trimmed = phoneOrJid.trim();
-  if (!trimmed) return null;
-  if (trimmed.includes('@')) {
-    const digits = trimmed.split('@')[0]?.replace(/\D/g, '') ?? '';
-    return { chatId: trimmed, phone: digits ? `+${digits}` : undefined };
-  }
-  const digits = trimmed.replace(/\D/g, '');
-  if (digits.length < 7 || digits.length > 15) return null;
-  return { chatId: `${digits}@s.whatsapp.net`, phone: `+${digits}` };
+  return normalizeCrmAddress(phoneOrJid);
 }
 
 export function parseContactsCsv(csvText: string): { rows: ImportedContactRow[]; skipped: number } {
