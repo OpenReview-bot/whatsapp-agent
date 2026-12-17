@@ -42,7 +42,8 @@ describe('upgrade from a 1.7.0 data directory (#248)', () => {
     const status = collectSchemaStatus(dataDir);
     expect(status.filter((file) => file.error)).toEqual([]);
     expect(status.filter((file) => file.stores.length === 0).map((file) => file.file)).toEqual([]);
-    expect(status.find((file) => file.file === 'fable_whatsapp.db')?.stores).toContainEqual({ store: 'memory.core', version: 2 });
+    // memory.core v3 (#415) adds held-draft expiry/hold columns during the upgrade.
+    expect(status.find((file) => file.file === 'fable_whatsapp.db')?.stores).toContainEqual({ store: 'memory.core', version: 3 });
     const db = new Database(join(dataDir, 'fable_whatsapp.db'), { readonly: true });
     expect(db.query("SELECT text FROM messages WHERE id = 'fixture-message-1'").get()).toEqual({ text: 'fixture message from 1.7.0' });
     db.close();

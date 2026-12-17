@@ -9,7 +9,7 @@ import { useLocale } from '../locale-context';
 export interface ModeratorThought {
   chatId: string;
   messageId: string;
-  decision: Pick<AgentDecision, 'intent' | 'reasoning' | 'confidence' | 'modelRouting'>;
+  decision: Pick<AgentDecision, 'intent' | 'reasoning' | 'confidence' | 'modelRouting' | 'automationStandDown'>;
 }
 
 interface ModeratorDrawerProps {
@@ -205,6 +205,15 @@ export function ModeratorDrawer({
                 ) : (
                   <ReplyBubbles text={draft.proposedReply} />
                 )}
+                {draft.hold && (
+                  <div className="wa-tool-approval-note">
+                    <strong>{draft.hold.reason === 'automation_dispatch_unknown'
+                      ? tr('محتجزة: تسليم رد الأتمتة غير مؤكد', 'Held: automation reply delivery unconfirmed')
+                      : tr('محتجزة: الأتمتة ردت بالفعل', 'Held: an automation already replied')}</strong>
+                    <span>{draft.hold.handoffNote}</span>
+                    {draft.expiresAt && <span>{tr('تنتهي', 'Expires')} <bdi dir="ltr">{new Date(draft.expiresAt).toLocaleString()}</bdi></span>}
+                  </div>
+                )}
                 {draft.toolCall && <div className="wa-tool-approval-note"><strong>{tr('يتضمن تنفيذ أداة', 'Includes a tool action')}</strong><code dir="ltr">{draft.toolCall.namespacedName}</code></div>}
                 <div className="wa-draft-actions">
                   <button type="button" className="wa-draft-approve" disabled={Boolean(workingDraftId) || (!draft.toolCall && !(editingDraftId === draft.id ? editText : draft.proposedReply).trim())}
@@ -242,6 +251,14 @@ export function ModeratorDrawer({
           <section className="wa-agent-section wa-thought-section">
             <div className="wa-agent-section-heading"><h3><Lightbulb size={17} /> {tr('آخر قرار للمساعد', 'Latest AI decision')}</h3></div>
             <p dir="auto">{thought.reasoning}</p>
+            {thought.automationStandDown && (
+              <div className="wa-tool-approval-note">
+                <strong>{thought.automationStandDown.outcome === 'draft'
+                  ? tr('الرد محتجزة للمراجعة', 'Reply held for review')
+                  : tr('تم كتم الرد', 'Reply suppressed')}</strong>
+                <span>{thought.automationStandDown.handoffNote}</span>
+              </div>
+            )}
             {thought.modelRouting && (
               <div className="wa-thought-routing" >
                 <Zap size={12} />

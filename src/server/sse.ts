@@ -23,7 +23,8 @@ export type SSEEventType =
   | 'retention_sweep'
   | 'security_alert'
   | 'transport_alert'
-  | 'transport_alert_resolved';
+  | 'transport_alert_resolved'
+  | 'automation_standdown';
 
 export interface SSEMessage {
   event: SSEEventType;

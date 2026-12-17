@@ -154,10 +154,21 @@ const modelRouting = fields({
   selectedModel: string, tier: oneOf('trivial', 'standard', 'complex'), confidence: number,
   routerLatencyMs: number, reason: string, bypassed: optional(boolean),
 });
+const automationStandDown = fields({
+  reason: oneOf('automation_already_replied', 'automation_dispatch_unknown'), outcome: oneOf('draft', 'suppressed'),
+  disposition: oneOf('dispatched', 'unknown'), ruleIds: strings,
+  dispatchedCount: number, failedCount: number, unknownCount: number,
+  heldDraftId: optionalString, expiresAt: optionalNumber, suppressedReaction: optional(boolean),
+  alreadyHeld: optional(boolean), handoffNote: string,
+});
+const draftHold = fields({
+  kind: oneOf('automation_standdown'), reason: oneOf('automation_already_replied', 'automation_dispatch_unknown'),
+  disposition: oneOf('dispatched', 'unknown'), ruleIds: strings, heldAt: number, handoffNote: string,
+});
 const agentDecision = fields({
   action: oneOf('reply', 'draft', 'ignore', 'human', 'act'), intent: string, replyText: optionalString,
   reasoning: string, confidence: number, simulatedDelayMs: number, suggestedReaction: optionalString,
-  modelRouting: optional(modelRouting),
+  modelRouting: optional(modelRouting), automationStandDown: optional(automationStandDown),
 });
 const pendingToolCall = fields({
   namespacedName: string, serverName: string, toolName: string, args: record,
@@ -166,7 +177,8 @@ const pendingToolCall = fields({
 const agentDraft = fields({
   id: string, chatId: string, incomingMessageId: string, incomingText: string, proposedReply: string,
   sendAsVoiceNote: optional(boolean), reasoning: string, confidence: number,
-  status: oneOf('pending', 'approved', 'rejected', 'sent'), createdAt: number,
+  status: oneOf('pending', 'approved', 'rejected', 'sent', 'expired'), createdAt: number,
+  expiresAt: optionalNumber, hold: optional(draftHold),
   modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall),
 });
 const dossier = fields({

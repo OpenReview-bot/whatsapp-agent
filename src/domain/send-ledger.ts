@@ -795,9 +795,15 @@ export class SendLedger {
     actionKind: SendActionKind = 'text', recipientBinding?: RecipientBinding, parts?: string[]
   ): { created: boolean; intent?: SendIntent; intents?: SendIntent[] } {
     return this.atomic(() => {
-      const result = this.db.prepare('SELECT id, chat_id, incoming_message_id, status FROM drafts WHERE id=?').get(draftId);
+      const result = this.db.prepare('SELECT id, chat_id, incoming_message_id, status, expires_at FROM drafts WHERE id=?').get(draftId);
       if (result === null) return { created: false };
       const row = readRow(result);
+      // #415: a held draft past its expiry is terminal and can never become a send.
+      const expiresAt = row.expires_at;
+      if (readText(row, 'status') === 'pending' && typeof expiresAt === 'number' && expiresAt <= now) {
+        this.db.prepare(`UPDATE drafts SET status='expired' WHERE id=? AND status='pending'`).run(draftId);
+        return { created: false };
+      }
       const identity: SendIntentInput = {
         sourceKind: 'draft', sourceId: draftId, sourceRevision: 1,
         actionKind, chatId: readText(row, 'chat_id'),
@@ -832,7 +838,7 @@ export class SendLedger {
     if (draft === null) return 'dropped';
     const status = readText(readRow(draft), 'status');
     if (status === 'pending') return 'waiting';
-    if (status === 'rejected') return 'dropped';
+    if (status === 'rejected' || status === 'expired') return 'dropped';
     // A send in the draft's retry chain that went out decides, wherever it ran.
     // Otherwise the newest retry decides, because an older send it replaced is no longer offered.
     const states = this.db.prepare(`

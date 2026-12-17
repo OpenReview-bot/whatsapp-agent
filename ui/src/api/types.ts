@@ -56,6 +56,30 @@ export interface ModelRoutingTrace {
   bypassed?: boolean;
 }
 
+export interface AutomationStandDownTrace {
+  reason: 'automation_already_replied' | 'automation_dispatch_unknown';
+  outcome: 'draft' | 'suppressed';
+  disposition: 'dispatched' | 'unknown';
+  ruleIds: string[];
+  dispatchedCount: number;
+  failedCount: number;
+  unknownCount: number;
+  heldDraftId?: string;
+  expiresAt?: number;
+  suppressedReaction?: boolean;
+  alreadyHeld?: boolean;
+  handoffNote: string;
+}
+
+export interface DraftHold {
+  kind: 'automation_standdown';
+  reason: 'automation_already_replied' | 'automation_dispatch_unknown';
+  disposition: 'dispatched' | 'unknown';
+  ruleIds: string[];
+  heldAt: number;
+  handoffNote: string;
+}
+
 export interface AgentDecision {
   action: 'reply' | 'draft' | 'ignore' | 'human' | 'act';
   intent: string;
@@ -65,6 +89,7 @@ export interface AgentDecision {
   simulatedDelayMs: number;
   suggestedReaction?: string;
   modelRouting?: ModelRoutingTrace;
+  automationStandDown?: AutomationStandDownTrace;
 }
 
 export interface PendingToolCall {
@@ -86,8 +111,10 @@ export interface AgentDraft {
   sendAsVoiceNote?: boolean;
   reasoning: string;
   confidence: number;
-  status: 'pending' | 'approved' | 'rejected' | 'sent';
+  status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';
   createdAt: number;
+  expiresAt?: number;
+  hold?: DraftHold;
   modelRouting?: ModelRoutingTrace;
   toolCall?: PendingToolCall;
 }
