@@ -79,14 +79,15 @@ export class AgendaReservations {
     ).get(brand, id) ?? undefined;
   }
 
-  busy(brand: string, provider: string, now: number): BusyInterval[] {
+  busy(brand: string, provider: string, now: number, from = 0, to = MAX_DATE, excludeId?: string): BusyInterval[] {
     if (!validTime(now)) throw new Error('Invalid agenda clock');
-    return this.db.query<BusyInterval, [string, string, number]>(`
+    return this.db.query<BusyInterval, [string, string, number, number, number, string | null, string | null]>(`
       SELECT provider_id AS providerId, blocked_start_ms AS startMs, blocked_end_ms AS endMs
       FROM agenda_reservations WHERE brand_id=? AND provider_id=?
         AND (status='confirmed' OR (status='held' AND expires_ms>?))
+        AND blocked_end_ms > ? AND blocked_start_ms < ? AND (? IS NULL OR id <> ?)
       ORDER BY blocked_start_ms
-    `).all(brand, provider, now);
+    `).all(brand, provider, now, from, to, excludeId ?? null, excludeId ?? null);
   }
 
   private expire(brand: string, now: number): void {
