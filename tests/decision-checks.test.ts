@@ -156,20 +156,43 @@ it('does not persist an unsent commitment from a reply held by the checks', asyn
   try {
     const incoming: ChatMessage = {
       id: 'msg-checks-commitment', chatId: '447700900101@s.whatsapp.net', sender: '447700900101@s.whatsapp.net',
-      text: 'محتاج أعرف التفاصيل', timestamp: Date.now(), isFromMe: false, type: 'text'
+      text: 'هبعت المستند بكرة، محتاج أعرف التفاصيل', timestamp: Date.now(), isFromMe: false, type: 'text'
     };
     const client = new GeminiClient({ apiKey: 'test-key' });
     client.generateContent = async () => ({
       text: decision({ risk: 'response needs a human check' }, {
         replyText: 'تمام، شكرا لسؤالك',
-        extractedCommitments: ['سأرسل الملف'],
+        extractedCommitments: ['هبعت المستند بكرة', 'سأرسل الملف'],
         contactStage: 'lead'
       })
     });
     const result = await new ModeratorAgent(client, memory).processInboundMessage(incoming);
     expect(result.decision.action).toBe('draft');
     expect(result.shouldSendImmediately).toBe(false);
-    expect(memory.getDossier(incoming.chatId)?.commitments ?? []).toEqual([]);
+    expect(memory.getDossier(incoming.chatId)?.commitments ?? []).toEqual(['هبعت المستند بكرة']);
+  } finally {
+    memory.close();
+  }
+});
+
+it('preserves a risk hold through an accepted shortening rewrite', async () => {
+  const memory = new MemoryStore({ dataDir: testDataDir('memory-checks-rewrite') });
+  try {
+    const incoming: ChatMessage = {
+      id: 'msg-checks-rewrite', chatId: '447700900102@s.whatsapp.net', sender: '447700900102@s.whatsapp.net',
+      text: 'محتاج أعرف التفاصيل', timestamp: Date.now(), isFromMe: false, type: 'text'
+    };
+    const client = new GeminiClient({ apiKey: 'test-key' });
+    client.generateContent = async (contents) => ({
+      text: JSON.stringify(contents).includes('[TURN BUDGET]')
+        ? decision(undefined, { replyText: 'تحب التفاصيل؟' })
+        : decision({ risk: 'needs human review' }, { replyText: 'تحب التفاصيل؟ أشرحها؟' })
+    });
+    const result = await new ModeratorAgent(client, memory).processInboundMessage(incoming);
+    expect(result.decision.replyText).not.toContain('أشرحها');
+    expect(result.decision.action).toBe('draft');
+    expect(result.shouldSendImmediately).toBe(false);
+    expect(result.decision.checks?.risk).toBe('needs human review');
   } finally {
     memory.close();
   }

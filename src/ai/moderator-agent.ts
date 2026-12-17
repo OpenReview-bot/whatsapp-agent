@@ -146,10 +146,15 @@ const agentTurnAtEnd = (entries: ChatMessage[]): string[] => entries.slice(entri
 /** A policy can turn a requested "act" into "reply", so the reply guardrails cover both. */
 const sendsText = (action: AutonomyAction): boolean => action === 'reply' || action === 'act';
 
-/** Keeps the first answer's group flag on a retried answer that left it out. */
-function withGroupFlagOf(first: ModeratorOutput, retried: ParsedModeratorOutput & { ok: true }): ParsedModeratorOutput {
+/** A rewrite may add a reason to hold a reply, but cannot clear an earlier one. */
+function withPriorReplyGuards(first: ModeratorOutput, retried: ParsedModeratorOutput & { ok: true }): ParsedModeratorOutput {
   const groupIntervention = retried.value.groupIntervention ?? first.groupIntervention;
-  return { ok: true, value: { ...retried.value, groupIntervention } };
+  const prior = first.checks;
+  const revised = retried.value.checks;
+  const checks = prior && checksHoldReply(prior)
+    ? { ...(revised ?? prior), hardRuleConflict: prior.hardRuleConflict ?? revised?.hardRuleConflict, risk: prior.risk ?? revised?.risk }
+    : revised;
+  return { ok: true, value: { ...retried.value, groupIntervention, checks } };
 }
 
 /** #292: asked of the model in group chats only; any flag but null holds the reply for the owner. */
@@ -577,7 +582,7 @@ ${personaAnchor}
 
 المطلوب منك:
 حلل الرسالة كإنسان موديرتور، وحدد النية (intent)، ومستوى الثقة، والرد الطبيعي المناسب جداً بالسياق.
-واستخرج أي حقائق جديدة أو التزامات ذكرها الطرفان لتحديث ملف جهة الاتصال التراكمي.
+واستخرج أي حقائق جديدة أو التزامات ذكرها الطرفان لتحديث ملف جهة الاتصال التراكمي. انقل التزام العميل من رسالته الحالية حرفيا عند استخراجه.
 
 اختر الأكشن من بين:
 - "reply": للرد التلقائي المباشر على الرسالة.
@@ -841,7 +846,7 @@ ${personaAnchor}
                 (await generate(`${prompt}\n\n[NOWGUARD AUDIT REMEDIATION]\n${initialAudit.remediation}`)).result.text
               );
               // #292: a group flag on the first answer still holds the reply if the retry drops it.
-              if (retried.ok) parsed = withGroupFlagOf(parsed.value, retried);
+              if (retried.ok) parsed = withPriorReplyGuards(parsed.value, retried);
             } catch {
               // Keep the first decision if the retry fails; the final audit below fails safe to draft.
             }
@@ -867,7 +872,7 @@ ${personaAnchor}
               (await generate(`${prompt}\n\n[TURN BUDGET] ${describeTurnBudget(turnBudget, 'en')} The reply is over: ${overage}. Rewrite the same answer inside the budget.`)).result.text
             );
             if (firstReply && retried.ok && retried.value.replyText && checkBudget(retried.value.replyText, turnBudget).ok) {
-              parsed = withGroupFlagOf(firstReply, retried);
+              parsed = withPriorReplyGuards(firstReply, retried);
             }
           } catch {
             // Keep the first answer when the retry fails; the overage is recorded on the decision below.
@@ -1011,8 +1016,14 @@ ${personaAnchor}
     // handed off or ignored (prompt injection, low confidence, spam).
     // A flagged group turn saves nothing about the group, where later replies could repeat it.
     if (!options.dryRun && finalAction !== 'human' && finalAction !== 'ignore' && !groupIntervention) {
-      // A held reply's promises were never made, so only the customer's facts and stage are saved.
-      await this.persistDossierExtracts(message, (heldByChecks || unbacked.length > 0) ? { ...parsedDecision, extractedCommitments: [] } : parsedDecision);
+      // A checks-held draft can preserve commitments evidenced by the current inbound message,
+      // but must not save new promises that only exist in the draft.
+      const extractedCommitments = unbacked.length > 0
+        ? []
+        : heldByChecks
+          ? parsedDecision.extractedCommitments?.filter((commitment) => inboundText.includes(commitment))
+          : parsedDecision.extractedCommitments;
+      await this.persistDossierExtracts(message, { ...parsedDecision, extractedCommitments });
     }
 
     if (this.worldModel) {
