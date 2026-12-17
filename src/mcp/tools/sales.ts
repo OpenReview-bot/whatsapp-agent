@@ -348,7 +348,15 @@ export const salesTools: McpToolDefinition[] = [
     handler: async (args, ctx) => {
       const caps = requireService(ctx.capabilities, 'Capabilities engine');
       const brandId = resolveBrandId(args.brandId);
-      return { sources: caps.salesCatalog.listFeedSources(brandId).map(({ url, ...source }) => ({ ...source, hasRemoteUrl: Boolean(url) })) };
+      return {
+        sources: caps.salesCatalog.listFeedSources(brandId).map(source => ({
+          id: source.id,
+          name: source.name,
+          format: source.format,
+          enabled: source.enabled,
+          hasRemoteUrl: Boolean(source.url)
+        })),
+      };
     },
   },
   {

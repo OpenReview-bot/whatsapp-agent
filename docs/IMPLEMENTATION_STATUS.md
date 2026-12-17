@@ -81,7 +81,7 @@ Local verification on 2026-12-12 from a clone of `main` 7671202 with Bun 1.4.4 (
 
 - `bun test`: **1538 pass, 3 skip, 3 fail** across 247 files. The skipped cases are configuration-dependent live checks. The 3 failures are test-runner scope, not product behavior: `changelog-site/tests/changelog-site.test.tsx` needs the changelog-site install (#267), and two `ui/tests/cockpit-refinement.test.mjs` cases render the UI outside its own runner and pass under `bun test:ui`.
 - `cd ui && bun test:ui`: **116 pass, 0 fail**.
-- `bun scripts/status-facts.ts`: 337 backend test files, 39 UI test files, 132/133 MCP tools as listed above, HTTP MCP endpoint registered.
+- `bun scripts/status-facts.ts`: 346 backend test files, 39 UI test files, 132/133 MCP tools as listed above, HTTP MCP endpoint registered.
 
 This run does not establish a live database, WhatsApp, Meta or model connection.
 
