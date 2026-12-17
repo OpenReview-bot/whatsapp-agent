@@ -1,3 +1,4 @@
+import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
 import type { ChatMessage, ChatSummary, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
@@ -564,6 +565,18 @@ export const api = {
       body: JSON.stringify({ text, replyToMessageId, clientMutationId: clientMutationId || crypto.randomUUID() })
     });
     return handleResponse(res, 'Failed to send message', responseContracts.sendMessage);
+  },
+
+  async sendInteractive(chatId: string, payload: InteractivePayload, mutationId: string) {
+    const validated = validateInteractivePayload(payload);
+    if (!validated.ok || !mutationId.trim()) throw new ApiError('Invalid interactive prompt', 400);
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/interactive`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': mutationId },
+      redirect: 'error',
+      body: JSON.stringify({ payload: validated.value })
+    });
+    return handleResponse(res, 'Failed to send interactive prompt', responseContracts.sendInteractive);
   },
 
   async retrySendIntent(intentId: string, clientMutationId: string): Promise<{ success: boolean; state: string; intentId: string }> {

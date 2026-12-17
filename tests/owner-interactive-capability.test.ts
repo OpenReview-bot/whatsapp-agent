@@ -70,3 +70,61 @@ test('reports owner interactive sending only for an authenticated, configured Me
     store.close();
   }
 });
+
+test('owner retries with the same key return the same accepted receipt without another send', async () => {
+  const store = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+  try {
+    const jid = '201000001234@s.whatsapp.net';
+    const recipient = { brandId: 'fixture-brand', jid, aliasId: 'alias', contactId: 'contact', rawContactId: 'raw', identityVersion: 1 };
+    const prompt = { kind: 'buttons' as const, body: 'Select a color', buttons: [{ id: 'green', title: 'Green' }] };
+    let sends = 0;
+    const service = new SendIntentService({
+      memoryStore: store,
+      sendText: unexpectedEffect,
+      brandId: recipient.brandId,
+      recipientDirectory: {
+        bindRecipient: (input) => {
+          expect(input).toEqual({ brandId: recipient.brandId, jid });
+          return recipient;
+        },
+        revalidateRecipient: (input) => {
+          expect(input).toEqual(recipient);
+          return jid;
+        }
+      },
+      interactiveTransport: {
+        accountId: '123456789',
+        send: (destination, payload) => {
+          sends += 1;
+          expect(destination).toBe(jid);
+          expect(payload).toEqual(prompt);
+          return Promise.resolve({ messageId: 'wamid.synthetic.interactive' });
+        }
+      }
+    });
+    const app = createApiServer({
+      memoryStore: store,
+      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'synthetic' }), store),
+      sse: new SSEBroadcaster(),
+      dashboardToken: ownerToken,
+      transportMode: 'meta-cloud',
+      sendIntents: service,
+    });
+    const send = (body: string) => app.request(`/api/chats/${encodeURIComponent(jid)}/interactive`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json', 'Idempotency-Key': 'synthetic-interactive-fixture' },
+      body: JSON.stringify({ payload: { ...prompt, body } }),
+    });
+    const accepted = await send(prompt.body);
+    expect(accepted.status).toBe(200);
+    const receipt: unknown = await accepted.json();
+    expect(receipt).toMatchObject({ success: true, state: 'accepted', needsReconciliation: false });
+    const replayed = await send(prompt.body);
+    expect(replayed.status).toBe(200);
+    expect(await replayed.json()).toEqual(receipt);
+    expect((await send('Select a size')).status).toBe(409);
+    expect(sends).toBe(1);
+  } finally {
+    store.close();
+  }
+});
