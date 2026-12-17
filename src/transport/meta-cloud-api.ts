@@ -18,6 +18,7 @@ export type {
 } from './meta-error';
 export { diffPhoneHealth, metaNextActionText, metaRetryDecision } from './meta-error';
 import type { MetaProviderTemplate } from '../domain/meta-template-lifecycle';
+import { buildInteractiveMessage, validateInteractive, type InteractivePayload } from './meta-interactive';
 
 /**
  * Official Meta Cloud API transport. It does not own the S01 send ledger:
@@ -53,6 +54,12 @@ export interface MetaCloudTemplateRequest {
   to: string;
   template: { name: string; languageCode: string; components?: MetaCloudTemplateComponent[] };
   eligibility: { optedInAtMs: number; approvedTemplate: boolean };
+}
+/** #418: a validated interactive payload, or a tap the customer already made. */
+export interface MetaCloudInteractiveRequest {
+  to: string;
+  payload: InteractivePayload;
+  lastInboundAtMs: number;
 }
 export interface MetaCloudTextRequest {
   to: string;
@@ -94,6 +101,10 @@ export type MetaCloudWebhookEvent =
   // on Meta until the runtime downloads them with downloadMedia(mediaId).
   | { kind: 'inbound_media'; chatId: string; nativeMessageId: string; timestampMs: number;
     media: MetaCloudInboundMedia; replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string }
+  // #418: a tap on a reply button or a list row, carrying the id we chose.
+  | { kind: 'interactive_reply'; chatId: string; nativeMessageId: string; timestampMs: number;
+    replyKind: 'button' | 'list'; replyId: string; replyTitle: string;
+    replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string }
   // WA-024: structurally valid content the transport does not support is surfaced
   // explicitly instead of being silently dropped.
   | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string }
@@ -382,6 +393,30 @@ function parseMessage(rawMessage: unknown, events: MetaCloudWebhookEvent[], drop
       nativeMessageId: messageId, timestampMs, media,
       ...(replyContext ? { replyContext } : {}), ...quoted
     });
+  } else if (messageType === 'interactive') {
+    // #418: a tap on a reply button or a list row carries the id we chose, so it is a
+    // stable intent rather than text the model has to read again.
+    const interactive = record(message.interactive);
+    const buttonReply = record(interactive?.button_reply);
+    const listReply = record(interactive?.list_reply);
+    const reply = buttonReply ?? listReply;
+    const replyKind = buttonReply ? 'button' : listReply ? 'list' : null;
+    const replyId = typeof reply?.id === 'string' && reply.id.trim() && reply.id.length <= 256
+      ? reply.id.trim() : null;
+    const replyTitle = typeof reply?.title === 'string' && reply.title.trim() && reply.title.length <= 256
+      ? reply.title.trim() : null;
+    if (replyKind && replyId && replyTitle) {
+      events.push({
+        kind: 'interactive_reply', chatId: `${messageFrom}@s.whatsapp.net`,
+        nativeMessageId: messageId, timestampMs, replyKind, replyId, replyTitle,
+        ...(replyContext ? { replyContext } : {}), ...quoted
+      });
+    } else {
+      events.push({
+        kind: 'unsupported_content', chatId: `${messageFrom}@s.whatsapp.net`,
+        nativeMessageId: messageId, messageType
+      });
+    }
   } else if (messageType === 'text' && typeof text?.body === 'string' && text.body) {
     events.push({
       kind: 'inbound_text', chatId: `${messageFrom}@s.whatsapp.net`,
@@ -645,6 +680,22 @@ export class MetaCloudApi {
       messaging_product: 'whatsapp', to, type: 'text',
       text: { body: request.text, preview_url: false }
     });
+  }
+
+  /**
+   * #418: reply buttons and lists. The payload is validated before the network call,
+   * so a rejected shape never reaches Meta and never costs a send.
+   */
+  async sendInteractive(request: MetaCloudInteractiveRequest): Promise<MetaCloudSendAccepted> {
+    const to = recipientNumber(request.to);
+    const now = this.now();
+    if (!validTimestamp(request.lastInboundAtMs, now) ||
+        now - request.lastInboundAtMs >= SERVICE_WINDOW_MS) {
+      throw new Error('A verified recent customer message is required for interactive messages');
+    }
+    const validation = validateInteractive(request.payload);
+    if (!validation.ok) throw new TypeError(`Invalid interactive payload: ${validation.reason}`);
+    return this.send(buildInteractiveMessage(to, validation.payload));
   }
 
   async sendRichMedia(request: MetaCloudRichMediaRequest): Promise<MetaCloudSendAccepted> {
@@ -1279,6 +1330,7 @@ export class MetaCloudApi {
       if (archive && archiveId) archive.markError(archiveId, parsed.reasonCode, now, true);
       return new Response(parsed.message, { status: parsed.httpStatus });
     }
+
 
     if (archive && archiveId) {
       archive.linkContacts(archiveId, parsed.events.flatMap(event => 'chatId' in event ? [event.chatId] : []));

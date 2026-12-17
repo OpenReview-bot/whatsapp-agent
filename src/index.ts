@@ -913,6 +913,36 @@ export async function createFableWhatsAppAgent(options: {
       });
       return;
     }
+    // #418: a tap on a reply button or list row. The customer's choice is their
+    // message: it reaches the moderator as the text they picked, carrying the
+    // stable reply id, so the turn answers a decision instead of re-asking.
+    if (event.kind === 'interactive_reply') {
+      logEvent('info', 'meta_interactive_reply', {
+        chat: hashChatId(event.chatId),
+        replyKind: event.replyKind,
+        replyId: event.replyId
+      });
+      await handleInboundMessage({
+        id: event.nativeMessageId,
+        chatId: event.chatId,
+        sender: event.chatId,
+        text: event.replyTitle,
+        timestamp: event.timestampMs,
+        isFromMe: false,
+        type: 'text',
+        ...(event.quotedMessageId ? { replyToId: event.quotedMessageId } : {})
+      }, {
+        historical: false,
+        replyContext: event.replyContext ?? 'standalone',
+        provenance: brandId ? {
+          provider: 'meta-cloud',
+          providerMessageId: event.nativeMessageId,
+          transportAccountId: metaConfig.phoneNumberId,
+          brandId
+        } : undefined
+      });
+      return;
+    }
     // #417: Meta template lifecycle changes update the synced store that
     // broadcast preflight gates on.
     if (event.kind === 'template_status_update') {
