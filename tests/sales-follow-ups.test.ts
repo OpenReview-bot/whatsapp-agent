@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { join } from 'node:path';
 import { testDataDir } from './helpers/test-data-dir';
 import { FollowUpOptedOutError, FollowUpStore } from '../src/agent/follow-ups';
@@ -7,6 +7,7 @@ import { Hono } from 'hono';
 import { createCapabilities, registerCapabilityRoutes } from '../src/agent/capabilities-api';
 import { InvalidSalesConfigError, SalesAgent, SalesCatalogStore, SalesPipelineStore } from '../src/sales';
 import { scheduleSalesFollowUp, type SalesFollowUpContactResolver } from '../src/sales/follow-up-routing';
+import { isRecord } from '../src/mcp/records';
 import type { ChatMessage } from '../src/domain/types';
 
 const JID = '201001234567@s.whatsapp.net';
@@ -227,6 +228,26 @@ describe('sales.schedule_followup tool', () => {
       expect(run).toEqual({ status: 'confirmed', output: { scheduled: false, reason: 'proactive_delivery_off' } });
       expect(caps.followups.listDue(Number.MAX_SAFE_INTEGER)).toEqual([]);
     } finally {
+      caps.close();
+    }
+  });
+
+  test('logs the refusal when the brand has no follow-up template, like the automatic path does', async () => {
+    const caps = createCapabilities(':memory:');
+    const lines: string[] = [];
+    const spy = spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const run = await scheduleThroughTool(caps, 'fu-5');
+      expect(run).toMatchObject({ status: 'confirmed', output: { scheduled: false, reason: 'no_followup_template' } });
+      const skipped = lines
+        .map((line): unknown => JSON.parse(line))
+        .filter((event): event is Record<string, unknown> => isRecord(event) && event.event === 'sales_followup_not_scheduled');
+      expect(skipped).toHaveLength(1);
+      expect(skipped[0]).toMatchObject({ reason: 'no_followup_template', via: 'tool', level: 'info' });
+      // The chat id is hashed, never logged raw.
+      expect(skipped[0]?.chat).toMatch(/^[0-9a-f]{12}$/);
+    } finally {
+      spy.mockRestore();
       caps.close();
     }
   });
