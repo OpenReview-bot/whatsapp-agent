@@ -12,7 +12,7 @@ import type {CeoCommandHandler} from './team-coordinator/executive/ceo-command-h
 import {ConversationQueueError, ExecutionQueue} from './execution-queue';
 import {hashChatId, logEvent} from '../observability/safe-log';
 
-type DecisionResult=Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>;
+export type DecisionResult=Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>;
 type CoordinatorDependencies={
   moderator:Pick<ModeratorAgent,'processInboundMessage'>;
   /** saveDraft keeps a held reply for the owner; without it a held reply is only dropped. */
@@ -38,7 +38,12 @@ export class AgentTurnCoordinator {
     this.turnTimeoutMs = options.turnTimeoutMs ?? 45_000;
     this.queue = new ExecutionQueue({ timeoutMs: this.turnTimeoutMs, maxKeys: options.maxChats ?? 1000 });
   }
-  async processInboundMessage(message:ChatMessage,delivery?:{historical?:boolean;replayed?:boolean;automationReplied?:boolean;automation?:AutomationTurnSignal;burstSize?:number}):Promise<DecisionResult>{
+  /**
+   * #332: `deliver` runs inside the same per-chat lock as the model turn, so the next turn cannot be
+   * decided while this reply is still going out. The turn timeout still covers only the model part;
+   * a delivery that hangs holds the lock until it settles rather than being cut short mid-bubble.
+   */
+  async processInboundMessage(message:ChatMessage,delivery?:{historical?:boolean;replayed?:boolean;automationReplied?:boolean;automation?:AutomationTurnSignal;burstSize?:number},deliver?:(result:DecisionResult)=>Promise<void>):Promise<DecisionResult>{
     if(delivery?.historical||delivery?.replayed)return {
       decision:{action:'ignore',intent:'replay',reasoning:'Historical or replayed inbound message',confidence:1,simulatedDelayMs:0},
       shouldSendImmediately:false
@@ -71,8 +76,9 @@ export class AgentTurnCoordinator {
     void processPromise.then(() => release(), () => release());
 
     let turnTimer: ReturnType<typeof setTimeout> | undefined;
+    let result: DecisionResult;
     try {
-      return await Promise.race([
+      result = await Promise.race([
         processPromise,
         new Promise<never>((_resolve, reject) => {
           turnTimer = setTimeout(() => reject(new Error(`Agent turn timed out after ${this.turnTimeoutMs}ms`)), this.turnTimeoutMs);
@@ -81,7 +87,9 @@ export class AgentTurnCoordinator {
     }
     catch (err: unknown) {
       // Fail closed with an ignore decision: a timed-out turn must not publish,
-      // send, or masquerade as a persisted draft.
+      // send, or masquerade as a persisted draft. It also keeps the chat: a timed-out
+      // Promise is not a cancelled operation, so the lock is released only when it settles.
+      void processPromise.then(() => release(), () => release());
       return {
         decision: {
           action: 'ignore',
@@ -96,6 +104,23 @@ export class AgentTurnCoordinator {
     finally {
       if (turnTimer) clearTimeout(turnTimer);
     }
+
+    if (!deliver) {
+      release();
+      return result;
+    }
+    try {
+      await deliver(result);
+    } catch (err: unknown) {
+      // A delivery failure must not become a stuck lock, and it must not be swallowed either: the
+      // caller's failure path is what releases the inbound jobs for a retry, so returning normally
+      // would mark the turn complete with nothing sent and the customer never answered.
+      logEvent('warn', 'turn_delivery_failed', { chat: hashChatId(message.chatId), error: describeError(err) });
+      throw err;
+    } finally {
+      release();
+    }
+    return result;
   }
   /**
    * #318: a sales reply the agent held is kept as a draft for the owner. If the draft cannot
