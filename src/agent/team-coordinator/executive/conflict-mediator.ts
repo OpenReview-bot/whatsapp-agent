@@ -7,6 +7,7 @@ import { revealsPrivateChat, saveExecutiveDraft, type ExecutiveDraftDeps } from 
 import { zonedSlot } from '../../../domain/zoned-time';
 import { decideWhen, type WhenDecision } from './mediation-timing';
 import { prepareAdvisoryBrief, parseMediationBrief, renderBriefNotice, type MediationBrief } from './mediation-brief';
+import { executiveMessages } from './message-templates';
 import { formatUntrustedEmployeeMessage, neutralizeUntrustedInlineText, sanitizeUntrustedPromptLabel } from '../../../ai/context-tiers';
 
 /** #447: a mediated message to an employee is a short WhatsApp note, never a payload. */
@@ -316,6 +317,8 @@ export class ConflictMediator {
     now: number;
   }): boolean {
     if (!input.peer?.chatId) return false;
+    // The owner turned the question off: escalate the way this did before the setting existed.
+    if (!this.deps.store.getSettings().mediationAskPeer) return false;
     // Their side is already in the brief: nothing to ask.
     if (input.brief?.sideB) return false;
     // The employee's own commitment has passed: the delay is the fact, not the missing side.
@@ -345,10 +348,12 @@ export class ConflictMediator {
     if (!peer?.chatId) return false;
     if (!this.shouldAskPeer({ thread: input.thread, peer, peerThread: input.peerThread, brief: input.brief, now: input.now })) return false;
     const logicalId = `conflict_ask_peer:${input.thread.chatId}:${input.sourceMessageId}`;
-    // Neutral by construction: it names the work, never the colleague who complained, and quotes
-    // neither side. The colleague is asked what they need, not told they are at fault.
-    const question = `سؤال سريع بخصوص مهمة «${neutralizeUntrustedInlineText(input.thread.taskSummary)}»: في زميل مستني تسليم منها. إيه اللي محتاجه أو اللي معطّلك عشان تخلص؟`;
-    const needsApproval = this.deps.store.getSettings().executionMode === 'approval';
+    const settings = this.deps.store.getSettings();
+    const messages = executiveMessages(settings.messageLocale, settings.messageTemplates);
+    // Neutral by construction: the template names the work, never the colleague who complained, and
+    // quotes neither side. The colleague is asked what they need, not told they are at fault.
+    const question = messages.peerQuestion({ task: neutralizeUntrustedInlineText(input.thread.taskSummary) });
+    const needsApproval = settings.executionMode === 'approval';
     if (needsApproval) {
       if (!this.deps.memoryStore.getDraft(logicalId)) {
         saveExecutiveDraft(this.deps, {
@@ -382,6 +387,12 @@ export class ConflictMediator {
       waitUntil: input.now + PEER_ASK_WINDOW_MINUTES * 60_000,
       conflictId: null,
     }, input.now);
+    // The CEO hears why nothing has arrived yet, instead of a silence that looks like a stall.
+    const label = input.thread.employeeName || input.thread.chatId.replace(/@.*/, '');
+    const notice = messages.mediatorChecking({ label, peer: peer.name, task: neutralizeUntrustedInlineText(input.thread.taskSummary), minutes: PEER_ASK_WINDOW_MINUTES });
+    await this.deps.sendDirectMessage(input.thread.ceoChatId, notice, `conflict_checking:${input.thread.chatId}:${input.sourceMessageId}`).catch((err) => {
+      logEvent('warn', 'executive_mediation_checking_notice_failed', { error: describeErrorDetail(err) });
+    });
     return true;
   }
 

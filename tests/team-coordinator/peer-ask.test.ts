@@ -30,6 +30,9 @@ function fixture(options: { peerThread?: { state: 'blocked' | 'pending'; waiting
   if (!thread) throw new Error('thread not created');
   if (options.employeeEta !== undefined) {
     store.updateFollowUpThreadState(thread.id, { state: 'eta_committed', etaAt: options.employeeEta }, NOW);
+  } else {
+    // The command handler records the employee as blocked before it asks for mediation.
+    store.updateFollowUpThreadState(thread.id, { state: 'blocked' }, NOW);
   }
   if (options.peerThread) {
     const peerThread = store.upsertFollowUpThread({
@@ -39,6 +42,8 @@ function fixture(options: { peerThread?: { state: 'blocked' | 'pending'; waiting
   }
   const sent: { chatId: string; text: string; logicalId: string }[] = [];
   const drafts: AgentDraft[] = [];
+  let clock = NOW;
+  const advance = (ms: number) => { clock += ms; };
   const mediator = new ConflictMediator({
     store,
     memoryStore: {
@@ -50,7 +55,7 @@ function fixture(options: { peerThread?: { state: 'blocked' | 'pending'; waiting
     geminiClient: { generateContent: async () => ({ text: options.reply ?? escalateWithBrief }) },
     sendDirectMessage: async (chatId, text, logicalId) => { sent.push({ chatId, text, logicalId }); },
     publishSse: () => {},
-    now: () => NOW,
+    now: () => clock,
   });
   const run = (sourceMessageId: string) => mediator.mediate({
     thread: store.getFollowUpThread(thread.id) ?? thread,
@@ -58,7 +63,7 @@ function fixture(options: { peerThread?: { state: 'blocked' | 'pending'; waiting
     peerNameOrRole: 'سارة',
     sourceMessageId,
   });
-  return { store, sent, drafts, run, thread };
+  return { store, sent, drafts, run, thread, mediator, advance };
 }
 
 describe('#295 the mediator asks the colleague before escalating', () => {
@@ -66,7 +71,10 @@ describe('#295 the mediator asks the colleague before escalating', () => {
     const { store, sent, run, thread } = fixture();
     try {
       expect(await run('msg-1')).toBeNull();
-      expect(sent.map((message) => message.chatId)).toEqual([PEER]);
+      // The colleague is asked, and the CEO is told why nothing has arrived yet rather than left
+      // waiting for the window to close in silence.
+      expect(sent.map((message) => message.chatId)).toEqual([PEER, CEO]);
+      expect(sent[1]?.text).toContain('سارة');
       // Neutral: it names the work, never the colleague who complained.
       expect(sent[0]?.text).toContain('تنفيذ اللاندينج');
       expect(sent[0]?.text).not.toContain('قسورة');
@@ -133,6 +141,23 @@ describe('#295 the mediator asks the colleague before escalating', () => {
       await run('msg-1');
       expect(sent.some((message) => message.chatId === PEER)).toBe(false);
       expect(sent.some((message) => message.chatId === CEO)).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('escalates to the CEO once the window closes without an answer', async () => {
+    const { store, sent, run, mediator, advance } = fixture();
+    try {
+      await run('msg-1');
+      expect(sent.some((message) => message.chatId === CEO && message.text.includes('رد بـ A'))).toBe(false);
+      // The recorded wait is due after the window, so the next pass escalates with what it has.
+      advance(PEER_ASK_WINDOW_MINUTES * MINUTE);
+      const due = store.listDueMediationWaits(NOW + PEER_ASK_WINDOW_MINUTES * MINUTE);
+      expect(due.map((wait) => wait.reason)).toEqual(['peer_asked']);
+      const resumed = await mediator.resumeDueWaits();
+      expect(resumed).toBe(1);
+      expect(sent.some((message) => message.chatId === CEO && message.text.includes('رد بـ A'))).toBe(true);
     } finally {
       store.close();
     }

@@ -53,6 +53,11 @@ export interface CeoExecutiveSettings {
   notifyPolicy: NotifyPolicy;
   /** #295: minutes an employee waits on a colleague before the mediator steps in; 0 steps in at once. */
   mediationMinWaitMinutes: number;
+  /**
+   * #295: ask the colleague for their side before telling the CEO about the conflict. On by default;
+   * turning it off restores the older behaviour of escalating straight away.
+   */
+  mediationAskPeer: boolean;
   updatedAt: number;
 }
 
@@ -530,6 +535,11 @@ export class CeoExecutiveSettingsStore {
       // claim the CEO has since rewritten. Nullable: a thread without a contract has no revision.
       // Numbered 14 because the pending-command contract took 13 on main.
       { version: 14, name: 'completion_claim_revision', up: (db) => this.addCompletionClaimRevisionColumn(db) },
+      // #295: the mediator asks the colleague before escalating. On for existing installs, because
+      // that is the behaviour the issue asks for; the column exists so the owner can turn it off.
+      { version: 15, name: 'mediation_ask_peer', up: (db) => {
+        addColumnIfMissing(db, 'ceo_executive_settings', 'mediation_ask_peer', 'mediation_ask_peer INTEGER NOT NULL DEFAULT 1');
+      } },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
     this.reminders = new CeoReminderStore(this.db);
@@ -826,7 +836,8 @@ export class CeoExecutiveSettingsStore {
       .query(
         `SELECT ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
                 nudge_intervals_json, digest_times_json, last_digest_slot, last_digest_at, time_zone,
-                message_locale, message_templates_json, notify_policy, mediation_min_wait_minutes, updated_at
+                message_locale, message_templates_json, notify_policy, mediation_min_wait_minutes,
+                mediation_ask_peer, updated_at
          FROM ceo_executive_settings WHERE id = 1`
       )
       .get();
@@ -846,6 +857,7 @@ export class CeoExecutiveSettingsStore {
         messageTemplates: {},
         notifyPolicy: DEFAULT_NOTIFY_POLICY,
         mediationMinWaitMinutes: 0,
+        mediationAskPeer: true,
         updatedAt: 0,
       };
     }
@@ -864,6 +876,7 @@ export class CeoExecutiveSettingsStore {
       messageTemplates: parseStoredTemplates(row.message_templates_json),
       notifyPolicy: isNotifyPolicy(row.notify_policy) ? row.notify_policy : DEFAULT_NOTIFY_POLICY,
       mediationMinWaitMinutes: isMinWait(row.mediation_min_wait_minutes) ? row.mediation_min_wait_minutes : 0,
+      mediationAskPeer: row.mediation_ask_peer !== 0,
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
     };
   }
@@ -883,6 +896,7 @@ export class CeoExecutiveSettingsStore {
     messageTemplates?: unknown;
     notifyPolicy?: string;
     mediationMinWaitMinutes?: number;
+    mediationAskPeer?: boolean;
   }, now = Date.now()): CeoExecutiveSettings {
     const current = this.getSettings();
     let nextPhone = current.ceoPhone;
@@ -942,6 +956,7 @@ export class CeoExecutiveSettingsStore {
       nextMinWait = input.mediationMinWaitMinutes;
     }
     let nextTemplates = current.messageTemplates;
+    const nextAskPeer = input.mediationAskPeer ?? current.mediationAskPeer;
     if (input.messageTemplates !== undefined) {
       const checked = validateTemplateOverrides(input.messageTemplates);
       if (!checked.ok) throw new Error(checked.error);
@@ -953,9 +968,10 @@ export class CeoExecutiveSettingsStore {
         INSERT INTO ceo_executive_settings (
           id, ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
           nudge_intervals_json, digest_times_json, last_digest_slot, last_digest_at, time_zone,
-          message_locale, message_templates_json, notify_policy, mediation_min_wait_minutes, updated_at
+          message_locale, message_templates_json, notify_policy, mediation_min_wait_minutes,
+          mediation_ask_peer, updated_at
         )
-        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           ceo_phone = excluded.ceo_phone,
           execution_mode = excluded.execution_mode,
@@ -971,6 +987,7 @@ export class CeoExecutiveSettingsStore {
           message_templates_json = excluded.message_templates_json,
           notify_policy = excluded.notify_policy,
           mediation_min_wait_minutes = excluded.mediation_min_wait_minutes,
+          mediation_ask_peer = excluded.mediation_ask_peer,
           updated_at = excluded.updated_at
       `)
       .run(
@@ -988,6 +1005,7 @@ export class CeoExecutiveSettingsStore {
         JSON.stringify(nextTemplates),
         nextNotifyPolicy,
         nextMinWait,
+        nextAskPeer ? 1 : 0,
         now
       );
     return this.getSettings();
