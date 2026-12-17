@@ -9,6 +9,7 @@ import type { SalesOrdersStore } from './orders-store';
 import type { SalesPipelineStore } from './pipeline-store';
 import { detectOrderStatusIntent, orderStatusReply } from './store-webhooks';
 import { extractCommercialClaims, verifyCommercialClaims, type ClaimEvidence } from '../domain/commercial-claims';
+import { pragmaticIntentOf, stateOf, trajectoryFloor, trajectoryOf } from './customer-state';
 import { analyzeSalesSignals } from './signal-detector';
 import { formatUntrustedCustomerMessage, neutralizeUntrustedInlineText } from '../ai/context-tiers';
 import { proactiveDeliveryOff, scheduleSalesFollowUp, type SalesFollowUpContactResolver } from './follow-up-routing';
@@ -200,6 +201,10 @@ export class SalesAgent {
       knowledge?: Pick<BrandKnowledgeStore, 'retrieve'>;
       followups?: Pick<FollowUpStore, 'schedule' | 'isOptedOut'>;
       resolveFollowUpContact?: SalesFollowUpContactResolver;
+      /** #294: the customer's own recent messages, oldest first, for the trajectory reading. */
+      customerTurns?: (chatId: string) => ReadonlyArray<{ text: string; at: number }>;
+      /** #294: off by default; when on, a cooling trajectory can only make the action more conservative. */
+      customerStateFloor?: boolean;
     }
   ) {}
 
@@ -383,13 +388,27 @@ export class SalesAgent {
           ? parsed.lostReason
           : OBJECTION_LOSS_REASON[analysis.objection ?? existingDeal?.activeObjection ?? ''] ?? 'other')
       : undefined;
-    const holdForOwner = requiresApproval || unparseable || unverifiedClaims.length > 0 || lossProposed;
+    // #294: what the customer has been doing across turns can only make this turn more conservative.
+    // Off by default: without the flag the reading is not taken and nothing changes.
+    const floor = this.deps.customerStateFloor && this.deps.customerTurns
+      ? (() => {
+        const prior = this.deps.customerTurns?.(message.chatId) ?? [];
+        const states = [...prior.map((turn) => stateOf(turn.text, turn.at)), stateOf(text, message.timestamp || Date.now())];
+        const trajectory = trajectoryOf(states);
+        return { trajectory, floor: trajectoryFloor(pragmaticIntentOf(analysis), trajectory) };
+      })()
+      : undefined;
+    const holdForOwner = requiresApproval || unparseable || unverifiedClaims.length > 0 || lossProposed
+      || floor?.floor === 'draft' || floor?.floor === 'human';
     const finalAction: AgentDecision['action'] =
-      agentMode === 'human' ? 'ignore' : agentMode === 'copilot' || holdForOwner ? 'draft' : 'reply';
+      agentMode === 'human' ? 'ignore'
+        : floor?.floor === 'human' ? 'human'
+          : agentMode === 'copilot' || holdForOwner ? 'draft' : 'reply';
     const holdReasons = [
       unparseable ? 'model output was not the reply JSON, nothing was sent' : '',
       unverifiedClaims.length ? `not in the computed offer: ${unverifiedClaims.map((claim) => claim.text).join(', ')}` : '',
       lossProposed ? `loss_confirmation: proposed reason ${proposedLostReason} awaits owner confirmation, deal not marked lost` : '',
+      floor && floor.floor !== 'reply' ? `customer trajectory is ${floor.trajectory}, which holds this turn for ${floor.floor === 'human' ? 'a human' : 'owner review'}` : '',
     ].filter(Boolean);
 
     // #460: the model proposes, the stage machine disposes. An illegal jump is

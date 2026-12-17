@@ -50,10 +50,14 @@ function isValidBase64(str: string): boolean {
   }
   return true;
 }
-export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'generateContent'>,{resolveFollowUpContact,directoryContactId}:{
+export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'generateContent'>,{resolveFollowUpContact,directoryContactId,customerTurns,customerStateFloor}:{
  resolveFollowUpContact?:SalesFollowUpContactResolver;
  /** Maps a chat JID to the identity directory's contact, where the transport keeps a directory. */
  directoryContactId?:(brandId:string,jid:string)=>string|undefined;
+ /** #294: the customer's own recent messages, oldest first, for the trajectory reading. */
+ customerTurns?:(chatId:string)=>ReadonlyArray<{text:string;at:number}>;
+ /** #294: off by default; on, a cooling trajectory can only make a turn more conservative. */
+ customerStateFloor?:boolean;
 }={}) {
  const path=(id:DataFileId)=>dataFilePath(id,dataDir);
  // A store built on its own before #247 may hold this data under its older file name.
@@ -74,7 +78,7 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  const webScout=model ? new WebScout(model) : undefined;
  const operator=new AutonomousOperator({knowledge,journal,registry,webScout});
  const planner=model ? new BoundedPlanner({model,registry,journal}) : undefined;
- const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,knowledge,followups,resolveFollowUpContact}) : undefined;
+ const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;
  registerSalesTools({registry,brandId:'default',catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,followups,resolveFollowUpContact,
   workflowContact:journal.workflowContact.bind(journal)});
  // #464: scheduled feed re-sync + a safety drain for store events whose

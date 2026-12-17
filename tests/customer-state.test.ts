@@ -1,210 +1,138 @@
 import { describe, expect, it } from 'bun:test';
-import { parseModeratorDecision } from '../src/ai/moderator-decision';
 import {
-  MAX_STATE_TURNS,
-  appendCustomerState,
-  formatCustomerState,
-  parseCustomerTurnState,
-  reconcileAffect,
-  routingFloor,
-  trajectory,
-  withFloor,
-  type CustomerTurnState
-} from '../src/domain/customer-state';
+  applyFloor, describeState, pragmaticIntentOf, stateOf, trajectoryFloor, trajectoryOf, type CustomerTurnState,
+} from '../src/sales/customer-state';
 
-// #294: a customer's direction, and a floor that can only ever make the agent more careful.
+const state = (affect: CustomerTurnState['affect'], intensity: 0 | 1 | 2, at = 0): CustomerTurnState =>
+  ({ at, affect, intensity, evidence: [] });
 
-const state = (affect: 'positive' | 'neutral' | 'negative', intensity: 0 | 1 | 2, extra: Partial<CustomerTurnState> = {}): CustomerTurnState => ({
-  at: 1,
-  pragmaticIntent: 'price_objection',
-  affect,
-  intensity,
-  beliefs: [],
-  desire: null,
-  nextStep: null,
-  evidence: [],
-  ...extra
+describe('#294 the customer state across turns', () => {
+  it('reads one turn from its own text, with the cues that produced it', () => {
+    const angry = stateOf('غالي اوي ومش هشتري', 1);
+    expect(angry.affect).toBe('negative');
+    expect(angry.intensity).toBeGreaterThan(0);
+    expect(angry.evidence.length).toBeGreaterThan(0);
+
+    const keen = stateOf('عايز اشتري، ابعتهولي', 2);
+    expect(keen.affect).toBe('positive');
+
+    const flat = stateOf('الطقس حلو النهاردة', 3);
+    expect(flat.affect).toBe('neutral');
+    expect(flat.intensity).toBe(0);
+  });
+
+  it('keeps the order, which is the whole point: angry then calm is not calm then angry', () => {
+    const cooling = [state('positive', 1), state('negative', 1), state('negative', 2)];
+    const escalating = [state('neutral', 0), state('negative', 1), state('negative', 2)];
+    expect(trajectoryOf(cooling)).toBe('escalating');
+    expect(trajectoryOf(escalating)).toBe('escalating');
+    expect(trajectoryOf([state('negative', 2), state('negative', 1)])).toBe('cooling');
+    expect(trajectoryOf([state('negative', 2), state('positive', 1)])).toBe('recovering');
+    expect(trajectoryOf([state('positive', 1), state('positive', 2)])).toBe('warming');
+    expect(trajectoryOf([state('neutral', 0)])).toBe('stable');
+  });
+
+  it('makes a price objection while the customer cools a draft, and an escalating complaint a human turn', () => {
+    expect(trajectoryFloor('price_objection', 'cooling')).toBe('draft');
+    expect(trajectoryFloor('price_objection', 'escalating')).toBe('draft');
+    expect(trajectoryFloor('complaint', 'escalating')).toBe('human');
+    expect(trajectoryFloor('purchase_intent', 'warming')).toBe('reply');
+    expect(trajectoryFloor('other', 'escalating')).toBe('reply');
+  });
+
+  it('can only make the action more conservative, never less', () => {
+    expect(applyFloor('reply', 'reply')).toBe('reply');
+    expect(applyFloor('reply', 'draft')).toBe('draft');
+    expect(applyFloor('reply', 'human')).toBe('human');
+    expect(applyFloor('draft', 'reply')).toBe('draft');
+    expect(applyFloor('draft', 'human')).toBe('human');
+    expect(applyFloor('human', 'reply')).toBe('human');
+    expect(applyFloor('ignore', 'human')).toBe('ignore');
+  });
+
+  it('describes the state in two lines without quoting the customer', () => {
+    const states = [state('negative', 1), { ...state('negative', 2), evidence: ['price_objection'] }];
+    const text = describeState(states, 'cooling');
+    expect(text).toContain('negative');
+    expect(text).toContain('cooling');
+    expect(text?.split('\n')).toHaveLength(2);
+    expect(describeState([state('neutral', 0)], 'stable')).toBeNull();
+  });
 });
 
-describe('one turn of customer state (#294)', () => {
-  it('reads a well-formed state and keeps the evidence that justifies it', () => {
-    const parsed = parseCustomerTurnState({
-      pragmaticIntent: 'price_objection',
-      affect: 'negative',
-      intensity: 2,
-      beliefs: ['السعر شامل الشحن'],
-      desire: 'خصم',
-      nextStep: 'هيسأل تاني',
-      evidence: ['غالي اوي']
-    }, 1234);
-    expect(parsed).toEqual({
-      at: 1234,
-      pragmaticIntent: 'price_objection',
-      affect: 'negative',
-      intensity: 2,
-      beliefs: ['السعر شامل الشحن'],
-      desire: 'خصم',
-      nextStep: 'هيسأل تاني',
-      evidence: ['غالي اوي']
+describe('#294 the sales turn path respects the floor', () => {
+  it('names the commerce intent from the signals the agent already detected', () => {
+    expect(pragmaticIntentOf({ objection: 'too_expensive', signals: [], recommendedStage: 'objection_handling' })).toBe('price_objection');
+    expect(pragmaticIntentOf({ objection: 'trust_concern', signals: [], recommendedStage: 'objection_handling' })).toBe('complaint');
+    expect(pragmaticIntentOf({ objection: 'need_to_think', signals: [], recommendedStage: 'discovery' })).toBe('soft_exit');
+    expect(pragmaticIntentOf({ signals: ['ready_to_buy'], recommendedStage: 'closing' })).toBe('purchase_intent');
+    expect(pragmaticIntentOf({ signals: [], recommendedStage: 'lost' })).toBe('soft_exit');
+    expect(pragmaticIntentOf({ signals: ['asked_price'], recommendedStage: 'discovery' })).toBe('other');
+  });
+});
+
+describe('#294 the sales agent holds a cooling conversation', () => {
+  const reply = JSON.stringify({
+    replyText: 'تمام يا فندم، الباقة الذهبية 5000 جنيه.', nextStage: 'objection_handling',
+    recommendedSkus: ['PKG-GOLD'], appliedDiscountPct: 0, needsHumanApproval: false,
+  });
+
+  async function turn(options: {
+    floor: boolean;
+    prior: Array<{ text: string; at: number }>;
+    customerText?: string;
+  }) {
+    const { SalesAgent } = await import('../src/sales/sales-agent');
+    const { SalesCatalogStore } = await import('../src/sales/catalog-store');
+    const { SalesPipelineStore } = await import('../src/sales/pipeline-store');
+    const catalog = new SalesCatalogStore({ dbPath: ':memory:' });
+    const pipeline = new SalesPipelineStore({ dbPath: ':memory:' });
+    pipeline.saveConfig('default', { enabled: true, maxDiscountPct: 10 });
+    catalog.upsertItem('default', { sku: 'PKG-GOLD', name: 'Gold package', category: 'packages', priceCents: 500000, currency: 'EGP', stockCount: 5, benefits: [] });
+    const agent = new SalesAgent({
+      model: { generateContent: async () => ({ text: reply }) },
+      catalog,
+      pipeline,
+      customerTurns: () => options.prior,
+      customerStateFloor: options.floor,
     });
-  });
-
-  it('drops a state whose labels it cannot read, rather than guessing one', () => {
-    expect(parseCustomerTurnState({ pragmaticIntent: 'price_objection', affect: 'furious' }, 1)).toBeUndefined();
-    expect(parseCustomerTurnState({ pragmaticIntent: 'wanting_stuff', affect: 'negative' }, 1)).toBeUndefined();
-    expect(parseCustomerTurnState({ affect: 'negative' }, 1)).toBeUndefined();
-    expect(parseCustomerTurnState('nope', 1)).toBeUndefined();
-  });
-
-  it('treats a missing intensity as calm and caps the lists', () => {
-    const parsed = parseCustomerTurnState({
-      pragmaticIntent: 'question', affect: 'neutral',
-      beliefs: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], evidence: Array.from({ length: 9 }, (_, index) => `e${index}`)
-    }, 5);
-    expect(parsed?.intensity).toBe(0);
-    expect(parsed?.beliefs).toHaveLength(5);
-    expect(parsed?.evidence).toHaveLength(5);
-  });
-
-  it('keeps only the last ten turns', () => {
-    let history: CustomerTurnState[] = [];
-    for (let index = 0; index < MAX_STATE_TURNS + 4; index += 1) {
-      history = appendCustomerState(history, { ...state('neutral', 0), at: index });
+    try {
+      return await agent.handleTurn({
+        brandId: 'default',
+        agentMode: 'autopilot',
+        message: {
+          id: 'm1', chatId: '201000000001@s.whatsapp.net', sender: 'x',
+          text: options.customerText ?? 'غالي اوي ومش هشتري', timestamp: 5_000, isFromMe: false, type: 'text',
+        },
+      });
+    } finally {
+      catalog.close();
+      pipeline.close();
     }
-    expect(history).toHaveLength(MAX_STATE_TURNS);
-    expect(history[0]?.at).toBe(4);
-    expect(history[history.length - 1]?.at).toBe(MAX_STATE_TURNS + 3);
-  });
-});
+  }
 
-describe('the direction of the last turns (#294)', () => {
-  it('is stable with one turn or none', () => {
-    expect(trajectory([])).toBe('stable');
-    expect(trajectory([state('negative', 2)])).toBe('stable');
+  it('holds a price objection as a draft while the customer is cooling', async () => {
+    // The same objection three turns running, not getting worse: cooling, not escalating.
+    const result = await turn({ floor: true, prior: [{ text: 'غالي اوي', at: 1_000 }, { text: 'غالي اوي', at: 3_000 }], customerText: 'غالي اوي' });
+    expect(result.decision.action).toBe('draft');
+    expect(result.shouldSendImmediately).toBe(false);
+    expect(result.decision.reasoning).toContain('cooling');
   });
 
-  it('escalates while an angry customer stays angry at high intensity', () => {
-    expect(trajectory([state('negative', 1), state('negative', 2)])).toBe('escalating');
+  it('leaves the turn exactly as it was when the floor is off, which is the default', async () => {
+    const result = await turn({ floor: false, prior: [{ text: 'غالي اوي', at: 1_000 }, { text: 'غالي اوي', at: 3_000 }] });
+    expect(result.decision.action).toBe('reply');
+    expect(result.shouldSendImmediately).toBe(true);
   });
 
-  it('cools when the complaint is firm but not heated', () => {
-    expect(trajectory([state('negative', 0), state('negative', 0)])).toBe('cooling');
+  it('escalates when the customer gets worse than the turn before', async () => {
+    const result = await turn({ floor: true, prior: [{ text: 'غالي اوي', at: 1_000 }, { text: 'مش هشتري خلاص', at: 3_000 }] });
+    expect(result.decision.action).toBe('draft');
+    expect(result.decision.reasoning).toContain('escalating');
   });
 
-  it('recovers when the customer comes back up from a bad turn', () => {
-    expect(trajectory([state('negative', 2), state('neutral', 0)])).toBe('recovering');
-    expect(trajectory([state('negative', 1), state('positive', 1)])).toBe('recovering');
-  });
-
-  it('warms while a happy customer gets happier', () => {
-    expect(trajectory([state('positive', 0), state('positive', 2)])).toBe('warming');
-  });
-
-  it('reads only the last three turns, so an old bad turn cannot dominate', () => {
-    const series = [state('negative', 2), state('positive', 1), state('positive', 1)];
-    expect(trajectory(series)).toBe('stable');
-  });
-});
-
-describe('the action floor (#294)', () => {
-  it('holds a price objection for the owner while the customer cools off or escalates', () => {
-    expect(routingFloor('price_objection', 'cooling')).toBe('draft');
-    expect(routingFloor('price_objection', 'escalating')).toBe('draft');
-    expect(routingFloor('price_objection', 'warming')).toBe('reply');
-  });
-
-  it('hands an escalating complaint to a human and holds a calmer one', () => {
-    expect(routingFloor('complaint', 'escalating')).toBe('human');
-    expect(routingFloor('complaint', 'cooling')).toBe('draft');
-    expect(routingFloor('complaint', 'stable')).toBe('draft');
-    expect(routingFloor('complaint', 'recovering')).toBe('reply');
-  });
-
-  it('lets a warming purchase intent reply', () => {
-    expect(routingFloor('purchase_intent', 'warming')).toBe('reply');
-  });
-
-  it('never relaxes what the policy already decided', () => {
-    for (const action of ['reply', 'draft', 'human', 'ignore', 'act'] as const) {
-      for (const intent of ['complaint', 'price_objection', 'purchase_intent'] as const) {
-        for (const direction of ['warming', 'stable', 'cooling', 'escalating', 'recovering'] as const) {
-          const floored = withFloor(action, routingFloor(intent, direction));
-          const rank = { reply: 0, act: 1, ignore: 2, draft: 2, human: 3 };
-          expect(rank[floored]).toBeGreaterThanOrEqual(rank[action]);
-        }
-      }
-    }
-  });
-});
-
-describe('the prompt summary (#294)', () => {
-  it('renders nothing before the first turn', () => {
-    expect(formatCustomerState([])).toBe('');
-  });
-
-  it('carries the last state and the direction in one line', () => {
-    const line = formatCustomerState([
-      state('negative', 2),
-      state('negative', 1, { desire: 'خصم 20%', nextStep: 'هيسأل المدير', beliefs: ['السعر شامل الشحن'] })
-    ]);
-    expect(line).toContain('price_objection');
-    expect(line).toContain('negative(1)');
-    expect(line).toContain('recovering');
-    expect(line).not.toContain('خصم 20%');
-    expect(line).not.toContain('السعر شامل الشحن');
-    expect(line).not.toContain('\n');
-  });
-});
-
-describe('the state the model states, through the decision parser (#294)', () => {
-  it('keeps a stated customer state on the parsed decision', () => {
-    const parsed = parseModeratorDecision(JSON.stringify({
-      action: 'reply', intent: 'general_faq', replyText: 'تمام', confidence: 0.9,
-      customerState: { pragmaticIntent: 'price_objection', affect: 'negative', intensity: 2, desire: 'خصم', evidence: ['غالي'] }
-    }));
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
-    expect(parsed.value.customerState?.pragmaticIntent).toBe('price_objection');
-    expect(parsed.value.customerState?.intensity).toBe(2);
-    expect(parsed.value.customerState?.evidence).toEqual(['غالي']);
-  });
-
-  it('drops an unreadable state and still parses the turn', () => {
-    const parsed = parseModeratorDecision(JSON.stringify({
-      action: 'reply', intent: 'general_faq', replyText: 'تمام', confidence: 0.9,
-      customerState: { pragmaticIntent: 'price_objection', affect: 'furious' }
-    }));
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
-    expect(parsed.value.customerState).toBeUndefined();
-  });
-});
-
-const cue = (c: string, sign: 1 | -1, weight: number, label = 'churn') => ({ cue: c, label, sign, weight, phrase: c });
-
-describe('the model’s reading corrected by the lexical evidence (#294)', () => {
-  const positive = { at: 1, pragmaticIntent: 'price_objection' as const, affect: 'positive' as const, intensity: 0 as const, beliefs: [], desire: null, nextStep: null, evidence: [] };
-
-  it('believes the evidence when the model calls a soft exit positive', () => {
-    const reconciled = reconcileAffect(positive, [cue('soft_exit', 1, 2), cue('deferral', 1, 1)]);
-    expect(reconciled.affect).toBe('negative');
-    expect(reconciled.intensity).toBe(1);
-    expect(reconciled.evidence).toContain('soft_exit');
-  });
-
-  it('leaves the reading alone when nothing supports churn', () => {
-    expect(reconcileAffect(positive, [cue('purchase_intent', 1, 0.3, 'buy')]).affect).toBe('positive');
-    expect(reconcileAffect(positive, []).affect).toBe('positive');
-  });
-
-  it('counts negated evidence against the negative reading', () => {
-    expect(reconcileAffect(positive, [cue('complaint', 1, 1), cue('complaint', -1, 2)]).affect).toBe('positive');
-  });
-
-  it('never makes a negative reading more positive', () => {
-    const negative = { ...positive, affect: 'negative' as const, intensity: 2 as const };
-    const reconciled = reconcileAffect(negative, [cue('purchase_intent', 1, 5), cue('urgency', 1, 3)]);
-    expect(reconciled.affect).toBe('negative');
-    expect(reconciled.intensity).toBe(2);
+  it('sends a price objection as a reply while the customer is warming', async () => {
+    const result = await turn({ floor: true, prior: [{ text: 'غالي اوي ومش هشتري', at: 1_000 }], customerText: 'عايز اشتري، ابعتهولي' });
+    expect(result.decision.action).toBe('reply');
   });
 });
