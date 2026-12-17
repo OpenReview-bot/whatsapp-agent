@@ -1,7 +1,8 @@
 import { describeError } from '../observability/safe-log';
 import { automationSignalFromLegacy, planStandDown } from './automation-standdown';
 import { planReplyCapHold } from './reply-cap';
-import type {AgentDecision, AgentDraft, AutomationTurnSignal, ChatMessage} from '../domain/types';
+import { commercialClaimGate } from '../domain/commercial-claims';
+import type {AgentDecision, AgentDraft, AutomationTurnSignal, ChatMessage, ClaimGateTrace} from '../domain/types';
 import type {ModeratorAgent} from '../ai/moderator-agent';
 import type {MemoryStore} from '../domain/memory-store';
 import type {AutonomousOperator} from './autonomous-operator';
@@ -137,7 +138,8 @@ export class AgentTurnCoordinator {
       reasoning: decision.reasoning,
       confidence: decision.confidence,
       status: 'pending',
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      claimGate: decision.claimGate
     };
     try {
       this.deps.memory.saveDraft(draftCreated);
@@ -146,6 +148,28 @@ export class AgentTurnCoordinator {
       return { decision, shouldSendImmediately: false };
     }
     return { decision, draftCreated, shouldSendImmediately: false };
+  }
+  /**
+   * #320: an operator reply that states something its own sources do not back waits for the owner, and
+   * is kept as a draft so he sees it; if the draft cannot be saved nothing is sent.
+   */
+  private heldOperatorOutcome(message:ChatMessage,reply:string,claimGate:ClaimGateTrace):DecisionResult{
+    const decision:AgentDecision={
+      action:'draft',intent:'general_faq',replyText:reply,
+      reasoning:`Operator reply held: ${claimGate.unverified.join(', ')} not in the operator's own sources`,
+      confidence:1,simulatedDelayMs:0,sendAsVoiceNote:false,claimGate
+    };
+    if(!this.deps.memory.saveDraft)return {decision,shouldSendImmediately:false};
+    try{
+      this.deps.memory.saveDraft({
+        id:`draft_operator_${crypto.randomUUID()}`,chatId:message.chatId,incomingMessageId:message.id,
+        incomingText:message.text??'',proposedReply:reply,reasoning:decision.reasoning,confidence:1,
+        status:'pending',createdAt:Date.now(),claimGate
+      });
+    }catch(err:unknown){
+      logEvent('warn','operator_draft_save_failed',{error:describeError(err)});
+    }
+    return {decision,shouldSendImmediately:false};
   }
   private async process(message:ChatMessage,automation:AutomationTurnSignal,burstSize?:number):Promise<DecisionResult>{
     if (this.deps.ceoCommand && !message.isFromMe) {
@@ -279,11 +303,16 @@ export class AgentTurnCoordinator {
       });
       const confirmed=resolved.status==='answered' && resolved.evidence.some(e=>e.kind==='provider');
       if(confirmed && resolved.reply.trim()){
+        // #320: an operator reply is checked against the values the operator itself used, so a price
+        // it read from the provider sends and one it did not read waits for the owner.
+        const claimGate=resolved.claims?commercialClaimGate(resolved.reply,resolved.claims):undefined;
+        if(claimGate && claimGate.unverified.length>0)return this.heldOperatorOutcome(message,resolved.reply,claimGate);
         return {
           decision:{
             action:'reply',intent:'general_faq',replyText:resolved.reply,
             reasoning:'Verified read-only inventory connector',confidence:1,
-            simulatedDelayMs:0,sendAsVoiceNote:false
+            simulatedDelayMs:0,sendAsVoiceNote:false,
+            ...(claimGate&&claimGate.claims.length>0?{claimGate}:{})
           },shouldSendImmediately:true
         };
       }

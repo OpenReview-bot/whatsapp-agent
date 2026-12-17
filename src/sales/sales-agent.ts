@@ -8,7 +8,7 @@ import { catalogItemStaleness } from './catalog-feed';
 import type { SalesOrdersStore } from './orders-store';
 import type { SalesPipelineStore } from './pipeline-store';
 import { detectOrderStatusIntent, orderStatusReply } from './store-webhooks';
-import { extractCommercialClaims, verifyCommercialClaims, type ClaimEvidence } from '../domain/commercial-claims';
+import { commercialClaimGate, type ClaimEvidence } from '../domain/commercial-claims';
 import { applyFloor, pragmaticIntentOf, readingOf, trajectoryFloor, type CustomerReading, type CustomerTurnHistory, type ActionFloor } from './customer-state';
 import { analyzeSalesSignals } from './signal-detector';
 import { formatUntrustedCustomerMessage, neutralizeUntrustedInlineText } from '../ai/context-tiers';
@@ -113,16 +113,31 @@ function buildCatalogContext(items: CatalogItem[], offer?: BundleOfferCalculatio
  */
 function offerEvidence(items: CatalogItem[], offer?: BundleOfferCalculation, now: number = Date.now()): ClaimEvidence {
   const quotable = items.filter((item) => item.stockCount > 0 && !catalogItemStaleness(item, now).stale);
-  const amounts = quotable.flatMap((item) => [item.priceCents, item.anchorPriceCents ?? item.priceCents]
-    .map((cents) => ({ value: cents / 100, currency: item.currency })));
+  const amounts: ClaimEvidence['amounts'] = [];
+  const bySku: NonNullable<ClaimEvidence['bySku']> = Object.create(null);
+  for (const item of quotable) {
+    const key = item.sku.trim().toUpperCase();
+    if (!key) continue;
+    const value = { value: item.priceCents / 100, currency: item.currency };
+    bySku[key] = { amounts: [value], percents: [] };
+    amounts.push(value);
+  }
   const offerQuotable = offer && offer.outOfStockSkus.length === 0 &&
     offer.skus.every((sku) => quotable.some((item) => item.sku === sku));
   if (offer && offerQuotable) {
-    for (const cents of [offer.subtotalCents, offer.anchorTotalCents, offer.discountCents, offer.finalTotalCents, offer.savingsFromAnchorCents]) {
-      amounts.push({ value: cents / 100, currency: offer.currency });
+    // Bundle totals do not describe any one item. Until the claim identifies a bundle, hold them.
+    if (offer.skus.length === 1 && !offer.requiresApproval) {
+      const key = offer.skus[0]?.trim().toUpperCase();
+      const bucket = key ? bySku[key] : undefined;
+      if (bucket) {
+        const value = { value: offer.finalTotalCents / 100, currency: offer.currency };
+        bucket.amounts.push(value);
+        if (offer.appliedDiscountPct > 0) bucket.percents.push(offer.appliedDiscountPct);
+        amounts.push(value);
+      }
     }
   }
-  return { amounts, percents: offer && offerQuotable && offer.appliedDiscountPct > 0 ? [offer.appliedDiscountPct] : [] };
+  return { amounts, percents: Object.values(bySku).flatMap((entry) => entry.percents), bySku };
 }
 
 /** #464: cover photos + the first owner-approved voice presentation for the recommended items. */
@@ -388,10 +403,8 @@ export class SalesAgent {
 
     const offerItems = (offer?.skus ?? []).map((sku) => this.deps.catalog.getItem(brandId, sku))
       .filter((item): item is CatalogItem => item !== undefined);
-    const unverifiedClaims = verifyCommercialClaims(
-      extractCommercialClaims(replyText),
-      offerEvidence([...catalogItems, ...offerItems], offer)
-    );
+    const evidence = offerEvidence([...catalogItems, ...offerItems], offer);
+    const claimGate = commercialClaimGate(replyText, evidence);
     const proposedStage = parsed?.nextStage ?? analysis.recommendedStage;
     // #465: the agent proposes a loss with a taxonomy reason; only the owner
     // confirms it. A proposed loss holds the reply for copilot review and
@@ -409,12 +422,12 @@ export class SalesAgent {
       : reading
         ? `customer trajectory is ${reading.trajectory}, which holds this turn for ${floor === 'human' ? 'a human' : 'owner review'}`
         : 'customer history unavailable; owner review required';
-    const holdForOwner = requiresApproval || unparseable || unverifiedClaims.length > 0 || lossProposed;
+    const holdForOwner = requiresApproval || unparseable || claimGate.unverified.length > 0 || lossProposed;
     const policyAction = agentMode === 'human' ? 'ignore' : agentMode === 'copilot' || holdForOwner ? 'draft' : 'reply';
     const finalAction: AgentDecision['action'] = applyFloor(policyAction, floor);
     const holdReasons = [
       unparseable ? 'model output was not the reply JSON, nothing was sent' : '',
-      unverifiedClaims.length ? `not in the computed offer: ${unverifiedClaims.map((claim) => claim.text).join(', ')}` : '',
+      claimGate.unverified.length ? `not in the computed offer: ${claimGate.unverified.join(', ')}` : '',
       lossProposed ? `loss_confirmation: proposed reason ${proposedLostReason} awaits owner confirmation, deal not marked lost` : '',
     ].filter(Boolean);
 
@@ -579,6 +592,7 @@ export class SalesAgent {
         confidence: 0.9,
         simulatedDelayMs: 1200,
         contactStage: CONTACT_STAGE_MAP[effectiveStage],
+        claimGate: claimGate.claims.length > 0 ? claimGate : undefined,
         ...(mediaAttachments.length ? { mediaAttachments } : {})
       },
       shouldSendImmediately: finalAction === 'reply' && agentMode === 'autopilot',

@@ -264,6 +264,8 @@ export interface AgentDecision {
   acknowledgement?: AcknowledgementTrace;
   /** #415: set when a deterministic automation already replied this turn and the moderator stood down. */
   automationStandDown?: AutomationStandDownTrace;
+  /** #320: the commercial claims a reply states and which of them nothing in the turn backs up. */
+  claimGate?: ClaimGateTrace;
   /** #335: what the register check found in the reply that goes out or waits as a draft. */
   registerFindings?: RegisterFinding[];
   /** #324: what the reply actually sounds like, for the drift indicator. */
@@ -367,6 +369,17 @@ export interface AutomationStandDownTrace {
   handoffNote: string;
 }
 
+/**
+ * #320: what the code check read out of a reply before it was sent. `claims` is every price,
+ * percentage and promise found; `unverified` is the subset the turn's evidence does not hold;
+ * `evidence` names what was allowed to back a claim, so the owner can see why one passed.
+ */
+export interface ClaimGateTrace {
+  claims: string[];
+  unverified: string[];
+  evidence: string[];
+}
+
 /** #333: what kind of closing message the customer sent. */
 export type ClosingKind = 'thanks' | 'ok' | 'hold' | 'emoji_only';
 /** #333: how the owner wants closing messages answered; 'off' sends them to the model as before. */
@@ -428,6 +441,12 @@ export interface ModeratorPersona {
   acknowledgements?: AcknowledgementPreference;
 
   /**
+   * #320: what an unverified price, discount or promise does to a reply. 'enforce' (the default) holds
+   * it as a draft; 'warn_only' keeps the owner's reply going and records the claims on the draft and
+   * the decision. Only the owner can choose 'warn_only'.
+   */
+  claimGate?: ClaimGateMode;
+  /**
    * #335: what to do with assistant-style register. 'off' checks nothing, 'report' records the findings
    * on the decision and the draft, 'fix' also applies the safe edits. Default 'report'.
    */
@@ -452,6 +471,8 @@ export interface RegisterFinding {
   /** What was found, for the owner reading the draft; never the whole reply. */
   detail: string;
 }
+
+export type ClaimGateMode = 'enforce' | 'warn_only';
 
 export type DisclosureMode = 'off' | 'first_message' | 'always_signature';
 export type IdentityQuestionResponse = 'answer_honestly' | 'handoff_to_human';
@@ -511,6 +532,8 @@ export interface AgentDraft {
   toolCall?: PendingToolCall;
   /** #308: set on a message to an employee drafted by the executive assistant, never on a customer reply. */
   executive?: ExecutiveDraftOrigin;
+  /** #320: kept with the draft so the dashboard can show what held it. */
+  claimGate?: ClaimGateTrace;
 }
 
 /** #308: why the executive assistant drafts a message to an employee. */

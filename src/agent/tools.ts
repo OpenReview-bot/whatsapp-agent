@@ -159,6 +159,7 @@ export class ToolRegistry {
     if(!tools){tools=new Map();this.tools.set(brandId,tools);}
     tools.set(tool.name,{
       name:tool.name,kind:tool.kind,scope:tool.scope,description:tool.description,
+      trust:tool.trust,
       parameters:tool.parameters,resultSchema:tool.resultSchema,customerLane:tool.customerLane,
       scopeToChat:tool.scopeToChat,
       prepare:(input,context)=>{

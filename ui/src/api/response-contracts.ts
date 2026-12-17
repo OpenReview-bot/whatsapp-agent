@@ -170,10 +170,11 @@ const draftHold = fields({
   kind: oneOf('automation_standdown'), reason: oneOf('automation_already_replied', 'automation_dispatch_unknown'),
   disposition: oneOf('dispatched', 'unknown'), ruleIds: strings, heldAt: number, handoffNote: string,
 });
+const claimGateTrace = fields({ claims: strings, unverified: strings, evidence: strings });
 const agentDecision = fields({
   action: oneOf('reply', 'draft', 'ignore', 'human', 'act'), intent: string, replyText: optionalString,
   reasoning: string, confidence: number, simulatedDelayMs: number, suggestedReaction: optionalString,
-  modelRouting: optional(modelRouting), automationStandDown: optional(automationStandDown),
+  modelRouting: optional(modelRouting), automationStandDown: optional(automationStandDown), claimGate: optional(claimGateTrace),
 });
 const pendingToolCall = fields({
   namespacedName: string, serverName: string, toolName: string, args: record,
@@ -184,7 +185,7 @@ const agentDraft = fields({
   sendAsVoiceNote: optional(boolean), reasoning: string, confidence: number,
   status: oneOf('pending', 'approved', 'rejected', 'sent', 'expired'), createdAt: number,
   expiresAt: optionalNumber, hold: optional(draftHold),
-  modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall),
+  modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall), claimGate: optional(claimGateTrace),
 });
 const dossier = fields({
   chatId: string, name: string, phone: optionalString,

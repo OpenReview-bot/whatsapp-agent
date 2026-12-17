@@ -137,6 +137,7 @@ export interface AgentDecision {
   suggestedReaction?: string;
   modelRouting?: ModelRoutingTrace;
   automationStandDown?: AutomationStandDownTrace;
+  claimGate?: ClaimGateTrace;
 }
 
 export interface PendingToolCall {
@@ -164,6 +165,14 @@ export interface AgentDraft {
   hold?: DraftHold;
   modelRouting?: ModelRoutingTrace;
   toolCall?: PendingToolCall;
+  /** #320: what the commercial-claim check read out of the reply, and which claims held it. */
+  claimGate?: ClaimGateTrace;
+}
+
+export interface ClaimGateTrace {
+  claims: string[];
+  unverified: string[];
+  evidence: string[];
 }
 
 export interface ContactDossier {

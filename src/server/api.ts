@@ -1998,6 +1998,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
     const body: unknown = await c.req.json().catch(() => null);
     const updates = decodeAssistantSettings(body);
     if (!updates) return c.json({error:'Invalid assistant settings'},400);
+    if (updates.persona?.claimGate !== undefined && !isVerifiedDashboardOwner(c)) {
+      return c.json({ error: 'Verified dashboard owner session required to modify claim gate settings' }, 401);
+    }
     const current = deps.moderatorAgent.getPersona();
     if ((updates.persona?.minTypingDelayMs ?? current.minTypingDelayMs) > (updates.persona?.maxTypingDelayMs ?? current.maxTypingDelayMs)) return c.json({error:'Minimum response delay exceeds maximum'},400);
     deps.moderatorAgent.updateSettings(updates);
