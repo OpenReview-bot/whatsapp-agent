@@ -97,14 +97,15 @@ describe('what the checks say about sending (#322)', () => {
 });
 
 /** A decision with the given checks. The reply carries no price, so the #320 claim gate is not what decides. */
-function decision(checks: unknown): string {
+function decision(checks: unknown, overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
     checks,
     action: 'reply',
     intent: 'general_faq',
     replyText: 'تمام يا فندم، هبعتلك التفاصيل',
     reasoning: 'answer',
-    confidence: 0.95
+    confidence: 0.95,
+    ...overrides
   });
 }
 
@@ -159,8 +160,7 @@ it('does not persist an unsent commitment from a reply held by the checks', asyn
     };
     const client = new GeminiClient({ apiKey: 'test-key' });
     client.generateContent = async () => ({
-      text: JSON.stringify({
-        ...JSON.parse(decision({ risk: 'response needs a human check' })),
+      text: decision({ risk: 'response needs a human check' }, {
         replyText: 'تمام، شكرا لسؤالك',
         extractedCommitments: ['سأرسل الملف'],
         contactStage: 'lead'
