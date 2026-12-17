@@ -879,7 +879,7 @@ export class CeoCommandHandler {
     })
       .catch((err: unknown) => logEvent('warn', 'executive_employee_followup_failed', { error: describeErrorDetail(err) }));
 
-    if (classified.intent === 'waiting_on_peer' && classified.peerNameOrRole && this.deps.conflictMediator && updatedThread) {
+    if (classified.intent === 'waiting_on_peer' && classified.peerNameOrRole && this.deps.conflictMediator) {
       await this.deps.conflictMediator.mediate({
         thread: updatedThread,
         employeeMessageText: replyText,
