@@ -147,9 +147,12 @@ describe('ConflictMediator records when it steps in (#295)', () => {
       store.updateFollowUpThreadState(PEER, { status: 'completed', state: 'completed' }, NOW);
     });
     try {
-      expect(await f.run()).not.toBeNull();
+      // #295: stepping in asks the colleague for their side first, so nothing escalates yet.
+      expect(await f.run()).toBeNull();
       expect(f.modelCalls()).toBe(1);
-      expect(f.store.listMediationDecisions(EMPLOYEE)).toEqual([expect.objectContaining({ decision: 'intervene_now', reason: 'peer_done' })]);
+      expect(f.store.listMediationDecisions(EMPLOYEE).map((d) => [d.decision, d.reason])).toEqual([
+        ['intervene_now', 'peer_done'], ['wait', 'peer_asked'],
+      ]);
     } finally {
       f.store.close();
     }
@@ -167,11 +170,18 @@ describe('ConflictMediator records when it steps in (#295)', () => {
       clock = NOW + 60 * MINUTE;
       expect(await f.mediator.resumeDueWaits()).toBe(0);
       clock = NOW + 91 * MINUTE;
+      // #295: stepping in asks the colleague first, so the CEO hears that it is checking with them.
       expect(await f.mediator.resumeDueWaits()).toBe(1);
-      expect(f.sent.map((message) => message.chatId)).toEqual([CEO]);
+      expect(f.sent.map((message) => message.chatId)).toEqual([PEER, CEO]);
       expect(f.store.listMediationDecisions(EMPLOYEE).map((d) => [d.decision, d.reason])).toEqual([
-        ['wait', 'peer_eta'], ['intervene_now', 'peer_eta_passed'],
+        ['wait', 'peer_eta'], ['intervene_now', 'peer_eta_passed'], ['wait', 'peer_asked'],
       ]);
+      expect(await f.mediator.resumeDueWaits()).toBe(0);
+      // The question's window closes with no answer: now the escalation goes out, once.
+      clock = NOW + 140 * MINUTE;
+      expect(await f.mediator.resumeDueWaits()).toBe(1);
+      expect(f.sent.map((message) => message.chatId)).toEqual([PEER, CEO, CEO]);
+      expect(f.store.listConflicts().map((conflict) => conflict.status)).toEqual(['escalated_to_ceo']);
       expect(await f.mediator.resumeDueWaits()).toBe(0);
       expect(f.sent).toHaveLength(1);
     } finally {
@@ -213,7 +223,13 @@ describe('ConflictMediator records when it steps in (#295)', () => {
       await Promise.resolve();
       f.release();
       await Promise.all([resumed, live]);
+      // #295: the run asks the colleague once, and tells the CEO it is checking with them once.
+      expect(f.sent.filter((m) => m.chatId === PEER)).toHaveLength(1);
       expect(f.sent.filter((m) => m.chatId === CEO)).toHaveLength(1);
+      expect(f.store.listConflicts()).toHaveLength(0);
+      // The escalation itself still happens once, when the window closes.
+      clock = NOW + 31 * MINUTE + 46 * MINUTE;
+      expect(await f.mediator.resumeDueWaits()).toBe(1);
       expect(f.store.listConflicts()).toHaveLength(1);
     } finally {
       f.store.close();
@@ -239,12 +255,12 @@ describe('ConflictMediator records when it steps in (#295)', () => {
   it('gives the first decision again when the same employee message comes back', async () => {
     const f = fixture(() => {});
     try {
-      const first = await f.run();
-      const again = await f.run();
-      expect(first).not.toBeNull();
-      expect(again).toEqual(first);
+      // #295: the first decision is now "ask the colleague", and a repeat gets that same decision.
+      expect(await f.run()).toBeNull();
+      expect(await f.run()).toBeNull();
       expect(f.modelCalls()).toBe(1);
-      expect(f.store.listConflicts()).toHaveLength(1);
+      expect(f.store.listMediationDecisions(EMPLOYEE).map((d) => d.reason)).toEqual(['peer_asked']);
+      expect(f.store.listConflicts()).toHaveLength(0);
     } finally {
       f.store.close();
     }

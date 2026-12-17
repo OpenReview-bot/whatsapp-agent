@@ -264,7 +264,12 @@ export class ConflictMediator {
     // #295: the colleague has not been heard yet, so the next step is one neutral question to them
     // privately - not an escalation that guesses their side. The wait this records brings the
     // mediation back when they answer or when the window closes.
-    if (await this.askPeerFirst({ thread: current, peer, peerRef, brief: analysis.brief, peerThread, sourceMessageId: input.sourceMessageId, originMessageId: input.originMessageId, clockStart, now })) {
+    if (await this.askPeerFirst({
+      thread: current, peer, peerRef, brief: analysis.brief, peerThread,
+      sourceMessageId: input.sourceMessageId, originMessageId: input.originMessageId, clockStart, now,
+      // The decision to step in is recorded either way, so the log shows the question was the step taken.
+      recordIntervene: () => record(null),
+    })) {
       return null;
     }
 
@@ -343,6 +348,8 @@ export class ConflictMediator {
     originMessageId?: string;
     clockStart: number;
     now: number;
+    /** Records the decision to step in; the question is what that decision turned into. */
+    recordIntervene: () => void;
   }): Promise<boolean> {
     const peer = input.peer;
     if (!peer?.chatId) return false;
@@ -376,10 +383,12 @@ export class ConflictMediator {
         return false;
       }
     }
+    input.recordIntervene();
     this.deps.store.recordMediationDecision({
       threadChatId: input.thread.chatId,
       peer: input.peerRef,
-      sourceMessageId: input.sourceMessageId,
+      // One decision row per source message, so the question's wait is named apart from the decision.
+      sourceMessageId: `${input.sourceMessageId}:peer-ask`,
       originMessageId: input.originMessageId,
       clockStart: input.clockStart,
       decision: 'wait',

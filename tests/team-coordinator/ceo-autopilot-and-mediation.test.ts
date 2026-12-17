@@ -171,12 +171,13 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
     const store = new CeoExecutiveSettingsStore(':memory:');
     store.updateSettings({ ceoPhone: '+201092677269', executionMode: 'direct' });
     store.upsertRosterMember({ name: 'سارة', role: 'Design', phone: '+201222222222' });
+    // Dated before the mediator's clock, so the wait recorded below belongs to this task.
     const thread = store.upsertFollowUpThread({
       chatId: '201111104875@s.whatsapp.net',
       employeeName: 'قسورة',
       taskSummary: 'تنفيذ اللاندينج',
       ceoChatId: '201092677269@s.whatsapp.net',
-    });
+    }, Date.UTC(2026, 11, 12, 9));
 
     const memory = makeMemoryDouble();
     memory.messagesByChat.set('201222222222@s.whatsapp.net', [
@@ -226,9 +227,11 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
       ),
     ).toBe(true);
 
-    // Now test escalation + CEO "A" shortcut
+    // Now test escalation + CEO "A" shortcut. #295: the mediator asks the colleague first, so the
+    // escalation arrives after the window closes rather than on the first pass.
+    let clock = Date.UTC(2026, 11, 12, 10);
     const mediatorEscalate = new ConflictMediator({
-      now: () => Date.UTC(2026, 11, 12, 10),
+      now: () => clock,
       store,
       memoryStore: memory,
       geminiClient: {
@@ -244,12 +247,19 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
       sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
       publishSse: () => {},
     });
-    const escalated = await mediatorEscalate.mediate({
+    store.updateFollowUpThreadState(thread.id, { state: 'blocked' }, Date.UTC(2026, 11, 12, 10));
+    expect(await mediatorEscalate.mediate({
       thread,
       employeeMessageText: 'سارة مش فاضية عشان عميل تاني',
       peerNameOrRole: 'سارة',
       sourceMessageId: 'msg-escalate',
-    });
+    })).toBeNull();
+    // The colleague was asked, the CEO was told it is checking with them, and the conflict is still open.
+    expect(sent.some((s) => s.chatId === '201222222222@s.whatsapp.net')).toBe(true);
+    expect(store.listConflicts().some((c) => c.status === 'escalated_to_ceo')).toBe(false);
+    clock += 46 * 60_000;
+    expect(await mediatorEscalate.resumeDueWaits()).toBe(1);
+    const escalated = store.listConflicts().find((c) => c.status === 'escalated_to_ceo');
     expect(escalated?.status).toBe('escalated_to_ceo');
 
     const handler = new CeoCommandHandler({
@@ -381,8 +391,10 @@ describe('ConflictMediator owner control and privacy (#288)', () => {
     }
   });
 
-  it('still tells the CEO directly about an escalation in approval mode', async () => {
+  it('still tells the CEO directly about an escalation in approval mode, with the peer question turned off', async () => {
     const f = mediation('approval', { outcome: 'escalate_to_ceo', summary: 'تعارض أولويات', optionA: 'أ', optionB: 'ب' });
+    // #295: the owner turned the private question off, so this is the immediate-escalation path.
+    f.store.updateSettings({ mediationAskPeer: false });
     try {
       await f.run();
       expect(f.sent).toEqual([expect.objectContaining({ chatId: CEO })]);

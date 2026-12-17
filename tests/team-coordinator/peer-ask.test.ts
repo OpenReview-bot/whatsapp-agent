@@ -79,7 +79,7 @@ describe('#295 the mediator asks the colleague before escalating', () => {
       expect(sent[0]?.text).toContain('تنفيذ اللاندينج');
       expect(sent[0]?.text).not.toContain('قسورة');
       // The wait is recorded, so the mediation comes back when the window closes.
-      const decision = store.getMediationDecision(thread.chatId, 'msg-1');
+      const decision = store.getMediationDecision(thread.chatId, 'msg-1:peer-ask');
       expect(decision?.decision).toBe('wait');
       expect(decision?.reason).toBe('peer_asked');
       expect(decision?.waitUntil).toBe(NOW + PEER_ASK_WINDOW_MINUTES * MINUTE);
@@ -170,7 +170,7 @@ describe('#295 the mediator asks the colleague before escalating', () => {
       await run('msg-1');
       expect(sent.filter((message) => message.chatId === PEER)).toHaveLength(0);
       expect(drafts.some((draft) => draft.chatId === PEER)).toBe(true);
-      expect(store.getMediationDecision(EMPLOYEE, 'msg-1')?.reason).toBe('peer_asked');
+      expect(store.getMediationDecision(EMPLOYEE, 'msg-1:peer-ask')?.reason).toBe('peer_asked');
     } finally {
       store.close();
     }
