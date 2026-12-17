@@ -165,7 +165,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   crm_automations: none('automation rules'),
   crm_quick_replies: none('saved reply templates'),
   crm_tags: none('tag names'),
-  crm_webhook_deliveries: none('webhook delivery results'),
+  crm_webhook_deliveries: { kind: 'contact', columns: cols('chat_id') },
+  crm_webhook_alerts: none('operator alerts about webhook endpoints'),
   crm_webhook_endpoints: none('webhook settings'),
   // Stored API responses can carry the contact's own words (a sent text, a
   // created dossier), so receipts about a contact export and erase with

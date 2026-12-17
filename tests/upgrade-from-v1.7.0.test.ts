@@ -48,7 +48,7 @@ describe('upgrade from a 1.7.0 data directory (#248)', () => {
     db.close();
   }, 15000);
 
-  it('upgrades a memory.core v3 hold database without losing draft columns', async () => {
+  it('upgrades a memory.core v3 hold database without inventing historical reply metrics', async () => {
     const dataDir = restoreFixture();
     await start(dataDir);
     const filename = join(dataDir, 'fable_whatsapp.db');
@@ -57,6 +57,9 @@ describe('upgrade from a 1.7.0 data directory (#248)', () => {
       previous.exec(`
         DROP INDEX idx_chats_conversation_status;
         DROP INDEX idx_chats_assignee;
+        INSERT INTO messages(id, chat_id, sender, text, timestamp, is_from_me, type)
+          SELECT 'fixture-legacy-send', chat_id, 'me', 'legacy campaign', timestamp + 1000, 1, 'text'
+          FROM messages WHERE id = 'fixture-message-1';
         DROP TABLE conversation_lifecycle_events;
         ALTER TABLE chats DROP COLUMN conversation_status;
         ALTER TABLE chats DROP COLUMN assignee;
@@ -81,8 +84,10 @@ describe('upgrade from a 1.7.0 data directory (#248)', () => {
     try {
       expect(upgraded.query("SELECT name FROM pragma_table_info('drafts') WHERE name IN ('expires_at','hold') ORDER BY name").all())
         .toEqual([{ name: 'expires_at' }, { name: 'hold' }]);
-      expect(upgraded.query("SELECT conversation_status FROM chats WHERE id = (SELECT chat_id FROM messages WHERE id = 'fixture-message-1')").get())
-        .toEqual({ conversation_status: 'open' });
+      expect(upgraded.query("SELECT conversation_status, first_inbound_at, first_response_at FROM chats WHERE id = (SELECT chat_id FROM messages WHERE id = 'fixture-message-1')").get())
+        .toEqual({ conversation_status: 'open', first_inbound_at: null, first_response_at: null });
+      expect(upgraded.query("SELECT text FROM messages WHERE id = 'fixture-legacy-send'").get()).toEqual({ text: 'legacy campaign' });
+      expect(upgraded.query("SELECT COUNT(*) AS count FROM conversation_lifecycle_events").get()).toEqual({ count: 0 });
     } finally {
       upgraded.close();
     }

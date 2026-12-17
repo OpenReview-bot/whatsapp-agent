@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowLeft, Clipboard, Download, KeyRound, Plus, RefreshCw, Search, Tag, Trash2, Upload, Webhook, Workflow, Zap } from 'lucide-react';
-import { crmApi, type ContactStage } from '../api/crm';
+import { crmApi, type ContactStage, type WebhookDeliveryDto } from '../api/crm';
 import { useLocale } from '../locale-context';
 import { confirmDialog, confirmThen } from './confirm';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
@@ -91,6 +91,22 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
   const [webhookUrl, setWebhookUrl] = useState('');
   const [webhookEvents, setWebhookEvents] = useState<string[]>(['message.received', 'contact.stage_changed']);
   const [revealedSecret, setRevealedSecret] = useState('');
+  const [deliveriesOpen, setDeliveriesOpen] = useState<string | null>(null);
+  const [deliveries, setDeliveries] = useState<WebhookDeliveryDto[]>([]);
+
+  async function toggleDeliveries(webhookId: string) {
+    if (deliveriesOpen === webhookId) {
+      setDeliveriesOpen(null);
+      return;
+    }
+    setDeliveriesOpen(webhookId);
+    try {
+      setDeliveries((await crmApi.listWebhookDeliveries(webhookId)).deliveries);
+    } catch {
+      setDeliveries([]);
+      setError(tr('تعذر تحميل سجل التسليمات.', 'Could not load deliveries.'));
+    }
+  }
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search.trim()), 250);
@@ -287,7 +303,7 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
             {credential(revealedSecret, () => setRevealedSecret(''))}
             <form className="crm-form" onSubmit={createWebhook}><fieldset disabled={busy || webhooks.loading || webhooks.error || !!revealedSecret}><Field label={tr('رابط الوجهة', 'Endpoint URL')}><input type="url" dir="ltr" value={webhookUrl} onChange={e => setWebhookUrl(e.target.value)} placeholder="https://example.com/webhook" required/></Field><fieldset className="crm-check-group"><legend>{tr('الأحداث', 'Events')}</legend><div className="crm-check-grid">{AVAILABLE_EVENTS.map(event => <label key={event}><input type="checkbox" checked={webhookEvents.includes(event)} onChange={e => setWebhookEvents(prev => e.target.checked ? [...prev, event] : prev.filter(value => value !== event))}/><code dir="ltr">{event}</code></label>)}</div></fieldset><button type="submit" className="crm-button crm-primary" disabled={!webhookUrl.trim() || !webhookEvents.length}><Plus size={16}/>{tr('تسجيل ويب هوك', 'Register webhook')}</button></fieldset></form>
             <ResourceState {...webhooks} loadingText={tr('جارٍ تحميل الويب هوك…', 'Loading webhooks…')} onRetry={refresh}/>
-            {webhooks.data && <div className="crm-list">{webhooks.data.webhooks.length === 0 ? <p className="crm-state">{tr('لا توجد وجهات ويب هوك بعد.', 'No webhook endpoints yet.')}</p> : webhooks.data.webhooks.map(webhook => <div className="crm-record" key={webhook.id}><div className="crm-record-text"><code dir="ltr">{webhook.url}</code><p><bdi>{webhook.events.join(', ')}</bdi></p><small>{webhook.enabled ? tr('نشط', 'Enabled') : tr('متوقف', 'Disabled')} · {tr(`${webhook.failureCount} إخفاقات`, `${webhook.failureCount} failures`)}</small></div><div className="crm-actions"><button type="button" className="crm-button" disabled={busy} onClick={() => { confirmThen({ title: tr('إرسال حدث اختبار إلى الوجهة؟', 'Send a test event to this endpoint?'), confirmLabel: tr('إرسال الاختبار', 'Send test'), tone: 'default' }, () => { void runAction(async () => { const result = await crmApi.testWebhook(webhook.id); if (!result.delivery?.ok) throw new Error('delivery failed'); setNotice(tr('نجح الاختبار.', 'Test succeeded.')); }, tr('فشل توصيل حدث الاختبار.', 'Test delivery failed.'), false); }); }}>{tr('اختبار', 'Test')}</button><button type="button" className="crm-icon-button crm-danger" disabled={busy} aria-label={tr('حذف وجهة ويب هوك', 'Delete webhook endpoint')} onClick={() => confirmAction(tr('حذف وجهة الويب هوك؟', 'Delete this webhook endpoint?'), async () => { if (!(await crmApi.deleteWebhook(webhook.id)).deleted) throw new Error('not deleted'); }, tr('تعذر حذف الويب هوك.', 'Could not delete webhook.'))}><Trash2 size={17}/></button></div></div>)}</div>}
+            {webhooks.data && <div className="crm-list">{webhooks.data.webhooks.length === 0 ? <p className="crm-state">{tr('لا توجد وجهات ويب هوك بعد.', 'No webhook endpoints yet.')}</p> : webhooks.data.webhooks.map(webhook => <div className="crm-record" key={webhook.id}><div className="crm-record-text"><code dir="ltr">{webhook.url}</code><p><bdi>{webhook.events.join(', ')}</bdi></p><small>{webhook.paused ? tr('موقوف مؤقتًا (قاطع الدائرة)', 'Paused (circuit-breaker)') : webhook.enabled ? tr('نشط', 'Enabled') : tr('متوقف', 'Disabled')} · {tr(`${webhook.failureCount} إخفاقات متتالية`, `${webhook.failureCount} consecutive failures`)}</small>{deliveriesOpen === webhook.id && <div className="crm-deliveries">{deliveries.length === 0 ? <p className="crm-state">{tr('لا توجد تسليمات بعد.', 'No deliveries yet.')}</p> : deliveries.map(delivery => <div className="crm-record" key={delivery.id}><div className="crm-record-text"><p><bdi>{delivery.event}</bdi> · <bdi>{delivery.state}</bdi>{delivery.statusCode ? <> · HTTP {delivery.statusCode}</> : null}</p><small>{tr(`${delivery.attemptCount} محاولات`, `${delivery.attemptCount} attempts`)}{delivery.nextAttemptAt ? <> · {tr('المحاولة التالية', 'next attempt')} <bdi>{new Date(delivery.nextAttemptAt).toLocaleTimeString()}</bdi></> : null}{delivery.lastError ? <> · <bdi>{delivery.lastError}</bdi></> : null}</small></div>{(delivery.state === 'dead' || delivery.state === 'failed') && <div className="crm-actions"><button type="button" className="crm-button" disabled={busy} onClick={() => { void runAction(async () => { await crmApi.redriveWebhookDelivery(webhook.id, delivery.id); setDeliveries((await crmApi.listWebhookDeliveries(webhook.id)).deliveries); setNotice(tr('أُعيدت جدولة التسليم.', 'Delivery redriven.')); }, tr('تعذرت إعادة التسليم.', 'Could not redrive delivery.'), false); }}>{tr('إعادة التسليم', 'Redrive')}</button></div>}</div>)}</div>}</div><div className="crm-actions"><button type="button" className="crm-button" disabled={busy} onClick={() => { void toggleDeliveries(webhook.id); }}>{tr('التسليمات', 'Deliveries')}</button>{webhook.paused && <button type="button" className="crm-button" disabled={busy} onClick={() => { void runAction(async () => { const result = await crmApi.resumeWebhook(webhook.id); setNotice(result.webhook.paused ? tr('فشل اختبار الاستئناف؛ ما تزال الوجهة موقوفة.', 'Resume probe failed; endpoint is still paused.') : tr('استُؤنفت الوجهة بنجاح.', 'Endpoint resumed.')); }, tr('تعذر استئناف الوجهة.', 'Could not resume endpoint.')); }}>{tr('استئناف', 'Resume')}</button>}<button type="button" className="crm-button" disabled={busy} onClick={() => { confirmThen({ title: tr('إرسال حدث اختبار إلى الوجهة؟', 'Send a test event to this endpoint?'), confirmLabel: tr('إرسال الاختبار', 'Send test'), tone: 'default' }, () => { void runAction(async () => { const result = await crmApi.testWebhook(webhook.id); if (!result.delivery?.ok) throw new Error('delivery failed'); setNotice(tr('نجح الاختبار.', 'Test succeeded.')); }, tr('فشل توصيل حدث الاختبار.', 'Test delivery failed.'), false); }); }}>{tr('اختبار', 'Test')}</button><button type="button" className="crm-icon-button crm-danger" disabled={busy} aria-label={tr('حذف وجهة ويب هوك', 'Delete webhook endpoint')} onClick={() => confirmAction(tr('حذف وجهة الويب هوك؟', 'Delete this webhook endpoint?'), async () => { if (!(await crmApi.deleteWebhook(webhook.id)).deleted) throw new Error('not deleted'); }, tr('تعذر حذف الويب هوك.', 'Could not delete webhook.'))}><Trash2 size={17}/></button></div></div>)}</div>}
           </section>
         </TabsContent>
       </Tabs>

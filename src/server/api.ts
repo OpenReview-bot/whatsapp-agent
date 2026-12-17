@@ -14,6 +14,7 @@ import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import { selectVoiceProfile, VoiceCreationError, type VoiceSynthesizer } from '../ai/voice-synthesizer';
 import type { MemoryStore } from '../domain/memory-store';
+import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
 import { isValidReaction } from '../domain/send-ledger';
 import { SendIntentService } from '../domain/send-intent-service';
@@ -1026,9 +1027,14 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (deps.whatsappClient?.canonicalizeJid) {
       chatId = await deps.whatsappClient.canonicalizeJid(chatId);
     }
-    const success = deps.memoryStore.clearChatMessages(chatId);
-    deps.sse.broadcast('messages_cleared', { chatId });
-    return c.json({ success, chatId });
+    try {
+      const success = deps.memoryStore.clearChatMessages(chatId);
+      deps.sse.broadcast('messages_cleared', { chatId });
+      return c.json({ success, chatId });
+    } catch (error) {
+      if (error instanceof ConversationWorkPendingError) return c.json({ error: error.message }, 409);
+      throw error;
+    }
   });
 
   app.get('/api/chats/:chatId/folds', async (c) => {
@@ -1547,9 +1553,6 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
     if (result.changed) {
       deps.sse.broadcast('chat_updated', { chatId, conversationStatus: status });
-      const crm = deps.memoryStore.getCrmStore();
-      void crm.dispatchWebhookEvent('conversation.status_changed', { chatId, status });
-      if (result.reopened) void crm.dispatchWebhookEvent('conversation.reopened', { chatId, status });
     }
     return c.json({ success: true, chatId, status, chat: result.chat });
   });
@@ -1571,7 +1574,6 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
     if (result.changed) {
       deps.sse.broadcast('chat_updated', { chatId, assignee: body.assignee });
-      void deps.memoryStore.getCrmStore().dispatchWebhookEvent('conversation.assigned', { chatId, assignee: body.assignee });
     }
     return c.json({ success: true, chatId, assignee: body.assignee, chat: result.chat });
   });
@@ -2565,10 +2567,15 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
 
     if (target === 'chats') {
-      const result = deps.memoryStore.clearAllChats();
-      deps.sse.broadcast('workspace_reset', { target: 'chats' });
-      deps.sse.broadcast('chat_updated', {});
-      return c.json({ success: true, target: 'chats', details: result });
+      try {
+        const result = deps.memoryStore.clearAllChats();
+        deps.sse.broadcast('workspace_reset', { target: 'chats' });
+        deps.sse.broadcast('chat_updated', {});
+        return c.json({ success: true, target: 'chats', details: result });
+      } catch (error) {
+        if (error instanceof ConversationWorkPendingError) return c.json({ error: error.message }, 409);
+        throw error;
+      }
     }
 
     if (target === 'drafts') {

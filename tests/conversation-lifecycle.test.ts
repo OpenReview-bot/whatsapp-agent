@@ -1,9 +1,5 @@
-import { describe, expect, it } from 'bun:test';
-import { Database } from 'bun:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { SqliteStore } from '../src/domain/db';
+import { describe, expect, it, spyOn } from 'bun:test';
+import { ConversationWorkPendingError, SqliteStore } from '../src/domain/db';
 import { MemoryStore } from '../src/domain/memory-store';
 import { SendIntentService } from '../src/domain/send-intent-service';
 import type { SendIntentInput } from '../src/domain/send-ledger';
@@ -26,6 +22,43 @@ function outbound(id: string, chatId: string, timestamp: number): ChatMessage {
 }
 
 describe('conversation lifecycle store (#419)', () => {
+  it('commits lifecycle events and their durable webhook rows together', () => {
+    const store = new SqliteStore({ dbPath: ':memory:' });
+    try {
+      store.saveChat(chat(CHAT));
+      const crm = store.getCrmStore();
+      const { endpoint } = crm.createWebhook('https://example.com/events', [
+        'conversation.status_changed', 'conversation.reopened', 'conversation.assigned',
+      ]);
+      const enqueue = crm.enqueueWebhookEvent.bind(crm);
+      const failedWrite = spyOn(crm, 'enqueueWebhookEvent').mockImplementation((event, payload, options) => {
+        enqueue(event, payload, options);
+        throw new Error('outbox write failed');
+      });
+      try {
+        expect(() => store.setConversationStatus(CHAT, 'resolved', 'owner', 1000)).toThrow('outbox write failed');
+        expect(store.getChat(CHAT)?.conversationStatus).toBe('open');
+        expect(store.listLifecycleEvents(CHAT)).toHaveLength(0);
+        expect(crm.listWebhookDeliveries(endpoint.id)).toHaveLength(0);
+      } finally {
+        failedWrite.mockRestore();
+      }
+      store.setConversationStatus(CHAT, 'resolved', 'owner', 1000);
+      store.setConversationStatus(CHAT, 'resolved', 'owner', 1100);
+      store.assignConversation(CHAT, 'owner', 'owner', 1200);
+      store.saveInboundMessageWithJob(inbound('live-reopen', CHAT, 2000), { createJob: false, trackLifecycle: true });
+      store.saveInboundMessageWithJob(inbound('live-reopen', CHAT, 2000), { createJob: false, trackLifecycle: true });
+      const pending = crm.listWebhookDeliveries(endpoint.id);
+      expect(pending.map(row => row.event).toSorted()).toEqual([
+        'conversation.assigned', 'conversation.reopened', 'conversation.status_changed',
+      ]);
+      expect(pending.every(row => row.state === 'pending')).toBe(true);
+      expect(pending.find(row => row.event === 'conversation.reopened')?.payload).toMatchObject({ chatId: CHAT, messageId: 'live-reopen' });
+    } finally {
+      store.closeForTesting();
+    }
+  });
+
   it('defaults new chats to open/unassigned and preserves mode orthogonality', () => {
     const store = new SqliteStore({ dbPath: ':memory:' });
     try {
@@ -295,49 +328,23 @@ describe('conversation lifecycle store (#419)', () => {
     }
   });
 
-  it('backfills lifecycle fields from existing messages on migration', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'wa-lifecycle-'));
-    const dbPath = join(dir, 'test.db');
+  it('keeps lifecycle intact while a reply is pending and removes bulk audit rows after it settles', () => {
+    const store = new SqliteStore({ dbPath: ':memory:' });
     try {
-      const before = new SqliteStore({ dbPath });
-      before.saveMessage(inbound('m1', CHAT, 1000));
-      before.saveMessage(outbound('o1', CHAT, 2500));
-      before.saveMessage(inbound('m2', CHAT2, 3000));
-      before.closeForTesting();
-
-      // Simulate a pre-#419 database: erase the lifecycle measurements and rewind the
-      // schema version so migration 4 runs again over the stored messages.
-      const rawBefore = new Database(dbPath);
-      try {
-        rawBefore.run('UPDATE chats SET first_inbound_at = NULL, first_response_at = NULL, first_response_kind = NULL, first_human_response_at = NULL;');
-        rawBefore.run("DELETE FROM schema_migrations WHERE store = 'memory.core' AND version = 4;");
-      } finally {
-        rawBefore.close();
-      }
-
-      const after = new SqliteStore({ dbPath });
-      try {
-        expect(after.getChat(CHAT)?.conversationStatus).toBe('open');
-        expect(after.getChat(CHAT)?.firstInboundAt).toBe(1000);
-        expect(after.getChat(CHAT)?.firstResponseAt).toBe(2500);
-        expect(after.getChat(CHAT)?.firstResponseKind).toBe('unknown');
-        expect(after.getChat(CHAT)?.firstHumanResponseAt).toBeUndefined();
-        expect(after.getChat(CHAT2)?.firstInboundAt).toBe(3000);
-        expect(after.getChat(CHAT2)?.firstResponseAt).toBeUndefined();
-        const raw = new Database(dbPath);
-        try {
-          const versions = raw.query<{ version: number }, []>(
-            "SELECT MAX(version) AS version FROM schema_migrations WHERE store = 'memory.core'",
-          ).get();
-          expect(versions?.version).toBeGreaterThanOrEqual(3);
-        } finally {
-          raw.close();
-        }
-      } finally {
-        after.closeForTesting();
-      }
+      const inboundResult = store.saveInboundMessageWithJob(inbound('pending', CHAT, 1000), { createJob: true, trackLifecycle: true });
+      const job = inboundResult.job;
+      if (!job) throw new Error('Expected a pending inbound job');
+      expect(() => store.clearChatMessages(CHAT)).toThrow(ConversationWorkPendingError);
+      const ledger = store.getInboundJobLedger();
+      ledger.claim(job.id, 'worker');
+      expect(() => store.clearAllChats()).toThrow(ConversationWorkPendingError);
+      expect(store.getMessage(CHAT, 'pending')?.id).toBe('pending');
+      expect(store.getChat(CHAT)?.firstInboundAt).toBe(1000);
+      ledger.complete(job.id);
+      expect(store.clearAllChats()).toEqual({ deletedChats: 1, deletedMessages: 1 });
+      expect(store.listLifecycleEvents(CHAT)).toHaveLength(0);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      store.closeForTesting();
     }
   });
 

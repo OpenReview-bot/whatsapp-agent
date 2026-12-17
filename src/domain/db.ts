@@ -310,6 +310,13 @@ export interface SqliteStoreOptions {
   brandId?: string;
 }
 
+export class ConversationWorkPendingError extends Error {
+  constructor() {
+    super('A conversation reply is pending; try clearing after it finishes.');
+    this.name = 'ConversationWorkPendingError';
+  }
+}
+
 export class SqliteStore {
   private db: Database;
   private dbPath: string;
@@ -391,9 +398,8 @@ export class SqliteStore {
         addColumnIfMissing(db, 'drafts', 'hold', 'hold TEXT');
       } },
       // #419: conversation lifecycle (status + assignment + first-response measurement),
-      // orthogonal to agent_mode. Existing chats start open/unassigned, exactly the
-      // behaviour before the lifecycle existed; first-inbound/first-response are backfilled
-      // from stored messages, with the response author marked 'unknown' (not recorded then).
+      // Existing chats start open/unassigned. Historical messages do not say
+      // whether the inbound was live or the outbound was a delivered reply.
       { version: 4, name: 'conversation_lifecycle', up: (db) => {
         addColumnIfMissing(db, 'chats', 'conversation_status', "conversation_status TEXT NOT NULL DEFAULT 'open'");
         addColumnIfMissing(db, 'chats', 'assignee', 'assignee TEXT');
@@ -421,22 +427,6 @@ export class SqliteStore {
         db.run(`CREATE INDEX IF NOT EXISTS idx_chats_conversation_status ON chats(conversation_status, COALESCE(last_timestamp, 0) DESC);`);
         db.run(`CREATE INDEX IF NOT EXISTS idx_chats_assignee ON chats(assignee);`);
         db.run(`CREATE INDEX IF NOT EXISTS idx_lifecycle_events_chat ON conversation_lifecycle_events(chat_id, created_at DESC);`);
-        db.run(`
-          UPDATE chats SET first_inbound_at = (
-            SELECT MIN(timestamp) FROM messages WHERE messages.chat_id = chats.id AND messages.is_from_me = 0
-          ) WHERE first_inbound_at IS NULL;
-        `);
-        db.run(`
-          UPDATE chats SET
-            first_response_at = (
-              SELECT MIN(timestamp) FROM messages
-              WHERE messages.chat_id = chats.id AND messages.is_from_me = 1
-                AND chats.first_inbound_at IS NOT NULL AND messages.timestamp >= chats.first_inbound_at
-            ),
-            first_response_kind = 'unknown'
-          WHERE first_response_at IS NULL AND first_inbound_at IS NOT NULL;
-        `);
-        db.run(`UPDATE chats SET first_response_kind = NULL WHERE first_response_at IS NULL;`);
       } },
     ]);
   }
@@ -743,6 +733,8 @@ export class SqliteStore {
       this.recordLifecycleEvent({
         chatId, kind: reopened ? 'reopened' : 'status_changed', fromStatus: from, toStatus: status, actor, createdAt: now,
       });
+      this.crmStore.enqueueWebhookEvent('conversation.status_changed', { chatId, status });
+      if (reopened) this.crmStore.enqueueWebhookEvent('conversation.reopened', { chatId, status });
       result = { ok: true, chat: this.getChat(chatId) ?? chat, changed: true, reopened };
     });
     if (result === undefined) throw new Error('Lifecycle status transaction did not run');
@@ -775,6 +767,7 @@ export class SqliteStore {
       this.recordLifecycleEvent({
         chatId, kind: assignee === null ? 'unassigned' : 'assigned', assignee: assignee ?? undefined, actor, createdAt: now,
       });
+      this.crmStore.enqueueWebhookEvent('conversation.assigned', { chatId, assignee });
       result = { ok: true, chat: this.getChat(chatId) ?? chat, changed: true };
     });
     if (result === undefined) throw new Error('Lifecycle assignment transaction did not run');
@@ -786,7 +779,7 @@ export class SqliteStore {
    * resolved status and the lifecycle version observed by the caller, so a concurrent
    * re-close (which bumps the version) deterministically wins over a stale reopen.
    */
-  reopenResolvedConversation(chatId: string, now: number, expectedVersion?: number): boolean {
+  reopenResolvedConversation(chatId: string, now: number, expectedVersion?: number, messageId?: string): boolean {
     const chat = this.getChat(chatId);
     if (!chat || chat.conversationStatus !== 'resolved') return false;
     const guardVersion = expectedVersion ?? chat.lifecycleVersion ?? 0;
@@ -804,6 +797,7 @@ export class SqliteStore {
         this.recordLifecycleEvent({
           chatId, kind: 'reopened', fromStatus: 'resolved', toStatus: 'open', actor: 'inbound', createdAt: now,
         });
+        this.crmStore.enqueueWebhookEvent('conversation.reopened', { chatId, messageId });
       }
     });
     return reopened;
@@ -981,20 +975,10 @@ export class SqliteStore {
       lastTimestamp: msg.timestamp
     });
 
-    // #419: inbound lifecycle side effects run inside the caller's transaction (the
-    // message and its response job commit together), before any automation or
-    // coordinator handling sees the turn. A lifecycle failure never aborts inbound
-    // processing: the message stays stored and the turn proceeds.
-    let reopened = false;
-    let firstInboundClaimed = false;
-    if (trackLifecycle && !msg.isFromMe) {
-      try {
-        firstInboundClaimed = this.claimFirstInbound(msg.chatId, msg.timestamp);
-        reopened = this.reopenResolvedConversation(msg.chatId, msg.timestamp);
-      } catch (error) {
-        logEvent('warn', 'conversation_lifecycle_inbound_failed', { error: describeErrorDetail(error) });
-      }
-    }
+    if (!trackLifecycle || msg.isFromMe) return { reopened: false, firstInboundClaimed: false };
+    // The live inbound wrapper commits the message, lifecycle audit, webhook and job together.
+    const firstInboundClaimed = this.claimFirstInbound(msg.chatId, msg.timestamp);
+    const reopened = this.reopenResolvedConversation(msg.chatId, msg.timestamp, undefined, msg.id);
     return { reopened, firstInboundClaimed };
   }
 
@@ -1632,7 +1616,11 @@ export class SqliteStore {
    * Clears messages and folds for a chat without removing the contact dossier or chat entry
    */
   clearChatMessages(chatId: string): boolean {
+    let cleared = false;
     const transaction = this.db.transaction(() => {
+      if (this.db.query("SELECT 1 FROM inbound_jobs WHERE chat_id = ? AND state IN ('pending', 'claimed') LIMIT 1").get(chatId)) {
+        throw new ConversationWorkPendingError();
+      }
       this.db.prepare('DELETE FROM messages WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_folds WHERE chat_id = ?').run(chatId);
       // #419: a cleared thread starts a fresh lifecycle measurement; mode and assignee stay.
@@ -1644,22 +1632,30 @@ export class SqliteStore {
            first_inbound_at = NULL, first_response_at = NULL, first_response_kind = NULL, first_human_response_at = NULL
          WHERE id = ?`,
       ).run(Date.now(), chatId);
-      return true;
+      cleared = true;
     });
-    return transaction();
+    transaction.immediate();
+    return cleared;
   }
 
   /**
    * Purges all chats, messages, and conversation folds
    */
   clearAllChats(): { deletedChats: number; deletedMessages: number } {
+    let result: { deletedChats: number; deletedMessages: number } | undefined;
     const transaction = this.db.transaction(() => {
+      if (this.db.query("SELECT 1 FROM inbound_jobs WHERE state IN ('pending', 'claimed') LIMIT 1").get()) {
+        throw new ConversationWorkPendingError();
+      }
       const msgRes = this.db.prepare('DELETE FROM messages').run();
       this.db.prepare('DELETE FROM conversation_folds').run();
+      this.db.prepare('DELETE FROM conversation_lifecycle_events').run();
       const chatRes = this.db.prepare('DELETE FROM chats').run();
-      return { deletedChats: chatRes.changes, deletedMessages: msgRes.changes };
+      result = { deletedChats: chatRes.changes, deletedMessages: msgRes.changes };
     });
-    return transaction();
+    transaction.immediate();
+    if (!result) throw new Error('Conversation purge transaction did not run');
+    return result;
   }
 
   /**

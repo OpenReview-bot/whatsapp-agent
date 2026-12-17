@@ -99,9 +99,9 @@ export interface ChatSummary {
   reopenCount?: number;
   /** #419: optimistic-concurrency guard for lifecycle transitions; bumped on every change. */
   lifecycleVersion?: number;
-  /** #419: first inbound message time, claimed atomically; the first-response clock start. */
+  /** #419: first observed live customer message time; starts reply measurement. */
   firstInboundAt?: number;
-  /** #419: first conversational outbound after firstInboundAt (see recordFirstResponse). */
+  /** #419: send time of the first confirmed delivered conversational reply after firstInboundAt. */
   firstResponseAt?: number;
   firstResponseKind?: FirstResponseKind;
   /** #419: first outbound sent by the owner (manual send or approved draft). */
@@ -114,8 +114,8 @@ export type ConversationStatus = (typeof CONVERSATION_STATUSES)[number];
 
 /**
  * #419: who produced the first response. 'human' is an owner send (manual UI send or an
- * approved copilot draft); 'agent' is an autopilot or automation send; 'unknown' marks a
- * response backfilled from pre-#419 history, whose author was not recorded.
+ * approved copilot draft); 'agent' is an autopilot or automation send. Older data with
+ * an unrecorded author may use 'unknown'; new measurements require confirmed delivery.
  */
 export type FirstResponseKind = 'human' | 'agent' | 'unknown';
 
