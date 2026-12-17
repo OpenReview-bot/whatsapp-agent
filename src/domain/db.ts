@@ -305,7 +305,10 @@ function decodeClaimGate(value: unknown): ClaimGateTrace | undefined {
 function decodeExecutiveOrigin(value: unknown): ExecutiveDraftOrigin | undefined {
   if (!isRecord(value) || typeof value.employeeChatId !== 'string') return undefined;
   const purpose = EXECUTIVE_DRAFT_PURPOSES.find((candidate) => candidate === value.purpose);
-  return purpose ? { purpose, employeeChatId: value.employeeChatId } : undefined;
+  const requiredBriefing = Object.hasOwn(value, 'requiredBriefing')
+    ? (typeof value.requiredBriefing === 'string' ? value.requiredBriefing : '') : undefined;
+  return purpose ? { purpose, employeeChatId: value.employeeChatId,
+    ...(requiredBriefing !== undefined ? { requiredBriefing } : {}) } : undefined;
 }
 
 function decodeReflection(value: unknown) {

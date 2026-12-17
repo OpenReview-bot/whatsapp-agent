@@ -555,6 +555,8 @@ export const EXECUTIVE_DRAFT_PURPOSES = ['command', 'nudge', 'check_in', 'mediat
 export interface ExecutiveDraftOrigin {
   purpose: typeof EXECUTIVE_DRAFT_PURPOSES[number];
   employeeChatId: string;
+  /** Attribution and contract text explicitly included in a reviewed command draft. */
+  requiredBriefing?: string;
 }
 
 export type ContactStage = 'lead' | 'qualified' | 'negotiation' | 'customer' | 'vip' | 'archived';

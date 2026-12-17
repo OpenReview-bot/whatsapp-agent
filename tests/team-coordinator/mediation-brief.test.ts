@@ -92,8 +92,9 @@ describe('#295 the mediation brief', () => {
           ALTER TABLE team_conflicts DROP COLUMN brief_stage;
           ALTER TABLE team_conflicts DROP COLUMN brief_json;
           ALTER TABLE ceo_pending_commands DROP COLUMN contract_json;
-          -- A file from before the brief migration has no row at or above 12; the runner works from
-          -- the highest version, so leaving a higher one behind would mean 12 never runs again.
+          ALTER TABLE ceo_followup_threads DROP COLUMN completion_claim_revision;
+          -- A file from before the brief migration has no row at or above 12, and the runner works
+          -- from the highest version, so leaving a higher one behind would mean 12 never runs again.
           DELETE FROM schema_migrations WHERE store='executive' AND version >= 12;
         `);
       } finally {
@@ -106,7 +107,7 @@ describe('#295 the mediation brief', () => {
         expect(upgraded.getFollowUpThread(task.id)?.contract?.deliverable).toBe('deck PDF');
         const current = openDatabase(path);
         try {
-          // The store's version only moves forward; what this test proves is that the brief migration ran.
+          // The version only moves forward; what this proves is that the brief migration ran.
           expect(readSchemaVersions(current).find((entry) => entry.store === 'executive')?.version ?? 0).toBeGreaterThanOrEqual(12);
         } finally {
           current.close();
