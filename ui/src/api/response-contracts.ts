@@ -1,3 +1,5 @@
+import { isNativeChoiceReceipt } from '../../../src/domain/interactive-message';
+
 export type ResponseContract<T> = (value: unknown) => value is T;
 
 type ContractOutput<T> = T extends ResponseContract<infer Value> ? Value : never;
@@ -141,7 +143,7 @@ const chatMessage = fields({
   quotedMessage: optional(quotedMessage), reactions: optional(strings),
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')), sendIntentId: optionalString,
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
-  lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
+  lastAttemptAt: optionalNumber, nativeMessageId: optionalString, nativeChoice: optional(isNativeChoiceReceipt),
 });
 
 const chatSummary = fields({

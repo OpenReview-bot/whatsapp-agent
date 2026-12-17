@@ -468,6 +468,9 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                       <span>{quoted.text}</span>
                     </button>
                   )}
+                  {message.nativeChoice && !isOutbound && message.replyToId && (
+                    <small className="wa-native-choice-label">{tr('اختيار من رسالة واتساب', 'WhatsApp choice selected')}</small>
+                  )}
                   {message.type === 'audio' && (
                     <div className="wa-audio-note">
                       <span className="wa-audio-icon"><Mic size={17} /></span>
