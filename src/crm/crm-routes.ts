@@ -9,6 +9,7 @@ import type { SSEBroadcaster } from '../server/sse';
 import { hasApiScope, looksLikeScopedApiKey, normalizeApiScopes } from './api-keys';
 import { evaluateAutomations, interpolateTemplate } from './automation-engine';
 import type { CrmStore } from './crm-store';
+import { indexCrmPhoneAliases } from './phone-normalization';
 import { exportContactsToCsv, normalizePhoneToChatId, parseContactsCsv } from './csv';
 import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord } from './types';
 import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from './webhook-dispatcher';
@@ -176,7 +177,18 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     }, async () => {
       const { rows, skipped } = parseContactsCsv(csv);
       let imported = 0;
+      const aliases = indexCrmPhoneAliases(memoryStore.listDossiers().map(dossier => dossier.chatId));
+      const written = new Set<string>();
+      const duplicates: Array<{ requestedChatId: string; existingChatIds: string[] }> = [];
       for (const row of rows) {
+        const legacy = aliases.get(row.chatId);
+        if (legacy || written.has(row.chatId)) {
+          const existingChatIds = memoryStore.getDossier(row.chatId)
+            ? [row.chatId, ...(legacy ?? [])]
+            : legacy ?? [];
+          duplicates.push({ requestedChatId: row.chatId, existingChatIds });
+          continue;
+        }
         const existing = memoryStore.getDossier(row.chatId);
         memoryStore.saveDossier({
           chatId: row.chatId,
@@ -192,10 +204,11 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         for (const tag of row.tags) {
           crmStore.addTagToContact(row.chatId, tag);
         }
+        written.add(row.chatId);
         imported += 1;
       }
       deps.sse?.broadcast('dossier_updated', { imported });
-      return { status: 200, body: { imported, skipped } };
+      return { status: 200, body: { imported, skipped, ...(duplicates.length > 0 ? { duplicates } : {}) } };
     });
     return respondIdempotent(c, outcome, 'dashboard');
   });
@@ -605,6 +618,15 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       chatId: normalized.chatId,
       route: 'POST /api/v1/contacts',
     }, async () => {
+      const aliases = normalized.phone
+        ? indexCrmPhoneAliases(memoryStore.listDossiers().map(dossier => dossier.chatId)).get(normalized.chatId)
+        : undefined;
+      if (aliases?.length) {
+        return { status: 409, body: { error: { code: 'contact_identity_conflict',
+          message: 'A legacy contact uses this number. Review the existing records before updating.',
+          existingChatIds: memoryStore.getDossier(normalized.chatId) ? [normalized.chatId, ...aliases] : aliases
+        } } };
+      }
       const existing = memoryStore.getDossier(normalized.chatId);
       const stageCandidate = parseStage(isRecord(body) ? body.stage : undefined);
       const dossier: ContactDossier = {

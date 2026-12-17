@@ -183,6 +183,53 @@ describe('CRM Engine & Routes (wacrm-inspired)', () => {
     expect(interpolateTemplate('Hi {{name}}', null)).toBe('Hi there');
   });
 
+  test('CRM import skips a legacy alias and reports the actual dossier on each repeated row', async () => {
+    const store = createTestStore();
+    const legacy = '00201001234567@c.us';
+    const canonical = '201001234567@s.whatsapp.net';
+    try {
+      store.saveDossier({ chatId: legacy, name: 'Existing', stage: 'lead', facts: [], commitments: [], updatedAt: Date.now() });
+      const app = createTestApp(store);
+      const response = await app.request('/api/crm/contacts/import', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ csv: 'phone,name\n+201001234567,First\n00201001234567,Second\n201001234567@lid,Separate' })
+      });
+      expect(response.status).toBe(200);
+      const duplicate = { requestedChatId: canonical, existingChatIds: [legacy] };
+      expect(await response.json()).toEqual({ imported: 1, skipped: 0, duplicates: [duplicate, duplicate] });
+      expect(store.getDossier(canonical)).toBeUndefined();
+      expect(store.getDossier(legacy)?.name).toBe('Existing');
+      expect(store.getDossier('201001234567@lid')?.phone).toBeUndefined();
+    } finally { store.close(); }
+  });
+
+  test('an authorized CRM upsert reports canonical and legacy records without modifying either', async () => {
+    const store = createTestStore();
+    const legacy = '201001234567@c.us';
+    const canonical = '201001234567@s.whatsapp.net';
+    try {
+      for (const chatId of [canonical, legacy]) {
+        store.saveDossier({ chatId, name: chatId, stage: 'qualified', facts: [], commitments: [], updatedAt: Date.now() });
+      }
+      const app = createTestApp(store, 'owner-secret-token');
+      const minted = await app.request('/api/crm/api-keys', {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer owner-secret-token' },
+        body: JSON.stringify({ name: 'Fixture contacts', scopes: ['contacts:write'] })
+      });
+      expect(minted.status).toBe(201);
+      const key = (await readJsonObject(minted)).plaintextKey;
+      if (typeof key !== 'string') throw new Error('expected a fixture key');
+      const response = await app.request('/api/v1/contacts', {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+        body: JSON.stringify({ phone: '+201001234567', name: 'Update' })
+      });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: { code: 'contact_identity_conflict', existingChatIds: [canonical, legacy] } });
+      expect(store.getDossier(canonical)?.name).toBe(canonical);
+      expect(store.getDossier(legacy)?.name).toBe(legacy);
+    } finally { store.close(); }
+  });
+
   test('Scoped /api/v1 API keys enforce scopes and revocation', async () => {
     const store = createTestStore();
     const app = createTestApp(store, 'owner-secret-token');

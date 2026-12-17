@@ -178,8 +178,9 @@ export const crmApi = {
   importContactsCsv: (csv: string) =>
     crmJson(
       '/api/crm/contacts/import',
-      (v): v is { imported: number; skipped: number } =>
-        record(v) && typeof v.imported === 'number' && typeof v.skipped === 'number',
+      (v): v is { imported: number; skipped: number; duplicates?: unknown[] } =>
+        record(v) && typeof v.imported === 'number' && typeof v.skipped === 'number' &&
+        (v.duplicates === undefined || Array.isArray(v.duplicates)),
       { method: 'POST', body: JSON.stringify({ csv }) },
     ),
 
