@@ -483,6 +483,10 @@ export class MemoryStore {
     return this.sqlite;
   }
 
+  createOwnerAgenda(brand: string, isKnownContact: (chatId: string) => boolean) {
+    return this.sqlite.createOwnerAgenda(brand, isKnownContact);
+  }
+
   getSendLedger() {
     return this.sqlite.getSendLedger();
   }

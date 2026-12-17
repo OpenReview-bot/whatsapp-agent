@@ -98,3 +98,25 @@ the normal outbound ledger and are never silently sent as plain text.
 A valid tap appears in the owner's conversation history using the originally
 offered label. It does not trigger a workflow, booking, or AI reply. Baileys
 and WhatsApp groups do not support this endpoint.
+
+### Local owner agenda
+
+Set `WA_OWNER_AGENDA_ENABLED=1` with the existing dashboard owner token and a
+configured brand to enable the local agenda API. No public booking URL,
+calendar synchronization, or customer messages are enabled.
+
+- `PUT /api/agenda/schedule` accepts one service/provider schedule: `serviceId`,
+  `providerId`, `durationMin`, IANA `timeZone`, weekday-indexed `weekly` windows
+  (0 = Sunday), `exceptions`, `slotStepMin`, `bufferBeforeMin`,
+  `bufferAfterMin`, `minLeadMin`, and `horizonDays`.
+- `POST /api/agenda/slots` accepts `serviceId`, `providerId`, `fromMs`, and
+  `toMs` (epoch milliseconds, at most seven days per query).
+- `POST /api/agenda/hold` accepts `serviceId`, `providerId`, an existing
+  customer direct-chat `contactId`, and an offered `startMs`. The hold runs for
+  up to 15 minutes. Only the verified owner can call
+  `POST /api/agenda/appointments/:id/confirm` or `/cancel` for that brand.
+  Confirmation checks that the schedule still permits the held time.
+
+Reservation records use the same SQLite file and contact export/erasure
+workflow as the conversation. Availability is local only; do not use it as
+proof that an external calendar is free.

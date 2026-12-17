@@ -87,6 +87,7 @@ export async function createFableWhatsAppAgent(options: {
   baileys?: Pick<Extract<WhatsAppSocketOptions,{socketFactory:unknown}>,'socketFactory'|'authStateFactory'|'versionProvider'>;
   capabilityToken?: string;
   dashboardToken?: string;
+  ownerAgendaEnabled?: boolean;
   /** #442: bind host pinned alongside loopback/configured hosts. Defaults to HOST env. */
   bindHost?: string;
   capabilityAutopilotBrandId?: string;
@@ -1420,8 +1421,19 @@ export async function createFableWhatsAppAgent(options: {
     teamCoordinatorProjects: { readProjectPage: host.readProjectPage },
   };
 
+  const ownerAgenda = (options.ownerAgendaEnabled ?? process.env.WA_OWNER_AGENDA_ENABLED === '1') &&
+    dashboardToken.trim() && brandId
+    ? memoryStore.createOwnerAgenda(brandId, (jid) => {
+      if (!memoryStore.getChat(jid) || isWhatsAppServiceChat(jid) || ceoSettings.isVerifiedCeoSender(jid)) return false;
+      const phone = jid.split('@')[0];
+      if (ceoSettings.listRoster(true).some(member => member.phone.replace(/\D/g, '') === phone)) return false;
+      return transportMode !== 'meta-cloud' || recipientDirectory?.resolve({ brandId, jid })?.kind === 'direct';
+    })
+    : undefined;
+
   // Create API App
   const app = createApiServer({
+    ownerAgenda,
     registerRuntimeReadMcp: options.registerRuntimeReadMcp,
     memoryStore,
     whatsappClient,
