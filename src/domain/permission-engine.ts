@@ -1,5 +1,6 @@
 import type { AgentDecision, AgentMode, AutonomyAction, PolicyConfig } from './types';
 import { detectPromptInjection } from './prompt-injection-guard';
+import { floorFor, withFloor, type CustomerTurnState } from './customer-state';
 
 const AUTHORITY_RANK: Record<string, number> = {
   ignore: 0,
@@ -41,33 +42,50 @@ export function evaluatePermission(
     requestedAction?: AutonomyAction;
     inboundText?: string;
     manipulationDetected?: boolean;
+    /** #294: this chat's recent turns, in order; the last one sets the floor with the trajectory. */
+    customerStates?: readonly CustomerTurnState[];
   }
 ): PermissionEvaluationResult {
+  // #294: a commercial risk while the customer is cooling off or escalating belongs to the owner. The
+  // floor is computed once and applied to whatever this function decided; it can only add caution.
+  const floor = decision.customerStates ? floorFor(decision.customerStates) : undefined;
+  const applyFloor = (result: PermissionEvaluationResult): PermissionEvaluationResult => {
+    if (!floor) return result;
+    const action = withFloor(result.action, floor);
+    if (action === result.action) return result;
+    return {
+      action,
+      allowed: action !== 'human' && action !== 'ignore',
+      reason: `${result.reason}+customer_state_floor`,
+      matchedRuleId: result.matchedRuleId,
+      downgraded: true
+    };
+  };
   const injectionAssessment = decision.inboundText
     ? detectPromptInjection(decision.inboundText)
     : undefined;
 
   if (decision.manipulationDetected || injectionAssessment?.detected) {
-    return {
+    return applyFloor({
       action: 'human',
       allowed: false,
       reason: 'prompt_injection_detected',
       matchedRuleId: 'security:prompt_injection_guard',
       downgraded: true
-    };
+    });
   }
 
   const minConfidence = policy.minConfidence ?? 0.75;
   const confidence = decision.confidence ?? 0;
 
   if (confidence < minConfidence) {
-    return {
+    return applyFloor({
       action: 'human',
       allowed: false,
       reason: 'low_confidence',
       matchedRuleId: null,
       downgraded: true
-    };
+    });
   }
 
   // Find matching rule by intent
@@ -78,46 +96,46 @@ export function evaluatePermission(
     // A handoff with no rule still reaches the owner as a draft, as #317 holds unmatched intents.
     const requested = decision.requestedAction === 'human' ? 'draft' : decision.requestedAction;
     const ceiling = applyModelCeiling(policy.defaultAction ?? 'human', requested);
-    return {
+    return applyFloor({
       action: ceiling.action,
       allowed: ceiling.action !== 'human' && ceiling.action !== 'ignore',
       reason: ceiling.downgraded ? 'model_requested_less_autonomy' : 'no_matching_rule',
       matchedRuleId: null,
       downgraded: ceiling.downgraded
-    };
+    });
   }
 
   if (matchingRule.effect === 'deny') {
-    return {
+    return applyFloor({
       action: 'ignore',
       allowed: false,
       reason: 'rule_denied',
       matchedRuleId: matchingRule.id,
       downgraded: true
-    };
+    });
   }
 
   if (matchingRule.effect === 'require_approval') {
-    return {
+    return applyFloor({
       action: 'draft',
       allowed: true,
       reason: 'approval_required',
       matchedRuleId: matchingRule.id,
       downgraded: true
-    };
+    });
   }
 
   // Effect is allow
   const targetAction = matchingRule.action ?? 'reply';
   const ceiling = applyModelCeiling(targetAction, decision.requestedAction);
 
-  return {
+  return applyFloor({
     action: ceiling.action,
     allowed: true,
     reason: ceiling.downgraded ? 'model_requested_less_autonomy' : 'rule_allowed',
     matchedRuleId: matchingRule.id,
     downgraded: ceiling.downgraded
-  };
+  });
 }
 
 export interface McpToolPermissionInput {
