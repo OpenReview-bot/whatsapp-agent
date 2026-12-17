@@ -1,3 +1,4 @@
+import { consultCustomerGrounding, type CustomerGroundingStore } from '../domain/knowledge-grounding';
 import { decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
 import { formatRuleBlock, formatTemplateBlock, injectedRules, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
@@ -183,6 +184,7 @@ export class ModeratorAgent {
   private dignityGuardian: DignityGuardian;
   private mcpClientManager?: McpClientManager;
   private toolRegistry?: ToolRegistry;
+  private knowledge?: CustomerGroundingStore;
   private brandId?: string;
   private now: () => number;
   private timezone: string;
@@ -202,6 +204,7 @@ export class ModeratorAgent {
       dignityGuardian?: DignityGuardian;
       mcpClientManager?: McpClientManager;
       toolRegistry?: ToolRegistry;
+      knowledge?: CustomerGroundingStore;
       brandId?: string;
       now?: () => number;
       timezone?: string;
@@ -222,6 +225,7 @@ export class ModeratorAgent {
     this.dignityGuardian = options.dignityGuardian ?? new DignityGuardian();
     this.mcpClientManager = options.mcpClientManager;
     this.toolRegistry = options.toolRegistry;
+    this.knowledge = options.knowledge;
     this.brandId = options.brandId;
     this.now = options.now ?? Date.now;
     this.timezone = options.timezone ?? process.env.AGENT_TIMEZONE ?? 'system';
@@ -588,6 +592,9 @@ ${commitmentsList}\n`;
     });
 
     const isGroup = message.chatId.endsWith('@g.us');
+    const grounding = retrievalPlan.shouldRetrieve && agentMode !== 'human' && !isGroup
+      ? consultCustomerGrounding(this.knowledge, this.persona, this.brandId ?? 'default', inboundText)
+      : { prompt: '' };
     const dynamicsInput = extractDynamicsInput(inboundText, 1);
     const conversationPlan = planConversation(dynamicsInput);
     const dynamicsPrompt = compileDynamicsPrompt(conversationPlan);
@@ -617,6 +624,7 @@ ${withdrawnPrompt}${quotedContextPrompt}
 بداية محادثة: ${history.some((entry) => entry.isFromMe) ? 'لا (سبق أن كتب الوكيل في هذه المحادثة، فلا تبدأ بترحيب أو تعريف جديد)' : 'نعم (هذه أول رسالة من الوكيل في المحادثة، فالترحيب الوديع مناسب)'}
 من: ${sanitizeUntrustedPromptLabel(message.senderName || message.sender)}
 ${formatUntrustedCustomerMessage(customerMessageText)}
+${grounding.prompt}
 
 ${personaAnchor}
 ${customerStateLine ? `\n${customerStateLine}\n` : ''}
@@ -1060,6 +1068,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         if (sendsText(finalAction)) finalAction = 'draft';
       }
     }
+    if (grounding.trace) parsedDecision.grounding = grounding.trace;
     parsedDecision.action = finalAction;
 
     // The disclosure goes on every text the contact may read: a reply, any draft, and every copilot draft.

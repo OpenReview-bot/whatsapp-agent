@@ -399,3 +399,7 @@ Source code authored in this repository is licensed under the [Mozilla Public Li
 - Modifications to MPL-covered files must be made available under the same license when distributed.
 - Separately developed extensions, plugins, and custom skills may maintain their own licensing terms.
 - See [Licensing and Extensions](docs/LICENSING.md) for details. WhatsApp and Meta trademarks belong to their respective owners.
+
+### Customer-facing BrandBrain knowledge
+
+Customer turns do not share BrandBrain documents by default. To opt in, use the owner-authenticated `PUT /api/persona` endpoint with `persona.consultBeforeReply: true`, `persona.knowledgeMode: "search"` (matching excerpts) or `"direct_read"` (a bounded read), and `persona.customerKnowledgeSources` containing up to 32 `{"sourceId":"…","versionId":"…"}` pairs returned by ingestion. Only explicitly selected current official versions of the same brand are available. Editing or retiring a source stops the old approval from applying. Disable the consult or clear the selections to stop sharing. This is separate from catalog pricing and never authorizes a discount, commercial promise or send. Direct-read does not expose a document-reading MCP tool.

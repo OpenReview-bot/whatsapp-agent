@@ -42,6 +42,10 @@ export const settingsTools: McpToolDefinition[] = [
       if (!updates) {
         throw new Error('Invalid assistant settings: provide valid persona and/or policy objects');
       }
+      if (updates.persona?.consultBeforeReply !== undefined || updates.persona?.knowledgeMode !== undefined ||
+          updates.persona?.customerKnowledgeSources !== undefined) {
+        throw new Error('Customer knowledge sharing must be set in a verified dashboard owner session');
+      }
       const current = ctx.moderatorAgent.getPersona();
       const minDelay = updates.persona?.minTypingDelayMs ?? current.minTypingDelayMs;
       const maxDelay = updates.persona?.maxTypingDelayMs ?? current.maxTypingDelayMs;

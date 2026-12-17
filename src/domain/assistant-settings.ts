@@ -1,7 +1,7 @@
 import { isRecord } from './sqlite-values';
 import { POLICY_RULE_INTENTS } from './moderator-intents';
 import { isConstitution } from './constitution';
-import type { DisclosurePolicy, ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
+import type { CustomerKnowledgeSource, DisclosurePolicy, ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
 
 const bounded = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 const numeric = (value: unknown, min: number, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
@@ -31,6 +31,13 @@ export function isDisclosurePolicy(value: unknown): value is DisclosurePolicy {
     (value.identityQuestion === 'answer_honestly' || value.identityQuestion === 'handoff_to_human');
 }
 
+export function isCustomerKnowledgeSources(value: unknown): value is CustomerKnowledgeSource[] {
+  return Array.isArray(value) && value.length <= 32 && value.every((pair: unknown) =>
+    isRecord(pair) && Object.keys(pair).length === 2 &&
+    typeof pair.sourceId === 'string' && /^[0-9a-f]{64}$/.test(pair.sourceId) &&
+    typeof pair.versionId === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(pair.versionId));
+}
+
 export function isPersonaPatch(value: unknown): value is Partial<ModeratorPersona> {
   if (!isRecord(value)) return false;
   return Object.entries(value).every(([key,v]) => {
@@ -44,6 +51,9 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'disclosure': return isDisclosurePolicy(v);
       case 'reactions': return v === 'on' || v === 'off';
       case 'acknowledgements': return v === 'off' || v === 'reaction_preferred' || v === 'short_text_preferred';
+      case 'knowledgeMode': return v === 'search' || v === 'direct_read';
+      case 'consultBeforeReply': return typeof v === 'boolean';
+      case 'customerKnowledgeSources': return isCustomerKnowledgeSources(v);
       case 'claimGate': return v === 'enforce' || v === 'warn_only';
       case 'registerCheck': return v === 'off' || v === 'report' || v === 'fix';
       case 'charsPerSecond': return numeric(v,1,200) && Number.isInteger(v);

@@ -252,8 +252,11 @@ export async function createFableWhatsAppAgent(options: {
     worldModel: jepaWorldModel,
     mcpClientManager,
     toolRegistry: capabilities.registry,
+    knowledge: capabilities.knowledge,
     brandId: learningBrandId
   });
+
+  capabilities.salesAgent?.setGroundingSettingsProvider(() => moderatorAgent.getPersona());
 
   // One unified model: whatever the owner picks in Settings answers customers, the team and the CEO.
   geminiClient.setUnifiedModel(() => moderatorAgent.getPersona().model);
