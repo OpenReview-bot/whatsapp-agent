@@ -34,6 +34,10 @@ export function decideDueNudge(input: NudgeDueInput): NudgeDisposition {
   if (thread.status !== 'active' || thread.state === 'completed') {
     return { kind: 'withdraw', reason: 'the task is no longer active' };
   }
+  // #305: the employee says it is done and the verifier has it. Asking them where it is would be wrong.
+  if (thread.state === 'awaiting_verification') {
+    return { kind: 'withdraw', reason: 'the claim is waiting for verification' };
+  }
   if (thread.updatedAt !== input.scanRevision) {
     return { kind: 'withdraw', reason: 'the thread changed after the scan' };
   }

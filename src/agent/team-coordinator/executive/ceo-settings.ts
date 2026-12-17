@@ -19,14 +19,15 @@ import { openDatabase } from '../../../persistence/sqlite/datastore';
 import { dataFilePath } from '../../../persistence/sqlite/data-files';
 
 export type ExecutiveExecutionMode = 'approval' | 'direct';
-export type FollowUpThreadState =
-  | 'pending'
-  | 'replied'
-  | 'eta_committed'
-  | 'blocked'
-  | 'sick_snoozed'
-  | 'escalated'
-  | 'completed';
+/** Every state a follow-up thread can hold. One list, so the row mapper cannot drift from the type. */
+export const FOLLOW_UP_THREAD_STATES = [
+  'pending', 'replied', 'eta_committed', 'blocked', 'sick_snoozed', 'escalated',
+  /** #305: the employee says it is done; the verifier has not accepted it yet. */
+  'awaiting_verification',
+  'completed',
+] as const;
+
+export type FollowUpThreadState = (typeof FOLLOW_UP_THREAD_STATES)[number];
 
 export type TeamConflictStatus = 'open' | 'auto_resolved' | 'escalated_to_ceo' | 'resolved';
 
@@ -1181,10 +1182,7 @@ export class CeoExecutiveSettingsStore {
     if (!isRecord(row) || typeof row.chat_id !== 'string' || typeof row.task_summary !== 'string' || typeof row.ceo_chat_id !== 'string') {
       return undefined;
     }
-    const validStates: readonly FollowUpThreadState[] = [
-      'pending', 'replied', 'eta_committed', 'blocked', 'sick_snoozed', 'escalated', 'completed',
-    ];
-    const matchedState = validStates.find((s) => s === row.state);
+    const matchedState = FOLLOW_UP_THREAD_STATES.find((s) => s === row.state);
     const rawState: FollowUpThreadState = matchedState ?? (row.status === 'completed' ? 'completed' : 'pending');
 
     const rawId = typeof row.id === 'string' && row.id

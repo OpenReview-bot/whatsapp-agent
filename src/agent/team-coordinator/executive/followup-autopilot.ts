@@ -125,7 +125,8 @@ export class FollowUpAutopilot {
           for (const snapshot of threads) {
             const thread = this.currentFollowUp(snapshot);
             if (!thread) continue;
-            if (thread.state === 'sick_snoozed' || thread.state === 'escalated' || thread.state === 'completed') continue;
+            // #305: a claim waiting for the verifier is not late work, so it is not nudged.
+            if (thread.state === 'sick_snoozed' || thread.state === 'escalated' || thread.state === 'completed' || thread.state === 'awaiting_verification') continue;
             if (thread.snoozedUntil && nowMs < thread.snoozedUntil) continue;
 
             const rosterMember = this.deps.store.getRosterMemberByChatId(thread.chatId);

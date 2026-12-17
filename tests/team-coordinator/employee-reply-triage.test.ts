@@ -132,7 +132,8 @@ describe('employee reply triage (#306)', () => {
       const file: ChatMessage = { ...message('تمام 👍'), type: 'document' };
       await f.handleRaw(file);
       expect(f.prompts.filter((p) => !p.includes('Write your next WhatsApp message'))).toHaveLength(1);
-      expect(f.store.getFollowUpThread(EMPLOYEE)?.status).toBe('completed');
+      // #305: the file is the evidence, and the claim waits for the CEO's check.
+      expect(f.store.getFollowUpThread(EMPLOYEE)?.state).toBe('awaiting_verification');
     } finally {
       f.store.close();
     }
