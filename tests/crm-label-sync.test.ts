@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { applyLabelSync, parseWhatsAppLabels, planLabelSync, type CrmTagLike } from '../src/crm/label-sync';
+import { reconcileLabels } from '../src/crm/label-reconcile';
 
 const tags = (names: string[]): CrmTagLike[] =>
   names.map((name, index) => ({ id: `tag-${index}`, name, color: '#10b981' }));
@@ -184,5 +185,54 @@ describe('#502 planner defects found in review', () => {
     });
     expect(plan.associate).toEqual([]);
     expect(plan.conflicts.map((conflict) => conflict.code)).toEqual(['duplicate_label_name']);
+  });
+});
+
+function fakeSource(labels: { id: string; name: string }[], memberships: { labelId: string; chatId: string }[]) {
+  return { readLabels: async () => labels, readMemberships: async () => memberships };
+}
+
+const crmTag = (name: string, index = 0) => ({ id: `t${index}`, name, color: '#10b981', createdAt: 0 });
+
+function fakeStore(existingTags: string[] = [], tagsByChat: Record<string, string[]> = {}) {
+  const written = { tags: [] as string[], associations: [] as string[] };
+  const tag = crmTag;
+  return {
+    written,
+    store: {
+      listTags: () => existingTags.map((name, index) => tag(name, index)),
+      getContactTags: (chatId: string) => (tagsByChat[chatId] ?? []).map((name, index) => tag(name, index)),
+      findOrCreateTag: (name: string) => { written.tags.push(name); return tag(name); },
+      addTagToContact: (chatId: string, tagName: string) => { written.associations.push(`${chatId}:${tagName}`); return tag(tagName); },
+    },
+  };
+}
+
+describe('#502 the reconciliation runner', () => {
+  test('reconciles through the source, and a dry run writes nothing', async () => {
+    const { written, store } = fakeStore();
+    const source = fakeSource([{ id: 'L1', name: 'VIP' }], [{ labelId: 'L1', chatId: 'a@s.whatsapp.net' }]);
+    const known = new Set(['a@s.whatsapp.net']);
+    const dry = await reconcileLabels({ source, crmStore: store, knownChats: known }, { dryRun: true });
+    expect(dry).toMatchObject({ tagsCreated: 1, associationsAdded: 1, dryRun: true, labelsRead: 1, membershipsRead: 1 });
+    expect(written).toEqual({ tags: [], associations: [] });
+
+    const applied = await reconcileLabels({ source, crmStore: store, knownChats: known });
+    expect(applied).toMatchObject({ tagsCreated: 1, associationsAdded: 1, dryRun: false });
+    expect(written).toEqual({ tags: ['VIP'], associations: ['a@s.whatsapp.net:VIP'] });
+  });
+
+  test('a membership for a chat outside the known set is reported, never written', async () => {
+    const { written, store } = fakeStore();
+    const source = fakeSource([{ id: 'L1', name: 'VIP' }], [{ labelId: 'L1', chatId: 'stranger@s.whatsapp.net' }]);
+    const result = await reconcileLabels({ source, crmStore: store, knownChats: new Set(['a@s.whatsapp.net']) });
+    expect(result.associationsAdded).toBe(0);
+    expect(result.conflicts).toEqual([{ code: 'unknown_contact', detail: 'stranger@s.whatsapp.net' }]);
+    expect(written.associations).toEqual([]);
+  });
+
+  test('refuses rather than reporting a clean pass when no label source is wired', async () => {
+    const { store } = fakeStore();
+    expect(reconcileLabels({ crmStore: store, knownChats: new Set() })).rejects.toThrow(/No WhatsApp label source/);
   });
 });
