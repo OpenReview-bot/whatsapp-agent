@@ -30,13 +30,15 @@ async function hasTable(db: PGlite, name: string): Promise<boolean> {
 describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
   const table = hasTable;
 
-  test('migrations apply 001 and 002, are idempotent, and refuse a newer schema', async () => {
+  test('migrations apply 001, 002 and 003, are idempotent, and refuse a newer schema', async () => {
     const db = new PGlite();
     const first = await migratePostgres(pgClient(db));
-    expect(first).toEqual({ applied: true, version: 2 });
+    expect(first).toEqual({ applied: true, version: 3 });
     expect(await table(db, 'schema_migrations')).toBe(true);
     expect(await table(db, 'knowledge_chunks')).toBe(true);
     expect(await table(db, 'learning_states')).toBe(true);
+    expect(await table(db, 'webhook_archive')).toBe(true);
+    expect(await table(db, 'webhook_archive_contacts')).toBe(true);
     expect((await migratePostgres(pgClient(db))).applied).toBe(false);
     await db.query('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES (99, 1)');
     const error: unknown = await migratePostgres(pgClient(db)).catch((cause: unknown) => cause);
@@ -51,6 +53,8 @@ describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
     expect(await table(db, 'learning_states')).toBe(false);
     expect((await migratePostgres(pgClient(db))).applied).toBe(true);
     expect(await table(db, 'learning_states')).toBe(true);
+    expect(await table(db, 'webhook_archive')).toBe(true);
+    expect(await table(db, 'webhook_archive_contacts')).toBe(true);
   });
 
   test('learning store round-trips on the migrated schema, including Arabic text', async () => {

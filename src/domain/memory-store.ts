@@ -447,6 +447,10 @@ export class MemoryStore {
     return this.sqlite.getSendLedger();
   }
 
+  getWebhookArchive() {
+    return this.sqlite.getWebhookArchive();
+  }
+
   getInboundJobLedger() {
     return this.sqlite.getInboundJobLedger();
   }

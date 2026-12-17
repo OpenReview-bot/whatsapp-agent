@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
 import { SendLedger } from './send-ledger';
+import { WebhookArchiveStore } from './webhook-archive';
 import { FoldRepository } from './fold-repository';
 import { EntityGraphStore } from './entity-graph';
 import { PredictiveScoreStore } from '../sales/predictive-scorer';
@@ -231,6 +232,7 @@ export class SqliteStore {
   private db: Database;
   private dbPath: string;
   private sendLedger: SendLedger;
+  private webhookArchive: WebhookArchiveStore;
   private inboundJobLedger: InboundJobLedger;
   private foldRepository: FoldRepository;
   private enterpriseMemory: EnterpriseMemoryStore;
@@ -257,6 +259,7 @@ export class SqliteStore {
     try {
       this.init();
       this.sendLedger = new SendLedger(this.db);
+      this.webhookArchive = new WebhookArchiveStore(this.db);
       this.inboundJobLedger = new InboundJobLedger(this.db);
       this.foldRepository = new FoldRepository(this.db);
       this.enterpriseMemory = new EnterpriseMemoryStore(this.db);
@@ -1001,6 +1004,10 @@ export class SqliteStore {
 
   getSendLedger(): SendLedger {
     return this.sendLedger;
+  }
+
+  getWebhookArchive(): WebhookArchiveStore {
+    return this.webhookArchive;
   }
 
   getInboundJobLedger(): InboundJobLedger {

@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 119,
+      "toolListJsonBytes": 47490,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -70,6 +70,9 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_inbound_archive_requeue",
+        "whatsapp_inbound_archive_status",
+        "whatsapp_inbound_job_requeue",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -222,8 +225,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 117,
-      "toolListJsonBytes": 46996,
+      "count": 120,
+      "toolListJsonBytes": 48123,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -286,6 +289,9 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_inbound_archive_requeue",
+        "whatsapp_inbound_archive_status",
+        "whatsapp_inbound_job_requeue",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -352,8 +358,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 117,
-      "toolListJsonBytes": 46996,
+      "count": 120,
+      "toolListJsonBytes": 48123,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -416,6 +422,9 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_inbound_archive_requeue",
+        "whatsapp_inbound_archive_status",
+        "whatsapp_inbound_job_requeue",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -480,8 +489,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 119,
+      "toolListJsonBytes": 47490,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -543,6 +552,9 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_inbound_archive_requeue",
+        "whatsapp_inbound_archive_status",
+        "whatsapp_inbound_job_requeue",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -607,8 +619,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 116,
-      "toolListJsonBytes": 46363,
+      "count": 119,
+      "toolListJsonBytes": 47490,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -670,6 +682,9 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_inbound_archive_requeue",
+        "whatsapp_inbound_archive_status",
+        "whatsapp_inbound_job_requeue",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -3320,6 +3335,108 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_inbound_archive_requeue",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_inbound_archive_requeue",
+        "description": "Requeue a dead or error inbound archive row for replay. The running agent replay sweep re-drives it through the same parser and dispatch; delivery is idempotent by message id.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Archive row ID from whatsapp_inbound_archive_status"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_inbound_archive_status",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_inbound_archive_status",
+        "description": "Inspect inbound durability: raw webhook archive counts (received/accepted/processed/error/dead), replay and drop totals, failed inbound jobs, and recent dead/error rows needing operator action.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "number",
+              "description": "Recent problem rows to include (default 10)"
+            }
+          }
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_inbound_job_requeue",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_inbound_job_requeue",
+        "description": "Requeue a terminally failed inbound job (durable response work for one customer message) with a fresh attempt budget.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Inbound job ID (chatId:messageId) from whatsapp_inbound_archive_status"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_agent_tools",
       "source": {
         "path": "src/mcp/tools/brand-brain.ts",
@@ -5879,6 +5996,9 @@
       "whatsapp_get_usage_summary",
       "whatsapp_get_webhook_deliveries",
       "whatsapp_get_workspace_stats",
+      "whatsapp_inbound_archive_requeue",
+      "whatsapp_inbound_archive_status",
+      "whatsapp_inbound_job_requeue",
       "whatsapp_list_agent_tools",
       "whatsapp_list_api_keys",
       "whatsapp_list_automations",
@@ -5956,6 +6076,9 @@
       "whatsapp_create_tag",
       "whatsapp_create_webhook",
       "whatsapp_funnel_scatter_gather",
+      "whatsapp_inbound_archive_requeue",
+      "whatsapp_inbound_archive_status",
+      "whatsapp_inbound_job_requeue",
       "whatsapp_manage_contact_tags",
       "whatsapp_manage_memory",
       "whatsapp_memory_consolidate",
