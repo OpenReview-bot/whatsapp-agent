@@ -128,3 +128,33 @@ export function pragmaticIntentOf(analysis: {
   if (analysis.recommendedStage === 'lost') return 'soft_exit';
   return 'other';
 }
+
+export interface CustomerReading {
+  trajectory: Trajectory;
+  states: CustomerTurnState[];
+  /** Two lines for the prompt: the latest reading and the shape. Null when nothing was readable. */
+  summary: string | null;
+}
+
+/**
+ * #294: the reading the turn is judged on, computed once so the prompt and the floor see the same
+ * thing. Deterministic and model-free: the states come from the customer's own words.
+ */
+export function readingOf(prior: readonly CustomerTurnInput[], current: CustomerTurnInput): CustomerReading {
+  const states = stateThroughTurn(prior, current);
+  const trajectory = trajectoryOf(states);
+  return { trajectory, states, summary: describeReading(states, trajectory) };
+}
+
+/**
+ * The two lines the prompt gets instead of raw history: what the customer reads as now, and the shape
+ * over the last few turns. Never the customer's own words, so nothing is quoted into a place that
+ * does not already quote it.
+ */
+export function describeReading(states: readonly CustomerTurnState[], trajectory: Trajectory): string | null {
+  const latest = states.toReversed().find((state) => state.affect !== 'neutral');
+  if (!latest) return null;
+  const evidence = latest.evidence.slice(0, 3).join(', ');
+  const first = `حالة العميل الآن: ${latest.affect} (شدة ${latest.intensity})${evidence ? ` بسبب ${evidence}` : ''}.`;
+  return `${first}\nاتجاه المحادثة على آخر ${Math.min(states.length, TRAJECTORY_WINDOW)} رسائل: ${trajectory}.`;
+}
