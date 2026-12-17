@@ -571,6 +571,7 @@ export function getFablePatchJsonSchema(): Record<string, unknown> {
               maxTypingDelayMs: { type: 'integer', minimum: 0, maximum: 60000 },
               reactions: { enum: ['on', 'off'] },
               acknowledgements: { enum: ['off', 'reaction_preferred', 'short_text_preferred'] },
+              constitution: { type: 'array', items: { type: 'string', maxLength: 200 }, maxItems: 7 },
             },
           },
           policy: {
