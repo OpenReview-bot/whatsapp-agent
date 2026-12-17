@@ -109,14 +109,23 @@ export interface AutomationStandDownTrace {
   handoffNote: string;
 }
 
-export interface DraftHold {
-  kind: 'automation_standdown';
-  reason: 'automation_already_replied' | 'automation_dispatch_unknown';
-  disposition: 'dispatched' | 'unknown';
-  ruleIds: string[];
-  heldAt: number;
-  handoffNote: string;
-}
+export type DraftHold =
+  | {
+    kind: 'automation_standdown';
+    reason: 'automation_already_replied' | 'automation_dispatch_unknown';
+    disposition: 'dispatched' | 'unknown';
+    ruleIds: string[];
+    heldAt: number;
+    handoffNote: string;
+  }
+  | {
+    kind: 'reply_cap';
+    reason: 'autopilot_reply_cap';
+    used: number;
+    cap: number;
+    heldAt: number;
+    handoffNote: string;
+  };
 
 export interface AgentDecision {
   action: 'reply' | 'draft' | 'ignore' | 'human' | 'act';

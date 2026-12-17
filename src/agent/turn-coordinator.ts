@@ -1,5 +1,6 @@
 import { describeError } from '../observability/safe-log';
 import { automationSignalFromLegacy, planStandDown } from './automation-standdown';
+import { countAutopilotSinceReset, planReplyCapHold, REPLY_CAP_LEDGER_WINDOW_MS, type ReplyCapFacts } from './reply-cap';
 import type {AgentDecision, AgentDraft, AutomationTurnSignal, ChatMessage} from '../domain/types';
 import type {ModeratorAgent} from '../ai/moderator-agent';
 import type {MemoryStore} from '../domain/memory-store';
@@ -15,7 +16,11 @@ type DecisionResult=Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>
 type CoordinatorDependencies={
   moderator:Pick<ModeratorAgent,'processInboundMessage'>;
   /** saveDraft keeps a held reply for the owner; without it a held reply is only dropped. */
-  memory:Pick<MemoryStore,'getChat'>&Partial<Pick<MemoryStore,'saveDraft'|'getDraft'|'setDraftHold'|'expireHeldDraftsForChat'>>;
+  memory:Pick<MemoryStore,'getChat'>&Partial<Pick<MemoryStore,'saveDraft'|'getDraft'|'setDraftHold'|'expireHeldDraftsForChat'>>
+  /** #416: only the per-chat ledger read the cap needs, so a stub is enough in tests. */
+  &Partial<{getSendLedger:()=>{recentNetworkStarts:(chatId:string,sinceMs:number)=>ReadonlyArray<{intent:{sourceKind:string;createdAt:number}}>}}>;
+  /** #416: owner setting, 0 or absent turns the cap off, which is the default. */
+  autopilotReplyCap?:number;
   operator:Pick<AutonomousOperator,'resolve'>;
   /** Explicit owner opt-in supplied by createInboundPlanner. */
   planner?:Pick<InboundPlanner,'process'>;
@@ -126,7 +131,8 @@ export class AgentTurnCoordinator {
         // Non-executive or failed parse falls through to normal chat handling.
       }
     }
-    return this.standDownAfterAutomation(message, await this.processCustomerTurn(message, burstSize), automation);
+    const settled = this.standDownAfterAutomation(message, await this.processCustomerTurn(message, burstSize), automation);
+    return this.capReply(message, settled);
   }
   /**
    * #415: deterministic automation output wins the turn. The moderator stands down only
@@ -178,6 +184,45 @@ export class AgentTurnCoordinator {
       this.deps.memory.saveDraft(plan.draft);
     }catch(err:unknown){
       logEvent('warn','automation_standdown_draft_save_failed',{error:describeError(err)});
+      return {decision:plan.decision,shouldSendImmediately:false};
+    }
+    return {decision:plan.decision,draftCreated:plan.draft,shouldSendImmediately:false};
+  }
+  /**
+   * #416: when the owner set a cap and this conversation has used it up, the reply becomes a held
+   * draft with a deterministic handoff note instead of going out. The count comes from the send
+   * ledger, so it reflects what actually left and survives a restart.
+   */
+  private capReply(message:ChatMessage,result:DecisionResult):DecisionResult{
+    const cap=this.deps.autopilotReplyCap??0;
+    if(!Number.isFinite(cap)||cap<=0||!result.shouldSendImmediately)return result;
+    let facts:ReplyCapFacts={cap,used:0};
+    try{
+      const ledger=this.deps.memory.getSendLedger?.();
+      if(ledger){
+        const rows=ledger.recentNetworkStarts(message.chatId,Date.now()-REPLY_CAP_LEDGER_WINDOW_MS);
+        facts={cap,used:countAutopilotSinceReset(rows.map((row)=>row.intent))};
+      }
+    }catch(err:unknown){
+      // The cap fails closed only when it can prove the count; an unreadable ledger never blocks a reply.
+      logEvent('warn','reply_cap_ledger_unavailable',{error:describeError(err)});
+      return result;
+    }
+    const plan=planReplyCapHold(message,result,facts,Date.now());
+    if(plan.kind==='pass')return result;
+    logEvent('info','autopilot_reply_cap_held',{chat:hashChatId(message.chatId),used:facts.used,cap:facts.cap});
+    if(!this.deps.memory.saveDraft)return {decision:plan.decision,shouldSendImmediately:false};
+    const existing=this.deps.memory.getDraft?.(plan.draft.id);
+    if(existing){
+      if(existing.status==='pending')return {decision:plan.decision,draftCreated:existing,shouldSendImmediately:false};
+      logEvent('warn','reply_cap_draft_not_resurrected',{draft:plan.draft.id,status:existing.status});
+      return {decision:plan.decision,shouldSendImmediately:false};
+    }
+    try{
+      this.deps.memory.expireHeldDraftsForChat?.(message.chatId,plan.draft.id);
+      this.deps.memory.saveDraft(plan.draft);
+    }catch(err:unknown){
+      logEvent('warn','reply_cap_draft_save_failed',{error:describeError(err)});
       return {decision:plan.decision,shouldSendImmediately:false};
     }
     return {decision:plan.decision,draftCreated:plan.draft,shouldSendImmediately:false};
