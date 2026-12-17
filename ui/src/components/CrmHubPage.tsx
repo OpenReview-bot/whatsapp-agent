@@ -161,7 +161,11 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
     if (!csvText.trim()) return;
     void runAction(async () => {
       const result = await crmApi.importContactsCsv(csvText);
-      setNotice(tr(`تم استيراد ${result.imported} جهة اتصال (تخطي ${result.skipped}).`, `Imported ${result.imported} contacts (${result.skipped} skipped).`));
+      const duplicateCount = result.duplicates?.length ?? 0;
+      setNotice(tr(
+        `تم استيراد ${result.imported} جهة اتصال، وتخطي ${result.skipped} صف غير صالح و${duplicateCount} صف مكرر.`,
+        `Imported ${result.imported} contacts; skipped ${result.skipped} invalid and ${duplicateCount} duplicate rows.`,
+      ));
       setCsvImportOpen(false);
       setCsvText('');
     }, tr('فشل استيراد CSV. تحقق من الملف.', 'CSV import failed. Check the file.'));
