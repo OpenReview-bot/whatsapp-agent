@@ -30,20 +30,38 @@ async function hasTable(db: PGlite, name: string): Promise<boolean> {
 describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
   const table = hasTable;
 
-  test('migrations apply 001, 002 and 003, are idempotent, and refuse a newer schema', async () => {
+  test('migrations apply 001 to 004, are idempotent, and refuse a newer schema', async () => {
     const db = new PGlite();
     const first = await migratePostgres(pgClient(db));
-    expect(first).toEqual({ applied: true, version: 3 });
+    expect(first).toEqual({ applied: true, version: 4 });
     expect(await table(db, 'schema_migrations')).toBe(true);
     expect(await table(db, 'knowledge_chunks')).toBe(true);
     expect(await table(db, 'learning_states')).toBe(true);
     expect(await table(db, 'webhook_archive')).toBe(true);
     expect(await table(db, 'webhook_archive_contacts')).toBe(true);
+    expect(await table(db, 'idempotency_receipts')).toBe(true);
     expect((await migratePostgres(pgClient(db))).applied).toBe(false);
     await db.query('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES (99, 1)');
     const error: unknown = await migratePostgres(pgClient(db)).catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(Error);
     expect(error).toHaveProperty('message', expect.stringContaining('newer'));
+  });
+
+  test('a version 3 archive database upgrades without replacing archive tables', async () => {
+    const db = new PGlite();
+    try {
+      await migratePostgres(pgClient(db));
+      await db.exec('DROP TABLE wa_agent.idempotency_receipts; DELETE FROM wa_agent.schema_migrations WHERE version = 4');
+      expect(await table(db, 'webhook_archive')).toBe(true);
+      expect(await table(db, 'idempotency_receipts')).toBe(false);
+      expect(await migratePostgres(pgClient(db))).toEqual({ applied: true, version: 4 });
+      expect(await table(db, 'webhook_archive')).toBe(true);
+      expect(await table(db, 'webhook_archive_contacts')).toBe(true);
+      expect(await table(db, 'idempotency_receipts')).toBe(true);
+      expect((await migratePostgres(pgClient(db))).applied).toBe(false);
+    } finally {
+      await db.close();
+    }
   });
 
   test('a database already at version 1 upgrades to add the learning tables', async () => {
