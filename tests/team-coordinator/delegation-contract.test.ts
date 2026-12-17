@@ -181,7 +181,11 @@ describe('#304 the contract is captured when the CEO delegates', () => {
       await handler.tryHandle(message);
       const threads = store.listFollowUpThreadsForChat('201111104875@s.whatsapp.net');
       expect(threads).toHaveLength(1);
-      expect(sent).toHaveLength(1);
+      // #304: the CEO's message, then the contract as its own system message - never merged.
+      expect(sent).toHaveLength(2);
+      expect(sent[0]?.text).toBe('سلميني العرض النهائي يوم الخميس');
+      expect(sent[1]?.text).toContain('من النظام');
+      expect(sent[1]?.text).toContain('كل الـ١٢ سلايد كاملة');
       expect(threads[0]?.contract).toMatchObject({
         deliverable: 'العرض النهائي PDF', doneWhen: ['كل الـ١٢ سلايد كاملة', 'الأرقام مطابقة لفاينانس'],
         dueAt: null, authority: 'needs_ceo_approval', scopeNotes: null, checkInEveryMinutes: null,

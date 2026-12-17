@@ -670,12 +670,17 @@ export class SendIntentService {
       jid: draft.chatId
     });
     const replyText = text?.trim() || draft.proposedReply;
+    const requiredBriefing = draft.executive?.requiredBriefing;
+    if (requiredBriefing !== undefined &&
+        (!requiredBriefing || asVoice || replyText.length > 4096 || !replyText.endsWith(`\n\n${requiredBriefing}`))) {
+      return { created: false };
+    }
     if (draft.hold?.kind === 'reply_cap' && !text?.trim()) {
       return { created: false };
     }
     // Text drafts go out as the same WhatsApp bubbles an autopilot reply would ("|||" markers,
     // paragraphs, long replies); a voice note carries the whole reply as one recording.
-    const parts = asVoice ? undefined : draftSplitter.split(replyText);
+    const parts = asVoice || requiredBriefing !== undefined ? undefined : draftSplitter.split(replyText);
     const claim = this.options.memoryStore.getSendLedger().approveDraft(
       draftId, replyText, policyRevision, Date.now(),
       asVoice ? 'voice' : 'text', recipientBinding, parts

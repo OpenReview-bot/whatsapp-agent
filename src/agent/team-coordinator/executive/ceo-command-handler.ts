@@ -4,6 +4,7 @@ import type { MemoryStore } from '../../../domain/memory-store';
 import type { ChatMessage } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
 import { isRecord } from '../../../domain/sqlite-values';
+import { contractBriefingLogicalId, renderContractBriefing } from './contract-briefing';
 import { describeRosterMember, firstIntervalMinutes, normalizePhoneDigits, type CeoExecutiveSettingsStore, type CeoFollowUpThread, type DelegationContract, type FollowUpThreadState } from './ceo-settings';
 import { classifyEmployeeReply, type ClassifiedEmployeeReply } from './reply-classifier';
 import { isAcknowledgementOnly, messagesCeoNow, routeEmployeeReply, type ReplyRouting, type ReplyRoutingReason } from './reply-triage';
@@ -530,19 +531,28 @@ export class CeoCommandHandler {
       });
     }
 
+    const contract = settings.ceoPhone && message.chatId === `${settings.ceoPhone}@s.whatsapp.net` &&
+      /^\d+(?::\d+)?@s\.whatsapp\.net$/.test(message.sender)
+      ? parseDelegationFields(message.text)
+      : undefined;
     if (settings.executionMode === 'approval') {
+      const briefing = contract ? renderContractBriefing(contract, {
+        locale: settings.messageLocale, timeZone: settings.timeZone,
+      }) : undefined;
+      const preview = briefing ? `${messageToSend}\n\n${briefing}` : messageToSend;
+      if (briefing && preview.length > 4096) return buildReplyDecision('الرسالة وشروط المهمة أطول من المسموح. قصّر الرسالة قبل مراجعتها.');
       const draftId = `ceo_draft_${crypto.randomUUID()}`;
       saveExecutiveDraft(this.deps, {
         id: draftId,
         chatId: targetChatId,
         incomingMessageId: message.id,
         incomingText: `[أمر CEO]: ${message.text}`,
-        proposedReply: messageToSend,
+        proposedReply: preview,
         reasoning: `طلب متابعة من الـ CEO إلى ${employeeLabel} (وضع الموافقة)`,
         confidence: 1,
         createdAt: Date.now(),
-        sendAsVoiceNote: Boolean(parsed.sendAsVoiceNote),
-      }, 'command');
+        sendAsVoiceNote: !briefing && Boolean(parsed.sendAsVoiceNote),
+      }, 'command', briefing);
       this.deps.store.savePendingCommand({
         draftId,
         chatId: targetChatId,
@@ -551,20 +561,16 @@ export class CeoCommandHandler {
         ceoChatId: message.chatId,
         // #304: the contract is read from the CEO's own message now, so approval mode does not lose
         // it between the draft and the follow-up that starts when the draft is approved.
-        contract: parseDelegationFields(message.text),
+        contract,
       });
 
       return buildReplyDecision(
-        `📝 جهّزت مسودة ${parsed.sendAsVoiceNote ? 'الفويس نوت' : 'الرسالة'} لـ ${employeeLabel} في وضع الموافقة (Approval Mode):\n\n"${messageToSend}"\n\nتقدر تعتمدها من الداشبورد (أو تحول الوضع لـ Direct عشان أبعت علطول). التتبع هيبدأ أول ما المسودة تتبعت.`
+        `📝 جهّزت مسودة ${!briefing && parsed.sendAsVoiceNote ? 'الفويس نوت' : 'الرسالة'} لـ ${employeeLabel} في وضع الموافقة (Approval Mode):\n\n"${preview}"\n\nتقدر تعتمدها من الداشبورد (أو تحول الوضع لـ Direct عشان أبعت علطول). التتبع هيبدأ أول ما المسودة تتبعت.`
       );
     }
 
     const asVoice = Boolean(parsed.sendAsVoiceNote && this.deps.sendDirectVoiceMessage);
     const commandId = `command:${message.chatId}:${message.id}`;
-    const contract = settings.ceoPhone && message.chatId === `${settings.ceoPhone}@s.whatsapp.net` &&
-      /^\d+(?::\d+)?@s\.whatsapp\.net$/.test(message.sender)
-      ? parseDelegationFields(message.text)
-      : undefined;
     const delegated = this.deps.store.getFollowUpThreadByTaskKey(commandId);
     if (delegated) return buildReplyDecision('المهمة دي اتبعتت ومتسجلة للمتابعة بالفعل.');
     try {
@@ -579,8 +585,17 @@ export class CeoCommandHandler {
     }
     try {
       const task = { chatId: targetChatId, employeeName: resolvedName ?? null, taskSummary, ceoChatId: message.chatId };
-      if (contract) this.deps.store.recordDirectDelegation({ ...task, commandId, contract });
-      else this.deps.store.upsertFollowUpThread(task);
+      if (contract) {
+        try {
+          await this.deps.sendDirectMessage(targetChatId, renderContractBriefing(contract, {
+            locale: settings.messageLocale, timeZone: settings.timeZone,
+          }), contractBriefingLogicalId(targetChatId, commandId, contract.revision));
+        } catch (err) {
+          logEvent('warn', 'executive_contract_briefing_failed', { error: describeErrorDetail(err) });
+          return buildReplyDecision(`الرسالة الأساسية لـ ${employeeLabel} اتبعتت، لكن إرسال تفاصيل المهمة المنفصلة مش مؤكد. المتابعة لسه ما بدأتش؛ اتأكد من المحادثة قبل إعادة الإرسال.`);
+        }
+        this.deps.store.recordDirectDelegation({ ...task, commandId, contract });
+      } else this.deps.store.upsertFollowUpThread(task);
     } catch (err) {
       logEvent('warn', 'executive_followup_not_recorded', { error: describeErrorDetail(err) });
       return buildReplyDecision(`الرسالة لـ ${employeeLabel} اتبعتت، لكن ما قدرتش أسجل المتابعة.`);
