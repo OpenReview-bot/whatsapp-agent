@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { Hono } from 'hono';
+import { registerOwnerPromptRoutes } from '../src/prompts/routes';
 import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -147,6 +149,40 @@ describe('#459 the publish gate and the pointer', () => {
       expect(() => s.createVersion({ scopeId: SCOPE, layer: 'tenant', content: 'x' })).not.toThrow();
       const version: PromptVersion = s.createVersion({ scopeId: SCOPE, layer: 'tenant', content: 'y' });
       expect((await runPublishGate({ version })).ok).toBe(true);
+    } finally {
+      s.close();
+    }
+  });
+});
+
+describe('#459 the read-only prompt route', () => {
+  test('reports the composed prompt and its layers for an owner, and refuses everyone else', async () => {
+    const s = store();
+    try {
+      const tenant = s.createVersion({ scopeId: SCOPE, layer: 'tenant', content: 'tenant rules' });
+      await publishVersion(s, { versionId: tenant.id });
+      const app = new Hono();
+      registerOwnerPromptRoutes(app, { store: s }, (context) => context.req.header('x-owner') === 'yes');
+
+      const owner = await app.request(`/api/prompts/${SCOPE}/composed`, { headers: { 'x-owner': 'yes' } });
+      expect(owner.status).toBe(200);
+      const body: unknown = await owner.json();
+      expect(JSON.stringify(body)).toContain('tenant rules');
+      expect(JSON.stringify(body)).toContain('"unpublished":["platform","campaign"]');
+
+      expect((await app.request(`/api/prompts/${SCOPE}/composed`)).status).toBe(403);
+    } finally {
+      s.close();
+    }
+  });
+
+  test('a blank scope is refused rather than composing nothing', async () => {
+    const s = store();
+    try {
+      const app = new Hono();
+      registerOwnerPromptRoutes(app, { store: s }, () => true);
+      const response = await app.request('/api/prompts/%20/composed');
+      expect(response.status).toBe(400);
     } finally {
       s.close();
     }
