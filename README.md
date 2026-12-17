@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 122 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 126 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
 - **Persistence, security and migration**: Chat, draft and capability runtime stores use SQLite WAL with sandboxed `DATA_DIR` test isolation. Hardened dashboard security headers (`CSP`, `HSTS`, `X-Frame-Options`), login failure rate-limiting, structured safe runtime logging, and PostgreSQL migration tooling. See [Implementation status](docs/IMPLEMENTATION_STATUS.md).
@@ -133,11 +133,11 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 122 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 126 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 | Tool | Parameters | Description |
 |---|---|---|
-| `whatsapp_list_chats` | `limit?: number`, `unreadOnly?: boolean` | List recent WhatsApp chats, contacts, unread message counts, and current agent modes. |
+| `whatsapp_list_chats` | `limit?: number`, `unreadOnly?: boolean`, `status?: string`, `assignee?: string`, `unassigned?: boolean`, `needsAttention?: boolean` | List recent WhatsApp chats, contacts, unread message counts, current agent modes, and conversation lifecycle state (status, assignee, first-response times). |
 | `whatsapp_get_messages` | `chatId: string`, `limit?: number` | Retrieve conversation history for a specific WhatsApp chat, including message text, timestamps, and voice note transcriptions. |
 | `whatsapp_search_chat_memory` | `chatId: string`, `query: string`, `limit?: number` | Search a single WhatsApp chat in raw messages and summarized historical folds. |
 | `whatsapp_search_enterprise_memory` | `scopeId: string`, `query: string`, `scope?: string`, `limit?: number` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. |
@@ -154,6 +154,10 @@ The MCP server exposes 122 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_inbound_archive_requeue` | `id: string` | Requeue a dead or error inbound archive row for replay through the same parser and dispatch; delivery is idempotent by message id. |
 | `whatsapp_inbound_job_requeue` | `id: string` | Requeue a terminally failed inbound job with a fresh attempt budget. |
 | `whatsapp_set_chat_mode` | `chatId: string`, `mode: string` | Set the agent operation mode for a specific chat: autopilot (AI replies automatically), copilot (AI prepares drafts for human approval), or human (AI disabled). |
+| `whatsapp_set_conversation_status` | `chatId: string`, `status: string` | Set a conversation lifecycle status: open (needs handling), pending (parked, still handled), or resolved (done; a new customer message reopens it). Status is independent of agent mode. |
+| `whatsapp_assign_conversation` | `chatId: string`, `assignee?: string` | Assign a conversation to the owner or a roster member (team-coordinator member id). Omit assignee or pass null to unassign. |
+| `whatsapp_get_conversation_metrics` | *(none)* | Conversation lifecycle metrics: counts by status, unassigned/needs-attention totals, reopens, conversations awaiting a first response, and average/median first-response and first-human-response times. |
+| `whatsapp_get_conversation_lifecycle` | `chatId: string`, `limit?: number` | Lifecycle state and audit trail (status changes, assignments, reopens, first inbound/response) for one conversation. |
 | `whatsapp_approve_draft` | `draftId: string`, `editedText?: string` | Approve and send a pending AI moderator draft reply to the contact. |
 | `whatsapp_manage_memory` | `chatId: string`, `action: string`, `content?: string`, `index?: number` | Manage explicit contact facts, preferences, and long-term memory (save, list, delete by index, or clear). Intercepts and rejects credentials. |
 | `whatsapp_set_chat_style` | `chatId: string`, `style: string` | Configure conversational persona and tone for a specific contact: professional, casual, playful, assertive, or empathetic. |

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { readSqlRow } from '../src/persistence/postgres/sql-values';
+import { PGlite } from '@electric-sql/pglite';
+import { readSqlRow, readSqlRows } from '../src/persistence/postgres/sql-values';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,9 +35,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(21);
+    expect(SQLITE_TABLES).toHaveLength(22);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(21);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(22);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -48,7 +49,7 @@ describe('PostgreSQL migration contract', () => {
 
   test('requires explicit brand ownership for legacy chat tables', () => {
     expect(SQLITE_TABLES.filter(t => t.addLegacyBrand).map(t => t.table).toSorted())
-      .toEqual(['chats', 'contact_dossiers', 'drafts', 'messages', 'webhook_archive', 'webhook_archive_contacts']);
+      .toEqual(['chats', 'contact_dossiers', 'conversation_lifecycle_events', 'drafts', 'messages', 'webhook_archive', 'webhook_archive_contacts']);
     fixture(root => {
       expect(() => inspectSqliteSources({ dataDir: root, legacyBrand: '' })).toThrow(/brand/i);
     });
@@ -99,6 +100,43 @@ describe('PostgreSQL migration contract', () => {
       expect(getImportFingerprint(first)).toBe(getImportFingerprint(second));
       expect(() => inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-2' })).not.toThrow();
       expect(getImportFingerprint(first)).not.toBe(getImportFingerprint(inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-2' })));
+    });
+  });
+
+  test('imports a pre-lifecycle SQLite chat with defaults and an empty audit log', async () => {
+    await asyncFixture(async root => {
+      const sqlite = new Database(join(root, 'fable_whatsapp.db'));
+      try {
+        for (const spec of SQLITE_TABLES.filter(t => t.databaseFile === 'fable_whatsapp.db' && t.table !== 'conversation_lifecycle_events')) {
+          const columns = spec.table === 'chats' ? spec.columns.slice(0, 10) : spec.columns;
+          sqlite.run(`CREATE TABLE ${spec.table} (${columns.join(',')})`);
+        }
+        sqlite.run("INSERT INTO chats (id, name, unread_count, is_group, agent_mode) VALUES ('legacy', 'Legacy', 0, 0, 'human')");
+        sqlite.run("INSERT INTO transport_health (id, state, state_changed_at) VALUES (1, 'disconnected', 7)");
+      } finally {
+        sqlite.close();
+      }
+      const pg = new PGlite();
+      try {
+        const result = await importSqliteToPostgres({
+          dataDir: root, legacyBrand: 'legacy-shop', apply: true,
+          client: { begin: cb => pg.transaction(tx => cb({ unsafe: async (sql, params) => readSqlRows((await tx.query(sql, params)).rows) })) },
+        });
+        expect(result.applied).toBe(true);
+        expect(result.manifest.tables.find(t => t.table === 'conversation_lifecycle_events')?.count).toBe(0);
+        const row = await pg.query('SELECT id, brand_id, conversation_status, reopen_count, lifecycle_version FROM wa_agent.chats');
+        expect(row.rows).toEqual([{ id: 'legacy', brand_id: 'legacy-shop', conversation_status: 'open', reopen_count: 0, lifecycle_version: 0 }]);
+        expect((await pg.query('SELECT id, state FROM wa_agent.transport_health')).rows).toEqual([{ id: 1, state: 'disconnected' }]);
+        const partial = new Database(join(root, 'fable_whatsapp.db'));
+        try {
+          partial.run("ALTER TABLE chats ADD COLUMN conversation_status TEXT NOT NULL DEFAULT 'open'");
+        } finally {
+          partial.close();
+        }
+        expect(() => inspectSqliteSources({ dataDir: root, legacyBrand: 'legacy-shop' })).toThrow(/Missing expected SQLite table .*conversation_lifecycle_events/);
+      } finally {
+        await pg.close();
+      }
     });
   });
 
@@ -325,7 +363,7 @@ class FakePg {
   }
 }
 
-test('offline import verifies all 21 tables and records a single successful fingerprint', async () => {
+test('offline import verifies all 22 tables and records a single successful fingerprint', async () => {
   await asyncFixture(async root => {
     const db = new Database(join(root, 'agent-quality.sqlite'));
     db.run('CREATE TABLE agent_evaluations(brand_id TEXT,scenario_id TEXT,intent TEXT,resolved INTEGER,supported INTEGER,missing_source TEXT,question_hash TEXT,created_at INTEGER)');
@@ -347,7 +385,8 @@ test('offline import verifies all 21 tables and records a single successful fing
 test('offline import carries idempotency receipts so the replay window survives cutover (#454)', async () => {
   await asyncFixture(async root => {
     const db = new Database(join(root, 'fable_whatsapp.db'));
-    db.run('CREATE TABLE chats(id TEXT,name TEXT,phone_number TEXT,unread_count INTEGER,last_message TEXT,last_timestamp INTEGER,is_group INTEGER,agent_mode TEXT,avatar_url TEXT)');
+    db.run("CREATE TABLE chats(id TEXT,name TEXT,phone_number TEXT,unread_count INTEGER,last_message TEXT,last_timestamp INTEGER,is_group INTEGER,agent_mode TEXT,avatar_url TEXT,group_policy TEXT,conversation_status TEXT DEFAULT 'open',assignee TEXT,status_changed_at INTEGER,resolved_at INTEGER,reopened_at INTEGER,reopen_count INTEGER,lifecycle_version INTEGER,first_inbound_at INTEGER,first_response_at INTEGER,first_response_kind TEXT,first_human_response_at INTEGER)");
+    db.run('CREATE TABLE conversation_lifecycle_events(id TEXT,chat_id TEXT,kind TEXT,from_status TEXT,to_status TEXT,assignee TEXT,actor TEXT,created_at INTEGER)');
     db.run('CREATE TABLE messages(id TEXT,chat_id TEXT,sender TEXT,sender_name TEXT,text TEXT,timestamp INTEGER,is_from_me INTEGER,type TEXT,reply_to_id TEXT,quoted_json TEXT,reactions_json TEXT,transcription TEXT,status TEXT)');
     db.run('CREATE TABLE contact_dossiers(chat_id TEXT,name TEXT,phone TEXT,stage TEXT,facts_json TEXT,commitments_json TEXT,preferred_tone TEXT,notes TEXT,updated_at INTEGER)');
     db.run('CREATE TABLE drafts(id TEXT,chat_id TEXT,incoming_message_id TEXT,incoming_text TEXT,proposed_reply TEXT,reasoning TEXT,confidence REAL,status TEXT,created_at INTEGER)');

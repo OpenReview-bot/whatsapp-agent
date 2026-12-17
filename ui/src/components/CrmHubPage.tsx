@@ -19,7 +19,12 @@ const STAGE_LABELS: Record<ContactStage, { ar: string; en: string }> = {
   archived: { ar: 'مؤرشف', en: 'Archived' },
 };
 const AVAILABLE_SCOPES = ['contacts:read', 'contacts:write', 'conversations:read', 'messages:read', 'messages:send', 'quick_replies:manage', 'automations:manage', 'webhooks:manage'];
-const AVAILABLE_EVENTS = ['message.received', 'message.sent', 'contact.created', 'contact.stage_changed', 'contact.tagged', 'automation.triggered'];
+const AVAILABLE_EVENTS = ['message.received', 'message.sent', 'contact.created', 'contact.stage_changed', 'contact.tagged', 'automation.triggered', 'conversation.status_changed', 'conversation.assigned', 'conversation.reopened'];
+
+function formatDurationMinutes(ms?: number): string {
+  if (ms === undefined) return '—';
+  return ms < 60000 ? `${Math.max(1, Math.round(ms / 1000))}s` : `${Math.round(ms / 60000)}m`;
+}
 
 function useCrmResource<T>(enabled: boolean, load: () => Promise<T>, revision: number) {
   const [result, setResult] = useState<{ load: () => Promise<T>; revision: number; data: T | null; error: boolean } | null>(null);
@@ -245,6 +250,13 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
 
         <TabsContent value="contacts" className="crm-panel">
           <div className="crm-section-heading"><div><h2>{tr('جهات الاتصال', 'Contacts')}</h2><p>{overview.data ? tr(`${overview.data.overview.totalContacts} جهة اتصال إجمالًا`, `${overview.data.overview.totalContacts} total contacts`) : tr('متابعة مراحل العملاء والوسوم.', 'Track customer stages and tags.')}</p></div><div className="crm-actions"><a className="crm-button" href={crmApi.exportContactsCsvUrl()}><Download size={16}/>{tr('تصدير الكل', 'Export all')}</a><button type="button" className="crm-button crm-primary" onClick={() => setCsvImportOpen(value => !value)} aria-expanded={csvImportOpen} aria-controls="crm-csv-import"><Upload size={16}/>{tr('استيراد CSV', 'Import CSV')}</button></div></div>
+          {overview.data?.overview.conversations && (() => {
+            const c = overview.data.overview.conversations;
+            return <output className="crm-state">{tr(
+              `المحادثات: ${c.statusCounts.open} مفتوحة · ${c.statusCounts.pending} معلّقة · ${c.statusCounts.resolved} مقفولة · ${c.awaitingFirstResponse} بانتظار أول رد · وسيط أول رد ${formatDurationMinutes(c.firstResponse.medianMs)}`,
+              `Conversations: ${c.statusCounts.open} open · ${c.statusCounts.pending} pending · ${c.statusCounts.resolved} resolved · ${c.awaitingFirstResponse} awaiting first response · median first response ${formatDurationMinutes(c.firstResponse.medianMs)}`,
+            )}</output>;
+          })()}
           {csvImportOpen && <form id="crm-csv-import" className="crm-form" onSubmit={importCsv}><h3>{tr('استيراد جهات الاتصال', 'Import contacts')}</h3><fieldset disabled={busy}><Field wide label={tr('محتوى CSV', 'CSV content')} hint={tr('الأعمدة: رقم الهاتف، الاسم، المرحلة، الوسوم.', 'Columns: phone, name, stage, tags.')}><textarea rows={5} dir="ltr" value={csvText} onChange={e => setCsvText(e.target.value)} placeholder="phone,name,stage,tags" className="crm-mono" required/></Field><div className="crm-actions"><button type="submit" className="crm-button crm-primary" disabled={!csvText.trim()}>{tr('تنفيذ الاستيراد', 'Import contacts')}</button><button type="button" className="crm-button" onClick={() => { setCsvImportOpen(false); setCsvText(''); }}>{tr('إلغاء', 'Cancel')}</button></div></fieldset></form>}
           <div className="crm-filters">
             <Field label={tr('بحث في جهات الاتصال', 'Search contacts')}><div className="crm-search"><Search size={16}/><input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder={tr('الاسم أو الرقم', 'Name or phone')}/></div></Field>

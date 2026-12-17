@@ -1,4 +1,4 @@
-import type { AgentMode, ContactStage } from '../domain/types';
+import type { AgentMode, ContactStage, ConversationMetrics } from '../domain/types';
 
 export type AutomationTrigger =
   | { type: 'keyword_contains'; keywords: string[]; caseSensitive?: boolean }
@@ -76,6 +76,10 @@ export const WEBHOOK_EVENTS = [
   'contact.stage_changed',
   'contact.tagged',
   'automation.triggered',
+  // #419: conversation lifecycle transitions.
+  'conversation.status_changed',
+  'conversation.assigned',
+  'conversation.reopened',
 ] as const;
 
 export type WebhookEventName = (typeof WEBHOOK_EVENTS)[number];
@@ -157,4 +161,6 @@ export interface CrmOverview {
     pending: number;
     dead: number;
   };
+  /** #419: conversation lifecycle counts and first-response aggregates. */
+  conversations?: ConversationMetrics;
 }
