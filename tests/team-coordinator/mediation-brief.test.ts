@@ -91,7 +91,10 @@ describe('#295 the mediation brief', () => {
         legacy.exec(`
           ALTER TABLE team_conflicts DROP COLUMN brief_stage;
           ALTER TABLE team_conflicts DROP COLUMN brief_json;
-          DELETE FROM schema_migrations WHERE store='executive' AND version=12;
+          ALTER TABLE ceo_pending_commands DROP COLUMN contract_json;
+          -- A file from before the brief migration has no row at or above 12; the runner works from
+          -- the highest version, so leaving a higher one behind would mean 12 never runs again.
+          DELETE FROM schema_migrations WHERE store='executive' AND version >= 12;
         `);
       } finally {
         legacy.close();
@@ -103,7 +106,8 @@ describe('#295 the mediation brief', () => {
         expect(upgraded.getFollowUpThread(task.id)?.contract?.deliverable).toBe('deck PDF');
         const current = openDatabase(path);
         try {
-          expect(readSchemaVersions(current)).toContainEqual({ store: 'executive', version: 12 });
+          // The store's version only moves forward; what this test proves is that the brief migration ran.
+          expect(readSchemaVersions(current).find((entry) => entry.store === 'executive')?.version ?? 0).toBeGreaterThanOrEqual(12);
         } finally {
           current.close();
         }

@@ -325,6 +325,43 @@ function readContract(row: Record<string, unknown>): DelegationContract | null {
 }
 
 /**
+ * #304: a contract stored as JSON on a waiting command. Anything unreadable is treated as absent, so a
+ * damaged row starts the follow-up the way it would have without a contract rather than half-applying one.
+ */
+function readStoredContract(raw: unknown): DelegationContract | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return null;
+    const deliverable = typeof parsed.deliverable === 'string' ? parsed.deliverable.trim() : '';
+    const doneWhen = Array.isArray(parsed.doneWhen)
+      ? parsed.doneWhen.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+      : [];
+    if (!deliverable || doneWhen.length === 0) return null;
+    const authority = parsed.authority === 'report_only' || parsed.authority === 'needs_ceo_approval'
+      ? parsed.authority : 'decide_within_scope';
+    const criticality = parsed.criticality === 'low' || parsed.criticality === 'high' ? parsed.criticality : 'normal';
+    const verifier = parsed.verifier === 'none' ? 'none'
+      : isRecord(parsed.verifier) && typeof parsed.verifier.rosterMemberId === 'string'
+        ? { rosterMemberId: parsed.verifier.rosterMemberId }
+        : 'ceo';
+    return {
+      deliverable,
+      doneWhen: doneWhen.slice(0, 5),
+      dueAt: typeof parsed.dueAt === 'number' ? parsed.dueAt : null,
+      authority,
+      scopeNotes: typeof parsed.scopeNotes === 'string' ? parsed.scopeNotes : null,
+      checkInEveryMinutes: typeof parsed.checkInEveryMinutes === 'number' ? parsed.checkInEveryMinutes : null,
+      verifier,
+      criticality,
+      revision: typeof parsed.revision === 'number' ? parsed.revision : 1,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * #295: a conflict written before the brief column existed has none, and a brief that no longer parses
  * is treated as absent rather than half-applied.
  */
@@ -456,6 +493,9 @@ export class CeoExecutiveSettingsStore {
       // #295: a mediation records the structured brief it reasoned from, so a proposal can be
       // reviewed part by part. Nullable: a conflict opened before this has no brief and reads as before.
       { version: 12, name: 'mediation_brief', up: (db) => this.addMediationBriefColumns(db) },
+      // #304: a command waiting for its draft to be approved carries its contract, so a follow-up
+      // started later in approval mode keeps what the CEO asked for. Nullable: old rows are unchanged.
+      { version: 13, name: 'pending_command_contract', up: (db) => this.addPendingCommandContractColumn(db) },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
     this.reminders = new CeoReminderStore(this.db);
@@ -498,6 +538,13 @@ export class CeoExecutiveSettingsStore {
     addColumnIfMissing(db, 'ceo_followup_threads', 'contract_verifier', 'contract_verifier TEXT');
     addColumnIfMissing(db, 'ceo_followup_threads', 'contract_criticality', 'contract_criticality TEXT');
     addColumnIfMissing(db, 'ceo_followup_threads', 'contract_revision', 'contract_revision INTEGER');
+  }
+
+  /** #304: the contract travels with a command that waits for approval. */
+  private addPendingCommandContractColumn(db: Database): void {
+    const table = db.query<{ name: string }, []>('PRAGMA table_info(ceo_pending_commands)').all();
+    if (table.length === 0) return;
+    addColumnIfMissing(db, 'ceo_pending_commands', 'contract_json', 'contract_json TEXT');
   }
 
   /** #295: the structured brief behind a mediation, as nullable columns so old rows are unchanged. */
@@ -1282,13 +1329,17 @@ export class CeoExecutiveSettingsStore {
   recordDirectDelegation(input: {
     commandId: string; chatId: string; employeeName: string | null; taskSummary: string; ceoChatId: string;
     contract: DelegationContract;
-  }, now = Date.now()): void {
+    /** #304: a command that waited for approval keeps the time it was given. */
+    startedAt?: number;
+  }, now = Date.now()): CeoFollowUpThread | undefined {
+    let recorded: CeoFollowUpThread | undefined;
     this.db.transaction(() => {
       const existing = this.getFollowUpThreadByTaskKey(input.commandId);
       if (existing) {
         if (existing.chatId !== input.chatId || existing.ceoChatId !== input.ceoChatId) {
           throw new Error('Delegation command recipient changed');
         }
+        recorded = existing;
         return;
       }
       const task = this.createFollowUpTask({
@@ -1297,9 +1348,12 @@ export class CeoExecutiveSettingsStore {
         ceoChatId: input.ceoChatId,
         employeeName: input.employeeName,
         taskSummary: input.taskSummary,
+        startedAt: input.startedAt,
       }, now);
       if (!this.setDelegationContract(task.id, input.contract, now)?.contract) throw new Error('Delegation contract not stored');
+      recorded = this.getFollowUpThread(task.id);
     }).immediate();
+    return recorded;
   }
 
   /**
@@ -1437,10 +1491,15 @@ export class CeoExecutiveSettingsStore {
   }
 
   /** Approval mode: the follow-up a CEO command will start once its draft is sent. */
-  savePendingCommand(input: { draftId: string; chatId: string; employeeName: string | null; taskSummary: string; ceoChatId: string }, now = Date.now()): void {
+  savePendingCommand(input: {
+    draftId: string; chatId: string; employeeName: string | null; taskSummary: string; ceoChatId: string;
+    /** #304: the contract the command carries, recorded now so approval mode does not lose it. */
+    contract?: DelegationContract;
+  }, now = Date.now()): void {
     this.db
-      .query('INSERT OR IGNORE INTO ceo_pending_commands (draft_id, chat_id, employee_name, task_summary, ceo_chat_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(input.draftId, input.chatId, input.employeeName, input.taskSummary, input.ceoChatId, now);
+      .query('INSERT OR IGNORE INTO ceo_pending_commands (draft_id, chat_id, employee_name, task_summary, ceo_chat_id, created_at, contract_json) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(input.draftId, input.chatId, input.employeeName, input.taskSummary, input.ceoChatId, now,
+        input.contract ? JSON.stringify(input.contract) : null);
   }
 
   hasPendingCommand(chatId: string): boolean {
@@ -1453,8 +1512,8 @@ export class CeoExecutiveSettingsStore {
    */
   syncPendingCommands(outcomeOf: (draftId: string) => DraftOutcome, now = Date.now()): CeoFollowUpThread[] {
     const pending = this.db
-      .query<{ draft_id: string; chat_id: string; employee_name: string | null; task_summary: string; ceo_chat_id: string; created_at: number }, []>(
-        'SELECT draft_id, chat_id, employee_name, task_summary, ceo_chat_id, created_at FROM ceo_pending_commands ORDER BY created_at'
+      .query<{ draft_id: string; chat_id: string; employee_name: string | null; task_summary: string; ceo_chat_id: string; created_at: number; contract_json: string | null }, []>(
+        'SELECT draft_id, chat_id, employee_name, task_summary, ceo_chat_id, created_at, contract_json FROM ceo_pending_commands ORDER BY created_at'
       )
       .all();
     const started: CeoFollowUpThread[] = [];
@@ -1464,13 +1523,20 @@ export class CeoExecutiveSettingsStore {
       this.db.transaction(() => {
         const claimed = this.db.query('DELETE FROM ceo_pending_commands WHERE draft_id = ?').run(command.draft_id).changes === 1;
         if (!claimed || outcome === 'dropped') return;
-        started.push(this.upsertFollowUpThread({
-          chatId: command.chat_id,
-          employeeName: command.employee_name,
-          taskSummary: command.task_summary,
-          ceoChatId: command.ceo_chat_id,
-          startedAt: command.created_at,
-        }, now));
+        const contract = readStoredContract(command.contract_json);
+        const thread = contract
+          ? this.recordDirectDelegation({
+            commandId: `pending:${command.draft_id}`, chatId: command.chat_id, employeeName: command.employee_name,
+            taskSummary: command.task_summary, ceoChatId: command.ceo_chat_id, contract, startedAt: command.created_at,
+          }, now)
+          : this.upsertFollowUpThread({
+            chatId: command.chat_id,
+            employeeName: command.employee_name,
+            taskSummary: command.task_summary,
+            ceoChatId: command.ceo_chat_id,
+            startedAt: command.created_at,
+          }, now);
+        if (thread) started.push(thread);
       }).immediate();
     }
     return started;
