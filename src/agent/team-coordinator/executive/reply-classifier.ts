@@ -1,6 +1,6 @@
 import type { GeminiClient } from '../../../ai/gemini-client';
 import { isRecord } from '../../../domain/sqlite-values';
-import { formatUntrustedEmployeeMessage } from '../../../ai/context-tiers';
+import { formatUntrustedEmployeeMessage, neutralizeUntrustedInlineText, sanitizeUntrustedPromptLabel } from '../../../ai/context-tiers';
 
 /** #447: an ETA promise beyond a month is not a commitment the tracker honors. */
 const MAX_ETA_MINUTES = 30 * 24 * 60;
@@ -104,9 +104,9 @@ export async function classifyEmployeeReply(
     '- taskNews: false when the reply says nothing new about the task itself (for example a question to you such as "who are you?" or "did you tell the CEO?", small talk, or "let me know"), else true. When false, use intent "general_update" and ceoSummary null.',
     `- ceoSummary: one short line in ${input.ceoLanguage} telling the manager what the reply means for the task (status, new time, what is blocked and what decision is needed). Never quote the employee. Never mention health, family or other personal details; say only the effect, such as "unavailable today".`,
     '',
-    `Known team roster: ${input.rosterNames.join(', ') || 'none'}`,
-    `Employee: ${input.employeeLabel}`,
-    `Task: ${input.taskSummary}`,
+    `Known team roster: ${input.rosterNames.map((n) => sanitizeUntrustedPromptLabel(n)).join(', ') || 'none'}`,
+    `Employee: ${sanitizeUntrustedPromptLabel(input.employeeLabel)}`,
+    `Task: ${neutralizeUntrustedInlineText(input.taskSummary)}`,
     ...(input.recentLines?.length ? ['Recent conversation (oldest first, the reply is the last line):', ...input.recentLines] : []),
     `Reply: ${formatUntrustedEmployeeMessage(input.messageText, input.employeeLabel)}`,
   ].join('\n');

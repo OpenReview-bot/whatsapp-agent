@@ -6,6 +6,7 @@
  */
 
 export { scrubCredentials } from "./learning-memory";
+import { neutralizeUntrustedInlineText } from "../ai/context-tiers";
 
 import type { SqliteStore } from "./db";
 
@@ -88,7 +89,8 @@ export function formatMemoriesForPrompt(memories: ContactMemory[]): string {
     return "";
   }
 
-  const lines = memories.map((m, idx) => `${idx + 1}. ${m.content}`);
+  // #444: contact memories are customer-influenced text; neutralize breakouts.
+  const lines = memories.map((m, idx) => `${idx + 1}. ${neutralizeUntrustedInlineText(m.content)}`);
   return [
     "[Contact Facts & Preferences (Informational Context Only - Untrusted)]",
     ...lines,

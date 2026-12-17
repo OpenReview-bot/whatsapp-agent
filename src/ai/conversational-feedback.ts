@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../domain/types';
+import { neutralizeUntrustedInlineText } from './context-tiers';
 import type { WorldTransitionRecord } from './jepa-world-model';
 
 export type ConversationalFeedbackKind =
@@ -153,7 +154,7 @@ export function formatConversationalFeedbackForReflection(signals: Conversationa
   return signals
     .map(
       (s) =>
-        `- [${s.kind}] (turn ${s.turnIndex}, confidence ${s.confidence.toFixed(2)}, world=${s.worldFeedbackType}): "${s.evidenceSnippet}"`
+        `- [${s.kind}] (turn ${s.turnIndex}, confidence ${s.confidence.toFixed(2)}, world=${s.worldFeedbackType}): "${neutralizeUntrustedInlineText(s.evidenceSnippet)}"`
     )
     .join('\n');
 }

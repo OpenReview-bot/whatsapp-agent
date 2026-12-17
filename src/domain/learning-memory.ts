@@ -6,6 +6,7 @@ import type { SqliteStore } from './db';
 import { resolveDataPath } from './data-dir';
 import { ContinualHarnessStore } from './continual-harness';
 import { scrubCredentials } from './credential-scrubber';
+import { neutralizeUntrustedInlineText, sanitizeUntrustedPromptLabel } from '../ai/context-tiers';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
 
 function errorCode(error: unknown): unknown {
@@ -611,7 +612,8 @@ export class DualMemoryManager {
       limit: 4
     });
     if (localTactics.length === 0) return '';
-    return `🎯 [Thread-Specific Learned Tactics (Unverified Context - قد تحتوي على أخطاء)]:\n${localTactics.map((t) => `- ${t.content}`).join('\n')}`;
+    // #444: tactics are distilled from chats (Tier-4 unverified); neutralize.
+    return `🎯 [Thread-Specific Learned Tactics (Unverified Context - قد تحتوي على أخطاء)]:\n${localTactics.map((t) => `- ${neutralizeUntrustedInlineText(t.content)}`).join('\n')}`;
   }
 
   getActiveRulesForPrompt(queryText?: string, chatId?: string, options?: { excludeTactics?: boolean }): string {
@@ -635,20 +637,20 @@ export class DualMemoryManager {
 
     if (chatId && this.notebookCache.customerProfiles[chatId]) {
       const profile = this.notebookCache.customerProfiles[chatId];
-      parts.push(`👤 [Customer Profile (${chatId})]:\n- Stage: ${profile.stage || 'lead'}\n- Traits:\n${profile.traits.map(t => `  * ${t}`).join('\n')}`);
+      parts.push(`👤 [Customer Profile (${chatId})]:\n- Stage: ${sanitizeUntrustedPromptLabel(profile.stage || 'lead')}\n- Traits:\n${profile.traits.map(t => `  * ${neutralizeUntrustedInlineText(t)}`).join('\n')}`);
     }
 
     if (chatId) {
       const threadSemantic = this.notebookCache.threadSemantics.find(s => s.startsWith(`[${chatId}]`));
       if (threadSemantic) {
-        parts.push(`📌 [Thread Ongoing Context]:\n${threadSemantic.replace(`[${chatId}]`, '').trim()}`);
+        parts.push(`📌 [Thread Ongoing Context]:\n${neutralizeUntrustedInlineText(threadSemantic.replace(`[${chatId}]`, '').trim())}`);
       }
     }
 
     if (this.notebookCache.businessInsights.length > 0) {
       // Include top recent business insights
       const topInsights = this.notebookCache.businessInsights.slice(-3);
-      parts.push(`📈 [Market & Business Context]:\n${topInsights.map(bi => `- ${bi}`).join('\n')}`);
+      parts.push(`📈 [Market & Business Context]:\n${topInsights.map(bi => `- ${neutralizeUntrustedInlineText(bi)}`).join('\n')}`);
     }
 
     return parts.join('\n\n');
