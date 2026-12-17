@@ -1,5 +1,6 @@
 import type {ChatContent,GeminiGenerateOptions} from '../ai/gemini-client';
 import {classifyFreshness,clockTruth,createEvidenceReceipt,type EvidenceReceipt,type FreshnessClass} from '../ai/temporal-guard';
+import {escapeUntrustedTagBreakout} from '../ai/context-tiers';
 
 type GroundedModel = {generateContent(contents:ChatContent[],options:GeminiGenerateOptions):Promise<{text:string;groundingMetadata?:{groundingChunks?:Array<{web?:{uri?:string;title?:string}}>}}>};
 export interface WebSource {url:string;title:string;publisher:string;observedAt:number;publishedAt?:number;}
@@ -33,9 +34,9 @@ export class WebScout {
       `Authoritative current time: ${clock.observedAt} (${clock.dayOfWeek}, ${clock.local}, timezone ${clock.timezone}).`,
       'Prefer the original government/publisher/manufacturer source and distinguish observed time from publication time.',
       'Never claim commercial availability or internal business stock based on internet results.',
-      input.geography ? 'Region: '+input.geography.slice(0,80) : '',
+      input.geography ? 'Region: '+escapeUntrustedTagBreakout(input.geography.slice(0,80)) : '',
       'Freshness: '+input.freshnessNeed+' (classified: '+classification.freshnessClass+')',
-      'Question: '+input.question
+      'Question: '+escapeUntrustedTagBreakout(input.question)
     ].filter(Boolean).join('\n');
     const answer=await this.model.generateContent([{role:'user',parts:[{text:prompt}]}],{
       model:'gemini-3.8-flash',googleSearch:true,temperature:0.1,maxOutputTokens:1200

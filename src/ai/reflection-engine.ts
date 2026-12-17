@@ -1,5 +1,6 @@
 import { isRecord } from './response-validation';
 import { isPoisonedMemoryCandidate } from '../domain/prompt-injection-guard';
+import { escapeUntrustedTagBreakout, formatUntrustedTaggedBlock, neutralizeUntrustedInlineText, sanitizeUntrustedPromptLabel } from './context-tiers';
 
 import type { GeminiClient } from './gemini-client';
 import { isProtectedRule, type CompactionProposal, type DualMemoryManager, type FailureLogEntry } from '../domain/learning-memory';
@@ -107,11 +108,14 @@ export class ReflectionEngine {
     const currentWb = this.memoryManager.getWorkbook();
 
     // Format transcript with explicit trust-tier tagging so customer text is isolated as untrusted data.
+    // #444: sender names are customer-controlled and message text is raw;
+    // neutralize both so a line cannot close the transcript wrapper or
+    // forge an AGENT_OR_OWNER line.
     const transcriptText = messages.map(m => {
       const trustTag = m.isFromMe ? 'AGENT_OR_OWNER' : 'UNTRUSTED_CUSTOMER';
-      const sender = m.isFromMe ? 'Agent/Owner' : (m.senderName || m.sender);
-      const text = m.text || (m.transcription ? `[Voice: ${m.transcription}]` : `[${m.type}]`);
-      return `[${new Date(m.timestamp).toISOString()}] [${trustTag}] ${sender}: ${text}`;
+      const sender = m.isFromMe ? 'Agent/Owner' : sanitizeUntrustedPromptLabel(m.senderName || m.sender);
+      const rawText = m.text || (m.transcription ? `[Voice: ${m.transcription}]` : `[${m.type}]`);
+      return `[${new Date(m.timestamp).toISOString()}] [${trustTag}] ${sender}: ${neutralizeUntrustedInlineText(rawText)}`;
     }).join('\n');
 
     // Format human moderation feedback
@@ -121,17 +125,15 @@ export class ReflectionEngine {
     if (scopedFeedback.length > 0) {
       feedbackText = scopedFeedback.map(fb => {
         let str = `- Type: ${fb.feedbackType}`;
-        if (fb.originalReply) str += ` | Proposed Draft: "${fb.originalReply}"`;
-        if (fb.revisedReply) str += ` | Human Corrected To: "${fb.revisedReply}"`;
-        if (fb.humanNote) str += ` | Note: ${fb.humanNote}`;
+        if (fb.originalReply) str += ` | Proposed Draft: "${escapeUntrustedTagBreakout(fb.originalReply)}"`;
+        if (fb.revisedReply) str += ` | Human Corrected To: "${escapeUntrustedTagBreakout(fb.revisedReply)}"`;
+        if (fb.humanNote) str += ` | Note: ${escapeUntrustedTagBreakout(fb.humanNote)}`;
         return str;
       }).join('\n');
     }
 
     const prompt = `=== CONVERSATION LOGS (Chat: ${chatId}) ===
-<untrusted_customer_transcript>
-${transcriptText || 'No conversation messages.'}
-</untrusted_customer_transcript>
+${formatUntrustedTaggedBlock('untrusted_customer_transcript', transcriptText || 'No conversation messages.')}
 
 === HUMAN OPERATOR MODERATION SIGNALS ===
 ${feedbackText}

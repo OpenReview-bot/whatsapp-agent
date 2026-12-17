@@ -1,3 +1,4 @@
+import { neutralizeUntrustedInlineText, sanitizeUntrustedPromptLabel } from '../ai/context-tiers';
 import type { MemoryStore } from './memory-store';
 import type { ConversationFold } from './types';
 
@@ -11,7 +12,9 @@ import type { ConversationFold } from './types';
  * Optionally resolves and decompresses a local window (±2 turns) if an incoming message quotes an archived message.
  */
 function renderFold(fold: ConversationFold): string {
-  return `- [${fold.id}; ${fold.startMessageId}..${fold.endMessageId}] ${fold.topic}: ${fold.summary}`;
+  // #444: fold topics/summaries are distilled from customer conversations;
+  // neutralize so a summary cannot forge prompt structure when re-embedded.
+  return `- [${fold.id}; ${fold.startMessageId}..${fold.endMessageId}] ${neutralizeUntrustedInlineText(fold.topic)}: ${neutralizeUntrustedInlineText(fold.summary)}`;
 }
 
 export function buildFoldContext(memory: MemoryStore, chatId: string, quotedMessageId?: string): string {
@@ -59,8 +62,8 @@ export function buildFoldContext(memory: MemoryStore, chatId: string, quotedMess
         const window = memory.getMessageWindow(chatId, quotedMessageId, 2);
         if (window.length > 0) {
           const renderedWindow = window.map(m => {
-            const sender = m.isFromMe ? 'أنا' : (m.senderName || 'الطرف الآخر');
-            return `  * ${sender}: ${m.text || m.transcription || `[${m.type}]`}`;
+            const sender = m.isFromMe ? 'أنا' : sanitizeUntrustedPromptLabel(m.senderName || 'الطرف الآخر');
+            return `  * ${sender}: ${neutralizeUntrustedInlineText(m.text || m.transcription || `[${m.type}]`)}`;
           }).join('\n');
           sections.push('\n[السياق التفصيلي للرسالة المقتبسة من الأرشيف]:\n' + renderedWindow);
         }

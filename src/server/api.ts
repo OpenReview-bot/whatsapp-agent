@@ -23,9 +23,9 @@ import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import { diffPhoneHealth, type MetaHealthTransition, type MetaPhoneHealth } from '../transport/meta-error';
 import { MetaCloudTransportError } from '../transport/meta-cloud-api';
 import type { SSEBroadcaster } from './sse';
-import type { FableFunnelEngine } from '../funnel';
+import { parseFunnelMethodConfig, type FableFunnelEngine } from '../funnel';
 import { createDefaultFunnelEngine } from '../funnel/default-engine';
-import { registerDashboardAuth, isAppOwnerSession } from './dashboard-auth';
+import { registerDashboardAuth, isAppLocalOwner, isAppOpenLocal, isAppOwnerSession } from './dashboard-auth';
 import { evaluateHostPinning, resolveHostPinningConfig, type HostPinningConfig } from './host-pinning';
 import { registerTeamCoordinatorApprovalPreviewRoutes } from './team-coordinator-approval-preview-routes';
 import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
@@ -72,6 +72,39 @@ import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import type { SalesPipelineStore } from '../sales/pipeline-store';
 import { registerFablePatchRoutes } from './fable-patch-routes';
 import type { FablePatchConfig, FablePatchDocument } from '../domain/fable-patch';
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function funnelDeclaredBodyTooLarge(c: Context, maxBytes: number): boolean {
+  return Number(c.req.header('content-length') ?? 0) > maxBytes;
+}
+
+function stringRecordValue(value: unknown): Record<string, string> | undefined {
+  if (!isRecordValue(value)) return undefined;
+  const out: Record<string, string> = Object.create(null);
+  for (const [k, v] of Object.entries(value)) if (typeof v === 'string') out[k] = v;
+  return out;
+}
+
+/**
+ * Read a funnel JSON body with a byte cap (#446). The declared
+ * Content-Length is only a pre-check (chunked bodies carry none), so
+ * the actual bytes are capped while streaming, before parsing.
+ */
+async function readFunnelJson(
+  c: Context,
+  maxBytes: number
+): Promise<{ tooLarge: boolean; body: Record<string, unknown> | null }> {
+  try {
+    const parsed: unknown = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, maxBytes));
+    if (!isRecordValue(parsed)) return { tooLarge: false, body: null };
+    return { tooLarge: false, body: parsed };
+  } catch (err) {
+    return { tooLarge: err instanceof MediaTooLargeError, body: null };
+  }
+}
 
 function effectiveOriginFor(c: Context, hostPinning: HostPinningConfig): string {
   const result = evaluateHostPinning(
@@ -1794,11 +1827,35 @@ export function createApiServer(deps: ApiDependencies): Hono {
   });
 
   // Funnel Engine Routes (Scatter-Gather & Hedged Dispatches)
+  // #446: /api/funnel/ is exempt from the owner-session middleware
+  // because dispatch is a machine API keyed by the funnel API key, so
+  // every funnel route authorizes explicitly here: owner session,
+  // local-owner mode, or a valid funnel key. Read routes used to be
+  // public and exposed target URLs and header names.
+  const funnelAuthorized = (c: Context): boolean => {
+    if (!funnelEngine) return false;
+    if (isAppOwnerSession(app, c) || isAppLocalOwner(app)) return true;
+    const authHeader = c.req.header('authorization') || c.req.header('x-api-key');
+    const token = authHeader?.replace(/^Bearer\s+/i, '').trim();
+    return funnelEngine.registry.validateKey(token);
+  };
+  // Reads additionally follow the rest of /api in open-local mode (no
+  // dashboard token: the server is loopback-bound and every route is
+  // local-only), so the cockpit's local contracts keep working.
+  // Mutations and dispatch always require owner or key.
+  const funnelReadAuthorized = (c: Context): boolean =>
+    isAppOpenLocal(app) || funnelAuthorized(c);
+  const FUNNEL_MAX_METHOD_BODY_BYTES = 64 * 1024;
+  const FUNNEL_MAX_DISPATCH_BODY_BYTES = 256 * 1024;
+
   app.get('/api/funnel/methods', (c) => {
     if (!funnelEngine) {
       return c.json({ error: 'Funnel engine is disabled in this runtime profile' }, 503);
     }
-    // Unauthenticated route: never expose per-target credentials.
+    if (!funnelReadAuthorized(c)) {
+      return c.json({ error: 'Unauthorized: funnel owner session or API key required' }, 401);
+    }
+    // Authenticated route: still never expose per-target credentials.
     const rawMethods = funnelEngine.registry.listMethods();
     const methods = [];
     for (const m of rawMethods) {
@@ -1817,45 +1874,71 @@ export function createApiServer(deps: ApiDependencies): Hono {
   });
 
   app.post('/api/funnel/methods', async (c) => {
-    const authHeader = c.req.header('authorization') || c.req.header('x-api-key');
-    const token = authHeader?.replace(/^Bearer\s+/i, '').trim();
     if (!funnelEngine) {
       return c.json({ error: 'Funnel engine is disabled in this runtime profile' }, 503);
     }
-    if (!funnelEngine.registry.validateKey(token)) {
+    if (!funnelAuthorized(c)) {
       return c.json({ error: 'Unauthorized: Invalid funnel API key' }, 401);
     }
-    const body = await c.req.json().catch(() => null);
-    if (!body || !body.method) {
+    if (funnelDeclaredBodyTooLarge(c, FUNNEL_MAX_METHOD_BODY_BYTES)) {
+      return c.json({ error: 'Method configuration exceeds maximum allowable size' }, 413);
+    }
+    const { tooLarge: methodTooLarge, body } = await readFunnelJson(c, FUNNEL_MAX_METHOD_BODY_BYTES);
+    if (methodTooLarge) {
+      return c.json({ error: 'Method configuration exceeds maximum allowable size' }, 413);
+    }
+    if (!body || typeof body.method !== 'string' || !body.method) {
       return c.json({ error: 'Invalid method configuration' }, 400);
     }
     try {
-      funnelEngine.registry.registerMethod(body);
+      // parseFunnelMethodConfig + registerMethod validate the full
+      // shape and every target URL at runtime (#446).
+      funnelEngine.registry.registerMethod(parseFunnelMethodConfig(body));
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : 'Invalid method configuration' }, 400);
     }
     return c.json({ status: 'registered', method: body.method });
   });
 
-  app.post('/api/funnel/dispatch', async (c) => {
-    const authHeader = c.req.header('authorization') || c.req.header('x-api-key');
-    const token = authHeader?.replace(/^Bearer\s+/i, '').trim();
+  app.delete('/api/funnel/methods/:method', (c) => {
     if (!funnelEngine) {
       return c.json({ error: 'Funnel engine is disabled in this runtime profile' }, 503);
     }
-    if (!funnelEngine.registry.validateKey(token)) {
+    if (!funnelAuthorized(c)) {
       return c.json({ error: 'Unauthorized: Invalid funnel API key' }, 401);
     }
-    const body = await c.req.json().catch(() => ({}));
-    if (!body.method) {
+    const method = c.req.param('method');
+    const removed = funnelEngine.registry.unregisterMethod(method);
+    if (!removed) {
+      return c.json({ error: `Unknown funnel method '${method}'` }, 404);
+    }
+    return c.json({ status: 'unregistered', method });
+  });
+
+  app.post('/api/funnel/dispatch', async (c) => {
+    if (!funnelEngine) {
+      return c.json({ error: 'Funnel engine is disabled in this runtime profile' }, 503);
+    }
+    if (!funnelAuthorized(c)) {
+      return c.json({ error: 'Unauthorized: Invalid funnel API key' }, 401);
+    }
+    if (funnelDeclaredBodyTooLarge(c, FUNNEL_MAX_DISPATCH_BODY_BYTES)) {
+      return c.json({ error: 'Dispatch payload exceeds maximum allowable size' }, 413);
+    }
+    const { tooLarge: dispatchTooLarge, body: parsedBody } = await readFunnelJson(c, FUNNEL_MAX_DISPATCH_BODY_BYTES);
+    if (dispatchTooLarge) {
+      return c.json({ error: 'Dispatch payload exceeds maximum allowable size' }, 413);
+    }
+    const body = parsedBody ?? {};
+    if (typeof body.method !== 'string' || !body.method) {
       return c.json({ error: 'Missing method parameter' }, 400);
     }
     const receipt = await funnelEngine.dispatch({
       method: body.method,
-      payload: body.payload,
-      queryParams: body.queryParams,
-      headers: body.headers,
-      timeoutMs: body.timeoutMs
+      payload: isRecordValue(body.payload) ? body.payload : undefined,
+      queryParams: stringRecordValue(body.queryParams),
+      headers: stringRecordValue(body.headers),
+      timeoutMs: typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined
     });
     return c.json(receipt);
   });
@@ -1864,6 +1947,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!funnelEngine) {
       return c.json({ error: 'Funnel engine is disabled in this runtime profile' }, 503);
     }
+    if (!funnelReadAuthorized(c)) {
+      return c.json({ error: 'Unauthorized: funnel owner session or API key required' }, 401);
+    }
     return c.json({
       circuitBreakers: funnelEngine.getCircuitBreakerStats(),
       activeMethodsCount: funnelEngine.registry.listMethods().length
@@ -1871,12 +1957,10 @@ export function createApiServer(deps: ApiDependencies): Hono {
   });
 
   app.post('/api/funnel/circuit-breaker/reset', async (c) => {
-    const authHeader = c.req.header('authorization') || c.req.header('x-api-key');
-    const token = authHeader?.replace(/^Bearer\s+/i, '').trim();
     if (!funnelEngine) {
       return c.json({ error: 'Funnel engine is disabled in this runtime profile' }, 503);
     }
-    if (!funnelEngine.registry.validateKey(token)) {
+    if (!funnelAuthorized(c)) {
       return c.json({ error: 'Unauthorized' }, 401);
     }
     const body = await c.req.json().catch(() => ({}));

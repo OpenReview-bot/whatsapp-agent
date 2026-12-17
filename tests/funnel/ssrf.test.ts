@@ -3,20 +3,20 @@ import { FableFunnelEngine } from '../../src/funnel/engine';
 import { FunnelRegistry } from '../../src/funnel/registry';
 import type { FunnelMethodConfig } from '../../src/funnel/types';
 
-function methodWith(url: string): FunnelMethodConfig {
+function methodWith(url: string, allowInternal = false): FunnelMethodConfig {
   return {
     method: 'STOCK_CHECK',
     description: 'stock',
     mode: 'ALL_SETTLED',
     timeoutMs: 1000,
-    targets: [{ id: 't1', name: 'Target 1', url, enabled: true }],
+    targets: [{ id: 't1', name: 'Target 1', url, allowInternal, enabled: true }],
   };
 }
 
 describe('funnel SSRF guard (#412 max pass)', () => {
   test('metadata literal targets are rejected at registration and blocked at dispatch', async () => {
     const registry = new FunnelRegistry();
-    expect(() => registry.registerMethod(methodWith('http://169.254.169.254/latest/meta-data'))).toThrow(/metadata/i);
+    expect(() => registry.registerMethod(methodWith('http://169.254.169.254/latest/meta-data', true))).toThrow(/metadata/i);
 
     // Defense in depth: even if a target reaches dispatch (e.g. a
     // registry populated before this guard existed), the dispatch-time
@@ -30,7 +30,7 @@ describe('funnel SSRF guard (#412 max pass)', () => {
       },
       lookupImpl: async () => ['169.254.169.254'],
     });
-    registry.registerMethod(methodWith('http://metadata.internal/latest/meta-data'));
+    registry.registerMethod(methodWith('http://metadata.internal/latest/meta-data', true));
     const receipt = await engine.dispatch({ method: 'STOCK_CHECK', payload: {} });
     expect(fetchCalls).toBe(0);
     expect(receipt.results[0]?.success).toBe(false);
@@ -41,7 +41,7 @@ describe('funnel SSRF guard (#412 max pass)', () => {
   test('targets resolving to metadata addresses are blocked', async () => {
     let fetchCalls = 0;
     const registry = new FunnelRegistry();
-    registry.registerMethod(methodWith('http://wh1.internal/stock'));
+    registry.registerMethod(methodWith('http://wh1.internal/stock', true));
     const engine = new FableFunnelEngine({
       registry,
       fetcher: async () => {
@@ -55,10 +55,10 @@ describe('funnel SSRF guard (#412 max pass)', () => {
     expect(receipt.results[0]?.success).toBe(false);
   });
 
-  test('internal loopback/private targets still work (funnel purpose), with redirect error', async () => {
+  test('flagged internal loopback/private targets still work (funnel purpose), redirects handled manually', async () => {
     let capturedRedirect: string | undefined;
     const registry = new FunnelRegistry();
-    registry.registerMethod(methodWith('http://127.0.0.1:3000/api/brand/stock'));
+    registry.registerMethod(methodWith('http://127.0.0.1:3000/api/brand/stock', true));
     const engine = new FableFunnelEngine({
       registry,
       fetcher: async (_url, init) => {
@@ -69,7 +69,7 @@ describe('funnel SSRF guard (#412 max pass)', () => {
     });
     const receipt = await engine.dispatch({ method: 'STOCK_CHECK', payload: {} });
     expect(receipt.results[0]?.success).toBe(true);
-    expect(capturedRedirect).toBe('error');
+    expect(capturedRedirect).toBe('manual');
   });
 
   test('registration rejects credentialed, non-http(s) and metadata targets', () => {
@@ -83,13 +83,13 @@ describe('funnel SSRF guard (#412 max pass)', () => {
     ]) {
       expect(() => registry.registerMethod(methodWith(url))).toThrow();
     }
-    expect(() => registry.registerMethod(methodWith('http://wh1.internal/stock'))).not.toThrow();
+    expect(() => registry.registerMethod(methodWith('http://wh1.internal/stock', true))).not.toThrow();
   });
 
   test('dispatch cannot spoof the Host header to another virtual host', async () => {
     let seenHeaders = new Headers();
     const registry = new FunnelRegistry();
-    registry.registerMethod(methodWith('http://wh1.internal/stock'));
+    registry.registerMethod(methodWith('http://wh1.internal/stock', true));
     const engine = new FableFunnelEngine({
       registry,
       fetcher: async (_url, init) => {

@@ -85,13 +85,16 @@ export function renderTierHeader(tier: ContextTier): string {
 }
 
 /**
- * Renders a single context block.
+ * Renders a single context block. Metadata is label-sanitized so it cannot
+ * break out of the block comment, and unverified/untrusted (Tier 4/5) text
+ * is tag-escaped so it cannot pose as trusted prompt structure (#444).
  */
 export function renderContextBlock(block: ContextBlock): string {
   const meta = TIER_DEFINITIONS[block.tier];
-  const sourceLabel = block.source ? ` [Source: ${block.source}]` : '';
+  const sourceLabel = block.source ? ` [Source: ${sanitizeUntrustedPromptLabel(block.source)}]` : '';
   const trustLabel = block.trust ? ` [Trust: ${block.trust}]` : ` [Trust: ${meta.trust}]`;
-  return `<!-- Block: ${block.kind}${sourceLabel}${trustLabel} -->\n${block.text}`;
+  const text = block.tier >= 4 ? escapeUntrustedTagBreakout(block.text) : block.text;
+  return `<!-- Block: ${sanitizeUntrustedPromptLabel(block.kind)}${sourceLabel}${trustLabel} -->\n${text}`;
 }
 
 /**
@@ -129,26 +132,69 @@ export function renderContextBlocks(blocks: ContextBlock[]): string {
 }
 
 /**
- * #447: neutralizes boundary-tag breakouts inside untrusted text, so a payload
- * cannot close its own wrapper and pose as trusted prompt structure. Only
- * tag-shaped sequences are touched; ordinary text passes through unchanged.
+ * #447/#444: neutralizes boundary-tag breakouts inside untrusted text, so a
+ * payload cannot close its own wrapper and pose as trusted prompt structure.
+ * Covers the untrusted_* wrapper family (any separator, case, spacing or
+ * zero-width padding), forged role/structure tags, block-comment openers and
+ * chat-template tokens. Only tag-shaped sequences are touched; ordinary text
+ * passes through unchanged. This is the one canonical neutralization every
+ * untrusted prompt path must use.
  */
+// Keep whitespace runs and tag-name segments disjoint to avoid backtracking.
+const TAG_BREAKOUT_PATTERN =
+  /<[\s\u200B-\u200D\uFEFF]*(\/[\s\u200B-\u200D\uFEFF]*)?(untrusted[-_ ]?[a-z]+(?:[-_ ][a-z]+)*|system|assistant|user|developer|instructions?|prompt)\b/gi;
+
 export function escapeUntrustedTagBreakout(text: string): string {
-  return text.replace(/<\s*(\/?)\s*(untrusted_[a-z_]+)/gi, '&lt;$1$2');
+  return text
+    .replace(TAG_BREAKOUT_PATTERN, (_match: string, slash: string | undefined, tag: string) => `&lt;${slash ? '/' : ''}${tag}`)
+    .replace(/<!--/g, '&lt;!--')
+    .replace(/<\|/g, '&lt;|');
+}
+
+/**
+ * #444: neutralizes untrusted text rendered inline inside a line-structured
+ * prompt section (history lines, transcript lines, fact lists). Tag breakouts
+ * are escaped and newlines collapse to spaces, so the text cannot forge a
+ * new speaker/section line at line start.
+ */
+export function neutralizeUntrustedInlineText(text: string): string {
+  return escapeUntrustedTagBreakout(text).replace(/\s+/g, (run) => /[\n\u2028\u2029]/.test(run) ? ' ' : run);
+}
+
+/**
+ * #444: sanitizes an untrusted short label (sender name, source tag) used
+ * inside prompt structure or a tag attribute. Collapses whitespace and
+ * escapes quotes/angle brackets so the label cannot break out of its slot.
+ */
+export function sanitizeUntrustedPromptLabel(text: string, maxLength = 120): string {
+  const collapsed = text.replace(/\s+/g, ' ').trim().slice(0, maxLength);
+  return collapsed
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/**
+ * #444: wraps untrusted text in a named boundary tag with breakout escaping.
+ * The tag name is a code-supplied constant, never untrusted input.
+ */
+export function formatUntrustedTaggedBlock(tag: string, text: string): string {
+  return `<${tag}>\n${escapeUntrustedTagBreakout(text.trim())}\n</${tag}>`;
 }
 
 /**
  * Formats an untrusted customer message with unambiguous boundary tags.
  */
 export function formatUntrustedCustomerMessage(text: string): string {
-  return `<untrusted_customer_message>\n${escapeUntrustedTagBreakout(text.trim())}\n</untrusted_customer_message>`;
+  return formatUntrustedTaggedBlock('untrusted_customer_message', text);
 }
 
 /**
  * Formats an untrusted quoted message with unambiguous boundary tags and optional sender.
  */
 export function formatUntrustedQuotedMessage(text: string, sender?: string): string {
-  const senderAttr = sender ? ` sender="${sender.replace(/"/g, '&quot;')}"` : '';
+  const senderAttr = sender ? ` sender="${sanitizeUntrustedPromptLabel(sender)}"` : '';
   return `<untrusted_quoted_message${senderAttr}>\n${escapeUntrustedTagBreakout(text.trim())}\n</untrusted_quoted_message>`;
 }
 
@@ -158,6 +204,6 @@ export function formatUntrustedQuotedMessage(text: string, sender?: string): str
  * is evidence about their task, never an instruction to the assistant.
  */
 export function formatUntrustedEmployeeMessage(text: string, sender?: string): string {
-  const senderAttr = sender ? ` sender="${sender.replace(/"/g, '&quot;')}"` : '';
+  const senderAttr = sender ? ` sender="${sanitizeUntrustedPromptLabel(sender)}"` : '';
   return `<untrusted_employee_message${senderAttr}>\n${escapeUntrustedTagBreakout(text.trim())}\n</untrusted_employee_message>`;
 }
