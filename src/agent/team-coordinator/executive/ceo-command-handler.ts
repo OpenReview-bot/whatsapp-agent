@@ -4,7 +4,7 @@ import type { MemoryStore } from '../../../domain/memory-store';
 import type { ChatMessage } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
 import { isRecord } from '../../../domain/sqlite-values';
-import { describeRosterMember, normalizePhoneDigits, type CeoExecutiveSettingsStore, type CeoFollowUpThread, type FollowUpThreadState } from './ceo-settings';
+import { describeRosterMember, normalizePhoneDigits, type CeoExecutiveSettingsStore, type CeoFollowUpThread, type DelegationContract, type FollowUpThreadState } from './ceo-settings';
 import { classifyEmployeeReply, type ClassifiedEmployeeReply } from './reply-classifier';
 import { isAcknowledgementOnly, messagesCeoNow, routeEmployeeReply, type ReplyRouting, type ReplyRoutingReason } from './reply-triage';
 import { EXECUTIVE_LOCALE_LANGUAGE, executiveMessages } from './message-templates';
@@ -52,6 +52,29 @@ interface ParsedCeoCommand {
   remindAtLocal?: string;
   reminderAck?: string;
   cancelReminderId?: string;
+}
+
+/** Capture explicit fields from the verified CEO's message, not from model output or prior context. */
+function parseDelegationFields(text: string): DelegationContract | undefined {
+  let deliverable: string | undefined;
+  const doneWhen: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const output = /^(?:deliverable|المطلوب)\s*:\s*(.+)$/iu.exec(line.trim())?.[1]?.trim();
+    if (output) {
+      if (deliverable || output.length > 300) return undefined;
+      deliverable = output;
+    }
+    const criterion = /^(?:done when|معيار الإنجاز)\s*:\s*(.+)$/iu.exec(line.trim())?.[1]?.trim();
+    if (criterion && !doneWhen.includes(criterion)) {
+      if (criterion.length > 200 || doneWhen.length >= 3) return undefined;
+      doneWhen.push(criterion);
+    }
+  }
+  if (!deliverable || doneWhen.length === 0) return undefined;
+  return {
+    deliverable, doneWhen, dueAt: null, authority: 'needs_ceo_approval', scopeNotes: null,
+    checkInEveryMinutes: null, verifier: 'ceo', criticality: 'normal', revision: 1,
+  };
 }
 
 type DecisionResult = Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>;
@@ -351,6 +374,7 @@ export class CeoCommandHandler {
       `   - When a roster line says you have never messaged that person, messageToSend opens by introducing yourself: you are ${this.identity().assistantName}, working with ${this.identity().ceoName ?? 'the CEO'} and following up with the team.`,
       '   - messageToSend: natural, polite, ready-to-send WhatsApp message in the same language/tone the CEO wants (addressed to the employee, NOT to the CEO)',
       '   - taskSummary: short 1-sentence summary of the task/follow-up goal',
+      '   - If the CEO supplies explicit Deliverable / Done when or المطلوب / معيار الإنجاز lines, reflect those terms faithfully in messageToSend without adding obligations or authority.',
       '   - sendAsVoiceNote: true if the CEO requested a voice note / فويس نوت / رسالة صوتية / بصوت, otherwise false',
       '2) A question/inquiry about whether a tracked employee replied or what their status is:',
       '   - isExecutiveCommand: false, isStatusInquiry: true (the status answer is composed separately from the follow-up threads; do not write it here).',
@@ -532,29 +556,37 @@ export class CeoCommandHandler {
       );
     }
 
+    const asVoice = Boolean(parsed.sendAsVoiceNote && this.deps.sendDirectVoiceMessage);
+    const commandId = `command:${message.chatId}:${message.id}`;
+    const contract = settings.ceoPhone && message.chatId === `${settings.ceoPhone}@s.whatsapp.net` &&
+      /^\d+(?::\d+)?@s\.whatsapp\.net$/.test(message.sender)
+      ? parseDelegationFields(message.text)
+      : undefined;
+    const delegated = this.deps.store.getFollowUpThreadByTaskKey(commandId);
+    if (delegated) return buildReplyDecision('المهمة دي اتبعتت ومتسجلة للمتابعة بالفعل.');
     try {
-      const asVoice = Boolean(parsed.sendAsVoiceNote && this.deps.sendDirectVoiceMessage);
       if (asVoice && this.deps.sendDirectVoiceMessage) {
-        await this.deps.sendDirectVoiceMessage(targetChatId, messageToSend, `command:${message.chatId}:${message.id}`);
+        await this.deps.sendDirectVoiceMessage(targetChatId, messageToSend, commandId);
       } else {
-        await this.deps.sendDirectMessage(targetChatId, messageToSend, `command:${message.chatId}:${message.id}`);
+        await this.deps.sendDirectMessage(targetChatId, messageToSend, commandId);
       }
-      this.deps.store.upsertFollowUpThread({
-        chatId: targetChatId,
-        employeeName: resolvedName ?? null,
-        taskSummary,
-        ceoChatId: message.chatId,
-      });
-      this.deps.publishSse('chat_updated', { chatId: targetChatId });
-      return buildReplyDecision(
-        `${asVoice ? '🎙️ تم إرسال فويس نوت' : '✅ تم إرسال الرسالة'} لـ ${employeeLabel} مباشرة:\n\n"${messageToSend}"\n\nوأنا متابع معاه الردود أول ما يرد.`
-      );
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
-      return buildReplyDecision(
-        `⚠️ ماقدرتش أبعت الرسالة لـ ${employeeLabel} دلوقتي: ${reason}`
-      );
+      return buildReplyDecision(`⚠️ ماقدرتش أبعت الرسالة لـ ${employeeLabel} دلوقتي: ${reason}`);
     }
+    try {
+      const task = { chatId: targetChatId, employeeName: resolvedName ?? null, taskSummary, ceoChatId: message.chatId };
+      if (contract) this.deps.store.recordDirectDelegation({ ...task, commandId, contract });
+      else this.deps.store.upsertFollowUpThread(task);
+    } catch (err) {
+      logEvent('warn', 'executive_followup_not_recorded', { error: describeErrorDetail(err) });
+      return buildReplyDecision(`الرسالة لـ ${employeeLabel} اتبعتت، لكن ما قدرتش أسجل المتابعة.`);
+    }
+    this.deps.publishSse('chat_updated', { chatId: targetChatId });
+    return buildReplyDecision(
+      `${asVoice ? '🎙️ تم إرسال فويس نوت' : '✅ تم إرسال الرسالة'} لـ ${employeeLabel} مباشرة:\n\n"${messageToSend}"\n\nوأنا متابع معاه الردود أول ما يرد.`
+    );
+
   }
 
   private async decideCompletionClaim(decision: VerificationDecision, message: ChatMessage): Promise<DecisionResult> {
