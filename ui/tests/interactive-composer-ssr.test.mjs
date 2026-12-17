@@ -13,10 +13,10 @@ after(async () => { await vite.close(); });
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
 const { ChatThread } = await vite.ssrLoadModule('/src/components/ChatThread.tsx');
 const noop = async () => {};
-const render = (language, chat, interactiveEnabled) => renderToStaticMarkup(React.createElement(
+const render = (language, chat, interactiveEnabled, messages = []) => renderToStaticMarkup(React.createElement(
   LocaleProvider, { initial: language },
   React.createElement(ChatThread, {
-    chat, interactiveEnabled, messages: [], onSendMessage: noop, onRetrySendIntent: noop, onSendReaction: noop,
+    chat, interactiveEnabled, messages, onSendMessage: noop, onRetrySendIntent: noop, onSendReaction: noop,
     onChangeMode: noop, onChangeGroupPolicy: noop, onBack: () => {}, onOpenInspector: () => {},
   }),
 ));
@@ -42,4 +42,15 @@ await test('renders labeled native controls for the Arabic and English authorize
   assert.match(english, /<option value="list">List<\/option>/);
   assert.match(arabic, /<summary>إرسال رسالة باختيارات<\/summary>/);
   assert.match(arabic, /<label for="([^"]+)">نص الرسالة<\/label><input id="\1"[^>]*dir="auto"/);
+});
+
+await test('only a native receipt distinguishes a selection from plain quoted text without showing internal option IDs', () => {
+  const plain = { id: 'message', chatId: direct.id, sender: direct.id, text: 'Blue', isFromMe: false, type: 'text', timestamp: 1700000000000, replyToId: 'prompt' };
+  const selected = { ...plain, nativeChoice: { kind: 'button_reply', optionId: 'private-option-id' } };
+  assert.doesNotMatch(render('en', direct, true, [plain]), /WhatsApp choice selected/);
+  const english = render('en', direct, true, [selected]);
+  assert.match(english, /WhatsApp choice selected/);
+  assert.match(english, /Blue/);
+  assert.doesNotMatch(english, /private-option-id/);
+  assert.match(render('ar', direct, true, [selected]), /اختيار من رسالة واتساب/);
 });

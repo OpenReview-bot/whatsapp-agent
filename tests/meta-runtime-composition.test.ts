@@ -324,7 +324,12 @@ test('owner sends one native prompt and sees only the verified canonical selecti
     await signedPost(tap('wamid.good-choice', 'green'));
     await signedPost(tap('wamid.replayed-choice', 'red'));
     const messages = agent.memoryStore.getMessages(chat, 20);
-    expect(messages.find(m => m.id === 'wamid.good-choice')).toMatchObject({ text: 'Green', replyToId: 'wamid.owner-prompt' });
+    const expected = { text: 'Green', replyToId: 'wamid.owner-prompt', nativeChoice: { kind: 'button_reply', optionId: 'green' } };
+    expect(messages.find(m => m.id === 'wamid.good-choice')).toMatchObject(expected);
+    const response = await agent.app.request(`/api/chats/${encodeURIComponent(chat)}/messages`, { headers });
+    expect(response.status).toBe(200);
+    const history: { messages: Array<{ id: string }> } = await response.json();
+    expect(history.messages.find(m => m.id === 'wamid.good-choice')).toMatchObject(expected);
     expect(messages.some(m => ['wamid.bad-signature', 'wamid.unoffered', 'wamid.wrong-origin', 'wamid.replayed-choice'].includes(m.id))).toBe(false);
     expect(agent.memoryStore.getInboundJobLedger().getJob(InboundJobLedger.jobIdFor(chat, 'wamid.good-choice'))).toBeUndefined();
     expect(outbound).toHaveLength(1);

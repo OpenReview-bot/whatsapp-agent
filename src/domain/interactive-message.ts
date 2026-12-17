@@ -436,6 +436,24 @@ export function resolveInteractiveTap(input: {
   };
 }
 
+export interface NativeChoiceReceipt {
+  kind: 'button_reply' | 'list_reply';
+  optionId: string;
+}
+
+export function isNativeChoiceReceipt(value: unknown): value is NativeChoiceReceipt {
+  if (!isRecord(value) || Object.keys(value).length !== 2) return false;
+  if (value.kind === 'button_reply') return exactTapId(value.optionId, INTERACTIVE_LIMITS.buttonIdMax) !== undefined;
+  if (value.kind === 'list_reply') return exactTapId(value.optionId, INTERACTIVE_LIMITS.rowIdMax) !== undefined;
+  return false;
+}
+
+export function toNativeChoiceReceipt(selection: InteractiveSelection): NativeChoiceReceipt | undefined {
+  if (selection.status !== 'matched' || !selection.promptIntentId || !selection.promptMessageId) return undefined;
+  const value = { kind: selection.tapKind, optionId: selection.selectedId };
+  return isNativeChoiceReceipt(value) ? value : undefined;
+}
+
 const TAP_KINDS: readonly InteractiveTapKind[] = ['button_reply', 'list_reply', 'template_button', 'text_fallback'];
 const SELECTION_STATUSES: readonly InteractiveSelectionStatus[] = ['matched', 'unknown_selection', 'stale_prompt', 'expired_prompt', 'no_prompt'];
 

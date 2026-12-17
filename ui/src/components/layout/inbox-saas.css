@@ -148,6 +148,12 @@
 .saas-shell .wa-audio-icon { flex: none; width: 30px; height: 30px; border-radius: 8px; }
 .saas-shell .wa-audio-note strong { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
 .saas-shell .wa-audio-note div > span { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.saas-shell .wa-native-choice-label {
+  display: block;
+  color: var(--fy-readable-muted);
+  font-size: 12px;
+  margin-block-end: 4px;
+}
 .saas-shell .wa-audio-note .wa-transcript-label { color: var(--fy-readable-muted); font-size: 12px; font-weight: 400; }
 .saas-shell .wa-quoted-message { max-width: 100%; background: color-mix(in srgb, var(--card) 76%, transparent); }
 .saas-shell .wa-quoted-message strong, .saas-shell .wa-quoted-message span { font-size: 12px; }
