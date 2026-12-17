@@ -1,4 +1,5 @@
 import { decodeAssistantSettings } from '../../domain/assistant-settings';
+import { RECYCLE_WINDOW_MS } from '../../transport/mute-signal';
 import type { ChatMessage } from '../../domain/types';
 import {
   type McpToolDefinition,
@@ -163,6 +164,16 @@ export const settingsTools: McpToolDefinition[] = [
       transportMode: ctx.transportMode ?? 'baileys',
       capabilities: ctx.capabilityMatrix ?? [],
       persistedDelivery: ctx.memoryStore.getSendLedger().getDiagnosticsSummary(),
+      // #451: durable transport liveness (mute episode inputs, recycle cap
+      // usage, alert state) beside the delivery diagnostics it explains.
+      transportHealth: (() => {
+        const store = ctx.memoryStore.getTransportHealthStore();
+        const snapshot = store.snapshot();
+        return {
+          ...snapshot,
+          recycleAttemptsInWindow: store.recycleAttempts(Date.now() - RECYCLE_WINDOW_MS).length,
+        };
+      })(),
       processDiagnostics: ctx.diagnostics?.snapshot() ?? null,
     }),
   },

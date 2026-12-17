@@ -34,9 +34,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(19);
+    expect(SQLITE_TABLES).toHaveLength(21);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(19);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(21);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -325,7 +325,7 @@ class FakePg {
   }
 }
 
-test('offline import verifies all 19 tables and records a single successful fingerprint', async () => {
+test('offline import verifies all 21 tables and records a single successful fingerprint', async () => {
   await asyncFixture(async root => {
     const db = new Database(join(root, 'agent-quality.sqlite'));
     db.run('CREATE TABLE agent_evaluations(brand_id TEXT,scenario_id TEXT,intent TEXT,resolved INTEGER,supported INTEGER,missing_source TEXT,question_hash TEXT,created_at INTEGER)');
@@ -354,6 +354,8 @@ test('offline import carries idempotency receipts so the replay window survives 
     db.run('CREATE TABLE contact_memories(id TEXT,brand_id TEXT,jid TEXT,content TEXT,created_at INTEGER)');
     db.run('CREATE TABLE webhook_archive(id TEXT,dedupe_key TEXT,provider TEXT,received_at INTEGER,signature_valid INTEGER,status TEXT,attempts INTEGER,replay_count INTEGER,dropped_count INTEGER,last_error TEXT,reason_code TEXT,raw_body TEXT,truncated INTEGER,headers_json TEXT,historical INTEGER,next_attempt_at INTEGER,processed_at INTEGER,updated_at INTEGER)');
     db.run('CREATE TABLE webhook_archive_contacts(archive_id TEXT,chat_id TEXT)');
+    db.run('CREATE TABLE transport_health(id INTEGER,state TEXT,state_changed_at INTEGER,last_inbound_at INTEGER,last_receipt_at INTEGER,alert_active_since INTEGER,alert_episode_started_at INTEGER)');
+    db.run('CREATE TABLE transport_recycle_attempts(id TEXT,attempted_at INTEGER,reason TEXT)');
     db.run(`CREATE TABLE idempotency_receipts(
       scope TEXT NOT NULL, idempotency_key TEXT NOT NULL, request_hash TEXT NOT NULL,
       state TEXT NOT NULL, status_code INTEGER, response_json TEXT, chat_id TEXT,
