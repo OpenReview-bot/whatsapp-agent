@@ -7,6 +7,8 @@ export { CONVERSION_EVENTS, DEFAULT_STAGE_EVENTS, planConversion } from './conve
 export type { ConversionInput, ConversionPlan, ConversionSkipReason, PlannedConversion } from './conversions';
 export { syncConversions } from './conversion-sync';
 export type { ConversionSyncResult, SyncableDeal } from './conversion-sync';
+export { META_SENDER_ENV, metaSenderFromEnv } from './sender-config';
+export type { MetaSenderEnv } from './sender-config';
 export { buildMetaEventPayload, classifyMetaResponse, createMetaConversionsSender } from './meta-capi';
 export type { MetaConversionsConfig, MetaEventPayload } from './meta-capi';
 export { CONVERSION_RETRY_LADDER_MS, MAX_CONVERSION_ATTEMPTS, flushConversions, nextConversionRetryAt } from './outbox';

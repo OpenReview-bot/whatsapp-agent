@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { Hono } from 'hono';
+import { registerOwnerAttributionReport } from '../src/attribution/owner-report';
+import { campaignRevenue } from '../src/attribution';
 import {
-  AttributionStore, CONVERSION_RETRY_LADDER_MS, MAX_CONVERSION_ATTEMPTS, flushConversions,
+  AttributionStore, CONVERSION_RETRY_LADDER_MS, MAX_CONVERSION_ATTEMPTS, flushConversions, metaSenderFromEnv,
   planConversion, syncConversions, type AttributionOrigin, type ConversionSender, type PlannedConversion,
 } from '../src/attribution';
 
@@ -147,5 +150,38 @@ describe('#463 the stage-to-outbox sync', () => {
     } finally {
       s.close();
     }
+  });
+});
+
+describe('#463 the sender only exists when it is configured', () => {
+  test('builds a sender from complete values and nothing from an incomplete set', () => {
+    const complete = {
+      WA_META_CAPI_DATASET_ID: 'DS-1', WA_META_CAPI_ACCESS_TOKEN: 'tok', WA_META_CAPI_WABA_ID: 'WABA-1',
+    };
+    expect(metaSenderFromEnv(complete)).toBeDefined();
+    expect(metaSenderFromEnv({ ...complete, WA_META_CAPI_ACCESS_TOKEN: undefined })).toBeUndefined();
+    expect(metaSenderFromEnv({ ...complete, WA_META_CAPI_WABA_ID: '   ' })).toBeUndefined();
+    expect(metaSenderFromEnv({})).toBeUndefined();
+  });
+});
+
+describe('#463 the owner report shows the conversion ledger', () => {
+  test('includes the ledger when one is provided, and stays unchanged when it is not', async () => {
+    const app = new Hono();
+    const report = campaignRevenue([], () => undefined);
+    registerOwnerAttributionReport(app, {
+      brandId: 'brand-1',
+      read: () => report,
+      ledger: () => [{ idempotencyKey: 'meta:Purchase:brand-1:chat', eventName: 'Purchase', state: 'pending', attempts: 0 }],
+    }, () => true);
+    const withLedger = await app.request('/api/sales/attribution/brand-1');
+    expect(withLedger.status).toBe(200);
+    const body: unknown = await withLedger.json();
+    expect(JSON.stringify(body)).toContain('"conversions"');
+
+    const plain = new Hono();
+    registerOwnerAttributionReport(plain, { brandId: 'brand-1', read: () => report }, () => true);
+    const withoutLedger: unknown = await (await plain.request('/api/sales/attribution/brand-1')).json();
+    expect(JSON.stringify(withoutLedger)).not.toContain('"conversions"');
   });
 });
