@@ -143,8 +143,8 @@ describe('retention sweep: inbound jobs (#452)', () => {
       // The live job keeps its full history however old it is.
       expect(ledger.getEvents(live.id).length).toBeGreaterThan(0);
       expect(ledger.getEvents(done)).toEqual([]);
-      const orphan = db.prepare('SELECT COUNT(*) AS c FROM inbound_job_events WHERE id = ?').get('orphan-event') as { c: number };
-      expect(orphan.c).toBe(0);
+      const orphan = db.query<{ c: number }, [string]>('SELECT COUNT(*) AS c FROM inbound_job_events WHERE id = ?').get('orphan-event');
+      expect(orphan?.c).toBe(0);
     } finally {
       db.close();
     }
@@ -158,15 +158,15 @@ describe('retention sweep: inbound jobs (#452)', () => {
       const ledger = new InboundJobLedger(db);
       for (let i = 0; i < 80; i++) completedJob(ledger, `m-big-${i}`, NOW - 100 * DAY, 32_768);
       db.run('PRAGMA wal_checkpoint(TRUNCATE)');
-      const sizeBefore = (db.prepare("SELECT SUM(pgsize) AS s FROM dbstat WHERE name = 'inbound_jobs'").get() as { s: number }).s;
-      const freelistBefore = (db.prepare('PRAGMA freelist_count').get() as { freelist_count: number }).freelist_count;
+      const sizeBefore = (db.query<{ s: number }, []>("SELECT SUM(pgsize) AS s FROM dbstat WHERE name = 'inbound_jobs'").get()?.s ?? 0);
+      const freelistBefore = (db.query<{ freelist_count: number }, []>('PRAGMA freelist_count').get()?.freelist_count ?? 0);
 
       const report = runRetentionSweep(db, resolveRetentionPolicy({}), { now: NOW });
       expect(report.ok).toBe(true);
       expect(tableResult(report, 'inbound_jobs').deleted).toBe(80);
 
-      const sizeAfter = (db.prepare("SELECT COALESCE(SUM(pgsize), 0) AS s FROM dbstat WHERE name = 'inbound_jobs'").get() as { s: number }).s;
-      const freelistAfter = (db.prepare('PRAGMA freelist_count').get() as { freelist_count: number }).freelist_count;
+      const sizeAfter = (db.query<{ s: number }, []>("SELECT COALESCE(SUM(pgsize), 0) AS s FROM dbstat WHERE name = 'inbound_jobs'").get()?.s ?? 0);
+      const freelistAfter = (db.query<{ freelist_count: number }, []>('PRAGMA freelist_count').get()?.freelist_count ?? 0);
       expect(sizeAfter).toBeLessThan(sizeBefore / 4);
       expect(freelistAfter).toBeGreaterThan(freelistBefore);
       expect(report.freelistBytesAfter).toBeGreaterThan(report.freelistBytesBefore);
@@ -240,8 +240,8 @@ describe('retention sweep: send ledger (#452)', () => {
 
       const report = runRetentionSweep(db, resolveRetentionPolicy({}), { now: NOW });
       expect(tableResult(report, 'send_intents').emptied).toBe(0);
-      const row = db.prepare('SELECT payload_json FROM send_intents WHERE id = ?').get(intent.id) as { payload_json: string };
-      expect(row.payload_json).toContain('hello customer');
+      const row = db.query<{ payload_json: string }, [string]>('SELECT payload_json FROM send_intents WHERE id = ?').get(intent.id);
+      expect(row?.payload_json).toContain('hello customer');
     } finally {
       db.close();
     }
@@ -257,8 +257,8 @@ describe('retention sweep: send ledger (#452)', () => {
 
       const report = runRetentionSweep(db, resolveRetentionPolicy({}), { now: NOW });
       expect(tableResult(report, 'send_intents').emptied).toBe(0);
-      const row = db.prepare('SELECT payload_json FROM send_intents WHERE id = ?').get(intent.id) as { payload_json: string };
-      expect(row.payload_json).toBe('{"erased":true}');
+      const row = db.query<{ payload_json: string }, [string]>('SELECT payload_json FROM send_intents WHERE id = ?').get(intent.id);
+      expect(row?.payload_json).toBe('{"erased":true}');
       expect(() => ledger.getIntent(intent.id)).toThrow();
     } finally {
       db.close();
@@ -306,8 +306,8 @@ describe('retention sweep: send ledger (#452)', () => {
       expect(tableResult(report, 'send_intents').deleted).toBe(1);
       expect(ledger.getIntent(old.id)).toBeUndefined();
       expect(ledger.getIntent(uncertain.id)).toBeDefined();
-      const orphans = db.prepare('SELECT COUNT(*) AS c FROM send_attempts WHERE intent_id = ?').get(old.id) as { c: number };
-      expect(orphans.c).toBe(0);
+      const orphans = db.query<{ c: number }, [string]>('SELECT COUNT(*) AS c FROM send_attempts WHERE intent_id = ?').get(old.id);
+      expect(orphans?.c).toBe(0);
     } finally {
       db.close();
     }
@@ -330,10 +330,27 @@ describe('retention sweep: deliveries, archive, receipts (#452)', () => {
       // The ancient row is emptied and deleted in the same first sweep: the
       // two steps are ordered, not separated by a run.
       expect(result.emptied).toBe(2);
-      const mid = db.prepare('SELECT error, status_code FROM crm_webhook_deliveries WHERE id = ?').get('d-mid') as { error: string; status_code: number };
-      expect(mid.error.length).toBe(512);
-      expect(mid.status_code).toBe(500);
+      const mid = db.query<{ error: string; status_code: number }, [string]>('SELECT error, status_code FROM crm_webhook_deliveries WHERE id = ?').get('d-mid');
+      expect(mid?.error.length).toBe(512);
+      expect(mid?.status_code).toBe(500);
       expect(db.prepare('SELECT id FROM crm_webhook_deliveries WHERE id = ?').get('d-young')).toBeDefined();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('never truncates or deletes pending and failed outbox deliveries (#453)', () => {
+    const db = new Database(':memory:');
+    try {
+      db.run(`CREATE TABLE crm_webhook_deliveries (id TEXT PRIMARY KEY, state TEXT NOT NULL, created_at INTEGER NOT NULL, error TEXT)`);
+      const insert = db.prepare('INSERT INTO crm_webhook_deliveries VALUES (?, ?, ?, ?)');
+      for (const state of ['pending', 'failed', 'delivered', 'dead']) insert.run(state, state, NOW - 100 * DAY, 'x'.repeat(2000));
+      const report = runRetentionSweep(db, resolveRetentionPolicy({}), { now: NOW });
+      const result = tableResult(report, 'crm_webhook_deliveries');
+      expect(result.deleted).toBe(2);
+      expect(result.emptied).toBe(2);
+      const live = db.query<{ id: string; bytes: number }, []>('SELECT id, length(error) AS bytes FROM crm_webhook_deliveries ORDER BY id').all();
+      expect(live).toEqual([{ id: 'failed', bytes: 2000 }, { id: 'pending', bytes: 2000 }]);
     } finally {
       db.close();
     }
@@ -356,18 +373,22 @@ describe('retention sweep: deliveries, archive, receipts (#452)', () => {
       insert.run('a-dead-old', 'k3', 'meta-cloud', NOW - 100 * DAY, 'dead', '{"forensic":true}', null, NOW - 100 * DAY);
       insert.run('a-ancient', 'k4', 'meta-cloud', NOW - 200 * DAY, 'processed', '{"big":true}', NOW - 200 * DAY, NOW - 200 * DAY);
       insert.run('a-live', 'k5', 'meta-cloud', NOW - 200 * DAY, 'accepted', '{"live":true}', null, NOW - 200 * DAY);
+      db.run('CREATE TABLE webhook_archive_contacts (archive_id TEXT NOT NULL, chat_id TEXT NOT NULL, PRIMARY KEY (archive_id, chat_id))');
+      db.run("INSERT INTO webhook_archive_contacts VALUES ('a-ancient', 'contact-1'), ('a-live', 'contact-2')");
 
       const report = runRetentionSweep(db, resolveRetentionPolicy({}), { now: NOW });
       const result = tableResult(report, 'webhook_archive');
       // a-proc-mid + a-dead-old + a-ancient (emptied, then deleted) = 3.
       expect(result.emptied).toBe(3);
       expect(result.deleted).toBe(1);
-      const body = (id: string) => (db.prepare('SELECT raw_body FROM webhook_archive WHERE id = ?').get(id) as { raw_body: string } | undefined)?.raw_body;
+      const body = (id: string) => db.query<{ raw_body: string }, [string]>('SELECT raw_body FROM webhook_archive WHERE id = ?').get(id)?.raw_body;
       expect(body('a-proc-mid')).toBe('');
       expect(body('a-dead-mid')).toBe('{"forensic":true}');
       expect(body('a-dead-old')).toBe('');
       expect(body('a-ancient')).toBeUndefined();
       expect(body('a-live')).toBe('{"live":true}');
+      expect(result.cascaded).toBe(1);
+      expect(db.query<{ archive_id: string }, []>('SELECT archive_id FROM webhook_archive_contacts').all()).toEqual([{ archive_id: 'a-live' }]);
     } finally {
       db.close();
     }
@@ -387,7 +408,7 @@ describe('retention sweep: deliveries, archive, receipts (#452)', () => {
 
       const report = runRetentionSweep(db, resolveRetentionPolicy({}), { now: NOW });
       expect(tableResult(report, 'idempotency_receipts').deleted).toBe(1);
-      const left = db.prepare('SELECT key FROM idempotency_receipts ORDER BY key').all() as Array<{ key: string }>;
+      const left = db.query<{ key: string }, []>('SELECT key FROM idempotency_receipts ORDER BY key').all();
       expect(left.map((r) => r.key)).toEqual(['fresh', 'reserved']);
     } finally {
       db.close();

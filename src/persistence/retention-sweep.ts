@@ -388,13 +388,19 @@ const sendIntentEventsSweep: TableSweepDef = {
   },
 };
 
+// #453 introduces a durable outbox. The legacy table has no state and
+// records terminal attempts only; on the new schema, live retries are retained.
+function crmDeliveryTerminalGuard(db: Database): string {
+  return columnNames(db, 'crm_webhook_deliveries').has('state') ? " AND state IN ('delivered', 'dead')" : '';
+}
+
 const crmDeliveriesSweep: TableSweepDef = {
   table: 'crm_webhook_deliveries',
   selectEmpty(db, cutoffs, _now, cursor, limit) {
     const after = afterCursor('created_at', cursor);
     const rows = db.prepare(`
       SELECT id, created_at AS ts FROM crm_webhook_deliveries
-      WHERE created_at < ? AND error IS NOT NULL AND length(error) > ?${after.clause}
+      WHERE created_at < ? AND error IS NOT NULL AND length(error) > ?${crmDeliveryTerminalGuard(db)}${after.clause}
       ORDER BY created_at ASC, id ASC LIMIT ?
     `).all(cutoffs.emptyBefore ?? 0, DELIVERY_ERROR_KEEP_CHARS, ...after.params, limit);
     return candidateRows(rows);
@@ -403,30 +409,30 @@ const crmDeliveriesSweep: TableSweepDef = {
     if (rows.length === 0) return { emptied: 0, skippedRows: 0 };
     const changed = db.prepare(`
       UPDATE crm_webhook_deliveries SET error = substr(error, 1, ?)
-      WHERE id IN (${placeholders(rows.length)}) AND error IS NOT NULL AND length(error) > ?
+      WHERE id IN (${placeholders(rows.length)}) AND error IS NOT NULL AND length(error) > ?${crmDeliveryTerminalGuard(db)}
     `).run(DELIVERY_ERROR_KEEP_CHARS, ...idList(rows), DELIVERY_ERROR_KEEP_CHARS);
     return { emptied: changed.changes, skippedRows: rows.length - changed.changes };
   },
   countEmpty(db, cutoffs, _now) {
-    return countWhere(db, 'SELECT COUNT(*) AS c FROM crm_webhook_deliveries WHERE created_at < ? AND error IS NOT NULL AND length(error) > ?', [cutoffs.emptyBefore ?? 0, DELIVERY_ERROR_KEEP_CHARS]);
+    return countWhere(db, `SELECT COUNT(*) AS c FROM crm_webhook_deliveries WHERE created_at < ? AND error IS NOT NULL AND length(error) > ?${crmDeliveryTerminalGuard(db)}`, [cutoffs.emptyBefore ?? 0, DELIVERY_ERROR_KEEP_CHARS]);
   },
   selectDelete(db, cutoffs, _now, cursor, limit) {
     const after = afterCursor('created_at', cursor);
     const rows = db.prepare(`
       SELECT id, created_at AS ts FROM crm_webhook_deliveries
-      WHERE created_at < ?${after.clause}
+      WHERE created_at < ?${crmDeliveryTerminalGuard(db)}${after.clause}
       ORDER BY created_at ASC, id ASC LIMIT ?
     `).all(cutoffs.deleteBefore, ...after.params, limit);
     return candidateRows(rows);
   },
   applyDelete(db, rows, _now, cutoffs) {
     if (rows.length === 0) return { deleted: 0, cascaded: 0 };
-    const changed = db.prepare(`DELETE FROM crm_webhook_deliveries WHERE id IN (${placeholders(rows.length)}) AND created_at < ?`)
+    const changed = db.prepare(`DELETE FROM crm_webhook_deliveries WHERE id IN (${placeholders(rows.length)}) AND created_at < ?${crmDeliveryTerminalGuard(db)}`)
       .run(...idList(rows), cutoffs.deleteBefore);
     return { deleted: changed.changes, cascaded: 0 };
   },
   countDelete(db, cutoffs, _now) {
-    return countWhere(db, 'SELECT COUNT(*) AS c FROM crm_webhook_deliveries WHERE created_at < ?', [cutoffs.deleteBefore]);
+    return countWhere(db, `SELECT COUNT(*) AS c FROM crm_webhook_deliveries WHERE created_at < ?${crmDeliveryTerminalGuard(db)}`, [cutoffs.deleteBefore]);
   },
 };
 
@@ -471,11 +477,14 @@ const webhookArchiveSweep: TableSweepDef = {
   },
   applyDelete(db, rows, _now, cutoffs) {
     if (rows.length === 0) return { deleted: 0, cascaded: 0 };
-    const changed = db.prepare(`
-      DELETE FROM webhook_archive WHERE id IN (${placeholders(rows.length)})
-        AND status IN ('processed', 'dead', 'error') AND COALESCE(processed_at, received_at) < ?
-    `).run(...idList(rows), cutoffs.deleteBefore);
-    return { deleted: changed.changes, cascaded: 0 };
+    const predicate = `id IN (${placeholders(rows.length)})
+        AND status IN ('processed', 'dead', 'error') AND COALESCE(processed_at, received_at) < ?`;
+    const params = [...idList(rows), cutoffs.deleteBefore];
+    const cascaded = tableExists(db, 'webhook_archive_contacts')
+      ? db.prepare(`DELETE FROM webhook_archive_contacts WHERE archive_id IN (SELECT id FROM webhook_archive WHERE ${predicate})`).run(...params).changes
+      : 0;
+    const changed = db.prepare(`DELETE FROM webhook_archive WHERE ${predicate}`).run(...params);
+    return { deleted: changed.changes, cascaded };
   },
   countDelete(db, cutoffs, _now) {
     return countWhere(db, "SELECT COUNT(*) AS c FROM webhook_archive WHERE status IN ('processed', 'dead', 'error') AND COALESCE(processed_at, received_at) < ?", [cutoffs.deleteBefore]);
@@ -591,19 +600,24 @@ function runStep(
       return;
     }
     const limit = Math.min(policy.batchSize, budget.remaining);
-    const rows = select(db, cutoffs, now, cursor, limit);
-    if (rows.length === 0) return;
+    // Hold the write lock across candidate selection and mutation. Otherwise a
+    // parent may become live before its child rows are removed by a cascade.
+    const batch = sqliteTransaction(db, 'immediate', () => {
+      const rows = select(db, cutoffs, now, cursor, limit);
+      return rows.length ? { rows, outcome: apply(db, rows, now, cutoffs) } : null;
+    });
+    if (!batch) return;
+    const { rows, outcome } = batch;
     const last = rows[rows.length - 1];
     if (last) cursor = { ts: last.ts, id: last.id };
-    const outcome = sqliteTransaction(db, 'immediate', () => apply(db, rows, now, cutoffs));
     tally.batches++;
     budget.remaining -= rows.length;
-    if (step === 'empty') {
-      const empty = outcome as EmptyOutcome;
+    if ('emptied' in outcome) {
+      const empty = outcome;
       tally.emptied += empty.emptied;
       tally.skippedRows += empty.skippedRows;
     } else {
-      const deleted = outcome as DeleteOutcome;
+      const deleted = outcome;
       tally.deleted += deleted.deleted;
       tally.cascaded += deleted.cascaded;
       tally.skippedRows += rows.length - deleted.deleted;

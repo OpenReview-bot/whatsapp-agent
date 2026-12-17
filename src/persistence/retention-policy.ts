@@ -266,9 +266,16 @@ function resolveTable(
 /** Resolves the full retention policy from environment values. Never throws. */
 export function resolveRetentionPolicy(env: Record<string, string | undefined>): ResolvedRetentionPolicy {
   const warnings: string[] = [];
-  const tables = Object.fromEntries(
-    RETENTION_TABLES.map((table) => [table, resolveTable(table, env, warnings)]),
-  ) as Record<RetentionTableName, ResolvedTablePolicy>;
+  const tables: Record<RetentionTableName, ResolvedTablePolicy> = {
+    inbound_jobs: resolveTable('inbound_jobs', env, warnings),
+    inbound_job_events: resolveTable('inbound_job_events', env, warnings),
+    send_intents: resolveTable('send_intents', env, warnings),
+    send_attempts: resolveTable('send_attempts', env, warnings),
+    send_intent_events: resolveTable('send_intent_events', env, warnings),
+    crm_webhook_deliveries: resolveTable('crm_webhook_deliveries', env, warnings),
+    webhook_archive: resolveTable('webhook_archive', env, warnings),
+    idempotency_receipts: resolveTable('idempotency_receipts', env, warnings),
+  };
   return {
     enabled: resolveEnabled(env, warnings),
     batchSize: boundedInteger(env, 'WA_RETENTION_BATCH_SIZE', 500, 1, 5_000, warnings),

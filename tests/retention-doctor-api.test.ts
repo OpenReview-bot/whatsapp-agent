@@ -96,23 +96,18 @@ describe('retention API (#452)', () => {
     const { app } = apiApp();
     const res = await app.request('/api/db/health');
     expect(res.status).toBe(200);
-    const body = await res.json() as { local?: { tables?: Array<{ name: string; rows: number; bytes: number }> } };
-    const tables = body.local?.tables ?? [];
-    expect(tables.some((t) => t.name === 'inbound_jobs')).toBe(true);
-    expect(tables.every((t) => typeof t.rows === 'number' && typeof t.bytes === 'number')).toBe(true);
+    const body: unknown = await res.json();
+    expect(body).toMatchObject({ local: { tables: expect.arrayContaining([
+      expect.objectContaining({ name: 'inbound_jobs', rows: expect.any(Number), bytes: expect.any(Number) }),
+    ]) } });
   });
 
   it('GET /api/db/retention reports the resolved policy and no sweep yet', async () => {
     const { app } = apiApp();
     const res = await app.request('/api/db/retention');
     expect(res.status).toBe(200);
-    const body = await res.json() as {
-      policy: { enabled: boolean; tables: Record<string, { deleteAfterMs: number }> };
-      lastSweep: unknown;
-    };
-    expect(body.policy.enabled).toBe(true);
-    expect(body.policy.tables.inbound_jobs?.deleteAfterMs).toBe(90 * 86_400_000);
-    expect(body.lastSweep).toBeNull();
+    const body: unknown = await res.json();
+    expect(body).toMatchObject({ policy: { enabled: true, tables: { inbound_jobs: { deleteAfterMs: 90 * 86_400_000 } } }, lastSweep: null });
   });
 
   it('POST /api/db/retention/run dry-runs, then a real run empties aged media', async () => {
@@ -133,22 +128,20 @@ describe('retention API (#452)', () => {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ dryRun: true }),
     });
     expect(dry.status).toBe(200);
-    const dryBody = await dry.json() as { ok: boolean; dryRun: boolean; tables: Array<{ table: string; deleted: number }> };
-    expect(dryBody.ok).toBe(true);
-    expect(dryBody.dryRun).toBe(true);
+    const dryBody: unknown = await dry.json();
+    expect(dryBody).toMatchObject({ ok: true, dryRun: true });
     expect(memoryStore.getInboundJobLedger().getJob(job.id)).toBeDefined();
 
     const real = await app.request('/api/db/retention/run', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
     });
     expect(real.status).toBe(200);
-    const realBody = await real.json() as { ok: boolean; tables: Array<{ table: string; deleted: number }> };
-    expect(realBody.ok).toBe(true);
-    expect(realBody.tables.find((t) => t.table === 'inbound_jobs')?.deleted).toBe(1);
+    const realBody: unknown = await real.json();
+    expect(realBody).toMatchObject({ ok: true, tables: expect.arrayContaining([expect.objectContaining({ table: 'inbound_jobs', deleted: 1 })]) });
     expect(memoryStore.getInboundJobLedger().getJob(job.id)).toBeUndefined();
 
     const after = await app.request('/api/db/retention');
-    const afterBody = await after.json() as { lastSweep: { ok: boolean } | null };
-    expect(afterBody.lastSweep?.ok).toBe(true);
+    const afterBody: unknown = await after.json();
+    expect(afterBody).toMatchObject({ lastSweep: { ok: true } });
   });
 });

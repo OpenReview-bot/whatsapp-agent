@@ -17,7 +17,7 @@ a two-step lifecycle per table: **empty** the heavy payload columns first
   age-based.
 - Live work is never a candidate: pending/claimed inbound jobs,
   queued/attempting/uncertain send intents, received/accepted archive rows,
-  and unexpired idempotency receipts are excluded by state, and events or
+  pending/failed outbox deliveries and unexpired idempotency receipts are excluded, and events or
   attempts are deleted only behind a terminal or absent parent.
 - Team send intents are never emptied (their payload is approval-digest
   evidence), and erased intents are never rewritten. Contact data and
@@ -33,7 +33,7 @@ a two-step lifecycle per table: **empty** the heavy payload columns first
 | `send_intents` | payload at 30d | — | 365d | 90d |
 | `send_attempts` | — | — | 90d | 30d |
 | `send_intent_events` | — | — | 180d | 30d |
-| `crm_webhook_deliveries` | error truncated at 30d | — | 90d | 30d |
+| `crm_webhook_deliveries` | terminal delivery error truncated at 30d | — | 90d | 30d |
 | `webhook_archive` | body at 30d | 90d | 180d | 30d |
 | `idempotency_receipts` | — | — | 24h | 1h |
 
