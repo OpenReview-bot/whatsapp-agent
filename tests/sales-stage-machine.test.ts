@@ -155,7 +155,7 @@ describe('#460 pipeline store enforcement', () => {
   test('terminal stages are locked for model writes; owner reopen is the only way back', () => {
     const store = new SalesPipelineStore({ dbPath: ':memory:' });
     store.upsertDeal(dealInput('discovery'));
-    store.upsertDeal(dealInput('lost'));
+    store.confirmLost('brand-a', 'chat-1', 'other');
     expect(() => store.upsertDeal(dealInput('closing'))).toThrow(StageTransitionError);
     expect(() => store.upsertDeal(dealInput('discovery'))).toThrow(StageTransitionError);
     const reopened = store.reopenDeal('brand-a', 'chat-1', 'customer came back');
@@ -201,7 +201,7 @@ describe('#460 pipeline store enforcement', () => {
     store.close();
   });
 
-  test('migration v2 upgrades a v1.7.0 database in place and the CHECK backstop rejects bad stages', () => {
+  test('v2 and v3 migrate a v1.7.0 database in order and retain the stage CHECK', () => {
     const dir = testDataDir('sales-stage-machine');
     const dbPath = join(dir, 'sales-pipeline.sqlite');
     const fixture = readFileSync(join(import.meta.dir, 'fixtures', 'data-v1.7.0', 'sales-pipeline.sqlite.sql'), 'utf8');
@@ -220,10 +220,10 @@ describe('#460 pipeline store enforcement', () => {
     store.close();
 
     const raw = new Database(dbPath);
-    const version = raw.query<{ version: number }, []>(
-      `SELECT MAX(version) AS version FROM schema_migrations WHERE store='sales.pipeline'`
-    ).get();
-    expect(version?.version).toBe(2);
+    const versions = raw.query<{ version: number }, []>(
+      `SELECT version FROM schema_migrations WHERE store='sales.pipeline' ORDER BY version`
+    ).all();
+    expect(versions).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }]);
     expect(() =>
       raw.query(`INSERT INTO sales_deals (brand_id, chat_id, stage, intent_score, detected_signals_json, recommended_skus_json, next_best_action, last_updated_at)
         VALUES ('brand-a', 'chat-x', 'bogus', 1, '[]', '[]', 'x', 1)`).run()
@@ -352,7 +352,7 @@ describe('#460 model and tool surfaces', () => {
     const catalog = new SalesCatalogStore({ dbPath: ':memory:' });
     const pipeline = new SalesPipelineStore({ dbPath: ':memory:' });
     pipeline.upsertDeal(dealInput('discovery'));
-    pipeline.upsertDeal(dealInput('lost'));
+    pipeline.confirmLost('brand-a', 'chat-1', 'other');
     const app = new Hono();
     registerSalesRoutes(app, { catalog, pipeline });
 

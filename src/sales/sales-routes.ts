@@ -1,11 +1,57 @@
 import type { Hono } from 'hono';
 import { isRecord } from '../mcp/records';
 import type { SalesCatalogStore } from './catalog-store';
-import { InvalidSalesConfigError, StageTransitionError, type SalesPipelineStore } from './pipeline-store';
+import {
+  InvalidDealFieldError,
+  InvalidPipelineSettingsError,
+  InvalidSalesConfigError,
+  LossReasonRequiredError,
+  StageTransitionError,
+  type SalesPipelineStore
+} from './pipeline-store';
 import type { SalesAgent } from './sales-agent';
-import { isSalesDialect, isSalesPersonaStyle, type CatalogItem, type SalesPlaybookConfig } from './types';
+import { isLossCategory } from './pipeline-intelligence';
+import {
+  isRecurringPeriod,
+  isSalesDialect,
+  isSalesPersonaStyle,
+  isSalesStage,
+  type CatalogItem,
+  type PipelineSettings,
+  type SalesDealState,
+  type SalesPlaybookConfig,
+  type SalesStage
+} from './types';
 
 const validBrand = (id: string) => /^[A-Za-z0-9_-]{1,64}$/.test(id);
+const validChat = (id: string) => id.length > 0 && id.length <= 128;
+
+function dealErrorStatus(error: unknown): { body: { error: string | StageTransitionError['teaching']; code?: string; validReasons?: string[] }; status: 400 | 404 | 409 } | null {
+  if (error instanceof StageTransitionError) return { body: { error: error.teaching }, status: 409 };
+  if (error instanceof LossReasonRequiredError) {
+    return { body: { error: error.message, code: error.code, validReasons: error.validReasons }, status: 400 };
+  }
+  if (error instanceof InvalidDealFieldError || error instanceof InvalidPipelineSettingsError) {
+    return { body: { error: error.message, code: error.code }, status: 400 };
+  }
+  if (error instanceof Error && /not found/i.test(error.message)) {
+    return { body: { error: error.message }, status: 404 };
+  }
+  if (error instanceof Error && /already resolved|Only a closed deal/i.test(error.message)) {
+    return { body: { error: error.message }, status: 400 };
+  }
+  return null;
+}
+
+function parseStageNumberMap(raw: unknown): Partial<Record<SalesStage, number>> | null {
+  if (!isRecord(raw)) return null;
+  const out: Partial<Record<SalesStage, number>> = {};
+  for (const [stage, value] of Object.entries(raw)) {
+    if (!isSalesStage(stage) || typeof value !== 'number' || !Number.isFinite(value)) return null;
+    out[stage] = value;
+  }
+  return out;
+}
 
 export function registerSalesRoutes(
   app: Hono,
@@ -142,26 +188,242 @@ export function registerSalesRoutes(
     return c.json({ transitions: deps.pipeline.listStageTransitions(brandId, chatId) });
   });
 
-  // #460: owner-only reopen of a terminal (post_sale/lost) deal to discovery.
-  // These routes sit behind the owner session; model writes cannot reopen.
+  // #465 pipeline intelligence: forecast, calibration, losses, at-risk radar.
+  app.get('/api/brands/:brandId/sales/pipeline/intelligence', (c) => {
+    const brandId = c.req.param('brandId');
+    if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
+    return c.json(deps.pipeline.getIntelligence(brandId));
+  });
+
+  app.get('/api/brands/:brandId/sales/pipeline/settings', (c) => {
+    const brandId = c.req.param('brandId');
+    if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
+    return c.json({ settings: deps.pipeline.getPipelineSettings(brandId), lossReasons: deps.pipeline.listLossReasons(brandId) });
+  });
+
+  app.put('/api/brands/:brandId/sales/pipeline/settings', async (c) => {
+    const brandId = c.req.param('brandId');
+    if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
+    const raw: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(raw)) return c.json({ error: 'Invalid pipeline settings payload' }, 400);
+    const patch: Partial<Omit<PipelineSettings, 'brandId' | 'updatedAt'>> = {};
+    if (raw.stageProbabilities !== undefined) {
+      const map = parseStageNumberMap(raw.stageProbabilities);
+      if (!map) return c.json({ error: 'stageProbabilities must map stages to numbers' }, 400);
+      patch.stageProbabilities = map;
+    }
+    if (raw.coolingDays !== undefined) {
+      const map = parseStageNumberMap(raw.coolingDays);
+      if (!map) return c.json({ error: 'coolingDays must map stages to numbers' }, 400);
+      patch.coolingDays = map;
+    }
+    if (raw.probabilitySource !== undefined) {
+      if (raw.probabilitySource !== 'stage' && raw.probabilitySource !== 'intent_when_present') {
+        return c.json({ error: 'probabilitySource must be stage or intent_when_present' }, 400);
+      }
+      patch.probabilitySource = raw.probabilitySource;
+    }
+    for (const field of ['calibrationWindowDays', 'calibrationSampleFloor', 'monthlyGoalCents', 'quoteValidityDays'] as const) {
+      const value = raw[field];
+      if (value !== undefined) {
+        if (typeof value !== 'number' || !Number.isFinite(value)) return c.json({ error: `${field} must be a number` }, 400);
+        patch[field] = value;
+      }
+    }
+    if (raw.monthlyGoalCurrency !== undefined) {
+      if (typeof raw.monthlyGoalCurrency !== 'string') return c.json({ error: 'monthlyGoalCurrency must be a string' }, 400);
+      patch.monthlyGoalCurrency = raw.monthlyGoalCurrency;
+    }
+    if (raw.stageChecklists !== undefined) {
+      if (!isRecord(raw.stageChecklists)) return c.json({ error: 'stageChecklists must map stages to item lists' }, 400);
+      const checklists: Partial<Record<SalesStage, string[]>> = {};
+      for (const [stage, items] of Object.entries(raw.stageChecklists)) {
+        if (!isSalesStage(stage) || !Array.isArray(items) || items.some((i) => typeof i !== 'string')) {
+          return c.json({ error: 'stageChecklists must map stages to item lists' }, 400);
+        }
+        checklists[stage] = items.filter((i): i is string => typeof i === 'string');
+      }
+      patch.stageChecklists = checklists;
+    }
+    try {
+      return c.json({ settings: deps.pipeline.savePipelineSettings(brandId, patch) });
+    } catch (error) {
+      const mapped = dealErrorStatus(error);
+      if (mapped) return c.json(mapped.body, mapped.status);
+      throw error;
+    }
+  });
+
+  app.post('/api/brands/:brandId/sales/pipeline/loss-reasons', async (c) => {
+    const brandId = c.req.param('brandId');
+    if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
+    const raw: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(raw) || typeof raw.code !== 'string' || !isLossCategory(raw.category) || typeof raw.label !== 'string') {
+      return c.json({ error: 'Loss reason needs code, category and label' }, 400);
+    }
+    try {
+      const reason = deps.pipeline.upsertLossReason(brandId, {
+        code: raw.code,
+        category: raw.category,
+        label: raw.label,
+        active: raw.active !== false
+      });
+      return c.json({ reason }, 201);
+    } catch (error) {
+      const mapped = dealErrorStatus(error);
+      if (mapped) return c.json(mapped.body, mapped.status);
+      throw error;
+    }
+  });
+
+  app.get('/api/brands/:brandId/sales/pipeline/next-actions', (c) => {
+    const brandId = c.req.param('brandId');
+    if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
+    return c.json({ inbox: deps.pipeline.listNextActionInbox(brandId) });
+  });
+
+  app.post('/api/brands/:brandId/sales/pipeline/next-actions/:proposalId/resolve', async (c) => {
+    const brandId = c.req.param('brandId');
+    const proposalId = Number(c.req.param('proposalId'));
+    if (!validBrand(brandId) || !Number.isSafeInteger(proposalId) || proposalId < 1) {
+      return c.json({ error: 'Invalid proposal' }, 400);
+    }
+    const raw: unknown = await c.req.json().catch(() => ({}));
+    const body = isRecord(raw) ? raw : {};
+    try {
+      const proposal = deps.pipeline.resolveNextAction(brandId, proposalId, {
+        chatId: typeof body.chatId === 'string' ? body.chatId : undefined,
+        dismiss: body.dismiss === true,
+        actor: 'owner'
+      });
+      return c.json({ proposal });
+    } catch (error) {
+      const mapped = dealErrorStatus(error);
+      if (mapped) return c.json(mapped.body, mapped.status);
+      throw error;
+    }
+  });
+
+  app.get('/api/brands/:brandId/sales/pipeline/:chatId/events', (c) => {
+    const { brandId, chatId } = c.req.param();
+    if (!validBrand(brandId) || !validChat(chatId)) return c.json({ error: 'Invalid deal identity' }, 400);
+    if (!deps.pipeline.getDeal(brandId, chatId)) return c.json({ error: 'Sales deal not found' }, 404);
+    return c.json({
+      events: deps.pipeline.listDealEvents(brandId, chatId),
+      timeInStage: deps.pipeline.getTimeInStage(brandId, chatId)
+    });
+  });
+
+  app.put('/api/brands/:brandId/sales/pipeline/:chatId', async (c) => {
+    const { brandId, chatId } = c.req.param();
+    if (!validBrand(brandId) || !validChat(chatId)) return c.json({ error: 'Invalid deal identity' }, 400);
+    const raw: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(raw)) return c.json({ error: 'Invalid deal payload' }, 400);
+    const patch: Partial<Pick<SalesDealState, 'valueCents' | 'currency' | 'expectedCloseAt' | 'probabilityPct' | 'recurringValueCents' | 'recurringPeriod' | 'quoteExpiresAt' | 'nextBestAction' | 'nextActionDueAt' | 'nextActionState' | 'quotedTotalCents' | 'wonReason'>> = {};
+    for (const field of ['valueCents', 'expectedCloseAt', 'probabilityPct', 'recurringValueCents', 'quoteExpiresAt', 'nextActionDueAt', 'quotedTotalCents'] as const) {
+      const value = raw[field];
+      if (value !== undefined) {
+        if (value !== null && (typeof value !== 'number' || !Number.isFinite(value))) {
+          return c.json({ error: `${field} must be a number or null` }, 400);
+        }
+        patch[field] = value === null ? undefined : value;
+      }
+    }
+    if (raw.currency !== undefined) {
+      if (raw.currency !== null && typeof raw.currency !== 'string') return c.json({ error: 'currency must be a string or null' }, 400);
+      patch.currency = raw.currency === null ? undefined : raw.currency;
+    }
+    if (raw.recurringPeriod !== undefined) {
+      if (raw.recurringPeriod !== null && !isRecurringPeriod(raw.recurringPeriod)) return c.json({ error: 'recurringPeriod is invalid' }, 400);
+      patch.recurringPeriod = raw.recurringPeriod === null ? undefined : raw.recurringPeriod;
+    }
+    if (raw.nextBestAction !== undefined) {
+      if (typeof raw.nextBestAction !== 'string' || raw.nextBestAction.length > 300) return c.json({ error: 'nextBestAction must be a string up to 300 chars' }, 400);
+      patch.nextBestAction = raw.nextBestAction;
+    }
+    if (raw.nextActionState !== undefined) {
+      if (raw.nextActionState !== 'none' && raw.nextActionState !== 'open' && raw.nextActionState !== 'done' && raw.nextActionState !== 'proposed') {
+        return c.json({ error: 'nextActionState is invalid' }, 400);
+      }
+      patch.nextActionState = raw.nextActionState;
+    }
+    if (raw.wonReason !== undefined) {
+      if (typeof raw.wonReason !== 'string') return c.json({ error: 'wonReason must be a string' }, 400);
+      patch.wonReason = raw.wonReason;
+    }
+    try {
+      return c.json({ deal: deps.pipeline.updateDealFields(brandId, chatId, patch, 'owner') });
+    } catch (error) {
+      const mapped = dealErrorStatus(error);
+      if (mapped) return c.json(mapped.body, mapped.status);
+      throw error;
+    }
+  });
+
+  app.post('/api/brands/:brandId/sales/pipeline/:chatId/lost', async (c) => {
+    const { brandId, chatId } = c.req.param();
+    if (!validBrand(brandId) || !validChat(chatId)) return c.json({ error: 'Invalid deal identity' }, 400);
+    const raw: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(raw) || typeof raw.reason !== 'string' || !raw.reason) {
+      return c.json({ error: 'A taxonomy loss reason is required', code: 'loss_reason_required', validReasons: deps.pipeline.listLossReasons(brandId).filter((r) => r.active).map((r) => r.code) }, 400);
+    }
+    try {
+      return c.json({ deal: deps.pipeline.confirmLost(brandId, chatId, raw.reason, 'owner') });
+    } catch (error) {
+      const mapped = dealErrorStatus(error);
+      if (mapped) return c.json(mapped.body, mapped.status);
+      throw error;
+    }
+  });
+
+  app.post('/api/brands/:brandId/sales/pipeline/:chatId/won', async (c) => {
+    const { brandId, chatId } = c.req.param();
+    if (!validBrand(brandId) || !validChat(chatId)) return c.json({ error: 'Invalid deal identity' }, 400);
+    const raw: unknown = await c.req.json().catch(() => ({}));
+    const wonReason = isRecord(raw) && typeof raw.wonReason === 'string' ? raw.wonReason : undefined;
+    try {
+      return c.json({ deal: deps.pipeline.confirmWon(brandId, chatId, wonReason, 'owner') });
+    } catch (error) {
+      const mapped = dealErrorStatus(error);
+      if (mapped) return c.json(mapped.body, mapped.status);
+      throw error;
+    }
+  });
+
   app.post('/api/brands/:brandId/sales/pipeline/:chatId/reopen', async (c) => {
     const { brandId, chatId } = c.req.param();
-    if (!validBrand(brandId) || !chatId || chatId.length > 128) {
-      return c.json({ error: 'Invalid deal identity' }, 400);
-    }
-    const body = await c.req.json().catch(() => null);
-    const reason =
-      body && typeof body === 'object' && !Array.isArray(body) && typeof body.reason === 'string'
-        ? body.reason.trim().slice(0, 300)
-        : '';
+    if (!validBrand(brandId) || !validChat(chatId)) return c.json({ error: 'Invalid deal identity' }, 400);
+    const raw: unknown = await c.req.json().catch(() => ({}));
+    const reason = isRecord(raw) && typeof raw.reason === 'string' ? raw.reason.slice(0, 300) : 'owner reopened';
     try {
-      const deal = deps.pipeline.reopenDeal(brandId, chatId, reason || 'owner reopen');
-      return c.json({ deal });
+      return c.json({ deal: deps.pipeline.reopenDeal(brandId, chatId, reason, 'owner') });
     } catch (error) {
-      if (error instanceof StageTransitionError) return c.json({ error: error.teaching }, 409);
-      if (error instanceof Error && error.message === 'Sales deal not found') {
-        return c.json({ error: 'Deal not found' }, 404);
-      }
+      const mapped = dealErrorStatus(error);
+      if (mapped) return c.json(mapped.body, mapped.status);
+      throw error;
+    }
+  });
+
+  app.get('/api/brands/:brandId/sales/pipeline/:chatId/checklist', (c) => {
+    const { brandId, chatId } = c.req.param();
+    if (!validBrand(brandId) || !validChat(chatId)) return c.json({ error: 'Invalid deal identity' }, 400);
+    if (!deps.pipeline.getDeal(brandId, chatId)) return c.json({ error: 'Sales deal not found' }, 404);
+    return c.json({ items: deps.pipeline.listChecklist(brandId, chatId) });
+  });
+
+  app.post('/api/brands/:brandId/sales/pipeline/:chatId/checklist/:itemId/toggle', async (c) => {
+    const { brandId, chatId, itemId } = c.req.param();
+    const id = Number(itemId);
+    if (!validBrand(brandId) || !validChat(chatId) || !Number.isSafeInteger(id) || id < 1) {
+      return c.json({ error: 'Invalid checklist identity' }, 400);
+    }
+    const raw: unknown = await c.req.json().catch(() => ({}));
+    const done = isRecord(raw) ? raw.done !== false : true;
+    try {
+      return c.json({ item: deps.pipeline.toggleChecklistItem(brandId, chatId, id, done) });
+    } catch (error) {
+      const mapped = dealErrorStatus(error);
+      if (mapped) return c.json(mapped.body, mapped.status);
       throw error;
     }
   });

@@ -1,7 +1,10 @@
 import {
+  isRecurringPeriod,
   isSalesDialect,
   isSalesPersonaStyle,
+  isSalesStage,
   type CatalogItem,
+  type SalesDealState,
   type SalesPlaybookConfig,
 } from '../../sales/types';
 import {
@@ -13,6 +16,12 @@ import {
   requiredString,
   resolveBrandId,
 } from '../tool-registry';
+
+function optionalCentsArg(value: unknown, field: string): number | undefined {
+  const n = optionalNumber(value, field);
+  if (n !== undefined && (!Number.isSafeInteger(n) || n < 0)) throw new Error(`${field} must be a non-negative integer`);
+  return n;
+}
 
 export const salesTools: McpToolDefinition[] = [
   {
@@ -184,6 +193,101 @@ export const salesTools: McpToolDefinition[] = [
         deals: caps.salesPipeline.listPipeline(brandId, 100),
         metrics: caps.salesPipeline.getMetrics(brandId),
       };
+    },
+  },
+  {
+    name: 'whatsapp_get_pipeline_intelligence',
+    description: 'Get pipeline intelligence for a brand: per-currency weighted forecast with explicit unknown buckets, suggest-only stage calibration, intentScore calibration, loss analytics by reason/category/stage/currency, at-risk radar, monthly goal progress and the owner next-action inbox.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: { brandId: { type: 'string' } },
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      return caps.salesPipeline.getIntelligence(brandId);
+    },
+  },
+  {
+    name: 'whatsapp_update_sales_deal',
+    description: 'Owner update of a sales deal forecast fields (value, currency, expected close, probability, recurring, next action), or confirm an outcome: stage lost requires a taxonomy lostReason, stage post_sale records a win, stage discovery reopens a closed deal.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, idempotentHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brandId: { type: 'string' },
+        chatId: { type: 'string', description: 'Deal chat ID' },
+        stage: { type: 'string', description: 'Optional stage move: lost (needs lostReason), post_sale, discovery (reopen), or another open stage' },
+        valueCents: { type: 'number' },
+        currency: { type: 'string', description: '3-letter currency code' },
+        expectedCloseAt: { type: 'number', description: 'Epoch ms' },
+        probabilityPct: { type: 'number', description: 'Explicit 0-100 probability override' },
+        recurringValueCents: { type: 'number' },
+        recurringPeriod: { type: 'string', description: 'weekly | monthly | quarterly | yearly' },
+        nextBestAction: { type: 'string' },
+        nextActionDueAt: { type: 'number', description: 'Epoch ms' },
+        lostReason: { type: 'string', description: 'Taxonomy loss reason code, required with stage lost' },
+        wonReason: { type: 'string' },
+      },
+      required: ['chatId'],
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      const chatId = requiredString(args.chatId, 'chatId').trim();
+      if (!chatId || chatId.length > 128) throw new Error('chatId must be 1-128 characters');
+      const existing = caps.salesPipeline.getDeal(brandId, chatId);
+      if (!existing) throw new Error('Sales deal not found');
+      const patch: Partial<Pick<SalesDealState, 'valueCents' | 'currency' | 'expectedCloseAt' | 'probabilityPct' | 'recurringValueCents' | 'recurringPeriod' | 'nextBestAction' | 'nextActionDueAt' | 'nextActionState' | 'wonReason'>> = {};
+      const valueCents = optionalCentsArg(args.valueCents, 'valueCents');
+      if (valueCents !== undefined) patch.valueCents = valueCents;
+      const currency = optionalString(args.currency, 'currency')?.trim();
+      if (currency !== undefined) {
+        if (!/^[A-Za-z]{3}$/.test(currency)) throw new Error('currency must be a 3-letter code');
+        patch.currency = currency.toUpperCase();
+      }
+      const expectedCloseAt = optionalCentsArg(args.expectedCloseAt, 'expectedCloseAt');
+      if (expectedCloseAt !== undefined) patch.expectedCloseAt = expectedCloseAt;
+      const probabilityPct = optionalNumber(args.probabilityPct, 'probabilityPct');
+      if (probabilityPct !== undefined) {
+        if (!Number.isSafeInteger(probabilityPct) || probabilityPct < 0 || probabilityPct > 100) throw new Error('probabilityPct must be an integer 0-100');
+        patch.probabilityPct = probabilityPct;
+      }
+      const recurringValueCents = optionalCentsArg(args.recurringValueCents, 'recurringValueCents');
+      if (recurringValueCents !== undefined) patch.recurringValueCents = recurringValueCents;
+      const recurringPeriod = optionalString(args.recurringPeriod, 'recurringPeriod');
+      if (recurringPeriod !== undefined) {
+        if (!isRecurringPeriod(recurringPeriod)) throw new Error('recurringPeriod must be weekly, monthly, quarterly or yearly');
+        patch.recurringPeriod = recurringPeriod;
+      }
+      const nextBestAction = optionalString(args.nextBestAction, 'nextBestAction');
+      if (nextBestAction !== undefined) patch.nextBestAction = nextBestAction.slice(0, 300);
+      const nextActionDueAt = optionalCentsArg(args.nextActionDueAt, 'nextActionDueAt');
+      if (nextActionDueAt !== undefined) {
+        patch.nextActionDueAt = nextActionDueAt;
+        patch.nextActionState = 'open';
+      }
+      const wonReason = optionalString(args.wonReason, 'wonReason');
+      if (wonReason !== undefined) patch.wonReason = wonReason.slice(0, 200);
+      if (Object.keys(patch).length > 0) caps.salesPipeline.updateDealFields(brandId, chatId, patch, 'mcp_owner');
+      const stage = optionalString(args.stage, 'stage');
+      if (stage === undefined) return { deal: caps.salesPipeline.getDeal(brandId, chatId) };
+      if (!isSalesStage(stage)) throw new Error(`Invalid stage: ${stage}`);
+      if (stage === 'lost') {
+        const lostReason = optionalString(args.lostReason, 'lostReason')?.trim();
+        if (!lostReason) throw new Error('lostReason is required when stage is lost');
+        return { deal: caps.salesPipeline.confirmLost(brandId, chatId, lostReason, 'mcp_owner') };
+      }
+      if (stage === 'post_sale') return { deal: caps.salesPipeline.confirmWon(brandId, chatId, patch.wonReason, 'mcp_owner') };
+      if (stage === 'discovery' && (existing.stage === 'lost' || existing.stage === 'post_sale')) {
+        return { deal: caps.salesPipeline.reopenDeal(brandId, chatId, 'reopened via MCP', 'mcp_owner') };
+      }
+      const current = caps.salesPipeline.getDeal(brandId, chatId);
+      if (!current) throw new Error('Sales deal not found');
+      return { deal: caps.salesPipeline.upsertDeal({ ...current, stage, turnCount: current.turnCount }, { actor: 'mcp_owner' }) };
     },
   },
   {
