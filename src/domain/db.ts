@@ -795,8 +795,9 @@ export class SqliteStore {
       const res = this.db.run(
         `UPDATE chats SET conversation_status = 'open', status_changed_at = ?, reopened_at = ?,
            reopen_count = reopen_count + 1, lifecycle_version = lifecycle_version + 1
-         WHERE id = ? AND conversation_status = 'resolved' AND lifecycle_version = ?;`,
-        [now, now, chatId, guardVersion],
+         WHERE id = ? AND conversation_status = 'resolved' AND lifecycle_version = ?
+           AND (resolved_at IS NULL OR resolved_at <= ?);`,
+        [now, now, chatId, guardVersion, now],
       );
       reopened = res.changes > 0;
       if (reopened) {
@@ -809,9 +810,8 @@ export class SqliteStore {
   }
 
   /**
-   * Atomically claims first_inbound_at. Returns true only for the writer that set it from
-   * NULL; a later-arriving earlier message (history sync) lowers the value without
-   * re-claiming, so response-time math uses the true first inbound.
+   * Atomically records the first observed live inbound. History and later arrivals
+   * do not rewrite the metric's baseline or its audit event.
    */
   claimFirstInbound(chatId: string, timestamp: number): boolean {
     let claimed = false;
@@ -823,11 +823,6 @@ export class SqliteStore {
       claimed = res.changes > 0;
       if (claimed) {
         this.recordLifecycleEvent({ chatId, kind: 'first_inbound', actor: 'inbound', createdAt: timestamp });
-      } else {
-        this.db.run(
-          'UPDATE chats SET first_inbound_at = ? WHERE id = ? AND first_inbound_at > ?;',
-          [timestamp, chatId, timestamp],
-        );
       }
     });
     return claimed;
@@ -922,7 +917,7 @@ export class SqliteStore {
   }
 
   // --- Messages ---
-  saveMessage(msg: ChatMessage): { reopened: boolean; firstInboundClaimed: boolean } {
+  saveMessage(msg: ChatMessage, trackLifecycle = false): { reopened: boolean; firstInboundClaimed: boolean } {
     if (!msg.text?.trim() && msg.type === 'text') return { reopened: false, firstInboundClaimed: false };
     if (msg.text === '[رسالة]') return { reopened: false, firstInboundClaimed: false };
 
@@ -992,7 +987,7 @@ export class SqliteStore {
     // processing: the message stays stored and the turn proceeds.
     let reopened = false;
     let firstInboundClaimed = false;
-    if (!msg.isFromMe) {
+    if (trackLifecycle && !msg.isFromMe) {
       try {
         firstInboundClaimed = this.claimFirstInbound(msg.chatId, msg.timestamp);
         reopened = this.reopenResolvedConversation(msg.chatId, msg.timestamp);
@@ -1521,7 +1516,7 @@ export class SqliteStore {
       // A replayed delivery must not re-run saveMessage (it would bump the
       // chat unread counter and broadcast state the original delivery set).
       const existing = this.getMessage(msg.chatId, msg.id);
-      const lifecycle = existing ? { reopened: false, firstInboundClaimed: false } : this.saveMessage(msg);
+      const lifecycle = existing ? { reopened: false, firstInboundClaimed: false } : this.saveMessage(msg, options.trackLifecycle === true);
       const message = this.getMessage(msg.chatId, msg.id);
       if (!message) return { message: undefined, created: false, isNew: false, ...lifecycle };
       if (!options.createJob) return { message, created: false, isNew: !existing, ...lifecycle };

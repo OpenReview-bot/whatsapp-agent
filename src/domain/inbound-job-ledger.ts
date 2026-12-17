@@ -27,6 +27,7 @@ export interface MetaInboundProvenance {
 
 export interface InboundMessageOptions {
   createJob: boolean;
+  trackLifecycle?: boolean;
   /** Set by the verified Meta callback; never accept it from a message or API request. */
   provenance?: MetaInboundProvenance;
 }

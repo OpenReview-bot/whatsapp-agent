@@ -139,7 +139,7 @@ describe('conversation lifecycle store (#419)', () => {
       expect(store.getChat(CHAT)?.resolvedAt).toBe(1200);
 
       // A fresh inbound message reopens it.
-      const outcome = store.saveMessage(inbound('m1', CHAT, 1400));
+      const outcome = store.saveMessage(inbound('m1', CHAT, 1400), true);
       expect(outcome.reopened).toBe(true);
       const after = store.getChat(CHAT);
       expect(after?.conversationStatus).toBe('open');
@@ -147,7 +147,7 @@ describe('conversation lifecycle store (#419)', () => {
       expect(after?.reopenCount).toBe(2);
 
       // Inbound on an open chat does not count as a reopen.
-      const again = store.saveMessage(inbound('m2', CHAT, 1500));
+      const again = store.saveMessage(inbound('m2', CHAT, 1500), true);
       expect(again.reopened).toBe(false);
       expect(store.getChat(CHAT)?.reopenCount).toBe(2);
     } finally {
@@ -155,20 +155,47 @@ describe('conversation lifecycle store (#419)', () => {
     }
   });
 
-  it('claims first inbound once, lowers it for earlier history, and never claims it for outbound', () => {
+  it('stores history without changing the lifecycle and tracks a live human-mode turn without creating a job', () => {
     const store = new SqliteStore({ dbPath: ':memory:' });
     try {
-      const first = store.saveMessage(inbound('m1', CHAT, 5000));
+      store.saveChat(chat(CHAT, { agentMode: 'human' }));
+      store.setConversationStatus(CHAT, 'resolved', 'owner', 1000);
+      const history = store.saveInboundMessageWithJob(inbound('history', CHAT, 2000), { createJob: false });
+      expect(history.message?.id).toBe('history');
+      expect(history.reopened).toBe(false);
+      expect(store.getChat(CHAT)?.firstInboundAt).toBeUndefined();
+      const live = store.saveInboundMessageWithJob(inbound('live', CHAT, 3000), { createJob: false, trackLifecycle: true });
+      expect(live.created).toBe(false);
+      expect(live.reopened).toBe(true);
+      expect(store.getChat(CHAT)?.firstInboundAt).toBe(3000);
+      expect(store.getChat(CHAT)?.agentMode).toBe('human');
+      const earlier = store.saveInboundMessageWithJob(inbound('earlier', CHAT, 2500), { createJob: false, trackLifecycle: true });
+      expect(earlier.firstInboundClaimed).toBe(false);
+      expect(store.getChat(CHAT)?.firstInboundAt).toBe(3000);
+      expect(store.listLifecycleEvents(CHAT).find(event => event.kind === 'first_inbound')?.createdAt).toBe(3000);
+      store.setConversationStatus(CHAT, 'resolved', 'owner', 5000);
+      const delayed = store.saveInboundMessageWithJob(inbound('delayed', CHAT, 4000), { createJob: false, trackLifecycle: true });
+      expect(delayed.reopened).toBe(false);
+      expect(store.getChat(CHAT)?.conversationStatus).toBe('resolved');
+    } finally {
+      store.closeForTesting();
+    }
+  });
+
+  it('claims the first observed inbound once and ignores history and outbound', () => {
+    const store = new SqliteStore({ dbPath: ':memory:' });
+    try {
+      const first = store.saveMessage(inbound('m1', CHAT, 5000), true);
       expect(first.firstInboundClaimed).toBe(true);
       expect(store.getChat(CHAT)?.firstInboundAt).toBe(5000);
 
-      const second = store.saveMessage(inbound('m2', CHAT, 6000));
+      const second = store.saveMessage(inbound('m2', CHAT, 6000), true);
       expect(second.firstInboundClaimed).toBe(false);
       expect(store.getChat(CHAT)?.firstInboundAt).toBe(5000);
 
-      // Out-of-order history sync: an earlier inbound corrects the claim.
+      // Out-of-order history is stored without rewriting the claim.
       store.saveMessage(inbound('m0', CHAT, 4000));
-      expect(store.getChat(CHAT)?.firstInboundAt).toBe(4000);
+      expect(store.getChat(CHAT)?.firstInboundAt).toBe(5000);
 
       store.saveMessage(outbound('o1', CHAT2, 7000));
       expect(store.getChat(CHAT2)?.firstInboundAt).toBeUndefined();
@@ -180,7 +207,7 @@ describe('conversation lifecycle store (#419)', () => {
   it('claims first response atomically by kind and tracks first human response separately', () => {
     const store = new SqliteStore({ dbPath: ':memory:' });
     try {
-      store.saveMessage(inbound('m1', CHAT, 1000));
+      store.saveMessage(inbound('m1', CHAT, 1000), true);
 
       // A response timestamped before the first inbound cannot claim.
       expect(store.recordFirstResponse(CHAT, 500, 'agent').firstResponse).toBe(false);
@@ -208,15 +235,15 @@ describe('conversation lifecycle store (#419)', () => {
   it('aggregates lifecycle counts and first-response durations', () => {
     const store = new SqliteStore({ dbPath: ':memory:' });
     try {
-      store.saveMessage(inbound('a1', CHAT, 1000));
+      store.saveMessage(inbound('a1', CHAT, 1000), true);
       store.recordFirstResponse(CHAT, 3000, 'human'); // 2000ms
-      store.saveMessage(inbound('b1', CHAT2, 1000));
+      store.saveMessage(inbound('b1', CHAT2, 1000), true);
       store.recordFirstResponse(CHAT2, 5000, 'agent'); // 4000ms
       store.saveChat(chat('201000000003@s.whatsapp.net'));
-      store.saveMessage(inbound('c1', '201000000003@s.whatsapp.net', 2000)); // awaiting response
+      store.saveMessage(inbound('c1', '201000000003@s.whatsapp.net', 2000), true); // awaiting response
 
       store.setConversationStatus(CHAT, 'resolved', 'owner', 6000);
-      store.saveMessage(inbound('a2', CHAT, 7000)); // reopen
+      store.saveMessage(inbound('a2', CHAT, 7000), true); // reopen
       store.assignConversation(CHAT2, 'owner', 'owner', 8000);
       store.setConversationStatus('201000000003@s.whatsapp.net', 'pending', 'owner', 8100);
 
@@ -315,10 +342,10 @@ describe('conversation lifecycle store (#419)', () => {
     const store = new SqliteStore({ dbPath: ':memory:' });
     try {
       const lid = '123456789012345@lid';
-      store.saveMessage(inbound('l1', lid, 1000));
+      store.saveMessage(inbound('l1', lid, 1000), true);
       store.recordFirstResponse(lid, 2000, 'agent');
       store.setConversationStatus(lid, 'resolved', 'owner', 3000);
-      store.saveMessage(inbound('n1', CHAT, 1500));
+      store.saveMessage(inbound('n1', CHAT, 1500), true);
 
       expect(store.mergeChat(lid, CHAT)).toBe(true);
       const merged = store.getChat(CHAT);
@@ -335,7 +362,7 @@ describe('conversation lifecycle store (#419)', () => {
   it('resets lifecycle measurement when chat messages are cleared, keeping mode and assignee', () => {
     const store = new SqliteStore({ dbPath: ':memory:' });
     try {
-      store.saveMessage(inbound('m1', CHAT, 1000));
+      store.saveMessage(inbound('m1', CHAT, 1000), true);
       store.recordFirstResponse(CHAT, 2000, 'human');
       store.assignConversation(CHAT, 'owner', 'owner', 2100);
       store.setConversationStatus(CHAT, 'resolved', 'owner', 2200);

@@ -644,6 +644,7 @@ export async function createFableWhatsAppAgent(options: {
       const ownPhone = whatsappClient?.getState().connectedUser?.phone;
       if (ownPhone && msg.chatId.startsWith(ownPhone)) eligible = false;
     }
+    const trackLifecycle = eligible && delivery?.replayed !== true && !msg.chatId.endsWith('@g.us');
     // #292: in a group, decide whether the assistant may speak before any job or model call.
     const storedChat = memoryStore.getChat(msg.chatId);
     if (msg.chatId.endsWith('@g.us')) {
@@ -673,7 +674,7 @@ export async function createFableWhatsAppAgent(options: {
     const alreadyKnown = !!memoryStore.getMessage(msg.chatId, msg.id);
     const wasNewContact = eligible && !alreadyKnown && !storedChat && !memoryStore.getDossier(msg.chatId);
     const persisted = memoryStore.saveInboundMessageWithJob(msg, {
-      createJob: eligible && !alreadyKnown, provenance: delivery?.provenance
+      createJob: eligible && !alreadyKnown, trackLifecycle, provenance: delivery?.provenance
     });
     if (!persisted.message) return;
     if (wasNewContact && persisted.isNew) {
