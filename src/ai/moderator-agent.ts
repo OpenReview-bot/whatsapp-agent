@@ -11,6 +11,7 @@ import { formatWhatsAppMessage } from '../domain/whatsapp-formatter';
 import { buildCustomerStyleProfile } from './customer-style-profile';
 import { checkBudget, describeTurnBudget, planTurnBudget } from './turn-budget';
 import { compilePersonaAnchor, computeStyleMetrics } from './persona-anchor';
+import { checkFindings, checksHoldReply } from './decision-checks';
 import { executeWithModelFallback } from './model-fallback';
 import { orchestrateModel, toRoutingTrace } from './model-orchestrator';
 import { formatMemoriesForPrompt } from '../domain/user-memory';
@@ -584,8 +585,16 @@ ${personaAnchor}
 - "human": لتسليم المحادثة لصاحب الحساب تماماً دون رد.
 - "ignore": للرسائل الترويجية المزعجة (spam) أو الرسائل الآلية.
 
-أرجع النتيجة بصيغة JSON فقط:
+أرجع النتيجة بصيغة JSON فقط. ابدأ بالـ checks قبل كتابة الرد (مختصر):
 {
+  "checks": {
+    "customer_need": "العميل عايز إيه في سطر",
+    "applicable_rule_ids": ["rule-id من القواعد اللي فوق، لو فيه"],
+    "hard_rule_conflict": null,
+    "facts_used": [{ "fact": "معلومة في الرد", "source": "catalog:SKU أو رسالة العميل أو معرفة البراند" }],
+    "commercial_claims": ["أي سعر أو خصم أو وعد في الرد"],
+    "risk": null
+  },
   "action": "reply | draft | human | ignore",
   "intent": "${MODERATOR_INTENTS.join(' | ')}", // financial_transaction: أي كلام عن سعر أو خصم أو دفع أو استرجاع فلوس
   "replyText": "الرد البشري الطبيعي الذي سيتم إرساله أو تسجيله صوتياً",
@@ -944,6 +953,15 @@ ${personaAnchor}
       finalAction = 'draft';
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Group guard: ${groupIntervention} is held for the owner]`.trim();
     }
+    // #322: the model's own checks, read by code. A rule it says the reply would break, or a risk it
+    // names, holds the reply for the owner; nothing here trusts a check that reads clean.
+    const heldByChecks = checksHoldReply(parsedDecision.checks);
+    if (heldByChecks && finalAction !== 'human' && finalAction !== 'ignore') {
+      const findings = checkFindings(parsedDecision.checks).filter((finding) => finding.kind !== 'unsourced_fact');
+      parsedDecision.reasoning = `${parsedDecision.reasoning} [Checks: ${findings.map((finding) => finding.detail).join('; ')} held for the owner]`.trim();
+      if (sendsText(finalAction)) finalAction = 'draft';
+    }
+
     // #320: a price, a discount or a promise waits for the owner until owner-approved values exist.
     // A code check with no model call, on the model's own words (the disclosure line is added below);
     // it only ever lowers a send to a draft.
@@ -994,7 +1012,7 @@ ${personaAnchor}
     // A flagged group turn saves nothing about the group, where later replies could repeat it.
     if (!options.dryRun && finalAction !== 'human' && finalAction !== 'ignore' && !groupIntervention) {
       // A held reply's promises were never made, so only the customer's facts and stage are saved.
-      await this.persistDossierExtracts(message, unbacked.length > 0 ? { ...parsedDecision, extractedCommitments: [] } : parsedDecision);
+      await this.persistDossierExtracts(message, (heldByChecks || unbacked.length > 0) ? { ...parsedDecision, extractedCommitments: [] } : parsedDecision);
     }
 
     if (this.worldModel) {
@@ -1252,6 +1270,7 @@ ${personaAnchor}
       extractedCommitments: output.extractedCommitments,
       contactStage: output.contactStage,
       groupIntervention: output.groupIntervention,
+      checks: output.checks,
       modelRouting: context.routing,
       externalToolCalls: context.externalToolCalls
     };
