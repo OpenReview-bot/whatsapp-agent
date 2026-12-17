@@ -14,11 +14,15 @@ const DELIVERED = 'wamid.delivered-1';
 
 const priced = (): ProposalItemInput[] => [{ sku: 'SKU-1', description: 'Winter bundle', quantity: 1, unitPriceCents: 25_000 }];
 
-function storeWith(verifyDecision: (claim: { messageId: string; decision: string }) => boolean): ProposalStore {
+function storeWith(
+  verifyDecision: (claim: { messageId: string; decision: string }) => boolean,
+  verifyDelivery: (claim: { proposalId: string; brandId: string; chatId: string; messageId: string }) => boolean =
+    (claim) => claim.brandId === BRAND && claim.chatId === CHAT && claim.messageId === DELIVERED,
+): ProposalStore {
   return new ProposalStore({
     dbPath: ':memory:',
     authority: {
-      verifyDelivery: (claim) => claim.brandId === BRAND && claim.chatId === CHAT && claim.messageId === DELIVERED,
+      verifyDelivery: (claim) => verifyDelivery(claim),
       verifyDecision: (claim) => verifyDecision(claim),
     },
   });
@@ -93,6 +97,35 @@ describe('#462 a proposal decision is only recorded when it is verified', () => 
       expect(declined).toMatchObject({ status: 'declined', decisionReason: 'price too high' });
       expect(() => store.decide(BRAND, sent.id, 'accepted')).toThrow(/only be decided once it has been sent/);
       expect(store.getProposal(BRAND, sent.id)?.status).toBe('declined');
+    } finally {
+      store.close();
+    }
+  });
+
+  test('a delivery the authority does not confirm is refused, and the proposal never reaches sent', () => {
+    const store = storeWith(() => true, () => false);
+    try {
+      const draft = store.createDraft({ brandId: BRAND, chatId: CHAT, currency: 'EGP', items: priced(), now: Date.UTC(2026, 11, 17) });
+      store.transition(BRAND, draft.id, 'sending');
+      expect(() => store.recordDelivery(BRAND, draft.id, DELIVERED)).toThrow(/not verified/);
+      // Still sending: a delivery nobody confirmed must not make the proposal decidable.
+      expect(store.getProposal(BRAND, draft.id)).toMatchObject({ status: 'sending' });
+      expect(store.getProposal(BRAND, draft.id)?.deliveredMessageId).toBeUndefined();
+      expect(() => store.decide(BRAND, draft.id, 'accepted')).toThrow(/only be decided once it has been sent/);
+    } finally {
+      store.close();
+    }
+  });
+
+  test('the delivery claim carries this proposal, its brand and its own chat', () => {
+    const claims: { proposalId: string; brandId: string; chatId: string; messageId: string }[] = [];
+    const store = storeWith(() => true, (claim) => { claims.push(claim); return true; });
+    try {
+      const sent = sentProposal(store);
+      expect(claims).toHaveLength(1);
+      // The verifier is never handed another conversation's chat, which is what would let a
+      // delivery in one thread settle a proposal in another.
+      expect(claims[0]).toEqual({ proposalId: sent.id, brandId: BRAND, chatId: CHAT, messageId: DELIVERED });
     } finally {
       store.close();
     }
