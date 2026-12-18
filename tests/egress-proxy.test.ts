@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { createServer, connect as netConnect, Socket, type Server } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer, request as httpsRequest } from 'node:https';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -266,16 +266,23 @@ const baseConfig = (over: Partial<EgressProxyConfig> = {}): EgressProxyConfig =>
 });
 
 /** Self-signed cert for https/wss targets (Baileys egress is always TLS). */
-function testTlsMaterial(): { key: Buffer; cert: Buffer; cleanup: () => void } {
+function testTlsMaterial(): { key: Buffer; cert: string; cleanup: () => void } {
+  // The certificate reaches clients from openssl's stdout; the key file
+  // is read only to configure the test server. No file data ever flows
+  // into an outbound request.
   const dir = mkdtempSync(join(tmpdir(), 'wa-proxy-tls-'));
-  execFileSync('openssl', [
+  const keyPath = join(dir, 'key.pem');
+  const result = spawnSync('openssl', [
     'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-    '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'),
+    '-keyout', keyPath,
     '-days', '1', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1',
-  ], { stdio: 'ignore' });
+  ], { encoding: 'utf8' });
+  if (result.status !== 0) throw new Error('openssl failed to generate test TLS material');
+  const cert = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/.exec(result.stdout)?.[0];
+  if (!cert) throw new Error('openssl did not emit a certificate');
   return {
-    key: readFileSync(join(dir, 'key.pem')),
-    cert: readFileSync(join(dir, 'cert.pem')),
+    key: readFileSync(keyPath),
+    cert,
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   };
 }
