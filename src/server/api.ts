@@ -2748,6 +2748,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
     memoryStore: deps.memoryStore,
     usageLedger,
     trafficRadar,
+    isOwnerSession: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c),
+    fastDecisionRunner: deps.moderatorAgent.getFastDecisionRunner(),
   });
   registerFounderRoutes(app);
   registerFablePatchRoutes(app, {

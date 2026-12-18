@@ -76,7 +76,7 @@ import { existsSync } from 'node:fs';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
 import { toNativeChoiceReceipt } from './domain/interactive-message';
-import { AttributionStore, campaignRevenue, captureMetaReferral, captureOrganic } from './attribution';
+import { AttributionStore, campaignRevenue, captureMetaReferral, captureOrganic, flushConversions, metaSenderFromEnv, syncConversions } from './attribution';
 import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
@@ -198,6 +198,34 @@ export async function createFableWhatsAppAgent(options: {
       .filter((m) => !m.isFromMe && m.text.trim().length > 0)
       .map((m) => ({ id: m.id, text: m.text, at: m.timestamp }))
   });
+  // #463: keep the conversion ledger current for the brand this runtime captures attribution
+  // for, then deliver what is due. The sender exists only when the owner's ad-account values
+  // are configured; without them the conversions wait in the outbox as pending rather than
+  // going to an endpoint nobody configured, and a repeat sync cannot enqueue one twice.
+  const conversionSender = metaSenderFromEnv(process.env);
+  const conversionSyncTimer = attributionStore && brandId
+    ? setInterval(() => {
+        void (async () => {
+          try {
+            syncConversions(attributionStore, capabilities.salesPipeline.listPipeline(brandId, 500));
+          } catch (error) {
+            logEvent('warn', 'attribution_conversion_sync_failed', { error: describeError(error) });
+            return;
+          }
+          if (!conversionSender) return;
+          try {
+            const flushed = await flushConversions(attributionStore, conversionSender);
+            if (flushed.sent || flushed.failed || flushed.dead) {
+              logEvent('info', 'attribution_conversions_flushed', { ...flushed });
+            }
+          } catch (error) {
+            logEvent('warn', 'attribution_conversion_flush_failed', { error: describeError(error) });
+          }
+        })();
+      }, 15 * 60_000)
+    : undefined;
+  conversionSyncTimer?.unref();
+
   const audioTranscriber = new AudioTranscriber(geminiClient);
   const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex', provider: modelProvider.provider, apiKey: process.env.GEMINI_API_KEY}) : undefined;
   const rateLimiter = new HumanRateLimiter();
@@ -1475,6 +1503,7 @@ export async function createFableWhatsAppAgent(options: {
     ownerIdentityReview: brandId && recipientDirectory ? { brandId, directory: recipientDirectory } : undefined,
     ownerAttributionReport: captureAttribution && brandId && attributionStore ? {
       brandId,
+      ledger: () => attributionStore.listConversions(brandId, 100),
       readPaymentPreview: () => capabilities.salesOrders.paymentEvidencePreview(brandId),
       read: () => {
         const cutoff = Date.now() - 30 * 86_400_000;
@@ -1629,6 +1658,7 @@ export async function createFableWhatsAppAgent(options: {
     }
     await webhookDrainFinished;
     clearInterval(attributionTimer);
+    if (conversionSyncTimer) clearInterval(conversionSyncTimer);
     attributionStore?.close();
     memoryStore.close();
     rsiLedger.close();
