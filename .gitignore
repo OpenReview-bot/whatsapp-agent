@@ -73,6 +73,7 @@ data/
 *.dump
 *.sql
 !supabase/migrations/*.sql
+!src/persistence/postgres/migrations/*.sql
 !tests/fixtures/data-v*/*.sql
 supabase/.temp/
 

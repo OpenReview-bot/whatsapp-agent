@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
@@ -56,4 +56,31 @@ test('UI simulation accepts the supported act decision without inventing a reply
     decision: { action: 'act', intent: 'tool', reasoning: 'tool action', confidence: 1, simulatedDelayMs: 0 },
     shouldSendImmediately: false
   })).toBe(true);
+});
+
+
+describe('Meta phone health contract (#413 max pass)', () => {
+  test('accepts fresh, stale, transition and unavailable health payloads', () => {
+    const base = { state: 'disabled', transportMode: 'meta-cloud', metaCloudConfigured: true, reason: 'x' };
+    expect(responseContracts.systemStatus({
+      ...base,
+      metaPhoneHealth: {
+        qualityRating: 'YELLOW', messagingLimit: { kind: 'tier', perDay: 250 }, messagingLimitState: 'reported',
+        state: 'stale', stale: true, fetchedAtMs: 1_785_000_000_000,
+        lastTransition: { atMs: 1_785_000_000_000, kinds: ['quality_degraded'], severity: 'warn', summary: 'Quality GREEN -> YELLOW' }
+      }
+    })).toBe(true);
+    expect(responseContracts.systemStatus({
+      ...base,
+      metaPhoneHealth: {
+        unavailable: true, state: 'unavailable', stale: false, fetchedAtMs: 1_785_000_000_000,
+        classification: 'fix_config', nextAction: 'fix_configuration', code: 190, subcode: 463,
+        summary: 'The access token has expired.', fbtraceId: 'Trace1', details: 'Session expired'
+      }
+    })).toBe(true);
+    expect(responseContracts.systemStatus({
+      ...base,
+      metaPhoneHealth: { qualityRating: 'GREEN', messagingLimit: null, messagingLimitState: 'unavailable', state: 'fresh', stale: false, fetchedAtMs: 1 }
+    })).toBe(true);
+  });
 });

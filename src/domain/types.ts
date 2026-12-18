@@ -1,5 +1,5 @@
-import type { InteractivePayload, InteractiveSelection } from './interactive-message';
-
+import type { InteractivePayload, InteractiveSelection, NativeChoiceReceipt } from './interactive-message';
+import type { CustomerTurnState } from './customer-state';
 export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
 export type PolicyEffect = 'allow' | 'require_approval' | 'deny';
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
@@ -77,6 +77,8 @@ export interface ChatMessage {
   interactive?: InteractivePayload;
   /** #418: inbound tap resolution, when the customer answered a prompt by tapping. */
   interactiveSelection?: InteractiveSelection;
+  /** Advisory receipt from a matched native choice; it grants no action. */
+  nativeChoice?: NativeChoiceReceipt;
 }
 
 export interface ChatSummary {
@@ -91,6 +93,82 @@ export interface ChatSummary {
   avatarUrl?: string;
   /** #292: when the assistant may speak in a group; absent on groups stored before the rule existed. */
   groupPolicy?: GroupPolicy;
+  /**
+   * #419: conversation lifecycle, orthogonal to agentMode. Always populated by the store;
+   * optional in the type so fixtures and legacy payloads without it stay valid.
+   */
+  conversationStatus?: ConversationStatus;
+  /** #419: 'owner' or a team-coordinator roster member id; absent when unassigned. */
+  assignee?: string;
+  statusChangedAt?: number;
+  resolvedAt?: number;
+  reopenedAt?: number;
+  reopenCount?: number;
+  /** #419: optimistic-concurrency guard for lifecycle transitions; bumped on every change. */
+  lifecycleVersion?: number;
+  /** #419: first observed live customer message time; starts reply measurement. */
+  firstInboundAt?: number;
+  /** #419: send time of the first confirmed delivered conversational reply after firstInboundAt. */
+  firstResponseAt?: number;
+  firstResponseKind?: FirstResponseKind;
+  /** #419: first outbound sent by the owner (manual send or approved draft). */
+  firstHumanResponseAt?: number;
+}
+
+/** #419: where a conversation sits in its handling lifecycle, independent of agentMode. */
+export const CONVERSATION_STATUSES = ['open', 'pending', 'resolved'] as const;
+export type ConversationStatus = (typeof CONVERSATION_STATUSES)[number];
+
+/**
+ * #419: who produced the first response. 'human' is an owner send (manual UI send or an
+ * approved copilot draft); 'agent' is an autopilot or automation send. Older data with
+ * an unrecorded author may use 'unknown'; new measurements require confirmed delivery.
+ */
+export type FirstResponseKind = 'human' | 'agent' | 'unknown';
+
+export interface ChatListFilter {
+  status?: ConversationStatus;
+  assignee?: string;
+  unassigned?: boolean;
+  /** Open or pending: the conversation still needs handling. */
+  needsAttention?: boolean;
+}
+
+export interface DurationAggregate {
+  count: number;
+  averageMs?: number;
+  medianMs?: number;
+}
+
+export interface ConversationMetrics {
+  totalChats: number;
+  statusCounts: Record<ConversationStatus, number>;
+  /** Open + pending conversations. */
+  needsAttention: number;
+  /** Open or pending conversations with no assignee. */
+  unassignedNeedsAttention: number;
+  reopenedConversations: number;
+  totalReopens: number;
+  /** Has a first inbound, no first response yet, and is not resolved. */
+  awaitingFirstResponse: number;
+  firstResponse: DurationAggregate;
+  firstHumanResponse: DurationAggregate;
+}
+
+export type ConversationLifecycleEventKind =
+  | 'status_changed' | 'reopened' | 'assigned' | 'unassigned'
+  | 'first_inbound' | 'first_response' | 'first_human_response';
+
+export interface ConversationLifecycleEvent {
+  id: string;
+  chatId: string;
+  kind: ConversationLifecycleEventKind;
+  fromStatus?: ConversationStatus;
+  toStatus?: ConversationStatus;
+  assignee?: string;
+  /** 'owner' for cockpit/API/MCP actions, 'inbound' for customer-driven changes, 'agent' for sends. */
+  actor: 'owner' | 'system' | 'inbound' | 'agent';
+  createdAt: number;
 }
 
 /**
@@ -162,11 +240,18 @@ export interface SecurityAlertTrace {
  */
 export type GroupIntervention = 'correction' | 'dispute' | 'personal' | 'unspecified';
 
+/** #464: media a reply carries with it — a product cover photo, or an owner-approved voice presentation. */
+export type MediaAttachment =
+  | { kind: 'image'; url: string; caption?: string; sku?: string }
+  | { kind: 'voice_presentation'; text: string; sku?: string };
+
 export interface AgentDecision {
   action: AutonomyAction;
   intent: string;
   replyText?: string;
   sendAsVoiceNote?: boolean;
+  /** #464: product media sent after the text reply, through the send ledger. */
+  mediaAttachments?: MediaAttachment[];
   reasoning: string;
   confidence: number;
   simulatedDelayMs: number;
@@ -188,8 +273,123 @@ export interface AgentDecision {
   interactive?: InteractivePayload;
   /** #418: the matched tap this turn answers, when the customer tapped a choice. */
   interactiveSelection?: InteractiveSelection;
+  /** #415: set when a deterministic automation already replied this turn and the moderator stood down. */
+  automationStandDown?: AutomationStandDownTrace;
+  /** #320: the commercial claims a reply states and which of them nothing in the turn backs up. */
+  claimGate?: ClaimGateTrace;
+  grounding?: { mode: KnowledgeMode; state: 'evidence' | 'empty' | 'unavailable'; hits: number; truncated: boolean };
   /** #335: what the register check found in the reply that goes out or waits as a draft. */
   registerFindings?: RegisterFinding[];
+  /** #324: what the reply actually sounds like, for the drift indicator. */
+  styleMetrics?: StyleMetrics;
+  /** #322: the checks the model stated before writing the reply. */
+  checks?: DecisionChecks;
+  /** #294: what this turn says about the customer, when the model stated it and it parsed. */
+  customerState?: CustomerTurnState;
+  /** #321: rule ids this turn was matched against. */
+  rulesConsidered?: string[];
+  /** #321: rule ids actually injected into the system instruction for this turn. */
+  rulesInjected?: string[];
+}
+
+/** #322: the short structured answers a model gives before it writes the reply. */
+export interface DecisionChecks {
+  customerNeed?: string;
+  applicableRuleIds: string[];
+  hardRuleConflict?: string;
+  factsUsed: StatedFact[];
+  commercialClaims: string[];
+  risk?: string;
+}
+export interface StatedFact {
+  fact: string;
+  source: string;
+}
+
+/** #324: a deterministic read of a reply's voice. */
+export interface StyleMetrics {
+  words: number;
+  characters: number;
+  /** Dialect markers found, in order of appearance. */
+  dialectMarkers: string[];
+  /** Formal openers found anywhere in the reply; any of them is a register slip. */
+  formalOpeners: string[];
+}
+
+/** #415: how one automation reply dispatch ended. 'unknown' may have reached the customer. */
+export type AutomationDispatchDisposition = 'dispatched' | 'unknown' | 'failed';
+
+export interface AutomationReplyDispatch {
+  ruleId?: string;
+  disposition: AutomationDispatchDisposition;
+  intentId?: string;
+  /** Raw send-intent state the disposition was classified from, when known. */
+  state?: string;
+}
+
+/**
+ * #415: the automation outcome for one inbound turn. 'dispatched' means at least one
+ * customer-visible reply went out; 'unknown' means none is proven sent but at least one
+ * may have arrived; 'failed' means every attempted reply provably never left.
+ */
+export interface AutomationTurnSignal {
+  disposition: 'none' | AutomationDispatchDisposition;
+  ruleIds: string[];
+  dispatches: AutomationReplyDispatch[];
+  dispatchedCount: number;
+  failedCount: number;
+  unknownCount: number;
+}
+
+/** #415: why a draft is being held instead of sent; #416 reuses this shape for cap handoffs. */
+export type DraftHold =
+  | {
+    kind: 'automation_standdown';
+    reason: 'automation_already_replied' | 'automation_dispatch_unknown';
+    disposition: 'dispatched' | 'unknown';
+    ruleIds: string[];
+    heldAt: number;
+    /** Deterministic internal note for the owner; no model call, bounded quote of the inbound. */
+    handoffNote: string;
+  }
+  | {
+    /** #416: the conversation reached the owner's autopilot reply cap, so a human takes over. */
+    kind: 'reply_cap';
+    reason: 'autopilot_reply_cap' | 'autopilot_reply_cap_unavailable';
+    used: number | null;
+    cap: number;
+    heldAt: number;
+    handoffNote: string;
+  };
+
+/** #415: why no autopilot reply was sent after an automation reply. */
+export interface AutomationStandDownTrace {
+  reason: 'automation_already_replied' | 'automation_dispatch_unknown';
+  /** 'draft': the reply is kept for owner approval. 'suppressed': nothing sendable remained (e.g. reaction-only). */
+  outcome: 'draft' | 'suppressed';
+  disposition: 'dispatched' | 'unknown';
+  ruleIds: string[];
+  dispatchedCount: number;
+  failedCount: number;
+  unknownCount: number;
+  heldDraftId?: string;
+  expiresAt?: number;
+  /** True when the reply's reaction was dropped because the automation already answered. */
+  suppressedReaction?: boolean;
+  /** True when the turn was already held (copilot) and this trace only annotates that draft. */
+  alreadyHeld?: boolean;
+  handoffNote: string;
+}
+
+/**
+ * #320: what the code check read out of a reply before it was sent. `claims` is every price,
+ * percentage and promise found; `unverified` is the subset the turn's evidence does not hold;
+ * `evidence` names what was allowed to back a claim, so the owner can see why one passed.
+ */
+export interface ClaimGateTrace {
+  claims: string[];
+  unverified: string[];
+  evidence: string[];
 }
 
 /** #333: what kind of closing message the customer sent. */
@@ -231,6 +431,13 @@ export interface VoiceProfile {
   enabled: boolean;
 }
 
+export type KnowledgeMode = 'search' | 'direct_read';
+
+export interface CustomerKnowledgeSource {
+  sourceId: string;
+  versionId: string;
+}
+
 export interface ModeratorPersona {
   name: string;
   language: string;
@@ -251,11 +458,33 @@ export interface ModeratorPersona {
   reactions?: 'on' | 'off';
   /** #333: answer thanks, "تمام", "ثواني" and friendly emoji without a model call; off by default. */
   acknowledgements?: AcknowledgementPreference;
+
+  /**
+   * #320: what an unverified price, discount or promise does to a reply. 'enforce' (the default) holds
+   * it as a draft; 'warn_only' keeps the owner's reply going and records the claims on the draft and
+   * the decision. Only the owner can choose 'warn_only'.
+   */
+  claimGate?: ClaimGateMode;
+  /** Only explicitly shared current document versions can enter customer prompts. */
+  customerKnowledgeSources?: CustomerKnowledgeSource[];
+  consultBeforeReply?: boolean;
+  knowledgeMode?: KnowledgeMode;
+
   /**
    * #335: what to do with assistant-style register. 'off' checks nothing, 'report' records the findings
    * on the decision and the draft, 'fix' also applies the safe edits. Default 'report'.
    */
   registerCheck?: RegisterCheckMode;
+  /** #331: typing speed the indicator imitates, in characters per second. */
+  charsPerSecond?: number;
+  /** #331: the whole pacing plan never runs longer than this. */
+  maxReplyLatencyMs?: number;
+  /** #331: mark the customer's message read before the agent types. */
+  readReceipts?: boolean;
+  /** #321: the always-on core, at most seven short lines; defaults live in domain/constitution. */
+  constitution?: string[];
+  /** #332: whether a newer customer message withdraws the rest of a multi-bubble reply; default is yes. */
+  cancelOnNewMessage?: 'remaining_bubbles' | 'never';
 }
 
 export type RegisterCheckMode = 'off' | 'report' | 'fix';
@@ -266,6 +495,8 @@ export interface RegisterFinding {
   /** What was found, for the owner reading the draft; never the whole reply. */
   detail: string;
 }
+
+export type ClaimGateMode = 'enforce' | 'warn_only';
 
 export type DisclosureMode = 'off' | 'first_message' | 'always_signature';
 export type IdentityQuestionResponse = 'answer_honestly' | 'handoff_to_human';
@@ -300,6 +531,10 @@ export interface PendingToolCall {
   risk: 'readOnly' | 'mutating';
   reason?: string;
   proposedFollowUp?: string;
+  /** #447: set only on a held customer-lane planner write (serverName 'bounded-planner'). */
+  plannerBrandId?: string;
+  plannerWorkflowId?: string;
+  plannerScope?: string;
 }
 
 export interface AgentDraft {
@@ -313,12 +548,18 @@ export interface AgentDraft {
   interactive?: InteractivePayload;
   reasoning: string;
   confidence: number;
-  status: 'pending' | 'approved' | 'rejected' | 'sent';
+  status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';
   createdAt: number;
+  /** #415: held drafts expire at this time and can no longer be approved into a send. */
+  expiresAt?: number;
+  /** #415: set when the draft is held because an automation already answered the turn. */
+  hold?: DraftHold;
   modelRouting?: ModelRoutingTrace;
   toolCall?: PendingToolCall;
   /** #308: set on a message to an employee drafted by the executive assistant, never on a customer reply. */
   executive?: ExecutiveDraftOrigin;
+  /** #320: kept with the draft so the dashboard can show what held it. */
+  claimGate?: ClaimGateTrace;
 }
 
 /** #308: why the executive assistant drafts a message to an employee. */
@@ -326,6 +567,8 @@ export const EXECUTIVE_DRAFT_PURPOSES = ['command', 'nudge', 'check_in', 'mediat
 export interface ExecutiveDraftOrigin {
   purpose: typeof EXECUTIVE_DRAFT_PURPOSES[number];
   employeeChatId: string;
+  /** Attribution and contract text explicitly included in a reviewed command draft. */
+  requiredBriefing?: string;
 }
 
 export type ContactStage = 'lead' | 'qualified' | 'negotiation' | 'customer' | 'vip' | 'archived';

@@ -1,5 +1,6 @@
 import type { MemoryStore } from '../domain/memory-store';
-import type { ContactDossier } from '../domain/types';
+import type { AutomationReplyDispatch, AutomationTurnSignal, ContactDossier } from '../domain/types';
+import { summarizeAutomationDispatches } from '../agent/automation-standdown';
 import {
   validateInteractivePayload, type InteractivePayload, type InteractiveSelection
 } from '../domain/interactive-message';
@@ -12,7 +13,12 @@ export interface RunInboundAutomationsParams {
   chatId: string;
   text: string;
   isNewContact?: boolean;
-  sendText?: (chatId: string, text: string) => Promise<unknown>;
+  /**
+   * Dispatch one automation reply. Returning a dispatch records its precise outcome;
+   * returning nothing keeps the legacy meaning "the reply was sent". A throw is
+   * recorded as 'unknown' — the reply may have reached the customer before failing.
+   */
+  sendText?: (chatId: string, text: string) => Promise<AutomationReplyDispatch | void>;
   /** #418: tap resolution for this turn; interactive_selection triggers read it. */
   selection?: InteractiveSelection;
   /** #418: sends a validated interactive prompt (Meta buttons/list or text fallback). */
@@ -23,9 +29,13 @@ export interface InboundAutomationExecutionResult {
   matchedRuleIds: string[];
   appliedTags: string[];
   updatedStage?: ContactDossier['stage'];
+  /** Replies not proven failed: dispatched, plus unknown-outcome replies that may have arrived. */
   sentReplies: string[];
   /** #418: bodies of interactive prompts sent, in send order. */
   sentInteractiveBodies: string[];
+  dispatches: AutomationReplyDispatch[];
+  /** #415: the turn-level signal the moderator stand-down consumes. */
+  automation: AutomationTurnSignal;
 }
 
 /**
@@ -77,11 +87,23 @@ export async function runInboundAutomations(
     appliedTags: [],
     sentReplies: [],
     sentInteractiveBodies: [],
+    dispatches: [],
+    automation: summarizeAutomationDispatches([]),
   };
   if (matches.length === 0) return result;
 
   let dossier = memoryStore.getDossier(chatId);
   const seenRules = new Set<string>();
+
+  const dispatchReply = async (ruleId: string, rendered: string): Promise<AutomationReplyDispatch> => {
+    if (!sendText) return { ruleId, disposition: 'failed', state: 'no_sender' };
+    try {
+      const dispatch = await sendText(chatId, rendered);
+      return dispatch ? { ...dispatch, ruleId } : { ruleId, disposition: 'dispatched' };
+    } catch {
+      return { ruleId, disposition: 'unknown', state: 'dispatch_threw' };
+    }
+  };
 
   for (const match of matches) {
     if (seenRules.has(match.ruleId)) continue;
@@ -111,15 +133,19 @@ export async function runInboundAutomations(
         memoryStore.setChatMode(chatId, action.mode);
       } else if (action.type === 'send_text' && sendText) {
         const rendered = interpolateTemplate(action.text, dossier);
-        await sendText(chatId, rendered);
-        result.sentReplies.push(rendered);
+        const dispatch = await dispatchReply(match.ruleId, rendered);
+        result.dispatches.push(dispatch);
+        if (dispatch.disposition !== 'failed') result.sentReplies.push(rendered);
       } else if (action.type === 'send_quick_reply' && sendText) {
         const qr = crmStore.getQuickReply(action.quickReplyId);
         if (qr) {
           const rendered = interpolateTemplate(qr.contentText, dossier);
-          await sendText(chatId, rendered);
-          crmStore.incrementQuickReplyUsage(qr.id);
-          result.sentReplies.push(rendered);
+          const dispatch = await dispatchReply(match.ruleId, rendered);
+          result.dispatches.push(dispatch);
+          if (dispatch.disposition !== 'failed') {
+            crmStore.incrementQuickReplyUsage(qr.id);
+            result.sentReplies.push(rendered);
+          }
         }
       } else if (action.type === 'send_interactive' && sendInteractive) {
         const rendered = interpolateInteractive(action.interactive, dossier);
@@ -140,5 +166,6 @@ export async function runInboundAutomations(
     });
   }
 
+  result.automation = summarizeAutomationDispatches(result.dispatches);
   return result;
 }

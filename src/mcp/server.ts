@@ -14,6 +14,9 @@ import { AiUsageLedger } from '../ai/usage-ledger';
 import { extendedMcpToolMap, extendedMcpTools } from './tools';
 import { jsonContent, type McpToolContext, type McpToolTransport } from './tool-registry';
 import { recordDraftDecision } from '../agent/team-coordinator/executive/owner-preferences';
+import { executeApprovedPlannerAction, PLANNER_DRAFT_SERVER } from '../agent/bounded-planner';
+import { executeApprovedHarnessTool } from '../agent/approved-tool-execution';
+import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 
 const requiredString = (value: unknown, field: string): string => {
@@ -31,7 +34,8 @@ const READ_ONLY_TOOLS = new Set([
   'whatsapp_search_enterprise_memory', 'whatsapp_get_memory_graph',
   'whatsapp_get_chat_folds', 'whatsapp_decompress_fold', 'whatsapp_get_status',
   'whatsapp_get_context_status', 'whatsapp_get_current_time', 'whatsapp_check_temporal_freshness',
-  'whatsapp_get_crm_overview', 'whatsapp_list_quick_replies', 'whatsapp_list_tags', 'whatsapp_list_automations',
+  'whatsapp_get_crm_overview', 'whatsapp_get_conversation_metrics', 'whatsapp_get_conversation_lifecycle',
+  'whatsapp_list_quick_replies', 'whatsapp_list_tags', 'whatsapp_list_automations',
   'whatsapp_audit_key_transparency', 'whatsapp_check_reply_window', 'whatsapp_get_usage_summary', 'whatsapp_query_sql_readonly'
 ]);
 
@@ -41,6 +45,8 @@ export type WhatsAppMcpServerDeps = Omit<McpToolContext, 'getDelivery' | 'whatsa
   sendIntents?: SendIntentService;
   /** Trusted owner-side discovery and invocation restriction, never caller supplied. */
   allowedTools?: ReadonlySet<string>;
+  /** Attached delivery calls need an explicit idempotency key; reads never mutate state. */
+  runtimeAttached?: boolean;
 };
 
 const isReadOnlyTool = (name: string): boolean =>
@@ -85,7 +91,7 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
       tools: [
         {
           name: 'whatsapp_list_chats',
-          description: 'List recent WhatsApp chats, contacts, unread message counts, and current agent modes.',
+          description: 'List recent WhatsApp chats, contacts, unread message counts, current agent modes, and conversation lifecycle state (status, assignee, first-response times).',
           inputSchema: {
             type: 'object',
             properties: {
@@ -96,6 +102,23 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               unreadOnly: {
                 type: 'boolean',
                 description: 'Filter only chats with unread messages'
+              },
+              status: {
+                type: 'string',
+                enum: ['open', 'pending', 'resolved'],
+                description: 'Filter by conversation lifecycle status'
+              },
+              assignee: {
+                type: 'string',
+                description: 'Filter by assignee: owner or a roster member id'
+              },
+              unassigned: {
+                type: 'boolean',
+                description: 'Filter only chats with no assignee'
+              },
+              needsAttention: {
+                type: 'boolean',
+                description: 'Filter only open or pending chats (still need handling)'
               }
             }
           }
@@ -246,7 +269,7 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
                 description: 'Stable mutation ID for safe retries of this send action'
               }
             },
-            required: ['chatId', 'text']
+            required: deps.runtimeAttached ? ['chatId', 'text', 'mutationId'] : ['chatId', 'text']
           }
         },
         {
@@ -346,6 +369,38 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
           }
         },
         {
+          name: 'whatsapp_inbound_archive_status',
+          description: 'Inspect inbound durability: raw webhook archive counts (received/accepted/processed/error/dead), replay and drop totals, failed inbound jobs, and recent dead/error rows needing operator action.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              limit: { type: 'number', description: 'Recent problem rows to include (default 10)' }
+            }
+          }
+        },
+        {
+          name: 'whatsapp_inbound_archive_requeue',
+          description: 'Requeue a dead or error inbound archive row for replay. The running agent replay sweep re-drives it through the same parser and dispatch; delivery is idempotent by message id.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: 'Archive row ID from whatsapp_inbound_archive_status' }
+            },
+            required: ['id']
+          }
+        },
+        {
+          name: 'whatsapp_inbound_job_requeue',
+          description: 'Requeue a terminally failed inbound job (durable response work for one customer message) with a fresh attempt budget.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: 'Inbound job ID (chatId:messageId) from whatsapp_inbound_archive_status' }
+            },
+            required: ['id']
+          }
+        },
+        {
           name: 'whatsapp_set_chat_mode',
           description: 'Set the agent operation mode for a specific chat: autopilot (AI replies automatically), copilot (AI prepares drafts for human approval), or human (AI disabled).',
           inputSchema: {
@@ -362,6 +417,47 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               }
             },
             required: ['chatId', 'mode']
+          }
+        },
+        {
+          name: 'whatsapp_set_conversation_status',
+          description: 'Set a conversation lifecycle status: open (needs handling), pending (parked, still handled), or resolved (done; a new customer message reopens it). Status is independent of agent mode. A resolved conversation must reopen to open before it can become pending.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              status: { type: 'string', enum: ['open', 'pending', 'resolved'], description: 'The lifecycle status to set' }
+            },
+            required: ['chatId', 'status']
+          }
+        },
+        {
+          name: 'whatsapp_assign_conversation',
+          description: 'Assign a conversation to the owner or a roster member (team-coordinator member id). Omit assignee or pass null to unassign.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              assignee: { type: 'string', description: 'owner or a roster member id; omit or null to unassign' }
+            },
+            required: ['chatId']
+          }
+        },
+        {
+          name: 'whatsapp_get_conversation_metrics',
+          description: 'Conversation lifecycle metrics: counts by status, unassigned/needs-attention totals, reopens, conversations awaiting a first response, and average/median first-response and first-human-response times.',
+          inputSchema: { type: 'object', properties: {} }
+        },
+        {
+          name: 'whatsapp_get_conversation_lifecycle',
+          description: 'Lifecycle state and audit trail (status changes, assignments, reopens, first inbound/response) for one conversation.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              limit: { type: 'number', description: 'Maximum audit events to return (default 50)' }
+            },
+            required: ['chatId']
           }
         },
         {
@@ -628,7 +724,15 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
       case 'whatsapp_list_chats': {
         const limit = Number(args?.limit ?? 20);
         const unreadOnly = Boolean(args?.unreadOnly ?? false);
-        let chats = deps.memoryStore.listChats();
+        const status = args?.status === undefined ? undefined : parseConversationStatus(args.status);
+        if (args?.status !== undefined && !status) throw new Error('status must be one of open, pending, resolved');
+        const assignee = args?.assignee === undefined ? undefined : requiredString(args.assignee, 'assignee');
+        if (assignee !== undefined && !isValidAssignee(assignee)) throw new Error('assignee must be owner or a roster member id');
+        let chats = deps.memoryStore.listChats({
+          status, assignee,
+          unassigned: Boolean(args?.unassigned ?? false) || undefined,
+          needsAttention: Boolean(args?.needsAttention ?? false) || undefined,
+        });
         if (unreadOnly) chats = chats.filter((c) => c.unreadCount > 0);
         return {
           content: [
@@ -644,7 +748,7 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         const chatId = requiredString(args?.chatId, 'chatId');
         const limit = Number(args?.limit ?? 20);
         const messages = deps.memoryStore.getMessages(chatId, limit);
-        if (!deps.readOnly) deps.memoryStore.markChatRead(chatId);
+        if (!deps.readOnly && !deps.runtimeAttached) deps.memoryStore.markChatRead(chatId);
         return {
           content: [
             {
@@ -775,7 +879,9 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         const text = requiredString(args?.text, 'text');
         if (!text.trim()) throw new Error('Message text is required');
         const replyToMessageId = optionalString(args?.replyToMessageId, 'replyToMessageId') || undefined;
-        const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const suppliedMutationId = optionalString(args?.mutationId, 'mutationId');
+        if (deps.runtimeAttached && !suppliedMutationId?.trim()) throw new Error('mutationId is required for attached sends');
+        const mutationId = suppliedMutationId || crypto.randomUUID();
         const chatId = deps.whatsappClient.canonicalizeJid
           ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
           : requestedChatId;
@@ -890,6 +996,55 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         };
       }
 
+      case 'whatsapp_inbound_archive_status': {
+        const archive = deps.memoryStore.getWebhookArchive();
+        const ledger = deps.memoryStore.getInboundJobLedger();
+        const limit = Math.max(1, Math.min(50, Math.floor(Number(args?.limit ?? 10)) || 10));
+        const problems = [...archive.list(limit, 'dead'), ...archive.list(limit, 'error')]
+          .slice(0, limit)
+          .map(row => ({
+            id: row.id, provider: row.provider, status: row.status,
+            reasonCode: row.reasonCode, attempts: row.attempts,
+            droppedCount: row.droppedCount, receivedAt: row.receivedAt
+          }));
+        const failedJobs = ledger.listByState('failed', limit).map(job => ({
+          id: job.id, chatId: job.chatId, messageId: job.messageId,
+          attemptCount: job.attemptCount, lastError: job.lastError
+        }));
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({ summary: archive.summary(Date.now()), problems, failedJobs }, null, 2)
+          }]
+        };
+      }
+
+      case 'whatsapp_inbound_archive_requeue': {
+        const id = typeof args?.id === 'string' ? args.id.trim() : '';
+        if (!id) throw new Error('Archive row id is required');
+        const requeued = deps.memoryStore.getWebhookArchive().requeue(id, Date.now());
+        if (!requeued) throw new Error(`Archive row ${id} not found or not requeueable`);
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({ success: true, id, status: requeued.status, note: 'Queued for the replay sweep' })
+          }]
+        };
+      }
+
+      case 'whatsapp_inbound_job_requeue': {
+        const id = typeof args?.id === 'string' ? args.id.trim() : '';
+        if (!id) throw new Error('Inbound job id is required');
+        const job = deps.memoryStore.getInboundJobLedger().requeue(id, Date.now());
+        if (!job) throw new Error(`Inbound job ${id} not found or not failed`);
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({ success: true, id, state: job.state, note: 'Queued for the inbound recovery sweep' })
+          }]
+        };
+      }
+
       case 'whatsapp_set_chat_mode': {
         const chatId = requiredString(args?.chatId, 'chatId');
         const mode = args?.mode;
@@ -908,17 +1063,69 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         };
       }
 
+      case 'whatsapp_set_conversation_status': {
+        const chatId = requiredString(args?.chatId, 'chatId');
+        const status = parseConversationStatus(args?.status);
+        if (!status) throw new Error('status must be one of open, pending, resolved');
+        const result = deps.memoryStore.setConversationStatus(chatId, status);
+        if (!result.ok) {
+          throw new Error(result.reason === 'not_found' ? `Chat ${chatId} not found` : `Cannot move a ${result.from} conversation to ${result.to}`);
+        }
+        return { content: [{ type: 'text', text: JSON.stringify(result.chat, null, 2) }] };
+      }
+
+      case 'whatsapp_assign_conversation': {
+        const chatId = requiredString(args?.chatId, 'chatId');
+        const assignee = args?.assignee === undefined || args?.assignee === null ? null : requiredString(args.assignee, 'assignee');
+        const result = deps.memoryStore.assignConversation(chatId, assignee);
+        if (!result.ok) {
+          throw new Error(result.reason === 'not_found' ? `Chat ${chatId} not found` : 'assignee must be owner or a roster member id');
+        }
+        return { content: [{ type: 'text', text: JSON.stringify(result.chat, null, 2) }] };
+      }
+
+      case 'whatsapp_get_conversation_metrics': {
+        return { content: [{ type: 'text', text: JSON.stringify(deps.memoryStore.getConversationMetrics(), null, 2) }] };
+      }
+
+      case 'whatsapp_get_conversation_lifecycle': {
+        const chatId = requiredString(args?.chatId, 'chatId');
+        const chat = deps.memoryStore.getChat(chatId);
+        if (!chat) throw new Error(`Chat ${chatId} not found`);
+        const limit = Number(args?.limit ?? 50);
+        const events = deps.memoryStore.listLifecycleEvents(chatId, Number.isFinite(limit) ? limit : 50);
+        return { content: [{ type: 'text', text: JSON.stringify({ chat, events }, null, 2) }] };
+      }
+
       case 'whatsapp_approve_draft': {
         const draftId = requiredString(args?.draftId, 'draftId');
         let editedText = optionalString(args?.editedText, 'editedText') || undefined;
         const draft = deps.memoryStore.getDraft(draftId);
         if (draft?.toolCall && draft.status === 'pending') {
-          if (!deps.mcpClientManager) {
-            throw new Error('External MCP client manager is not configured to execute tool draft');
-          }
-          const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
-          if (!toolResult.ok) {
-            throw new Error(toolResult.error || `External MCP tool '${draft.toolCall.namespacedName}' failed`);
+          // #447: held customer-lane planner writes execute via the planner, not external MCP.
+          if (draft.toolCall.serverName === PLANNER_DRAFT_SERVER) {
+            if (!deps.capabilities?.planner) {
+              throw new Error('Planner is not configured to execute the held action');
+            }
+            const executed = await executeApprovedPlannerAction(deps.capabilities.planner, draft);
+            if (!editedText && !draft.proposedReply.trim()) editedText = executed.followUpText;
+          // #439: harness tool drafts execute through the tool registry in the owner lane.
+          } else if (draft.toolCall.serverName === 'harness') {
+            if (!deps.capabilities?.registry) {
+              throw new Error('Harness tool registry is not configured to execute tool draft');
+            }
+            const harnessResult = await executeApprovedHarnessTool(deps.capabilities.registry, draft.toolCall, draftId);
+            if (!harnessResult.ok) {
+              throw new Error(harnessResult.error || `Harness tool '${draft.toolCall.namespacedName}' failed`);
+            }
+          } else {
+            if (!deps.mcpClientManager) {
+              throw new Error('External MCP client manager is not configured to execute tool draft');
+            }
+            const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
+            if (!toolResult.ok) {
+              throw new Error(toolResult.error || `External MCP tool '${draft.toolCall.namespacedName}' failed`);
+            }
           }
           if (!editedText && !draft.proposedReply.trim()) {
             editedText = draft.toolCall.proposedFollowUp?.trim() || `Done — executed ${draft.toolCall.toolName}.`;
@@ -1027,7 +1234,7 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
 
       case 'whatsapp_get_crm_overview': {
         const crm = deps.memoryStore.getCrmStore();
-        const overview = crm.getOverview(deps.memoryStore.listDossiers());
+        const overview = { ...crm.getOverview(deps.memoryStore.listDossiers()), conversations: deps.memoryStore.getConversationMetrics() };
         return { content: [{ type: 'text', text: JSON.stringify(overview, null, 2) }] };
       }
 

@@ -84,3 +84,72 @@ bun run build
 ```
 
 The Meta integration tests use fake network responses and signed webhook fixtures. Before a real Meta deployment, validate account onboarding, template approval, app-secret rotation, webhook retries, provider rate limits, business data evidence and recoverable shutdown in a separate test account.
+
+
+### Manual reply buttons and lists
+
+A verified dashboard owner can call `POST /api/chats/:chatId/interactive` with an
+`Idempotency-Key` and a JSON body such as
+`{"payload":{"kind":"buttons","body":"Pick a color","buttons":[{"id":"green","title":"Green"}]}}`.
+List prompts use `kind: "list"`, `buttonLabel`, and `sections[].rows[]`.
+The Meta runtime needs a configured brand, a currently bound direct recipient,
+and signed inbound activity on the same account within 24 hours. Prompts use
+the normal outbound ledger and are never silently sent as plain text.
+A valid tap appears in the owner's conversation history using the originally
+offered label. It does not trigger a workflow, booking, or AI reply. Baileys
+and WhatsApp groups do not support this endpoint.
+
+### Local owner agenda
+
+Set `WA_OWNER_AGENDA_ENABLED=1` with the existing dashboard owner token and a
+configured brand to enable the local agenda API. No public booking URL,
+calendar synchronization, or customer messages are enabled.
+
+- `PUT /api/agenda/schedule` accepts one service/provider schedule: `serviceId`,
+  `providerId`, `durationMin`, IANA `timeZone`, weekday-indexed `weekly` windows
+  (0 = Sunday), `exceptions`, `slotStepMin`, `bufferBeforeMin`,
+  `bufferAfterMin`, `minLeadMin`, and `horizonDays`.
+- `POST /api/agenda/slots` accepts `serviceId`, `providerId`, `fromMs`, and
+  `toMs` (epoch milliseconds, at most seven days per query).
+- `POST /api/agenda/hold` accepts `serviceId`, `providerId`, an existing
+  customer direct-chat `contactId`, and an offered `startMs`. The hold runs for
+  up to 15 minutes. Only the verified owner can call
+  `POST /api/agenda/appointments/:id/confirm` or `/cancel` for that brand.
+  Confirmation checks that the schedule still permits the held time.
+
+Reservation records use the same SQLite file and contact export/erasure
+workflow as the conversation. Availability is local only; do not use it as
+proof that an external calendar is free.
+
+### Local click attribution
+
+Capture is off by default. To retain recent Click-to-WhatsApp attribution for
+one installation, set `WA_META_ATTRIBUTION_BRAND_ID` to its configured brand
+ID in Meta Cloud mode. Capture reads only signed, matching-account inbound
+text and media events. It stores bounded click/campaign identifiers, not ad
+creative or the referral URL, and suppresses duplicate clicks. A local
+retention sweep removes touches after 30 days; contact export and erasure
+also cover them. Capture does not send conversions or prove the customer's
+consent to a follow-up. The local integrity checksum does not replace
+the webhook provenance.
+
+With capture enabled, an authenticated dashboard owner can read local
+aggregates at `GET /api/sales/attribution/:brandId` for that brand.
+The report covers the latest 500 deal rows and labels amounts as reported
+deal value, not settled revenue. It includes no chat or click IDs. Campaign
+data is not added to model prompts and nothing is uploaded to ad platforms.
+
+### Local payment evidence preview
+
+With local attribution enabled, the verified dashboard owner can read a
+bounded payment preview at `GET /api/sales/attribution/:brandId/payment-evidence`.
+This is not campaign revenue, full store revenue, or an ad-platform export.
+It summarizes at most 200 recent signed generic store receipts within 30 days.
+
+A verified generic webhook must send `type: "order.payment_captured"`, a
+real `event_id`, and an embedded `order` with `status: "paid"`, an explicit
+`total_cents` and two-decimal `currency`, and the actual `paid_at_ms`. If the
+store cannot attest to those fields, there is no payment evidence for the preview.
+Shipment, CRM stage, locally observed time, and fallback currencies are not proof.
+Unlinked, conflicting, refunded, or cancelled orders aren't counted in totals.
+No external transmission is performed by this endpoint.

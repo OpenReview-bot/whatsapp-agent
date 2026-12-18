@@ -15,17 +15,31 @@ export const OVERRIDABLE_TEMPLATE_VARIABLES = {
   nudge1: ['name', 'task'],
   nudge2: ['name', 'task'],
   nudge3: ['name', 'task'],
+  nudgeBlocker: ['name', 'task', 'blocker'],
   escalation: ['label', 'count', 'task']
 } as const;
 export type OverridableTemplateKey = keyof typeof OVERRIDABLE_TEMPLATE_VARIABLES;
 export type ExecutiveTemplateOverrides = Partial<Record<OverridableTemplateKey, string>>;
 export const MAX_TEMPLATE_LENGTH = 500;
+/** WhatsApp / Meta Cloud text message ceiling; digests are capped at or below this length. */
+export const MAX_DIGEST_LENGTH = 4096;
+const MAX_DIGEST_LINE_LENGTH = 240;
+
+function capDigestLine(line: string): string {
+  return line.length <= MAX_DIGEST_LINE_LENGTH ? line : `${line.slice(0, MAX_DIGEST_LINE_LENGTH - 1)}…`;
+}
+
+function capDigestBody(text: string): string {
+  return text.length <= MAX_DIGEST_LENGTH ? text : `${text.slice(0, MAX_DIGEST_LENGTH - 1)}…`;
+}
 
 interface ExecutiveCatalog {
   fallbackName: string;
   nudge1: string;
   nudge2: string;
   nudge3: string;
+  /** #289: a nudge that names the blocker the employee reported. */
+  nudgeBlocker: string;
   escalation: string;
   /** #303: the headline when an agreed time passed and the private check-in had no answer. */
   escalationMissedCommitment: string;
@@ -45,6 +59,8 @@ interface ExecutiveCatalog {
   digestBlocked: string;
   digestWaiting: string;
   digestNone: string;
+  /** #302 review: the line that says how many entries a section left out. */
+  digestMore: string;
   conflict: string;
   /** #306: what the CEO reads about an employee reply under the default policy; never the employee's words. */
   replyHeadline: string;
@@ -60,6 +76,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     nudge1: 'أهلاً {name}، طمني وصلت لإيه في "{task}"؟',
     nudge2: 'مساء الخير {name}، محتاجين تحديث سريع على "{task}" عشان ميعاد التسليم. فيه حاجة معطلاك؟',
     nudge3: 'أهلاً {name}، فيه حاجة معطلاك في "{task}"؟ رد بـ "أيوه" أو "لا"، ولو محتاج وقت زيادة قولي الميعاد الجديد.',
+    nudgeBlocker: 'أهلاً {name}، بخصوص "{task}": قلت إن فيه حاجة معطلاك — "{blocker}". محتاج مني حاجة عشان تخلص؟',
     escalation: '🚨 تصعيد متابعة: اتبعت {count} تذكيرات لـ {label} بخصوص "{task}".',
     escalationMissedCommitment: '🚨 تصعيد متابعة: {label}، ميعاد "{task}" المتفق عليه كان الساعة {eta} وعدى. فيه سؤال خاص اتجهز الساعة {checkIn} ومفيش رد لسه.',
     checkIn: 'أهلاً {name}، ميعاد "{task}" كان الساعة {eta}. ماشي تمام ولا محتاج ميعاد جديد؟',
@@ -76,6 +93,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ متأخر / محتاج قرارك ({count}):',
     digestWaiting: '⏳ في الانتظار ({count}):',
     digestNone: '• لا يوجد',
+    digestMore: '• +{count} غيرها',
     conflict: 'تعارض',
     replyHeadline: '📩 {label} بخصوص "{task}":',
     replyDone: 'قال إن المهمة خلصت.',
@@ -88,6 +106,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     nudge1: 'هلا {name}، وش آخر الأخبار في "{task}"؟',
     nudge2: 'مساء الخير {name}، نحتاج تحديث سريع على "{task}" عشان موعد التسليم. فيه شي معطلك؟',
     nudge3: 'هلا {name}، فيه شي معطلك في "{task}"؟ رد بـ "إيه" أو "لا"، وإذا تحتاج وقت زيادة عطني الموعد الجديد.',
+    nudgeBlocker: 'هلا {name}، بخصوص "{task}": قلت إن فيه شي معطلك — "{blocker}". تحتاج مني شي عشان تخلص؟',
     escalation: '🚨 تصعيد متابعة: انرسل {count} تذكيرات لـ {label} بخصوص "{task}".',
     escalationMissedCommitment: '🚨 تصعيد متابعة: {label}، موعد "{task}" المتفق عليه كان الساعة {eta} وفات. فيه سؤال خاص تجهز الساعة {checkIn} وما وصل رد للحين.',
     checkIn: 'هلا {name}، موعد "{task}" كان الساعة {eta}. كل شي تمام ولا تحتاج موعد جديد؟',
@@ -104,6 +123,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ متأخر أو يحتاج قرارك ({count}):',
     digestWaiting: '⏳ بالانتظار ({count}):',
     digestNone: '• لا يوجد',
+    digestMore: '• +{count} غيرها',
     conflict: 'تعارض',
     replyHeadline: '📩 {label} بخصوص "{task}":',
     replyDone: 'يقول إن المهمة خلصت.',
@@ -116,6 +136,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     nudge1: 'مرحبًا {name}، ما آخر المستجدات في "{task}"؟',
     nudge2: 'مساء الخير {name}، نحتاج إلى تحديث سريع بشأن "{task}" قبل موعد التسليم. هل هناك ما يعيقك؟',
     nudge3: 'مرحبًا {name}، هل هناك ما يعيقك في "{task}"؟ يكفي الرد بنعم أو لا، وإذا احتجت وقتًا إضافيًا فأخبرني بالموعد الجديد.',
+    nudgeBlocker: 'مرحبًا {name}، بخصوص "{task}": ذكرت أن هناك ما يعيقك — "{blocker}". هل تحتاج شيئًا مني لإنجازها؟',
     escalation: '🚨 تصعيد متابعة: أُرسلت {count} تذكيرات إلى {label} بشأن "{task}".',
     escalationMissedCommitment: '🚨 تصعيد متابعة: {label}، الموعد المتفق عليه لـ "{task}" كان الساعة {eta} وقد مضى. جُهّز سؤال خاص الساعة {checkIn} ولم يصل رد حتى الآن.',
     checkIn: 'مرحبًا {name}، كان موعد "{task}" الساعة {eta}. هل كل شيء على ما يرام أم تحتاج إلى موعد جديد؟',
@@ -132,6 +153,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ متأخر أو بانتظار قرارك ({count}):',
     digestWaiting: '⏳ قيد الانتظار ({count}):',
     digestNone: '• لا يوجد',
+    digestMore: '• +{count} غيرها',
     conflict: 'تعارض',
     replyHeadline: '📩 {label} بشأن "{task}":',
     replyDone: 'يفيد بأن المهمة أُنجزت.',
@@ -144,6 +166,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     nudge1: 'Hi {name}, how is "{task}" going?',
     nudge2: 'Hi {name}, could you send a quick update on "{task}" before the deadline? Is anything blocking you?',
     nudge3: 'Hi {name}, is anything blocking "{task}"? A yes or no is enough, and if you need more time, tell me the new time.',
+    nudgeBlocker: 'Hi {name}, about "{task}": you said "{blocker}" is in the way. Do you need anything from me to finish it?',
     escalation: '🚨 Follow-up escalation: {count} reminders sent to {label} about "{task}".',
     escalationMissedCommitment: '🚨 Follow-up escalation: {label} agreed to finish "{task}" by {eta}, and that time has passed. A private check-in prepared at {checkIn} has no answer yet.',
     checkIn: 'Hi {name}, "{task}" was due at {eta}. Is it on track, or do you need a new time?',
@@ -160,6 +183,7 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ Late or needs your decision ({count}):',
     digestWaiting: '⏳ Waiting ({count}):',
     digestNone: '• None',
+    digestMore: '• +{count} more',
     conflict: 'Conflict',
     replyHeadline: '📩 {label} on "{task}":',
     replyDone: 'Says the task is done.',
@@ -240,13 +264,26 @@ export interface EscalationFacts {
 
 export interface ExecutiveMessages {
   nudge(input: { nudgeNumber: number; employeeName: string | null; task: string }): string;
+  /** #289: the nudge rewritten around the blocker the employee reported. */
+  nudgeAboutBlocker(input: { employeeName: string | null; task: string; blocker: string }): string;
   checkIn(input: { employeeName: string | null; task: string; eta: string }): string;
   /** A brief built only from the thread record; times are wall-clock in the workspace zone. */
   escalation(input: EscalationFacts): string;
   digest(input: { time: string; done: string[]; blocked: string[]; waiting: string[] }): string;
   /** #306: a reply summary for the CEO; an absence uses a fixed neutral line and no summary. */
   employeeReply(input: EmployeeReplyFacts): string;
+  /** #307: what the store holds about one thread, in the CEO's language; times are wall-clock. */
+  statusLine(input: StatusLineFacts): string;
   conflictLabel: string;
+}
+
+export interface StatusLineFacts {
+  label: string;
+  task: string;
+  /** When the task went out; the anchor for "no reply since". */
+  sentAt: string;
+  lastReplyAt: string | null;
+  blocker: string | null;
 }
 
 export interface EmployeeReplyFacts {
@@ -264,14 +301,19 @@ export interface EmployeeReplyFacts {
 export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveTemplateOverrides = {}): ExecutiveMessages {
   const catalog = CATALOG[locale];
   const template = (key: OverridableTemplateKey): string => overrides[key] ?? catalog[key];
-  const section = (title: string, lines: string[]): string[] => [
-    renderTemplate(title, { count: lines.length }),
-    lines.length ? lines.slice(0, 5).join('\n') : catalog.digestNone
-  ];
+  const section = (title: string, lines: string[]): string[] => {
+    const shown = lines.slice(0, 5).map(capDigestLine);
+    const hidden = lines.length - shown.length;
+    const body = hidden > 0 ? [...shown, renderTemplate(catalog.digestMore, { count: hidden })] : shown;
+    return [renderTemplate(title, { count: lines.length }), body.length ? body.join('\n') : catalog.digestNone];
+  };
   return {
     nudge({ nudgeNumber, employeeName, task }) {
       const key: OverridableTemplateKey = nudgeNumber <= 1 ? 'nudge1' : nudgeNumber === 2 ? 'nudge2' : 'nudge3';
       return renderTemplate(template(key), { name: employeeName || catalog.fallbackName, task });
+    },
+    nudgeAboutBlocker({ employeeName, task, blocker }) {
+      return renderTemplate(template('nudgeBlocker'), { name: employeeName || catalog.fallbackName, task, blocker });
     },
     checkIn({ employeeName, task, eta }) {
       return renderTemplate(catalog.checkIn, { name: employeeName || catalog.fallbackName, task, eta });
@@ -291,7 +333,7 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
       ].join('\n');
     },
     digest({ time, done, blocked, waiting }) {
-      return [
+      return capDigestBody([
         renderTemplate(catalog.digestTitle, { time }),
         '',
         ...section(catalog.digestDone, done),
@@ -299,7 +341,7 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
         ...section(catalog.digestBlocked, blocked),
         '',
         ...section(catalog.digestWaiting, waiting)
-      ].join('\n');
+      ].join('\n'));
     },
     employeeReply({ label, task, kind, summary, blocker, decisionNeeded, deadlineChange }) {
       if (kind === 'absence') return renderTemplate(catalog.replyUnavailable, { label, task });
@@ -312,6 +354,13 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
         ...(body ? [body] : []),
         ...(deadlineChange ? [renderTemplate(catalog.briefDeadlineChange, deadlineChange), catalog.briefDeadlineNeeded]
           : decisionNeeded ? [catalog.briefNeeded] : [])
+      ].join('\n');
+    },
+    statusLine({ label, task, sentAt, lastReplyAt, blocker }) {
+      return [
+        `${label} — "${task}"`,
+        lastReplyAt ? renderTemplate(catalog.briefLastReply, { time: lastReplyAt }) : renderTemplate(catalog.briefNoReply, { time: sentAt }),
+        ...(blocker ? [renderTemplate(catalog.briefBlocker, { reason: blocker })] : [])
       ].join('\n');
     },
     conflictLabel: catalog.conflict

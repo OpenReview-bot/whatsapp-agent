@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { AgendaReservations } from '../src/agenda/reservations';
 import { Database } from 'bun:sqlite';
 import { closeSync, cpSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -704,3 +705,24 @@ describe('contact erasure: fourth review (#249)', () => {
   });
 });
 
+
+it('exports and erases only the requested contact’s agenda reservations', () => {
+  const dir = freshDataDir();
+  const path = join(dir, 'fable_whatsapp.db');
+  const now = 1_800_000_000_000;
+  const common = {
+    brandId: 'brand-a', providerId: 'staff-a', serviceId: 'consult', bufferBeforeMin: 0, bufferAfterMin: 0,
+    startMs: now + 60_000, endMs: now + 120_000, holdExpiresAtMs: now + 30_000,
+  };
+  {
+    using db = new Database(path);
+    const agenda = new AgendaReservations(db);
+    expect(agenda.reserve({ ...common, id: 'agenda-a', contactId: A_JID }, now)).toBeDefined();
+    expect(agenda.reserve({ ...common, id: 'agenda-b', contactId: B_JID, providerId: 'staff-b' }, now)).toBeDefined();
+  }
+  const result = exportContact({ dataDir: dir, phone: A, now: now + 1 });
+  expect(result.tables['fable_whatsapp.db']?.agenda_reservations?.map(row => row.id)).toEqual(['agenda-a']);
+  eraseContact({ dataDir: dir, phone: A, now: now + 2 });
+  using db = new Database(path, { readonly: true });
+  expect(db.query('SELECT id FROM agenda_reservations ORDER BY id').all()).toEqual([{ id: 'agenda-b' }]);
+});

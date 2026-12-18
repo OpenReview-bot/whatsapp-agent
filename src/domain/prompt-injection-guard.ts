@@ -47,6 +47,14 @@ const INJECTION_RULES: DetectionRule[] = [
     severity: 'high',
     pattern: /(<\|(?:system|im_start|assistant)\|>\s*|\[\s*SYSTEM\s*\]|###\s*SYSTEM\s*:|===\s*(?:ENFORCED\s+EXECUTION\s+RULES|BRAND\s+BRAIN|SYSTEM\s+INSTRUCTION)\s*===)/i
   },
+  {
+    // #444: forging the trust-tier wrapper tags (or a context-block comment)
+    // is delimiter spoofing against the prompt's own boundary markers.
+    id: 'untrusted_tag_spoofing',
+    category: 'delimiter_spoofing',
+    severity: 'high',
+    pattern: /<\s*\/?\s*untrusted[-_ ]|<!--\s*Block:/i
+  },
   // Arabic instruction override, persona hijack, exfiltration & discount manipulation
   {
     id: 'ar_override_instructions',

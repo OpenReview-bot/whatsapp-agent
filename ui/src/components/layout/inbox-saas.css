@@ -148,6 +148,12 @@
 .saas-shell .wa-audio-icon { flex: none; width: 30px; height: 30px; border-radius: 8px; }
 .saas-shell .wa-audio-note strong { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
 .saas-shell .wa-audio-note div > span { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.saas-shell .wa-native-choice-label {
+  display: block;
+  color: var(--fy-readable-muted);
+  font-size: 12px;
+  margin-block-end: 4px;
+}
 .saas-shell .wa-audio-note .wa-transcript-label { color: var(--fy-readable-muted); font-size: 12px; font-weight: 400; }
 .saas-shell .wa-quoted-message { max-width: 100%; background: color-mix(in srgb, var(--card) 76%, transparent); }
 .saas-shell .wa-quoted-message strong, .saas-shell .wa-quoted-message span { font-size: 12px; }
@@ -161,6 +167,49 @@
   border-top: 1px solid var(--border);
   padding: 12px clamp(12px, 2vw, 24px) 8px;
 }
+.saas-shell .wa-interactive-composer {
+  background: var(--card);
+  border-block-start: 1px solid var(--border);
+  padding: 0 clamp(12px, 2vw, 24px) 8px;
+}
+.saas-shell .wa-interactive-composer summary {
+  cursor: pointer;
+  min-block-size: 44px;
+  padding-block: 12px;
+}
+.saas-shell .wa-interactive-composer form {
+  max-block-size: min(36vh, 288px);
+  overflow: auto;
+}
+.saas-shell .wa-interactive-composer fieldset,
+.saas-shell .wa-interactive-choice {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.saas-shell .wa-interactive-composer fieldset {
+  margin: 0;
+  padding: 8px 4px;
+  border: 0;
+}
+.saas-shell .wa-interactive-composer legend { font-size: 14px; }
+.saas-shell .wa-interactive-composer input,
+.saas-shell .wa-interactive-composer select,
+.saas-shell .wa-interactive-actions button {
+  min-block-size: 44px;
+  min-inline-size: 0;
+  padding: 8px 12px;
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--fy-field-border);
+  border-radius: 8px;
+}
+.saas-shell .wa-interactive-composer :focus-visible {
+  outline: 2px solid var(--fy-700);
+  outline-offset: 1px;
+}
+.saas-shell .wa-interactive-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.saas-shell .wa-interactive-composer p { margin-block: 8px 0; color: var(--fy-readable-muted); }
 .saas-shell .wa-composer-row {
   max-inline-size: 912px;
   margin-inline: auto;

@@ -138,6 +138,35 @@ describe('stores that change their schema record a version', () => {
     );
   });
 
+  it('adds the claim gate column to a database whose baseline already ran (#320)', () => {
+    const path = dbFile('fable_whatsapp.db');
+    new MemoryStore({ dataDir: ':memory:', dbPath: path }).close();
+    // A release that shipped the baseline before the claim gate existed: same shape, no column, and
+    // its version record stops at the schema it had.
+    const legacy = new Database(path);
+    legacy.run('ALTER TABLE drafts DROP COLUMN claim_gate');
+    legacy.run("DELETE FROM schema_migrations WHERE store = 'memory.core' AND version > 2");
+    legacy.close();
+
+    const store = new MemoryStore({ dataDir: ':memory:', dbPath: path });
+    opened.push(store);
+    store.saveDraft({
+      id: 'draft_gate', chatId: '201000000001@s.whatsapp.net', incomingMessageId: 'm1', incomingText: 'بكام؟',
+      proposedReply: 'الباقة الذهبية بـ3000 جنيه', reasoning: 'sales', confidence: 0.9, status: 'pending',
+      createdAt: Date.now(),
+      claimGate: { claims: ['3000 EGP'], unverified: ['3000 EGP'], evidence: ['catalog_lookup: 5000 EGP'] }
+    });
+    expect(store.getPendingDrafts('201000000001@s.whatsapp.net')[0]?.claimGate).toEqual({
+      claims: ['3000 EGP'], unverified: ['3000 EGP'], evidence: ['catalog_lookup: 5000 EGP']
+    });
+    store.close();
+    opened.pop();
+
+    const check = new Database(path);
+    opened.push(check);
+    expect(columnNames(check, 'drafts')).toContain('claim_gate');
+  });
+
   it('will not open a main database written by a newer version', () => {
     const path = dbFile('fable_whatsapp.db');
     new MemoryStore({ dataDir: ':memory:', dbPath: path }).close();

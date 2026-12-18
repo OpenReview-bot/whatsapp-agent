@@ -33,14 +33,32 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function setupApi() {
   const memory = makeStore();
+  const recipientBinding = {
+    brandId: 'default',
+    jid: chatId,
+    aliasId: 'alias',
+    contactId: 'contact',
+    rawContactId: 'raw',
+    identityVersion: 1,
+  };
   const sent: InteractivePayload[] = [];
   const sendIntents = new SendIntentService({
     memoryStore: memory,
+    brandId: 'default',
+    recipientDirectory: {
+      bindRecipient: () => recipientBinding,
+      revalidateRecipient: () => chatId,
+    },
     sendText: async () => ({ messageId: 'unused' }),
-    sendInteractive: async (_chatId, payload) => { sent.push(payload); return { messageId: 'wamid.API1' }; }
+    interactiveTransport: {
+      accountId: '100200300',
+      send: async (_chatId, payload) => { sent.push(payload); return { messageId: 'wamid.API1' }; },
+    },
   });
   const app = createApiServer({
     memoryStore: memory,
+    dashboardToken: 'test-owner-token',
+    transportMode: 'meta-cloud',
     whatsappClient: new WhatsAppSocketClient(),
     moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
     sse: new SSEBroadcaster(),
@@ -84,14 +102,14 @@ describe('#418 dashboard API interactive route', () => {
     const { app, sent } = setupApi();
     const response = await app.request(`/api/chats/${encodeURIComponent(chatId)}/interactive`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ interactive: buttons, clientMutationId: 'api-418-1' })
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer test-owner-token', 'Idempotency-Key': 'api-418-1' },
+      body: JSON.stringify({ payload: buttons })
     });
     expect(response.status).toBe(200);
     const body: unknown = await response.json();
-    expect(body).toMatchObject({ success: true, state: 'accepted', deliveryMode: 'interactive' });
+    expect(body).toMatchObject({ success: true, state: 'accepted' });
     if (!isRecord(body) || !isRecord(body.message)) throw new Error('Expected a message in the response');
-    expect(body.message.interactive).toEqual(buttons);
+    expect(body.message.text).toContain(buttons.body);
     expect(sent).toEqual([buttons]);
   });
 
@@ -99,16 +117,15 @@ describe('#418 dashboard API interactive route', () => {
     const { app, sent } = setupApi();
     const response = await app.request(`/api/chats/${encodeURIComponent(chatId)}/interactive`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer test-owner-token', 'Idempotency-Key': 'api-418-2' },
       body: JSON.stringify({
-        interactive: { kind: 'buttons', body: 'x', buttons: [{ id: 'a', title: 't'.repeat(21) }] },
-        clientMutationId: 'api-418-2'
+        payload: { kind: 'buttons', body: 'x', buttons: [{ id: 'a', title: 't'.repeat(21) }] }
       })
     });
     expect(response.status).toBe(400);
     const body: unknown = await response.json();
-    if (!isRecord(body) || !Array.isArray(body.errors)) throw new Error('Expected field errors in the response');
-    expect(body.errors.join(' ')).toMatch(/title/);
+    if (!isRecord(body) || !Array.isArray(body.fields)) throw new Error('Expected field errors in the response');
+    expect(body.fields.map((f: { message?: string }) => f.message ?? '').join(' ')).toMatch(/20/);
     expect(sent).toHaveLength(0);
   });
 
@@ -116,8 +133,8 @@ describe('#418 dashboard API interactive route', () => {
     const { app, sent } = setupApi();
     const request = () => app.request(`/api/chats/${encodeURIComponent(chatId)}/interactive`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ interactive: buttons, clientMutationId: 'api-418-3' })
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer test-owner-token', 'Idempotency-Key': 'api-418-3' },
+      body: JSON.stringify({ payload: buttons })
     });
     await request();
     await request();
@@ -139,7 +156,7 @@ describe('#418 MCP whatsapp_send_interactive', () => {
       expect(texts).toHaveLength(1);
       expect(texts[0]).toContain('1. Confirm');
       expect(memory.getSendLedger().recentNetworkStarts(chatId, 0).map((e) => e.intent))
-        .toMatchObject([{ sourceKind: 'mcp', actionKind: 'interactive' }]);
+        .toMatchObject([{ sourceKind: 'mcp', actionKind: 'text' }]);
     } finally {
       await client.close();
       await server.close();

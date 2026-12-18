@@ -6,6 +6,15 @@ import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { existingDataFilePath } from '../persistence/sqlite/data-files';
 
+import { isCustomerKnowledgeSources } from '../domain/assistant-settings';
+import type { CustomerKnowledgeSource, KnowledgeMode } from '../domain/types';
+
+export interface CustomerKnowledgeResult {
+  available: boolean;
+  chunks: string[];
+  truncated: boolean;
+}
+
 export type SourceAuthority = 'official' | 'working' | 'external';
 export type SourceType = 'text' | 'faq' | 'csv';
 export interface KnowledgeInput {
@@ -171,6 +180,45 @@ export class BrandKnowledgeStore {
     }).filter(hit=>hit.matched).toSorted((a,b)=>b.score-a.score);
     const evidence=hits.slice(0,Math.max(1,Math.min(input.limit ?? 5,30))).map(({matched:_matched,...hit}):Evidence=>hit);
     return {evidence,answerability:evidence.length ? 'supported':'insufficient',semanticEnabled:!!this.embed,lexicalIndex:'fts5'};
+  }
+
+  /** Owner-pinned, current official versions only. This customer path never calls embeddings. */
+  readCustomerKnowledge(input: {
+    brandId: string;
+    sourceVersions: readonly CustomerKnowledgeSource[];
+    mode: KnowledgeMode;
+    question: string;
+  }): CustomerKnowledgeResult {
+    if (!input.brandId.trim() || !isCustomerKnowledgeSources(input.sourceVersions) || !input.sourceVersions.length) {
+      return { available: false, chunks: [], truncated: false };
+    }
+    const pins = input.sourceVersions.flatMap((pin) => [pin.sourceId, pin.versionId]);
+    const selection = `
+      FROM brand_sources s JOIN brand_source_versions v ON v.source_id=s.source_id AND v.current=1
+      WHERE s.brand_id=? AND s.retired=0 AND s.authority='official'
+        AND (s.source_id,v.version_id) IN (${input.sourceVersions.map(() => '(?,?)').join(',')})
+    `;
+    const args = [input.brandId, ...pins];
+    const active = this.db.query<{ enabled: number }, string[]>(`SELECT 1 AS enabled ${selection} LIMIT 1`).get(...args);
+    if (!active) return { available: false, chunks: [], truncated: false };
+
+    const approvedVersions = `SELECT v.version_id ${selection}`;
+    const lexical = terms(input.question.slice(0, 1600)).slice(0, 24).filter((term) => term.length >= 2)
+      .map((term) => '"' + term.replaceAll('"', '""') + '"').join(' OR ');
+    if (input.mode !== 'direct_read' && !lexical) return { available: true, chunks: [], truncated: false };
+    const sql = input.mode === 'direct_read'
+      ? `SELECT substr(c.content,1,801) AS content FROM knowledge_chunks c
+         WHERE c.version_id IN (${approvedVersions}) ORDER BY c.id LIMIT 6`
+      : `SELECT substr(c.content,1,801) AS content FROM knowledge_fts
+         JOIN knowledge_chunks c ON knowledge_fts.rowid=c.id
+         WHERE c.version_id IN (${approvedVersions}) AND knowledge_fts.normalized_content MATCH ?
+         ORDER BY bm25(knowledge_fts),c.id LIMIT 6`;
+    const rows = this.db.query<{ content: string }, string[]>(sql).all(...args, ...(input.mode === 'direct_read' ? [] : [lexical]));
+    return {
+      available: true,
+      chunks: rows.slice(0, 5).map((row) => row.content.slice(0, 800)),
+      truncated: rows.length > 5 || rows.some((row) => row.content.length > 800),
+    };
   }
 
   /** Active-source policy conflicts, never an instruction to silently override an approved policy. */

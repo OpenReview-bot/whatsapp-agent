@@ -15,9 +15,34 @@ import type {
   EligibleContact,
 } from '../domain/broadcast-types';
 import type { MemoryStore } from '../domain/memory-store';
+import {
+  describeMetaTemplate,
+  syncMetaTemplateLifecycle,
+  templateSendBlockReason,
+  type MetaTemplateRecord,
+  type MetaTemplateStore,
+  type MetaTemplateSummary,
+} from '../domain/meta-template-lifecycle';
+import {
+  isTemplateVariableValuesByChatId,
+  resolveTemplateBodyParameters,
+  resolveTemplateButtonParameter,
+  resolveTemplateHeaderParameter,
+  validateTemplateVariableCount,
+  validateTemplateVariableValues,
+} from '../domain/template-variables';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
-import type { MetaCloudApi, MetaCloudTemplateComponent } from '../transport/meta-cloud-api';
+import {
+  checkOutboundUrl,
+  checkOutboundUrlDeliverable,
+  guardedFetch,
+  readBodyCapped,
+  type DnsLookup,
+} from '../security/ssrf-guard';
+import { MetaCloudNotSentError, MetaCloudTransportError, type MetaCloudApi, type MetaCloudTemplateComponent } from '../transport/meta-cloud-api';
+import { metaRetryDecision } from '../transport/meta-error';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
+import { commercialClaimGate } from '../domain/commercial-claims';
 import type { BroadcastComposer } from './broadcast-composer';
 
 const OPT_OUT_PATTERN = /\b(stop|unsubscribe|opt[\s-]?out)\b|(?:إلغاء\s*الاشتراك|توقف|لا\s*ترسل|ما\s*ترسلش|وقف\s*الرسايل|مش\s*مهتم|مش\s*عايز\s*رسايل)/i;
@@ -32,6 +57,8 @@ export interface CreateBroadcastInput {
   audiencePrompt?: string;
   audienceFilter?: BroadcastAudienceFilter;
   richContent: BroadcastRichContent;
+  /** Explicit Meta template variable values per recipient chat, merged over richContent.templateVariableValues. */
+  templateVariableValuesByChatId?: Record<string, Record<string, string>>;
   followUp?: Partial<BroadcastFollowUpConfig>;
   pacing?: Partial<BroadcastPacingConfig>;
   createdBy?: 'owner' | 'agent';
@@ -44,13 +71,18 @@ export interface BroadcastOrchestratorDeps {
   memoryStore: Pick<MemoryStore, 'addMessage'>;
   composer: BroadcastComposer;
   whatsappClient?: Pick<WhatsAppSocketClient, 'sendMessage' | 'sendRichMedia' | 'sendVoiceNote' | 'getState'>;
-  metaClient?: Pick<MetaCloudApi, 'sendText' | 'sendRichMedia' | 'sendTemplate'>;
+  metaClient?: Pick<MetaCloudApi, 'sendText' | 'sendRichMedia' | 'sendTemplate' | 'listTemplates'>;
+  templateStore?: MetaTemplateStore;
   voiceSynthesizer?: Pick<VoiceSynthesizer, 'synthesizeVoice'>;
   voiceName?: (chatId: string) => Parameters<VoiceSynthesizer['synthesizeVoice']>[1];
   defaultTransport?: 'baileys' | 'meta-cloud';
   publish?: (event: 'broadcast_updated' | 'broadcast_recipient_updated', data: unknown) => void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** SSRF guard seams for broadcast media URLs (tests); production uses pinned DNS-validated fetch. */
+  mediaFetchImpl?: typeof fetch;
+  mediaLookupImpl?: DnsLookup;
+  mediaAllowPrivate?: boolean;
 }
 
 function isWithinQuietHours(pacing: BroadcastPacingConfig, now: number): boolean {
@@ -94,17 +126,145 @@ export class BroadcastOrchestrator {
     return { resolvedFilter, contacts, excludedNoInbound: this.deps.store.countNoInbound() };
   }
 
+  /**
+   * #417 slice 2: syncs the local template lifecycle from Meta. Pages are
+   * collected first and persisted in one transaction, so a failed page
+   * leaves local state untouched; hitting the page cap is a partial sync
+   * (no missing-template marking) rather than a failure.
+   */
+  async syncMetaTemplates(options: { pageSize?: number; maxPages?: number } = {}): Promise<{
+    synced: number; complete: boolean; pages: number;
+  }> {
+    const meta = this.deps.metaClient;
+    if (!meta) throw new Error('Meta Cloud API transport is not available for template sync');
+    const templateStore = this.deps.templateStore;
+    if (!templateStore) throw new Error('Meta template store is not available');
+    return syncMetaTemplateLifecycle((page) => meta.listTemplates(page), templateStore, this.now, options);
+  }
+
+  /** Synced templates with their sendability, for API/MCP/doctor surfaces. */
+  listMetaTemplates(): {
+    templates: MetaTemplateSummary[];
+    sync: ReturnType<MetaTemplateStore['getSyncState']> | null;
+  } {
+    const templateStore = this.deps.templateStore;
+    if (!templateStore) return { templates: [], sync: null };
+    const sync = templateStore.getSyncState();
+    const now = this.now();
+    return {
+      templates: templateStore.listTemplates().map((record) => describeMetaTemplate(record, sync, now)),
+      sync: sync ?? null,
+    };
+  }
+
+  private syncedTemplate(richContent: BroadcastRichContent): MetaTemplateRecord | undefined {
+    if (!this.deps.templateStore || !richContent.templateName) return undefined;
+    return this.deps.templateStore.getTemplate(richContent.templateName, richContent.templateLanguage || 'en_US');
+  }
+
+  /** Why this campaign's template may not dispatch now, or null when it may. */
+  private templateBlockReason(richContent: BroadcastRichContent): string | null {
+    if (!this.deps.templateStore || !richContent.templateName) return null;
+    return templateSendBlockReason(
+      this.syncedTemplate(richContent), this.deps.templateStore.getSyncState(), richContent.templateName
+    );
+  }
+
+  private campaignUsesMeta(input: CreateBroadcastInput): boolean {
+    const transport = input.transport ?? 'auto';
+    if (transport === 'meta-cloud') return true;
+    if (transport === 'baileys') return false;
+    try {
+      return this.resolveTransport('auto') === 'meta-cloud';
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Campaign-level template preflight: everything provable before any
+   * recipient work — lifecycle gate, variable count against the campaign
+   * body and the synced body, header media/text-variable and button
+   * parameter requirements from the synced template, and typo'd values.
+   */
+  private preflightTemplateCampaign(input: CreateBroadcastInput): void {
+    const richContent = input.richContent;
+    validateTemplateVariableCount(richContent.templateBody, richContent.templateVariables);
+    validateTemplateVariableValues({
+      bindings: richContent.templateVariables,
+      headerVariable: richContent.templateHeaderVariable,
+      buttonValues: richContent.templateButtons?.map((button) => button.urlOrPayload),
+      values: richContent.templateVariableValues,
+    });
+    if (input.templateVariableValuesByChatId && isTemplateVariableValuesByChatId(input.templateVariableValuesByChatId)) {
+      for (const values of Object.values(input.templateVariableValuesByChatId)) {
+        validateTemplateVariableValues({
+          bindings: richContent.templateVariables,
+          headerVariable: richContent.templateHeaderVariable,
+          buttonValues: richContent.templateButtons?.map((button) => button.urlOrPayload),
+          values,
+        });
+      }
+    }
+    if (!richContent.templateName || !this.campaignUsesMeta(input)) return;
+    const blockReason = this.templateBlockReason(richContent);
+    if (blockReason) throw new Error(blockReason);
+    const synced = this.syncedTemplate(richContent);
+    if (!synced) return;
+    if (richContent.templateVariables !== undefined) {
+      if (synced.bodyText && synced.bodyText !== richContent.templateBody) {
+        validateTemplateVariableCount(synced.bodyText, richContent.templateVariables);
+      }
+    } else if ((synced.bodyVariableCount ?? 0) > 1) {
+      // A legacy single-parameter send cannot satisfy a multi-variable body;
+      // the synced body proves it before any recipient is created.
+      throw new Error(`Meta template "${synced.name}" requires ${synced.bodyVariableCount} body variables; configure templateVariables to bind them`);
+    }
+    const headerFormat = synced.headerFormat;
+    if (headerFormat === 'IMAGE' || headerFormat === 'VIDEO' || headerFormat === 'DOCUMENT') {
+      const required = headerFormat.toLowerCase();
+      if (richContent.templateHeaderMediaType && richContent.templateHeaderMediaType !== required) {
+        throw new Error(`Meta template "${synced.name}" header requires ${required} media but the campaign provides ${richContent.templateHeaderMediaType}`);
+      }
+      if (!richContent.templateHeaderMediaUrl?.trim()) {
+        throw new Error(`Meta template "${synced.name}" header requires a ${required} media URL (templateHeaderMediaUrl)`);
+      }
+    }
+    if (headerFormat === 'TEXT' && (synced.headerVariableCount ?? 0) > 0 && !richContent.templateHeaderVariable) {
+      throw new Error(`Meta template "${synced.name}" header requires a {{1}} variable; set templateHeaderVariable`);
+    }
+    if (richContent.templateHeaderVariable && !(headerFormat === 'TEXT' && (synced.headerVariableCount ?? 0) > 0)) {
+      throw new Error(`Meta template "${synced.name}" header has no text variable, but templateHeaderVariable is set`);
+    }
+    synced.buttons?.forEach((button, index) => {
+      if (!button.urlHasVariable) return;
+      const campaignButton = richContent.templateButtons?.[index];
+      if (!campaignButton || campaignButton.type !== 'url' || !campaignButton.urlOrPayload?.trim()) {
+        throw new Error(`Meta template "${synced.name}" button ${index + 1} requires a URL parameter (templateButtons[${index}].urlOrPayload)`);
+      }
+    });
+  }
+
   async createCampaign(input: CreateBroadcastInput): Promise<{
     campaign: BroadcastCampaignSummary;
     recipients: BroadcastRecipient[];
   }> {
     if (input.signal?.aborted) throw new Error("Generation cancelled");
+    // #417: a binding/body count mismatch, a non-sendable synced template, or
+    // an unbound header/button variable dooms every recipient, so fail the
+    // campaign here instead of failing each recipient at dispatch.
+    this.preflightTemplateCampaign(input);
+    if (input.templateVariableValuesByChatId !== undefined && !isTemplateVariableValuesByChatId(input.templateVariableValuesByChatId)) {
+      throw new Error('Invalid template variable values');
+    }
     const { resolvedFilter, contacts } = await this.previewAudience(input.audienceFilter, input.audiencePrompt);
     if (!contacts.length || (input.richContent.compositionMode && input.audienceFilter?.chatIds && new Set(input.audienceFilter.chatIds).size !== contacts.length)) throw new Error('No eligible audience or selection changed');
     if (input.richContent.compositionMode && (input.approvalMode === 'autonomous' || !input.permissionConfirmed || !input.audienceFilter?.chatIds?.length)) throw new Error('Explicit permission, selection and review required');
     if (input.richContent.compositionMode && (input.transport === 'meta-cloud' || (input.transport !== 'baileys' && this.deps.defaultTransport === 'meta-cloud'))) throw new Error('Studio requires verified Meta template consent integration before enabling Meta transport');
     if (input.richContent.compositionMode && input.richContent.kind === 'template') throw new Error('Studio does not support unverified templates');
     if (input.richContent.compositionMode && input.followUp?.enabled) throw new Error('Studio follow-ups require a new reviewed campaign');
+    this.assertMediaUrlLiteral(input.richContent.mediaUrl);
+    this.assertMediaUrlLiteral(input.richContent.templateHeaderMediaUrl);
     const approvalMode: BroadcastApprovalMode = input.approvalMode ?? 'preview_approve';
     const transport: BroadcastTransport = input.transport ?? 'auto';
     const followUp: BroadcastFollowUpConfig = {
@@ -144,12 +304,16 @@ export class BroadcastOrchestrator {
         input.richContent.messageGoal || input.goal,
         { kind: input.richContent.kind, history, summaries: this.deps.store.getConversationSummaries(contact.chatId), brandContext, brief: input.richContent.brief, requireAI: input.richContent.compositionMode === 'conversation', templateOnly: input.richContent.compositionMode === 'template', signal: input.signal }
       );
+      const templateVariableValues = {
+        ...input.richContent.templateVariableValues,
+        ...input.templateVariableValuesByChatId?.[contact.chatId],
+      };
       composedRecipients.push({
         chatId: contact.chatId,
         contactName: contact.name,
         phoneNumber: contact.phoneNumber,
         personalizedText,
-        richContent: { ...input.richContent, messageGoal: personalizedText, personalization: {nameSource: contact.nameSource ?? "unknown", historyCount: history.length, brandSources: brandContext.length, nameConfidence: contact.nameConfidence, lastSnippet: contact.lastSnippet} },
+        richContent: { ...input.richContent, messageGoal: personalizedText, ...(Object.keys(templateVariableValues).length ? { templateVariableValues } : {}), personalization: {nameSource: contact.nameSource ?? "unknown", historyCount: history.length, brandSources: brandContext.length, nameConfidence: contact.nameConfidence, lastSnippet: contact.lastSnippet} },
         status: initialRecipientStatus,
       });
     }
@@ -326,19 +490,61 @@ export class BroadcastOrchestrator {
         return;
       }
 
+      // #417: the template lifecycle can change mid-campaign (a webhook
+      // pause, a re-sync). Pause with recipients intact instead of burning
+      // them on sends Meta will reject; approving again resumes dispatch.
+      if (this.resolveTransport(latestCampaign.transport) === 'meta-cloud' &&
+          (recipient.richContent.kind === 'template' || recipient.richContent.templateName)) {
+        const blockReason = this.templateBlockReason(recipient.richContent);
+        if (blockReason) {
+          logEvent('warn', 'broadcast_template_gate_paused', { campaignId, reason: blockReason });
+          this.deps.store.updateCampaignStatus(campaignId, 'paused');
+          this.publishCampaign(campaignId);
+          return;
+        }
+      }
+
       if (!this.deps.store.claimRecipient(recipient.id)) continue;
       let sent: { messageId: string; transportUsed: 'baileys' | 'meta-cloud' } | null = null;
       try {
         sent = await this.sendToRecipient(latestCampaign, recipient, recipient.personalizedText, recipient.richContent);
       } catch (err) {
-        // Transport failure: the message was not accepted, mark it failed.
+        // #413: a classified Meta failure decides the recipient's fate. A proven
+        // rejection that may succeed later re-queues the recipient and pauses
+        // the campaign (never hammer a throttled tier recipient by recipient);
+        // an ambiguous outcome keeps the recipient queued for operator
+        // reconciliation instead of claiming a failure that may have sent;
+        // permanent rejections and non-Meta failures fail as before. Error
+        // text is the scrubbed classifier summary, never a raw provider body.
         const errorMsg = err instanceof Error ? err.message : String(err);
-        const failed = this.deps.store.updateRecipientDelivery(recipient.id, {
-          status: this.deps.store.isOptedOut(recipient.chatId) ? 'opted_out' : 'failed',
-          error: errorMsg,
-        });
-        if (failed) this.deps.publish?.('broadcast_recipient_updated', failed);
-        this.publishCampaign(campaignId);
+        const metaError = err instanceof MetaCloudTransportError || err instanceof MetaCloudNotSentError
+          ? err.metaError : undefined;
+        const decision = metaError
+          ? metaRetryDecision(metaError, err instanceof MetaCloudNotSentError ? 'pre_send' : 'send')
+          : undefined;
+        if (decision?.action === 'retry') {
+          const requeued = this.deps.store.updateRecipientDelivery(recipient.id, {
+            status: this.deps.store.isOptedOut(recipient.chatId) ? 'opted_out' : 'approved',
+            error: `${errorMsg} The campaign paused; this recipient retries when it resumes.`,
+          });
+          if (requeued) this.deps.publish?.('broadcast_recipient_updated', requeued);
+          this.deps.store.updateCampaignStatus(campaignId, 'paused');
+          this.publishCampaign(campaignId);
+        } else if (decision?.action === 'hold_uncertain' || (!decision && err instanceof MetaCloudTransportError)) {
+          const held = this.deps.store.updateRecipientDelivery(recipient.id, {
+            status: 'queued',
+            error: 'Meta acceptance could not be confirmed for this recipient. Verify in WhatsApp Manager before resending; resending blindly can duplicate the message.',
+          });
+          if (held) this.deps.publish?.('broadcast_recipient_updated', held);
+          this.publishCampaign(campaignId);
+        } else {
+          const failed = this.deps.store.updateRecipientDelivery(recipient.id, {
+            status: this.deps.store.isOptedOut(recipient.chatId) ? 'opted_out' : 'failed',
+            error: errorMsg,
+          });
+          if (failed) this.deps.publish?.('broadcast_recipient_updated', failed);
+          this.publishCampaign(campaignId);
+        }
       }
 
       if (sent) {
@@ -407,19 +613,65 @@ export class BroadcastOrchestrator {
     throw new Error('No WhatsApp transport is configured');
   }
 
+  private mediaGuardOptions(): { allowPrivate: boolean; lookupImpl?: DnsLookup; fetchImpl?: typeof fetch } {
+    return {
+      allowPrivate: this.deps.mediaAllowPrivate ?? process.env.NODE_ENV === 'test',
+      lookupImpl: this.deps.mediaLookupImpl,
+      fetchImpl: this.deps.mediaFetchImpl,
+    };
+  }
+
+  /** Fail fast at campaign creation: media links must be public HTTPS without credentials. */
+  private assertMediaUrlLiteral(url: string | undefined): void {
+    if (!url) return;
+    const check = checkOutboundUrl(url, { allowPrivate: this.mediaGuardOptions().allowPrivate });
+    if (!check.ok) throw new Error(`Broadcast media URL rejected: ${check.message}`);
+  }
+
+  /** Send-time DNS deliverability check for media links handed to Meta (Meta resolves independently). */
+  private async assertMediaUrlDeliverable(url: string): Promise<void> {
+    const { allowPrivate, lookupImpl } = this.mediaGuardOptions();
+    const check = await checkOutboundUrlDeliverable(url, { allowPrivate, lookupImpl });
+    if (!check.ok) throw new Error(`Broadcast media URL rejected: ${check.message}`);
+  }
+
   private async resolveMediaBuffer(content: BroadcastRichContent): Promise<Buffer> {
     if (content.mediaBase64) {
       const cleaned = content.mediaBase64.includes(',') ? (content.mediaBase64.split(',')[1] ?? '') : content.mediaBase64;
       return Buffer.from(cleaned, 'base64');
     }
     if (content.mediaUrl) {
-      const res = await fetch(content.mediaUrl, { signal: AbortSignal.timeout(15_000) });
-      if (!res.ok) throw new Error(`Failed to fetch media URL (HTTP ${res.status})`);
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.byteLength > MAX_MEDIA_FETCH_BYTES) {
+      // The media URL is caller/agent-influenced and this server fetches
+      // it: run the SSRF guard (public HTTPS, DNS-validated, pinned
+      // connect, bounded cross-origin GET redirects re-validated per
+      // hop) and enforce the size cap during transfer, not after.
+      const { allowPrivate, lookupImpl, fetchImpl } = this.mediaGuardOptions();
+      const res = await guardedFetch(
+        content.mediaUrl,
+        { method: 'GET', headers: { Accept: '*/*' } },
+        {
+          surface: 'broadcast-media',
+          allowPrivate,
+          lookupImpl,
+          fetchImpl,
+          redirectPolicy: 'media',
+          maxRedirects: 5,
+          timeoutMs: 15_000,
+        },
+      );
+      if (!res.ok) throw new Error(`Failed to fetch media URL: ${res.message}`);
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(`Failed to fetch media URL (HTTP ${res.status})`);
+      }
+      const declared = Number(res.headers.get('content-length'));
+      if (Number.isFinite(declared) && declared > MAX_MEDIA_FETCH_BYTES) {
         throw new Error('Media exceeds 16 MB limit');
       }
-      return buf;
+      try {
+        return await readBodyCapped(res.body, MAX_MEDIA_FETCH_BYTES);
+      } catch {
+        throw new Error('Media exceeds 16 MB limit');
+      }
     }
     throw new Error('Rich media requires mediaBase64 or mediaUrl');
   }
@@ -489,21 +741,78 @@ export class BroadcastOrchestrator {
       if (!richContent.templateName) {
         throw new Error('Meta Cloud outside-24h broadcast requires an approved templateName');
       }
+      // #417: re-check the lifecycle at send time (follow-ups reach here
+      // without the dispatch loop's gate).
+      const blockReason = this.templateBlockReason(richContent);
+      if (blockReason) throw new Error(blockReason);
+      const synced = this.syncedTemplate(richContent);
+      const contact = {
+        name: audience?.name ?? recipient.contactName,
+        phoneNumber: audience?.phoneNumber ?? recipient.phoneNumber,
+        stage: audience?.stage,
+        chatId: recipient.chatId,
+      };
       const components: MetaCloudTemplateComponent[] = [];
-      if (richContent.templateHeaderMediaType && richContent.templateHeaderMediaUrl) {
-        const mediaType = richContent.templateHeaderMediaType;
+      const syncedHeaderMedia: 'image' | 'video' | 'document' | undefined =
+        synced?.headerFormat === 'IMAGE' ? 'image'
+          : synced?.headerFormat === 'VIDEO' ? 'video'
+            : synced?.headerFormat === 'DOCUMENT' ? 'document'
+              : undefined;
+      const headerMediaType = richContent.templateHeaderMediaType ?? syncedHeaderMedia;
+      if (headerMediaType && richContent.templateHeaderMediaUrl) {
+        await this.assertMediaUrlDeliverable(richContent.templateHeaderMediaUrl);
         const headerParam =
-          mediaType === 'image'
+          headerMediaType === 'image'
             ? { type: 'image' as const, image: { link: richContent.templateHeaderMediaUrl } }
-            : mediaType === 'video'
+            : headerMediaType === 'video'
               ? { type: 'video' as const, video: { link: richContent.templateHeaderMediaUrl } }
               : { type: 'document' as const, document: { link: richContent.templateHeaderMediaUrl } };
         components.push({
           type: 'header',
           parameters: [headerParam],
         });
+      } else if (syncedHeaderMedia) {
+        throw new Error(`Meta template "${richContent.templateName}" header requires ${syncedHeaderMedia} media (templateHeaderMediaUrl)`);
       }
-      if (text.trim()) {
+      if (richContent.templateHeaderVariable) {
+        const headerParameter = resolveTemplateHeaderParameter({
+          binding: richContent.templateHeaderVariable,
+          contact,
+          explicitValues: richContent.templateVariableValues,
+        });
+        components.push({ type: 'header', parameters: [{ type: 'text', text: headerParameter }] });
+      } else if (synced?.headerFormat === 'TEXT' && (synced.headerVariableCount ?? 0) > 0) {
+        throw new Error(`Meta template "${richContent.templateName}" header requires a {{1}} variable; set templateHeaderVariable`);
+      }
+      const effectiveBody = richContent.templateBody ?? synced?.bodyText;
+      if (richContent.templateVariables === undefined && richContent.templateBody === undefined &&
+          synced?.bodyVariableCount !== undefined) {
+        // Legacy campaigns against a synced template: the synced body decides
+        // what Meta expects instead of the blind single parameter.
+        if (synced.bodyVariableCount > 1) {
+          throw new Error(`Meta template "${richContent.templateName}" requires ${synced.bodyVariableCount} body variables; configure templateVariables to bind them`);
+        }
+        if (synced.bodyVariableCount === 1) {
+          if (!text.trim()) throw new Error(`Missing template variable {{1}} for Meta template "${richContent.templateName}"`);
+          components.push({ type: 'body', parameters: [{ type: 'text', text: text.slice(0, 1024) }] });
+        }
+      } else if (richContent.templateVariables !== undefined || effectiveBody !== undefined) {
+        // #417 preflight: resolve every ordered {{n}} binding before the
+        // network call. A missing variable throws here, so dispatch marks
+        // this recipient failed with the variable named and sends nothing.
+        const parameters = resolveTemplateBodyParameters({
+          bindings: richContent.templateVariables,
+          templateBody: effectiveBody,
+          contact,
+          explicitValues: richContent.templateVariableValues,
+        });
+        if (parameters.length) {
+          components.push({
+            type: 'body',
+            parameters: parameters.map((parameter) => ({ type: 'text' as const, text: parameter })),
+          });
+        }
+      } else if (text.trim()) {
         components.push({
           type: 'body',
           parameters: [{ type: 'text', text: text.slice(0, 1024) }],
@@ -512,14 +821,19 @@ export class BroadcastOrchestrator {
       if (richContent.templateButtons?.length) {
         richContent.templateButtons.forEach((btn, idx) => {
           if (btn.urlOrPayload) {
+            const parameter = resolveTemplateButtonParameter({
+              value: btn.urlOrPayload,
+              contact,
+              explicitValues: richContent.templateVariableValues,
+            });
             components.push({
               type: 'button',
               sub_type: btn.type,
               index: idx,
               parameters: [
                 btn.type === 'url'
-                  ? { type: 'text', text: btn.urlOrPayload }
-                  : { type: 'payload', payload: btn.urlOrPayload },
+                  ? { type: 'text', text: parameter }
+                  : { type: 'payload', payload: parameter },
               ],
             });
           }
@@ -541,6 +855,7 @@ export class BroadcastOrchestrator {
     }
 
     if ((richContent.kind === 'image' || richContent.kind === 'video' || richContent.kind === 'document' || richContent.kind === 'voice_note') && richContent.mediaUrl) {
+      await this.assertMediaUrlDeliverable(richContent.mediaUrl);
       const kind = richContent.kind === 'voice_note' ? 'audio' : richContent.kind;
       const res = await meta.sendRichMedia({
         to: recipient.chatId,
@@ -656,6 +971,21 @@ export class BroadcastOrchestrator {
         { isFollowUp: true, history: this.deps.store.getConversationContext(recipient.chatId), templateOnly: campaign.richContent.compositionMode === 'template' }
       );
 
+      // #320: a free-form follow-up brief isn't authoritative scoped pricing or policy.
+      // Leave generated commitments to the owner's review path rather than sending them.
+      if (campaign.richContent.compositionMode !== 'template') {
+        const gate = commercialClaimGate(followUpText);
+        if (gate.unverified.length > 0) {
+          const current = this.deps.store.getRecipient(recipient.id);
+          this.deps.store.updateRecipientDelivery(recipient.id, {
+            status: current?.status ?? recipient.status,
+            nextFollowUpAt: null,
+            error: `Follow-up held by claim gate: ${gate.unverified.join(', ')}`
+          });
+          continue;
+        }
+      }
+
       const latest = this.deps.store.getRecipient(recipient.id);
       const latestCampaign = this.deps.store.getCampaign(campaign.id);
       if (!latest || latest.repliedAt || this.deps.store.isOptedOut(recipient.chatId) || !latestCampaign || !['running','completed'].includes(latestCampaign.status) || isWithinQuietHours(campaign.pacing, this.now()) || !this.deps.store.findEligibleAudience({chatIds:[recipient.chatId]}, this.now()).length) continue;
@@ -668,7 +998,7 @@ export class BroadcastOrchestrator {
           campaign,
           recipient,
           followUpText,
-          { kind: campaign.richContent.kind === 'template' ? 'template' : 'text', messageGoal: followUpText, templateName: campaign.richContent.templateName, templateLanguage: campaign.richContent.templateLanguage }
+          { kind: campaign.richContent.kind === 'template' ? 'template' : 'text', messageGoal: followUpText, templateName: campaign.richContent.templateName, templateLanguage: campaign.richContent.templateLanguage, templateBody: campaign.richContent.templateBody, templateVariables: campaign.richContent.templateVariables, templateVariableValues: recipient.richContent.templateVariableValues, templateHeaderMediaType: campaign.richContent.templateHeaderMediaType, templateHeaderMediaUrl: campaign.richContent.templateHeaderMediaUrl, templateHeaderVariable: campaign.richContent.templateHeaderVariable, templateButtons: campaign.richContent.templateButtons }
         );
       } catch (err) {
         // Transport failure on the follow-up: record it, keep the confirmed

@@ -325,7 +325,15 @@ export interface InteractiveTap {
 }
 
 function boundedTapText(value: unknown, max: number): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined;
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed && charCount(trimmed) <= max ? trimmed : undefined;
+}
+
+function exactTapId(value: unknown, max: number): string | undefined {
+  if (typeof value !== 'string' || !value || value !== value.trim() ||
+      charCount(value) > max || hasControlCharacter(value)) return undefined;
+  return value;
 }
 
 /**
@@ -337,7 +345,7 @@ export function parseMetaInteractiveTap(message: unknown): InteractiveTap | null
   if (!isRecord(message)) return null;
   if (message.type === 'button') {
     const button = isRecord(message.button) ? message.button : null;
-    const selectedId = boundedTapText(button?.payload, INTERACTIVE_LIMITS.buttonIdMax);
+    const selectedId = exactTapId(button?.payload, INTERACTIVE_LIMITS.buttonIdMax);
     if (!selectedId) return null;
     return {
       tapKind: 'template_button', selectedId,
@@ -347,12 +355,12 @@ export function parseMetaInteractiveTap(message: unknown): InteractiveTap | null
   if (message.type !== 'interactive' || !isRecord(message.interactive)) return null;
   const interactive = message.interactive;
   if (interactive.type === 'button_reply' && isRecord(interactive.button_reply)) {
-    const selectedId = boundedTapText(interactive.button_reply.id, INTERACTIVE_LIMITS.buttonIdMax);
+    const selectedId = exactTapId(interactive.button_reply.id, INTERACTIVE_LIMITS.buttonIdMax);
     const selectedTitle = boundedTapText(interactive.button_reply.title, INTERACTIVE_LIMITS.bodyMax);
     return selectedId && selectedTitle ? { tapKind: 'button_reply', selectedId, selectedTitle } : null;
   }
   if (interactive.type === 'list_reply' && isRecord(interactive.list_reply)) {
-    const selectedId = boundedTapText(interactive.list_reply.id, INTERACTIVE_LIMITS.rowIdMax);
+    const selectedId = exactTapId(interactive.list_reply.id, INTERACTIVE_LIMITS.rowIdMax);
     const selectedTitle = boundedTapText(interactive.list_reply.title, INTERACTIVE_LIMITS.bodyMax);
     if (!selectedId || !selectedTitle) return null;
     const selectedDescription = boundedTapText(interactive.list_reply.description, INTERACTIVE_LIMITS.rowDescriptionMax);
@@ -403,14 +411,20 @@ export function resolveInteractiveTap(input: {
     ...(tap.selectedDescription ? { selectedDescription: tap.selectedDescription } : {}),
     ...(contextMessageId ? { promptMessageId: contextMessageId } : {})
   };
-  if (!prompt) return base;
+  if (!prompt || !contextMessageId || prompt.nativeMessageId !== contextMessageId) return base;
   const withPrompt: InteractiveSelection = {
     ...base,
     promptIntentId: prompt.intentId,
     ...(prompt.nativeMessageId ? { promptMessageId: prompt.nativeMessageId } : {})
   };
   if (!prompt.isLatest) return { ...withPrompt, status: 'stale_prompt' };
-  if (nowMs - prompt.sentAtMs > INTERACTIVE_PROMPT_TTL_MS) return { ...withPrompt, status: 'expired_prompt' };
+  if (!Number.isSafeInteger(nowMs) || !Number.isSafeInteger(prompt.sentAtMs) ||
+      prompt.sentAtMs <= 0 || prompt.sentAtMs > nowMs ||
+      nowMs - prompt.sentAtMs >= INTERACTIVE_PROMPT_TTL_MS) {
+    return { ...withPrompt, status: 'expired_prompt' };
+  }
+  const expectedTapKind = prompt.payload.kind === 'buttons' ? 'button_reply' : 'list_reply';
+  if (tap.tapKind !== expectedTapKind) return { ...withPrompt, status: 'unknown_selection' };
   const choice = interactiveChoices(prompt.payload).find((entry) => entry.id === tap.selectedId);
   if (!choice) return { ...withPrompt, status: 'unknown_selection' };
   // The canonical title comes from our own prompt, never from the webhook echo.
@@ -420,6 +434,24 @@ export function resolveInteractiveTap(input: {
     promptIntentId: prompt.intentId,
     ...(prompt.nativeMessageId ? { promptMessageId: prompt.nativeMessageId } : {})
   };
+}
+
+export interface NativeChoiceReceipt {
+  kind: 'button_reply' | 'list_reply';
+  optionId: string;
+}
+
+export function isNativeChoiceReceipt(value: unknown): value is NativeChoiceReceipt {
+  if (!isRecord(value) || Object.keys(value).length !== 2) return false;
+  if (value.kind === 'button_reply') return exactTapId(value.optionId, INTERACTIVE_LIMITS.buttonIdMax) !== undefined;
+  if (value.kind === 'list_reply') return exactTapId(value.optionId, INTERACTIVE_LIMITS.rowIdMax) !== undefined;
+  return false;
+}
+
+export function toNativeChoiceReceipt(selection: InteractiveSelection): NativeChoiceReceipt | undefined {
+  if (selection.status !== 'matched' || !selection.promptIntentId || !selection.promptMessageId) return undefined;
+  const value = { kind: selection.tapKind, optionId: selection.selectedId };
+  return isNativeChoiceReceipt(value) ? value : undefined;
 }
 
 const TAP_KINDS: readonly InteractiveTapKind[] = ['button_reply', 'list_reply', 'template_button', 'text_fallback'];

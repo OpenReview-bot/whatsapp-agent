@@ -8,7 +8,7 @@ test('E01/E10 agent answers Arabic stock request only from authorized provider w
  const knowledge=new BrandKnowledgeStore({dbPath:':memory:'});
  const journal=new ActionJournal({dbPath:':memory:'});
  const registry=new ToolRegistry(journal);
- registry.register('brand',{name:'inventory.lookup',kind:'read',scope:'inventory:read',validate:(v):v is {sku:string}=>isRecord(v) && typeof v.sku==='string',execute:async ({sku})=>({sku,stock:4,price:120,currency:'SAR',updatedAt:'2026-11-06'})});
+ registry.register('brand',{name:'inventory.lookup',kind:'read',customerLane:'public_catalog',scope:'inventory:read',validate:(v):v is {sku:string}=>isRecord(v) && typeof v.sku==='string',execute:async ({sku})=>({sku,stock:4,price:120,currency:'SAR',updatedAt:'2026-11-06'})});
  const operator=new AutonomousOperator({knowledge,registry,journal});
  const result=await operator.resolve({brandId:'brand',contactId:'customer',text:'هل SKU-42 موجود وبكام؟'});
  expect(result.status).toBe('answered');
@@ -65,7 +65,7 @@ test('invalid provider metadata cannot be presented as stock evidence',async()=>
  try {
   const registry=new ToolRegistry(journal);
   registry.register('brand',{
-   name:'inventory.lookup',kind:'read',scope:'inventory:read',
+   name:'inventory.lookup',kind:'read',customerLane:'public_catalog',scope:'inventory:read',
    validate:(v):v is {sku:string}=>typeof v==='object' && v!==null && 'sku' in v && typeof v.sku==='string',
    execute:async ({sku})=>({sku,stock:4,price:120,currency:42,sourceUrl:{},observedAt:'today'})
   });
@@ -74,5 +74,17 @@ test('invalid provider metadata cannot be presented as stock evidence',async()=>
   expect(result.reply).not.toContain('120');
   expect(result.evidence[0]?.source).toBe('inventory.lookup');
   expect(typeof result.evidence[0]?.observedAt).toBe('number');
+ } finally {knowledge.close();journal.close();}
+});
+
+test('#320 the operator reports the values its own reply states',async()=>{
+ const knowledge=new BrandKnowledgeStore({dbPath:':memory:'});
+ const journal=new ActionJournal({dbPath:':memory:'});
+ const registry=new ToolRegistry(journal);
+ registry.register('brand',{name:'inventory.lookup',kind:'read',customerLane:'public_catalog',scope:'inventory:read',validate:(v):v is {sku:string}=>isRecord(v) && typeof v.sku==='string',execute:async ({sku})=>({sku,stock:4,price:120,currency:'SAR'})});
+ try {
+  const operator=new AutonomousOperator({knowledge,registry,journal});
+  const result=await operator.resolve({brandId:'brand',contactId:'customer',text:'هل SKU-42 موجود وبكام؟'});
+  expect(result.claims?.amounts).toEqual([{value:120,currency:'SAR'}]);
  } finally {knowledge.close();journal.close();}
 });

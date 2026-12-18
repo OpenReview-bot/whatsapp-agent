@@ -29,7 +29,8 @@ const salesReply: SalesTurnResult = {
   shouldSendImmediately: true,
   deal: {
     brandId: 'shop_1', chatId: tapMsg.chatId, stage: 'discovery', intentScore: 0, detectedSignals: [],
-    recommendedSkus: [], discountAppliedPct: 0, nextBestAction: 'none', turnCount: 1, lastUpdatedAt: 1
+    recommendedSkus: [], discountAppliedPct: 0, nextBestAction: 'none', turnCount: 1, lastUpdatedAt: 1,
+    qualification: {}, qualified: false, stageEnteredAt: 1, createdAt: 1, nextActionState: 'none'
   },
   analysis: {
     isSalesRelevant: false, signals: [], intentDelta: 0,

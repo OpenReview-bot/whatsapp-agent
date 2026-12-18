@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { AgentTurnCoordinator } from '../src/agent/turn-coordinator';
 import { createInboundPlanner, resolveInboundPlannerPolicy } from '../src/agent/inbound-planner';
 import { ActionJournal, ToolRegistry } from '../src/agent/tools';
-import { BoundedPlanner } from '../src/agent/bounded-planner';
-import type { ChatMessage } from '../src/domain/types';
+import { BoundedPlanner, executeApprovedPlannerAction } from '../src/agent/bounded-planner';
+import type { AgentDraft, ChatMessage } from '../src/domain/types';
 import type { GeminiClient } from '../src/ai/gemini-client';
 
 const message:ChatMessage={id:'wa-441',chatId:'20101010101@s.whatsapp.net',sender:'20101010101',senderName:'Ali',text:'الطلب 441 متأخر، افتح تذكرة',timestamp:Date.now(),type:'text',isFromMe:false};
@@ -22,7 +22,7 @@ function makeFixture(dbPath=':memory:',messages?:Array<{text?:string;functionCal
   const registry=new ToolRegistry(journal);
   const calls:string[]=[];
   registry.register('shop',{
-    name:'order.lookup',kind:'read',scope:'orders:read',
+    name:'order.lookup',kind:'read',customerLane:'chat_scoped',scopeToChat:(input)=>input,scope:'orders:read',
     parameters:{type:'OBJECT',properties:{orderId:{type:'STRING'}},required:['orderId']},
     resultSchema:{type:'OBJECT',properties:{orderId:{type:'STRING'},status:{type:'STRING'}},required:['orderId','status']},
     validate:(v):v is {orderId:string}=>typeof v==='object'&&v!==null&&'orderId' in v&&typeof v.orderId==='string',
@@ -45,10 +45,13 @@ function makeFixture(dbPath=':memory:',messages?:Array<{text?:string;functionCal
 }
 function makeCoordinator(f:ReturnType<typeof makeFixture>, opts:{env?:Record<string,string>;dataDir?:string;mode?:'autopilot'|'copilot'|'human'}={}) {
   const events:string[]=[];
+  const drafts:AgentDraft[]=[];
   const moderator={processInboundMessage:async()=>{events.push('moderator');return response;}};
   const inbound=createInboundPlanner({
     planner:f.planner,registry:f.registry,brandId:'shop',
-    dataDir:opts.dataDir??':memory:',env:opts.env??env
+    dataDir:opts.dataDir??':memory:',env:opts.env??env,
+    // #447: held customer-lane writes surface as owner preview drafts.
+    memoryStore:{saveDraft:(d:AgentDraft)=>{drafts.push(d);}}
   });
   const coordinator=new AgentTurnCoordinator({
     moderator,
@@ -56,7 +59,7 @@ function makeCoordinator(f:ReturnType<typeof makeFixture>, opts:{env?:Record<str
     operator: { resolve: async () => { throw new Error('Disabled operator was invoked'); } },
     brandId:'shop',enabled:false,planner:inbound
   });
-  return {inbound,coordinator,events};
+  return {inbound,coordinator,events,drafts};
 }
 
 test('A05 inbound opt-in enforces exact owner brand and validated permission scopes',()=>{
@@ -67,16 +70,25 @@ test('A05 inbound opt-in enforces exact owner brand and validated permission sco
   expect(resolveInboundPlannerPolicy({env,brandId:'shop'})).toMatchObject({brandId:'shop',allowedScopes:['orders:read','tickets:write'],allowWrites:true});
 });
 
-test('A05 incoming WhatsApp autopilot turn resolves order then creates ticket with provider receipt and no owner click',async()=>{
+test('A05 incoming WhatsApp turn resolves order then holds the ticket write for owner preview_approve (#447)',async()=>{
   const f=makeFixture();
   const h=makeCoordinator(f);
   try {
     const result=await h.coordinator.processInboundMessage(message);
-    expect(result.shouldSendImmediately).toBe(true);
-    expect(result.decision.action).toBe('reply');
-    expect(result.decision.replyText).toContain('T-441');
-    expect(f.calls).toEqual(['read:441','write:441']);
+    // The read ran as evidence; the write waits for the owner's preview.
+    expect(result.shouldSendImmediately).toBe(false);
+    expect(result.decision.action).toBe('draft');
+    expect(f.calls).toEqual(['read:441']);
     expect(h.events).toHaveLength(0);
+    expect(h.drafts).toHaveLength(1);
+    const draft=h.drafts[0];
+    if(!draft)throw new Error('expected held preview draft');
+    expect(draft.toolCall?.toolName).toBe('ticket.create');
+    // Owner approval executes the held write once and surfaces its receipt.
+    const approved=await executeApprovedPlannerAction(f.planner,draft);
+    expect(approved.providerReceiptId).toBe('T-441');
+    expect(approved.followUpText).toContain('T-441');
+    expect(f.calls).toEqual(['read:441','write:441']);
   } finally{h.inbound?.close();f.journal.close();}
 });
 
@@ -86,19 +98,21 @@ test('A05 duplicate same message ID never repeats planner tools or issues anothe
   try{
     const first=await h.coordinator.processInboundMessage(message);
     const duplicate=await h.coordinator.processInboundMessage(message);
-    expect(first.shouldSendImmediately).toBe(true);
+    expect(first.decision.action).toBe('draft');
+    expect(first.shouldSendImmediately).toBe(false);
     expect(duplicate.shouldSendImmediately).toBe(false);
     expect(duplicate.decision.action).toBe('ignore');
-    expect(f.calls).toEqual(['read:441','write:441']);
+    expect(f.calls).toEqual(['read:441']);
+    expect(h.drafts).toHaveLength(1);
   }finally{h.inbound?.close();f.journal.close();}
 });
 
-test('A05 replayed inbound ID after SQLite reopen cannot repeat previously executed write',async()=>{
+test('A05 replayed inbound ID after SQLite reopen cannot repeat previously held write',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'inbound-planner-'));
   try {
     const f=makeFixture(dir);
     const h=makeCoordinator(f,{dataDir:dir});
-    expect((await h.coordinator.processInboundMessage(message)).shouldSendImmediately).toBe(true);
+    expect((await h.coordinator.processInboundMessage(message)).decision.action).toBe('draft');
     h.inbound?.close();f.journal.close();
     const next=makeFixture(dir);
     const replay=makeCoordinator(next,{dataDir:dir});
@@ -106,6 +120,7 @@ test('A05 replayed inbound ID after SQLite reopen cannot repeat previously execu
       const r=await replay.coordinator.processInboundMessage(message);
       expect(r.shouldSendImmediately).toBe(false);
       expect(next.calls).toHaveLength(0);
+      expect(replay.drafts).toHaveLength(0);
       expect(replay.events).toHaveLength(0);
     }finally{replay.inbound?.close();next.journal.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
@@ -149,7 +164,7 @@ test('A05 inbound write requires explicit owner write permission; prompt cannot 
   }finally{h.inbound?.close();f.journal.close();}
 });
 
-test('A05 no external provider confirmation leaves safe waiting reply with no blind replay',async()=>{
+test('A05 no external provider confirmation on an approved held write fails closed with no blind replay (#447)',async()=>{
   const f=makeFixture(':memory:',[{functionCalls:[{name:'ticket_create',args:{orderId:'441'}}]}]);
   f.registry.register('shop',{
     name:'ticket.create',kind:'write',scope:'tickets:write',
@@ -159,11 +174,24 @@ test('A05 no external provider confirmation leaves safe waiting reply with no bl
   });
   const h=makeCoordinator(f);
   try {
+    // The write is held first: nothing executes before the owner's preview.
     const first=await h.coordinator.processInboundMessage(message);
-    expect(first.decision.replyText).toContain('غير مؤكدة');
-    expect(first.shouldSendImmediately).toBe(true);
-    expect((await h.coordinator.processInboundMessage(message)).shouldSendImmediately).toBe(false);
+    expect(first.decision.action).toBe('draft');
+    expect(first.shouldSendImmediately).toBe(false);
+    expect(f.calls).toEqual([]);
+    const draft=h.drafts[0];
+    if(!draft)throw new Error('expected held preview draft');
+    // Approval attempts the write once; the uncertain outcome fails closed
+    // and a repeated approval never retries it blindly.
+    let refused=false;
+    try{await executeApprovedPlannerAction(f.planner,draft);}catch{refused=true;}
+    expect(refused).toBe(true);
     expect(f.calls).toEqual(['uncertain-write']);
+    refused=false;
+    try{await executeApprovedPlannerAction(f.planner,draft);}catch{refused=true;}
+    expect(refused).toBe(true);
+    expect(f.calls).toEqual(['uncertain-write']);
+    expect((await h.coordinator.processInboundMessage(message)).shouldSendImmediately).toBe(false);
   }finally{h.inbound?.close();f.journal.close();}
 });
 

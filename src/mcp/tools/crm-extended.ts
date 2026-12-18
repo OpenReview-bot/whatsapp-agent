@@ -1,7 +1,7 @@
 import { isValidAction, isValidTrigger, parseStage } from '../../crm/crm-routes';
 import { normalizeApiScopes } from '../../crm/api-keys';
 import { interpolateTemplate } from '../../crm/automation-engine';
-import { normalizeWebhookEvents } from '../../crm/webhook-dispatcher';
+import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from '../../crm/webhook-dispatcher';
 import {
   canonicalizeChatId,
   type McpToolDefinition,
@@ -278,18 +278,21 @@ export const crmExtendedTools: McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        url: { type: 'string', description: 'HTTPS/HTTP webhook target URL' },
+        url: { type: 'string', description: 'HTTPS webhook target URL' },
         events: { type: 'array', items: { type: 'string' }, description: 'Subscribed webhook event names' },
       },
       required: ['url', 'events'],
     },
     handler: async (args, ctx) => {
-      const url = requiredString(args.url, 'url').trim();
+      const urlCheck = await checkWebhookUrlDeliverable(args.url);
+      if (!urlCheck.ok) {
+        throw new Error(urlCheck.message);
+      }
       const events = normalizeWebhookEvents(args.events);
       if (!events || events.length === 0) {
         throw new Error('events must be a non-empty array of valid webhook event names');
       }
-      const { endpoint, secret } = ctx.memoryStore.getCrmStore().createWebhook(url, events);
+      const { endpoint, secret } = ctx.memoryStore.getCrmStore().createWebhook(urlCheck.url, events);
       return {
         webhook: { id: endpoint.id, url: endpoint.url, events: endpoint.events, enabled: endpoint.enabled, createdAt: endpoint.createdAt },
         secretNote: 'Store this signing secret securely; it will not be shown again.',
@@ -329,6 +332,44 @@ export const crmExtendedTools: McpToolDefinition[] = [
       const id = requiredString(args.id, 'id');
       const limit = Math.max(1, Math.min(100, optionalNumber(args.limit, 'limit') ?? 30));
       return { deliveries: ctx.memoryStore.getCrmStore().listWebhookDeliveries(id, limit) };
+    },
+  },
+  {
+    name: 'whatsapp_redrive_webhook_delivery',
+    description:
+      'Redrive a dead or failed CRM webhook delivery: starts a fresh retry chain under the same delivery id (X-WA-Delivery-Id), so receivers can dedupe. Deliveries are durable and at-least-once; redrive only works while the payload is stored.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: { deliveryId: { type: 'string', description: 'Delivery ledger ID' } },
+      required: ['deliveryId'],
+    },
+    handler: async (args, ctx) => {
+      const deliveryId = requiredString(args.deliveryId, 'deliveryId');
+      const delivery = ctx.memoryStore.getCrmStore().redriveWebhookDelivery(deliveryId);
+      if (!delivery) {
+        throw new Error('Delivery not found, already delivered, or has no stored payload to redrive');
+      }
+      return { delivery };
+    },
+  },
+  {
+    name: 'whatsapp_resume_webhook',
+    description:
+      'Resume a circuit-breaker-paused CRM webhook endpoint. The oldest queued delivery is attempted at once as a half-open probe: success closes the breaker, failure re-pauses the endpoint.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'Webhook ID' } },
+      required: ['id'],
+    },
+    handler: async (args, ctx) => {
+      const id = requiredString(args.id, 'id');
+      const resumed = await ctx.memoryStore.getCrmStore().resumeWebhookEndpoint(id);
+      if (!resumed) throw new Error('Webhook not found');
+      return { webhook: resumed.endpoint, probe: resumed.probe ?? null };
     },
   },
   {

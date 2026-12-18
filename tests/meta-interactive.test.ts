@@ -113,7 +113,7 @@ describe('#418 Meta Cloud interactive send', () => {
     }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(MetaCloudNotSentError);
     if (!(error instanceof MetaCloudNotSentError)) throw new Error('Expected MetaCloudNotSentError');
-    expect(error.message).toMatch(/template/i);
+    expect(error.message).toMatch(/recent customer message/i);
     expect(calls).toHaveLength(0);
   });
 
@@ -125,7 +125,7 @@ describe('#418 Meta Cloud interactive send', () => {
     }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(MetaCloudNotSentError);
     if (!(error instanceof MetaCloudNotSentError)) throw new Error('Expected MetaCloudNotSentError');
-    expect(error.message).toMatch(/title/);
+    expect(error.message).toMatch(/Invalid interactive prompt/);
     expect(calls).toHaveLength(0);
     await rejects(client({ fetcher }).sendInteractive({
       to: 'not-a-number', payload: buttons, lastInboundAtMs: fixedNow - 60_000
@@ -145,9 +145,9 @@ describe('#418 Meta Cloud interactive webhook taps', () => {
     }])));
     expect(response.status).toBe(200);
     expect(events).toEqual([{
-      kind: 'interactive_tap', chatId, nativeMessageId: 'wamid.TAPBUTTON1', timestampMs: 1_785_000_000_000,
+      kind: 'interactive_reply', chatId, nativeMessageId: 'wamid.TAPBUTTON1', timestampMs: 1_785_000_000_000,
       tap: { tapKind: 'button_reply', selectedId: 'confirm', selectedTitle: 'Confirm' },
-      contextMessageId: 'wamid.PROMPT1', replyContext: 'quoted', quotedMessageId: 'wamid.PROMPT1'
+      quotedMessageId: 'wamid.PROMPT1'
     }]);
   });
 
@@ -156,11 +156,13 @@ describe('#418 Meta Cloud interactive webhook taps', () => {
     const transport = client({ onEvent: (event) => { events.push(event); } });
     await transport.handleWebhookPost(signedWebhook(envelope([{
       from: recipient, id: 'wamid.TAPLIST1', timestamp: '1785000000', type: 'interactive',
+      context: { from: phoneNumberId, id: 'wamid.PROMPT2' },
       interactive: { type: 'list_reply', list_reply: { id: 'slot_9', title: '09:00', description: 'First slot' } }
     }])));
     expect(events).toEqual([{
-      kind: 'interactive_tap', chatId, nativeMessageId: 'wamid.TAPLIST1', timestampMs: 1_785_000_000_000,
-      tap: { tapKind: 'list_reply', selectedId: 'slot_9', selectedTitle: '09:00', selectedDescription: 'First slot' }
+      kind: 'interactive_reply', chatId, nativeMessageId: 'wamid.TAPLIST1', timestampMs: 1_785_000_000_000,
+      tap: { tapKind: 'list_reply', selectedId: 'slot_9', selectedTitle: '09:00', selectedDescription: 'First slot' },
+      quotedMessageId: 'wamid.PROMPT2'
     }]);
   });
 

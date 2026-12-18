@@ -10,8 +10,8 @@ describe('Funnel Registry', () => {
       mode: 'ALL_SETTLED',
       timeoutMs: 2000,
       targets: [
-        { id: 'wh-cairo', name: 'Cairo WH', url: 'http://cairo.local/api', enabled: true },
-        { id: 'wh-alex', name: 'Alexandria WH', url: 'http://alex.local/api', enabled: true }
+        { id: 'wh-cairo', name: 'Cairo WH', url: 'http://cairo.local/api', allowInternal: true, enabled: true },
+        { id: 'wh-alex', name: 'Alexandria WH', url: 'http://alex.local/api', allowInternal: true, enabled: true }
       ]
     });
 
@@ -41,7 +41,7 @@ describe('Funnel Registry', () => {
       description: 'test',
       mode: 'FIRST_SUCCESS',
       timeoutMs: 1000,
-      targets: [{ id: 't1', name: 'T1', url: 'http://t1.test', enabled: true }]
+      targets: [{ id: 't1', name: 'T1', url: 'http://t1.test', allowInternal: true, enabled: true }]
     });
 
     // Re-registering updates/overwrites cleanly
@@ -50,7 +50,7 @@ describe('Funnel Registry', () => {
       description: 'updated',
       mode: 'ALL_SETTLED',
       timeoutMs: 1500,
-      targets: [{ id: 't1', name: 'T1', url: 'http://t1.test', enabled: true }]
+      targets: [{ id: 't1', name: 'T1', url: 'http://t1.test', allowInternal: true, enabled: true }]
     });
 
     expect(registry.getMethod('TEST_METHOD')?.description).toBe('updated');
@@ -64,8 +64,8 @@ describe('Funnel Registry', () => {
       mode: 'FIRST_SUCCESS',
       timeoutMs: 1000,
       targets: [
-        { id: 'gemini-primary', name: 'Gemini Primary', url: 'http://gemini.local', enabled: true },
-        { id: 'gemini-staging', name: 'Gemini Staging', url: 'http://staging.local', enabled: false }
+        { id: 'gemini-primary', name: 'Gemini Primary', url: 'http://gemini.local', allowInternal: true, enabled: true },
+        { id: 'gemini-staging', name: 'Gemini Staging', url: 'http://staging.local', allowInternal: true, enabled: false }
       ]
     });
 

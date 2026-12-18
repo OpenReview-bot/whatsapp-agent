@@ -3,6 +3,7 @@ import {sharedMediaLimiter} from './media-bounds';
 import {fileURLToPath} from 'node:url';
 import {statSync} from 'node:fs';
 import type {SourceType} from './brand-knowledge';
+import {buildSpawnEnv} from '../spawn-env';
 
 export interface ExtractedSection {location:string;text:string;}
 export interface ExtractionRequest {
@@ -42,7 +43,7 @@ export class DocumentExtractionService {
       const pythonExecutable=resolvePythonBinary(this.opts.pythonBin);
       const subprocess=spawn(pythonExecutable,[this.opts.workerPath??DEFAULT_WORKER],{
         stdio:['pipe','pipe','pipe'],
-        env:{PATH:process.env.PATH??'/usr/bin:/bin',PYTHONNOUSERSITE:'1'}
+        env:buildSpawnEnv(process.env,{set:{PATH:process.env.PATH??'/usr/bin:/bin',PYTHONNOUSERSITE:'1'}})
       });
       let output='';let complete=false;
       const timeout=setTimeout(()=>subprocess.kill('SIGKILL'),this.opts.timeoutMs??15000);

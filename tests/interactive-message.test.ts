@@ -229,8 +229,8 @@ describe('#418 tap resolution against the originating prompt', () => {
     });
   });
 
-  test('a tap without context still matches the latest prompt', () => {
-    expect(resolveInteractiveTap({ tap, prompt, nowMs: 2_000 }).status).toBe('matched');
+  test('a tap without context cannot match the latest prompt', () => {
+    expect(resolveInteractiveTap({ tap, prompt, nowMs: 2_000 }).status).toBe('no_prompt');
   });
 
   test('unknown selection ids never match', () => {
@@ -250,12 +250,31 @@ describe('#418 tap resolution against the originating prompt', () => {
     expect(resolveInteractiveTap({ tap, prompt, contextMessageId: 'wamid.P1', nowMs: 1_000 + INTERACTIVE_PROMPT_TTL_MS + 1 }).status)
       .toBe('expired_prompt');
     expect(resolveInteractiveTap({ tap, prompt, contextMessageId: 'wamid.P1', nowMs: 1_000 + INTERACTIVE_PROMPT_TTL_MS }).status)
-      .toBe('matched');
+      .toBe('expired_prompt');
   });
 
   test('taps with no known prompt are recorded as no_prompt', () => {
     const selection = resolveInteractiveTap({ tap, prompt: null, contextMessageId: 'wamid.OTHER', nowMs: 2_000 });
     expect(selection.status).toBe('no_prompt');
     expect(selection.promptMessageId).toBe('wamid.OTHER');
+  });
+});
+
+describe('native selection trust boundaries', () => {
+  const tap = { tapKind: 'button_reply' as const, selectedId: 'confirm', selectedTitle: 'Echo' };
+  const prompt = { intentId: 'intent-1', nativeMessageId: 'wamid.P1', payload: buttons, sentAtMs: 1_000, isLatest: true };
+  test('rejects the wrong provider prompt and wrong reply type', () => {
+    expect(resolveInteractiveTap({ tap, prompt, contextMessageId: 'wamid.Other', nowMs: 2_000 }).status).toBe('no_prompt');
+    expect(resolveInteractiveTap({ tap: { ...tap, tapKind: 'list_reply' }, prompt, contextMessageId: 'wamid.P1', nowMs: 2_000 }).status).toBe('unknown_selection');
+  });
+  test('rejects invalid and future acceptance timestamps', () => {
+    for (const sentAtMs of [0, NaN, Infinity, 2_001]) {
+      expect(resolveInteractiveTap({ tap, prompt: { ...prompt, sentAtMs }, contextMessageId: 'wamid.P1', nowMs: 2_000 }).status).toBe('expired_prompt');
+    }
+  });
+  test('never truncates or trims a provider selection into an offered ID', () => {
+    for (const id of ['x'.repeat(257), ' confirm', 'confirm ', 'co\tfirm']) {
+      expect(parseMetaInteractiveTap({ type: 'interactive', interactive: { type: 'button_reply', button_reply: { id, title: 'Title' } } })).toBeNull();
+    }
   });
 });

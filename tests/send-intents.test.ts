@@ -12,6 +12,7 @@ import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { MetaCloudNotSentError, MetaCloudTransportError } from '../src/transport/meta-cloud-api';
+import { explainMetaError } from '../src/transport/meta-error';
 import type { SendIntentInput } from '../src/domain/send-ledger';
 
 const stores: MemoryStore[] = [];
@@ -158,6 +159,57 @@ describe('S01 reliable send ledger', () => {
     });
     const result = await service.sendVoice(input({ actionKind: 'voice', sourceId: 'voice-2' }));
     expect(result.intent.state).toBe('uncertain');
+  });
+
+  it('fails fast instead of holding uncertain when Meta provably rejected the send (#413)', async () => {
+    const memory = makeStore();
+    let calls = 0;
+    const service = new SendIntentService({
+      memoryStore: memory,
+      sendText: async () => {
+        calls++;
+        throw new MetaCloudTransportError('rejected', explainMetaError({ httpStatus: 400, code: 190, subcode: 463, fbtraceId: 'Trace1' }));
+      },
+      retryBaseMs: 1, maxAttempts: 3
+    });
+    const result = await service.sendText(input({ sourceId: 'meta-rejected-190' }));
+    expect(result.intent.state).toBe('failed');
+    expect(calls).toBe(1);
+    const attempts = memory.getSendLedger().getAttempts(result.intent.id);
+    expect(attempts[0]?.outcome).toBe('pre_send_failed');
+    expect(attempts[0]?.failureCode).toBe('meta_fix_config_190');
+  });
+
+  it('queues a bounded retry when Meta rejected with a retryable error (#413)', async () => {
+    const memory = makeStore();
+    let calls = 0;
+    const service = new SendIntentService({
+      memoryStore: memory,
+      sendText: async () => {
+        calls++;
+        if (calls === 1) throw new MetaCloudTransportError('throttled', explainMetaError({ httpStatus: 400, code: 130429 }));
+        return { messageId: 'native-after-retry' };
+      },
+      retryBaseMs: 1, maxAttempts: 3
+    });
+    const first = await service.sendText(input({ sourceId: 'meta-retryable' }));
+    expect(first.intent.state).toBe('queued');
+    const second = await service.dispatch(first.intent.id, Date.now() + 60_000);
+    expect(second.intent.state).toBe('accepted');
+    expect(calls).toBe(2);
+  });
+
+  it('stops retrying a voice upload Meta rejected for a permanent reason (#413)', async () => {
+    const memory = makeStore();
+    const service = new SendIntentService({
+      memoryStore: memory,
+      sendText: async () => ({ messageId: 'unused' }),
+      prepareVoice: async () => Buffer.from('OggS'),
+      sendVoice: async () => { throw new MetaCloudNotSentError('upload rejected', explainMetaError({ httpStatus: 400, code: 190 })); },
+      retryBaseMs: 1, maxAttempts: 3
+    });
+    const result = await service.sendVoice(input({ actionKind: 'voice', sourceId: 'voice-permanent' }));
+    expect(result.intent.state).toBe('failed');
   });
 
   it('advances receipts monotonically and only for correlated native IDs', async () => {
@@ -355,6 +407,85 @@ describe('S01 receipt correlation and deliberate retries', () => {
 });
 
 describe('S01 durable recovery', () => {
+  for (const cancel of [true, false]) {
+    it(`honors cancellation ${cancel} after a newer customer message and SQLite restart (#332)`, async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'wa-withdraw-recovery-'));
+    const dbPath = join(directory, 'messages.sqlite');
+    let memory: MemoryStore | undefined;
+    try {
+      const chatId = input().chatId;
+      const now = Date.now();
+      const sends: string[] = [];
+      const sender = async (_chatId: string, text: string) => {
+        sends.push(text);
+        return { messageId: `native-${sends.length}` };
+      };
+      memory = new MemoryStore({ dataDir: ':memory:', dbPath });
+      memory.setChatMode(chatId, 'autopilot');
+      memory.saveInboundMessageWithJob({ id: 'question', chatId, sender: chatId, text: 'question', timestamp: now - 2000, isFromMe: false, type: 'text' }, { createJob: true });
+      const answeredIngress = memory.getInboundJobLedger().answeredIngress(chatId, ['question']);
+      const service = new SendIntentService({ memoryStore: memory, sendText: sender });
+      const batch = await service.createTextBatch(['first', 'second', 'third'].map((text, i) => input({
+        sourceKind: 'autopilot', sourceId: `turn:part-${i + 1}-of-3`, text,
+        replyToMessageId: i === 0 ? 'question' : undefined, answeredIngress
+      })));
+      const [first, second, third] = batch.map(item => item.intent);
+      if (!first || !second || !third) throw new Error('Expected three bubbles');
+      expect((await service.dispatch(first.id)).intent.state).toBe('accepted');
+      memory.saveInboundMessageWithJob({ id: 'newer', chatId, sender: chatId, text: 'changed question', timestamp: now - 2000, isFromMe: false, type: 'text' }, { createJob: true });
+      memory.close();
+      memory = new MemoryStore({ dataDir: ':memory:', dbPath });
+      const recovered = new SendIntentService({
+        memoryStore: memory, sendText: sender, cancelOnNewMessage: () => cancel ? 'remaining_bubbles' : 'never'
+      });
+      await recovered.dispatchDue(Date.now() + 1000);
+      expect(sends).toEqual(cancel ? ['first'] : ['first', 'second', 'third']);
+      expect(memory.getSendLedger().getIntent(second.id)?.state).toBe(cancel ? 'superseded' : 'accepted');
+      expect(memory.getSendLedger().getIntent(third.id)?.state).toBe(cancel ? 'superseded' : 'accepted');
+      expect(memory.getSendLedger().due(Date.now() + 1000)).toHaveLength(0);
+    } finally {
+      memory?.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+  }
+
+  it('withdraws a prepared bubble when a distinct message is admitted during pacing', async () => {
+    const memory = new MemoryStore({ dbPath: ':memory:', dataDir: ':memory:' });
+    try {
+      const chatId = input().chatId;
+      const now = Date.now();
+      const add = (id: string, timestamp: number) => memory.saveInboundMessageWithJob({
+        id, chatId, sender: chatId, text: id, timestamp, isFromMe: false, type: 'text'
+      }, { createJob: true });
+      memory.setChatMode(chatId, 'autopilot');
+      add('burst-a', now);
+      add('burst-b', now - 1000);
+      const answeredIngress = memory.getInboundJobLedger().answeredIngress(chatId, ['burst-a', 'burst-b']);
+      const sent: string[] = [];
+      const service = new SendIntentService({
+        memoryStore: memory,
+        sendText: async (_target, text) => { sent.push(text); return { messageId: 'first-native' }; },
+        prepareText: async (intent) => {
+          if (intent.batchOrdinal === 1) add('new-during-pacing', now - 1000);
+        },
+      });
+      const batch = await service.createTextBatch(['first', 'second'].map((text, index) => input({
+        sourceKind: 'autopilot', sourceId: `turn:part-${index + 1}-of-2`, text, answeredIngress,
+        replyToMessageId: index === 0 ? 'burst-b' : undefined
+      })));
+      const [first, second] = batch.map((item) => item.intent);
+      if (!first || !second) throw new Error('Expected two bubbles');
+      expect((await service.dispatch(first.id)).intent.state).toBe('accepted');
+      const stopped = await service.dispatch(second.id);
+      expect(stopped.intent.state).toBe('superseded');
+      expect(sent).toEqual(['first']);
+      expect(memory.getSendLedger().recentNetworkStarts(chatId, 0).map((row) => row.intent.id)).toEqual([first.id]);
+    } finally {
+      memory.close();
+    }
+  });
+
   it('keeps an uncertain send and its audit history after a SQLite restart', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'wa-send-ledger-'));
     const dbPath = join(directory, 'messages.sqlite');

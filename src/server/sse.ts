@@ -3,6 +3,7 @@ export type SSEEventType =
   | 'new_message'
   | 'message_status'
   | 'message_delivery_failed'
+  | 'meta_phone_health_transition'
   | 'unsupported_content'
   | 'send_intent'
   | 'agent_thought'
@@ -10,13 +11,20 @@ export type SSEEventType =
   | 'draft_updated'
   | 'chat_updated'
   | 'message_reaction'
+  | 'inbound_archive_alert'
   | 'dossier_updated'
   | 'chat_deleted'
   | 'messages_cleared'
   | 'workspace_reset'
   | 'broadcast_updated'
   | 'broadcast_recipient_updated'
-  | 'security_alert';
+  | 'template_status_updated'
+  | 'template_quality_updated'
+  | 'retention_sweep'
+  | 'security_alert'
+  | 'transport_alert'
+  | 'transport_alert_resolved'
+  | 'automation_standdown';
 
 export interface SSEMessage {
   event: SSEEventType;

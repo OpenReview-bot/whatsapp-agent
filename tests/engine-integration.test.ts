@@ -111,7 +111,7 @@ describe('E10 simulated WhatsApp-to-confirmed-provider round trip',()=>{
    const { whatsappClient } = agent;
    if (!whatsappClient) throw new Error('Expected the Baileys transport');
    agent.capabilities.registry.register('store',{
-     name:'inventory.lookup',kind:'read',scope:'inventory:read',
+     name:'inventory.lookup',kind:'read',customerLane:'public_catalog',scope:'inventory:read',
      validate:(args):args is {sku:string}=>typeof args === 'object' && args !== null && 'sku' in args && typeof args.sku === 'string',
      execute:async({sku})=>({sku,stock:3,price:240,currency:'SAR',observedAt:Date.now()})
    });

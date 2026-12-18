@@ -39,6 +39,8 @@ services:
       - DATA_DIR=/app/data
       - AGENT_DASHBOARD_TOKEN=${AGENT_DASHBOARD_TOKEN:?Set AGENT_DASHBOARD_TOKEN in .env (min 24 chars, see .env.example)}
       - AGENT_ALLOWED_ORIGINS=${AGENT_ALLOWED_ORIGINS:-}
+      - AGENT_ALLOWED_HOSTS=${AGENT_ALLOWED_HOSTS:-}
+      - AGENT_TRUSTED_PROXY=${AGENT_TRUSTED_PROXY:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env (see .env.example)}
       # The slim image ships no gcloud, so the container authenticates with the API key.
       - GEMINI_PROVIDER=${GEMINI_PROVIDER:-api_key}
@@ -47,6 +49,9 @@ services:
       - GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION:-us-central1}
       - DATABASE_URL=${DATABASE_URL:-}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379}
+      - AGENT_MAX_AUTOPILOT_REPLIES_PER_CHAT=${AGENT_MAX_AUTOPILOT_REPLIES_PER_CHAT:-0}
+      - AGENT_SALES_CUSTOMER_STATE_FLOOR=${AGENT_SALES_CUSTOMER_STATE_FLOOR:-0}
+      - WHATSAPP_DEFAULT_CALLING_CODE=${WHATSAPP_DEFAULT_CALLING_CODE:-20}
       - WHATSAPP_TRANSPORT=${WHATSAPP_TRANSPORT:-baileys}
     volumes:
       # Named volume: initialized with the image's bun:bun ownership so the

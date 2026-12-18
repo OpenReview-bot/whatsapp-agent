@@ -39,6 +39,22 @@ function autopilotWith(store: CeoExecutiveSettingsStore, nudgeCount = 0) {
 }
 
 describe('executive message catalog (#268)', () => {
+  // #302 review: a section shows five lines, so it has to say how many it left out; otherwise a CEO
+  // reading "needs your decision (7)" followed by five lines cannot tell three are missing.
+  it('says how many entries a digest section left out', () => {
+    const messages = executiveMessages('ar-EG');
+    const waiting = Array.from({ length: 7 }, (_, index) => `• task ${index + 1}`);
+    const text = messages.digest({ time: '18:00', done: [], blocked: [], waiting });
+    expect(text).toContain('• task 5');
+    expect(text).not.toContain('• task 6');
+    expect(text).toContain('+2');
+
+    const english = executiveMessages('en');
+    expect(english.digest({ time: '18:00', done: [], blocked: [], waiting })).toContain('+2 more');
+    // A section with five or fewer entries says nothing extra.
+    expect(english.digest({ time: '18:00', done: [], blocked: [], waiting: waiting.slice(0, 5) })).not.toContain('more');
+  });
+
   it('renders every locale for nudges, escalation and digest with no unfilled placeholder', () => {
     for (const locale of EXECUTIVE_LOCALES) {
       const messages = executiveMessages(locale);
