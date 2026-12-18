@@ -291,27 +291,27 @@ Outbound webhooks subscribe to the typed event catalog in `src/domain/event-cata
 
 Each delivery body is `{ event, timestamp, version: 1, occurredAt, source, data }` (HMAC-SHA256 signed as before); `data` carries the versioned envelope `{ event, version, occurredAt, source, chatId?, ...fields, data: { ...fields } }`, so existing consumers reading `data.<field>` keep working unchanged. Payloads carry ids and states only — never tokens, raw provider bodies, or pairing credentials (a QR update signals that a fresh QR is ready, never the QR itself).
 
-| Event | Sources | Payload fields |
-|---|---|---|
-| `message.received` | Baileys, Meta Cloud | `chatId`, `messageId`, `text?`, `messageType`, `timestamp` |
-| `message.sent` | CRM, Baileys, Meta Cloud | `chatId`, `text?`, `status?`, `messageId?` |
-| `contact.created` | Baileys, Meta Cloud, CRM | `chatId` |
-| `contact.stage_changed` | CRM | `chatId`, `stage?` |
-| `contact.tagged` | CRM | `chatId`, `tag?`, `tags?` |
-| `automation.triggered` | CRM | `chatId`, `ruleId?`, `ruleName?`, `selectionId?` |
-| `conversation.status_changed` | CRM | `chatId`, `status?` |
-| `conversation.assigned` | CRM | `chatId`, `assignee?` |
-| `conversation.reopened` | CRM | `chatId`, `status?`, `messageId?` |
-| `connection.state_changed` | Baileys | `state` (`open`/`connecting`/`close`), `rawState?`, `reason?` |
-| `connection.qr_updated` | Baileys | `pairing` (`qr`/`pairing_code`), `state?` |
-| `message.receipt_updated` | Baileys | `chatId`, `messageId`, `receipt` (`delivered`/`read`/`played`) |
-| `message.status_changed` | Meta Cloud, Baileys | `chatId`, `messageId`, `status` (`sent`/`delivered`/`read`/`failed`), `error?` (classified) |
-| `template.status_changed` | Meta Cloud | `templateName`, `languageCode`, `change` (`status`/`quality`), `providerStatus?`, `status?`, `qualityScore?`, `previousQualityScore?`, `providerTemplateId?` |
-| `interactive.prompt_sent` | Meta Cloud, Baileys | `chatId`, `promptIntentId`, `promptMessageId?`, `deliveryMode` (`native`/`numbered`), `promptKind`, `choiceCount?`, `state?` |
-| `interactive.selection_matched` | Meta Cloud | `chatId`, `messageId?`, `selectedId`, `selectedTitle?`, `tapKind?`, `promptMessageId?`, `promptIntentId?` |
-| `interactive.selection_rejected` | Meta Cloud | `chatId`, `messageId?`, `selectedId`, `status` (`unknown_selection`/`stale_prompt`/`expired_prompt`/`no_prompt`), `promptMessageId?`, `promptIntentId?` |
-| `presence.updated` | Baileys | `chatId`, `presence`, `lastSeenAt?` (emitter lands with #508/#496) |
-| `call.received` | Baileys | `chatId`, `callId`, `isVideo?`, `status?` (emitter lands with #500) |
+| Event                            | Sources                  | Payload fields                                                                                                                                               |
+|----------------------------------|--------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `message.received`               | Baileys, Meta Cloud      | `chatId`, `messageId`, `text?`, `messageType`, `timestamp`                                                                                                   |
+| `message.sent`                   | CRM, Baileys, Meta Cloud | `chatId`, `text?`, `status?`, `messageId?`                                                                                                                   |
+| `contact.created`                | Baileys, Meta Cloud, CRM | `chatId`                                                                                                                                                     |
+| `contact.stage_changed`          | CRM                      | `chatId`, `stage?`                                                                                                                                           |
+| `contact.tagged`                 | CRM                      | `chatId`, `tag?`, `tags?`                                                                                                                                    |
+| `automation.triggered`           | CRM                      | `chatId`, `ruleId?`, `ruleName?`, `selectionId?`                                                                                                             |
+| `conversation.status_changed`    | CRM                      | `chatId`, `status?`                                                                                                                                          |
+| `conversation.assigned`          | CRM                      | `chatId`, `assignee?`                                                                                                                                        |
+| `conversation.reopened`          | CRM                      | `chatId`, `status?`, `messageId?`                                                                                                                            |
+| `connection.state_changed`       | Baileys                  | `state` (`open`/`connecting`/`close`), `rawState?`, `reason?`                                                                                                |
+| `connection.qr_updated`          | Baileys                  | `pairing` (`qr`/`pairing_code`), `state?`                                                                                                                    |
+| `message.receipt_updated`        | Baileys                  | `chatId`, `messageId`, `receipt` (`delivered`/`read`/`played`)                                                                                               |
+| `message.status_changed`         | Meta Cloud, Baileys      | `chatId`, `messageId`, `status` (`sent`/`delivered`/`read`/`failed`), `error?` (classified)                                                                  |
+| `template.status_changed`        | Meta Cloud               | `templateName`, `languageCode`, `change` (`status`/`quality`), `providerStatus?`, `status?`, `qualityScore?`, `previousQualityScore?`, `providerTemplateId?` |
+| `interactive.prompt_sent`        | Meta Cloud, Baileys      | `chatId`, `promptIntentId`, `promptMessageId?`, `deliveryMode` (`native`/`numbered`), `promptKind`, `choiceCount?`, `state?`                                 |
+| `interactive.selection_matched`  | Meta Cloud               | `chatId`, `messageId?`, `selectedId`, `selectedTitle?`, `tapKind?`, `promptMessageId?`, `promptIntentId?`                                                    |
+| `interactive.selection_rejected` | Meta Cloud               | `chatId`, `messageId?`, `selectedId`, `status` (`unknown_selection`/`stale_prompt`/`expired_prompt`/`no_prompt`), `promptMessageId?`, `promptIntentId?`      |
+| `presence.updated`               | Baileys                  | `chatId`, `presence`, `lastSeenAt?` (emitter lands with #508/#496)                                                                                           |
+| `call.received`                  | Baileys                  | `chatId`, `callId`, `isVideo?`, `status?` (emitter lands with #500)                                                                                          |
 
 Manage endpoints in the CRM hub (Integrations tab), via `POST/PATCH /api/crm/webhooks`, or with the `whatsapp_*_webhook*` MCP tools. `POST /api/crm/webhooks/:id/test` with `{ "event": "<catalog name>" }` sends a catalog sample in the real envelope shape; with no body it keeps the legacy `webhook.test` probe. Message edit/delete events are tracked separately in #495; Kafka/RabbitMQ/SQS/NATS/Pusher sinks are deliberately out of scope — webhook + SSE covers the integrator need without the ops burden.
 
