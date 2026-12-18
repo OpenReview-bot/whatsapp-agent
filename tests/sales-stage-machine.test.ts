@@ -201,7 +201,7 @@ describe('#460 pipeline store enforcement', () => {
     store.close();
   });
 
-  test('v2 and v3 migrate a v1.7.0 database in order and retain the stage CHECK', () => {
+  test('v2, v3 and v4 migrate a v1.7.0 database in order and retain the stage CHECK', () => {
     const dir = testDataDir('sales-stage-machine');
     const dbPath = join(dir, 'sales-pipeline.sqlite');
     const fixture = readFileSync(join(import.meta.dir, 'fixtures', 'data-v1.7.0', 'sales-pipeline.sqlite.sql'), 'utf8');
@@ -223,7 +223,11 @@ describe('#460 pipeline store enforcement', () => {
     const versions = raw.query<{ version: number }, []>(
       `SELECT version FROM schema_migrations WHERE store='sales.pipeline' ORDER BY version`
     ).all();
-    expect(versions).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }]);
+    expect(versions).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }]);
+    const radarTables = raw.query<{ name: string }, []>(
+      `SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sales_radar_alerts', 'sales_radar_alert_events') ORDER BY name`
+    ).all();
+    expect(radarTables).toEqual([{ name: 'sales_radar_alert_events' }, { name: 'sales_radar_alerts' }]);
     expect(() =>
       raw.query(`INSERT INTO sales_deals (brand_id, chat_id, stage, intent_score, detected_signals_json, recommended_skus_json, next_best_action, last_updated_at)
         VALUES ('brand-a', 'chat-x', 'bogus', 1, '[]', '[]', 'x', 1)`).run()

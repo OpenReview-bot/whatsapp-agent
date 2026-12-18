@@ -50,6 +50,9 @@ export function defaultPipelineSettings(brandId: string): PipelineSettings {
     monthlyGoalCurrency: undefined,
     quoteValidityDays: 7,
     stageChecklists: {},
+    // #465 remainder: executive radar alerts stay off until the owner opts
+    // in, so an upgrade never starts messaging the CEO unasked.
+    radarAlerts: { enabled: false, minSeverityScore: 3, cooldownMinutes: 1440 },
     updatedAt: 0
   };
 }
@@ -417,6 +420,23 @@ export function atRiskRadar(
     entries.push({ chatId: deal.chatId, stage: deal.stage, risks, severityScore: Math.round(severityScore * 10) / 10 });
   }
   return entries.toSorted((a, b) => b.severityScore - a.severityScore || a.chatId.localeCompare(b.chatId));
+}
+
+/**
+ * #465 remainder: the alert severity band for a radar score. One high risk
+ * (3 points) reaches 'high'; two stacked high risks or a long-rotting deal
+ * reach 'critical'. A band increase re-alerts inside the cooldown.
+ */
+export type RadarAlertSeverity = 'medium' | 'high' | 'critical';
+
+export function radarSeverityBand(severityScore: number): RadarAlertSeverity {
+  if (severityScore >= 6) return 'critical';
+  if (severityScore >= 3) return 'high';
+  return 'medium';
+}
+
+export function radarSeverityRank(severity: RadarAlertSeverity): number {
+  return severity === 'critical' ? 2 : severity === 'high' ? 1 : 0;
 }
 
 // ------------------------------------------------------- next-action routing

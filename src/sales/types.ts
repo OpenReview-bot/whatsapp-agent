@@ -350,6 +350,19 @@ export interface SalesDealEvent {
   payload: Record<string, unknown>;
 }
 
+/**
+ * #465 remainder: owner controls for routing at-risk radar hits to the
+ * executive path. Disabled by default so upgrades stay quiet until the
+ * owner opts in; the threshold compares against the radar severityScore.
+ */
+export interface RadarAlertSettings {
+  enabled: boolean;
+  /** Alert when a deal's radar severityScore reaches this value (0-30). */
+  minSeverityScore: number;
+  /** Minimum minutes between two alerts for the same deal (15-10080). */
+  cooldownMinutes: number;
+}
+
 export interface PipelineSettings {
   brandId: string;
   stageProbabilities: Partial<Record<SalesStage, number>>;
@@ -361,6 +374,7 @@ export interface PipelineSettings {
   monthlyGoalCurrency?: string;
   quoteValidityDays: number;
   stageChecklists: Partial<Record<SalesStage, string[]>>;
+  radarAlerts: RadarAlertSettings;
   updatedAt: number;
 }
 
@@ -430,6 +444,8 @@ export interface SalesPipelineMetrics {
   /** #465: open-deal count, at-risk queue size, and per-currency weighted forecast (never cross-summed). */
   openDeals: number;
   atRiskCount: number;
+  /** #465 remainder: deals with an active executive radar alert right now. */
+  radarAlertCount: number;
   weightedCentsByCurrency: Record<string, number>;
 }
 

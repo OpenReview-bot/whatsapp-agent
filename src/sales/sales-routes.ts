@@ -13,6 +13,7 @@ import {
   InvalidSalesConfigError,
   LossReasonRequiredError,
   StageTransitionError,
+  type PipelineSettingsPatch,
   type SalesPipelineStore
 } from './pipeline-store';
 import type { SalesAgent } from './sales-agent';
@@ -28,7 +29,7 @@ import {
   isSalesStage,
   type CatalogItem,
   type FeedFieldMapping,
-  type PipelineSettings,
+  type RadarAlertSettings,
   type SalesDealState,
   type SalesPlaybookConfig,
   type SalesStage
@@ -223,6 +224,16 @@ export function registerSalesRoutes(
     return c.json({ transitions: deps.pipeline.listStageTransitions(brandId, chatId) });
   });
 
+  // #465 remainder: active executive radar alerts and their decision ledger.
+  app.get('/api/brands/:brandId/sales/pipeline/radar-alerts', (c) => {
+    const brandId = c.req.param('brandId');
+    if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
+    return c.json({
+      alerts: deps.pipeline.listActiveRadarAlerts(brandId),
+      recentEvents: deps.pipeline.listRadarAlertEvents(brandId, undefined, 50)
+    });
+  });
+
   // #465 pipeline intelligence: forecast, calibration, losses, at-risk radar.
   app.get('/api/brands/:brandId/sales/pipeline/intelligence', (c) => {
     const brandId = c.req.param('brandId');
@@ -305,7 +316,7 @@ export function registerSalesRoutes(
     if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
     const raw: unknown = await c.req.json().catch(() => null);
     if (!isRecord(raw)) return c.json({ error: 'Invalid pipeline settings payload' }, 400);
-    const patch: Partial<Omit<PipelineSettings, 'brandId' | 'updatedAt'>> = {};
+    const patch: PipelineSettingsPatch = {};
     if (raw.stageProbabilities !== undefined) {
       const map = parseStageNumberMap(raw.stageProbabilities);
       if (!map) return c.json({ error: 'stageProbabilities must map stages to numbers' }, 400);
@@ -343,6 +354,27 @@ export function registerSalesRoutes(
         checklists[stage] = items.filter((i): i is string => typeof i === 'string');
       }
       patch.stageChecklists = checklists;
+    }
+    if (raw.radarAlerts !== undefined) {
+      if (!isRecord(raw.radarAlerts)) return c.json({ error: 'radarAlerts must be an object' }, 400);
+      const radarAlerts: Partial<RadarAlertSettings> = {};
+      if (raw.radarAlerts.enabled !== undefined) {
+        if (typeof raw.radarAlerts.enabled !== 'boolean') return c.json({ error: 'radarAlerts.enabled must be a boolean' }, 400);
+        radarAlerts.enabled = raw.radarAlerts.enabled;
+      }
+      if (raw.radarAlerts.minSeverityScore !== undefined) {
+        if (typeof raw.radarAlerts.minSeverityScore !== 'number' || !Number.isFinite(raw.radarAlerts.minSeverityScore)) {
+          return c.json({ error: 'radarAlerts.minSeverityScore must be a number' }, 400);
+        }
+        radarAlerts.minSeverityScore = raw.radarAlerts.minSeverityScore;
+      }
+      if (raw.radarAlerts.cooldownMinutes !== undefined) {
+        if (typeof raw.radarAlerts.cooldownMinutes !== 'number' || !Number.isFinite(raw.radarAlerts.cooldownMinutes)) {
+          return c.json({ error: 'radarAlerts.cooldownMinutes must be a number' }, 400);
+        }
+        radarAlerts.cooldownMinutes = raw.radarAlerts.cooldownMinutes;
+      }
+      patch.radarAlerts = radarAlerts;
     }
     try {
       return c.json({ settings: deps.pipeline.savePipelineSettings(brandId, patch) });
