@@ -147,9 +147,12 @@ describe('ConflictMediator records when it steps in (#295)', () => {
       store.updateFollowUpThreadState(PEER, { status: 'completed', state: 'completed' }, NOW);
     });
     try {
-      expect(await f.run()).not.toBeNull();
+      // #295: stepping in asks the colleague for their side first, so nothing escalates yet.
+      expect(await f.run()).toBeNull();
       expect(f.modelCalls()).toBe(1);
-      expect(f.store.listMediationDecisions(EMPLOYEE)).toEqual([expect.objectContaining({ decision: 'intervene_now', reason: 'peer_done' })]);
+      expect(f.store.listMediationDecisions(EMPLOYEE).map((d) => [d.decision, d.reason])).toEqual([
+        ['intervene_now', 'peer_done'], ['wait', 'peer_asked'],
+      ]);
     } finally {
       f.store.close();
     }
@@ -167,13 +170,21 @@ describe('ConflictMediator records when it steps in (#295)', () => {
       clock = NOW + 60 * MINUTE;
       expect(await f.mediator.resumeDueWaits()).toBe(0);
       clock = NOW + 91 * MINUTE;
+      // #295: stepping in asks the colleague first, so the CEO hears that it is checking with them.
       expect(await f.mediator.resumeDueWaits()).toBe(1);
-      expect(f.sent.map((message) => message.chatId)).toEqual([CEO]);
+      expect(f.sent.map((message) => message.chatId)).toEqual([PEER, CEO]);
       expect(f.store.listMediationDecisions(EMPLOYEE).map((d) => [d.decision, d.reason])).toEqual([
-        ['wait', 'peer_eta'], ['intervene_now', 'peer_eta_passed'],
+        ['wait', 'peer_eta'], ['intervene_now', 'peer_eta_passed'], ['wait', 'peer_asked'],
       ]);
       expect(await f.mediator.resumeDueWaits()).toBe(0);
-      expect(f.sent).toHaveLength(1);
+      // The question's window closes with no answer: now the escalation goes out, once.
+      clock = NOW + 140 * MINUTE;
+      expect(await f.mediator.resumeDueWaits()).toBe(1);
+      expect(f.sent.map((message) => message.chatId)).toEqual([PEER, CEO, CEO]);
+      expect(f.store.listConflicts().map((conflict) => conflict.status)).toEqual(['escalated_to_ceo']);
+      // Nothing further goes out: the escalation happened once and the wait is closed.
+      expect(await f.mediator.resumeDueWaits()).toBe(0);
+      expect(f.sent).toHaveLength(3);
     } finally {
       f.store.close();
     }
@@ -213,7 +224,13 @@ describe('ConflictMediator records when it steps in (#295)', () => {
       await Promise.resolve();
       f.release();
       await Promise.all([resumed, live]);
+      // #295: the run asks the colleague once, and tells the CEO it is checking with them once.
+      expect(f.sent.filter((m) => m.chatId === PEER)).toHaveLength(1);
       expect(f.sent.filter((m) => m.chatId === CEO)).toHaveLength(1);
+      expect(f.store.listConflicts()).toHaveLength(0);
+      // The escalation itself still happens once, when the window closes.
+      clock = NOW + 31 * MINUTE + 46 * MINUTE;
+      expect(await f.mediator.resumeDueWaits()).toBe(1);
       expect(f.store.listConflicts()).toHaveLength(1);
     } finally {
       f.store.close();
@@ -239,12 +256,12 @@ describe('ConflictMediator records when it steps in (#295)', () => {
   it('gives the first decision again when the same employee message comes back', async () => {
     const f = fixture(() => {});
     try {
-      const first = await f.run();
-      const again = await f.run();
-      expect(first).not.toBeNull();
-      expect(again).toEqual(first);
+      // #295: the first decision is now "ask the colleague", and a repeat gets that same decision.
+      expect(await f.run()).toBeNull();
+      expect(await f.run()).toBeNull();
       expect(f.modelCalls()).toBe(1);
-      expect(f.store.listConflicts()).toHaveLength(1);
+      expect(f.store.listMediationDecisions(EMPLOYEE).map((d) => d.reason)).toEqual(['no_peer_commitment', 'peer_asked']);
+      expect(f.store.listConflicts()).toHaveLength(0);
     } finally {
       f.store.close();
     }
@@ -394,10 +411,12 @@ describe('resuming recorded waits safely (#295)', () => {
     }
   });
 
-  it('goes on to the next due wait when one fails', async () => {
+  it('goes on to the next due wait when one fails, with the peer question off', async () => {
     const clock = { now: NOW };
     const f = setup(clock);
     try {
+      // #295: this test is about the retry machinery, so the private question is off.
+      f.store.updateSettings({ mediationAskPeer: false });
       f.store.updateFollowUpThreadState(PEER, { state: 'pending', etaAt: null }, NOW);
       f.store.updateSettings({ mediationMinWaitMinutes: 30 });
       await f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني سارة', peerNameOrRole: 'سارة', sourceMessageId: 's1' });
@@ -475,10 +494,13 @@ describe('the minimum wait clock (#295)', () => {
     return { store, sent, prompts, mediator, autopilot, thread };
   }
 
-  it('starts the minimum wait when the colleague\'s day starts, and steps in once it has run', async () => {
+  it('starts the minimum wait when the colleague\'s day starts, and steps in once it has run, with the peer question off', async () => {
     const clock = { now: at(8) };
     const f = setup(clock);
     try {
+      // #295: this test is about the timing, so the private question is off.
+      f.store.updateSettings({ mediationAskPeer: false });
+
       await f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني التصميم من سارة', peerNameOrRole: 'سارة', sourceMessageId: 'first' });
       for (const hour of [9, 10, 11, 12]) {
         clock.now = at(hour);
@@ -514,11 +536,12 @@ describe('the minimum wait clock (#295)', () => {
     }
   });
 
-  it('resumes waits outside quiet hours even with auto follow-up off', async () => {
+  it('resumes waits outside quiet hours even with auto follow-up off, with the peer question off', async () => {
     const clock = { now: at(8) };
     const f = setup(clock, { autoFollowUpEnabled: false });
     try {
-      f.store.updateSettings({ mediationMinWaitMinutes: 0 });
+      // #295: this test is about the retry machinery, so the private question is off.
+      f.store.updateSettings({ mediationAskPeer: false, mediationMinWaitMinutes: 0 });
       await f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني التصميم من سارة', peerNameOrRole: 'سارة', sourceMessageId: 'first' });
       clock.now = at(9);
       await f.autopilot.tick();
@@ -528,10 +551,12 @@ describe('the minimum wait clock (#295)', () => {
     }
   });
 
-  it('leaves a wait open for the next tick when its run fails before deciding', async () => {
+  it('leaves a wait open for the next tick when its run fails before deciding, with the peer question off', async () => {
     const clock = { now: at(8) };
     const f = setup(clock);
     try {
+      // #295: this test is about the retry machinery, so the private question is off.
+      f.store.updateSettings({ mediationAskPeer: false });
       f.store.updateSettings({ mediationMinWaitMinutes: 0 });
       await f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني التصميم من سارة', peerNameOrRole: 'سارة', sourceMessageId: 'first' });
       clock.now = at(9);
@@ -584,10 +609,13 @@ describe('waits and replies that cross (#295)', () => {
     return { store, sent, mediator, thread, hold, release: () => release?.() };
   }
 
-  it('starts the clock when the colleague came back early from time away', async () => {
+  it('starts the clock when the colleague came back early from time away, with the peer question off', async () => {
     const clock = { now: at(8) };
     const f = setup(clock);
     try {
+      // #295: this test is about the timing, so the private question is off.
+      f.store.updateSettings({ mediationAskPeer: false });
+
       f.store.updateFollowUpThreadState(PEER, { state: 'sick_snoozed', snoozedUntil: at(20) }, at(8));
       await f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني سارة', peerNameOrRole: 'سارة', sourceMessageId: 'a' });
       f.store.updateFollowUpThreadState(PEER, { state: 'pending', snoozedUntil: null }, at(9));
@@ -599,10 +627,13 @@ describe('waits and replies that cross (#295)', () => {
     }
   });
 
-  it('keeps a run when only the owner touched the employee\'s follow-up meanwhile', async () => {
+  it('keeps a run when only the owner touched the employee\'s follow-up meanwhile, with the peer question off', async () => {
     const clock = { now: at(8) };
     const f = setup(clock);
     try {
+      // #295: this test is about the timing, so the private question is off.
+      f.store.updateSettings({ mediationAskPeer: false });
+
       f.hold();
       const run = f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني سارة', peerNameOrRole: 'سارة', sourceMessageId: 'a' });
       await Promise.resolve();
@@ -629,10 +660,12 @@ describe('waits and replies that cross (#295)', () => {
     }
   });
 
-  it('tries a failing wait again later rather than on every tick', async () => {
+  it('tries a failing wait again later rather than on every tick, with the peer question off', async () => {
     const clock = { now: at(8) };
     const f = setup(clock);
     try {
+      // #295: this test is about the retry machinery, so the private question is off.
+      f.store.updateSettings({ mediationAskPeer: false });
       f.store.updateSettings({ mediationMinWaitMinutes: 30 });
       await f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني سارة', peerNameOrRole: 'سارة', sourceMessageId: 'a' });
       f.store.createConflict = () => { throw new Error('database is locked'); };
@@ -662,10 +695,13 @@ describe('waits and replies that cross (#295)', () => {
     }
   });
 
-  it('keeps the colleague a wait was recorded on, though the roster changed', async () => {
+  it('keeps the colleague a wait was recorded on, though the roster changed, with the peer question off', async () => {
     const clock = { now: at(8) };
     const f = setup(clock);
     try {
+      // #295: this test is about the timing, so the private question is off.
+      f.store.updateSettings({ mediationAskPeer: false });
+
       f.store.updateSettings({ mediationMinWaitMinutes: 60 });
       await f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني نادر', peerNameOrRole: 'نادر', sourceMessageId: 'n' });
       f.store.upsertRosterMember({ name: 'نادر', role: 'Video', phone: '+201444444444', workStartHour: 0, workEndHour: 0 });
@@ -677,10 +713,13 @@ describe('waits and replies that cross (#295)', () => {
     }
   });
 
-  it('keeps a message that arrives while the same wait is being mediated, for the next tick', async () => {
+  it('keeps a message that arrives while the same wait is being mediated, for the next tick, with the peer question off', async () => {
     const clock = { now: at(8) };
     const f = setup(clock);
     try {
+      // #295: this test is about the timing, so the private question is off.
+      f.store.updateSettings({ mediationAskPeer: false });
+
       f.hold();
       const first = f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني سارة', peerNameOrRole: 'سارة', sourceMessageId: 'a' });
       await Promise.resolve();
