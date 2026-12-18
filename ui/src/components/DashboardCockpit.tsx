@@ -19,6 +19,7 @@ import { PersonaSettingsPage } from './PersonaSettingsPage';
 import { OwnerSignOutButton } from './OwnerAccessGate';
 import { useOwnerAccess } from './owner-access-context';
 import { useLocale } from '../locale-context';
+import { sendThenRefresh } from '../lib/owner-send';
 import { usePendingApprovalsTitle } from '../hooks/usePendingApprovalsTitle';
 
 const LazyTeamCoordinatorPage = lazy(() =>
@@ -632,21 +633,24 @@ export function DashboardCockpit() {
   const handleSendMessage = async (text: string, replyToMessageId?: string, clientMutationId?: string) => {
     if (!selectedChatId) return;
     const chatId = selectedChatId;
-    const res = await api.sendMessage(chatId, text, replyToMessageId, clientMutationId);
-    const latest = await api.getMessages(chatId);
     // Ignore the refresh if the user switched chats while the send was in flight.
-    if (selectedChatIdRef.current !== chatId) return;
-    setMessages(latest.messages);
-    if (res.state === 'failed') throw new Error('Send failed before reaching WhatsApp');
+    await sendThenRefresh({
+      send: () => api.sendMessage(chatId, text, replyToMessageId, clientMutationId),
+      refresh: () => api.getMessages(chatId),
+      isCurrent: () => selectedChatIdRef.current === chatId,
+      apply: setMessages
+    });
   };
 
   const handleRetrySendIntent = async (intentId: string, clientMutationId: string) => {
     if (!selectedChatId) return;
     const chatId = selectedChatId;
-    await api.retrySendIntent(intentId, clientMutationId);
-    const latest = await api.getMessages(chatId);
-    if (selectedChatIdRef.current !== chatId) return;
-    setMessages(latest.messages);
+    await sendThenRefresh({
+      send: () => api.retrySendIntent(intentId, clientMutationId),
+      refresh: () => api.getMessages(chatId),
+      isCurrent: () => selectedChatIdRef.current === chatId,
+      apply: setMessages
+    });
   };
 
   const handleSendReaction = async (messageId: string, emoji: string) => {
