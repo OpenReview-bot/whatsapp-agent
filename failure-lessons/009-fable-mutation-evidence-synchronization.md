@@ -11,7 +11,7 @@
 ## 1. Context
 `get-fable` is an autonomous engineering lifecycle harness that monitors mutations, verification generations, and quality gates across Git commits and pushes.
 
-Additional evidence: #21 made `.fable/state.json` portable across worktrees and CI after a workspaceId derived from the original checkout path failed the lint in every new worktree, and #172 untracked the file.
+Additional evidence: #21 `fb508624` made `.fable/state.json` portable across worktrees and CI after a workspaceId derived from the original checkout path failed the lint in every new worktree, and #172 `351c3e3d` untracked the file so the state stops travelling through git at all.
 
 ## 2. What Happened
 After implementing the Astryx design primitives, Buck2 configuration, and continuous reflection engine, the code changes advanced the workspace `mutationGeneration` from 11 to 12. When attempting to push the branch (`git push -u origin feat/buck2-astryx-ui-hardening`), the `pre-push` hook blocked the push because `verifiedGeneration` was still at 11.

@@ -94,3 +94,6 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [084-duplicate-reply-engines-per-inbound-turn.md](084-duplicate-reply-engines-per-inbound-turn.md) - Two Reply Engines Answering the Same Inbound Turn.
 - [085-capability-truthfulness-without-behavior.md](085-capability-truthfulness-without-behavior.md) - Advertised Capability With Nothing Behind It.
 - [086-polynomial-regex-backtracking-in-text-splitting.md](086-polynomial-regex-backtracking-in-text-splitting.md) - Polynomial Regex Backtracking in the Message Splitter.
+- [087-unredacted-pii-in-runtime-logs.md](087-unredacted-pii-in-runtime-logs.md) - Unredacted customer text and identifiers in runtime logs.
+- [088-asserted-consent-without-verified-evidence.md](088-asserted-consent-without-verified-evidence.md) - Consent accepted as an assertion instead of verified evidence.
+- [089-customer-copy-hardcoded-to-one-locale.md](089-customer-copy-hardcoded-to-one-locale.md) - Customer-facing copy hardcoded to one locale.

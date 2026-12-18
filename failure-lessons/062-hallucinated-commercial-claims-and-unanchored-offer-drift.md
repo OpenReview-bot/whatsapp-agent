@@ -3,7 +3,7 @@
 ## Context
 Sales agent negotiation, dynamic discount calculations, and draft persistence (`src/agent/sales-agent.ts`, `src/domain/commercial-claims.ts`, `src/agent/turn-coordinator.ts`). Tracked in PR #350 and Issue #318 (WA-AUDIT-21).
 
-Additional evidence: #350 held sales replies whose prices or discounts were not in the computed offer, #381 extended the hold to promises such as free delivery or a guarantee, #426 turned the verdict into a structured evidence set instead of a sentence in `reasoning`, and #543 bound commercial replies to typed current-turn catalog evidence.
+Additional evidence: #350 `63323304` held sales replies whose prices or discounts were not in the computed offer (`src/domain/commercial-claims.ts`), #381 `81d57d69` extended the hold to promises such as free delivery or a guarantee, #543 `f602fede` bound commercial replies to typed current-turn catalog evidence, and #149 `d582d55e` stopped the deterministic follow-up fallback from sending the composition instruction itself as the customer-facing text.
 
 ## What happened
 In commercial negotiations under autopilot mode, the sales model generated unauthorized prices and discount percentages in its conversational reply (e.g. *"تمام يا فندم، الباقة الذهبية ليك بـ 3000 جنيه بس بخصم 40%"* when the official catalog price was 5,000 EGP and the owner's configured discount cap was 10%). While internal deal state clamped the recorded discount to 10%, the customer-facing `replyText` contained the hallucinated numbers and was dispatched to the customer on WhatsApp. Furthermore, when `AgentTurnCoordinator` flagged a sales response as `draft`, it returned without saving the draft to the database, causing held sales replies to evaporate silently.

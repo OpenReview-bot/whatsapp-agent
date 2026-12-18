@@ -19,7 +19,7 @@ error: script "build" exited with code 1
 ```
 These errors blocked bundling even though the application rendered properly in dev mode (`bun run dev`).
 
-Additional evidence: #120 enforced zero-tolerance polyglot lint gates and runtime type safety across the monorepo.
+Additional evidence: #120 `772776b9` enforced zero-tolerance polyglot lint gates and runtime type safety, #56 made typecheck and oxlint blocking in `ci.yml` and fixed the 27 findings that existed, and #112 resolved twelve TS18048 errors the stacked runtime-profile series had introduced.
 
 ## 2. Root Cause Analysis (Fact vs Hypothesis)
 - **Strict Local & Parameter Compiler Flags:**

@@ -4,7 +4,7 @@
 
 The backend test suite (`bun test`) and the runtime data folder resolved by `src/domain/data-dir.ts`. Tracked as issue #255 (WA-AUDIT-14).
 
-Additional evidence: #325 isolated `DATA_DIR` so `bun test` no longer writes into `./data`, and #310 kept the `changelog-site` tests out of the root `bun test` run so a clean clone no longer ends with one failure and one error.
+Additional evidence: #325 `0a3fbb84` isolated `DATA_DIR` through `bunfig.toml` and `tests/setup/isolate-data-dir.ts` so `bun test` stops writing into `./data`, and #310 `21709217` kept the `changelog-site` tests out of the root run through `bunfig.toml` and `lint-gate.yml` so a clean clone no longer ends with one failure and one error.
 
 ## Observable symptom
 

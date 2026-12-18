@@ -3,7 +3,7 @@
 ## Context
 Running `bun test` locally in a workspace with `.env` configured for Supabase's IPv4 session pooler, and auditing untracked/scratch directories (`fable-hero-preview/`, `test-session/`, `ui/src/marketing/landing/data/`) during PR #106 integration.
 
-Additional evidence: #276 and #284 both added runtime-artifact ignore patterns and one was closed in favour of the other, and #365 plus #399 continued the gitignore hardening for package stores, credentials and worktree directories.
+Additional evidence: #276 and #284 `1f1c12cb` both added runtime-artifact ignore patterns and one was closed in favour of the other, and #365 `1b06d676` plus #399 `0ea3df82` continued the gitignore hardening for package stores, credentials and worktree directories.
 
 ## What happened
 1. Bun automatically loads `.env` into `process.env`. Running `bun test` across 146 files opened concurrent Postgres connections to Supabase's session pooler (`pool_size: 15`), causing `PostgresError: (EMAXCONNSESSION) max clients reached in session mode` and 5000ms timeouts in `tests/engine-integration.test.ts`.

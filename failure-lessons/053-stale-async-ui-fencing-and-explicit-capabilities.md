@@ -3,7 +3,7 @@
 ## Context
 React cockpit UI (`ui/src/App.tsx`, `ui/src/api/client.ts`, `ui/src/components/ChatThread.tsx`) and transport capability negotiation (`src/transport/capabilities.ts`, `src/transport/meta-cloud-api.ts`, `ui/src/lib/capabilities.ts`, `ui/src/lib/dashboard-sync.ts`) across WA-020, WA-024, and WA-026.
 
-Additional evidence: #113 prevented a stale chat request from overwriting the selected conversation, and #118 replaced empty-success handling with explicit sync health, last-known-good snapshots and bounded SSE resync.
+Additional evidence: #113 prevented a stale chat request from overwriting the selected conversation, and #118 replaced empty-success handling with explicit sync health, last-known-good snapshots and bounded SSE resync after a 503 or an expired session rendered as an empty dashboard.
 
 ## What happened
 1. **Stale Chat Request Overwrites (WA-020)**: Switching conversations rapidly allowed an older in-flight chat fetch to resolve after a newer selection and overwrite the active conversation view.

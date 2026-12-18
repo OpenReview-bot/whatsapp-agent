@@ -4,7 +4,7 @@
 
 Editing a reviewed charter and rebinding its document digest changed the canonical policy digest without a new explicit approval. Native portfolio inspection rejected the resulting policy.
 
-Additional evidence: #230 recorded the approved ZzzOps project policy as the checkpoint later work is measured against.
+Additional evidence: #230 `e5d55ddb` recorded the approved ZzzOps project policy in `.zzzops/POLICY.json` and `PROJECT_AUDIT.md` as the checkpoint later work is measured against.
 
 ## Rule
 

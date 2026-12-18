@@ -3,7 +3,7 @@
 ## Context
 WhatsApp outbound messaging, rate limiting, duplicate detection, and external MCP tool execution (`src/domain/send-ledger.ts`, `src/domain/send-intent-service.ts`, `src/mcp/tools/whatsapp-chat-initiate.ts`, `src/mcp/tools/whatsapp-send-reaction.ts`). Tracked in PR #309, #352, #357 and Issues #245, #329, #246.
 
-Additional evidence: #309 enforced the per-chat cap and duplicate guard on every ledger send (the limiter and the duplicate check existed with no production caller), #352 routed every reaction through the ledger, #357 routed the `whatsapp_chat_initiate` MCP tool through it, and #545 wired owner-only Meta reply buttons and lists through it; #531 enforced the autopilot reply-turn cap before generation and delivery.
+Additional evidence: #309 `a2f72783` wired `checkRateLimit()` and `isDuplicate()` into every ledger send after both existed with no production caller, #352 `4d148895` routed reactions through the ledger, #357 `f4a527c9` routed the `whatsapp_chat_initiate` MCP tool through it after it called `ctx.whatsappClient.sendMessage` directly, and #545 `663db2b2` wired owner-only Meta reply buttons and lists through it. #531 `cbce4553` enforced the autopilot reply-turn cap before generation rather than after, and #57 added the restart and ambiguous-delivery lifecycle cases to `tests/delivery-lifecycle.test.ts`.
 
 ## What happened
 1. **Unenforced Rate Limits and Duplicate Guards (Issue #245)**: Although `HumanRateLimiter` contained `checkRateLimit()` (20 msgs/min per chat) and `isDuplicate()` checks, it lacked production callers on the send pipeline. Calls only invoked `enqueue()`, which serialized promises but never rejected or throttled. An automated planner loop or misbehaving agent could flood a chat indefinitely.

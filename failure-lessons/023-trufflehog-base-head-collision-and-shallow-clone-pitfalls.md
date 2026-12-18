@@ -14,7 +14,7 @@ When integrating the official TruffleHog OSS GitHub Action (`trufflesecurity/tru
 2. **Shallow Clone Scan Blindness:** Standard `actions/checkout@v4` runs with `fetch-depth: 1` by default. TruffleHog cannot compute differential commit ranges or detect secrets across branch ancestry without the complete git object database.
 3. **Synthetic Test Fixture & Lockfile False Positives:** Security detectors flag dummy test tokens (e.g. mock API keys used in sanitizer tests) and base64 hashes inside `bun.lock` unless explicit path exclusions are provided.
 
-Additional evidence: #237 removed scanner matches from tracked documentation, the same exclusion discipline applied to prose rather than fixtures.
+Additional evidence: #237 `98efb02b` removed scanner matches from tracked documentation, the same exclusion discipline applied to prose rather than fixtures.
 
 ## 2. Root Cause Analysis
 - **Composite Action Parameter Guard:** TruffleHog's `action.yml` contains an explicit sanity check:

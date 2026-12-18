@@ -11,6 +11,8 @@
 ## 1. Problem Description & Symptoms
 WhatsApp users often paste passwords, OTP codes, API tokens, or payment credentials into customer service chats. When an AI agent performs automated fact extraction or procedural rule induction, these sensitive tokens risk being persisted indefinitely in plaintext files (`notebook.md` and `workbook.md`) and database tables, leading to catastrophic compliance and privacy violations.
 
+Additional evidence: #54 made `scrubRoutingState` Unicode-aware after `\d` matched ASCII digits only, so a phone number typed in Arabic-Indic or Eastern Arabic numerals reached external routing unscrubbed.
+
 ## 2. Root Cause Analysis
 - Naive Memory Accumulation: Ingesting customer text into persistent state without an intervening sanitization boundary.
 - Non-Latin Credential Forms: English-only regexes miss Egyptian and Modern Standard Arabic phrases for credentials (e.g. `كلمة السر`, `رمز التأكيد`, `كود التحقق`).

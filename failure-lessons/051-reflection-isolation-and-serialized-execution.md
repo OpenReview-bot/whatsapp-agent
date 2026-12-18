@@ -3,7 +3,7 @@
 ## Context
 Multi-contact WhatsApp AI copilot and autonomous reflection engine (`src/agent/conversation-coordinator.ts`, `src/agent/turn-coordinator.ts`, `src/ai/reflection-engine.ts`, `src/domain/learning-memory.ts`, `src/domain/send-ledger.ts`) handling concurrent inbound bursts and background reflection persistence (PR #100 / WA-003, WA-008).
 
-Additional evidence: #97 preserved turn execution ownership across queue and turn timeouts, #98 made inbound response jobs durable and drained burst callbacks on shutdown, #99 fenced expired send claims before the network, #100 isolated reflection memory by trusted contact, and #101 made SQLite and Postgres ownership explicit with single-flight sweeps.
+Additional evidence: #100 `e014723b` isolated reflection memory by trusted contact after a reflection for one chat wrote `customerInsights` into another chat's profile and installed global best practices for every future chat. #97, #98, #99 and #101 are the same serialization invariant on the surrounding paths: turn execution ownership across queue and turn timeouts, durable inbound response jobs drained on shutdown, expired send claims fenced before the network, and single-flight reflection sweeps with explicit SQLite/Postgres ownership.
 
 ## What happened
 1. **Cross-Contact Reflection Leakage Risk (WA-003)**: Reflection memory updates were not strictly isolated by trusted contact identity, creating risk of per-contact observations or profile notes bleeding across contacts or untrusted senders.

@@ -8,7 +8,7 @@ Each file contained identical, uncurated 11-line boilerplate stubs (`get-fable r
 2. **Context Pollution & Indexing Overhead**: Language servers, grep, ripgrep, and AST indexing tools traversed 15 redundant folders and parsed duplicate prompt markdown files on every scan.
 3. **Hypocrisy with Anti-Slop Discipline**: While the repository maintained `unslop-preflight` and `/anti-slop-engineering` to eliminate cosmetic and behavioral slop in UI and code, the project's root front door was drowning in multi-platform AI slop.
 
-Additional evidence: #42 purged fifteen speculative AI config directories, and later hygiene PRs kept the root clean (#172, #187, #233, #356, #365, #393, #399, #411).
+Additional evidence: #42 `f3fd60bf` purged fifteen speculative AI config directories in one commit, and the root stayed clean afterwards through #187 `fe6d2f6f`, #233 `25d55ddf`, #356 `0779a46c`, #365 `1b06d676`, #393 `51656caa` and #399 `0ea3df82`, which all changed only `.gitignore` plus documentation. #411 `f9ad218b` added the zero-leftover-worktrees rule to `AGENTS.md` rather than a new config file, which is the shape this lesson asks for.
 
 ## Root Cause Analysis
 - **Speculative Multi-Platform Scaffolding**: Automated CLI commands (e.g. multi-platform rule generators) indiscriminately scaffold rule files for every known AI agent in the repository root rather than honoring actual project tooling.

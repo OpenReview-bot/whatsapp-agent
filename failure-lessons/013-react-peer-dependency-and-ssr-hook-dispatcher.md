@@ -18,7 +18,7 @@ TypeError: Cannot read properties of null (reading 'useEffect')
 ```
 This error occurred despite `react` and `react-dom` matching major version 19.
 
-Additional evidence: #10 removed the dual React instance class of failure by running every UI command inside `ui/`.
+Additional evidence: #10 `2d6f334e` removed the dual React instance class of failure by running every UI command inside `ui/`.
 
 ## 2. Root Cause Analysis
 - **Monorepo Hoisting & Dual React Copies:**
