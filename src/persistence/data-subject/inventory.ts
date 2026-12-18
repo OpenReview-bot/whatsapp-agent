@@ -222,6 +222,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   sales_proposal_counters: none('per-brand proposal numbering, with no contact fields'),
   // attribution.sqlite
   attribution_touches: { kind: 'contact', columns: cols('chat_id') },
+  attribution_conversions: { kind: 'contact', columns: cols('chat_id') },
   attribution_secret: none('private key for attribution proof hashes'),
   // other stores
   rsi_transitions: { kind: 'contact', columns: cols('chat_id') },
