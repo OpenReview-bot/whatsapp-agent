@@ -24,6 +24,37 @@ interface ModeratorDrawerProps {
   onSelectChat: (chatId: string) => void;
   onApproveDraft: (draftId: string, editedText?: string, asVoice?: boolean) => Promise<void>;
   onRejectDraft: (draftId: string) => Promise<void>;
+  /** Names and phone numbers for the queue, keyed by chat id, so a card says who is waiting. */
+  contacts?: Record<string, { name?: string; phone?: string }>;
+}
+
+const MINUTE = 60_000;
+
+/** How long the customer behind a draft has been waiting, in the owner's language. */
+function waitedLabel(createdAt: number, now: number, tr: (arabic: string, english: string) => string): string {
+  const minutes = Math.max(0, Math.floor((now - createdAt) / MINUTE));
+  if (minutes < 1) return tr('وصلت دلوقتي', 'Just arrived');
+  if (minutes < 60) return tr(`مستني من ${minutes} دقيقة`, `Waiting ${minutes} min`);
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return tr(`مستني من ${hours} ساعة`, `Waiting ${hours} h`);
+  return tr(`مستني من ${Math.floor(hours / 24)} يوم`, `Waiting ${Math.floor(hours / 24)} d`);
+}
+
+/** The contact behind a chat id: its saved name and number, or the number in a phone-based id. */
+function contactLabel(chatId: string, contacts: ModeratorDrawerProps['contacts']): { name: string; phone?: string } | undefined {
+  const [user, server] = chatId.split('@');
+  // A @lid id is WhatsApp's internal number, not the customer's phone. The chat store
+  // also saves it as the chat's phone and, with no sender name, as its name.
+  const lid = server === 'lid';
+  const known = contacts?.[chatId];
+  const isLidNumber = (value?: string) => lid && Boolean(value) && value?.replace(/\D/g, '') === user;
+  const storedPhone = known?.phone?.trim() || undefined;
+  const phone = isLidNumber(storedPhone) ? undefined : storedPhone;
+  const savedName = known?.name?.trim();
+  const name = isLidNumber(savedName) ? undefined : savedName;
+  if (name) return { name, phone: phone && phone.replace(/\D/g, '') !== name.replace(/\D/g, '') ? phone : undefined };
+  if (phone) return { name: phone };
+  return lid || !user ? undefined : { name: user };
 }
 
 function confidenceLabel(value: number): string {
@@ -32,7 +63,7 @@ function confidenceLabel(value: number): string {
 
 export function ModeratorDrawer({
   view, drafts, latestThought, persona, selectedChatId, selectedChatMode, assistantTab, onAssistantTabChange,
-  onSelectChat, onApproveDraft, onRejectDraft
+  onSelectChat, onApproveDraft, onRejectDraft, contacts
 }: ModeratorDrawerProps) {
   const { tr, direction } = useLocale();
   const [dossier, setDossier] = useState<ContactDossier | null>(null);
@@ -57,6 +88,16 @@ export function ModeratorDrawer({
   const draftLock = useRef(false);
   const readRevision = useRef(0);
   const [localTab, setLocalTab] = useState('review');
+  const [now, setNow] = useState(() => Date.now());
+  const hasPendingDrafts = drafts.some(draft => draft.status === 'pending');
+  useEffect(() => {
+    if (!hasPendingDrafts) return undefined;
+    // Keep each card's waiting time current while someone is waiting.
+    // Start from the current time: drafts can arrive after a quiet spell with a stale clock.
+    const refresh = window.setTimeout(() => setNow(Date.now()), 0);
+    const timer = window.setInterval(() => setNow(Date.now()), MINUTE / 2);
+    return () => { window.clearTimeout(refresh); window.clearInterval(timer); };
+  }, [hasPendingDrafts]);
   const activeTab = assistantTab ?? localTab;
   const memoryVisible = view === 'memory' || (view === 'assistant' && activeTab === 'memory');
 
@@ -162,7 +203,10 @@ export function ModeratorDrawer({
     }
   };
 
-  const visibleDrafts = drafts.filter(draft => draft.status === 'pending' && (view === 'drafts' || draft.chatId === selectedChatId));
+  // The customer who has waited longest comes first; the queue is worked top-down.
+  const visibleDrafts = drafts
+    .filter(draft => draft.status === 'pending' && (view === 'drafts' || draft.chatId === selectedChatId))
+    .toSorted((a, b) => a.createdAt - b.createdAt);
   const thought = latestThought?.chatId === selectedChatId ? latestThought?.decision : undefined;
   const showMemory = view === 'assistant' || view === 'memory';
 
@@ -185,9 +229,19 @@ export function ModeratorDrawer({
               <article className="wa-draft" key={draft.id}>
                 {view === 'drafts' && (
                   <button type="button" className="wa-draft-contact" onClick={() => onSelectChat(draft.chatId)}>
-                    <span dir="ltr">{draft.chatId.split('@')[0]}</span><ChevronLeft size={14} />
+                    {(() => {
+                      const contact = contactLabel(draft.chatId, contacts);
+                      return <span className="wa-draft-contact-name">
+                        <bdi dir="auto">{contact?.name ?? tr('جهة اتصال غير محفوظة', 'Unsaved contact')}</bdi>
+                        {contact?.phone && <bdi dir="ltr">{contact.phone}</bdi>}
+                      </span>;
+                    })()}
+                    <ChevronLeft size={14} aria-hidden="true" />
                   </button>
                 )}
+                <p className="wa-draft-waited">
+                  <time dateTime={new Date(draft.createdAt).toISOString()}>{waitedLabel(draft.createdAt, now, tr)}</time>
+                </p>
                 <div className="wa-incoming-context">
                   <span>{tr('الرسالة الواردة', 'Incoming message')}</span>
                   <p dir="auto">{draft.incomingText}</p>
