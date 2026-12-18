@@ -77,6 +77,11 @@ export const DATA_FILES = {
     owner: 'src/sales/pipeline-store.ts',
     holds: 'sales deals, sales settings, store orders, store webhook events, and commercial proposals',
   },
+  promptVersions: {
+    file: 'prompt-versions.sqlite',
+    owner: 'src/prompts/prompt-versions.ts',
+    holds: 'immutable prompt layer versions and the pointer each scope currently resolves to',
+  },
   attribution: {
     file: 'attribution.sqlite',
     owner: 'src/attribution/store.ts',
