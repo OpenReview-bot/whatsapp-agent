@@ -79,6 +79,16 @@ export class AgendaReservations {
     ).get(brand, id) ?? undefined;
   }
 
+  listUpcoming(brand: string, fromMs: number, toMs: number, limit = 50): AgendaReservation[] {
+    if (!validTime(fromMs) || !validTime(toMs) || toMs < fromMs) return [];
+    const bounded = Math.min(Math.max(Math.round(limit), 1), 200);
+    return this.db.query<AgendaReservation, [string, number, number, number]>(
+      `SELECT ${SELECT} FROM agenda_reservations
+       WHERE brand_id=? AND status='confirmed' AND start_ms>? AND start_ms<=?
+       ORDER BY start_ms ASC LIMIT ?`
+    ).all(brand, fromMs, toMs, bounded);
+  }
+
   busy(brand: string, provider: string, now: number, from = 0, to = MAX_DATE, excludeId?: string): BusyInterval[] {
     if (!validTime(now)) throw new Error('Invalid agenda clock');
     return this.db.query<BusyInterval, [string, string, number, number, number, string | null, string | null]>(`

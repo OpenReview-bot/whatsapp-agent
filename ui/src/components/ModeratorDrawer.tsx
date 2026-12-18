@@ -5,6 +5,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import type { AgentDecision, AgentDraft, AgentMode, ContactDossier, ModeratorPersona } from '../api/types';
 import { api } from '../api/client';
 import { useLocale } from '../locale-context';
+import { ProactiveIntelligencePanel } from './ProactiveIntelligencePanel';
 
 export interface ModeratorThought {
   chatId: string;
@@ -471,9 +472,13 @@ export function ModeratorDrawer({
             <TabsList className="wa-inspector-tablist" aria-label={tr('أقسام المساعد', 'Assistant sections')}>
               <TabsTrigger value="review" disabled={memoryBusy || Boolean(workingDraftId)}>{tr('المراجعة', 'Review')}{visibleDrafts.length > 0 && <span className="wa-count wa-count-subtle">{visibleDrafts.length}</span>}</TabsTrigger>
               <TabsTrigger value="memory" disabled={memoryBusy || Boolean(workingDraftId)}>{tr('الذاكرة والأسلوب', 'Memory & style')}</TabsTrigger>
+              <TabsTrigger value="proactive" disabled={memoryBusy || Boolean(workingDraftId)}>{tr('الاستباقية', 'Proactive')}</TabsTrigger>
             </TabsList>
             <TabsContent value="review" className="wa-inspector-tabpanel">{queueContent}</TabsContent>
             <TabsContent value="memory" className="wa-inspector-tabpanel">{memoryContent}</TabsContent>
+            <TabsContent value="proactive" className="wa-inspector-tabpanel">
+              <ProactiveIntelligencePanel onSelectChat={onSelectChat} />
+            </TabsContent>
           </Tabs>
         ) : view === 'drafts' ? queueContent : memoryContent}
         {persona && (

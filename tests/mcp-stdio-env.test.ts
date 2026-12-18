@@ -100,7 +100,7 @@ async function spawnEnvProbe(serverEnv: Record<string, string> | undefined, extr
     const manager = new McpClientManager({
       log: () => {},
       config: {
-        servers: [{ name: 'probe', transport: 'stdio', command: process.execPath, args: [script, outFile], env: serverEnv }]
+        servers: [{ name: 'probe', transport: 'stdio', command: process.execPath, args: ['--no-env-file', script, outFile], env: serverEnv }]
       }
     });
     await manager.initialize();
