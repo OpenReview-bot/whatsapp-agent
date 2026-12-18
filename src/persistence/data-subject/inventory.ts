@@ -210,6 +210,13 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   store_erased_order_keys: none('keyed order digests kept to prevent reimport; no order or contact fields'),
   store_webhook_events: { kind: 'contact', columns: [{ name: 'chat_id' }, { name: 'phone', phone: true }] },
   sales_orders: { kind: 'contact', columns: [{ name: 'chat_id' }, { name: 'phone', phone: true }] },
+  // #462 commercial proposals: the document a customer is asked to accept, so it is about them.
+  sales_proposals: { kind: 'contact', columns: cols('chat_id') },
+  sales_proposal_items: {
+    kind: 'contact',
+    via: [{ parent: 'sales_proposals', parentKey: 'id', columns: ['proposal_id'] }],
+  },
+  sales_proposal_counters: none('per-brand proposal numbering, with no contact fields'),
   // attribution.sqlite
   attribution_touches: { kind: 'contact', columns: cols('chat_id') },
   attribution_conversions: { kind: 'contact', columns: cols('chat_id') },
@@ -246,6 +253,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   ceo_reply_routing: team('how team replies were routed to the owner'),
   followup_dispositions: team('why a scheduled follow-up was sent, held or dropped'),
   ceo_reminders: team('reminders the owner asked the assistant to bring up'),
+  ceo_priorities: team('the owner’s priorities that the digest ranks work by'),
   executive_draft_edits: team('the owner’s edits to messages for team members'),
   executive_preference_settings: team('the owner’s preferences'),
   executive_preferences: team('the owner’s preferences'),

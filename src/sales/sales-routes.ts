@@ -16,6 +16,8 @@ import {
   type SalesPipelineStore
 } from './pipeline-store';
 import type { SalesAgent } from './sales-agent';
+import type { ProposalStore } from './proposal-store';
+import { previewProposalCatalog } from './proposal-catalog-preview';
 import { isLossCategory } from './pipeline-intelligence';
 import {
   isFeedFormat,
@@ -80,6 +82,8 @@ export function registerSalesRoutes(
     salesAgent?: SalesAgent;
     /** #464: store orders + webhook intake; absent in runtimes without the orders store. */
     orders?: SalesOrdersStore;
+    /** #462: commercial proposals; absent in runtimes without the proposal store. */
+    proposals?: { store: ProposalStore; brandId: string; owner: (context: Context) => boolean };
   }
 ): void {
   app.get('/api/brands/:brandId/sales/config', (c) => {
@@ -223,6 +227,45 @@ export function registerSalesRoutes(
     const brandId = c.req.param('brandId');
     if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
     return c.json(deps.pipeline.getIntelligence(brandId));
+  });
+
+  // Commercial quotes are private; open-loopback access used by older tools isn't enough.
+  const proposalScope = (c: Context) => {
+    c.header('Cache-Control', 'no-store');
+    if (!deps.proposals) return c.json({ error: 'Proposals unavailable' }, 404);
+    if (!deps.proposals.owner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    if (c.req.param('brandId') !== deps.proposals.brandId) return c.json({ error: 'Proposals unavailable' }, 404);
+    return deps.proposals;
+  };
+
+  app.get('/api/brands/:brandId/sales/proposals', (c) => {
+    const scope = proposalScope(c);
+    if (scope instanceof Response) return scope;
+    return c.json({ proposals: scope.store.listProposals(scope.brandId) });
+  });
+
+  app.get('/api/brands/:brandId/sales/proposals/:proposalId/catalog-preview', (c) => {
+    const scope = proposalScope(c);
+    if (scope instanceof Response) return scope;
+    const proposalId = c.req.param('proposalId');
+    if (!validChat(proposalId)) return c.json({ error: 'Invalid proposal identity' }, 400);
+    const proposal = scope.store.getProposal(scope.brandId, proposalId);
+    if (!proposal) return c.json({ error: 'Proposal not found' }, 404);
+    if (proposal.status !== 'draft') return c.json({ error: 'Only draft proposals use current catalog terms' }, 409);
+    try {
+      return c.json(previewProposalCatalog(proposal, (brand, sku) => deps.catalog.getItem(brand, sku)));
+    } catch {
+      return c.json({ error: 'Catalog preview unavailable' }, 503);
+    }
+  });
+  app.get('/api/brands/:brandId/sales/proposals/:proposalId', (c) => {
+    const scope = proposalScope(c);
+    if (scope instanceof Response) return scope;
+    const proposalId = c.req.param('proposalId');
+    if (!validChat(proposalId)) return c.json({ error: 'Invalid proposal identity' }, 400);
+    const proposal = scope.store.getProposal(scope.brandId, proposalId);
+    if (!proposal) return c.json({ error: 'Proposal not found' }, 404);
+    return c.json({ proposal, versions: scope.store.versions(scope.brandId, proposal.number) });
   });
 
   app.get('/api/brands/:brandId/sales/pipeline/settings', (c) => {

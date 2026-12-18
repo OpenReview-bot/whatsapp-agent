@@ -1,5 +1,6 @@
 import type { Context, Hono } from 'hono';
 import type { CampaignRevenueReport } from './rollup';
+import type { PaymentEvidencePreview } from '../sales/payment-evidence';
 
 export interface OwnerAttributionReport {
   brandId: string;
@@ -9,6 +10,7 @@ export interface OwnerAttributionReport {
    * runtime without the conversion outbox answers exactly as it did before.
    */
   ledger?: () => { idempotencyKey: string; eventName: string; state: string; attempts: number }[];
+  readPaymentPreview?: () => PaymentEvidencePreview;
 }
 
 export function registerOwnerAttributionReport(
@@ -26,6 +28,22 @@ export function registerOwnerAttributionReport(
       });
     } catch {
       return context.json({ error: 'Attribution report unavailable' }, 503);
+    }
+  });
+
+  const readPaymentPreview = report.readPaymentPreview;
+  if (readPaymentPreview) app.get('/api/sales/attribution/:brandId/payment-evidence', (context) => {
+    context.header('Cache-Control', 'no-store');
+    if (!isOwner(context)) return context.json({ error: 'Owner authentication required' }, 403);
+    if (context.req.param('brandId') !== report.brandId) return context.json({ error: 'Attribution unavailable' }, 404);
+    try {
+      return context.json({
+        ...readPaymentPreview(),
+        valueBasis: 'bounded_signed_store_payment_receipts',
+        mode: 'preview_only',
+      });
+    } catch {
+      return context.json({ error: 'Payment evidence unavailable' }, 503);
     }
   });
 }

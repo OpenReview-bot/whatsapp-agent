@@ -1,3 +1,5 @@
+import type { NativeChoiceReceipt } from './interactive-message';
+
 import type { CustomerTurnState } from './customer-state';
 export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
 export type PolicyEffect = 'allow' | 'require_approval' | 'deny';
@@ -72,6 +74,8 @@ export interface ChatMessage {
   deliveryState?: 'queued' | 'attempting' | 'uncertain' | 'failed';
   lastAttemptAt?: number;
   nativeMessageId?: string;
+  /** Advisory receipt from a matched native choice; it grants no action. */
+  nativeChoice?: NativeChoiceReceipt;
 }
 
 export interface ChatSummary {

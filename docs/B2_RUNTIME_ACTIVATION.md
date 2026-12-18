@@ -138,3 +138,18 @@ aggregates at `GET /api/sales/attribution/:brandId` for that brand.
 The report covers the latest 500 deal rows and labels amounts as reported
 deal value, not settled revenue. It includes no chat or click IDs. Campaign
 data is not added to model prompts and nothing is uploaded to ad platforms.
+
+### Local payment evidence preview
+
+With local attribution enabled, the verified dashboard owner can read a
+bounded payment preview at `GET /api/sales/attribution/:brandId/payment-evidence`.
+This is not campaign revenue, full store revenue, or an ad-platform export.
+It summarizes at most 200 recent signed generic store receipts within 30 days.
+
+A verified generic webhook must send `type: "order.payment_captured"`, a
+real `event_id`, and an embedded `order` with `status: "paid"`, an explicit
+`total_cents` and two-decimal `currency`, and the actual `paid_at_ms`. If the
+store cannot attest to those fields, there is no payment evidence for the preview.
+Shipment, CRM stage, locally observed time, and fallback currencies are not proof.
+Unlinked, conflicting, refunded, or cancelled orders aren't counted in totals.
+No external transmission is performed by this endpoint.

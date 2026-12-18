@@ -299,6 +299,57 @@ export function registerCeoExecutiveSettingsRoutes(
     return deleted ? c.json({ ok: true, roster: store.listRoster() }, 200) : c.json({ error: 'not_found' }, 404);
   });
 
+  // #307: the owner's priorities. The digest ranks work by them, so they are owner data, not a model guess.
+  app.get(`${PREFIX}/priorities`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    c.header('Cache-Control', 'no-store');
+    return c.json({ priorities: store.priorities.list(), live: store.listPriorities() }, 200);
+  });
+
+  app.put(`${PREFIX}/priorities`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    const body: unknown = await c.req.json().catch(() => undefined);
+    if (!isRecord(body) || !Array.isArray(body.priorities)) return c.json({ error: 'invalid_request' }, 400);
+    const inputs: { id?: string; title: string; endsAt: number | null }[] = [];
+    for (const entry of body.priorities) {
+      if (!isRecord(entry) || typeof entry.title !== 'string') return c.json({ error: 'invalid_request' }, 400);
+      if (entry.endsAt !== undefined && entry.endsAt !== null && (typeof entry.endsAt !== 'number' || !Number.isFinite(entry.endsAt))) {
+        return c.json({ error: 'invalid_ends_at' }, 400);
+      }
+      inputs.push({
+        id: typeof entry.id === 'string' ? entry.id : undefined,
+        title: entry.title,
+        endsAt: typeof entry.endsAt === 'number' ? entry.endsAt : null,
+      });
+    }
+    try {
+      return c.json({ priorities: store.replacePriorities(inputs) }, 200);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'invalid_priorities' }, 400);
+    }
+  });
+
+  // #307: file one task under a priority, or untag it.
+  app.post(`${PREFIX}/followups/:chatId/priority`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    const body: unknown = await c.req.json().catch(() => undefined);
+    if (!isRecord(body) || (body.priorityId !== null && typeof body.priorityId !== 'string')) {
+      return c.json({ error: 'invalid_request' }, 400);
+    }
+    const thread = store.getFollowUpThread(c.req.param('chatId'));
+    if (!thread) return c.json({ error: 'not_found' }, 404);
+    try {
+      const updated = store.setThreadPriority(thread.id, body.priorityId === null ? null : body.priorityId);
+      if (!updated) return c.json({ error: 'not_found' }, 404);
+      return c.json({ thread: updated, activeThreads: store.listFollowUpThreads() }, 200);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'invalid_priority' }, 400);
+    }
+  });
+
   app.post(`${PREFIX}/followups/:chatId/snooze`, async (c) => {
     const denied = await guard(c);
     if (denied || !store) return denied;

@@ -1,3 +1,5 @@
+import { isNativeChoiceReceipt } from '../../../src/domain/interactive-message';
+
 export type ResponseContract<T> = (value: unknown) => value is T;
 
 type ContractOutput<T> = T extends ResponseContract<infer Value> ? Value : never;
@@ -141,7 +143,7 @@ const chatMessage = fields({
   quotedMessage: optional(quotedMessage), reactions: optional(strings),
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')), sendIntentId: optionalString,
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
-  lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
+  lastAttemptAt: optionalNumber, nativeMessageId: optionalString, nativeChoice: optional(isNativeChoiceReceipt),
 });
 
 const chatSummary = fields({
@@ -305,6 +307,21 @@ const compactionProposal = fields({
   id: string, createdAt: number, originalRules: strings, proposedRules: strings, droppedRules: strings,
 });
 
+const interactiveSendShape = fields({
+  success: boolean,
+  state: oneOf('queued', 'attempting', 'accepted', 'delivered', 'read', 'uncertain', 'failed', 'superseded'),
+  intentId: string,
+  message: optional(chatMessage),
+  needsReconciliation: boolean,
+});
+
+const sendInteractive: ResponseContract<ContractOutput<typeof interactiveSendShape>> = (
+  value,
+): value is ContractOutput<typeof interactiveSendShape> => interactiveSendShape(value)
+  && value.intentId.trim().length > 0
+  && value.success === ['accepted', 'delivered', 'read'].includes(value.state)
+  && value.needsReconciliation === (value.state === 'uncertain');
+
 export const responseContracts = {
   brandSources: fields({sources:array(brandSource)}),
   brandTools: fields({tools:array(fields({name:string,kind:oneOf('read','write'),scope:string}))}),
@@ -333,6 +350,7 @@ export const responseContracts = {
     })),
   }),
   chatMessages: fields({ messages: array(chatMessage) }),
+  sendInteractive,
   sendMessage: fields({ success: boolean, message: optional(chatMessage), state: string, intentId: string }),
   sendIntent: fields({ success: boolean, state: string, intentId: string }),
   success: fields({ success: boolean }),

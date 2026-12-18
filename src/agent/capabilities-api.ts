@@ -24,6 +24,7 @@ import {
   SalesPipelineStore,
   processPendingStoreEvents,
   registerSalesRoutes,
+  ProposalStore,
   registerSalesTools,
   runDueCatalogFeedSyncs
 } from '../sales';
@@ -73,6 +74,8 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  const salesPipeline=new SalesPipelineStore({dbPath:path('salesPipeline')});
  // #464: store orders share the pipeline database file under their own migration stream.
  const salesOrders=new SalesOrdersStore({dbPath:path('salesPipeline')});
+ // #462: commercial proposals share the pipeline file under their own migration stream.
+ const proposals=new ProposalStore({dbPath:path('salesPipeline')});
  const taskEngine=new TaskSwitchEngine({dbPath:path('taskClaims')});
  const documents=new DocumentExtractionService();
  const registry=new ToolRegistry(journal);
@@ -112,13 +115,13 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
- return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,salesAgent,documents,registry,operator,planner,webScout,registerSheet,
-  close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();taskEngine.close();}
+ return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,proposals,salesAgent,documents,registry,operator,planner,webScout,registerSheet,
+  close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();proposals.close();taskEngine.close();}
  };
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;
 
-export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine, token:string) {
+export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine, token:string, proposalBrand?: string) {
  const auth=async(c:Context,next:Next)=>{
   if(isAppOwnerSession(app,c)||isAppLocalOwner(app)){await next();return undefined;}
   if(!token){
@@ -320,6 +323,15 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
   catalog:capabilities.salesCatalog,
   pipeline:capabilities.salesPipeline,
   salesAgent:capabilities.salesAgent,
-  orders:capabilities.salesOrders
+  orders:capabilities.salesOrders,
+  proposals: proposalBrand && validBrand(proposalBrand) ? {
+   store: capabilities.proposals,
+   brandId: proposalBrand,
+   owner: (c: Context) => {
+    if (isAppOwnerSession(app, c)) return true;
+    const provided = c.req.header('x-agent-owner-token');
+    return Boolean(token && provided && timingSafeEqual(digest(provided), digest(token)));
+   }
+  } : undefined
  });
 }
