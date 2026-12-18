@@ -7,6 +7,7 @@ import { readSchemaVersions } from '../src/persistence/sqlite/migrations';
 import { ContactIdentityDirectory } from '../src/identity/contact-directory';
 import { SalesCatalogStore } from '../src/sales/catalog-store';
 import { SalesOrdersStore } from '../src/sales/orders-store';
+import { ProposalStore } from '../src/sales/proposal-store';
 import { ConnectorSettings } from '../src/agent/connector-settings';
 import { ConversationInitiator } from '../src/agent/conversation-initiator';
 import { QualityLoop } from '../src/agent/quality-loop';
@@ -34,6 +35,7 @@ const OWNED: Array<[string, (dbPath: string) => Closable]> = [
   ['identity.contacts', (dbPath) => new ContactIdentityDirectory({ dbPath })],
   ['sales.catalog', (dbPath) => new SalesCatalogStore({ dbPath })],
   ['sales.orders', (dbPath) => new SalesOrdersStore({ dbPath })],
+  ['sales.proposals', (dbPath) => new ProposalStore({ dbPath })],
   ['agent.connectors', (dbPath) => new ConnectorSettings({ dbPath })],
   ['agent.initiations', (dbPath) => new ConversationInitiator({ dbPath, sendDirectMessage: async () => 'sent' })],
   ['agent.quality', (dbPath) => new QualityLoop({ dbPath })],
