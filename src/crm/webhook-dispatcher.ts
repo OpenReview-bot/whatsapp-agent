@@ -8,7 +8,8 @@ import {
   type GuardedSender,
   type SsrfBlockReason,
 } from '../security/ssrf-guard';
-import { WEBHOOK_EVENTS, type WebhookEndpoint, type WebhookEventName } from './types';
+import type { WebhookEndpoint, WebhookEventName } from './types';
+import { isCatalogEvent } from '../domain/event-catalog';
 
 export const WEBHOOK_SECRET_PREFIX = 'whsec_';
 const WEBHOOK_TIMEOUT_MS = 5000;
@@ -24,7 +25,7 @@ export function signWebhookPayload(secret: string, timestamp: number, body: stri
 }
 
 export function isWebhookEvent(value: unknown): value is WebhookEventName {
-  return typeof value === 'string' && (WEBHOOK_EVENTS as readonly string[]).includes(value);
+  return isCatalogEvent(value);
 }
 
 export function normalizeWebhookEvents(input: unknown): WebhookEventName[] | null {
@@ -211,7 +212,12 @@ export async function deliverWebhookEvent(
   // Each attempt re-signs with a fresh timestamp: a receiver enforcing a
   // signature freshness window must not reject a legitimate retry.
   const timestamp = Math.floor((options.nowMs ?? started) / 1000);
-  const body = JSON.stringify({ event, timestamp, data: payload });
+  // #492: catalog envelopes surface version/occurredAt/source at the body
+  // top level too; `data` keeps the legacy payload fields unchanged.
+  const envelopeMeta = payload.version === 1 && typeof payload.occurredAt === 'string'
+    ? { version: 1, occurredAt: payload.occurredAt, source: payload.source }
+    : {};
+  const body = JSON.stringify({ event, timestamp, ...envelopeMeta, data: payload });
   const signature = signWebhookPayload(secret, timestamp, body);
 
   try {

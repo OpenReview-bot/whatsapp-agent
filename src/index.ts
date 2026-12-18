@@ -49,6 +49,10 @@ import { createApiServer, type ApiDependencies } from './server/api';
 import { planVoiceDesign } from './ai/voice-design-planner';
 import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
+import {
+  mapBaileysPairingState, mapBaileysReceipt, mapInteractiveSelection, mapMetaStatusEvent, mapMetaTemplateEvent,
+  type CatalogEmission, type CatalogSource,
+} from './domain/event-catalog';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { assertTrustedProxyRequiresToken } from './server/host-pinning';
 import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
@@ -154,6 +158,16 @@ export async function createFableWhatsAppAgent(options: {
   // waits for it to stop.
   const dataDirectoryUse = DataDirectoryUse.share(dataDir);
   const memoryStore = new MemoryStore({ dataDir, brandId });
+  // #492: catalog fanout — the outbox enqueue is the single emission point;
+  // SSE parity broadcasts the identical envelope under the catalog name.
+  memoryStore.getCrmStore().onCatalogEvent = (envelope) => sse.broadcast(envelope.event, envelope);
+  const emitCatalog = (emission: CatalogEmission, source: CatalogSource): void => {
+    try {
+      memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source });
+    } catch (err) {
+      logEvent('warn', 'catalog_event_emit_failed', { event: emission.event, error: describeError(err) });
+    }
+  };
   const diagnostics = new DiagnosticsCore();
   // WA-AUDIT-01: one resolver decides the credential (GEMINI_PROVIDER) for server, CLI and MCP.
   const modelProvider = resolveGeminiProviderConfig(process.env);
@@ -854,6 +868,22 @@ export async function createFableWhatsAppAgent(options: {
     if (persisted.isNew) {
       sse.broadcast('new_message', persisted.message);
       sse.broadcast('chat_updated', { chatId: msg.chatId });
+      // #492: live inbound traffic reaches catalog subscribers; history
+      // syncs and replays never re-fire integrator events.
+      if (!msg.isFromMe && delivery?.historical !== true && delivery?.replayed !== true) {
+        const catalogSource: CatalogSource = transportMode === 'meta-cloud' ? 'meta-cloud' : 'baileys';
+        emitCatalog({
+          event: 'message.received',
+          data: {
+            chatId: msg.chatId, messageId: msg.id,
+            ...(msg.text ? { text: msg.text } : {}),
+            messageType: msg.type ?? 'text', timestamp: msg.timestamp,
+          },
+        }, catalogSource);
+        if (wasNewContact) {
+          emitCatalog({ event: 'contact.created', data: { chatId: msg.chatId } }, catalogSource);
+        }
+      }
       // #415: a genuinely new owner-sent message (e.g. from the phone) answers the
       // chat, so held stand-down drafts for it are stale. Ledger sends are already
       // stored, so their echoes never reach this branch.
@@ -934,6 +964,8 @@ export async function createFableWhatsAppAgent(options: {
   // WA-023: the Baileys wrapper exists only for the Baileys transport. Meta mode never
   // constructs it, in any profile.
   if (runtimeProfile.baileysWrapperEnabled(transportMode)) {
+    let lastCatalogConnectionKey = '';
+    let lastCatalogPairingCredential = '';
     const socketOptions: Omit<WhatsAppSocketOptions,'socketFactory'|'authStateFactory'> = {
     sessionDir: join(dataDir, DATA_DIRECTORIES.session.dir),
     audioTranscriber,
@@ -941,16 +973,35 @@ export async function createFableWhatsAppAgent(options: {
       logEvent('info', 'whatsapp_state_changed', { state: state.state });
       transportHealth.recordState(state.state, Date.now());
       sse.broadcast('state_change', state);
+      // #492: connection lifecycle to catalog subscribers. State changes
+      // dedupe on the mapped state; QR rotations dedupe on the credential
+      // value locally (the credential itself never leaves the process).
+      for (const emission of mapBaileysPairingState(state)) {
+        if (emission.event === 'connection.state_changed') {
+          const key = `${String(emission.data.state)}:${String(emission.data.rawState)}`;
+          if (key === lastCatalogConnectionKey) continue;
+          lastCatalogConnectionKey = key;
+        } else {
+          const credential = state.qrDataUrl ?? state.pairingCode ?? '';
+          if (!credential || credential === lastCatalogPairingCredential) continue;
+          lastCatalogPairingCredential = credential;
+        }
+        emitCatalog(emission, 'baileys');
+      }
       if (state.state === 'connected') {
         void sendIntents?.dispatchDue().catch((error) => logEvent('warn', 'delivery_resume_failed', { error: describeError(error) }));
       }
     },
-    onMessageStatus: ({ chatId, messageId, status }) => {
+    onMessageStatus: ({ chatId, messageId, status, receipt }) => {
       if (status !== 'pending') transportHealth.recordReceipt(Date.now());
       if (status !== 'pending') sendIntents?.receipt(chatId, messageId, status);
       if (status === 'delivered' || status === 'read') broadcastOrchestrator?.onMessageReceipt(messageId, status);
       const persistedStatus = memoryStore.updateMessageStatus(chatId, messageId, status);
       if (persistedStatus) sse.broadcast('message_status', { chatId, messageId, status: persistedStatus });
+      // #492: receipts/statuses to catalog subscribers (pending is not a
+      // provider-confirmed status and stays internal).
+      const kind = receipt ?? (status === 'delivered' || status === 'read' ? status : status === 'sent' ? 'sent' : undefined);
+      if (kind) emitCatalog(mapBaileysReceipt({ chatId, messageId, receipt: kind }), 'baileys');
     },
     onReaction: ({ chatId, messageId, emoji }) => {
       memoryStore.addReaction(chatId, messageId, emoji);
@@ -1056,6 +1107,19 @@ export async function createFableWhatsAppAgent(options: {
         }, { createJob: false });
         if (!persisted.isNew || !persisted.message) throw new Error('Interactive selection could not be persisted');
         message = persisted.message;
+      }, (selection) => {
+        // #492: tap outcomes reach catalog subscribers; rejected taps
+        // carry the resolver status and never drive deterministic actions.
+        emitCatalog(mapInteractiveSelection(event.chatId, event.nativeMessageId, selection), 'meta-cloud');
+        if (selection.status === 'matched') {
+          emitCatalog({
+            event: 'message.received',
+            data: {
+              chatId: event.chatId, messageId: event.nativeMessageId, text: selection.selectedTitle,
+              messageType: 'text', timestamp: event.timestampMs,
+            },
+          }, 'meta-cloud');
+        }
       });
       // Advisory conversation history only: do not trigger broadcast, CRM or agent work.
       if (message) sse.broadcast('new_message', message);
@@ -1140,6 +1204,7 @@ export async function createFableWhatsAppAgent(options: {
       sse.broadcast('template_status_updated', {
         templateName: updated.name, languageCode: updated.language, status: updated.status,
       });
+      emitCatalog(mapMetaTemplateEvent(event, updated.status), 'meta-cloud');
       return;
     }
     if (event.kind === 'template_quality_update') {
@@ -1149,6 +1214,7 @@ export async function createFableWhatsAppAgent(options: {
       sse.broadcast('template_quality_updated', {
         templateName: event.templateName, languageCode: event.languageCode, qualityScore: event.qualityScore,
       });
+      emitCatalog(mapMetaTemplateEvent(event), 'meta-cloud');
       return;
     }
     if (event.kind === 'receipt') {
@@ -1166,6 +1232,7 @@ export async function createFableWhatsAppAgent(options: {
           status: persistedStatus
         });
       }
+      emitCatalog(mapMetaStatusEvent(event), 'meta-cloud');
       return;
     }
     sendIntents.deliveryFailed(event.chatId, event.nativeMessageId);
@@ -1180,6 +1247,7 @@ export async function createFableWhatsAppAgent(options: {
         nextAction: event.metaError.nextAction
       });
     }
+    emitCatalog(mapMetaStatusEvent(event), 'meta-cloud');
     sse.broadcast('message_delivery_failed', {
       chatId: event.chatId, messageId: event.nativeMessageId,
       ...(event.metaError ? {

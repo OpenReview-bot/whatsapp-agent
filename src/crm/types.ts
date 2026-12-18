@@ -1,5 +1,6 @@
 import type { AgentMode, ContactStage, ConversationMetrics } from '../domain/types';
 import type { InteractivePayload } from '../domain/interactive-message';
+import { CATALOG_EVENT_NAMES, type CatalogEventName } from '../domain/event-catalog';
 
 export type AutomationTrigger =
   | { type: 'keyword_contains'; keywords: string[]; caseSensitive?: boolean }
@@ -74,20 +75,15 @@ export interface ScopedApiKeyRecord {
   createdAt: number;
 }
 
-export const WEBHOOK_EVENTS = [
-  'message.received',
-  'message.sent',
-  'contact.created',
-  'contact.stage_changed',
-  'contact.tagged',
-  'automation.triggered',
-  // #419: conversation lifecycle transitions.
-  'conversation.status_changed',
-  'conversation.assigned',
-  'conversation.reopened',
-] as const;
+/**
+ * #492: webhook event names are the transport event catalog
+ * (`src/domain/event-catalog.ts`) — the legacy CRM/conversation events plus
+ * typed transport lifecycle events, one source of truth for validation,
+ * the UI picker, and the MCP tools.
+ */
+export const WEBHOOK_EVENTS = CATALOG_EVENT_NAMES;
 
-export type WebhookEventName = (typeof WEBHOOK_EVENTS)[number];
+export type WebhookEventName = CatalogEventName;
 
 export interface WebhookEndpoint {
   id: string;

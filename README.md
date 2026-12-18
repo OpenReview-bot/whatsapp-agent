@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 136 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 138 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
 - **Persistence, security and migration**: Chat, draft and capability runtime stores use SQLite WAL with sandboxed `DATA_DIR` test isolation. Hardened dashboard security headers (`CSP`, `HSTS`, `X-Frame-Options`), login failure rate-limiting, structured safe runtime logging, and PostgreSQL migration tooling. See [Implementation status](docs/IMPLEMENTATION_STATUS.md).
@@ -136,7 +136,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 135 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 137 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 | Tool | Parameters | Description |
 |---|---|---|
@@ -214,8 +214,10 @@ The MCP server exposes 135 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_render_quick_reply` | `id: string`, `chatId?: string`, `variables?: object` | Render a CRM quick-reply template with contact/custom variables without sending it. |
 | `whatsapp_create_automation` | `name: string`, `triggerType: string`, `triggerConfig?: object`, `actions: array`, `enabled?: boolean`, `cooldownSeconds?: number` | Create a CRM keyword/event automation rule. |
 | `whatsapp_delete_automation` | `id: string` | Delete a CRM automation rule by ID. |
-| `whatsapp_list_webhooks` | *(none)* | List configured CRM outbound webhook endpoints. |
-| `whatsapp_create_webhook` | `url: string`, `events: array` | Register a new CRM outbound webhook endpoint (returns signing secret once on creation). |
+| `whatsapp_list_webhooks` | *(none)* | List configured CRM outbound webhook endpoints and the transport event catalog. |
+| `whatsapp_create_webhook` | `url: string`, `events: array` | Register a new CRM outbound webhook endpoint subscribed to catalog events (returns signing secret once on creation). |
+| `whatsapp_update_webhook_events` | `id: string`, `events: array` | Replace a webhook endpoint's catalog event subscriptions. |
+| `whatsapp_test_webhook` | `id: string`, `event?: string` | Send a test delivery: a catalog sample envelope, or the legacy `webhook.test` probe. |
 | `whatsapp_delete_webhook` | `id: string` | Delete a CRM outbound webhook endpoint by ID. |
 | `whatsapp_get_webhook_deliveries` | `id: string`, `limit?: number` | Inspect recent delivery logs for a CRM webhook endpoint. |
 | `whatsapp_redrive_webhook_delivery` | `deliveryId: string` | Redrive a dead/failed webhook delivery: fresh retry chain under the same delivery id. |
@@ -282,6 +284,36 @@ Graph history recorded before the version-history migration cannot be reconstruc
 #### Catalog feed and store orders
 
 Feed plans are reviewable before applying, and a held price change requires the confirmation ID for that exact price change. A missing or incomplete feed cannot retire listings implicitly. Store events retain submitted phone numbers as candidates; an owner must verify and assign a direct recipient before the agent can report order status in a conversation. Catalog picture delivery uses checked bytes on Baileys; Meta Cloud catalog pictures are not enabled.
+
+## Transport event catalog (webhooks + SSE)
+
+Outbound webhooks subscribe to the typed event catalog in `src/domain/event-catalog.ts` — the single source of truth for endpoint validation, the CRM hub picker, and the MCP webhook tools. Every catalog emission is fanned out once: to subscribed webhook endpoints through the durable outbox (retry ladder, circuit-breaker, redrive), to SSE subscribers under the same dotted event name, and to the delivery log. Internal cockpit SSE events (`draft_updated`, `agent_thought`, …) stay internal and are never sent to webhook endpoints.
+
+Each delivery body is `{ event, timestamp, version: 1, occurredAt, source, data }` (HMAC-SHA256 signed as before); `data` carries the versioned envelope `{ event, version, occurredAt, source, chatId?, ...fields, data: { ...fields } }`, so existing consumers reading `data.<field>` keep working unchanged. Payloads carry ids and states only — never tokens, raw provider bodies, or pairing credentials (a QR update signals that a fresh QR is ready, never the QR itself).
+
+| Event | Sources | Payload fields |
+|---|---|---|
+| `message.received` | Baileys, Meta Cloud | `chatId`, `messageId`, `text?`, `messageType`, `timestamp` |
+| `message.sent` | CRM, Baileys, Meta Cloud | `chatId`, `text?`, `status?`, `messageId?` |
+| `contact.created` | Baileys, Meta Cloud, CRM | `chatId` |
+| `contact.stage_changed` | CRM | `chatId`, `stage?` |
+| `contact.tagged` | CRM | `chatId`, `tag?`, `tags?` |
+| `automation.triggered` | CRM | `chatId`, `ruleId?`, `ruleName?`, `selectionId?` |
+| `conversation.status_changed` | CRM | `chatId`, `status?` |
+| `conversation.assigned` | CRM | `chatId`, `assignee?` |
+| `conversation.reopened` | CRM | `chatId`, `status?`, `messageId?` |
+| `connection.state_changed` | Baileys | `state` (`open`/`connecting`/`close`), `rawState?`, `reason?` |
+| `connection.qr_updated` | Baileys | `pairing` (`qr`/`pairing_code`), `state?` |
+| `message.receipt_updated` | Baileys | `chatId`, `messageId`, `receipt` (`delivered`/`read`/`played`) |
+| `message.status_changed` | Meta Cloud, Baileys | `chatId`, `messageId`, `status` (`sent`/`delivered`/`read`/`failed`), `error?` (classified) |
+| `template.status_changed` | Meta Cloud | `templateName`, `languageCode`, `change` (`status`/`quality`), `providerStatus?`, `status?`, `qualityScore?`, `previousQualityScore?`, `providerTemplateId?` |
+| `interactive.prompt_sent` | Meta Cloud, Baileys | `chatId`, `promptIntentId`, `promptMessageId?`, `deliveryMode` (`native`/`numbered`), `promptKind`, `choiceCount?`, `state?` |
+| `interactive.selection_matched` | Meta Cloud | `chatId`, `messageId?`, `selectedId`, `selectedTitle?`, `tapKind?`, `promptMessageId?`, `promptIntentId?` |
+| `interactive.selection_rejected` | Meta Cloud | `chatId`, `messageId?`, `selectedId`, `status` (`unknown_selection`/`stale_prompt`/`expired_prompt`/`no_prompt`), `promptMessageId?`, `promptIntentId?` |
+| `presence.updated` | Baileys | `chatId`, `presence`, `lastSeenAt?` (emitter lands with #508/#496) |
+| `call.received` | Baileys | `chatId`, `callId`, `isVideo?`, `status?` (emitter lands with #500) |
+
+Manage endpoints in the CRM hub (Integrations tab), via `POST/PATCH /api/crm/webhooks`, or with the `whatsapp_*_webhook*` MCP tools. `POST /api/crm/webhooks/:id/test` with `{ "event": "<catalog name>" }` sends a catalog sample in the real envelope shape; with no body it keeps the legacy `webhook.test` probe. Message edit/delete events are tracked separately in #495; Kafka/RabbitMQ/SQS/NATS/Pusher sinks are deliberately out of scope — webhook + SSE covers the integrator need without the ops burden.
 
 ## Meta template lifecycle
 

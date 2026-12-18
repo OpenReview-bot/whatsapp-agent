@@ -74,6 +74,11 @@ export interface SendIntentInput {
   expiresAt?: number;
   recipientBinding?: RecipientBinding;
   interactive?: InteractivePayload;
+  /**
+   * #492: marks a text intent that carries a numbered interactive prompt
+   * (Baileys fallback), so prompt lifecycle events survive retries/restarts.
+   */
+  interactiveFallback?: { kind: 'buttons' | 'list'; choiceCount: number };
   transportAccountId?: string;
   template?: SendTemplatePayload;
   templateEligibility?: SendTemplateEligibility;
@@ -216,6 +221,7 @@ const payloadHash = (input: SendIntentInput): string => {
     const validated = validateInteractivePayload(input.interactive);
     parts.push(validated.ok ? validated.value : null, input.transportAccountId ?? null);
   }
+  if (input.interactiveFallback) parts.push(input.interactiveFallback);
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 };
 
@@ -258,6 +264,12 @@ function isTemplateComponent(value: unknown): value is SendTemplateComponent {
   return isRecord(value) && (value.type === 'header' || value.type === 'body') &&
     Array.isArray(value.parameters) && value.parameters.every((param: unknown) =>
       isRecord(param) && param.type === 'text' && typeof param.text === 'string');
+}
+
+function isInteractiveFallback(value: unknown): value is { kind: 'buttons' | 'list'; choiceCount: number } {
+  return isRecord(value) && (value.kind === 'buttons' || value.kind === 'list') &&
+    typeof value.choiceCount === 'number' && Number.isSafeInteger(value.choiceCount) &&
+    value.choiceCount >= 1 && value.choiceCount <= 100;
 }
 
 function isTemplate(value: unknown): value is SendTemplatePayload {
@@ -366,7 +378,7 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, transportAccountId } = data;
+    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId } = data;
     // #452: a retention-emptied terminal intent keeps its row, hash and state
     // but loses text/sticker/template content. The marker is the only thing
     // that relaxes payload validation, and only in the emptying direction:
@@ -398,6 +410,7 @@ export class SendLedger {
         (replyToMessageId !== undefined && typeof replyToMessageId !== 'string') ||
         (simulatedDelayMs !== undefined && typeof simulatedDelayMs !== 'number') ||
         (recipientBinding !== undefined && !isRecipientBinding(recipientBinding)) ||
+        (interactiveFallback !== undefined && (actionKind !== 'text' || !isInteractiveFallback(interactiveFallback))) ||
         (template !== undefined && !isTemplate(template)) ||
         (templateEligibility !== undefined && !isTemplateEligibility(templateEligibility)) ||
         (sourceKind === 'team' ? !isTeamSendProvenance(team) : team !== undefined)) {
@@ -417,6 +430,7 @@ export class SendLedger {
       replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility,
       ...(validatedInteractive?.ok && typeof transportAccountId === 'string'
         ? { interactive: validatedInteractive.value, transportAccountId } : {}),
+      ...(isInteractiveFallback(interactiveFallback) ? { interactiveFallback } : {}),
       ...(typeof answeredIngress === 'number' ? { answeredIngress } : {}),
       ...(isTeamSendProvenance(team) ? { team } : {}),
       policyRevision: readNumber(row, 'policy_revision'),
@@ -446,7 +460,17 @@ export class SendLedger {
    * Consume only a currently bound, accepted native prompt. Caller supplies the
    * current verified recipient from signed ingress, never a user-provided binding.
    */
-  consumeInteractiveReply(input: InteractiveReplyInput, record?: (selection: InteractiveSelection) => void): InteractiveSelection | undefined {
+  consumeInteractiveReply(
+    input: InteractiveReplyInput,
+    record?: (selection: InteractiveSelection) => void,
+    /**
+     * #492: observes the resolved selection once a prompt candidate was
+     * found — matched (after the claim + record persist) or rejected with
+     * its resolver status (stale/expired/unknown). Binding mismatches and
+     * malformed inputs never reach it.
+     */
+    onSelection?: (selection: InteractiveSelection) => void,
+  ): InteractiveSelection | undefined {
     const { recipient, nativePromptId, transportAccountId, providerTimestamp, receivedAt, tap } = input;
     if (!nativePromptId || !/^\d{5,20}$/.test(transportAccountId) ||
         !Number.isSafeInteger(providerTimestamp) || !Number.isSafeInteger(receivedAt) ||
@@ -465,7 +489,16 @@ export class SendLedger {
         LIMIT 2
       `).all(recipient.jid, transportAccountId, recipient.brandId, nativePromptId).map(readRow);
       const row = candidates[0];
-      if (!row || candidates.length !== 1 || row.interactive_consumed_at !== null) return undefined;
+      if (!row || candidates.length !== 1) return undefined;
+      if (row.interactive_consumed_at !== null) {
+        // The prompt already produced its one deterministic intent.
+        onSelection?.({
+          status: 'stale_prompt', tapKind: tap.tapKind, selectedId: tap.selectedId,
+          selectedTitle: tap.selectedTitle, promptMessageId: nativePromptId,
+          promptIntentId: readText(row, 'id'),
+        });
+        return undefined;
+      }
       const intent = this.rowToIntent(row);
       const bound = intent.recipientBinding;
       const acceptedAt = row.accepted_at;
@@ -482,16 +515,27 @@ export class SendLedger {
           AND a.outcome='accepted' AND a.network_started_at IS NOT NULL AND a.finished_at >= ?
         LIMIT 1
       `).get(recipient.jid, intent.id, transportAccountId, recipient.brandId, acceptedAt);
-      if (newer) return undefined;
+      if (newer) {
+        onSelection?.({
+          status: 'stale_prompt', tapKind: tap.tapKind, selectedId: tap.selectedId,
+          selectedTitle: tap.selectedTitle, promptMessageId: nativePromptId,
+          promptIntentId: intent.id,
+        });
+        return undefined;
+      }
       const selection = resolveInteractiveTap({
         tap, prompt: { intentId: intent.id, nativeMessageId: nativePromptId, payload: intent.interactive,
           sentAtMs: acceptedAt, isLatest: true }, contextMessageId: nativePromptId, nowMs: receivedAt
       });
-      if (selection.status !== 'matched') return undefined;
+      if (selection.status !== 'matched') {
+        onSelection?.(selection);
+        return undefined;
+      }
       const claim = this.db.prepare('UPDATE send_intents SET interactive_consumed_at=? WHERE id=? AND interactive_consumed_at IS NULL')
         .run(receivedAt, intent.id);
       if (claim.changes !== 1) return undefined;
       record?.(selection);
+      onSelection?.(selection);
       return selection;
     });
   }
@@ -543,6 +587,10 @@ export class SendLedger {
     } else if (input.interactive !== undefined || input.transportAccountId !== undefined) {
       throw new Error('Interactive data requires an interactive intent');
     }
+    if (input.interactiveFallback !== undefined &&
+        (input.actionKind !== 'text' || !isInteractiveFallback(input.interactiveFallback))) {
+      throw new Error('Interactive fallback marker requires a text intent with a valid prompt shape');
+    }
     if (!Number.isSafeInteger(input.sourceRevision) || !Number.isSafeInteger(input.policyRevision)) {
       throw new Error('Invalid send intent revision');
     }
@@ -562,6 +610,7 @@ export class SendLedger {
         answeredIngress: input.answeredIngress,
         recipientBinding: input.recipientBinding,
         ...(interactiveResult?.ok ? { interactive: interactiveResult.value, transportAccountId: input.transportAccountId } : {}),
+        ...(input.interactiveFallback ? { interactiveFallback: input.interactiveFallback } : {}),
         template: input.template,
         templateEligibility: input.templateEligibility,
         team: input.team

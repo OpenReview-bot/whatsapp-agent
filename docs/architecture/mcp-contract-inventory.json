@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 135,
-      "toolListJsonBytes": 57534,
+      "count": 137,
+      "toolListJsonBytes": 60006,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -134,6 +134,7 @@
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
+        "whatsapp_test_webhook",
         "whatsapp_tick_broadcast_followups",
         "whatsapp_toggle_automation",
         "whatsapp_trigger_reflection",
@@ -144,6 +145,7 @@
         "whatsapp_update_quick_reply",
         "whatsapp_update_sales_config",
         "whatsapp_update_sales_deal",
+        "whatsapp_update_webhook_events",
         "whatsapp_upsert_sales_product"
       ]
     },
@@ -154,7 +156,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 67,
-      "toolListJsonBytes": 24345,
+      "toolListJsonBytes": 24399,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -248,8 +250,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 136,
-      "toolListJsonBytes": 58167,
+      "count": 138,
+      "toolListJsonBytes": 60639,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -376,6 +378,7 @@
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
+        "whatsapp_test_webhook",
         "whatsapp_tick_broadcast_followups",
         "whatsapp_toggle_automation",
         "whatsapp_trigger_reflection",
@@ -386,6 +389,7 @@
         "whatsapp_update_quick_reply",
         "whatsapp_update_sales_config",
         "whatsapp_update_sales_deal",
+        "whatsapp_update_webhook_events",
         "whatsapp_upsert_sales_product"
       ]
     },
@@ -397,8 +401,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 136,
-      "toolListJsonBytes": 58167,
+      "count": 138,
+      "toolListJsonBytes": 60639,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -525,6 +529,7 @@
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
+        "whatsapp_test_webhook",
         "whatsapp_tick_broadcast_followups",
         "whatsapp_toggle_automation",
         "whatsapp_trigger_reflection",
@@ -535,6 +540,7 @@
         "whatsapp_update_quick_reply",
         "whatsapp_update_sales_config",
         "whatsapp_update_sales_deal",
+        "whatsapp_update_webhook_events",
         "whatsapp_upsert_sales_product"
       ]
     },
@@ -544,8 +550,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 135,
-      "toolListJsonBytes": 57534,
+      "count": 137,
+      "toolListJsonBytes": 60006,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -671,6 +677,7 @@
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
+        "whatsapp_test_webhook",
         "whatsapp_tick_broadcast_followups",
         "whatsapp_toggle_automation",
         "whatsapp_trigger_reflection",
@@ -681,6 +688,7 @@
         "whatsapp_update_quick_reply",
         "whatsapp_update_sales_config",
         "whatsapp_update_sales_deal",
+        "whatsapp_update_webhook_events",
         "whatsapp_upsert_sales_product"
       ]
     },
@@ -690,8 +698,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 135,
-      "toolListJsonBytes": 57534,
+      "count": 137,
+      "toolListJsonBytes": 60006,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -817,6 +825,7 @@
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
+        "whatsapp_test_webhook",
         "whatsapp_tick_broadcast_followups",
         "whatsapp_toggle_automation",
         "whatsapp_trigger_reflection",
@@ -827,6 +836,7 @@
         "whatsapp_update_quick_reply",
         "whatsapp_update_sales_config",
         "whatsapp_update_sales_deal",
+        "whatsapp_update_webhook_events",
         "whatsapp_upsert_sales_product"
       ]
     }
@@ -2104,7 +2114,7 @@
       },
       "schema": {
         "name": "whatsapp_create_webhook",
-        "description": "Register a new CRM outbound webhook endpoint (returns signing secret once on creation).",
+        "description": "Register a new CRM outbound webhook endpoint subscribed to catalog events (returns signing secret once on creation). Deliveries carry the versioned catalog envelope; the durable outbox retries with a ladder and circuit-breaker.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2115,9 +2125,30 @@
             "events": {
               "type": "array",
               "items": {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "message.received",
+                  "message.sent",
+                  "contact.created",
+                  "contact.stage_changed",
+                  "contact.tagged",
+                  "automation.triggered",
+                  "conversation.status_changed",
+                  "conversation.assigned",
+                  "conversation.reopened",
+                  "connection.state_changed",
+                  "connection.qr_updated",
+                  "message.receipt_updated",
+                  "message.status_changed",
+                  "template.status_changed",
+                  "interactive.prompt_sent",
+                  "interactive.selection_matched",
+                  "interactive.selection_rejected",
+                  "presence.updated",
+                  "call.received"
+                ]
               },
-              "description": "Subscribed webhook event names"
+              "description": "Subscribed catalog event names (see whatsapp_list_webhooks catalog for descriptions and payload fields)"
             }
           },
           "required": [
@@ -4408,7 +4439,7 @@
       },
       "schema": {
         "name": "whatsapp_list_webhooks",
-        "description": "List configured CRM outbound webhook endpoints.",
+        "description": "List configured CRM outbound webhook endpoints and the transport event catalog they can subscribe to.",
         "inputSchema": {
           "type": "object",
           "properties": {}
@@ -6253,6 +6284,69 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_test_webhook",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_test_webhook",
+        "description": "Send a test delivery to a CRM webhook endpoint: a catalog sample in the real versioned envelope when `event` is given, otherwise the legacy webhook.test probe.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Webhook ID"
+            },
+            "event": {
+              "type": "string",
+              "enum": [
+                "message.received",
+                "message.sent",
+                "contact.created",
+                "contact.stage_changed",
+                "contact.tagged",
+                "automation.triggered",
+                "conversation.status_changed",
+                "conversation.assigned",
+                "conversation.reopened",
+                "connection.state_changed",
+                "connection.qr_updated",
+                "message.receipt_updated",
+                "message.status_changed",
+                "template.status_changed",
+                "interactive.prompt_sent",
+                "interactive.selection_matched",
+                "interactive.selection_rejected",
+                "presence.updated",
+                "call.received"
+              ],
+              "description": "Optional catalog event to sample"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_tick_broadcast_followups",
       "source": {
         "path": "src/mcp/tools/broadcasts.ts",
@@ -6746,6 +6840,73 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_update_webhook_events",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_update_webhook_events",
+        "description": "Replace the catalog event subscriptions of a CRM outbound webhook endpoint.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Webhook ID"
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "message.received",
+                  "message.sent",
+                  "contact.created",
+                  "contact.stage_changed",
+                  "contact.tagged",
+                  "automation.triggered",
+                  "conversation.status_changed",
+                  "conversation.assigned",
+                  "conversation.reopened",
+                  "connection.state_changed",
+                  "connection.qr_updated",
+                  "message.receipt_updated",
+                  "message.status_changed",
+                  "template.status_changed",
+                  "interactive.prompt_sent",
+                  "interactive.selection_matched",
+                  "interactive.selection_rejected",
+                  "presence.updated",
+                  "call.received"
+                ]
+              },
+              "description": "New subscribed catalog event names"
+            }
+          },
+          "required": [
+            "id",
+            "events"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_upsert_sales_product",
       "source": {
         "path": "src/mcp/tools/sales.ts",
@@ -6960,6 +7121,7 @@
       "whatsapp_sync_meta_templates",
       "whatsapp_task_switch",
       "whatsapp_team_consensus",
+      "whatsapp_test_webhook",
       "whatsapp_tick_broadcast_followups",
       "whatsapp_toggle_automation",
       "whatsapp_trigger_reflection",
@@ -6970,6 +7132,7 @@
       "whatsapp_update_quick_reply",
       "whatsapp_update_sales_config",
       "whatsapp_update_sales_deal",
+      "whatsapp_update_webhook_events",
       "whatsapp_upsert_sales_product"
     ],
     "unclassifiedEffectSemantics": [
@@ -7018,6 +7181,7 @@
       "whatsapp_sync_meta_templates",
       "whatsapp_task_switch",
       "whatsapp_team_consensus",
+      "whatsapp_test_webhook",
       "whatsapp_tick_broadcast_followups",
       "whatsapp_toggle_automation",
       "whatsapp_trigger_reflection",
@@ -7028,6 +7192,7 @@
       "whatsapp_update_quick_reply",
       "whatsapp_update_sales_config",
       "whatsapp_update_sales_deal",
+      "whatsapp_update_webhook_events",
       "whatsapp_upsert_sales_product"
     ],
     "advertisedWithoutReferencedOptionalService": [

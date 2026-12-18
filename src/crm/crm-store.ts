@@ -34,6 +34,15 @@ import type {
   WebhookEventName,
 } from './types';
 import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
+import {
+  buildCatalogEnvelope,
+  isCatalogEnvelope,
+  isCatalogEvent,
+  validateCatalogData,
+  type CatalogEnvelope,
+  type CatalogSource,
+} from '../domain/event-catalog';
+import { hashChatId, logEvent } from '../observability/safe-log';
 
 function parseJsonUnknown(raw: string | null | undefined): unknown {
   if (!raw) return undefined;
@@ -176,6 +185,13 @@ export class CrmStore {
    * persisted in `crm_webhook_alerts` whether or not a sink is set.
    */
   onWebhookAlert: ((alert: WebhookAlert) => void) | undefined;
+
+  /**
+   * #492 SSE parity sink: invoked once per catalog emission with the same
+   * versioned envelope the outbox stores. Deferred to a microtask so an
+   * emission inside a lifecycle transaction never announces before commit.
+   */
+  onCatalogEvent: ((envelope: CatalogEnvelope) => void) | undefined;
 
   constructor(
     private readonly db: Database,
@@ -852,6 +868,15 @@ export class CrmStore {
     };
   }
 
+  /** #492: replace an endpoint's catalog subscriptions in place. */
+  updateWebhookEvents(id: string, events: WebhookEventName[]): WebhookEndpoint | null {
+    const res = this.db
+      .query(`UPDATE crm_webhook_endpoints SET events_json = ? WHERE brand_id = ? AND id = ?`)
+      .run(JSON.stringify(events), this.brandId, id);
+    if (res.changes === 0) return null;
+    return this.getWebhook(id);
+  }
+
   deleteWebhook(id: string): boolean {
     const tx = this.db.transaction(() => {
       this.db.query(`DELETE FROM crm_webhook_deliveries WHERE brand_id = ? AND endpoint_id = ?`).run(this.brandId, id);
@@ -931,15 +956,38 @@ export class CrmStore {
   enqueueWebhookEvent(
     event: string,
     payload: Record<string, unknown>,
-    { endpointId, now = Date.now() }: { endpointId?: string; now?: number } = {},
+    { endpointId, now = Date.now(), source = 'crm' }: { endpointId?: string; now?: number; source?: CatalogSource } = {},
   ): WebhookDeliveryLog[] {
+    // #492: catalog events are wrapped once, here at the outbox choke
+    // point, so every existing emitter (CRM routes, conversation
+    // lifecycle, automations) ships the versioned envelope without
+    // changing its legacy payload fields. Non-catalog events (the
+    // `webhook.test` probe, automation `fire_webhook` customs) pass
+    // through untouched. Malformed catalog data fails closed.
+    let envelope: CatalogEnvelope | undefined;
+    if (isCatalogEvent(event)) {
+      if (isCatalogEnvelope(payload) && payload.event === event) {
+        envelope = payload;
+      } else {
+        const validation = validateCatalogData(event, payload);
+        if (!validation.ok) {
+          logEvent('warn', 'catalog_event_invalid', {
+            event, field: validation.field,
+            ...(typeof payload.chatId === 'string' ? { chat: hashChatId(payload.chatId) } : {}),
+          });
+          return [];
+        }
+        envelope = buildCatalogEnvelope(event, payload, { source, occurredAtMs: now });
+      }
+    }
+    const storedPayload: Record<string, unknown> = envelope ?? payload;
     const rows = this.db
       .query<Record<string, unknown>, [string]>(
         `SELECT id, events_json FROM crm_webhook_endpoints WHERE brand_id = ? AND enabled = 1 LIMIT 50`,
       )
       .all(this.brandId);
-    const payloadJson = JSON.stringify(payload);
-    const chatId = typeof payload.chatId === 'string' ? payload.chatId : null;
+    const payloadJson = JSON.stringify(storedPayload);
+    const chatId = typeof storedPayload.chatId === 'string' ? storedPayload.chatId : null;
     const insert = this.db.query(
       `INSERT INTO crm_webhook_deliveries(id, brand_id, endpoint_id, event, status_code, ok, error, duration_ms, created_at, payload_json, chat_id, attempt_count, next_attempt_at, state, enqueued_at, updated_at)
        VALUES(?, ?, ?, ?, NULL, 0, NULL, 0, ?, ?, ?, 0, ?, 'pending', ?, ?)`,
@@ -962,12 +1010,25 @@ export class CrmStore {
           state: 'pending',
           attemptCount: 0,
           nextAttemptAt: now,
-          payload,
+          payload: storedPayload,
           updatedAt: now,
         });
       }
     });
     tx();
+    if (envelope) {
+      const sink = this.onCatalogEvent;
+      if (sink) {
+        const delivered = envelope;
+        queueMicrotask(() => {
+          try {
+            sink(delivered);
+          } catch {
+            // An SSE parity sink must never break delivery bookkeeping.
+          }
+        });
+      }
+    }
     return logs;
   }
 
@@ -1305,9 +1366,9 @@ export class CrmStore {
   async dispatchWebhookEvent(
     event: string,
     payload: Record<string, unknown>,
-    { endpointId, fetchImpl, lookupImpl, senderImpl, now, random }: { endpointId?: string; fetchImpl?: typeof fetch; lookupImpl?: WebhookDnsLookup; senderImpl?: GuardedSender; now?: number; random?: () => number } = {},
+    { endpointId, fetchImpl, lookupImpl, senderImpl, now, random, source }: { endpointId?: string; fetchImpl?: typeof fetch; lookupImpl?: WebhookDnsLookup; senderImpl?: GuardedSender; now?: number; random?: () => number; source?: CatalogSource } = {},
   ): Promise<WebhookDeliveryLog[]> {
-    const queued = this.enqueueWebhookEvent(event, payload, { endpointId, now });
+    const queued = this.enqueueWebhookEvent(event, payload, { endpointId, now, source });
     if (queued.length === 0) return [];
     await this.drainDueWebhookDeliveries({
       now,

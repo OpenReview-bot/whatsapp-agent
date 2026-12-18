@@ -1,4 +1,5 @@
-import { renderInteractiveFallbackText, renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
+import { interactiveChoices, renderInteractiveFallbackText, renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
+import { mapInteractivePromptSent } from './event-catalog';
 import { decodeStickerBase64 } from '../agent/media-bounds';
 import { randomUUID } from 'node:crypto';
 import type { TeamDeliveryVerifier } from '../agent/team-coordinator/delivery';
@@ -246,6 +247,12 @@ export class SendIntentService {
       actionKind: 'text',
       text: fallbackText,
       interactive: undefined,
+      // #492: durable marker so the numbered prompt emits its lifecycle
+      // event on acceptance, across retries and restarts.
+      interactiveFallback: {
+        kind: validated.value.kind,
+        choiceCount: interactiveChoices(validated.value).length,
+      },
     }));
     if (created) this.observeCreated(intent);
     const res = await this.dispatch(intent.id);
@@ -265,6 +272,25 @@ export class SendIntentService {
     }));
     if (created) this.observeCreated(intent);
     return this.dispatch(intent.id);
+  }
+
+  private emitPromptSent(
+    accepted: SendIntent,
+    deliveryMode: 'native' | 'numbered',
+    promptKind: 'buttons' | 'list',
+    choiceCount: number,
+    source: 'meta-cloud' | 'baileys',
+  ): void {
+    try {
+      const emission = mapInteractivePromptSent({
+        chatId: accepted.chatId, promptIntentId: accepted.id,
+        promptMessageId: accepted.nativeMessageId, deliveryMode, promptKind,
+        choiceCount, state: accepted.state,
+      });
+      this.options.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source });
+    } catch (err) {
+      logEvent('warn', 'catalog_event_emit_failed', { event: 'interactive.prompt_sent', error: describeError(err) });
+    }
   }
 
   private requireIntent(id: string): SendIntent {
@@ -574,6 +600,13 @@ export class SendIntentService {
       const accepted = ledger.accepted(intent.id, attempt.id, sent.messageId);
       if (!accepted) throw new Error('Send attempt state changed before acceptance could be persisted');
       this.observeStage(accepted, 'accepted', 'ok');
+      // #492: an accepted interactive prompt (native or numbered fallback)
+      // is a catalog lifecycle event, emitted once at acceptance.
+      if (accepted.actionKind === 'interactive' && accepted.interactive) {
+        this.emitPromptSent(accepted, 'native', accepted.interactive.kind, interactiveChoices(accepted.interactive).length, 'meta-cloud');
+      } else if (accepted.interactiveFallback) {
+        this.emitPromptSent(accepted, 'numbered', accepted.interactiveFallback.kind, accepted.interactiveFallback.choiceCount, 'baileys');
+      }
       if (accepted.sourceKind === 'draft') this.options.memoryStore.updateDraftStatus(draftIdOf(accepted.sourceId), 'sent');
       if (accepted.actionKind === 'reaction' && accepted.replyToMessageId) {
         this.options.memoryStore.addReaction(accepted.chatId, accepted.replyToMessageId, accepted.text);
