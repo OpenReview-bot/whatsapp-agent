@@ -4,7 +4,9 @@ import {
   canonicalizePhoneDigits,
   normalizePhoneToChatId,
   phoneVariantChatIds,
+  resolveDefaultCallingCode,
 } from '../../src/crm/phone';
+import { configuredCallingCode, normalizeCrmAddress } from '../../src/crm/phone-normalization';
 import { MemoryStore } from '../../src/domain/memory-store';
 import { ModeratorAgent } from '../../src/ai/moderator-agent';
 import { createApiServer } from '../../src/server/api';
@@ -173,5 +175,91 @@ describe('phone normalization (#414)', () => {
     expect(createRes.status).toBe(201);
     expect(store.getDossier('201098765432@s.whatsapp.net')?.name).toBe('New Local');
     expect(store.listDossiers()).toHaveLength(2);
+  });
+
+  test('phoneVariantChatIds includes @c.us variants and resolveDefaultCallingCode rejects >3 digits', () => {
+    const variants = phoneVariantChatIds('01012345678');
+    expect(variants).toContain('201012345678@c.us');
+    expect(variants).toContain('01012345678@c.us');
+    expect(resolveDefaultCallingCode({ defaultCallingCode: '1234' })).toBe('20');
+    expect(resolveDefaultCallingCode({ defaultCallingCode: '44' })).toBe('44');
+  });
+
+  test('CSV import resolves repeated legacy-variant rows to the existing legacy chatId and surfaces coexisting variants', async () => {
+    const store = createTestStore();
+    store.saveDossier({
+      chatId: '201012345678@c.us',
+      name: 'Legacy C.US',
+      stage: 'lead',
+      facts: [],
+      commitments: [],
+      updatedAt: 1,
+    });
+    const app = createTestApp(store);
+    const res = await app.request('/api/crm/contacts/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        csv: 'phone,name\n01012345678,First\n+201012345678,Second',
+      }),
+    });
+    expect(res.status).toBe(200);
+    const body = await readJsonObject(res);
+    expect(body.imported).toBe(0);
+    expect(body.possibleDuplicates).toEqual([
+      { chatId: '201012345678@s.whatsapp.net', phone: '+201012345678', existingChatId: '201012345678@c.us', reason: 'variant_chat_id' },
+      { chatId: '201012345678@s.whatsapp.net', phone: '+201012345678', existingChatId: '201012345678@c.us', reason: 'in_file' },
+    ]);
+  });
+});
+
+describe('CRM phone identity', () => {
+  test('normalizes international prefixes and equivalent phone JIDs to one contact', () => {
+    const expected = { chatId: '201001234567@s.whatsapp.net', phone: '+201001234567' };
+    for (const input of ['+20 100 123 4567', '00201001234567', '201001234567@c.us', '00201001234567@s.whatsapp.net']) {
+      expect(normalizePhoneToChatId(input)).toEqual(expected);
+    }
+  });
+
+  test('local trunk numbers follow a validated configured calling code', () => {
+    expect(configuredCallingCode({})).toBe('20');
+    expect(configuredCallingCode({ WHATSAPP_DEFAULT_CALLING_CODE: '0044' })).toBeNull();
+    expect(normalizeCrmAddress('07123456789', '0044')).toBeNull();
+    expect(normalizeCrmAddress('00447123456789', '0044')).toEqual({ chatId: '447123456789@s.whatsapp.net', phone: '+447123456789' });
+    expect(normalizeCrmAddress('07123456789', '44')).toEqual({ chatId: '447123456789@s.whatsapp.net', phone: '+447123456789' });
+  });
+
+  test('Arabic and full-width digits are accepted only for user-entered phone numbers', () => {
+    const expected = { chatId: '201001234567@s.whatsapp.net', phone: '+201001234567' };
+    for (const raw of ['٠١٠٠ ١٢٣ ٤٥٦٧', '۰۰۲۰۱۰۰۱۲۳۴۵۶۷', '+２０ １００ １２３ ４５６７']) {
+      expect(normalizeCrmAddress(raw, '20')).toEqual(expected);
+    }
+    expect(normalizeCrmAddress('٢٠١٠٠١٢٣٤٥٦٧@lid', '20')).toBeNull();
+    expect(normalizeCrmAddress('+٢٠١٠٠١٢٣٤٥٦٧ تحويلة ٢', '20')).toBeNull();
+  });
+
+  test('rejects international optional-trunk notation instead of adding a digit to a recipient', () => {
+    expect(normalizeCrmAddress('+20 (0)100 123 4567', '20')).toBeNull();
+    expect(normalizeCrmAddress('0039 (0)6 6982', '20')).toBeNull();
+    expect(normalizeCrmAddress('+39 06 6982', '20')).toEqual({ chatId: '39066982@s.whatsapp.net', phone: '+39066982' });
+  });
+
+  test('opaque WhatsApp identities keep their exact address without a phone number', () => {
+    for (const chatId of ['201001234567@lid', '201001234567-42@g.us']) {
+      expect(normalizePhoneToChatId(chatId)).toEqual({ chatId });
+    }
+  });
+
+  test('invalid text or unsupported addresses are not assigned to a contact', () => {
+    for (const input of ['not a number +201001234567', '+0201001234567', '201001234567@other.invalid']) {
+      expect(normalizePhoneToChatId(input)).toBeNull();
+    }
+  });
+
+  test('CSV retains opaque addresses separately from phone contacts', () => {
+    const csv = 'chat_id,name\n201001234567@lid,Linked identity\n00201001234567,Phone identity\n';
+    expect(parseContactsCsv(csv).rows.map(row => [row.chatId, row.phone])).toEqual([
+      ['201001234567@lid', undefined], ['201001234567@s.whatsapp.net', '+201001234567']
+    ]);
   });
 });

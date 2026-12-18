@@ -1,5 +1,6 @@
+import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
-import type { ChatMessage, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
+import type { ChatMessage, ChatSummary, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
 const BASE_URL = '/api';
@@ -100,6 +101,97 @@ export interface SalesCatalogItemDto {
   stockCount: number;
   benefits: string[];
   anchorPriceCents?: number;
+  externalId?: string;
+  imageUrls?: string[];
+  source?: 'manual' | 'feed' | 'store';
+  syncedAt?: number;
+  presentationText?: string;
+}
+
+export interface CatalogFeedSourceDto {
+  id: string;
+  brandId: string;
+  name: string;
+  url?: string;
+  format: 'json' | 'csv' | 'xml' | 'auto';
+  mapping: Record<string, string>;
+  currency: string;
+  priceSwingThresholdPct: number;
+  syncIntervalMinutes: number;
+  enabled: boolean;
+  lastSyncAt?: number;
+  lastSyncStatus?: 'planned' | 'applied' | 'failed';
+}
+
+export interface FeedPlanSummaryDto {
+  added: number;
+  changed: number;
+  retired: number;
+  unchanged: number;
+  rejected: number;
+  swingsHeld: number;
+}
+
+export interface FeedPlanChangeDto {
+  sku: string;
+  externalId: string;
+  kind: 'added' | 'changed' | 'retired' | 'unchanged';
+  before?: { priceCents: number; stockCount: number; name: string };
+  after?: SalesCatalogItemDto;
+  priceSwingPct?: number | null;
+  swingHeld?: boolean;
+}
+
+export interface FeedPlanDto {
+  sourceId: string;
+  generatedAt: number;
+  totalRows: number;
+  changes: FeedPlanChangeDto[];
+  rejections: Array<{ rowIndex: number; externalId?: string; reason: string }>;
+  warnings: Array<{ rowIndex: number; externalId?: string; reason: string }>;
+  summary: FeedPlanSummaryDto;
+}
+
+export interface CatalogSyncHealthDto {
+  sources: Array<{
+    source: CatalogFeedSourceDto;
+    activeItems: number;
+    retiredItems: number;
+    staleItems: number;
+  }>;
+  totalStaleItems: number;
+  totalRetiredItems: number;
+}
+
+export interface SalesOrderDto {
+  id: string;
+  provider: string;
+  externalId: string;
+  chatId?: string;
+  phone?: string;
+  customerName?: string;
+  status: string;
+  totalCents: number;
+  currency: string;
+  items: Array<{ sku?: string; name: string; qty: number; priceCents: number }>;
+  parked: boolean;
+  parkedReason?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StoreConnectionDto {
+  id: string;
+  provider: string;
+  enabled: boolean;
+  createdAt: number;
+}
+
+export interface SalesQualificationDto {
+  budget?: string;
+  authority?: string;
+  need?: string;
+  timeline?: string;
 }
 
 export interface SalesDealDto {
@@ -113,8 +205,25 @@ export interface SalesDealDto {
   quotedTotalCents?: number;
   discountAppliedPct: number;
   nextBestAction: string;
+  qualification?: SalesQualificationDto;
+  qualified?: boolean;
   turnCount: number;
   lastUpdatedAt: number;
+  valueCents?: number;
+  currency?: string;
+  expectedCloseAt?: number;
+  stageEnteredAt: number;
+  createdAt: number;
+  lostReason?: string;
+  lostFromStage?: string;
+  wonReason?: string;
+  outcomeAt?: number;
+  nextActionDueAt?: number;
+  nextActionState: string;
+  recurringValueCents?: number;
+  recurringPeriod?: string;
+  probabilityPct?: number;
+  quoteExpiresAt?: number;
 }
 
 export interface SalesPipelineMetricsDto {
@@ -122,6 +231,67 @@ export interface SalesPipelineMetricsDto {
   avgIntentScore: number;
   totalQuotedCents: number;
   byStage: Record<string, number>;
+  qualifiedDeals?: number;
+  qualificationRate?: number;
+  openDeals: number;
+  atRiskCount: number;
+  weightedCentsByCurrency: Record<string, number>;
+}
+
+export interface CurrencyForecastDto {
+  currency: string;
+  openDeals: number;
+  openValueCents: number;
+  weightedCents: number;
+  recurringMonthlyCents: number;
+  recurringWeightedMonthlyCents: number;
+  buckets: { month: string; deals: number; valueCents: number; weightedCents: number; recurringMonthlyCents: number; recurringWeightedMonthlyCents: number }[];
+  semProbabilidade: { deals: number; valueCents: number };
+  semData: { deals: number; valueCents: number; weightedCents: number };
+  semValor: { deals: number };
+  goal?: { goalCents: number; wonThisMonthCents: number; forecastThisMonthWeightedCents: number; progressPct: number };
+}
+
+export interface PipelineSettingsDto {
+  brandId: string;
+  stageProbabilities: Record<string, number>;
+  probabilitySource: 'stage' | 'intent_when_present';
+  calibrationWindowDays: number;
+  calibrationSampleFloor: number;
+  coolingDays: Record<string, number>;
+  monthlyGoalCents?: number;
+  monthlyGoalCurrency?: string;
+  quoteValidityDays: number;
+  stageChecklists: Record<string, string[]>;
+  updatedAt: number;
+}
+
+export interface LossReasonDto { code: string; category: string; label: string; active: boolean }
+
+export interface NextActionProposalDto {
+  id: number;
+  seq: number;
+  brandId: string;
+  chatId: string | null;
+  kind: 'next_action' | 'loss_confirmation';
+  text: string;
+  dueAt?: number;
+  proposedReason?: string;
+  status: string;
+  inboxReason?: string;
+  actor: string;
+  createdAt: number;
+}
+
+export interface PipelineIntelligenceDto {
+  forecast: { generatedAt: number; currencies: CurrencyForecastDto[]; warnings: string[] };
+  calibration: { stage: string; sampleSize: number; wins: number; winRatePct: number | null; currentPct: number | null; suggestedPct: number | null; suppressed: boolean }[];
+  intentCalibration: { deciles: { decile: number; rangeLabel: string; sampleSize: number; wins: number; actualRatePct: number | null; expectedMidpointPct: number; drift: boolean }[]; driftFlagged: boolean; sampleSize: number };
+  losses: { reason: string; category: string; lostFromStage: string; currency: string; deals: number; valueCents: number }[];
+  atRisk: { chatId: string; stage: string; risks: { code: string; days: number; severity: string }[]; severityScore: number }[];
+  settings: PipelineSettingsDto;
+  lossReasons: LossReasonDto[];
+  inbox: NextActionProposalDto[];
 }
 
 export interface SalesSimulationDto {
@@ -165,6 +335,61 @@ export const salesAgentApi = {
   },
   simulate(scope: BrandScope, text: string) {
     return brandRequest(scope, brandPath(scope, '/sales/simulate'), (v): v is SalesSimulationDto => isRecordObj(v) && isRecordObj(v.decision), 'POST', { text });
+  },
+  intelligence(scope: BrandScope) {
+    return brandRequest(scope, brandPath(scope, '/sales/pipeline/intelligence'), (v): v is PipelineIntelligenceDto => isRecordObj(v) && isRecordObj(v.forecast) && Array.isArray(v.atRisk));
+  },
+  savePipelineSettings(scope: BrandScope, patch: Partial<PipelineSettingsDto>) {
+    return brandRequest(scope, brandPath(scope, '/sales/pipeline/settings'), (v): v is { settings: PipelineSettingsDto } => isRecordObj(v) && isRecordObj(v.settings), 'PUT', patch);
+  },
+  updateDeal(scope: BrandScope, chatId: string, patch: Record<string, unknown>) {
+    return brandRequest(scope, brandPath(scope, '/sales/pipeline/' + encodeURIComponent(chatId)), (v): v is { deal: SalesDealDto } => isRecordObj(v) && isRecordObj(v.deal), 'PUT', patch);
+  },
+  confirmLost(scope: BrandScope, chatId: string, reason: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/pipeline/' + encodeURIComponent(chatId) + '/lost'), (v): v is { deal: SalesDealDto } => isRecordObj(v) && isRecordObj(v.deal), 'POST', { reason });
+  },
+  confirmWon(scope: BrandScope, chatId: string, wonReason?: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/pipeline/' + encodeURIComponent(chatId) + '/won'), (v): v is { deal: SalesDealDto } => isRecordObj(v) && isRecordObj(v.deal), 'POST', { wonReason });
+  },
+  reopenDeal(scope: BrandScope, chatId: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/pipeline/' + encodeURIComponent(chatId) + '/reopen'), (v): v is { deal: SalesDealDto } => isRecordObj(v) && isRecordObj(v.deal), 'POST', {});
+  },
+  resolveProposal(scope: BrandScope, proposalId: number, body: { chatId?: string; dismiss?: boolean }) {
+    return brandRequest(scope, brandPath(scope, '/sales/pipeline/next-actions/' + proposalId + '/resolve'), (v): v is { proposal: NextActionProposalDto } => isRecordObj(v) && isRecordObj(v.proposal), 'POST', body);
+  },
+  listFeedSources(scope: BrandScope) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources'), (v): v is { sources: CatalogFeedSourceDto[] } => isRecordObj(v) && Array.isArray(v.sources));
+  },
+  createFeedSource(scope: BrandScope, source: Partial<CatalogFeedSourceDto> & { name: string }) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources'), (v): v is { source: CatalogFeedSourceDto } => isRecordObj(v) && isRecordObj(v.source), 'POST', source);
+  },
+  updateFeedSource(scope: BrandScope, sourceId: string, patch: Partial<CatalogFeedSourceDto>) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources/' + encodeURIComponent(sourceId)), (v): v is { source: CatalogFeedSourceDto } => isRecordObj(v) && isRecordObj(v.source), 'PUT', patch);
+  },
+  deleteFeedSource(scope: BrandScope, sourceId: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources/' + encodeURIComponent(sourceId)), (v): v is { deleted: boolean } => isRecordObj(v) && v.deleted === true, 'DELETE');
+  },
+  planFeedSync(scope: BrandScope, sourceId: string, content?: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources/' + encodeURIComponent(sourceId) + '/plan'), (v): v is { plan: FeedPlanDto; applied: boolean; heldSwings: string[] } => isRecordObj(v) && isRecordObj(v.plan), 'POST', content ? { content } : {});
+  },
+  applyFeedSync(scope: BrandScope, sourceId: string, options: { content?: string; confirmSwings?: string[] } = {}) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources/' + encodeURIComponent(sourceId) + '/apply'), (v): v is { plan: FeedPlanDto; applied: boolean; heldSwings: string[] } => isRecordObj(v) && isRecordObj(v.plan), 'POST', options);
+  },
+  syncHealth(scope: BrandScope) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/sync-health'), (v): v is { health: CatalogSyncHealthDto; parkedOrders: number } => isRecordObj(v) && isRecordObj(v.health));
+  },
+  listStoreConnections(scope: BrandScope) {
+    return brandRequest(scope, brandPath(scope, '/sales/store/connections'), (v): v is { connections: StoreConnectionDto[] } => isRecordObj(v) && Array.isArray(v.connections));
+  },
+  createStoreConnection(scope: BrandScope, provider: string, secret: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/store/connections'), (v): v is { connection: StoreConnectionDto; webhookPath: string } => isRecordObj(v) && isRecordObj(v.connection), 'POST', { provider, secret });
+  },
+  listOrders(scope: BrandScope, parked?: boolean) {
+    const query = parked === undefined ? '' : `?parked=${parked ? '1' : '0'}`;
+    return brandRequest(scope, brandPath(scope, '/sales/orders' + query), (v): v is { orders: SalesOrderDto[]; parkedCount: number } => isRecordObj(v) && Array.isArray(v.orders));
+  },
+  assignOrder(scope: BrandScope, orderId: string, target: { chatId?: string; phone?: string }) {
+    return brandRequest(scope, brandPath(scope, '/sales/orders/' + encodeURIComponent(orderId) + '/assign'), (v): v is { order: SalesOrderDto } => isRecordObj(v) && isRecordObj(v.order), 'POST', target);
   },
 };
 
@@ -317,8 +542,14 @@ export const api = {
     return handleResponse(res, 'Failed to fetch runtime capabilities', responseContracts.capabilities);
   },
 
-  async listChats(): Promise<{ chats: ChatSummary[] }> {
-    const res = await fetch(`${BASE_URL}/chats`);
+  async listChats(filter?: { status?: ConversationStatus; assignee?: string; unassigned?: boolean; needsAttention?: boolean }): Promise<{ chats: ChatSummary[] }> {
+    const qs = new URLSearchParams();
+    if (filter?.status) qs.set('status', filter.status);
+    if (filter?.assignee) qs.set('assignee', filter.assignee);
+    if (filter?.unassigned) qs.set('unassigned', '1');
+    if (filter?.needsAttention) qs.set('needsAttention', '1');
+    const query = qs.toString();
+    const res = await fetch(`${BASE_URL}/chats${query ? `?${query}` : ''}`);
     return handleResponse(res, 'Failed to list chats', responseContracts.chats);
   },
 
@@ -334,6 +565,18 @@ export const api = {
       body: JSON.stringify({ text, replyToMessageId, clientMutationId: clientMutationId || crypto.randomUUID() })
     });
     return handleResponse(res, 'Failed to send message', responseContracts.sendMessage);
+  },
+
+  async sendInteractive(chatId: string, payload: InteractivePayload, mutationId: string) {
+    const validated = validateInteractivePayload(payload);
+    if (!validated.ok || !mutationId.trim()) throw new ApiError('Invalid interactive prompt', 400);
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/interactive`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': mutationId },
+      redirect: 'error',
+      body: JSON.stringify({ payload: validated.value })
+    });
+    return handleResponse(res, 'Failed to send interactive prompt', responseContracts.sendInteractive);
   },
 
   async retrySendIntent(intentId: string, clientMutationId: string): Promise<{ success: boolean; state: string; intentId: string }> {
@@ -361,6 +604,29 @@ export const api = {
       body: JSON.stringify({ mode })
     });
     return handleResponse(res, 'Failed to set chat mode', responseContracts.success);
+  },
+
+  async setConversationStatus(chatId: string, status: ConversationStatus): Promise<{ success: boolean }> {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status })
+    });
+    return handleResponse(res, 'Failed to set conversation status', responseContracts.success);
+  },
+
+  async setConversationAssignee(chatId: string, assignee: string | null): Promise<{ success: boolean }> {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/assignee`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ assignee })
+    });
+    return handleResponse(res, 'Failed to set conversation assignee', responseContracts.success);
+  },
+
+  async getConversationLifecycle(chatId: string): Promise<{ chat: ChatSummary; events: ConversationLifecycleEvent[] }> {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/lifecycle`);
+    return handleResponse(res, 'Failed to fetch conversation lifecycle', responseContracts.conversationLifecycle);
   },
 
   async sendReaction(chatId: string, messageId: string, emoji: string): Promise<{ success: boolean }> {
@@ -682,6 +948,16 @@ export const api = {
   async cancelBroadcast(id: string): Promise<{ campaign: BroadcastCampaignSummary }> {
     const res = await fetch(`${BASE_URL}/broadcasts/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
     return handleResponse(res, 'Failed to cancel broadcast', responseContracts.broadcastCampaign);
+  },
+
+  async listMetaTemplates(): Promise<{ templates: MetaTemplateSummary[]; sync: MetaTemplateSyncState | null }> {
+    const res = await fetch(`${BASE_URL}/broadcasts/templates`);
+    return handleResponse(res, 'Failed to load Meta templates', responseContracts.metaTemplates);
+  },
+
+  async syncMetaTemplates(): Promise<{ synced: number; complete: boolean; pages: number; templates: MetaTemplateSummary[]; sync: MetaTemplateSyncState | null }> {
+    const res = await fetch(`${BASE_URL}/broadcasts/templates/sync`, { method: 'POST' });
+    return handleResponse(res, 'Failed to sync Meta templates', responseContracts.metaTemplateSyncResult);
   },
 
   async exportFablePatch(params?: { name?: string; description?: string; tags?: string[] }): Promise<FablePatchDocumentDto> {

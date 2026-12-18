@@ -1,3 +1,5 @@
+import { isNativeChoiceReceipt } from '../../../src/domain/interactive-message';
+
 export type ResponseContract<T> = (value: unknown) => value is T;
 
 type ContractOutput<T> = T extends ResponseContract<infer Value> ? Value : never;
@@ -40,12 +42,71 @@ export const string: ResponseContract<string> = (value): value is string => type
 export const number: ResponseContract<number> = (value): value is number => typeof value === 'number' && Number.isFinite(value);
 export const boolean: ResponseContract<boolean> = (value): value is boolean => typeof value === 'boolean';
 const unknownElement: ResponseContract<unknown> = (_value: unknown): _value is unknown => true;
+const stringRecord: ResponseContract<Record<string, string>> = (value): value is Record<string, string> =>
+  record(value) && Object.values(value).every((entry) => typeof entry === 'string');
 const strings = array(string);
 const optionalString = optional(string);
 const optionalNumber = optional(number);
 
 const connectedUser = fields({ id: string, name: optionalString, phone: optionalString });
 const connectionState = oneOf('disconnected', 'connecting', 'qr_ready', 'pairing_code_ready', 'connected', 'failed');
+
+// #413: Meta phone quality + messaging tier with explicit freshness, or the
+// classified reason it is unavailable. Stale/pending/unavailable are named
+// states; the last quality/tier transition rides along for the operator.
+const metaPhoneHealth = fields({
+  qualityRating: optional(oneOf('GREEN', 'YELLOW', 'RED', 'UNKNOWN')),
+  messagingLimit: optional(nullable(fields({
+    kind: oneOf('tier', 'unlimited'),
+    perDay: optionalNumber,
+  }))),
+  messagingLimitState: optional(oneOf('reported', 'not_reported', 'unavailable')),
+  messagingLimitUnavailable: optional(fields({
+    classification: string,
+    summary: string,
+    nextAction: string,
+    code: optionalNumber,
+    fbtraceId: optionalString,
+  })),
+  displayPhoneNumber: optionalString,
+  state: optional(oneOf('fresh', 'stale', 'unavailable', 'pending')),
+  stale: optional(boolean),
+  fetchedAtMs: optionalNumber,
+  lastTransition: optional(fields({
+    atMs: number,
+    kinds: array(string),
+    severity: string,
+    summary: string,
+  })),
+  lastKnown: optional(fields({
+    qualityRating: oneOf('GREEN', 'YELLOW', 'RED', 'UNKNOWN'),
+    messagingLimit: nullable(fields({
+      kind: oneOf('tier', 'unlimited'),
+      perDay: optionalNumber,
+    })),
+  })),
+  unavailable: optional(boolean),
+  classification: optionalString,
+  nextAction: optionalString,
+  code: optionalNumber,
+  subcode: optionalNumber,
+  details: optionalString,
+  summary: optionalString,
+  fbtraceId: optionalString,
+});
+
+// #451: silent-dead session facts from the mute watchdog.
+const transportHealth = fields({
+  mute: boolean,
+  capability: oneOf('ack', 'webhook-silence', 'none'),
+  episodeAgeMs: number,
+  unackedCount: number,
+  transportFailureCount: number,
+  lastConfirmationAt: nullable(number),
+  stuckConnecting: boolean,
+  recycleAttemptsInWindow: number,
+  alertActive: boolean,
+});
 
 const pairingStatus = fields({
   state: connectionState,
@@ -55,12 +116,16 @@ const pairingStatus = fields({
   error: optionalString,
   pendingDraftsCount: number,
   updatedAt: number,
+  transportHealth: optional(transportHealth),
+  metaPhoneHealth: optional(metaPhoneHealth),
 });
 const disabledStatus = fields({
   state: oneOf('disabled'),
   transportMode: string,
   metaCloudConfigured: boolean,
   reason: string,
+  transportHealth: optional(transportHealth),
+  metaPhoneHealth: optional(metaPhoneHealth),
 });
 
 export function systemStatus(value: unknown): value is ReturnTypeFromStatus {
@@ -78,23 +143,40 @@ const chatMessage = fields({
   quotedMessage: optional(quotedMessage), reactions: optional(strings),
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')), sendIntentId: optionalString,
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
-  lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
+  lastAttemptAt: optionalNumber, nativeMessageId: optionalString, nativeChoice: optional(isNativeChoiceReceipt),
 });
 
 const chatSummary = fields({
   id: string, name: string, phoneNumber: optionalString, unreadCount: number, lastMessage: optionalString,
   lastTimestamp: optionalNumber, isGroup: boolean, agentMode: oneOf('autopilot', 'copilot', 'human'),
   avatarUrl: optionalString, groupPolicy: optional(oneOf('all', 'assist', 'mentions_only', 'off')),
+  conversationStatus: optional(oneOf('open', 'pending', 'resolved')), assignee: optionalString,
+  statusChangedAt: optionalNumber, resolvedAt: optionalNumber, reopenedAt: optionalNumber,
+  reopenCount: optionalNumber, lifecycleVersion: optionalNumber, firstInboundAt: optionalNumber,
+  firstResponseAt: optionalNumber, firstResponseKind: optional(oneOf('human', 'agent', 'unknown')),
+  firstHumanResponseAt: optionalNumber,
 });
 
 const modelRouting = fields({
   selectedModel: string, tier: oneOf('trivial', 'standard', 'complex'), confidence: number,
   routerLatencyMs: number, reason: string, bypassed: optional(boolean),
 });
+const automationStandDown = fields({
+  reason: oneOf('automation_already_replied', 'automation_dispatch_unknown'), outcome: oneOf('draft', 'suppressed'),
+  disposition: oneOf('dispatched', 'unknown'), ruleIds: strings,
+  dispatchedCount: number, failedCount: number, unknownCount: number,
+  heldDraftId: optionalString, expiresAt: optionalNumber, suppressedReaction: optional(boolean),
+  alreadyHeld: optional(boolean), handoffNote: string,
+});
+const draftHold = fields({
+  kind: oneOf('automation_standdown'), reason: oneOf('automation_already_replied', 'automation_dispatch_unknown'),
+  disposition: oneOf('dispatched', 'unknown'), ruleIds: strings, heldAt: number, handoffNote: string,
+});
+const claimGateTrace = fields({ claims: strings, unverified: strings, evidence: strings });
 const agentDecision = fields({
   action: oneOf('reply', 'draft', 'ignore', 'human', 'act'), intent: string, replyText: optionalString,
   reasoning: string, confidence: number, simulatedDelayMs: number, suggestedReaction: optionalString,
-  modelRouting: optional(modelRouting),
+  modelRouting: optional(modelRouting), automationStandDown: optional(automationStandDown), claimGate: optional(claimGateTrace),
 });
 const pendingToolCall = fields({
   namespacedName: string, serverName: string, toolName: string, args: record,
@@ -103,8 +185,9 @@ const pendingToolCall = fields({
 const agentDraft = fields({
   id: string, chatId: string, incomingMessageId: string, incomingText: string, proposedReply: string,
   sendAsVoiceNote: optional(boolean), reasoning: string, confidence: number,
-  status: oneOf('pending', 'approved', 'rejected', 'sent'), createdAt: number,
-  modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall),
+  status: oneOf('pending', 'approved', 'rejected', 'sent', 'expired'), createdAt: number,
+  expiresAt: optionalNumber, hold: optional(draftHold),
+  modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall), claimGate: optional(claimGateTrace),
 });
 const dossier = fields({
   chatId: string, name: string, phone: optionalString,
@@ -171,8 +254,25 @@ const broadcastContent = fields({
   mediaUrl: optionalString, mediaBase64: optionalString, mimeType: optionalString, fileName: optionalString,
   templateName: optionalString, templateLanguage: optionalString,
   templateHeaderMediaType: optional(oneOf('image', 'video', 'document')), templateHeaderMediaUrl: optionalString,
+  templateHeaderVariable: optional(fields({ source: oneOf('contact', 'explicit'), field: optionalString, name: optionalString })),
   templateButtons: optional(array(fields({ type: oneOf('url', 'quick_reply'), text: string, urlOrPayload: optionalString }))),
+  templateBody: optionalString,
+  templateVariables: optional(array(fields({ source: oneOf('contact', 'explicit'), field: optionalString, name: optionalString }))),
+  templateVariableValues: optional(stringRecord),
 });
+const metaTemplateSummary = fields({
+  name: string, language: string,
+  status: oneOf('approved', 'pending', 'rejected', 'paused', 'disabled', 'unknown'),
+  providerStatus: string, providerId: optionalString, category: optionalString,
+  qualityScore: optionalString, rejectedReason: optionalString,
+  bodyVariableCount: optionalNumber, headerFormat: optionalString, headerVariableCount: optionalNumber,
+  lastSyncedAt: number, missingSince: optionalNumber,
+  sendable: boolean, stale: boolean, blockReason: nullable(string),
+});
+const metaTemplateSync = nullable(fields({
+  lastSyncAt: number, lastSyncComplete: boolean, templateCount: number,
+  lastError: optionalString, lastErrorAt: optionalNumber,
+}));
 const broadcastStats = fields({
   total: number, draft: number, approved: number, queued: number, sent: number, delivered: number,
   read: number, replied: number, followedUp: number, skipped: number, failed: number, optedOut: number,
@@ -207,6 +307,21 @@ const compactionProposal = fields({
   id: string, createdAt: number, originalRules: strings, proposedRules: strings, droppedRules: strings,
 });
 
+const interactiveSendShape = fields({
+  success: boolean,
+  state: oneOf('queued', 'attempting', 'accepted', 'delivered', 'read', 'uncertain', 'failed', 'superseded'),
+  intentId: string,
+  message: optional(chatMessage),
+  needsReconciliation: boolean,
+});
+
+const sendInteractive: ResponseContract<ContractOutput<typeof interactiveSendShape>> = (
+  value,
+): value is ContractOutput<typeof interactiveSendShape> => interactiveSendShape(value)
+  && value.intentId.trim().length > 0
+  && value.success === ['accepted', 'delivered', 'read'].includes(value.state)
+  && value.needsReconciliation === (value.state === 'uncertain');
+
 export const responseContracts = {
   brandSources: fields({sources:array(brandSource)}),
   brandTools: fields({tools:array(fields({name:string,kind:oneOf('read','write'),scope:string}))}),
@@ -225,7 +340,17 @@ export const responseContracts = {
   status: fields({ status: string }),
   capabilities: fields({ capabilities: array(fields({ capability: string, enabled: boolean, reason: string })) }),
   chats: fields({ chats: array(chatSummary) }),
+  conversationLifecycle: fields({
+    chat: chatSummary,
+    events: array(fields({
+      id: string, chatId: string,
+      kind: oneOf('status_changed', 'reopened', 'assigned', 'unassigned', 'first_inbound', 'first_response', 'first_human_response'),
+      fromStatus: optional(oneOf('open', 'pending', 'resolved')), toStatus: optional(oneOf('open', 'pending', 'resolved')),
+      assignee: optionalString, actor: oneOf('owner', 'system', 'inbound', 'agent'), createdAt: number,
+    })),
+  }),
   chatMessages: fields({ messages: array(chatMessage) }),
+  sendInteractive,
   sendMessage: fields({ success: boolean, message: optional(chatMessage), state: string, intentId: string }),
   sendIntent: fields({ success: boolean, state: string, intentId: string }),
   success: fields({ success: boolean }),
@@ -269,6 +394,8 @@ export const responseContracts = {
   }),
   decompressedFold: fields({ foldId: string, chatId: string, total: number, messages: array(chatMessage) }),
   broadcasts: fields({ campaigns: array(broadcastCampaign) }),
+  metaTemplates: fields({ templates: array(metaTemplateSummary), sync: metaTemplateSync }),
+  metaTemplateSyncResult: fields({ synced: number, complete: boolean, pages: number, templates: array(metaTemplateSummary), sync: metaTemplateSync }),
   broadcastAudience: fields({ contacts: array(eligibleBroadcastContact), excludedNoInbound: optionalNumber }),
   broadcastDetails: fields({ campaign: broadcastCampaign, recipients: array(broadcastRecipient) }),
   broadcastRecipient: fields({ recipient: broadcastRecipient }),

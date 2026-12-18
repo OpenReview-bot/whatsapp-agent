@@ -24,6 +24,10 @@ import type {
 import type {
   AgentDraft,
   AgentMode,
+  ChatListFilter,
+  ConversationLifecycleEvent,
+  ConversationMetrics,
+  ConversationStatus,
   GroupPolicy,
   ChatMessage,
   ConversationFold,
@@ -31,6 +35,7 @@ import type {
   ContactDossier,
   ContactStage
 } from './types';
+import type { AssignConversationResult, SetConversationStatusResult } from './db';
 import { DATA_DIRECTORIES, DATA_FILES } from '../persistence/sqlite/data-files';
 
 export interface MemoryStoreOptions {
@@ -140,8 +145,30 @@ export class MemoryStore {
     this.sqlite.saveChat(chat);
   }
 
-  listChats(): ChatSummary[] {
-    return this.sqlite.listChats();
+  listChats(filter: ChatListFilter = {}): ChatSummary[] {
+    return this.sqlite.listChats(filter);
+  }
+
+  // --- Conversation lifecycle (#419) ---
+
+  setConversationStatus(chatId: string, status: ConversationStatus, actor: ConversationLifecycleEvent['actor'] = 'owner', now = Date.now()): SetConversationStatusResult {
+    return this.sqlite.setConversationStatus(chatId, status, actor, now);
+  }
+
+  assignConversation(chatId: string, assignee: string | null, actor: ConversationLifecycleEvent['actor'] = 'owner', now = Date.now()): AssignConversationResult {
+    return this.sqlite.assignConversation(chatId, assignee, actor, now);
+  }
+
+  recordFirstResponse(chatId: string, timestamp: number, kind: 'human' | 'agent'): { firstResponse: boolean; firstHumanResponse: boolean } {
+    return this.sqlite.recordFirstResponse(chatId, timestamp, kind);
+  }
+
+  listLifecycleEvents(chatId: string, limit = 50): ConversationLifecycleEvent[] {
+    return this.sqlite.listLifecycleEvents(chatId, limit);
+  }
+
+  getConversationMetrics(): ConversationMetrics {
+    return this.sqlite.getConversationMetrics();
   }
 
   loadAssistantSettings(scope: string): unknown { return this.assistantSettings.load(scope); }
@@ -189,6 +216,19 @@ export class MemoryStore {
     newReply?: string
   ): AgentDraft | undefined {
     return this.sqlite.updateDraftStatus(id, status, newReply);
+  }
+
+  /** #415: expire due held drafts; idempotent, returns ids expired by this call. */
+  expirePendingDrafts(now: number = Date.now()): string[] {
+    return this.sqlite.expirePendingDrafts(now);
+  }
+
+  setDraftHold(id: string, hold: AgentDraft['hold'], expiresAt?: number): AgentDraft | undefined {
+    return this.sqlite.setDraftHold(id, hold, expiresAt);
+  }
+
+  expireHeldDraftsForChat(chatId: string, exceptId?: string, createdThrough?: number): string[] {
+    return this.sqlite.expireHeldDraftsForChat(chatId, exceptId, createdThrough);
   }
 
   // --- Entity Cognition & Dossier API ---
@@ -453,20 +493,55 @@ export class MemoryStore {
     return this.sqlite;
   }
 
+  createOwnerAgenda(brand: string, isKnownContact: (chatId: string) => boolean) {
+    return this.sqlite.createOwnerAgenda(brand, isKnownContact);
+  }
+
   getSendLedger() {
     return this.sqlite.getSendLedger();
+  }
+
+  getWebhookArchive() {
+    return this.sqlite.getWebhookArchive();
   }
 
   getInboundJobLedger() {
     return this.sqlite.getInboundJobLedger();
   }
 
+  getTransportHealthStore() {
+    return this.sqlite.getTransportHealthStore();
+  }
+
+  /**
+   * #451: truthful database probe for the health endpoints. `unavailable`
+   * means the database did not answer the probe query; `config` means it
+   * answered but carries no schema version this app recorded.
+   */
+  probeDatabase(): { ok: true; schemaVersions: { store: string; version: number }[] } | { ok: false; cause: 'unavailable' | 'config' } {
+    try {
+      const { schemaVersions } = this.sqlite.probeDatabase();
+      if (schemaVersions.length === 0) return { ok: false, cause: 'config' };
+      return { ok: true, schemaVersions };
+    } catch {
+      return { ok: false, cause: 'unavailable' };
+    }
+  }
+
   getBroadcastStore() {
     return this.sqlite.getBroadcastStore();
   }
 
+  getMetaTemplateStore() {
+    return this.sqlite.getMetaTemplateStore();
+  }
+
   getCrmStore() {
     return this.sqlite.getCrmStore();
+  }
+
+  getIdempotencyReceipts() {
+    return this.sqlite.getIdempotencyReceipts();
   }
 
   queryReadOnly(sql: string, maxRows?: number) {
@@ -526,6 +601,19 @@ export class MemoryStore {
 
   checkpointAndVacuum() {
     this.sqlite.checkpointAndVacuum();
+  }
+
+  /** #452: per-table byte sizes with row counts and freelist share. */
+  getTableSizeBreakdown() {
+    return this.sqlite.getTableSizeBreakdown();
+  }
+
+  /** #452: one batched retention sweep over the operational ledgers. */
+  runRetentionSweep(
+    policy: Parameters<SqliteStore['runRetentionSweep']>[0],
+    options?: Parameters<SqliteStore['runRetentionSweep']>[1],
+  ) {
+    return this.sqlite.runRetentionSweep(policy, options);
   }
 
   resetAll() {

@@ -58,6 +58,18 @@ export interface IdentityReview {
   createdAt: number;
 }
 
+export interface IdentityReviewCursor {
+  createdAt: number;
+  id: string;
+}
+
+export const IDENTITY_REVIEW_PAGE_LIMIT = 50;
+const REVIEW_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+export function isIdentityReviewCursor(value: IdentityReviewCursor): boolean {
+  return Number.isSafeInteger(value.createdAt) && value.createdAt >= 0 && REVIEW_ID.test(value.id);
+}
+
 export class IdentityEvidenceError extends Error {
   constructor() {
     super('Verified contact identity evidence required');
@@ -223,6 +235,9 @@ export class ContactIdentityDirectory {
         'state TEXT NOT NULL, created_at INTEGER NOT NULL, resolved_at INTEGER)',
       ].join(' '));
       db.run('CREATE INDEX IF NOT EXISTS idx_identity_reviews_pending ON identity_reviews(brand_id, state, created_at)');
+    } }, { version: 2, name: 'review_keyset', up: (db) => {
+      db.run('CREATE INDEX IF NOT EXISTS idx_identity_reviews_keyset ON identity_reviews(brand_id, state, created_at, id)');
+      db.run('DROP INDEX IF EXISTS idx_identity_reviews_pending');
     } }]);
     // A repair, so it runs on every open: earlier forest-based snapshots, or a release rolled back to,
     // may carry a one-parent constraint.
@@ -579,6 +594,27 @@ export class ContactIdentityDirectory {
       'reason,state,created_at AS createdAt FROM identity_reviews',
       'WHERE brand_id=? AND state=? ORDER BY created_at ASC,id ASC',
     ].join(' ')).all(brand, 'pending').map(decodeReview);
+  }
+
+  pendingReviewPage(
+    brandId: string,
+    input: { limit: number; after?: IdentityReviewCursor },
+  ): { reviews: IdentityReview[]; next: IdentityReviewCursor | null } {
+    const brand = validatedBrand(brandId);
+    const { limit, after } = input;
+    if (!Number.isInteger(limit) || limit < 1 || limit > IDENTITY_REVIEW_PAGE_LIMIT ||
+        (after && !isIdentityReviewCursor(after))) throw new RangeError('Invalid identity review page');
+    const filters = after ? 'AND (created_at, id) > (?, ?)' : '';
+    const bindings: Array<string | number> = after ? [brand, after.createdAt, after.id, limit + 1] : [brand, limit + 1];
+    const reviews = this.db.prepare<unknown, Array<string | number>>(
+      `SELECT id,brand_id AS brandId,first_jid AS firstJid,second_jid AS secondJid,
+       reason,state,created_at AS createdAt FROM identity_reviews
+       WHERE brand_id=? AND state='pending' ${filters} ORDER BY created_at ASC,id ASC LIMIT ?`,
+    ).all(...bindings).map(decodeReview);
+    const hasMore = reviews.length > limit;
+    const page = reviews.slice(0, limit);
+    const last = hasMore ? page.at(-1) : undefined;
+    return { reviews: page, next: last ? { createdAt: last.createdAt, id: last.id } : null };
   }
 
   dismissReview(input: { brandId: string; reviewId: string }): boolean {

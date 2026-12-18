@@ -8,6 +8,7 @@ import type { CeoFollowUpThread, TeamRosterMember } from './ceo-settings';
 import { migrateOwnedDatabase } from '../../../persistence/sqlite/migrations';
 import { openDatabase } from '../../../persistence/sqlite/datastore';
 import { dataFilePath } from '../../../persistence/sqlite/data-files';
+import { summarizeConsensus } from './consensus-summary';
 
 export type ProposalStatus = 'open' | 'consensus_reached' | 'escalated_to_ceo';
 
@@ -57,6 +58,21 @@ interface ProposalRow {
   winning_option: string | null;
   created_at: number;
   updated_at: number;
+}
+
+interface CastVoteInput {
+  proposalId: string;
+  voterChatId: string;
+  optionKey: string;
+  reason?: string;
+  now?: number;
+}
+
+interface CastVoteResult {
+  proposal: ConsensusProposal;
+  tally: Record<string, number>;
+  totalWeight: number;
+  dissent: { ratio: number; weak: boolean };
 }
 
 interface VoteRow {
@@ -178,6 +194,23 @@ export class TeamConsensusEngine {
     if (!input.topic.trim() || input.options.length < 2 || input.eligibleVoters.length === 0) {
       throw new Error('Proposal requires non-empty topic, at least 2 options, and at least 1 eligible voter');
     }
+    const optionKeys = input.options.map((option) => option.key);
+    if (optionKeys.some((key) => !key.trim()) || new Set(optionKeys).size !== optionKeys.length ||
+        input.eligibleVoters.some((voter) => !voter.trim()) ||
+        new Set(input.eligibleVoters).size !== input.eligibleVoters.length) {
+      throw new Error('Proposal requires distinct, non-empty options and eligible voters');
+    }
+    const declared = input.weights ?? {};
+    const weights = Object.fromEntries(input.eligibleVoters.filter((voter) => Object.hasOwn(declared, voter))
+      .map((voter) => [voter, declared[voter] ?? 1]));
+    const values = input.eligibleVoters.map((voter) => Object.hasOwn(weights, voter) ? weights[voter] ?? 1 : 1);
+    if (values.some((weight) => !Number.isFinite(weight) || weight <= 0) ||
+        !Number.isFinite(values.reduce((sum, weight) => sum + weight, 0))) {
+      throw new Error('Proposal requires positive finite voter weights');
+    }
+    if (input.quorumRatio !== undefined && !Number.isFinite(input.quorumRatio)) {
+      throw new Error('Proposal requires a finite quorum ratio');
+    }
     const id = `prop-${randomUUID().slice(0, 8)}`;
     const now = input.now ?? Date.now();
     const quorumRatio = Math.max(0.5, Math.min(1, input.quorumRatio ?? 0.6));
@@ -191,7 +224,7 @@ export class TeamConsensusEngine {
       input.topic.trim(),
       JSON.stringify(input.options),
       JSON.stringify(input.eligibleVoters),
-      JSON.stringify(input.weights ?? {}),
+      JSON.stringify(weights),
       quorumRatio,
       now,
       now
@@ -223,13 +256,16 @@ export class TeamConsensusEngine {
     }));
   }
 
-  castVote(input: {
-    proposalId: string;
-    voterChatId: string;
-    optionKey: string;
-    reason?: string;
-    now?: number;
-  }): { proposal: ConsensusProposal; tally: Record<string, number>; totalWeight: number } {
+  castVote(input: CastVoteInput): CastVoteResult {
+    let result: CastVoteResult | undefined;
+    this.db.transaction(() => {
+      result = this.recordBallot(input);
+    }).immediate();
+    if (!result) throw new Error('Vote did not settle');
+    return result;
+  }
+
+  private recordBallot(input: CastVoteInput): CastVoteResult {
     const proposal = this.getProposal(input.proposalId);
     if (!proposal) throw new Error(`Proposal not found: ${input.proposalId}`);
     if (!proposal.eligibleVoters.includes(input.voterChatId)) {
@@ -240,32 +276,37 @@ export class TeamConsensusEngine {
     }
 
     const now = input.now ?? Date.now();
-    const weight = proposal.weights[input.voterChatId] ?? 1;
-
-    this.db.query(`
-      INSERT OR REPLACE INTO team_consensus_votes (proposal_id, voter_chat_id, option_key, weight, reason, voted_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(input.proposalId, input.voterChatId, input.optionKey, weight, input.reason?.trim() ?? null, now);
-
-    const votes = this.listVotes(input.proposalId);
-    const totalPossibleWeight = proposal.eligibleVoters.reduce((sum, v) => sum + (proposal.weights[v] ?? 1), 0);
-    const tally: Record<string, number> = {};
-    for (const v of votes) {
-      tally[v.optionKey] = (tally[v.optionKey] ?? 0) + v.weight;
+    const weight = Object.hasOwn(proposal.weights, input.voterChatId) ? proposal.weights[input.voterChatId] ?? 1 : 1;
+    const reason = input.reason?.trim() || null;
+    const before = this.listVotes(input.proposalId);
+    const existing = before.find((vote) => vote.voterChatId === input.voterChatId);
+    const unchanged = existing?.optionKey === input.optionKey && (existing.reason || null) === reason;
+    const settled = proposal.status !== 'open';
+    if (!unchanged && (proposal.status === 'escalated_to_ceo' || (settled && existing))) {
+      throw new Error('Cannot revise a settled vote');
     }
-
-    let winner: string | null = null;
-    for (const [optKey, optWeight] of Object.entries(tally)) {
-      if (totalPossibleWeight > 0 && optWeight / totalPossibleWeight >= proposal.quorumRatio) {
-        winner = optKey;
-        break;
-      }
+    if (!unchanged) {
+      this.db.query(`
+        INSERT INTO team_consensus_votes (proposal_id, voter_chat_id, option_key, weight, reason, voted_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(proposal_id, voter_chat_id) DO UPDATE
+        SET option_key = excluded.option_key, weight = excluded.weight, reason = excluded.reason, voted_at = excluded.voted_at
+      `).run(input.proposalId, input.voterChatId, input.optionKey, weight, reason, now);
     }
+    const votes = unchanged ? before : this.listVotes(input.proposalId);
+    const summary = summarizeConsensus({
+      votes,
+      eligibleVoters: proposal.eligibleVoters,
+      weights: proposal.weights,
+      quorumRatio: proposal.quorumRatio,
+      ...(settled ? { settledWinner: proposal.winningOption } : {})
+    });
+    const { tally, totalPossibleWeight, winner } = summary;
 
-    if (winner) {
+    if (!settled && winner !== null) {
       this.db.query('UPDATE team_consensus_proposals SET status = ?, winning_option = ?, updated_at = ? WHERE id = ?')
         .run('consensus_reached', winner, now, input.proposalId);
-    } else if (votes.length >= proposal.eligibleVoters.length) {
+    } else if (!settled && votes.length >= proposal.eligibleVoters.length) {
       this.db.query('UPDATE team_consensus_proposals SET status = ?, updated_at = ? WHERE id = ?')
         .run('escalated_to_ceo', now, input.proposalId);
     }
@@ -276,6 +317,8 @@ export class TeamConsensusEngine {
       proposal: updated,
       tally,
       totalWeight: totalPossibleWeight,
+      // #296: additive, so a caller can tell a thin win from a unanimous one without re-counting.
+      dissent: { ratio: summary.dissentRatio, weak: summary.weakConsensus },
     };
   }
 

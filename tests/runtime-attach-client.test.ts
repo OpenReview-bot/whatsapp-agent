@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { bootWithRuntimeAttach, startRuntimeAttachGateway } from '../src/server/runtime-attach';
 import { ProcessLifecycleCoordinator } from '../src/server/lifecycle';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createApiServer } from '../src/server/api';
@@ -14,7 +15,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { SSEBroadcaster } from '../src/server/sse';
 import type { PairingState } from '../src/domain/types';
-import { verifyRuntimeAttach } from '../src/mcp/runtime-attach-client';
+import { createAttachedMcpRuntime, readRuntimeAttachClientConfig, verifyRuntimeAttach } from '../src/mcp/runtime-attach-client';
 
 function certificate(dir: string, name: string) {
   const key = join(dir, name + '.key');
@@ -27,6 +28,26 @@ function certificate(dir: string, name: string) {
 }
 
 describe('authenticated runtime attachment', () => {
+  it('asks for the write grant the owner opted into through RUNTIME_ATTACH_WRITE (#200)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wa-attach-client-cfg-'));
+    try {
+      const caFile = join(dir, 'ca.pem');
+      writeFileSync(caFile, 'certificate');
+      const env = {
+        RUNTIME_ATTACH_TOKEN: randomBytes(32).toString('base64url'),
+        RUNTIME_ATTACH_ID: randomUUID(),
+        RUNTIME_ATTACH_PORT: '9876',
+        RUNTIME_ATTACH_CA_FILE: caFile
+      };
+      expect(readRuntimeAttachClientConfig(env).write).toBe(false);
+      // Only the explicit opt-in counts, the same rule the runtime applies to its own configuration.
+      expect(readRuntimeAttachClientConfig({ ...env, RUNTIME_ATTACH_WRITE: 'true' }).write).toBe(false);
+      expect(readRuntimeAttachClientConfig({ ...env, RUNTIME_ATTACH_WRITE: '1' }).write).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('verifies the pinned runtime certificate before disclosing the bearer credential', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'wa-attach-tls-'));
     const token = randomBytes(32).toString('base64url');
@@ -40,12 +61,35 @@ describe('authenticated runtime attachment', () => {
     };
     const hostile = Bun.serve(hostileOptions);
     try {
-      const error: unknown = await verifyRuntimeAttach({ token, runtimeId, port: hostile.port, certificate: trusted.cert }).catch((reason: unknown) => reason);
+      const error: unknown = await verifyRuntimeAttach({ token, runtimeId, port: hostile.port, certificate: trusted.cert, write: false }).catch((reason: unknown) => reason);
       expect(error).toBeInstanceOf(Error);
       expect(requests).toBe(0);
     } finally {
       await hostile.stop(true);
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses the write grant an owner did not opt into, and grants it when they did', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wa-attach-write-'));
+    const tls = certificate(dir, 'owner');
+    const token = randomBytes(32).toString('base64url');
+    const runtimeId = randomUUID();
+    const readOnly = startRuntimeAttachGateway({ token, runtimeId, port: 0, tls });
+    try {
+      const config = { token, runtimeId, port: readOnly.port, certificate: tls.cert, write: true };
+      const refused: unknown = await verifyRuntimeAttach(config).catch((reason: unknown) => reason);
+      expect(refused).toMatchObject({ message: expect.stringContaining('FORBIDDEN') });
+    } finally {
+      await readOnly.stop(true);
+    }
+    const writable = startRuntimeAttachGateway({ token, runtimeId, port: 0, tls, write: true });
+    try {
+      expect(await verifyRuntimeAttach({ token, runtimeId, port: writable.port, certificate: tls.cert, write: true })).toBeUndefined();
+      // The read scope still works on the same owner.
+      expect(await verifyRuntimeAttach({ token, runtimeId, port: writable.port, certificate: tls.cert, write: false })).toBeUndefined();
+    } finally {
+      await writable.stop(true);
     }
   });
 
@@ -55,7 +99,7 @@ describe('authenticated runtime attachment', () => {
     const token = randomBytes(32).toString('base64url');
     const runtimeId = randomUUID();
     const owner = startRuntimeAttachGateway({ token, runtimeId, port: 0, tls });
-    const config = { token, runtimeId, port: owner.port, certificate: tls.cert };
+    const config = { token, runtimeId, port: owner.port, certificate: tls.cert, write: false };
     try {
       expect(await verifyRuntimeAttach(config)).toBeUndefined();
       const unauthorized: unknown = await verifyRuntimeAttach({ ...config, token: randomBytes(32).toString('base64url') }).catch((reason: unknown) => reason);
@@ -197,3 +241,70 @@ it('three independent stdio clients observe the owner store and provider without
     rmSync(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+
+it('binds write authority to the negotiated grant and preserves unread state (#200)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-attach-scoped-'));
+  const tls = certificate(dir, 'owner');
+  const token = randomBytes(32).toString('base64url');
+  const runtimeId = randomUUID();
+  const lifecycle = new ProcessLifecycleCoordinator();
+  const memoryStore = new MemoryStore({ dataDir: join(dir, 'owner-data') });
+  const whatsappClient = new WhatsAppSocketClient();
+  const chatId = '201000000200@s.whatsapp.net';
+  const sent: string[] = [];
+  whatsappClient.sendMessage = async (_chatId, text) => { sent.push(text); return { messageId: 'native-' + sent.length }; };
+  const clients: Client[] = [];
+  const shutdowns: Array<() => Promise<void>> = [];
+  const previousWrite = process.env.RUNTIME_ATTACH_WRITE;
+  process.env.RUNTIME_ATTACH_WRITE = '1';
+  try {
+    const port = await bootWithRuntimeAttach({ token, runtimeId, port: 0, tls, write: true }, lifecycle, async (boundPort, registerRuntimeReadMcp) => {
+      createApiServer({ memoryStore, whatsappClient, sse: new SSEBroadcaster(), moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memoryStore), registerRuntimeReadMcp });
+      if (!boundPort) throw new Error('Missing port');
+      return boundPort;
+    });
+    for (const write of [false, true]) {
+      const attached = await createAttachedMcpRuntime({ token, runtimeId, port, certificate: tls.cert, write });
+      shutdowns.push(attached.shutdown);
+      const client = new Client({ name: 'scope-test', version: '1' });
+      clients.push(client);
+      const [local, remote] = InMemoryTransport.createLinkedPair();
+      await attached.server.connect(remote);
+      await client.connect(local);
+    }
+    const [reader, writer] = clients;
+    if (!reader || !writer) throw new Error('Missing clients');
+    expect((await reader.listTools()).tools.map(t => t.name)).not.toContain('whatsapp_send_message');
+    expect((await writer.listTools()).tools.map(t => t.name)).toContain('whatsapp_send_message');
+    const forgedOptions = {
+      method: 'POST', tls: { ca: tls.cert },
+      headers: { authorization: `Bearer ${token}`, 'x-runtime-id': runtimeId, 'x-runtime-protocol-version': '1', 'x-runtime-write-grant': `${randomBytes(32).toString('base64url')}.${randomBytes(32).toString('base64url')}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    };
+    const forged = await fetch(`https://127.0.0.1:${port}/internal/runtime/v1/mcp`, forgedOptions);
+    expect(forged.status).toBe(403);
+    const denied = CallToolResultSchema.parse(await reader.callTool({ name: 'whatsapp_send_message', arguments: { chatId, text: 'blocked', mutationId: 'read-denied' } }));
+    expect(denied.isError).toBe(true);
+    memoryStore.addMessage({ id: 'inbound', chatId, sender: chatId, text: 'hello', timestamp: Date.now(), isFromMe: false, type: 'text' });
+    const unread = memoryStore.getChat(chatId)?.unreadCount;
+    if (unread === undefined) throw new Error('Missing test chat');
+    expect(unread).toBeGreaterThan(0);
+    await writer.callTool({ name: 'whatsapp_get_messages', arguments: { chatId } });
+    expect(memoryStore.getChat(chatId)?.unreadCount).toBe(unread);
+    const missingId = await writer.callTool({ name: 'whatsapp_send_message', arguments: { chatId, text: 'missing id' } }).then(r => CallToolResultSchema.parse(r).isError === true, () => true);
+    expect(missingId).toBe(true);
+    expect(sent).toEqual([]);
+    const args = { chatId, text: 'allowed', mutationId: 'stable-send' };
+    for (let i = 0; i < 2; i++) expect(CallToolResultSchema.parse(await writer.callTool({ name: 'whatsapp_send_message', arguments: args })).isError).not.toBe(true);
+    expect(sent).toEqual(['allowed']);
+  } finally {
+    if (previousWrite === undefined) delete process.env.RUNTIME_ATTACH_WRITE;
+    else process.env.RUNTIME_ATTACH_WRITE = previousWrite;
+    await Promise.allSettled(clients.map(c => c.close()));
+    await Promise.allSettled(shutdowns.map(close => close()));
+    await lifecycle.shutdown('MANUAL');
+    memoryStore.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

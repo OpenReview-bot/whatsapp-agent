@@ -11,6 +11,7 @@ COPY ui/package.json ui/bun.lock ./
 RUN bun install --frozen-lockfile
 
 COPY ui/ ./
+COPY src/domain/interactive-message.ts ../src/domain/interactive-message.ts
 RUN bun run build
 
 # --- Stage 2: Production Runtime ---

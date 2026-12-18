@@ -32,12 +32,12 @@ describe('Funnel MCP Tool Integration', () => {
       mode: 'ALL_SETTLED',
       timeoutMs: 1000,
       targets: [
-        { id: 'hubspot', name: 'HubSpot', url: 'http://crm.mock/lead', enabled: true },
-        { id: 'zoho', name: 'Zoho', url: 'http://zoho.mock/lead', enabled: true }
+        { id: 'hubspot', name: 'HubSpot', url: 'http://crm.mock/lead', allowInternal: true, enabled: true },
+        { id: 'zoho', name: 'Zoho', url: 'http://zoho.mock/lead', allowInternal: true, enabled: true }
       ]
     });
 
-    const funnelEngine = new FableFunnelEngine({ registry, fetcher: mockFetcher });
+    const funnelEngine = new FableFunnelEngine({ registry, fetcher: mockFetcher, lookupImpl: async () => ['127.0.0.1'] });
 
     const server = createWhatsAppMcpServer({
       memoryStore: memory,

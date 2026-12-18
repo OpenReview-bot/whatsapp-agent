@@ -20,7 +20,7 @@ function peerThread(patch: Partial<CeoFollowUpThread> = {}): CeoFollowUpThread {
     chatId: 'peer@s.whatsapp.net', taskKey: 'k', employeeName: 'سارة', taskSummary: 'التصميم', ceoChatId: 'ceo@s.whatsapp.net',
     status: 'active', state: 'pending', etaAt: null, nudgeCount: 0, nextNudgeAt: null, snoozedUntil: null, blockerReason: null,
     waitingOnMemberId: null, lastEmployeeReplyAt: null, checkInSentAt: null, missedCommitments: 0, deliveryFailureCount: 0,
-    lastDeliveryError: null, createdAt: NOW - 60 * MINUTE, updatedAt: NOW - 60 * MINUTE, ...patch,
+    lastDeliveryError: null, completedAt: null, ceoAckAt: null, createdAt: NOW - 60 * MINUTE, updatedAt: NOW - 60 * MINUTE, ...patch,
   };
 }
 

@@ -1,9 +1,13 @@
 import {
+  isRecurringPeriod,
   isSalesDialect,
   isSalesPersonaStyle,
+  isSalesStage,
   type CatalogItem,
+  type SalesDealState,
   type SalesPlaybookConfig,
 } from '../../sales/types';
+import { syncCatalogFeed } from '../../sales/catalog-feed';
 import {
   type McpToolDefinition,
   optionalBoolean,
@@ -13,6 +17,12 @@ import {
   requiredString,
   resolveBrandId,
 } from '../tool-registry';
+
+function optionalCentsArg(value: unknown, field: string): number | undefined {
+  const n = optionalNumber(value, field);
+  if (n !== undefined && (!Number.isSafeInteger(n) || n < 0)) throw new Error(`${field} must be a non-negative integer`);
+  return n;
+}
 
 export const salesTools: McpToolDefinition[] = [
   {
@@ -120,6 +130,9 @@ export const salesTools: McpToolDefinition[] = [
         currency: { type: 'string', description: 'Currency code (default: EGP)' },
         stockCount: { type: 'number', description: 'Available stock (>= 0 integer)' },
         description: { type: 'string', description: 'Optional description' },
+        externalId: { type: 'string', description: 'External system product ID for feed/store matching' },
+        imageUrls: { type: 'array', items: { type: 'string' }, description: 'Up to 5 public https product photo URLs; first is the cover' },
+        presentationText: { type: 'string', description: 'Owner-approved spoken presentation sent as a voice note with recommendations' },
       },
       required: ['sku', 'name', 'priceCents', 'stockCount'],
     },
@@ -143,6 +156,11 @@ export const salesTools: McpToolDefinition[] = [
         currency: optionalString(args.currency, 'currency')?.trim().slice(0, 8) || 'EGP',
         stockCount,
         benefits: [],
+        externalId: optionalString(args.externalId, 'externalId')?.trim().slice(0, 128) || undefined,
+        imageUrls: Array.isArray(args.imageUrls)
+          ? args.imageUrls.filter((u): u is string => typeof u === 'string')
+          : undefined,
+        presentationText: optionalString(args.presentationText, 'presentationText')?.trim().slice(0, 1000) || undefined,
       };
       return { item: caps.salesCatalog.upsertItem(brandId, item) };
     },
@@ -187,6 +205,101 @@ export const salesTools: McpToolDefinition[] = [
     },
   },
   {
+    name: 'whatsapp_get_pipeline_intelligence',
+    description: 'Get pipeline intelligence for a brand: per-currency weighted forecast with explicit unknown buckets, suggest-only stage calibration, intentScore calibration, loss analytics by reason/category/stage/currency, at-risk radar, monthly goal progress and the owner next-action inbox.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: { brandId: { type: 'string' } },
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      return caps.salesPipeline.getIntelligence(brandId);
+    },
+  },
+  {
+    name: 'whatsapp_update_sales_deal',
+    description: 'Owner update of a sales deal forecast fields (value, currency, expected close, probability, recurring, next action), or confirm an outcome: stage lost requires a taxonomy lostReason, stage post_sale records a win, stage discovery reopens a closed deal.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, idempotentHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brandId: { type: 'string' },
+        chatId: { type: 'string', description: 'Deal chat ID' },
+        stage: { type: 'string', description: 'Optional stage move: lost (needs lostReason), post_sale, discovery (reopen), or another open stage' },
+        valueCents: { type: 'number' },
+        currency: { type: 'string', description: '3-letter currency code' },
+        expectedCloseAt: { type: 'number', description: 'Epoch ms' },
+        probabilityPct: { type: 'number', description: 'Explicit 0-100 probability override' },
+        recurringValueCents: { type: 'number' },
+        recurringPeriod: { type: 'string', description: 'weekly | monthly | quarterly | yearly' },
+        nextBestAction: { type: 'string' },
+        nextActionDueAt: { type: 'number', description: 'Epoch ms' },
+        lostReason: { type: 'string', description: 'Taxonomy loss reason code, required with stage lost' },
+        wonReason: { type: 'string' },
+      },
+      required: ['chatId'],
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      const chatId = requiredString(args.chatId, 'chatId').trim();
+      if (!chatId || chatId.length > 128) throw new Error('chatId must be 1-128 characters');
+      const existing = caps.salesPipeline.getDeal(brandId, chatId);
+      if (!existing) throw new Error('Sales deal not found');
+      const patch: Partial<Pick<SalesDealState, 'valueCents' | 'currency' | 'expectedCloseAt' | 'probabilityPct' | 'recurringValueCents' | 'recurringPeriod' | 'nextBestAction' | 'nextActionDueAt' | 'nextActionState' | 'wonReason'>> = {};
+      const valueCents = optionalCentsArg(args.valueCents, 'valueCents');
+      if (valueCents !== undefined) patch.valueCents = valueCents;
+      const currency = optionalString(args.currency, 'currency')?.trim();
+      if (currency !== undefined) {
+        if (!/^[A-Za-z]{3}$/.test(currency)) throw new Error('currency must be a 3-letter code');
+        patch.currency = currency.toUpperCase();
+      }
+      const expectedCloseAt = optionalCentsArg(args.expectedCloseAt, 'expectedCloseAt');
+      if (expectedCloseAt !== undefined) patch.expectedCloseAt = expectedCloseAt;
+      const probabilityPct = optionalNumber(args.probabilityPct, 'probabilityPct');
+      if (probabilityPct !== undefined) {
+        if (!Number.isSafeInteger(probabilityPct) || probabilityPct < 0 || probabilityPct > 100) throw new Error('probabilityPct must be an integer 0-100');
+        patch.probabilityPct = probabilityPct;
+      }
+      const recurringValueCents = optionalCentsArg(args.recurringValueCents, 'recurringValueCents');
+      if (recurringValueCents !== undefined) patch.recurringValueCents = recurringValueCents;
+      const recurringPeriod = optionalString(args.recurringPeriod, 'recurringPeriod');
+      if (recurringPeriod !== undefined) {
+        if (!isRecurringPeriod(recurringPeriod)) throw new Error('recurringPeriod must be weekly, monthly, quarterly or yearly');
+        patch.recurringPeriod = recurringPeriod;
+      }
+      const nextBestAction = optionalString(args.nextBestAction, 'nextBestAction');
+      if (nextBestAction !== undefined) patch.nextBestAction = nextBestAction.slice(0, 300);
+      const nextActionDueAt = optionalCentsArg(args.nextActionDueAt, 'nextActionDueAt');
+      if (nextActionDueAt !== undefined) {
+        patch.nextActionDueAt = nextActionDueAt;
+        patch.nextActionState = 'open';
+      }
+      const wonReason = optionalString(args.wonReason, 'wonReason');
+      if (wonReason !== undefined) patch.wonReason = wonReason.slice(0, 200);
+      if (Object.keys(patch).length > 0) caps.salesPipeline.updateDealFields(brandId, chatId, patch, 'mcp_owner');
+      const stage = optionalString(args.stage, 'stage');
+      if (stage === undefined) return { deal: caps.salesPipeline.getDeal(brandId, chatId) };
+      if (!isSalesStage(stage)) throw new Error(`Invalid stage: ${stage}`);
+      if (stage === 'lost') {
+        const lostReason = optionalString(args.lostReason, 'lostReason')?.trim();
+        if (!lostReason) throw new Error('lostReason is required when stage is lost');
+        return { deal: caps.salesPipeline.confirmLost(brandId, chatId, lostReason, 'mcp_owner') };
+      }
+      if (stage === 'post_sale') return { deal: caps.salesPipeline.confirmWon(brandId, chatId, patch.wonReason, 'mcp_owner') };
+      if (stage === 'discovery' && (existing.stage === 'lost' || existing.stage === 'post_sale')) {
+        return { deal: caps.salesPipeline.reopenDeal(brandId, chatId, 'reopened via MCP', 'mcp_owner') };
+      }
+      const current = caps.salesPipeline.getDeal(brandId, chatId);
+      if (!current) throw new Error('Sales deal not found');
+      return { deal: caps.salesPipeline.upsertDeal({ ...current, stage, turnCount: current.turnCount }, { actor: 'mcp_owner' }) };
+    },
+  },
+  {
     name: 'whatsapp_simulate_sales',
     description: 'Simulate a dry-run Sales Agent turn for a prospect message.',
     readOnly: true,
@@ -221,6 +334,119 @@ export const salesTools: McpToolDefinition[] = [
           type: 'text',
         },
       });
+    },
+  },
+  {
+    name: 'whatsapp_list_catalog_feed_sources',
+    description: 'List catalog feed sources for a brand with their sync settings.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: { brandId: { type: 'string' } },
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      return {
+        sources: caps.salesCatalog.listFeedSources(brandId).map(source => ({
+          id: source.id,
+          name: source.name,
+          format: source.format,
+          enabled: source.enabled,
+          hasRemoteUrl: Boolean(source.url)
+        })),
+      };
+    },
+  },
+  {
+    name: 'whatsapp_plan_catalog_feed',
+    description: 'Dry-run a catalog feed sync: added/changed/retired items, rejections, and held price swings. The catalog is untouched; the plan is recorded as a sync run.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brandId: { type: 'string' },
+        sourceId: { type: 'string', description: 'Feed source ID' },
+        content: { type: 'string', description: 'Optional feed content (JSON/CSV/XML); fetched from the source URL when omitted' },
+      },
+      required: ['sourceId'],
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      const sourceId = requiredString(args.sourceId, 'sourceId').trim();
+      const content = optionalString(args.content, 'content');
+      const result = await syncCatalogFeed(caps.salesCatalog, brandId, sourceId, { content, dryRun: true });
+      return { plan: result.plan, run: result.run };
+    },
+  },
+  {
+    name: 'whatsapp_apply_catalog_feed',
+    description: 'Apply a catalog feed sync. Price swings stay held for owner confirmation in the dashboard.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brandId: { type: 'string' },
+        sourceId: { type: 'string', description: 'Feed source ID' },
+        content: { type: 'string', description: 'Optional feed content (JSON/CSV/XML); fetched from the source URL when omitted' },
+      },
+      required: ['sourceId'],
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      const sourceId = requiredString(args.sourceId, 'sourceId').trim();
+      const content = optionalString(args.content, 'content');
+      const result = await syncCatalogFeed(caps.salesCatalog, brandId, sourceId, { content, dryRun: false });
+      return { applied: result.applied, heldSwings: result.heldSwings, summary: result.plan.summary, run: result.run };
+    },
+  },
+  {
+    name: 'whatsapp_catalog_sync_health',
+    description: 'Catalog sync health per feed source: last run, stale and retired counts, plus parked store orders.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: { brandId: { type: 'string' } },
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      return {
+        health: caps.salesCatalog.getSyncHealth(brandId),
+        parkedOrders: caps.salesOrders.parkedOrderCount(brandId),
+      };
+    },
+  },
+  {
+    name: 'whatsapp_list_sales_orders',
+    description: 'List store order states for a brand with no customer details, optionally only those awaiting triage.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brandId: { type: 'string' },
+        parked: { type: 'boolean', description: 'Only orders parked for triage' },
+        chatId: { type: 'string', description: 'Only orders for this chat' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      return {
+        orders: caps.salesOrders.listOrders(brandId, {
+          parked: optionalBoolean(args.parked, 'parked'),
+          chatId: optionalString(args.chatId, 'chatId')?.trim() || undefined,
+          limit: 100,
+        }).map(order => ({ status: order.status, parked: order.parked })),
+        parkedCount: caps.salesOrders.parkedOrderCount(brandId),
+      };
     },
   },
 ];

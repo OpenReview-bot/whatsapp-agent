@@ -355,6 +355,8 @@ export async function routeTurnModel(input: JevRouteRequest): Promise<RoutingDec
           }
         }
       }),
+      // The bearer key must never bounce to another host.
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs)
     });
 

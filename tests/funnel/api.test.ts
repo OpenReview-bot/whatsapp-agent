@@ -32,11 +32,11 @@ function setupServer() {
     mode: 'ALL_SETTLED',
     timeoutMs: 1000,
     targets: [
-      { id: 'wh-main', name: 'Main WH', url: 'http://127.0.0.1:3000/api/mock/stock', enabled: true }
+      { id: 'wh-main', name: 'Main WH', url: 'http://127.0.0.1:3000/api/mock/stock', allowInternal: true, enabled: true }
     ]
   });
 
-  const engine = new FableFunnelEngine({ registry, fetcher: mockFetcher });
+  const engine = new FableFunnelEngine({ registry, fetcher: mockFetcher, lookupImpl: async () => ['127.0.0.1'] });
 
   const app = createApiServer({
     memoryStore: memory,
@@ -72,7 +72,7 @@ describe('Funnel Engine REST API Endpoints', () => {
 
   it('GET /api/funnel/methods returns list of registered methods', async () => {
     const { app } = setupServer();
-    const res = await app.request('/api/funnel/methods');
+    const res = await app.request('/api/funnel/methods', { headers: { 'X-API-Key': 'test-api-key' } });
     expect(res.status).toBe(200);
     const json = await readMethods(res);
     expect(json.methods).toBeDefined();
@@ -115,7 +115,7 @@ describe('Funnel Engine REST API Endpoints', () => {
 
   it('GET /api/funnel/stats reports circuit breaker health', async () => {
     const { app } = setupServer();
-    const res = await app.request('/api/funnel/stats');
+    const res = await app.request('/api/funnel/stats', { headers: { 'X-API-Key': 'test-api-key' } });
     expect(res.status).toBe(200);
     const json: unknown = await res.json();
     if (typeof json !== 'object' || json === null ||

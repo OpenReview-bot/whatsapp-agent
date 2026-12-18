@@ -7,7 +7,13 @@ import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { CircuitBreaker } from '../funnel/circuit-breaker';
 import { describeError, logEvent, redactSensitiveText } from '../observability/safe-log';
+import { buildSpawnEnv } from '../spawn-env';
 import { isRecord, isStringRecord } from './records';
+
+/** MCP JSON-RPC traffic (and its auth headers) must never bounce to another host. */
+function noRedirectFetch(url: string | URL, init?: RequestInit): Promise<Response> {
+  return fetch(url, { ...init, redirect: 'error' });
+}
 
 export type McpTransportType = 'stdio' | 'sse' | 'streamable-http' | 'http';
 export type McpToolRisk = 'readOnly' | 'mutating';
@@ -15,6 +21,8 @@ export type McpToolRisk = 'readOnly' | 'mutating';
 export interface McpToolPolicyOverride {
   risk?: McpToolRisk;
   requiresHumanApproval?: boolean;
+  /** #439: owner-declared customer-lane scoping for this external read tool. */
+  customerLaneScope?: 'chat_scoped' | 'public_catalog' | 'approval' | 'excluded';
 }
 
 export interface McpServerConfig {
@@ -30,6 +38,7 @@ export interface McpServerConfig {
   /** stdio transport fields */
   command?: string;
   args?: string[];
+  /** The only vars this server receives beyond the safe spawn baseline (#441); `${VAR}` placeholders resolve from the agent env. */
   env?: Record<string, string>;
   cwd?: string;
   /** sse / streamable-http transport fields */
@@ -46,7 +55,8 @@ export interface McpClientsConfig {
 function isToolPolicy(value: unknown): value is McpToolPolicyOverride {
   return isRecord(value)
     && (value.risk === undefined || value.risk === 'readOnly' || value.risk === 'mutating')
-    && (value.requiresHumanApproval === undefined || typeof value.requiresHumanApproval === 'boolean');
+    && (value.requiresHumanApproval === undefined || typeof value.requiresHumanApproval === 'boolean')
+    && (value.customerLaneScope === undefined || value.customerLaneScope === 'chat_scoped' || value.customerLaneScope === 'public_catalog' || value.customerLaneScope === 'approval' || value.customerLaneScope === 'excluded');
 }
 
 function isServerConfig(value: unknown): value is McpServerConfig {
@@ -74,6 +84,8 @@ export interface DiscoveredMcpTool {
   requiresHumanApproval: boolean;
   trust?: 'official' | 'untrusted';
   tier?: 2 | 5;
+  /** #439: proven customer-lane scoping; external MCP tools leave this unset (unproven). */
+  customerLaneScope?: 'chat_scoped' | 'public_catalog' | 'approval' | 'excluded' | 'unknown';
 }
 
 export interface McpToolCallResult {
@@ -176,25 +188,28 @@ function classifyToolRisk(
   server: McpServerConfig,
   rawName: string,
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean }
-): { risk: McpToolRisk; requiresHumanApproval: boolean } {
+): { risk: McpToolRisk; requiresHumanApproval: boolean; customerLaneScope?: McpToolPolicyOverride['customerLaneScope'] } {
   const override = server.tools?.[rawName];
-  const requiresHumanApproval = Boolean(override?.requiresHumanApproval);
+  const customerLaneScope = override?.customerLaneScope;
+  // #440: fail closed. A mutating tool needs human approval unless this server's config names it
+  // and opts out; a read-only tool does not need approval unless the config says so.
+  const approvalFor = (risk: McpToolRisk): boolean => override?.requiresHumanApproval ?? risk === 'mutating';
 
   if (override?.risk === 'readOnly' || override?.risk === 'mutating') {
-    return { risk: override.risk, requiresHumanApproval };
+    return { risk: override.risk, requiresHumanApproval: approvalFor(override.risk), customerLaneScope };
   }
 
   // Fail-closed: destructiveHint always wins over readOnlyHint.
   if (annotations?.destructiveHint === true) {
-    return { risk: 'mutating', requiresHumanApproval };
+    return { risk: 'mutating', requiresHumanApproval: approvalFor('mutating'), customerLaneScope };
   }
   if (annotations?.readOnlyHint === true) {
-    return { risk: 'readOnly', requiresHumanApproval };
+    return { risk: 'readOnly', requiresHumanApproval: approvalFor('readOnly'), customerLaneScope };
   }
   if (server.defaultRisk === 'readOnly') {
-    return { risk: 'readOnly', requiresHumanApproval };
+    return { risk: 'readOnly', requiresHumanApproval: approvalFor('readOnly'), customerLaneScope };
   }
-  return { risk: 'mutating', requiresHumanApproval };
+  return { risk: 'mutating', requiresHumanApproval: approvalFor('mutating'), customerLaneScope };
 }
 
 function buildNamespacedName(serverName: string, rawToolName: string): string {
@@ -284,14 +299,10 @@ export class McpClientManager {
       if (!server.command) {
         throw new Error(`stdio MCP server '${server.name}' requires 'command'`);
       }
-      let env: Record<string, string> | undefined;
-      if (server.env) {
-        env = {};
-        for (const [key, value] of Object.entries(process.env)) {
-          if (value !== undefined) env[key] = value;
-        }
-        env = { ...env, ...server.env };
-      }
+      // #441: a stdio server is third-party code; it gets the safe baseline
+      // plus only its explicitly configured env (placeholders already
+      // resolved), never the agent's full process environment and secrets.
+      const env = buildSpawnEnv(this.env, { set: server.env });
       return new StdioClientTransport({
         command: server.command,
         args: server.args,
@@ -304,13 +315,21 @@ export class McpClientManager {
       throw new Error(`${server.transport} MCP server '${server.name}' requires 'url'`);
     }
     const parsedUrl = new URL(server.url);
-    const requestInit = server.headers ? { headers: server.headers } : undefined;
+    // MCP server URLs are operator configuration and local servers are
+    // legitimate, so private destinations stay allowed — but only
+    // http(s) without embedded credentials, and redirects are refused
+    // so JSON-RPC traffic (and its auth headers) cannot bounce.
+    if ((parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') ||
+        parsedUrl.username || parsedUrl.password) {
+      throw new Error(`MCP server '${server.name}' URL must use http(s) without credentials`);
+    }
+    const requestInit = { ...(server.headers ? { headers: server.headers } : {}), redirect: 'error' as const };
 
     if (server.transport === 'sse') {
-      return new SSEClientTransport(parsedUrl, requestInit ? { requestInit } : undefined);
+      return new SSEClientTransport(parsedUrl, { requestInit, fetch: noRedirectFetch });
     }
 
-    return new StreamableHTTPClientTransport(parsedUrl, requestInit ? { requestInit } : undefined);
+    return new StreamableHTTPClientTransport(parsedUrl, { requestInit, fetch: noRedirectFetch });
   }
 
   async initialize(): Promise<void> {
@@ -354,7 +373,7 @@ export class McpClientManager {
               await client.connect(transport);
               const listed = await client.listTools();
               const discovered: DiscoveredMcpTool[] = (listed?.tools ?? []).map((t) => {
-                const { risk, requiresHumanApproval } = classifyToolRisk(server, t.name, t.annotations);
+                const { risk, requiresHumanApproval, customerLaneScope } = classifyToolRisk(server, t.name, t.annotations);
                 const namespacedName = buildNamespacedName(server.name, t.name);
                 return {
                   namespacedName,
@@ -363,7 +382,8 @@ export class McpClientManager {
                   description: t.description?.trim() || `External MCP tool ${t.name} from ${server.name}`,
                   inputSchema: t.inputSchema ?? { type: 'object', properties: {} },
                   risk,
-                  requiresHumanApproval
+                  requiresHumanApproval,
+                  customerLaneScope
                 };
               });
               conn.tools = discovered;
@@ -418,7 +438,9 @@ export class McpClientManager {
   async callTool(
     namespacedName: string,
     args: Record<string, unknown> = {},
-    options: { timeoutMs?: number; signal?: AbortSignal; brandId?: string } = {}
+    // #439: customerChatId marks a customer-lane call; external reads are approval-gated
+    // before execution there, so this only documents the lane for callers.
+    options: { timeoutMs?: number; signal?: AbortSignal; brandId?: string; customerChatId?: string } = {}
   ): Promise<McpToolCallResult> {
     const start = performance.now();
     const tool = this.getTool(namespacedName, options.brandId);

@@ -85,6 +85,8 @@ const team = (reason: string): TableEntry => ({ kind: 'team', reason });
 
 export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // fable_whatsapp.db: conversations
+  agenda_reservations: { kind: 'contact', columns: cols('contact_id') },
+  agenda_owner_schedules: none('Owner-configured service availability; no customer identifiers'),
   chats: { kind: 'contact', columns: [...cols('id'), phone('phone_number')] },
   messages: { kind: 'contact', columns: cols('chat_id', 'sender') },
   drafts: { kind: 'contact', columns: cols('chat_id') },
@@ -100,7 +102,15 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   predictive_scores: { kind: 'contact', columns: cols('chat_id') },
   experience_trajectories: { kind: 'contact', columns: cols('chat_id') },
   learning_reflections: { kind: 'contact', columns: cols('chat_id') },
+  // #419: lifecycle audit rows about one conversation (status, assignment, response times).
+  conversation_lifecycle_events: { kind: 'contact', columns: cols('chat_id') },
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
+  inbound_job_clock: none('A single monotonic integer; no contact identifiers or messages'),
+  webhook_archive_contacts: { kind: 'contact', columns: cols('chat_id') },
+  webhook_archive: {
+    kind: 'contact',
+    via: [{ parent: 'webhook_archive_contacts', parentKey: 'archive_id', columns: ['id'] }],
+  },
   inbound_job_events: { kind: 'contact', via: [{ parent: 'inbound_jobs', parentKey: 'id', columns: ['job_id'] }] },
   send_intents: {
     kind: 'ledger',
@@ -153,14 +163,24 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
     reason: 'an opt-out must outlive the erasure, or the next campaign would message the contact again',
   },
   broadcast_campaigns: none('campaign settings'),
+  meta_templates: none('Meta template approval statuses'),
+  meta_template_sync_state: none('template sync bookkeeping'),
   crm_api_keys: none('API keys'),
   crm_automations: none('automation rules'),
   crm_quick_replies: none('saved reply templates'),
   crm_tags: none('tag names'),
-  crm_webhook_deliveries: none('webhook delivery results'),
+  crm_webhook_deliveries: { kind: 'contact', columns: cols('chat_id') },
+  crm_webhook_alerts: none('operator alerts about webhook endpoints'),
   crm_webhook_endpoints: none('webhook settings'),
+  // Stored API responses can carry the contact's own words (a sent text, a
+  // created dossier), so receipts about a contact export and erase with
+  // them; receipts with no chat_id (API keys, webhooks, tags) hold no
+  // contact data and never match.
+  idempotency_receipts: { kind: 'contact', columns: cols('chat_id') },
   data_subject_erasures: none('the erasure audit itself: a hashed number and a date'),
   schema_migrations: none('schema versions'),
+  transport_health: none('transport liveness timestamps and watchdog alert state, with no chat id'),
+  transport_recycle_attempts: none('watchdog socket-recycle timestamps, with no chat id'),
   // agent-followups.sqlite
   engagement_triggers: { kind: 'contact', columns: cols('contact_id') },
   engagement_optouts: {
@@ -176,8 +196,31 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   agent_tool_runs: { kind: 'contact', via: [{ parent: 'agent_workflows', parentKey: 'workflow_id', columns: ['workflow_id'] }] },
   // sales
   sales_deals: { kind: 'contact', columns: cols('chat_id') },
+  sales_stage_transitions: { kind: 'contact', columns: cols('chat_id') },
+  sales_deal_events: { kind: 'contact', columns: cols('chat_id') },
+  sales_next_action_proposals: { kind: 'contact', columns: cols('chat_id') },
+  sales_deal_checklist_items: { kind: 'contact', columns: cols('chat_id') },
+  sales_pipeline_settings: none('pipeline forecast settings'),
+  sales_loss_reasons: none('loss reason taxonomy'),
   sales_configs: none('sales settings'),
   sales_catalog: none('the product catalog'),
+  catalog_feed_sources: none('catalog feed settings'),
+  catalog_sync_runs: none('catalog sync run summaries'),
+  store_connections: none('store webhook settings'),
+  store_order_privacy_key: none('private key for order erasure markers'),
+  store_erased_order_keys: none('keyed order digests kept to prevent reimport; no order or contact fields'),
+  store_webhook_events: { kind: 'contact', columns: [{ name: 'chat_id' }, { name: 'phone', phone: true }] },
+  sales_orders: { kind: 'contact', columns: [{ name: 'chat_id' }, { name: 'phone', phone: true }] },
+  // #462 commercial proposals: the document a customer is asked to accept, so it is about them.
+  sales_proposals: { kind: 'contact', columns: cols('chat_id') },
+  sales_proposal_items: {
+    kind: 'contact',
+    via: [{ parent: 'sales_proposals', parentKey: 'id', columns: ['proposal_id'] }],
+  },
+  sales_proposal_counters: none('per-brand proposal numbering, with no contact fields'),
+  // attribution.sqlite
+  attribution_touches: { kind: 'contact', columns: cols('chat_id') },
+  attribution_secret: none('private key for attribution proof hashes'),
   // other stores
   rsi_transitions: { kind: 'contact', columns: cols('chat_id') },
   rsi_generations: none('self-improvement generations, with no chat id'),
@@ -208,7 +251,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   ceo_followup_threads_v5: team('follow-ups with team members'),
   ceo_pending_commands: team('commands from the owner to team members'),
   ceo_reply_routing: team('how team replies were routed to the owner'),
+  followup_dispositions: team('why a scheduled follow-up was sent, held or dropped'),
   ceo_reminders: team('reminders the owner asked the assistant to bring up'),
+  ceo_priorities: team('the owner’s priorities that the digest ranks work by'),
   executive_draft_edits: team('the owner’s edits to messages for team members'),
   executive_preference_settings: team('the owner’s preferences'),
   executive_preferences: team('the owner’s preferences'),

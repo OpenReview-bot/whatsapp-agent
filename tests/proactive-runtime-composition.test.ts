@@ -127,6 +127,8 @@ describe('B2 A08 to S01 official Meta runtime composition', () => {
 
   test('revoked live consent leaves a terminal failed intent and never contacts Meta', async () => {
     let evidenceChecks = 0;
+    // #413: the background phone-health poller reads Graph at startup; the
+    // consent invariant is that no message send is ever attempted.
     let networkCalls = 0;
     const consentAt = Date.now() - 60_000;
     const agent = await createFableWhatsAppAgent({
@@ -134,8 +136,9 @@ describe('B2 A08 to S01 official Meta runtime composition', () => {
       transport: 'meta-cloud', capabilityAutopilotBrandId: 'store',
       metaCloud: {
         config: META_CONFIG,
-        fetch: async () => {
-          networkCalls++;
+        fetch: async (url: string | URL | Request, init?: RequestInit) => {
+          const target = url instanceof Request ? url.url : url.toString();
+          if (init?.method === 'POST' && target.includes('/messages')) networkCalls++;
           return new Response(JSON.stringify({ messages: [{ id: 'wamid.forbidden' }] }));
         }
       },

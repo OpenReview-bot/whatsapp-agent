@@ -1,3 +1,5 @@
+import { checkOutboundUrl } from './ssrf-guard';
+
 const DEFAULT_PLEXI_BASE_URL = 'https://plexi.key-transparency.cloudflare.com';
 const WHATSAPP_KT_NAMESPACE = 'whatsapp.key-transparency.v1';
 const DEFAULT_TIMEOUT_MS = 5000;
@@ -88,8 +90,13 @@ export async function auditKeyTransparency(
   const warnings: string[] = [];
 
   try {
+    const baseCheck = checkOutboundUrl(baseUrl, { allowPrivate: false });
+    if (!baseCheck.ok) {
+      throw new Error(`Plexi base URL rejected by SSRF guard (${baseCheck.reason})`);
+    }
     const resp = await fetchFn(`${baseUrl}/namespaces/${encodeURIComponent(namespace)}`, {
       headers: { Accept: 'application/json' },
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!resp.ok) {

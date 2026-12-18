@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { bootWithRuntimeAttach, readRuntimeAttachConfig, startRuntimeAttachGateway } from '../src/server/runtime-attach';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { bootWithRuntimeAttach, readRuntimeAttachConfig, runtimeAttachAllowedTools, startRuntimeAttachGateway } from '../src/server/runtime-attach';
 
 import { ProcessLifecycleCoordinator } from '../src/server/lifecycle';
 
@@ -26,6 +29,35 @@ describe('private runtime attach', () => {
     expect(readRuntimeAttachConfig({
       RUNTIME_ATTACH_PORT: '9876', RUNTIME_ATTACH_TOKEN: token, RUNTIME_ATTACH_ID: runtimeId
     })).toEqual({ token, runtimeId, port: 9876 });
+  });
+
+  it('keeps writes off unless the owner opts in, and then adds only the two delivery tools', () => {
+    const base = { RUNTIME_ATTACH_PORT: '9876', RUNTIME_ATTACH_TOKEN: token, RUNTIME_ATTACH_ID: runtimeId };
+    expect(readRuntimeAttachConfig(base)?.write ?? false).toBe(false);
+    // Anything but an explicit 1 leaves it off, and writes never run on the plaintext listener.
+    expect(readRuntimeAttachConfig({ ...base, RUNTIME_ATTACH_WRITE: 'true' })?.write ?? false).toBe(false);
+    expect(() => readRuntimeAttachConfig({ ...base, RUNTIME_ATTACH_WRITE: '1' })).toThrow();
+    const dir = mkdtempSync(join(tmpdir(), 'wa-attach-write-cfg-'));
+    try {
+      const certFile = join(dir, 'cert.pem');
+      const keyFile = join(dir, 'key.pem');
+      writeFileSync(certFile, 'certificate');
+      writeFileSync(keyFile, 'key');
+      const writable = readRuntimeAttachConfig({
+        ...base, RUNTIME_ATTACH_WRITE: '1', RUNTIME_ATTACH_CERT_FILE: certFile, RUNTIME_ATTACH_KEY_FILE: keyFile,
+      });
+      expect(writable).toMatchObject({ write: true, tls: { cert: 'certificate', key: 'key' } });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    expect([...runtimeAttachAllowedTools(false)]).toEqual([
+      'whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_get_messages', 'whatsapp_search_chat_memory'
+    ]);
+    expect([...runtimeAttachAllowedTools(true)]).toEqual([
+      'whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_get_messages', 'whatsapp_search_chat_memory',
+      'whatsapp_send_message', 'whatsapp_approve_draft'
+    ]);
   });
 
   it('reserves the listener before invoking the runtime boot callback and closes it on shutdown', async () => {

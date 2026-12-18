@@ -3,11 +3,19 @@ import { isRecord } from './sqlite-values';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
+import { MUTE_EVIDENCE_HORIZON_MS, isTransportClassFailureCode } from '../transport/mute-signal';
 import type { RecipientBinding } from '../identity/contact-directory';
 import { isTeamSendProvenance, isTeamTextInput, teamApprovalDigest,
   type TeamDeliveryVerifier, type TeamSendProvenance } from '../agent/team-coordinator/delivery';
+import { resolveInteractiveTap, validateInteractivePayload, type InteractivePayload, type InteractiveSelection, type InteractiveTap } from './interactive-message';
+import { checkOutboundUrl } from '../security/ssrf-guard';
 
-export type SendIntentState = 'queued' | 'attempting' | 'accepted' | 'delivered' | 'read' | 'uncertain' | 'failed';
+/** #464: an image intent carries one public https URL; the bytes are fetched under the SSRF guard at dispatch. */
+export function isValidImageMediaUrl(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 2048 && checkOutboundUrl(value, { allowPrivate: false }).ok;
+}
+
+export type SendIntentState = 'queued' | 'attempting' | 'accepted' | 'delivered' | 'read' | 'uncertain' | 'failed' | 'superseded';
 /** States in which the transport has taken the message. */
 export const SENT_STATES: ReadonlySet<SendIntentState> = new Set(['accepted', 'delivered', 'read']);
 /** Where a draft's message stands: it may still go out, it went out, or it never will. */
@@ -20,8 +28,8 @@ export interface PersistedSendSummary {
   states: Record<SendIntentState, number>;
   oldestUncertainAgeMs: number;
 }
-export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction';
-const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction'];
+export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive';
+const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive'];
 const isSendActionKind = (value: unknown): value is SendActionKind => SEND_ACTION_KINDS.some((kind) => kind === value);
 
 /** #329: a reaction carries one emoji (no spaces, Meta's 32-unit limit) and the message it reacts to. */
@@ -56,14 +64,37 @@ export interface SendIntentInput {
   chatId: string;
   text: string;
   stickerBase64?: string;
+  /** #464: public https image URL for 'image' intents; text carries the caption. */
+  mediaUrl?: string;
   replyToMessageId?: string;
+  /** Internal admission boundary for an automated reply batch. Not supplied by API handlers. */
+  answeredIngress?: number;
   simulatedDelayMs?: number;
   policyRevision: number;
   expiresAt?: number;
   recipientBinding?: RecipientBinding;
+  interactive?: InteractivePayload;
+  transportAccountId?: string;
   template?: SendTemplatePayload;
   templateEligibility?: SendTemplateEligibility;
   team?: TeamSendProvenance;
+}
+
+export interface SendInteractiveIntentInput extends SendIntentInput {
+  sourceKind: 'ui';
+  actionKind: 'interactive';
+  recipientBinding: RecipientBinding;
+  interactive: InteractivePayload;
+  transportAccountId: string;
+}
+
+interface InteractiveReplyInput {
+  recipient: RecipientBinding;
+  transportAccountId: string;
+  nativePromptId: string;
+  providerTimestamp: number;
+  receivedAt: number;
+  tap: InteractiveTap;
 }
 
 export interface SendTemplateIntentInput extends SendIntentInput {
@@ -85,6 +116,12 @@ export interface SendIntent extends SendIntentInput {
   leaseExpiresAt?: number;
   createdAt: number;
   updatedAt: number;
+  /**
+   * #452: set when retention emptied this terminal intent's payload (text,
+   * sticker bytes, template parameters). The row, its hash and its delivery
+   * state survive; only the content is gone.
+   */
+  payloadRedactedAt?: number;
 }
 
 export interface SendAttempt {
@@ -174,6 +211,11 @@ const payloadHash = (input: SendIntentInput): string => {
       input.templateEligibility ?? null, input.expiresAt ?? null);
   }
   if (input.actionKind === 'sticker') parts.push(input.stickerBase64);
+  if (input.actionKind === 'image') parts.push(input.mediaUrl ?? null);
+  if (input.actionKind === 'interactive') {
+    const validated = validateInteractivePayload(input.interactive);
+    parts.push(validated.ok ? validated.value : null, input.transportAccountId ?? null);
+  }
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 };
 
@@ -198,7 +240,7 @@ function readNumber(row: Record<string, unknown>, column: string): number {
 
 const isSendState = (value: unknown): value is SendIntentState => {
   return value === 'queued' || value === 'attempting' || value === 'accepted' ||
-    value === 'delivered' || value === 'read' || value === 'uncertain' || value === 'failed';
+    value === 'delivered' || value === 'read' || value === 'uncertain' || value === 'failed' || value === 'superseded';
 };
 
 function readState(value: unknown): SendIntentState {
@@ -232,7 +274,11 @@ function isTemplateEligibility(value: unknown): value is SendTemplateEligibility
 
 export class SendLedger {
   constructor(private readonly db: Database) {
-    runMigrations(db, 'memory.send_ledger', [{ version: 1, name: 'baseline', up: () => this.createBaselineSchema() }]);
+    runMigrations(db, 'memory.send_ledger', [
+      { version: 1, name: 'baseline', up: () => this.createBaselineSchema() },
+      { version: 2, name: 'interactive-consumption', up: () =>
+        addColumnIfMissing(db, 'send_intents', 'interactive_consumed_at', 'interactive_consumed_at INTEGER') }
+    ]);
   }
 
   /** The schema as releases up to 1.9 created it; safe to run on any of their databases. */
@@ -320,17 +366,41 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team } = data;
+    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, transportAccountId } = data;
+    // #452: a retention-emptied terminal intent keeps its row, hash and state
+    // but loses text/sticker/template content. The marker is the only thing
+    // that relaxes payload validation, and only in the emptying direction:
+    // a redacted sticker must have no bytes, a redacted reaction empty text.
+    // An erased payload ({"erased":true}) has no text at all and still fails.
+    const payloadRedactedAt = typeof data.retentionEmptiedAt === 'number' && Number.isFinite(data.retentionEmptiedAt)
+      ? data.retentionEmptiedAt
+      : undefined;
+    const validatedInteractive = actionKind === 'interactive' && payloadRedactedAt === undefined
+      ? validateInteractivePayload(interactive) : undefined;
+    const invalidInteractive = actionKind === 'interactive'
+      ? (sourceKind !== 'ui' || (payloadRedactedAt === undefined
+        ? !validatedInteractive?.ok || validatedInteractive.value.body !== text || !isRecipientBinding(recipientBinding) ||
+          typeof transportAccountId !== 'string' || !/^\d{5,20}$/.test(transportAccountId)
+        : interactive !== undefined || transportAccountId !== undefined))
+      : interactive !== undefined || transportAccountId !== undefined;
+    const stickerInvalid = actionKind === 'sticker'
+      ? sourceKind !== 'ui' || (payloadRedactedAt === undefined ? !decodeStickerBase64(stickerBase64) : stickerBase64 !== undefined)
+      : stickerBase64 !== undefined;
+    const reactionInvalid = actionKind === 'reaction' && payloadRedactedAt === undefined
+      && (typeof text !== 'string' || !isValidReaction(text, typeof replyToMessageId === 'string' ? replyToMessageId : undefined));
     if (typeof text !== 'string' ||
         (stickerBase64 !== undefined && typeof stickerBase64 !== 'string') ||
-        (actionKind === 'sticker' ? (sourceKind !== 'ui' || !decodeStickerBase64(stickerBase64)) : stickerBase64 !== undefined) ||
+        stickerInvalid || invalidInteractive ||
+        reactionInvalid ||
+        (actionKind === 'image' ? (payloadRedactedAt === undefined ? !isValidImageMediaUrl(mediaUrl) : mediaUrl !== undefined) : mediaUrl !== undefined) ||
+        (answeredIngress !== undefined && (sourceKind !== 'autopilot' || actionKind !== 'text' ||
+          typeof answeredIngress !== 'number' || !Number.isSafeInteger(answeredIngress) || answeredIngress < 1)) ||
         (replyToMessageId !== undefined && typeof replyToMessageId !== 'string') ||
         (simulatedDelayMs !== undefined && typeof simulatedDelayMs !== 'number') ||
         (recipientBinding !== undefined && !isRecipientBinding(recipientBinding)) ||
         (template !== undefined && !isTemplate(template)) ||
         (templateEligibility !== undefined && !isTemplateEligibility(templateEligibility)) ||
-        (sourceKind === 'team' ? !isTeamSendProvenance(team) : team !== undefined) ||
-        (actionKind === 'reaction' && !isValidReaction(text, typeof replyToMessageId === 'string' ? replyToMessageId : undefined))) {
+        (sourceKind === 'team' ? !isTeamSendProvenance(team) : team !== undefined)) {
       throw new Error('Invalid send intent payload');
     }
     const intent: SendIntent = {
@@ -343,7 +413,11 @@ export class SendLedger {
       batchOrdinal: row.batch_ordinal === null ? undefined : readNumber(row, 'batch_ordinal'),
       actionKind,
       chatId: readText(row, 'chat_id'),
-      text, stickerBase64, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility,
+      text, stickerBase64, mediaUrl: typeof mediaUrl === 'string' ? mediaUrl : undefined,
+      replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility,
+      ...(validatedInteractive?.ok && typeof transportAccountId === 'string'
+        ? { interactive: validatedInteractive.value, transportAccountId } : {}),
+      ...(typeof answeredIngress === 'number' ? { answeredIngress } : {}),
       ...(isTeamSendProvenance(team) ? { team } : {}),
       policyRevision: readNumber(row, 'policy_revision'),
       expiresAt: row.expires_at === null ? undefined : readNumber(row, 'expires_at'),
@@ -354,7 +428,8 @@ export class SendLedger {
       nextAttemptAt: readNumber(row, 'next_attempt_at'),
       leaseExpiresAt: row.lease_expires_at === null ? undefined : readNumber(row, 'lease_expires_at'),
       createdAt: readNumber(row, 'created_at'),
-      updatedAt: readNumber(row, 'updated_at')
+      updatedAt: readNumber(row, 'updated_at'),
+      ...(payloadRedactedAt === undefined ? {} : { payloadRedactedAt })
     };
     if (sourceKind === 'team' && (!isTeamTextInput(intent) || teamApprovalDigest(intent) !== intent.payloadHash)) {
       throw new Error('Invalid persisted team intent');
@@ -365,6 +440,60 @@ export class SendLedger {
   getIntent(id: string): SendIntent | undefined {
     const row = this.db.prepare('SELECT * FROM send_intents WHERE id = ? LIMIT 1').get(id);
     return row ? this.rowToIntent(row) : undefined;
+  }
+
+  /**
+   * Consume only a currently bound, accepted native prompt. Caller supplies the
+   * current verified recipient from signed ingress, never a user-provided binding.
+   */
+  consumeInteractiveReply(input: InteractiveReplyInput, record?: (selection: InteractiveSelection) => void): InteractiveSelection | undefined {
+    const { recipient, nativePromptId, transportAccountId, providerTimestamp, receivedAt, tap } = input;
+    if (!nativePromptId || !/^\d{5,20}$/.test(transportAccountId) ||
+        !Number.isSafeInteger(providerTimestamp) || !Number.isSafeInteger(receivedAt) ||
+        providerTimestamp <= 0 || providerTimestamp > receivedAt) return undefined;
+    return this.atomic(() => {
+      const candidates = this.db.prepare(`
+        SELECT i.*, (SELECT MIN(a.finished_at) FROM send_attempts a WHERE a.intent_id=i.id
+          AND a.outcome='accepted' AND a.network_started_at IS NOT NULL
+          AND a.finished_at >= a.network_started_at) AS accepted_at
+        FROM send_intents i
+        WHERE i.chat_id=? AND i.action_kind='interactive'
+          AND i.state IN ('accepted', 'delivered', 'read')
+          AND json_extract(i.payload_json,'$.transportAccountId')=?
+          AND json_extract(i.payload_json,'$.recipientBinding.brandId')=?
+          AND i.native_message_id=?
+        LIMIT 2
+      `).all(recipient.jid, transportAccountId, recipient.brandId, nativePromptId).map(readRow);
+      const row = candidates[0];
+      if (!row || candidates.length !== 1 || row.interactive_consumed_at !== null) return undefined;
+      const intent = this.rowToIntent(row);
+      const bound = intent.recipientBinding;
+      const acceptedAt = row.accepted_at;
+      if (!bound || !intent.interactive || bound.jid !== recipient.jid || bound.aliasId !== recipient.aliasId ||
+          bound.contactId !== recipient.contactId || bound.rawContactId !== recipient.rawContactId ||
+          bound.identityVersion !== recipient.identityVersion || typeof acceptedAt !== 'number' ||
+          providerTimestamp < Math.floor(acceptedAt / 1000) * 1000) return undefined;
+      const newer = this.db.prepare(`
+        SELECT 1 FROM send_intents i JOIN send_attempts a ON a.intent_id=i.id
+        WHERE i.chat_id=? AND i.id<>? AND i.action_kind='interactive'
+          AND i.state IN ('accepted','delivered','read') AND i.native_message_id IS NOT NULL
+          AND json_extract(i.payload_json,'$.transportAccountId')=?
+          AND json_extract(i.payload_json,'$.recipientBinding.brandId')=?
+          AND a.outcome='accepted' AND a.network_started_at IS NOT NULL AND a.finished_at >= ?
+        LIMIT 1
+      `).get(recipient.jid, intent.id, transportAccountId, recipient.brandId, acceptedAt);
+      if (newer) return undefined;
+      const selection = resolveInteractiveTap({
+        tap, prompt: { intentId: intent.id, nativeMessageId: nativePromptId, payload: intent.interactive,
+          sentAtMs: acceptedAt, isLatest: true }, contextMessageId: nativePromptId, nowMs: receivedAt
+      });
+      if (selection.status !== 'matched') return undefined;
+      const claim = this.db.prepare('UPDATE send_intents SET interactive_consumed_at=? WHERE id=? AND interactive_consumed_at IS NULL')
+        .run(receivedAt, intent.id);
+      if (claim.changes !== 1) return undefined;
+      record?.(selection);
+      return selection;
+    });
   }
 
   getBySource(input: Pick<SendIntentInput, 'sourceKind' | 'sourceId' | 'sourceRevision' | 'actionKind'>): SendIntent | undefined {
@@ -381,7 +510,8 @@ export class SendLedger {
       return existing;
     }
     const validJid = /^[0-9A-Za-z._:-]+@(s\.whatsapp\.net|g\.us|lid)$/.test(input.chatId);
-    if (!input.sourceId.trim() || (input.actionKind !== 'template' && !input.text.trim()) || !validJid) {
+    // An image caption may be empty; every other kind still needs its text.
+    if (!input.sourceId.trim() || (input.actionKind !== 'template' && input.actionKind !== 'image' && !input.text.trim()) || !validJid) {
       throw new Error('Invalid send intent identity, recipient, or text');
     }
     if (!isSendActionKind(input.actionKind)) throw new Error('Unsupported send action');
@@ -391,6 +521,9 @@ export class SendLedger {
     if (input.actionKind === 'sticker' ? (input.sourceKind !== 'ui' || !decodeStickerBase64(input.stickerBase64)) : input.stickerBase64 !== undefined) {
       throw new Error('Invalid sticker intent payload');
     }
+    if (input.actionKind === 'image' ? !isValidImageMediaUrl(input.mediaUrl) : input.mediaUrl !== undefined) {
+      throw new Error('Invalid image intent payload');
+    }
     if (input.recipientBinding && (input.recipientBinding.jid !== input.chatId ||
         !input.recipientBinding.brandId || !input.recipientBinding.contactId ||
         !input.recipientBinding.aliasId || !Number.isSafeInteger(input.recipientBinding.identityVersion) ||
@@ -399,6 +532,16 @@ export class SendLedger {
       validateTemplateIntent(input, now);
     } else if (input.template || input.templateEligibility) {
       throw new Error('Template data requires a template intent');
+    }
+    const interactiveResult = input.actionKind === 'interactive' ? validateInteractivePayload(input.interactive) : undefined;
+    if (input.actionKind === 'interactive') {
+      if (input.sourceKind !== 'ui' || !input.recipientBinding || !/^\d{5,20}@s\.whatsapp\.net$/.test(input.chatId) ||
+          !interactiveResult?.ok || interactiveResult.value.body !== input.text ||
+          typeof input.transportAccountId !== 'string' || !/^\d{5,20}$/.test(input.transportAccountId)) {
+        throw new Error('Interactive prompt requires a verified direct recipient, provider account and validated UI payload');
+      }
+    } else if (input.interactive !== undefined || input.transportAccountId !== undefined) {
+      throw new Error('Interactive data requires an interactive intent');
     }
     if (!Number.isSafeInteger(input.sourceRevision) || !Number.isSafeInteger(input.policyRevision)) {
       throw new Error('Invalid send intent revision');
@@ -414,9 +557,11 @@ export class SendLedger {
       id, input.sourceKind, input.sourceId, input.sourceRevision, input.parentIntentId ?? null, input.actionKind,
       input.chatId, payloadHash(input),
       JSON.stringify({
-        text: input.text, stickerBase64: input.stickerBase64, replyToMessageId: input.replyToMessageId,
+        text: input.text, stickerBase64: input.stickerBase64, mediaUrl: input.mediaUrl, replyToMessageId: input.replyToMessageId,
         simulatedDelayMs: input.simulatedDelayMs,
+        answeredIngress: input.answeredIngress,
         recipientBinding: input.recipientBinding,
+        ...(interactiveResult?.ok ? { interactive: interactiveResult.value, transportAccountId: input.transportAccountId } : {}),
         template: input.template,
         templateEligibility: input.templateEligibility,
         team: input.team
@@ -493,6 +638,19 @@ export class SendLedger {
     });
   }
 
+  /** The durable first bubble anchors the inbound message answered by this batch. */
+  batchFirst(id: string): SendIntent | undefined {
+    const intent = this.getIntent(id);
+    if (!intent?.batchId) return undefined;
+    const row = this.db.prepare('SELECT * FROM send_intents WHERE batch_id=? AND batch_ordinal=0 LIMIT 1')
+      .get(intent.batchId);
+    return row ? this.rowToIntent(row) : undefined;
+  }
+
+  supersedePreparing(id: string, attemptId: string, now = Date.now()): SendIntent | undefined {
+    return this.transitionAttempt(id, attemptId, 'superseded', 'pre_send_failed', 'superseded_by_newer_inbound', now);
+  }
+
   /** WA-015: the batch part that must finish before this one may dispatch. */
   batchPredecessor(id: string): SendIntent | undefined {
     const intent = this.getIntent(id);
@@ -500,6 +658,37 @@ export class SendLedger {
     const row = this.db.prepare('SELECT * FROM send_intents WHERE batch_id=? AND batch_ordinal=? LIMIT 1')
       .get(intent.batchId, intent.batchOrdinal - 1);
     return row ? this.rowToIntent(row) : undefined;
+  }
+
+  /**
+   * #332: a bubble the customer's next message made pointless. Only a queued bubble can be withdrawn,
+   * so nothing already on the wire is ever claimed to have been stopped.
+   */
+  supersede(id: string, reason: string, now = Date.now()): SendIntent | undefined {
+    return this.atomic(() => {
+      const intent = this.getIntent(id);
+      if (!intent || intent.state !== 'queued') return undefined;
+      const changed = this.db.prepare(`UPDATE send_intents SET state='superseded', updated_at=? WHERE id=? AND state='queued'`).run(now, id);
+      if (changed.changes !== 1) return undefined;
+      this.event(id, 'queued', 'superseded', reason, now);
+      return this.getIntent(id);
+    });
+  }
+
+  /** Unsent text remains useful until a later reply is accepted, within a short prompt window. */
+  recentSuperseded(chatId: string, sinceMs: number, limit = 10): SendIntent[] {
+    const rows = this.db.prepare(`
+      SELECT cancelled.* FROM send_intents cancelled
+      WHERE cancelled.chat_id = ? AND cancelled.state = 'superseded' AND cancelled.updated_at >= ?
+        AND NOT EXISTS (
+          SELECT 1 FROM send_intents next
+          JOIN send_attempts accepted ON accepted.intent_id = next.id AND accepted.outcome = 'accepted'
+          WHERE next.chat_id = cancelled.chat_id AND next.action_kind IN ('text', 'voice', 'reaction')
+            AND accepted.finished_at > cancelled.updated_at
+        )
+      ORDER BY cancelled.updated_at DESC, cancelled.batch_ordinal ASC LIMIT ?
+    `).all(chatId, sinceMs, limit);
+    return rows.map((r) => this.rowToIntent(r));
   }
 
   failQueued(id: string, reason: string, now = Date.now()): SendIntent | undefined {
@@ -593,8 +782,8 @@ export class SendLedger {
       const updated = this.db.prepare(`
         UPDATE send_attempts SET outcome=?, finished_at=?, failure_code=?,
           network_started_at=CASE WHEN ?='pre_send_failed' THEN NULL ELSE network_started_at END
-        WHERE id=? AND intent_id=? AND outcome='attempting'
-      `).run(outcome, now, reason, outcome, attemptId, id);
+        WHERE id=? AND intent_id=? AND outcome='attempting' AND (? != 'superseded' OR network_started_at IS NULL)
+      `).run(outcome, now, reason, outcome, attemptId, id, state);
       if (updated.changes !== 1) return undefined;
       this.db.prepare(`
         UPDATE send_intents SET state=?, native_message_id=COALESCE(?, native_message_id),
@@ -709,6 +898,32 @@ export class SendLedger {
     });
   }
 
+  /** Count distinct reply turns in retained ledger evidence. The current turn is a replay, not a new slot. */
+  countAutopilotReplyTurns(chatId: string, currentMessageId: string, stopAt: number): number {
+    const rows = this.db.query<{ source_id: string }, [string, string]>(`
+      SELECT source_id FROM send_intents
+      WHERE chat_id = ? AND source_kind = 'autopilot' AND state != 'failed'
+        AND action_kind IN ('text', 'voice', 'reaction')
+        AND created_at >= coalesce((
+          SELECT MAX(a.network_started_at)
+          FROM send_intents owner JOIN send_attempts a ON a.intent_id = owner.id
+          WHERE owner.chat_id = ? AND owner.source_kind IN ('ui', 'draft')
+            AND owner.action_kind IN ('text', 'voice')
+            AND owner.state IN ('accepted', 'delivered', 'read')
+        ), 0)
+    `).iterate(chatId, chatId);
+    const prefix = `${chatId}:`;
+    const seen = new Set<string>();
+    for (const row of rows) {
+      if (!row.source_id.startsWith(prefix)) continue;
+      const turn = /^(.*):(?:part-\d+-of-\d+|voice|reaction)$/.exec(row.source_id.slice(prefix.length))?.[1];
+      if (!turn || turn === currentMessageId) continue;
+      seen.add(turn);
+      if (seen.size >= stopAt) break;
+    }
+    return seen.size;
+  }
+
   due(now = Date.now(), limit = 20): SendIntent[] {
     const rows = this.db.prepare(`
       SELECT * FROM send_intents WHERE state='queued' AND next_attempt_at <= ?
@@ -765,9 +980,15 @@ export class SendLedger {
     actionKind: SendActionKind = 'text', recipientBinding?: RecipientBinding, parts?: string[]
   ): { created: boolean; intent?: SendIntent; intents?: SendIntent[] } {
     return this.atomic(() => {
-      const result = this.db.prepare('SELECT id, chat_id, incoming_message_id, status FROM drafts WHERE id=?').get(draftId);
+      const result = this.db.prepare('SELECT id, chat_id, incoming_message_id, status, expires_at FROM drafts WHERE id=?').get(draftId);
       if (result === null) return { created: false };
       const row = readRow(result);
+      // #415: a held draft past its expiry is terminal and can never become a send.
+      const expiresAt = row.expires_at;
+      if (readText(row, 'status') === 'pending' && typeof expiresAt === 'number' && expiresAt <= now) {
+        this.db.prepare(`UPDATE drafts SET status='expired' WHERE id=? AND status='pending'`).run(draftId);
+        return { created: false };
+      }
       const identity: SendIntentInput = {
         sourceKind: 'draft', sourceId: draftId, sourceRevision: 1,
         actionKind, chatId: readText(row, 'chat_id'),
@@ -802,7 +1023,7 @@ export class SendLedger {
     if (draft === null) return 'dropped';
     const status = readText(readRow(draft), 'status');
     if (status === 'pending') return 'waiting';
-    if (status === 'rejected') return 'dropped';
+    if (status === 'rejected' || status === 'expired') return 'dropped';
     // A send in the draft's retry chain that went out decides, wherever it ran.
     // Otherwise the newest retry decides, because an older send it replaced is no longer offered.
     const states = this.db.prepare(`
@@ -838,7 +1059,7 @@ export class SendLedger {
     return this.atomic<PersistedSendSummary>(() => {
       const states: PersistedSendSummary['states'] = {
         queued: 0, attempting: 0, accepted: 0, delivered: 0,
-        read: 0, uncertain: 0, failed: 0
+        read: 0, uncertain: 0, failed: 0, superseded: 0
       };
       const rows = this.db.prepare('SELECT state, COUNT(*) AS count FROM send_intents GROUP BY state')
         .all().map(readRow);
@@ -856,6 +1077,47 @@ export class SendLedger {
         oldestUncertainAgeMs: oldest.at === null ? 0 : Math.max(0, now - readNumber(oldest, 'at'))
       };
     }, 'deferred');
+  }
+
+  /**
+   * #451: mute-watchdog evidence. Unacked sends are intents whose latest
+   * attempt reached the transport (network started) but never produced an
+   * acceptance — still `attempting` past their lease, or `uncertain`. An
+   * `accepted` intent got a native message id from the transport (server
+   * acknowledgement), so it never counts: a recipient phone that is off
+   * leaves sends accepted-but-undelivered, which is not a dead socket.
+   * Transport failures are uncertain attempts whose failure code classifies
+   * as transport/meta-side (the Meta mute variant's evidence).
+   */
+  getMuteEvidence(now = Date.now()): {
+    sends: { sentAt: number; ackLevel: 0 }[];
+    transportFailures: { failedAt: number }[];
+  } {
+    const since = now - MUTE_EVIDENCE_HORIZON_MS;
+    const unacked = this.db.prepare(`
+      SELECT MAX(a.network_started_at) AS sent_at
+      FROM send_intents AS i
+      JOIN send_attempts AS a ON a.intent_id = i.id
+      WHERE i.state IN ('attempting', 'uncertain')
+        AND a.network_started_at IS NOT NULL
+        AND a.network_started_at >= ?
+      GROUP BY i.id
+      ORDER BY sent_at ASC
+      LIMIT 200
+    `).all(since).map(readRow);
+    const failures = this.db.prepare(`
+      SELECT failure_code, finished_at FROM send_attempts
+      WHERE outcome = 'uncertain' AND network_started_at IS NOT NULL
+        AND finished_at IS NOT NULL AND finished_at >= ?
+      ORDER BY finished_at ASC
+      LIMIT 500
+    `).all(since).map(readRow);
+    return {
+      sends: unacked.map((row) => ({ sentAt: readNumber(row, 'sent_at'), ackLevel: 0 as const })),
+      transportFailures: failures
+        .filter((row) => isTransportClassFailureCode(typeof row.failure_code === 'string' ? row.failure_code : undefined))
+        .map((row) => ({ failedAt: readNumber(row, 'finished_at') })),
+    };
   }
 
   getAttempts(id: string): SendAttempt[] {

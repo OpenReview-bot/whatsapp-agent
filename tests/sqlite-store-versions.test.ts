@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { readSchemaVersions } from '../src/persistence/sqlite/migrations';
 import { ContactIdentityDirectory } from '../src/identity/contact-directory';
 import { SalesCatalogStore } from '../src/sales/catalog-store';
+import { SalesOrdersStore } from '../src/sales/orders-store';
+import { ProposalStore } from '../src/sales/proposal-store';
 import { ConnectorSettings } from '../src/agent/connector-settings';
 import { ConversationInitiator } from '../src/agent/conversation-initiator';
 import { QualityLoop } from '../src/agent/quality-loop';
@@ -32,6 +34,8 @@ type Closable = { close(): void };
 const OWNED: Array<[string, (dbPath: string) => Closable]> = [
   ['identity.contacts', (dbPath) => new ContactIdentityDirectory({ dbPath })],
   ['sales.catalog', (dbPath) => new SalesCatalogStore({ dbPath })],
+  ['sales.orders', (dbPath) => new SalesOrdersStore({ dbPath })],
+  ['sales.proposals', (dbPath) => new ProposalStore({ dbPath })],
   ['agent.connectors', (dbPath) => new ConnectorSettings({ dbPath })],
   ['agent.initiations', (dbPath) => new ConversationInitiator({ dbPath, sendDirectMessage: async () => 'sent' })],
   ['agent.quality', (dbPath) => new QualityLoop({ dbPath })],
@@ -61,7 +65,7 @@ const SHARED: Array<[string, (db: Database) => unknown]> = [
 ];
 
 /** Stores that have moved past their baseline; every other store is at version 1. */
-const CURRENT_VERSION: Readonly<Record<string, number>> = { 'sales.predictive': 2, crm: 2 };
+const CURRENT_VERSION: Readonly<Record<string, number>> = { 'sales.predictive': 2, crm: 3, 'sales.catalog': 2, 'memory.inbound_jobs': 2, 'identity.contacts': 2, 'sales.orders': 2 };
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -88,14 +92,14 @@ describe('every runtime store records its schema version (#248)', () => {
     const path = tempFile();
     open(path).close();
     open(path).close();
-    expect(versionsIn(path)).toEqual([{ store, version: 1 }]);
+    expect(versionsIn(path)).toEqual([{ store, version: CURRENT_VERSION[store] ?? 1 }]);
   });
 
   it.each(OWNED)('%s refuses a file written by a newer release', (store, open) => {
     const path = tempFile();
     open(path).close();
     const db = new Database(path);
-    db.run('INSERT INTO schema_migrations (store, version, name, applied_at) VALUES (?, 2, ?, 0)', [store, 'future']);
+    db.run('INSERT INTO schema_migrations (store, version, name, applied_at) VALUES (?, ?, ?, 0)', [store, (CURRENT_VERSION[store] ?? 1) + 1, 'future']);
     db.close();
     expect(() => open(path)).toThrow(/Update the app/);
   });

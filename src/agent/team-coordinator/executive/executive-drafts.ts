@@ -17,8 +17,11 @@ export function saveExecutiveDraft(
   deps: ExecutiveDraftDeps,
   draft: Omit<AgentDraft, 'status' | 'executive'>,
   purpose: ExecutiveDraftOrigin['purpose'],
+  requiredBriefing?: string,
 ): void {
-  const pending: AgentDraft = { ...draft, status: 'pending', executive: { purpose, employeeChatId: draft.chatId } };
+  const pending: AgentDraft = { ...draft, status: 'pending', executive: {
+    purpose, employeeChatId: draft.chatId, ...(requiredBriefing !== undefined ? { requiredBriefing } : {})
+  } };
   deps.memoryStore.saveDraft(pending);
   deps.publishSse('new_draft', pending);
   deps.publishSse('chat_updated', { chatId: pending.chatId });

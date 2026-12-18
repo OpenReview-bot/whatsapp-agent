@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowLeft, Clipboard, Download, KeyRound, Plus, RefreshCw, Search, Tag, Trash2, Upload, Webhook, Workflow, Zap } from 'lucide-react';
-import { crmApi, type ContactStage } from '../api/crm';
+import { crmApi, type ContactStage, type WebhookDeliveryDto } from '../api/crm';
 import { useLocale } from '../locale-context';
+import { IdentityReviewPanel } from './IdentityReviewPanel';
 import { confirmDialog, confirmThen } from './confirm';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { buildAutomationAction, STAGES, type ActionType } from './crm-helpers';
@@ -19,7 +20,12 @@ const STAGE_LABELS: Record<ContactStage, { ar: string; en: string }> = {
   archived: { ar: 'مؤرشف', en: 'Archived' },
 };
 const AVAILABLE_SCOPES = ['contacts:read', 'contacts:write', 'conversations:read', 'messages:read', 'messages:send', 'quick_replies:manage', 'automations:manage', 'webhooks:manage'];
-const AVAILABLE_EVENTS = ['message.received', 'message.sent', 'contact.created', 'contact.stage_changed', 'contact.tagged', 'automation.triggered'];
+const AVAILABLE_EVENTS = ['message.received', 'message.sent', 'contact.created', 'contact.stage_changed', 'contact.tagged', 'automation.triggered', 'conversation.status_changed', 'conversation.assigned', 'conversation.reopened'];
+
+function formatDurationMinutes(ms?: number): string {
+  if (ms === undefined) return '—';
+  return ms < 60000 ? `${Math.max(1, Math.round(ms / 1000))}s` : `${Math.round(ms / 60000)}m`;
+}
 
 function useCrmResource<T>(enabled: boolean, load: () => Promise<T>, revision: number) {
   const [result, setResult] = useState<{ load: () => Promise<T>; revision: number; data: T | null; error: boolean } | null>(null);
@@ -70,6 +76,7 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [tagInputs, setTagInputs] = useState<Record<string, string>>({});
   const [csvImportOpen, setCsvImportOpen] = useState(false);
+  const [identityReviewOpen, setIdentityReviewOpen] = useState(false);
   const [csvText, setCsvText] = useState('');
   const [qrTitle, setQrTitle] = useState('');
   const [qrShortcut, setQrShortcut] = useState('');
@@ -86,6 +93,22 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
   const [webhookUrl, setWebhookUrl] = useState('');
   const [webhookEvents, setWebhookEvents] = useState<string[]>(['message.received', 'contact.stage_changed']);
   const [revealedSecret, setRevealedSecret] = useState('');
+  const [deliveriesOpen, setDeliveriesOpen] = useState<string | null>(null);
+  const [deliveries, setDeliveries] = useState<WebhookDeliveryDto[]>([]);
+
+  async function toggleDeliveries(webhookId: string) {
+    if (deliveriesOpen === webhookId) {
+      setDeliveriesOpen(null);
+      return;
+    }
+    setDeliveriesOpen(webhookId);
+    try {
+      setDeliveries((await crmApi.listWebhookDeliveries(webhookId)).deliveries);
+    } catch {
+      setDeliveries([]);
+      setError(tr('تعذر تحميل سجل التسليمات.', 'Could not load deliveries.'));
+    }
+  }
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search.trim()), 250);
@@ -140,7 +163,15 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
     if (!csvText.trim()) return;
     void runAction(async () => {
       const result = await crmApi.importContactsCsv(csvText);
-      setNotice(tr(`تم استيراد ${result.imported} جهة اتصال (تخطي ${result.skipped}).`, `Imported ${result.imported} contacts (${result.skipped} skipped).`));
+      const possibleDuplicates = result.possibleDuplicates ?? [];
+      const duplicateCount = possibleDuplicates.length || (result.duplicates?.length ?? 0);
+      const duplicateSummary = possibleDuplicates.length > 0
+        ? ` (${possibleDuplicates.slice(0, 3).map((d) => `${d.phone ?? d.chatId} -> ${d.existingChatId}`).join(', ')}${possibleDuplicates.length > 3 ? ', ...' : ''})`
+        : '';
+      setNotice(tr(
+        `تم استيراد ${result.imported} جهة اتصال، وتخطي ${result.skipped} صف غير صالح و${duplicateCount} صف مكرر محتمل${duplicateSummary}.`,
+        `Imported ${result.imported} contacts; skipped ${result.skipped} invalid and ${duplicateCount} possible duplicate rows${duplicateSummary}.`,
+      ));
       setCsvImportOpen(false);
       setCsvText('');
     }, tr('فشل استيراد CSV. تحقق من الملف.', 'CSV import failed. Check the file.'));
@@ -229,6 +260,19 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
 
         <TabsContent value="contacts" className="crm-panel">
           <div className="crm-section-heading"><div><h2>{tr('جهات الاتصال', 'Contacts')}</h2><p>{overview.data ? tr(`${overview.data.overview.totalContacts} جهة اتصال إجمالًا`, `${overview.data.overview.totalContacts} total contacts`) : tr('متابعة مراحل العملاء والوسوم.', 'Track customer stages and tags.')}</p></div><div className="crm-actions"><a className="crm-button" href={crmApi.exportContactsCsvUrl()}><Download size={16}/>{tr('تصدير الكل', 'Export all')}</a><button type="button" className="crm-button crm-primary" onClick={() => setCsvImportOpen(value => !value)} aria-expanded={csvImportOpen} aria-controls="crm-csv-import"><Upload size={16}/>{tr('استيراد CSV', 'Import CSV')}</button></div></div>
+          {overview.data?.overview.conversations && (() => {
+            const c = overview.data.overview.conversations;
+            return <output className="crm-state">{tr(
+              `المحادثات: ${c.statusCounts.open} مفتوحة · ${c.statusCounts.pending} معلّقة · ${c.statusCounts.resolved} مقفولة · ${c.awaitingFirstResponse} بانتظار أول رد · وسيط أول رد ${formatDurationMinutes(c.firstResponse.medianMs)}`,
+              `Conversations: ${c.statusCounts.open} open · ${c.statusCounts.pending} pending · ${c.statusCounts.resolved} resolved · ${c.awaitingFirstResponse} awaiting first response · median first response ${formatDurationMinutes(c.firstResponse.medianMs)}`,
+            )}</output>;
+          })()}
+          <div className="crm-actions">
+            <button type="button" className="crm-button" aria-expanded={identityReviewOpen} aria-controls={identityReviewOpen ? 'crm-identity-review' : undefined} onClick={() => setIdentityReviewOpen((open) => !open)}>
+              {identityReviewOpen ? tr('إخفاء مراجعة التكرار', 'Hide duplicate review') : tr('مراجعة جهات الاتصال المحتمل تكرارها', 'Review possible duplicates')}
+            </button>
+          </div>
+          {identityReviewOpen && <IdentityReviewPanel id="crm-identity-review" />}
           {csvImportOpen && <form id="crm-csv-import" className="crm-form" onSubmit={importCsv}><h3>{tr('استيراد جهات الاتصال', 'Import contacts')}</h3><fieldset disabled={busy}><Field wide label={tr('محتوى CSV', 'CSV content')} hint={tr('الأعمدة: رقم الهاتف، الاسم، المرحلة، الوسوم.', 'Columns: phone, name, stage, tags.')}><textarea rows={5} dir="ltr" value={csvText} onChange={e => setCsvText(e.target.value)} placeholder="phone,name,stage,tags" className="crm-mono" required/></Field><div className="crm-actions"><button type="submit" className="crm-button crm-primary" disabled={!csvText.trim()}>{tr('تنفيذ الاستيراد', 'Import contacts')}</button><button type="button" className="crm-button" onClick={() => { setCsvImportOpen(false); setCsvText(''); }}>{tr('إلغاء', 'Cancel')}</button></div></fieldset></form>}
           <div className="crm-filters">
             <Field label={tr('بحث في جهات الاتصال', 'Search contacts')}><div className="crm-search"><Search size={16}/><input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder={tr('الاسم أو الرقم', 'Name or phone')}/></div></Field>
@@ -275,7 +319,7 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
             {credential(revealedSecret, () => setRevealedSecret(''))}
             <form className="crm-form" onSubmit={createWebhook}><fieldset disabled={busy || webhooks.loading || webhooks.error || !!revealedSecret}><Field label={tr('رابط الوجهة', 'Endpoint URL')}><input type="url" dir="ltr" value={webhookUrl} onChange={e => setWebhookUrl(e.target.value)} placeholder="https://example.com/webhook" required/></Field><fieldset className="crm-check-group"><legend>{tr('الأحداث', 'Events')}</legend><div className="crm-check-grid">{AVAILABLE_EVENTS.map(event => <label key={event}><input type="checkbox" checked={webhookEvents.includes(event)} onChange={e => setWebhookEvents(prev => e.target.checked ? [...prev, event] : prev.filter(value => value !== event))}/><code dir="ltr">{event}</code></label>)}</div></fieldset><button type="submit" className="crm-button crm-primary" disabled={!webhookUrl.trim() || !webhookEvents.length}><Plus size={16}/>{tr('تسجيل ويب هوك', 'Register webhook')}</button></fieldset></form>
             <ResourceState {...webhooks} loadingText={tr('جارٍ تحميل الويب هوك…', 'Loading webhooks…')} onRetry={refresh}/>
-            {webhooks.data && <div className="crm-list">{webhooks.data.webhooks.length === 0 ? <p className="crm-state">{tr('لا توجد وجهات ويب هوك بعد.', 'No webhook endpoints yet.')}</p> : webhooks.data.webhooks.map(webhook => <div className="crm-record" key={webhook.id}><div className="crm-record-text"><code dir="ltr">{webhook.url}</code><p><bdi>{webhook.events.join(', ')}</bdi></p><small>{webhook.enabled ? tr('نشط', 'Enabled') : tr('متوقف', 'Disabled')} · {tr(`${webhook.failureCount} إخفاقات`, `${webhook.failureCount} failures`)}</small></div><div className="crm-actions"><button type="button" className="crm-button" disabled={busy} onClick={() => { confirmThen({ title: tr('إرسال حدث اختبار إلى الوجهة؟', 'Send a test event to this endpoint?'), confirmLabel: tr('إرسال الاختبار', 'Send test'), tone: 'default' }, () => { void runAction(async () => { const result = await crmApi.testWebhook(webhook.id); if (!result.delivery?.ok) throw new Error('delivery failed'); setNotice(tr('نجح الاختبار.', 'Test succeeded.')); }, tr('فشل توصيل حدث الاختبار.', 'Test delivery failed.'), false); }); }}>{tr('اختبار', 'Test')}</button><button type="button" className="crm-icon-button crm-danger" disabled={busy} aria-label={tr('حذف وجهة ويب هوك', 'Delete webhook endpoint')} onClick={() => confirmAction(tr('حذف وجهة الويب هوك؟', 'Delete this webhook endpoint?'), async () => { if (!(await crmApi.deleteWebhook(webhook.id)).deleted) throw new Error('not deleted'); }, tr('تعذر حذف الويب هوك.', 'Could not delete webhook.'))}><Trash2 size={17}/></button></div></div>)}</div>}
+            {webhooks.data && <div className="crm-list">{webhooks.data.webhooks.length === 0 ? <p className="crm-state">{tr('لا توجد وجهات ويب هوك بعد.', 'No webhook endpoints yet.')}</p> : webhooks.data.webhooks.map(webhook => <div className="crm-record" key={webhook.id}><div className="crm-record-text"><code dir="ltr">{webhook.url}</code><p><bdi>{webhook.events.join(', ')}</bdi></p><small>{webhook.paused ? tr('موقوف مؤقتًا (قاطع الدائرة)', 'Paused (circuit-breaker)') : webhook.enabled ? tr('نشط', 'Enabled') : tr('متوقف', 'Disabled')} · {tr(`${webhook.failureCount} إخفاقات متتالية`, `${webhook.failureCount} consecutive failures`)}</small>{deliveriesOpen === webhook.id && <div className="crm-deliveries">{deliveries.length === 0 ? <p className="crm-state">{tr('لا توجد تسليمات بعد.', 'No deliveries yet.')}</p> : deliveries.map(delivery => <div className="crm-record" key={delivery.id}><div className="crm-record-text"><p><bdi>{delivery.event}</bdi> · <bdi>{delivery.state}</bdi>{delivery.statusCode ? <> · HTTP {delivery.statusCode}</> : null}</p><small>{tr(`${delivery.attemptCount} محاولات`, `${delivery.attemptCount} attempts`)}{delivery.nextAttemptAt ? <> · {tr('المحاولة التالية', 'next attempt')} <bdi>{new Date(delivery.nextAttemptAt).toLocaleTimeString()}</bdi></> : null}{delivery.lastError ? <> · <bdi>{delivery.lastError}</bdi></> : null}</small></div>{(delivery.state === 'dead' || delivery.state === 'failed') && <div className="crm-actions"><button type="button" className="crm-button" disabled={busy} onClick={() => { void runAction(async () => { await crmApi.redriveWebhookDelivery(webhook.id, delivery.id); setDeliveries((await crmApi.listWebhookDeliveries(webhook.id)).deliveries); setNotice(tr('أُعيدت جدولة التسليم.', 'Delivery redriven.')); }, tr('تعذرت إعادة التسليم.', 'Could not redrive delivery.'), false); }}>{tr('إعادة التسليم', 'Redrive')}</button></div>}</div>)}</div>}</div><div className="crm-actions"><button type="button" className="crm-button" disabled={busy} onClick={() => { void toggleDeliveries(webhook.id); }}>{tr('التسليمات', 'Deliveries')}</button>{webhook.paused && <button type="button" className="crm-button" disabled={busy} onClick={() => { void runAction(async () => { const result = await crmApi.resumeWebhook(webhook.id); setNotice(result.webhook.paused ? tr('فشل اختبار الاستئناف؛ ما تزال الوجهة موقوفة.', 'Resume probe failed; endpoint is still paused.') : tr('استُؤنفت الوجهة بنجاح.', 'Endpoint resumed.')); }, tr('تعذر استئناف الوجهة.', 'Could not resume endpoint.')); }}>{tr('استئناف', 'Resume')}</button>}<button type="button" className="crm-button" disabled={busy} onClick={() => { confirmThen({ title: tr('إرسال حدث اختبار إلى الوجهة؟', 'Send a test event to this endpoint?'), confirmLabel: tr('إرسال الاختبار', 'Send test'), tone: 'default' }, () => { void runAction(async () => { const result = await crmApi.testWebhook(webhook.id); if (!result.delivery?.ok) throw new Error('delivery failed'); setNotice(tr('نجح الاختبار.', 'Test succeeded.')); }, tr('فشل توصيل حدث الاختبار.', 'Test delivery failed.'), false); }); }}>{tr('اختبار', 'Test')}</button><button type="button" className="crm-icon-button crm-danger" disabled={busy} aria-label={tr('حذف وجهة ويب هوك', 'Delete webhook endpoint')} onClick={() => confirmAction(tr('حذف وجهة الويب هوك؟', 'Delete this webhook endpoint?'), async () => { if (!(await crmApi.deleteWebhook(webhook.id)).deleted) throw new Error('not deleted'); }, tr('تعذر حذف الويب هوك.', 'Could not delete webhook.'))}><Trash2 size={17}/></button></div></div>)}</div>}
           </section>
         </TabsContent>
       </Tabs>

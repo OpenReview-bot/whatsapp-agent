@@ -7,7 +7,8 @@ import { api } from '../api/client';
 import { ChatRequestCoordinator } from '../lib/chat-request-coordinator';
 import { DashboardSync, type SyncHealth } from '../lib/dashboard-sync';
 import { featureEnabled, type CapabilityRow } from '../lib/capabilities';
-import type { AgentDraft, AgentMode, ChatMessage, GroupPolicy, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus } from '../api/types';
+import type { AgentDraft, AgentMode, ChatMessage, ConversationStatus, GroupPolicy, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus } from '../api/types';
+import { isRenderableHold } from '../api/draft-hold-guard';
 import { ChatList } from './ChatList';
 import { BrandBrainPage } from './BrandBrainPage';
 import { BroadcastPage } from './BroadcastPage';
@@ -86,7 +87,10 @@ function isDraft(value: EventPayload): value is EventPayload & AgentDraft {
   return [value.id, value.chatId, value.incomingMessageId, value.incomingText,
     value.proposedReply, value.reasoning].every((field) => typeof field === 'string') &&
     typeof value.confidence === 'number' && typeof value.createdAt === 'number' &&
-    (status === 'pending' || status === 'approved' || status === 'rejected' || status === 'sent') &&
+    (status === 'pending' || status === 'approved' || status === 'rejected' || status === 'sent' || status === 'expired') &&
+    (value.expiresAt === undefined || typeof value.expiresAt === 'number') &&
+    // #416: any hold with a note renders; an unknown kind is a generic held draft, never hidden.
+    (value.hold === undefined || isRenderableHold(value.hold)) &&
     (value.sendAsVoiceNote === undefined || typeof value.sendAsVoiceNote === 'boolean') &&
     isRoutingTrace(value.modelRouting) &&
     (toolCall === undefined || (isRecord(toolCall) && typeof toolCall.namespacedName === 'string' &&
@@ -98,7 +102,10 @@ function isDraft(value: EventPayload): value is EventPayload & AgentDraft {
 function isThoughtDecision(value: unknown): value is ModeratorThought['decision'] {
   return isRecord(value) && typeof value.intent === 'string' &&
     typeof value.reasoning === 'string' && typeof value.confidence === 'number' &&
-    isRoutingTrace(value.modelRouting);
+    isRoutingTrace(value.modelRouting) &&
+    (value.automationStandDown === undefined || (isRecord(value.automationStandDown) &&
+      (value.automationStandDown.outcome === 'draft' || value.automationStandDown.outcome === 'suppressed') &&
+      typeof value.automationStandDown.handoffNote === 'string'));
 }
 
 function isConnectionState(value: unknown): value is SystemStatus['state'] {
@@ -387,6 +394,32 @@ export function DashboardCockpit() {
       }
     });
 
+    // #451: watchdog alert transitions update the connection surface live;
+    // the next status load reconciles the full facts.
+    eventSource.addEventListener('transport_alert', () => {
+      setStatus((prev) => prev ? {
+        ...prev,
+        transportHealth: {
+          mute: true,
+          capability: prev.transportHealth?.capability ?? 'ack',
+          episodeAgeMs: prev.transportHealth?.episodeAgeMs ?? 0,
+          unackedCount: prev.transportHealth?.unackedCount ?? 0,
+          transportFailureCount: prev.transportHealth?.transportFailureCount ?? 0,
+          lastConfirmationAt: prev.transportHealth?.lastConfirmationAt ?? null,
+          stuckConnecting: prev.transportHealth?.stuckConnecting ?? false,
+          recycleAttemptsInWindow: prev.transportHealth?.recycleAttemptsInWindow ?? 0,
+          alertActive: true,
+        },
+      } : prev);
+    });
+
+    eventSource.addEventListener('transport_alert_resolved', () => {
+      setStatus((prev) => prev?.transportHealth ? {
+        ...prev,
+        transportHealth: { ...prev.transportHealth, mute: false, alertActive: false },
+      } : prev);
+    });
+
     eventSource.addEventListener('open', () => {
       syncRef.current.noteStreamOpen();
       if (streamDroppedRef.current) {
@@ -530,6 +563,12 @@ export function DashboardCockpit() {
       void refreshChats(setChats);
     });
 
+    // #415: a stand-down holds or suppresses the reply; the draft itself arrives via
+    // new_draft, this refresh keeps chat rows and counts honest for suppressions too.
+    eventSource.addEventListener('automation_standdown', () => {
+      void refreshChats(setChats);
+    });
+
     eventSource.addEventListener('chat_deleted', (e: MessageEvent) => {
       try {
         const payload = readEvent(e);
@@ -596,6 +635,22 @@ export function DashboardCockpit() {
     await api.setChatMode(selectedChatId, mode);
     setChats((prev) =>
       prev.map((c) => (c.id === selectedChatId ? { ...c, agentMode: mode } : c))
+    );
+  };
+
+  const handleChangeStatus = async (nextStatus: ConversationStatus) => {
+    if (!selectedChatId) return;
+    await api.setConversationStatus(selectedChatId, nextStatus);
+    setChats((prev) =>
+      prev.map((c) => (c.id === selectedChatId ? { ...c, conversationStatus: nextStatus } : c))
+    );
+  };
+
+  const handleChangeAssignee = async (assignee: string | null) => {
+    if (!selectedChatId) return;
+    await api.setConversationAssignee(selectedChatId, assignee);
+    setChats((prev) =>
+      prev.map((c) => (c.id === selectedChatId ? { ...c, assignee: assignee ?? undefined } : c))
     );
   };
 
@@ -811,8 +866,14 @@ export function DashboardCockpit() {
     },
   ];
 
+  // #451: connected-but-silent must not read as healthy. The watchdog
+  // recycles the socket; while mute lasts (or its alert is active) the
+  // device label says so instead of a plain "Connected".
+  const transportMute = status?.transportHealth?.mute === true || status?.transportHealth?.alertActive === true;
   const deviceStatusLabel =
-    status?.state === 'connected'
+    status?.state === 'connected' && transportMute
+      ? tr('متصل لكن صامت — جارٍ الإصلاح التلقائي', 'Connected but silent — auto-repair running')
+      : status?.state === 'connected'
       ? tr('متصل', 'Connected')
       : status?.state === 'connecting'
       ? tr('جارٍ الاتصال...', 'Connecting...')
@@ -822,7 +883,41 @@ export function DashboardCockpit() {
       ? tr('فشل الاتصال', 'Connection failed')
       : tr('غير متصل', 'Disconnected');
 
+  // #413: Meta phone quality + messaging tier, with freshness named — a stale
+  // or unavailable health signal is never shown as healthy.
+  const metaHealth = status?.metaPhoneHealth;
+  const metaHealthLabel = !metaHealth
+    ? ''
+    : metaHealth.unavailable || metaHealth.state === 'unavailable' || metaHealth.state === 'pending'
+      ? tr('صحة رقم Meta غير متاحة', 'Meta number health unavailable')
+      : `${tr('جودة Meta', 'Meta quality')} ${metaHealth.qualityRating ?? 'UNKNOWN'} · ${metaHealth.messagingLimitState === 'unavailable'
+        ? tr('الحد غير متاح', 'tier unavailable')
+        : metaHealth.messagingLimit?.kind === 'unlimited'
+          ? tr('غير محدود', 'unlimited')
+          : metaHealth.messagingLimit?.perDay
+            ? `${metaHealth.messagingLimit.perDay.toLocaleString()}/${tr('يوم', 'day')}`
+            : tr('حد غير معروف', 'unknown tier')}${metaHealth.stale ? ` (${tr('بيانات قديمة', 'stale')})` : ''}`;
+  const metaHealthVariant: 'success' | 'neutral' = !metaHealth || metaHealth.unavailable || metaHealth.state === 'unavailable' || metaHealth.state === 'pending'
+    ? 'neutral'
+    : metaHealth.qualityRating === 'GREEN' && !metaHealth.stale && metaHealth.messagingLimitState !== 'unavailable'
+      ? 'success'
+      : 'neutral';
+
   const sidebarFooterItems: SidebarItem[] = [
+    ...(metaHealth ? [{
+      id: 'meta-health',
+      label: tr('صحة رقم Meta', 'Meta Number Health'),
+      ariaLabel: tr('صحة رقم Meta', 'Meta number health'),
+      icon: <Smartphone size={17} />,
+      trailing: (
+        <StatusDot
+          variant={metaHealthVariant}
+          label={metaHealthLabel}
+          isPulsing={metaHealth.state === 'pending'}
+        />
+      ),
+      onClick: () => setIsPairingOpen(true),
+    }] : []),
     {
       id: 'device',
       label: tr('الجهاز المرتبط', 'Linked Device'),
@@ -830,9 +925,9 @@ export function DashboardCockpit() {
       icon: <Smartphone size={17} />,
       trailing: (
         <StatusDot
-          variant={status?.state === 'connected' ? 'success' : 'neutral'}
+          variant={status?.state === 'connected' && !transportMute ? 'success' : 'neutral'}
           label={deviceStatusLabel}
-          isPulsing={status?.state === 'connecting'}
+          isPulsing={status?.state === 'connecting' || transportMute}
         />
       ),
       onClick: () => setIsPairingOpen(true),
@@ -853,9 +948,9 @@ export function DashboardCockpit() {
         <button type="button" aria-pressed={language === 'ar'} className={language === 'ar' ? 'is-active' : ''} onClick={() => setLanguage('ar')}>عربي</button>
         <button type="button" aria-pressed={language === 'en'} className={language === 'en' ? 'is-active' : ''} onClick={() => setLanguage('en')}>EN</button>
       </fieldset>
-      <button type="button" className={'wa-connection ' + (status?.state === 'connected' ? 'is-connected' : 'is-disconnected')} onClick={() => setIsPairingOpen(true)} aria-label={tr('حالة ربط واتساب', 'WhatsApp connection status')}>
-        {status?.state === 'connected' ? <Wifi size={16} /> : <WifiOff size={16} />}
-        <span>{status?.state === 'connected' ? tr('متصل', 'Connected') : status?.state === 'connecting' ? tr('جارٍ الاتصال', 'Connecting') : tr('ربط واتساب', 'Link WhatsApp')}</span>
+      <button type="button" className={'wa-connection ' + (status?.state === 'connected' && !transportMute ? 'is-connected' : 'is-disconnected')} onClick={() => setIsPairingOpen(true)} aria-label={tr('حالة ربط واتساب', 'WhatsApp connection status')}>
+        {status?.state === 'connected' && !transportMute ? <Wifi size={16} /> : <WifiOff size={16} />}
+        <span>{status?.state === 'connected' && transportMute ? tr('متصل لكن صامت', 'Connected but silent') : status?.state === 'connected' ? tr('متصل', 'Connected') : status?.state === 'connecting' ? tr('جارٍ الاتصال', 'Connecting') : tr('ربط واتساب', 'Link WhatsApp')}</span>
       </button>
       {ownerAccess.required && (
         <>
@@ -926,7 +1021,7 @@ export function DashboardCockpit() {
           )}
       <div className={'wa-workspace ' + (mobileView === 'list' ? 'is-list-view' : 'is-chat-view') + (!inspectorExpanded ? ' is-inspector-collapsed' : '')}>
         <ChatList chats={chats} selectedChatId={selectedChatId} pendingDraftChatIds={pendingDraftChatIds} onSelectChat={selectChat} />
-        <ChatThread key={selectedChatId || 'empty'} chat={selectedChat} messages={messages} pendingDraftCount={pendingDraftChatIds.filter(id => id === selectedChatId).length} reactionsEnabled={featureEnabled(capabilityRows, 'feature:reactions', true)} onSendMessage={handleSendMessage} onRetrySendIntent={handleRetrySendIntent} onSendReaction={handleSendReaction} onChangeMode={handleChangeMode} onChangeGroupPolicy={handleChangeGroupPolicy} onBack={() => setMobileView('list')} onOpenInspector={() => openInspector('assistant')} onDeleteChat={handleDeleteChat} onClearMessages={handleClearChatMessages} />
+        <ChatThread key={selectedChatId || 'empty'} chat={selectedChat} messages={messages} pendingDraftCount={pendingDraftChatIds.filter(id => id === selectedChatId).length} reactionsEnabled={featureEnabled(capabilityRows, 'feature:reactions', true)} interactiveEnabled={featureEnabled(capabilityRows, 'owner:interactive-send', false)} onSendMessage={handleSendMessage} onRetrySendIntent={handleRetrySendIntent} onSendReaction={handleSendReaction} onChangeMode={handleChangeMode} onChangeGroupPolicy={handleChangeGroupPolicy} onChangeStatus={handleChangeStatus} onChangeAssignee={handleChangeAssignee} onBack={() => setMobileView('list')} onOpenInspector={() => openInspector('assistant')} onDeleteChat={handleDeleteChat} onClearMessages={handleClearChatMessages} />
         <aside id="wa-agent-panel" className={'wa-agent-shell ' + (inspectorOpen ? 'is-open' : '')} aria-label={tr('لوحة المساعد الذكي', 'AI assistant panel')} aria-hidden={!inspectorVisible} inert={!inspectorVisible}>
           <button type="button" className="wa-inspector-close wa-icon-button" onClick={() => { closeInspector(); document.querySelector<HTMLButtonElement>('.wa-header-agent-trigger')?.focus(); }} aria-label={tr('إغلاق لوحة المساعد', 'Close assistant panel')}><X size={20} /></button>
           <ModeratorDrawer key={(selectedChatId || 'none') + inspectorView} view={inspectorView} assistantTab={assistantTab} onAssistantTabChange={setAssistantTab} drafts={drafts} latestThought={latestThought} persona={persona} selectedChatId={selectedChatId} selectedChatMode={selectedChat?.agentMode} onSelectChat={selectChat} onApproveDraft={handleApproveDraft} onRejectDraft={handleRejectDraft} />

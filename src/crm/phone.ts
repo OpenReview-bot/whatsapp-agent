@@ -24,6 +24,7 @@ export interface PhoneNormalizeOptions {
 const FALLBACK_CALLING_CODE = '20';
 const WHATSAPP_SUFFIX = '@s.whatsapp.net';
 const LEGACY_PHONE_SUFFIX = '@c.us';
+const OPAQUE_WHATSAPP_SUFFIXES = new Set(['@lid', '@g.us', '@broadcast', '@newsletter', '@status']);
 /** WhatsApp's own service chats; never phone-normalized or merged. */
 const SERVICE_CHAT_IDS = new Set(['0@s.whatsapp.net', '0@c.us']);
 /**
@@ -45,7 +46,7 @@ export function toAsciiDigits(input: string): string {
 
 function sanitizeCallingCode(raw: string | undefined): string | undefined {
   const digits = (raw ?? '').replace(/\D/g, '');
-  if (digits.length < 1 || digits.length > 4 || digits.startsWith('0')) return undefined;
+  if (digits.length < 1 || digits.length > 3 || digits.startsWith('0')) return undefined;
   return digits;
 }
 
@@ -172,7 +173,15 @@ export function phoneVariantChatIds(
   const trimmed = input.trim();
   const jid = parseJid(trimmed);
   if (jid && !isPhoneSuffix(jid.suffix)) return [trimmed];
-  return phoneVariantDigits(input, options).map((digits) => `${digits}${WHATSAPP_SUFFIX}`);
+  const digitsList = phoneVariantDigits(input, options);
+  const result: string[] = [];
+  for (const digits of digitsList) {
+    result.push(`${digits}${WHATSAPP_SUFFIX}`);
+  }
+  for (const digits of digitsList) {
+    result.push(`${digits}${LEGACY_PHONE_SUFFIX}`);
+  }
+  return result;
 }
 
 /**
@@ -192,7 +201,9 @@ export function normalizePhoneToChatId(
   if (SERVICE_CHAT_IDS.has(trimmed.toLowerCase())) return { chatId: trimmed };
   const jid = parseJid(trimmed);
   if (jid) {
-    if (!isPhoneSuffix(jid.suffix)) return { chatId: trimmed };
+    if (!isPhoneSuffix(jid.suffix)) {
+      return OPAQUE_WHATSAPP_SUFFIXES.has(jid.suffix) ? { chatId: trimmed } : null;
+    }
     const canonical = phoneJidDigits(jid.user, resolveDefaultCallingCode(options));
     if (!canonical) return null;
     return { chatId: `${canonical}${WHATSAPP_SUFFIX}`, phone: `+${canonical}` };

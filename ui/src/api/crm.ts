@@ -1,6 +1,6 @@
 import { ApiError } from './client';
 import { record, type ResponseContract } from './response-contracts';
-import type { ContactDossier } from './types';
+import type { ContactDossier, ConversationMetrics } from './types';
 
 export type ContactStage = 'lead' | 'qualified' | 'negotiation' | 'customer' | 'vip' | 'archived';
 
@@ -70,8 +70,26 @@ export interface WebhookEndpointDto {
   events: string[];
   enabled: boolean;
   failureCount: number;
+  paused?: boolean;
+  pausedReason?: string;
   lastTriggeredAt?: number;
+  lastSuccessAt?: number;
   createdAt: number;
+}
+
+export interface WebhookDeliveryDto {
+  id: string;
+  endpointId: string;
+  event: string;
+  statusCode?: number;
+  ok: boolean;
+  error?: string;
+  durationMs: number;
+  createdAt: number;
+  state: 'pending' | 'failed' | 'delivered' | 'dead';
+  attemptCount: number;
+  nextAttemptAt?: number;
+  lastError?: string;
 }
 
 export interface CrmOverviewDto {
@@ -87,7 +105,11 @@ export interface CrmOverviewDto {
     total: number;
     succeeded: number;
     failed: number;
+    pending?: number;
+    dead?: number;
   };
+  /** #419: conversation lifecycle counts and first-response aggregates. */
+  conversations?: ConversationMetrics;
 }
 
 function hasObjectProp(value: unknown, key: string): boolean {
@@ -127,7 +149,53 @@ async function crmJson<T>(
   return body;
 }
 
+export interface IdentityReviewCandidate {
+  id: string;
+  firstJid: string;
+  secondJid: string;
+  reason: 'matching_display_name' | 'import_overlap' | 'transport_candidate';
+  createdAt: number;
+  candidateOnly: true;
+}
+
+export interface IdentityReviewPage {
+  reviews: IdentityReviewCandidate[];
+  nextCursor: string | null;
+}
+
+const REVIEW_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const REVIEW_CURSOR = /^\d{1,16}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const REVIEW_JID = /^\d{5,20}@(?:s\.whatsapp\.net|lid)$/;
+const REVIEW_PAGE_SIZE = 25;
+
+function isReviewCandidate(value: unknown): value is IdentityReviewCandidate {
+  return record(value) && Object.keys(value).length === 6 &&
+    typeof value.id === 'string' && REVIEW_ID.test(value.id) &&
+    typeof value.firstJid === 'string' && REVIEW_JID.test(value.firstJid) &&
+    typeof value.secondJid === 'string' && REVIEW_JID.test(value.secondJid) && value.secondJid !== value.firstJid &&
+    (value.reason === 'matching_display_name' || value.reason === 'import_overlap' || value.reason === 'transport_candidate') &&
+    typeof value.createdAt === 'number' && Number.isSafeInteger(value.createdAt) && value.createdAt >= 0 &&
+    value.candidateOnly === true;
+}
+
+function isReviewPage(value: unknown): value is IdentityReviewPage {
+  return record(value) && Object.keys(value).length === 2 &&
+    Array.isArray(value.reviews) && value.reviews.length <= REVIEW_PAGE_SIZE && value.reviews.every(isReviewCandidate) &&
+    (value.nextCursor === null || (typeof value.nextCursor === 'string' && REVIEW_CURSOR.test(value.nextCursor)));
+}
+
 export const crmApi = {
+  listIdentityReviews: async (options: { after?: string; signal?: AbortSignal } = {}) => {
+    const query = new URLSearchParams({ limit: String(REVIEW_PAGE_SIZE) });
+    if (options.after) {
+      if (!REVIEW_CURSOR.test(options.after)) throw new ApiError('Invalid identity review cursor', 400);
+      query.set('after', options.after);
+    }
+    return crmJson(`/api/crm/identity-reviews?${query}`, isReviewPage, {
+      method: 'GET', redirect: 'error', signal: options.signal,
+    });
+  },
+
   getOverview: () =>
     crmJson(
       '/api/crm/overview',
@@ -156,8 +224,15 @@ export const crmApi = {
   importContactsCsv: (csv: string) =>
     crmJson(
       '/api/crm/contacts/import',
-      (v): v is { imported: number; skipped: number } =>
-        record(v) && typeof v.imported === 'number' && typeof v.skipped === 'number',
+      (v): v is {
+        imported: number;
+        skipped: number;
+        duplicates?: unknown[];
+        possibleDuplicates?: Array<{ chatId: string; phone?: string; existingChatId: string; reason: string }>;
+      } =>
+        record(v) && typeof v.imported === 'number' && typeof v.skipped === 'number' &&
+        (v.duplicates === undefined || Array.isArray(v.duplicates)) &&
+        (v.possibleDuplicates === undefined || Array.isArray(v.possibleDuplicates)),
       { method: 'POST', body: JSON.stringify({ csv }) },
     ),
 
@@ -295,6 +370,26 @@ export const crmApi = {
       `/api/crm/webhooks/${encodeURIComponent(id)}/test`,
       (v): v is { delivery: { ok: boolean; statusCode?: number; error?: string; durationMs: number } | null } =>
         record(v) && 'delivery' in v,
+      { method: 'POST' },
+    ),
+
+  listWebhookDeliveries: (id: string) =>
+    crmJson(
+      `/api/crm/webhooks/${encodeURIComponent(id)}/deliveries`,
+      (v): v is { deliveries: WebhookDeliveryDto[] } => hasArrayProp(v, 'deliveries'),
+    ),
+
+  redriveWebhookDelivery: (id: string, deliveryId: string) =>
+    crmJson(
+      `/api/crm/webhooks/${encodeURIComponent(id)}/deliveries/${encodeURIComponent(deliveryId)}/redrive`,
+      (v): v is { delivery: WebhookDeliveryDto } => hasObjectProp(v, 'delivery'),
+      { method: 'POST' },
+    ),
+
+  resumeWebhook: (id: string) =>
+    crmJson(
+      `/api/crm/webhooks/${encodeURIComponent(id)}/resume`,
+      (v): v is { webhook: WebhookEndpointDto; probe: WebhookDeliveryDto | null } => hasObjectProp(v, 'webhook'),
       { method: 'POST' },
     ),
 };

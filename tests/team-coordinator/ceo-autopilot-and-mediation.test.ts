@@ -121,6 +121,52 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
     store.close();
   });
 
+  for (const notifyPolicy of ['important', 'all'] as const) {
+    it(`keeps mediation suggestions advisory with notify policy ${notifyPolicy}`, async () => {
+      const store = new CeoExecutiveSettingsStore(':memory:');
+      const ceo = '201092677269@s.whatsapp.net';
+      const now = Date.UTC(2026, 11, 12, 10);
+      try {
+        store.updateSettings({ ceoPhone: '+201092677269', notifyPolicy, timeZone: 'UTC', mediationMinWaitMinutes: 0 });
+        const peer = store.upsertRosterMember({ name: 'Sarah', role: 'Design', phone: '+201222222222' });
+        const thread = store.createFollowUpTask({ chatId: '201111104875@s.whatsapp.net', taskSummary: 'Launch assets', ceoChatId: ceo }, now);
+        const sent: Array<{ chatId: string; text: string }> = [];
+        const mediator = new ConflictMediator({
+          store, memoryStore: makeMemoryDouble(), now: () => now,
+          geminiClient: { generateContent: async () => ({ text: JSON.stringify({
+            outcome: 'escalate_to_ceo', summary: 'Waiting for assets', optionA: 'Ask for an update', optionB: 'Review later',
+            brief: {
+              coreDisagreement: 'Unclear dependency', sideA: { needs: 'Asset handover', constraint: 'Launch deadline' },
+              sideB: { needs: 'Invented second position', constraint: 'Unverified constraint' }, agreements: ['Not confirmed'],
+              middleOption: { action: 'Provisional revision', owner: 'Sarah', by: 'Thursday' }, confidence: 'high'
+            }
+          }) }) },
+          sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
+          publishSse: () => {},
+        });
+        const conflict = await mediator.mediate({
+          thread, employeeMessageText: 'Waiting on design', peerNameOrRole: peer.name, sourceMessageId: 'report-x',
+        });
+        if (!conflict) throw new Error('Expected a conflict');
+        expect(conflict.options.map((option) => option.label)).toEqual(['Ask for an update', 'Review later']);
+        expect(conflict.status).toBe('escalated_to_ceo');
+        expect(sent).toHaveLength(1);
+        expect(sent[0]?.chatId).toBe(ceo);
+        expect(sent[0]?.text).not.toContain('Invented second position');
+        if (notifyPolicy === 'all') {
+          expect(sent[0]?.text).toContain('Provisional revision');
+          expect(store.getConflictBrief(conflict.id)?.sideB).toBeNull();
+          expect(store.getConflictBrief(conflict.id)?.confidence).toBe('low');
+        } else {
+          expect(sent[0]?.text).not.toContain('Provisional revision');
+          expect(store.getConflictBrief(conflict.id)).toBeNull();
+        }
+      } finally {
+        store.close();
+      }
+    });
+  }
+
   it('auto-resolves peer conflicts when deliverable exists and executes CEO A/B decision when escalated', async () => {
     const store = new CeoExecutiveSettingsStore(':memory:');
     store.updateSettings({ ceoPhone: '+201092677269', executionMode: 'direct' });

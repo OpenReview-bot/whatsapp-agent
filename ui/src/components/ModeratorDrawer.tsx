@@ -9,7 +9,7 @@ import { useLocale } from '../locale-context';
 export interface ModeratorThought {
   chatId: string;
   messageId: string;
-  decision: Pick<AgentDecision, 'intent' | 'reasoning' | 'confidence' | 'modelRouting'>;
+  decision: Pick<AgentDecision, 'intent' | 'reasoning' | 'confidence' | 'modelRouting' | 'automationStandDown'>;
 }
 
 interface ModeratorDrawerProps {
@@ -205,7 +205,26 @@ export function ModeratorDrawer({
                 ) : (
                   <ReplyBubbles text={draft.proposedReply} />
                 )}
+                {draft.hold && (
+                  <div className="wa-tool-approval-note">
+                    <strong>{draft.hold.reason === 'automation_dispatch_unknown'
+                      ? tr('محتجزة: تسليم رد الأتمتة غير مؤكد', 'Held: automation reply delivery unconfirmed')
+                      : draft.hold.reason === 'autopilot_reply_cap'
+                        ? tr('محتجزة: وصلت لحد ردود الأوتوبايلوت في المحادثة', 'Held: the autopilot reply cap was reached')
+                        : draft.hold.reason === 'autopilot_reply_cap_unavailable'
+                          ? tr('محتجزة: تعذر التحقق من عدد الردود', 'Held: could not verify the reply count')
+                          : tr('محتجزة للمراجعة', 'Held for review')}</strong>
+                    <span>{draft.hold.handoffNote}</span>
+                    {draft.expiresAt && <span>{tr('تنتهي', 'Expires')} <bdi dir="ltr">{new Date(draft.expiresAt).toLocaleString()}</bdi></span>}
+                  </div>
+                )}
                 {draft.toolCall && <div className="wa-tool-approval-note"><strong>{tr('يتضمن تنفيذ أداة', 'Includes a tool action')}</strong><code dir="ltr">{draft.toolCall.namespacedName}</code></div>}
+                {draft.claimGate && draft.claimGate.unverified.length > 0 && (
+                  <div className="wa-tool-approval-note">
+                    <strong>{tr('ادعاء تجاري غير مؤكد', 'Unverified commercial claim')}</strong>
+                    <span dir="auto">{draft.claimGate.unverified.join(' · ')}</span>
+                  </div>
+                )}
                 <div className="wa-draft-actions">
                   <button type="button" className="wa-draft-approve" disabled={Boolean(workingDraftId) || (!draft.toolCall && !(editingDraftId === draft.id ? editText : draft.proposedReply).trim())}
                     onClick={() => void performDraftAction(draft, 'approve')}>
@@ -242,6 +261,14 @@ export function ModeratorDrawer({
           <section className="wa-agent-section wa-thought-section">
             <div className="wa-agent-section-heading"><h3><Lightbulb size={17} /> {tr('آخر قرار للمساعد', 'Latest AI decision')}</h3></div>
             <p dir="auto">{thought.reasoning}</p>
+            {thought.automationStandDown && (
+              <div className="wa-tool-approval-note">
+                <strong>{thought.automationStandDown.outcome === 'draft'
+                  ? tr('الرد محتجزة للمراجعة', 'Reply held for review')
+                  : tr('تم كتم الرد', 'Reply suppressed')}</strong>
+                <span>{thought.automationStandDown.handoffNote}</span>
+              </div>
+            )}
             {thought.modelRouting && (
               <div className="wa-thought-routing" >
                 <Zap size={12} />

@@ -1,4 +1,5 @@
 import { decodeAssistantSettings } from '../../domain/assistant-settings';
+import { RECYCLE_WINDOW_MS } from '../../transport/mute-signal';
 import type { ChatMessage } from '../../domain/types';
 import {
   type McpToolDefinition,
@@ -23,7 +24,7 @@ export const settingsTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_update_persona_settings',
-    description: 'Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, policy.defaultAction, policy.minConfidence, policy.rules).',
+    description: 'Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, policy.defaultAction, policy.minConfidence, policy.rules).',
     readOnly: false,
     annotations: { readOnlyHint: false, idempotentHint: true },
     inputSchema: {
@@ -40,6 +41,10 @@ export const settingsTools: McpToolDefinition[] = [
       const updates = decodeAssistantSettings(payload);
       if (!updates) {
         throw new Error('Invalid assistant settings: provide valid persona and/or policy objects');
+      }
+      if (updates.persona?.consultBeforeReply !== undefined || updates.persona?.knowledgeMode !== undefined ||
+          updates.persona?.customerKnowledgeSources !== undefined) {
+        throw new Error('Customer knowledge sharing must be set in a verified dashboard owner session');
       }
       const current = ctx.moderatorAgent.getPersona();
       const minDelay = updates.persona?.minTypingDelayMs ?? current.minTypingDelayMs;
@@ -163,6 +168,16 @@ export const settingsTools: McpToolDefinition[] = [
       transportMode: ctx.transportMode ?? 'baileys',
       capabilities: ctx.capabilityMatrix ?? [],
       persistedDelivery: ctx.memoryStore.getSendLedger().getDiagnosticsSummary(),
+      // #451: durable transport liveness (mute episode inputs, recycle cap
+      // usage, alert state) beside the delivery diagnostics it explains.
+      transportHealth: (() => {
+        const store = ctx.memoryStore.getTransportHealthStore();
+        const snapshot = store.snapshot();
+        return {
+          ...snapshot,
+          recycleAttemptsInWindow: store.recycleAttempts(Date.now() - RECYCLE_WINDOW_MS).length,
+        };
+      })(),
       processDiagnostics: ctx.diagnostics?.snapshot() ?? null,
     }),
   },

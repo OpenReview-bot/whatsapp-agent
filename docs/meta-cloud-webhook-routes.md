@@ -44,6 +44,7 @@ Keep the callback asynchronous and do not return success until its durable opera
 - Forward the exact raw request bytes, including whitespace. Do not add JSON middleware that consumes/reconstructs the request before verification
 - Bind both WABA ID and Meta phone-number ID to the adapter's configuration. Do not reuse a credential-bearing adapter across unrelated brands or silently route a signed webhook for another identity
 - Configure a public HTTPS reverse-proxy path and ensure forwarding preserves the `X-Hub-Signature-256` header
+- The main listener pins the `Host` header (#442): the public webhook hostname must be a pinned host — list it in `AGENT_ALLOWED_ORIGINS` or `AGENT_ALLOWED_HOSTS`, and set `AGENT_TRUSTED_PROXY=true` when the proxy presents the public host via forwarded headers — or Meta's deliveries are rejected with 403 before signature verification
 - The tests use locally generated HMAC signatures and an injected no-network fetch. They do not provision a Meta webhook or send messages
 - This PR only registers a route helper. The application entry point and live callbacks remain an explicit integration step owned by the host
 

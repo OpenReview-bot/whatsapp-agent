@@ -185,6 +185,7 @@ stateDiagram-v2
 - **`BrandKnowledgeStore`**: SQLite WAL + FTS5 (`unicode61`) storing `brand_sources` (`text | faq | csv`, `authority: official | working | external`), `brand_source_versions`, and `knowledge_chunks`. `retrieve()` blends FTS5 `bm25`, word/phrase match, optional embeddings, and `official` bonus (`+0.05`), returning `answerability: 'supported' | 'insufficient'`. `listConflicts()` flags contradictory `returns_days` policies.
 - **`GoogleSheetsInventory`**: Registers `inventory.lookup` in `ToolRegistry`, fetching public Google Sheets CSV exports (`redirect: 'error'`, `8s` timeout, `1 MB` cap) and validating `sku`, `stock`, `price` headers.
 - **`AutonomousOperator`**: Executes SKU lookups via `ActionJournal` (`idempotencyKey: 'inventory:' + sku`), checks policy conflicts, retrieves knowledge, and falls back to `WebScout` or localized clarification.
+- **Customer-lane read scoping (#439)**: every `ToolRegistry` read tool declares a `customerLane` classification — `chat_scoped` (bound to the current chat via `scopeToChat`; foreign identifiers refused), `public_catalog` (customer-facing catalog/stock/offer data with no contact PII), `approval` (exceeds the current chat; owner-approval draft only), or `excluded` (brand-global/internal, e.g. `broadcast_find_audience`, Offer-Lab, staff task reads). Unclassified reads fail closed as excluded. The moderator manifest, `evaluateMcpToolPermission`, `ToolRegistry.run` (via `customerChatId`), the bounded/inbound planner, and the autonomous operator all enforce the classification; external MCP reads are unproven and hold for approval in customer turns. Owner-lane reads (MCP server, owner API, approved drafts) are unchanged.
 
 ### 6.2 Sales Engine (`src/sales/`)
 
@@ -200,7 +201,7 @@ stateDiagram-v2
 
 ### 6.4 CRM Engine (`src/crm/`)
 
-- **`CrmStore` & `crm-routes.ts`**: Manages `crm_quick_replies` (consumed by `/` in `ChatThread`), `crm_tags`, `crm_contact_tags`, `crm_automations`, `crm_api_keys` (SHA-256 hashed + `timingSafeHexEqual`), `crm_webhook_endpoints`, and HMAC-signed `crm_webhook_deliveries`, plus `/api/v1/*` external REST APIs routed through `SendIntentService` with `idempotency-key`.
+- **`CrmStore` & `crm-routes.ts`**: Manages `crm_quick_replies` (consumed by `/` in `ChatThread`), `crm_tags`, `crm_contact_tags`, `crm_automations`, `crm_api_keys` (SHA-256 hashed + `timingSafeHexEqual`), `crm_webhook_endpoints`, and HMAC-signed `crm_webhook_deliveries`, plus `/api/v1/*` external REST APIs routed through `SendIntentService`. Creation and send writes reserve route-level idempotency receipts (`idempotency_receipts`, `src/domain/idempotency-receipts.ts` + `src/server/idempotency.ts`): same key + same body replays the stored response, a different body conflicts with 409, a concurrent duplicate waits as in-progress, and ambiguous outcomes are not executed again within the receipt window. Credential creation responses are never stored with their secrets; see `docs/runbooks/idempotency.md`.
 - **`inbound-automations.ts`**: `runInboundAutomations()` evaluates `new_contact` and `inbound_message` rules (`add_tag`, `set_stage`, `set_agent_mode`, `send_text`, `send_quick_reply`, `fire_webhook`). *(See Section 8 for wiring status.)*
 
 ### 6.5 Executive & Team Ops (`src/agent/team-coordinator/executive/`)

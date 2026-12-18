@@ -1,4 +1,4 @@
-import type { AgentMode, ContactStage } from '../domain/types';
+import type { AgentMode, ContactStage, ConversationMetrics } from '../domain/types';
 
 export type AutomationTrigger =
   | { type: 'keyword_contains'; keywords: string[]; caseSensitive?: boolean }
@@ -76,6 +76,10 @@ export const WEBHOOK_EVENTS = [
   'contact.stage_changed',
   'contact.tagged',
   'automation.triggered',
+  // #419: conversation lifecycle transitions.
+  'conversation.status_changed',
+  'conversation.assigned',
+  'conversation.reopened',
 ] as const;
 
 export type WebhookEventName = (typeof WEBHOOK_EVENTS)[number];
@@ -85,10 +89,24 @@ export interface WebhookEndpoint {
   url: string;
   events: WebhookEventName[];
   enabled: boolean;
+  /** Consecutive failed attempts; reset by any successful delivery. */
   failureCount: number;
+  /** Circuit-breaker state: paused endpoints receive no attempts until resumed. */
+  paused: boolean;
+  pausedReason?: string;
+  pausedAt?: number;
   lastTriggeredAt?: number;
+  lastSuccessAt?: number;
   createdAt: number;
 }
+
+/**
+ * Delivery ledger state (#453): `pending` = enqueued, not yet attempted;
+ * `failed` = attempted, transient failure, retry scheduled; `delivered`
+ * = receiver answered 2xx; `dead` = permanent failure, ladder exhausted,
+ * or queued past 24h — redrivable while its payload is stored.
+ */
+export type WebhookDeliveryState = 'pending' | 'failed' | 'delivered' | 'dead';
 
 export interface WebhookDeliveryLog {
   id: string;
@@ -99,6 +117,30 @@ export interface WebhookDeliveryLog {
   error?: string;
   durationMs: number;
   createdAt: number;
+  state: WebhookDeliveryState;
+  attemptCount: number;
+  nextAttemptAt?: number;
+  lastError?: string;
+  /** Stored event data (the `data` member of the signed body), when kept for redrive. */
+  payload?: Record<string, unknown>;
+  deliveredAt?: number;
+  updatedAt?: number;
+}
+
+export type WebhookAlertKind = 'circuit_open' | 'dead_letter';
+
+/**
+ * One operator alert per endpoint per kind, deduped while unresolved and
+ * re-armed when the endpoint recovers (DeskcommCRM
+ * `aviso-de-evento-morto.ts` semantics).
+ */
+export interface WebhookAlert {
+  id: string;
+  endpointId: string;
+  kind: WebhookAlertKind;
+  message: string;
+  createdAt: number;
+  resolvedAt?: number;
 }
 
 export interface CrmOverview {
@@ -113,8 +155,14 @@ export interface CrmOverview {
   recentDeliveries: {
     total: number;
     succeeded: number;
+    /** Deliveries in the dead-letter state. */
     failed: number;
+    /** Deliveries still in flight (pending or awaiting a retry). */
+    pending: number;
+    dead: number;
   };
+  /** #419: conversation lifecycle counts and first-response aggregates. */
+  conversations?: ConversationMetrics;
 }
 
 /** Audit row for an applied contact merge (#414); the source snapshot keeps the merged-away dossier reconstructable. */
