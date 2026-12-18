@@ -7,6 +7,16 @@
  * with no usable condition never matches rather than matching everything.
  */
 import { isRecord } from './sqlite-values';
+import type { DecisionRuleTrace, RuleTraceMatch, RuleTraceMiss } from './types';
+
+/**
+ * Storage (#321 remainder): rules stay in the workbook, which is the single source of truth the
+ * Supabase-backed learning state already persists (FL-001). This module is the typed schema over
+ * that storage: every read parses owner text into a ConditionalRule and drops what it cannot read,
+ * so the workbook gains typed conditions, templates and approved values without a second store
+ * splitting the truth. The `agent_rules` table from the issue's first data model is therefore not
+ * built; per-turn traces, which are operational records like drafts, do get their own table.
+ */
 
 export interface RuleCondition {
   /** Always-on rules are the constitution: at most a handful, and they are not matched. */
@@ -17,6 +27,14 @@ export interface RuleCondition {
   keywords?: string[];
 }
 
+/**
+ * A value the owner approved in advance: an amount or a percentage a reply may state without
+ * waiting for the owner, consumed by the claim gate (#320) as evidence when the rule fires.
+ */
+export type RuleAllowedValue =
+  | { kind: 'amount'; value: number; currency?: string }
+  | { kind: 'percent'; value: number };
+
 export interface ConditionalRule {
   /** Stable id the decision records and the owner sees beside the reply. */
   id: string;
@@ -25,6 +43,8 @@ export interface ConditionalRule {
   condition: RuleCondition;
   /** Owner-written wording for a sensitive moment; the reply fills its slots instead of writing freely. */
   template?: string;
+  /** Values this rule approves for the claim gate when it fires (#320 evidence). */
+  allowedValues?: RuleAllowedValue[];
 }
 
 export interface TurnFacts {
@@ -32,6 +52,22 @@ export interface TurnFacts {
   text: string;
   /** The intent the moderator is working with, when it is known before matching. */
   intent?: string;
+  /** Where that intent came from: carried from the previous turn, or classified this turn. */
+  intentSource?: 'previous_turn' | 'classified';
+}
+
+export interface RuleMatch {
+  ruleId: string;
+  via: 'always' | 'intent' | 'keyword';
+  /** The keyword or intent that matched, when the rule fired on a condition. */
+  detail?: string;
+  intentSource?: 'previous_turn' | 'classified';
+}
+
+export interface RuleMiss {
+  ruleId: string;
+  reason: 'intent_unknown' | 'intent_mismatch' | 'keyword_miss';
+  detail?: string;
 }
 
 export interface RuleSelection {
@@ -39,6 +75,13 @@ export interface RuleSelection {
   considered: string[];
   /** The rules that apply to this turn, in declaration order. */
   injected: string[];
+  /** Why each injected rule fired, in declaration order. */
+  matches: RuleMatch[];
+  /** Why each rule that did not fire stayed out, in declaration order. */
+  misses: RuleMiss[];
+  /** The intent matching used, when one was known. */
+  intent?: string;
+  intentSource?: 'previous_turn' | 'classified';
 }
 
 const MAX_TEXT = 400;
@@ -77,29 +120,126 @@ export function parseConditionalRule(value: unknown): ConditionalRule | undefine
   const usable = condition.always || (condition.intents?.length ?? 0) > 0 || (condition.keywords?.length ?? 0) > 0;
   if (!usable) return undefined;
   const template = shortText(value.template);
-  return { id, action, condition, ...(template ? { template } : {}) };
+  const allowedValues = parseAllowedValues(value.allowedValues);
+  return { id, action, condition, ...(template ? { template } : {}), ...(allowedValues ? { allowedValues } : {}) };
 }
 
-function matches(rule: ConditionalRule, facts: TurnFacts): boolean {
-  if (rule.condition.always) return true;
-  const intent = facts.intent?.trim().toLowerCase();
-  if (intent && rule.condition.intents?.includes(intent)) return true;
-  const text = facts.text.toLowerCase();
-  return (rule.condition.keywords ?? []).some((keyword) => text.includes(keyword));
+const MAX_AMOUNT = 1_000_000_000;
+const CURRENCY_CODE = /^[A-Z]{3}$/;
+
+/**
+ * The approved values a stored rule carries, or undefined when none survive. An entry that cannot
+ * back a claim (a non-positive amount, a percent outside 0-100, a currency that is not a code) is
+ * dropped rather than widening the gate's evidence on a typo.
+ */
+export function parseAllowedValues(value: unknown): RuleAllowedValue[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const values: RuleAllowedValue[] = [];
+  for (const entry of value.slice(0, MAX_LIST)) {
+    if (!isRecord(entry) || typeof entry.value !== 'number' || !Number.isFinite(entry.value)) continue;
+    if (entry.kind === 'percent') {
+      if (entry.value > 0 && entry.value <= 100) values.push({ kind: 'percent', value: entry.value });
+      continue;
+    }
+    if (entry.kind !== 'amount' || entry.value <= 0 || entry.value > MAX_AMOUNT) continue;
+    if (entry.currency === undefined) {
+      values.push({ kind: 'amount', value: entry.value });
+      continue;
+    }
+    if (typeof entry.currency !== 'string') continue;
+    const currency = entry.currency.trim().toUpperCase();
+    if (CURRENCY_CODE.test(currency)) values.push({ kind: 'amount', value: entry.value, currency });
+  }
+  return values.length > 0 ? values : undefined;
+}
+
+/** Currency words an owner may write after an approved amount, with the code each one means. */
+const VALUE_CURRENCIES: Array<[RegExp, string]> = [
+  [/^(?:جنيه(?:ات|ا)?|جنية|ج\.م|جم|EGP)$/iu, 'EGP'],
+  [/^(?:ريال(?:ات)?\s*قطري|ر\.ق|QAR)$/iu, 'QAR'],
+  [/^(?:ريال(?:ات)?|ر\.س|SAR)$/iu, 'SAR'],
+  [/^(?:دراهم|درهم|AED)$/iu, 'AED'],
+  [/^(?:دولار(?:ات)?|USD|\$)$/iu, 'USD'],
+  [/^(?:يورو|euros?|EUR|€)$/iu, 'EUR'],
+  [/^(?:GBP|£)$/iu, 'GBP']
+];
+
+const VALUE_NUMBER = /^(\d{1,3}(?:[,٬]\d{3})+|\d+)(?:[.٫](\d+))?$/;
+
+/**
+ * One `[values:]` entry: `500 EGP`, `250 جنيه`, `10%`, or a bare amount. Anything else is ignored,
+ * so an unreadable entry can only leave a claim held for the owner, never approve a wrong value.
+ */
+function parseAllowedValueToken(raw: string): RuleAllowedValue | undefined {
+  const token = raw.trim();
+  if (!token) return undefined;
+  const percent = /^(.+?)\s*(?:%|٪)$/.exec(token);
+  const numberPart = (percent ? percent[1] ?? '' : token.split(/\s+/)[0] ?? '').trim();
+  const match = VALUE_NUMBER.exec(numberPart.replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit))));
+  if (!match) return undefined;
+  const value = Number(`${(match[1] ?? '').replace(/[,٬]/g, '')}.${match[2] ?? '0'}`);
+  if (!Number.isFinite(value) || value <= 0) return undefined;
+  if (percent) return value <= 100 ? { kind: 'percent', value } : undefined;
+  if (value > MAX_AMOUNT) return undefined;
+  const currencyWord = token.slice(numberPart.length).trim();
+  if (!currencyWord) return { kind: 'amount', value };
+  const currency = VALUE_CURRENCIES.find(([pattern]) => pattern.test(currencyWord))?.[1];
+  return currency ? { kind: 'amount', value, currency } : undefined;
+}
+
+function parseAllowedValueList(text: string): RuleAllowedValue[] | undefined {
+  const values = text.split(',').slice(0, MAX_LIST)
+    .flatMap((token) => {
+      const parsed = parseAllowedValueToken(token);
+      return parsed ? [parsed] : [];
+    });
+  return values.length > 0 ? values : undefined;
 }
 
 /**
- * Which rules this turn gets. Always-on rules are injected first, then the conditional ones whose intent
- * or keywords match, both in declaration order, so the prompt reads the same way every time.
+ * Why a rule fired for this turn, or why it stayed out. An intent-conditioned rule fires only on a
+ * known intent: with no intent to match against it stays out and the miss says the intent was
+ * unknown, so a missing classification can never silently widen or drop a rule.
+ */
+function evaluate(rule: ConditionalRule, facts: TurnFacts): { match?: RuleMatch; miss?: RuleMiss } {
+  if (rule.condition.always) return { match: { ruleId: rule.id, via: 'always' } };
+  const intent = facts.intent?.trim().toLowerCase() || undefined;
+  if (intent && rule.condition.intents?.includes(intent)) {
+    return { match: { ruleId: rule.id, via: 'intent', detail: intent, intentSource: facts.intentSource ?? 'classified' } };
+  }
+  const text = facts.text.toLowerCase();
+  const keyword = (rule.condition.keywords ?? []).find((entry) => text.includes(entry));
+  if (keyword) return { match: { ruleId: rule.id, via: 'keyword', detail: keyword } };
+  if ((rule.condition.intents?.length ?? 0) > 0) {
+    return { miss: intent
+      ? { ruleId: rule.id, reason: 'intent_mismatch', detail: intent }
+      : { ruleId: rule.id, reason: 'intent_unknown' } };
+  }
+  return { miss: { ruleId: rule.id, reason: 'keyword_miss' } };
+}
+
+/**
+ * Which rules this turn gets, and why. Always-on rules are injected first, then the conditional ones
+ * whose intent or keywords match, both in declaration order, so the prompt reads the same way every
+ * time; every rule that stays out carries the reason it stayed out.
  */
 export function selectRules(rules: readonly ConditionalRule[], facts: TurnFacts): RuleSelection {
   const considered: string[] = [];
   const injected: string[] = [];
+  const matches: RuleMatch[] = [];
+  const misses: RuleMiss[] = [];
   for (const rule of rules) {
     considered.push(rule.id);
-    if (matches(rule, facts)) injected.push(rule.id);
+    const outcome = evaluate(rule, facts);
+    if (outcome.match) {
+      injected.push(rule.id);
+      matches.push(outcome.match);
+    } else if (outcome.miss) {
+      misses.push(outcome.miss);
+    }
   }
-  return { considered, injected };
+  const intent = facts.intent?.trim().toLowerCase() || undefined;
+  return { considered, injected, matches, misses, ...(intent ? { intent, intentSource: facts.intentSource ?? 'classified' } : {}) };
 }
 
 /** The rules to put in the prompt, in the same order the selection reports them. */
@@ -129,9 +269,10 @@ const MAX_MARKER_TOKENS = 12;
  * with one repeated regular expression: a rule is owner text, and a pattern that scans a bracketed
  * prefix in a loop is the kind of thing that backtracks badly on input nobody sanitised.
  */
-function splitMarkers(text: string): { when?: string; template: boolean; action: string } {
+function splitMarkers(text: string): { when?: string; values?: string; template: boolean; action: string } {
   let rest = text;
   let when: string | undefined;
+  let values: string | undefined;
   let template = false;
   for (;;) {
     if (!rest.startsWith('[')) break;
@@ -139,10 +280,11 @@ function splitMarkers(text: string): { when?: string; template: boolean; action:
     if (close < 0) break;
     const body = rest.slice(1, close).trim();
     const lower = body.toLowerCase();
-    if (lower.startsWith('when')) {
-      const afterWhen = body.slice(4).trim();
-      if (!afterWhen.startsWith(':')) break;
-      when = afterWhen.slice(1).trim();
+    if (lower.startsWith('when') || lower.startsWith('values')) {
+      const afterName = body.slice(lower.startsWith('when') ? 4 : 6).trim();
+      if (!afterName.startsWith(':')) break;
+      if (lower.startsWith('when')) when = afterName.slice(1).trim();
+      else values = afterName.slice(1).trim();
     } else if (lower === 'template') {
       template = true;
     } else {
@@ -150,7 +292,7 @@ function splitMarkers(text: string): { when?: string; template: boolean; action:
     }
     rest = rest.slice(close + 1).trim();
   }
-  return { when, template, action: rest };
+  return { when, values, template, action: rest };
 }
 
 /** The slots an owner-written template fills, in the order they appear. */
@@ -165,10 +307,11 @@ export function templateSlots(text: string): string[] {
 
 /** The rule a stored line describes, keeping its text verbatim when it carries no usable marker. */
 export function parseRuleText(text: string, id: string): ConditionalRule {
-  const { when, template, action } = splitMarkers(text);
+  const { when, values, template, action } = splitMarkers(text);
   // Nothing the owner wrote can be read as a marker, or the marker left no wording: the line stays the
   // rule it was before, always on, so a typo can only make a rule apply more often.
-  if ((when === undefined && !template) || !action) return { id, action: text, condition: { always: true } };
+  if ((when === undefined && values === undefined && !template) || !action) return { id, action: text, condition: { always: true } };
+  const allowedValues = values === undefined ? undefined : parseAllowedValueList(values);
   const keywords: string[] = [];
   const intents: string[] = [];
   let always = when === undefined;
@@ -195,7 +338,8 @@ export function parseRuleText(text: string, id: string): ConditionalRule {
   };
   // #321: a rule marked [template] carries owner-written wording. The reply fills its slots instead of
   // writing freely about that moment, so the words the owner approved are the words that go out.
-  return template ? { id, action, condition, template: action } : { id, action, condition };
+  const base: ConditionalRule = { id, action, condition, ...(allowedValues ? { allowedValues } : {}) };
+  return template ? { ...base, template: action } : base;
 }
 
 /**
@@ -217,7 +361,12 @@ export function formatRuleBlock(rules: readonly ConditionalRule[], selection: Ru
   const injected = injectedRules(rules, selection);
   if (injected.length === 0) return '';
   const withIds = rules.some((rule) => rule.condition.always !== true);
-  const lines = injected.map((rule, index) => `${index + 1}. ${withIds ? `(${rule.id}) ` : ''}${rule.action}`);
+  const lines = injected.map((rule, index) => {
+    const values = rule.allowedValues?.length
+      ? ` (قيم معتمدة من صاحب الحساب: ${rule.allowedValues.map(formatAllowedValue).join('، ')})`
+      : '';
+    return `${index + 1}. ${withIds ? `(${rule.id}) ` : ''}${rule.action}${values}`;
+  });
   return `🛡️ [Enforced Execution Rules]:\n${lines.join('\n')}`;
 }
 
@@ -240,4 +389,119 @@ export function formatTemplateBlock(rules: readonly ConditionalRule[], selection
 /** The trace a decision records for a turn: which rules it was matched against, which were injected. */
 export function ruleTrace(selection: RuleSelection): { rulesConsidered: string[]; rulesInjected: string[] } {
   return { rulesConsidered: [...selection.considered], rulesInjected: [...selection.injected] };
+}
+
+/** One approved value as the owner and the model read it: `500 EGP`, `250`, or `10%`. */
+export function formatAllowedValue(value: RuleAllowedValue): string {
+  return value.kind === 'percent' ? `${value.value}%` : value.currency ? `${value.value} ${value.currency}` : `${value.value}`;
+}
+
+function traceMatch(rule: ConditionalRule, match: RuleMatch, late: boolean): RuleTraceMatch {
+  return {
+    ruleId: rule.id,
+    via: match.via,
+    ...(match.detail ? { detail: match.detail } : {}),
+    ...(match.intentSource ? { intentSource: match.intentSource } : {}),
+    action: rule.action.slice(0, 200),
+    ...(rule.template ? { template: true } : {}),
+    ...(rule.allowedValues?.length ? { allowedValues: rule.allowedValues } : {}),
+    ...(late ? { late: true } : {})
+  };
+}
+
+/**
+ * The full trace a decision records and the dashboard renders: which rules fired and on what
+ * condition, the text each fired rule injected, and why the rest stayed out. `lateSelection` is the
+ * re-match after the model named its intent: rules it reveals were not in the prompt, so they are
+ * recorded as late matches beside the prompt-time ones, and the misses are the final ones.
+ */
+export function decisionRuleTrace(
+  rules: readonly ConditionalRule[],
+  selection: RuleSelection,
+  lateSelection?: RuleSelection
+): DecisionRuleTrace {
+  const byId = new Map(rules.map((rule) => [rule.id, rule]));
+  const prompted = new Set(selection.injected);
+  const matches: RuleTraceMatch[] = selection.matches.flatMap((match) => {
+    const rule = byId.get(match.ruleId);
+    return rule ? [traceMatch(rule, match, false)] : [];
+  });
+  const lateMatches = (lateSelection?.matches ?? []).filter((match) => !prompted.has(match.ruleId));
+  for (const match of lateMatches) {
+    const rule = byId.get(match.ruleId);
+    if (rule) matches.push(traceMatch(rule, match, true));
+  }
+  const finalSelection = lateSelection ?? selection;
+  // A rule that stayed out of the prompt because no intent was known keeps that reason: it is the
+  // one that explains the prompt, even when the classified intent later names a different intent.
+  const promptMisses = new Map(selection.misses.map((miss) => [miss.ruleId, miss]));
+  const misses: RuleTraceMiss[] = finalSelection.misses.map((miss) => {
+    const promptMiss = promptMisses.get(miss.ruleId);
+    if (promptMiss?.reason === 'intent_unknown' && miss.reason === 'intent_mismatch') {
+      return { ruleId: miss.ruleId, reason: 'intent_unknown' as const };
+    }
+    return {
+      ruleId: miss.ruleId,
+      reason: miss.reason,
+      ...(miss.detail ? { detail: miss.detail } : {})
+    };
+  });
+  const intent = finalSelection.intent ?? selection.intent;
+  const intentSource = finalSelection.intentSource ?? selection.intentSource;
+  return {
+    rulesConsidered: [...selection.considered],
+    rulesInjected: [...selection.injected],
+    matches,
+    misses,
+    ...(intent ? { intent } : {}),
+    ...(intentSource ? { intentSource } : {})
+  };
+}
+
+/**
+ * The claim-gate evidence the rules that fired contribute (#320): only injected rules approve
+ * values, each labelled with the rule that approved it so the owner can see the source.
+ */
+export function evidenceFromRules(
+  rules: readonly ConditionalRule[],
+  selection: RuleSelection
+): { amounts: Array<{ value: number; currency?: string }>; percents: number[]; labels: string[] } {
+  const amounts: Array<{ value: number; currency?: string }> = [];
+  const percents: number[] = [];
+  const labels: string[] = [];
+  for (const rule of injectedRules(rules, selection)) {
+    for (const value of rule.allowedValues ?? []) {
+      if (value.kind === 'percent') percents.push(value.value);
+      else amounts.push(value.currency ? { value: value.value, currency: value.currency } : { value: value.value });
+      labels.push(`rule ${rule.id}: ${formatAllowedValue(value)}`);
+    }
+  }
+  return { amounts, percents, labels };
+}
+
+/**
+ * Why a stored rule's `[values:]` marker cannot be accepted, when it cannot: a marker the owner
+ * wrote that carries no readable approved value. Owner surfaces reject it so a typo is fixed at
+ * write time instead of silently leaving every claim held.
+ */
+export function ruleTextValuesIssue(text: string): string | undefined {
+  const { values } = splitMarkers(text);
+  if (values === undefined) return undefined;
+  return parseAllowedValueList(values)
+    ? undefined
+    : 'The [values:] marker has no readable approved value; write amounts like 500 EGP or percents like 10%.';
+}
+
+/** What an owner surface shows back after a rule is saved: the condition and values as understood. */
+export function parsedRulePreview(text: string): {
+  condition: RuleCondition;
+  allowedValues?: RuleAllowedValue[];
+  template?: boolean;
+} {
+  const parsed = parseRuleText(text, 'preview');
+  return {
+    condition: parsed.condition,
+    ...(parsed.allowedValues ? { allowedValues: parsed.allowedValues } : {}),
+    ...(parsed.template ? { template: true } : {})
+  };
 }

@@ -232,3 +232,104 @@ describe('a stored rule is owner text, so the marker parser stays linear (#321)'
     expect(parsed.condition).toEqual({ always: true });
   });
 });
+
+describe('match reasons and intent fail-safe (#321 remainder)', () => {
+  it('reports why each rule fired: always, keyword, or intent', () => {
+    const selection = selectRules(RULES, { text: 'عايز استرجاع', intent: 'financial_transaction', intentSource: 'classified' });
+    expect(selection.matches).toEqual([
+      { ruleId: 'r-core', via: 'always' },
+      { ruleId: 'r-discount', via: 'intent', detail: 'financial_transaction', intentSource: 'classified' },
+      { ruleId: 'r-refund', via: 'keyword', detail: 'استرجاع' }
+    ]);
+    expect(selection.misses).toEqual([{ ruleId: 'r-delivery', reason: 'keyword_miss' }]);
+  });
+
+  it('fails safe when the intent is unknown: an intent-only rule does not fire and the trace says why', () => {
+    const intentOnly = [rule({ id: 'r-pay', action: 'لا تطلب تحويل', condition: { intents: ['financial_transaction'] } })];
+    const selection = selectRules(intentOnly, { text: 'هحول الفلوس دلوقتي' });
+    expect(selection.injected).toEqual([]);
+    expect(selection.matches).toEqual([]);
+    expect(selection.misses).toEqual([{ ruleId: 'r-pay', reason: 'intent_unknown' }]);
+  });
+
+  it('reports intent_mismatch when a known intent is not the one the rule names', () => {
+    const intentOnly = [rule({ id: 'r-pay', action: 'لا تطلب تحويل', condition: { intents: ['financial_transaction'] } })];
+    const selection = selectRules(intentOnly, { text: 'صباح الخير', intent: 'greeting', intentSource: 'previous_turn' });
+    expect(selection.injected).toEqual([]);
+    expect(selection.misses).toEqual([{ ruleId: 'r-pay', reason: 'intent_mismatch', detail: 'greeting' }]);
+  });
+
+  it('still fires on a keyword when the intent is unknown or different', () => {
+    expect(selectRules(RULES, { text: 'في خصم؟' }).injected).toContain('r-discount');
+    expect(selectRules(RULES, { text: 'في خصم؟', intent: 'greeting' }).matches.find((m) => m.ruleId === 'r-discount')?.via).toBe('keyword');
+  });
+
+  it('builds a decision trace with the injected text reference and the miss reasons', async () => {
+    const { decisionRuleTrace } = await import('../src/domain/conditional-rules');
+    const selection = selectRules(RULES, { text: 'عايز استرجاع' });
+    const trace = decisionRuleTrace(RULES, selection);
+    expect(trace.rulesConsidered).toEqual(['r-core', 'r-discount', 'r-refund', 'r-delivery']);
+    expect(trace.rulesInjected).toEqual(['r-core', 'r-refund']);
+    expect(trace.matches.find((m) => m.ruleId === 'r-refund')).toMatchObject({ via: 'keyword', detail: 'استرجاع', action: 'الاسترجاع خلال 14 يوم' });
+    expect(trace.misses.find((m) => m.ruleId === 'r-discount')?.reason).toBe('intent_unknown');
+  });
+});
+
+describe('allowedValues on rules (#321 remainder)', () => {
+  it('reads typed allowedValues and drops entries that cannot back a claim', () => {
+    const parsed = rule({
+      id: 'r-price', action: 'السعر المعتمد', condition: { keywords: ['سعر'] },
+      allowedValues: [
+        { kind: 'amount', value: 500, currency: 'egp' },
+        { kind: 'percent', value: 10 },
+        { kind: 'amount', value: 0, currency: 'EGP' },
+        { kind: 'amount', value: -5, currency: 'EGP' },
+        { kind: 'percent', value: 100.5 },
+        { kind: 'percent', value: 0 },
+        { kind: 'amount', value: Number.NaN, currency: 'EGP' },
+        { kind: 'amount', value: 250, currency: 'EURO' },
+        { kind: 'bogus', value: 10 }
+      ]
+    });
+    expect(parsed.allowedValues).toEqual([
+      { kind: 'amount', value: 500, currency: 'EGP' },
+      { kind: 'percent', value: 10 }
+    ]);
+  });
+
+  it('keeps a rule usable when every allowedValue is invalid, with no values attached', () => {
+    const parsed = rule({ id: 'r-x', action: 'x', condition: { always: true }, allowedValues: [{ kind: 'percent', value: 999 }] });
+    expect(parsed.allowedValues).toBeUndefined();
+  });
+
+  it('reads the [values:] marker from owner text and ignores unreadable entries', () => {
+    const parsed = parseRuleText('[when: سعر][values: 500 EGP, 10%, 250 جنيه, خصم, 0 EGP, 150%] السعر المعتمد 500 جنيه', 'wb-1');
+    expect(parsed.allowedValues).toEqual([
+      { kind: 'amount', value: 500, currency: 'EGP' },
+      { kind: 'percent', value: 10 },
+      { kind: 'amount', value: 250, currency: 'EGP' }
+    ]);
+    expect(parsed.action).toBe('السعر المعتمد 500 جنيه');
+    expect(parsed.condition.keywords).toEqual(['سعر']);
+  });
+
+  it('treats a values-only rule as always-on with its values, and shows the values in the prompt block', () => {
+    const rules = rulesFromEnforcedRules(['[values: 500 EGP] السعر ثابت']);
+    expect(rules[0]?.condition).toEqual({ always: true });
+    expect(rules[0]?.allowedValues).toEqual([{ kind: 'amount', value: 500, currency: 'EGP' }]);
+    const block = formatRuleBlock(rules, selectRules(rules, { text: 'أي حاجة' }));
+    expect(block).toContain('500 EGP');
+  });
+
+  it('collects gate evidence only from rules that fired', async () => {
+    const { evidenceFromRules } = await import('../src/domain/conditional-rules');
+    const rules = rulesFromEnforcedRules([
+      '[when: سعر][values: 500 EGP, 10%] السعر المعتمد',
+      '[when: شحن][values: 60 EGP] الشحن المعتمد'
+    ]);
+    const evidence = evidenceFromRules(rules, selectRules(rules, { text: 'السعر كام؟' }));
+    expect(evidence.amounts).toEqual([{ value: 500, currency: 'EGP' }]);
+    expect(evidence.percents).toEqual([10]);
+    expect(evidence.labels).toEqual(['rule wb-1: 500 EGP', 'rule wb-1: 10%']);
+  });
+});

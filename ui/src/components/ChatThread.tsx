@@ -2,6 +2,7 @@ import { Fragment, memo, useEffect, useRef, useState, type FormEvent, type React
 import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, MousePointerClick, Phone, PhoneMissed, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
 import { Gemini } from '@lobehub/icons';
 import { ChatAvatar } from './ChatAvatar';
+import { RuleTraceNote } from './RuleTraceNote';
 import { InteractiveComposer } from './InteractiveComposer';
 import { canComposeInteractive } from '../lib/interactive-composer';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
@@ -552,6 +553,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                       </div>
                     </div>
                   )}
+                  {isOutbound && message.ruleTrace && <RuleTraceNote trace={message.ruleTrace} tr={tr} />}
                   <div className="wa-message-meta">
                     <time dir="auto">{messageTime(message.timestamp, language)}</time>
                     {isOutbound && (message.status === 'pending'
