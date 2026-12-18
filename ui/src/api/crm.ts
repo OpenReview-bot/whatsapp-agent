@@ -224,9 +224,15 @@ export const crmApi = {
   importContactsCsv: (csv: string) =>
     crmJson(
       '/api/crm/contacts/import',
-      (v): v is { imported: number; skipped: number; duplicates?: unknown[] } =>
+      (v): v is {
+        imported: number;
+        skipped: number;
+        duplicates?: unknown[];
+        possibleDuplicates?: Array<{ chatId: string; phone?: string; existingChatId: string; reason: string }>;
+      } =>
         record(v) && typeof v.imported === 'number' && typeof v.skipped === 'number' &&
-        (v.duplicates === undefined || Array.isArray(v.duplicates)),
+        (v.duplicates === undefined || Array.isArray(v.duplicates)) &&
+        (v.possibleDuplicates === undefined || Array.isArray(v.possibleDuplicates)),
       { method: 'POST', body: JSON.stringify({ csv }) },
     ),
 
