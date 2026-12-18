@@ -54,7 +54,7 @@ Autonomous engineering agent constitution for `whatsapp-agent`: a production Wha
 - **Child Env Allowlist**: Spawn children with an explicit environment allowlist, never `{...process.env}` ([FL-076](./failure-lessons/076-child-process-environment-inheritance.md)).
 - **Fail-Closed Tool Approval**: A mutating external tool holds for approval unless a named server opts that exact tool out ([FL-077](./failure-lessons/077-mutating-external-tool-approval-default.md)).
 - **Linear Text Matching**: No backtracking regex over inbound text; splitters are single-pass scans with a long-input timing test ([FL-086](./failure-lessons/086-polynomial-regex-backtracking-in-text-splitting.md)).
-- **Log Hygiene**: Hash identifiers with a salted digest and pass free text through `redactSensitiveText`; never log raw customer text or phone numbers ([FL-087](./failure-lessons/087-unredacted-pii-in-runtime-logs.md)).
+- **Log Hygiene**: Hash identifiers with a salted digest and omit arbitrary customer text and provider prose from `logEvent` calls; never log raw customer text or phone numbers ([FL-087](./failure-lessons/087-unredacted-pii-in-runtime-logs.md)).
 - **Consent Evidence**: Resolve consent through a trusted adapter and bind the grant to an identity version; a client assertion is never consent ([FL-088](./failure-lessons/088-asserted-consent-without-verified-evidence.md)).
 - **Localised Fallbacks**: No customer-facing string is a literal in control flow; deterministic fallbacks localise like generated replies ([FL-089](./failure-lessons/089-customer-copy-hardcoded-to-one-locale.md)).
 

@@ -43,7 +43,7 @@ Confirmed: customer-facing strings were literals in the control flow, so locale 
 The operator was built for one owner in one market, and inline strings are the shortest path. Once the product was sold in several markets the fallbacks were the last place anyone looked, because the model-driven path already answered in the customer's language and hid the gap.
 
 ## Fix
-1. Every deterministic reply in the operator is routed through one `say(arabic, english)` decision driven by the script of the inbound text, so the fallback matches the language the customer wrote in.
+1. Deterministic replies in the operator route through `say(arabic, english)` which heuristically selects based on the script of the inbound text (French defaults to English, and an English message containing an Arabic word selects Arabic; the operator has no workspace locale, unlike the workspace-scoped executive templates below).
 2. Executive copy moved to `message-templates.ts` with `ExecutiveLocale`, `DEFAULT_EXECUTIVE_LOCALE`, `EXECUTIVE_LOCALES` and validated `ExecutiveTemplateOverrides`, selectable per workspace.
 3. Stored overrides are re-validated on read, so a hand-edited row cannot inject a malformed template.
 4. Existing workspaces keep the Egyptian wording they had, so the change does not silently rewrite live copy.

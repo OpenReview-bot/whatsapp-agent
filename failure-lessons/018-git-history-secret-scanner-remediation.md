@@ -11,7 +11,7 @@
 ## 1. Problem Description & Symptoms
 In Pull Request #10, GitGuardian Security Checks failed on an unmerged feature branch (`feat/react-doctor-security-openreview`). Even after commit `94981ff` removed the hardcoded credentials and replaced them with fail-closed environment variables in the working tree, GitGuardian and GitHub Advanced Security continued to report a critical failure on the pull request.
 
-Additional evidence: #237 `98efb02b` is the same remediation applied to prose: the scanner matches were removed from the documents rather than baselined, so the branch history stays clean.
+Additional evidence: #237 `98efb02b` is the same remediation applied to prose: the scanner matches were removed from the current documents rather than baselined; note that removing matches from current documents does not clean earlier commits, which still requires squashing or rebasing leaked secrets out of branch history.
 
 ## 2. Root Cause Analysis
 - **Full History Range Scanning:** External security scanners (GitGuardian, TruffleHog, GitHub Secret Scanning) do not merely evaluate the tree at the branch HEAD. They analyze every individual commit in the PR revision range (`main..HEAD`).

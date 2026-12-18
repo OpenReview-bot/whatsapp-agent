@@ -60,18 +60,7 @@ rawBody = await readRequestBodyTextWithCap(c.req.raw, cap);
 
 Signature handling became strict on format as well as value: `if (parts.length !== 2 || parts[0] !== 'sha256' || !/^[0-9a-f]{64}$/i.test(parts[1]))`, and the HMAC still runs over the exact raw bytes in constant time.
 
-`src/server/dashboard-auth.ts` added a named cap for the login body, `const LOGIN_BODY_MAX_BYTES = 4 * 1024;`, and a policy type that separates who may be counted from who may never be locked out:
-
-```ts
-export interface LoginPolicy {
-  /** Immediate peers whose X-Forwarded-For may be believed. */
-  trustedProxies: string[];
-  /** Trust the forwarded header from any immediate peer (a single-proxy deployment that cannot name it). */
-  trustAnyProxy: boolean;
-  /** Peers that are never blocked by the throttle, so the owner keeps a way in. */
-  ownerPeers: string[];
-}
-```
+`src/server/dashboard-auth.ts` enforces `LOGIN_BODY_LIMIT` (4 KiB) for the login body and honors `AGENT_DASHBOARD_TRUSTED_PROXY` when resolving forwarded client IPs for rate limiting; it does not exempt owner peers from throttling.
 
 The import route reads at 4 MiB and answers 413 above it, and dashboard sessions gained a two hour idle deadline alongside the absolute lifetime, with eviction clearing dead sessions first and then the longest idle one.
 

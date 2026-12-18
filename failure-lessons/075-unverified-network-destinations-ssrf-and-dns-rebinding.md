@@ -44,7 +44,7 @@ It is used by CRM webhooks, funnel targets and broadcast media, and every redire
 +  // foreign origin cannot match itself into a same-origin pass below.
 ```
 
-with `evaluateHostPinning` returning the effective origin so the origin guard no longer derives one from `X-Forwarded-Host`. Cookie `Secure` stopped trusting `X-Forwarded-Proto` unless a proxy is declared (#448 L1). #471 landed the lab probes as regression tests so the bypass list cannot quietly regress.
+with `evaluateHostPinning` returning the effective origin so the origin guard no longer derives one from `X-Forwarded-Host` (note: in token mode, `evaluateHostPinning` also permits non-loopback IP-literal hosts while still requiring API authentication). Cookie `Secure` stopped trusting `X-Forwarded-Proto` unless a proxy is declared (#448 L1). #471 landed the lab probes as regression tests so the bypass list cannot quietly regress.
 
 ## Verification
 - `bun test --parallel tests/security/ssrf-guard.test.ts tests/crm/webhook-ssrf.test.ts tests/funnel/ssrf.test.ts tests/host-pinning.test.ts`

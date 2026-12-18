@@ -45,7 +45,7 @@ The tool registry was built as a flat capability list for the owner's cockpit an
 ## Fix
 1. Every harness read tool is classified for the customer lane, and an unclassified read fails closed rather than being offered.
 2. Chat-scoped reads are bound to the current chat by the binders above: a foreign `chatId` is refused, a missing one is bound, and brand-global experience domains are unavailable in the customer lane.
-3. Customer-triggered turns declare only the tools whose scope is the current chat, and approval reads or excluded reads never execute there.
+3. Customer-triggered turns declare chat-scoped tools along with `public_catalog` and `approval` reads (for example, `experience.recall`, which produces a held draft) under their respective controls, while excluded cross-chat reads never execute there.
 4. The mediator no longer reads a teammate's assistant conversation; mediation input is limited to the brief it was given (#362).
 
 ## Verification

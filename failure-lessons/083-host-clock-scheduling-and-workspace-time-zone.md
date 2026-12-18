@@ -45,7 +45,7 @@ The executive settings model was built around hour integers with no zone attache
 
 ## Fix
 1. `CeoExecutiveSettings` holds an IANA time zone, validated by `isValidTimeZone`, and `src/domain/zoned-time.ts` provides the conversions so every hour check and the digest slot key are computed in that zone.
-2. Quiet hours, employee working hours and digest times resolve through the same helper, so one zone decides every comparison.
+2. Quiet hours, employee working hours and digest times resolve through the same helper, so one configured zone decides every comparison (`timeZone` defaults to `null`, in which case `zonedSlot` falls back to the process-local clock until an operator configures a workspace zone).
 3. The agenda slice refuses rather than guesses: ambiguous local times are errors, missing requested-range coverage is an error, and Microsoft requests are made in UTC with the range bounded.
 
 ## Verification

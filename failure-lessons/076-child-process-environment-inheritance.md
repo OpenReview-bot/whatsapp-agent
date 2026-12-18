@@ -32,7 +32,7 @@ A dedicated module now owns the decision, and the transport asks it:
 +      const env = buildSpawnEnv(this.env, { set: server.env });
 ```
 
-`buildSpawnEnv` keeps a safe baseline (`PATH`, `HOME`, `LANG`, `TMPDIR`), drops secret-named variables that were not explicitly configured (`isSecretNamedEnvVar`), resolves `${VAR}` placeholders from the agent environment, and lets an explicitly set or explicitly inherited name pass even when it looks secret. The same helper is applied to the other spawn surfaces.
+`buildSpawnEnv` keeps a safe baseline (`PATH`, `HOME`, `LANG`, `TMPDIR`), drops secret-named variables that were not explicitly configured (`isSecretNamedEnvVar`), copies `set` values unchanged (MCP configuration resolves `${VAR}` placeholders via `resolveServerEnvPlaceholders` before the transport calls `buildSpawnEnv`), and lets an explicitly set or explicitly inherited name pass even when it looks secret. The same helper is applied to the other spawn surfaces.
 
 ## Verification
 - `bun test --parallel tests/mcp-stdio-env.test.ts`

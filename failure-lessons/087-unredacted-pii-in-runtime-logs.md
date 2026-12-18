@@ -45,7 +45,7 @@ Confirmed: two separate policies were missing. Identifiers were logged raw inste
 `safe-log` was written for structured events with known fields, and the runtime paths that predated it kept their `console` calls. Because the safe path was optional, each new module chose the convenient one, and the audit found about a hundred such call sites.
 
 ## Fix
-1. Chat identifiers are logged as salted HMAC digests, with a configured salt accepted only above `MIN_SALT_LENGTH` so a guessable salt cannot be enumerated against phone numbers.
+1. Chat identifiers are logged as salted HMAC digests, with a configured salt accepted only above `MIN_SALT_LENGTH` (and operators must supply an unpredictable, randomly generated secret salt so phone numbers cannot be enumerated).
 2. `redactSensitiveText` strips URL userinfo, query strings, bearer and token assignments and long digit runs from any text before it is logged or put in an owner-facing string, keeping paths and codes so the diagnostic stays useful.
 3. The runtime paths were migrated to the structured logger (#340, #346), and the remaining `console` calls were removed rather than left as a second path.
 
@@ -55,7 +55,7 @@ Confirmed: two separate policies were missing. Identifiers were logged raw inste
 - Reproduction to run by hand: send an inbound message with a phone number in the body and a provider error containing a query string, then assert the emitted line contains neither.
 
 ## Prevention rule
-A logger never receives a raw identifier or raw customer text: identifiers are salted digests, arbitrary text passes through one redactor, and a module that wants to log must use the structured logger rather than a direct `console` call.
+A logger never receives a raw identifier or raw customer text: identifiers are salted digests, callers using `logEvent` must omit arbitrary customer text and provider prose (since `redactSensitiveText` only strips known patterns like URLs/query strings/digit runs and does not protect arbitrary text), and a module that wants to log must use the structured logger rather than a direct `console` call.
 
 ## Reusable lesson
 Logging is a data-export channel with none of the friction of an API. Put the redaction in the logger rather than at the call sites, because the call sites multiply and the ones written in a hurry are exactly the ones that carry the customer's words.
