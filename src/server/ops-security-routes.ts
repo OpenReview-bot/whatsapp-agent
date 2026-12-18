@@ -1,14 +1,24 @@
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import type { MemoryStore } from '../domain/memory-store';
 import type { AiUsageLedger } from '../ai/usage-ledger';
 import type { AiTrafficRadar } from './ai-traffic-radar';
 import { auditKeyTransparency } from '../security/key-transparency';
 import { canSendFreeformMessage, getReplyWindowStatus } from '../crm/compliance-guard';
+import { isJevConfigured } from '../ai/model-router';
+import {
+  applyFastDecisionStateChange,
+  buildFastDecisionOperatorCards,
+  type FastDecisionRunner,
+} from '../ai/fast-decision/runner';
 
 export interface OpsSecurityRouteDeps {
   memoryStore: MemoryStore;
   usageLedger: AiUsageLedger;
   trafficRadar: AiTrafficRadar;
+  /** #456: owner-session check for fast-decision promotion; defaults to deny. */
+  isOwnerSession?: (c: Context) => boolean;
+  /** #456: live runner for breaker state and env-aware effective states. */
+  fastDecisionRunner?: FastDecisionRunner;
 }
 
 /**
@@ -53,6 +63,53 @@ export function registerOpsSecurityRoutes(app: Hono, deps: OpsSecurityRouteDeps)
     const summary = deps.usageLedger.summary(accountId);
     const recent = deps.usageLedger.listRecent(25, accountId);
     return c.json({ summary, recent });
+  });
+
+  // #456: Jev fast-decision operator surface — per-task lifecycle state, concordance
+  // evidence, coverage, latency, cost, blockers, and the promotion checklist.
+  app.get('/api/ai/fast-decisions', (c) => {
+    const tasks = deps.fastDecisionRunner
+      ? deps.fastDecisionRunner.operatorCards()
+      : buildFastDecisionOperatorCards(deps.memoryStore.getFastDecisionStore(), { jevConfigured: isJevConfigured() });
+    return c.json({ tasks });
+  });
+
+  app.post('/api/ai/fast-decisions/:taskId/state', async (c) => {
+    if (!deps.isOwnerSession?.(c)) {
+      return c.json({ error: 'Owner session required', code: 'owner_required' }, 403);
+    }
+    const rawBody: unknown = await c.req.json().catch(() => ({}));
+    const body = typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)
+      ? Object.fromEntries(Object.entries(rawBody))
+      : {};
+    const runner = deps.fastDecisionRunner;
+    const result = applyFastDecisionStateChange(
+      deps.memoryStore.getFastDecisionStore(),
+      c.req.param('taskId'),
+      {
+        state: body.state,
+        confirm: body.confirm,
+        acknowledgeBlockers: body.acknowledgeBlockers,
+        reason: body.reason,
+      },
+      {
+        jevConfigured: isJevConfigured(),
+        ...(runner
+          ? {
+              breakerState: (taskId: string) => runner.breakerSnapshot(taskId),
+              resolveState: (task) => runner.resolution(task.id),
+            }
+          : {}),
+      },
+    );
+    if (!result.ok) {
+      const status = result.code === 'unknown_task' ? 404
+        : result.code === 'blockers_unacknowledged' ? 409
+        : result.code === 'observe_only' ? 422
+        : 400;
+      return c.json({ error: 'Fast-decision state change refused', code: result.code, blockers: result.blockers, checklist: result.checklist ?? [] }, status);
+    }
+    return c.json({ task: result.card });
   });
 
   app.get('/api/ops/ai-traffic', (c) => {
