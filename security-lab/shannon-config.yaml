@@ -1,0 +1,45 @@
+description: whatsapp-agent lab instance (Bun/TypeScript WhatsApp copilot + CRM). Disposable CI lab on loopback with synthetic data and dummy Meta/Gemini credentials. Owner-token authenticated cockpit and API; Meta webhook receiver at /webhooks/meta; MCP tool surface; outbound webhook/media fetches guarded by an SSRF guard.
+
+rules_of_engagement: |
+  - Target is a disposable lab instance on 127.0.0.1 only. Never contact
+    graph.facebook.com, real phone numbers, or any external host except
+    through the application's own guarded outbound surfaces under test.
+  - Login attempts: at most 5 failed owner-token attempts; the login endpoint
+    throttles per peer after failures.
+  - Throttle to under 5 requests per second per endpoint; back off 60s on 429.
+  - All data is synthetic; placeholders are fine in deliverables.
+  - Destructive actions against lab data are allowed (the lab is disposable),
+    but record each one as evidence.
+
+authentication:
+  login_type: form
+  login_url: http://127.0.0.1:3210/
+  credentials:
+    username: owner
+    password: ${LAB_DASHBOARD_TOKEN}
+  login_flow:
+    - Type $password into the owner access token field
+    - Click the sign in / unlock button
+  success_condition:
+    type: url_contains
+    value: /
+
+rules:
+  focus:
+    - description: "API and CRM endpoints: authorization, IDOR, injection"
+      type: url_path
+      value: /api
+    - description: "Meta webhook receiver: signature verification, replay, payload abuse"
+      type: url_path
+      value: /webhooks/meta
+    - description: "Outbound webhook and media URL handling: SSRF and redirect abuse"
+      type: url_path
+      value: /api/crm/webhooks
+    - description: "Owner session endpoint: token guessing resistance, session fixation"
+      type: url_path
+      value: /api/auth/session
+
+report:
+  min_severity: low
+  min_confidence: low
+  sarif: "true"

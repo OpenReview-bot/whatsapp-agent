@@ -236,8 +236,18 @@ export class MemoryStore {
     return this.sqlite.getDossier(chatId, asOfTimestamp);
   }
 
-  listDossiers(limit = 500): ContactDossier[] {
-    return this.sqlite.listDossiers(limit);
+  listDossiers(limit = 500, offset = 0): ContactDossier[] {
+    return this.sqlite.listDossiers(limit, offset);
+  }
+
+  /** Every dossier, paged past the per-page cap (dedupe/backfill scans). */
+  listAllDossiers(): ContactDossier[] {
+    const all: ContactDossier[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const page = this.sqlite.listDossiers(500, offset);
+      all.push(...page);
+      if (page.length < 500) return all;
+    }
   }
 
   saveDossier(dossier: ContactDossier) {
@@ -554,6 +564,15 @@ export class MemoryStore {
   /** Fold a chat known only by its WhatsApp LID into the chat under the contact's number. */
   mergeChat(fromId: string, toId: string): boolean {
     return this.sqlite.mergeChat(fromId, toId);
+  }
+
+  /** Merge one contact identity into another with a pre-merged dossier (#414). */
+  mergeContact(fromId: string, toId: string, mergedDossier: ContactDossier) {
+    return this.sqlite.mergeContact(fromId, toId, mergedDossier);
+  }
+
+  countChatRecords(chatId: string) {
+    return this.sqlite.countChatRecords(chatId);
   }
 
   clearChatMessages(chatId: string): boolean {
