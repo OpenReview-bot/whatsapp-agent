@@ -9,6 +9,7 @@ import { RecipientBindingChangedError } from '../identity/contact-directory';
 import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import type { DiagnosticsCore, DiagnosticStage, DiagnosticOutcome, ReceiptState } from '../observability/diagnostics-core';
 import { MessageSplitter } from './message-splitter';
+import { canonicalizeParticipantJid, phoneVariantChatIds } from '../crm/phone';
 import { describeError, logEvent } from '../observability/safe-log';
 import { metaRetryDecision, type MetaErrorExplanation } from '../transport/meta-error';
 import { MetaCloudNotSentError, MetaCloudTransportError } from '../transport/meta-cloud-api';
@@ -273,20 +274,25 @@ export class SendIntentService {
   }
 
   private captureRecipient(input: SendIntentInput): SendIntentInput {
+    // One canonical identity at the send boundary (#414): phone-variant chat
+    // ids route and record under the canonical id; group/LID/broadcast ids
+    // pass through exactly.
+    const canonicalChatId = canonicalizeParticipantJid(input.chatId);
+    const canonicalInput = canonicalChatId === input.chatId ? input : { ...input, chatId: canonicalChatId };
     const directory = this.options.recipientDirectory;
-    if (!directory) return input;
+    if (!directory) return canonicalInput;
     if (!this.options.brandId) {
       throw new Error('brandId is required when recipientDirectory is configured');
     }
     const binding = directory.bindRecipient({
       brandId: this.options.brandId,
-      jid: input.chatId
+      jid: canonicalInput.chatId
     });
-    if (input.recipientBinding &&
-        JSON.stringify(input.recipientBinding) !== JSON.stringify(binding)) {
+    if (canonicalInput.recipientBinding &&
+        JSON.stringify(canonicalInput.recipientBinding) !== JSON.stringify(binding)) {
       throw new RecipientBindingChangedError();
     }
-    return { ...input, recipientBinding: binding };
+    return { ...canonicalInput, recipientBinding: binding };
   }
 
   private destinationFor(intent: SendIntent): string {
@@ -344,7 +350,18 @@ export class SendIntentService {
   }
 
   private requireAutopilotMode(input: SendIntentInput): void {
-    if (input.sourceKind === 'autopilot' && this.options.memoryStore.getChat(input.chatId)?.agentMode !== 'autopilot') {
+    if (input.sourceKind !== 'autopilot') return;
+    // A variant chat id (legacy trunk/00 form) holding a non-autopilot mode
+    // blocks the send too: canonical routing must not bypass the owner's
+    // manual handling of the same person under a variant id (#414).
+    const chatIds = phoneVariantChatIds(input.chatId);
+    const candidates = chatIds.length ? chatIds : [input.chatId];
+    const blocked = candidates.some((chatId) => {
+      const mode = this.options.memoryStore.getChat(chatId)?.agentMode;
+      return mode !== undefined && mode !== 'autopilot';
+    });
+    const canonicalMode = this.options.memoryStore.getChat(canonicalizeParticipantJid(input.chatId))?.agentMode;
+    if (blocked || canonicalMode !== 'autopilot') {
       throw new Error('Auto-Pilot send blocked because chat mode is not autopilot');
     }
   }

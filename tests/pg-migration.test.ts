@@ -82,9 +82,10 @@ describe('PostgreSQL migration contract', () => {
         'kg_edges', 'kg_entities', 'entity_aspects',
         'predictive_scores', 'chat_pre_resolved_context',
         'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
-        'crm_automations', 'crm_contact_tags', 'crm_quick_replies', 'crm_tags',
+        'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
         'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
-        'memory_embeddings'
+        'memory_embeddings',
+        'fast_decision_observations', 'fast_decision_task_states'
       ]) {
         historical.run(`DROP TABLE IF EXISTS ${name}`);
       }

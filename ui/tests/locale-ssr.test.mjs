@@ -245,7 +245,8 @@ await test('Models & providers is directly accessible with existing controls', (
     }));
     assert.match(html, /Primary AI model/);
     assert.match(html, /Voice notes/);
-    assert.equal((html.match(/class="wa-ps-section-body"/g)||[]).length,3);
+    assert.match(html, /Jev fast decisions/);
+    assert.equal((html.match(/class="wa-ps-section-body"/g)||[]).length,4);
     assert.match(html, /<details class="wa-ai-voice-disclosure">/);
     assert.match(html, /Let AI design the voiceprint/);
     assert.match(html, /Design voice prompt/);

@@ -17,6 +17,7 @@ import {
 } from './pipeline-store';
 import type { SalesAgent } from './sales-agent';
 import type { ProposalStore } from './proposal-store';
+import { decideProposal, ProposalDecisionError } from './proposal-decisions';
 import { previewProposalCatalog } from './proposal-catalog-preview';
 import { isLossCategory } from './pipeline-intelligence';
 import {
@@ -267,6 +268,31 @@ export function registerSalesRoutes(
     if (!proposal) return c.json({ error: 'Proposal not found' }, 404);
     return c.json({ proposal, versions: scope.store.versions(scope.brandId, proposal.number) });
   });
+
+  // #462: the customer's answer. Accepting moves the deal to post_sale; a deal that cannot be
+  // advanced does not undo the acceptance. Declining leaves the deal and its value untouched.
+  const decide = (decision: 'accepted' | 'declined') => async (c: Context) => {
+    const scope = proposalScope(c);
+    if (scope instanceof Response) return scope;
+    const proposalId = c.req.param('proposalId');
+    if (!proposalId || !validChat(proposalId)) return c.json({ error: 'Invalid proposal identity' }, 400);
+    const raw: unknown = await c.req.json().catch(() => ({}));
+    const reason = isRecord(raw) && typeof raw.reason === 'string' ? raw.reason : undefined;
+    try {
+      return c.json(decideProposal(
+        { proposals: scope.store, pipeline: deps.pipeline },
+        { brandId: scope.brandId, proposalId, decision, ...(reason ? { reason } : {}) }
+      ));
+    } catch (error) {
+      if (error instanceof ProposalDecisionError) {
+        return c.json({ error: error.message, code: error.code }, error.code === 'not_found' ? 404 : 409);
+      }
+      throw error;
+    }
+  };
+
+  app.post('/api/brands/:brandId/sales/proposals/:proposalId/accept', decide('accepted'));
+  app.post('/api/brands/:brandId/sales/proposals/:proposalId/decline', decide('declined'));
 
   app.get('/api/brands/:brandId/sales/pipeline/settings', (c) => {
     const brandId = c.req.param('brandId');

@@ -1,3 +1,4 @@
+import { canonicalizeParticipantJid, normalizePhoneToChatId, toAsciiDigits } from '../../crm/phone';
 import { join } from 'node:path';
 import { ContextTierEngine, type ContextDomain, type ContextLevel } from '../../domain/context-tier-engine';
 import { isRecord } from '../../domain/sqlite-values';
@@ -29,13 +30,20 @@ async function recipientJid(ctx: McpToolContext, raw: string): Promise<string> {
   const value = raw.trim();
   let jid = value;
   if (!value.includes('@')) {
-    const digits = value.replace(/[\s().-]/g, '').replace(/^\+|^00/, '');
-    if (!/^[1-9]\d{7,14}$/.test(digits)) {
+    // Shared phone parser (#414): Arabic-Indic digits and (0) trunk notation
+    // parse like everywhere else, but a bare local trunk number is still
+    // refused for agent-initiated sends rather than guessed.
+    const ascii = toAsciiDigits(value);
+    if (/^0(?!0)/.test(ascii.replace(/[\s().\-/]/g, ''))) {
       throw new Error('chatId must be a WhatsApp JID or a phone number with its country code, for example +201001234567');
     }
-    jid = `${digits}@s.whatsapp.net`;
+    const normalized = normalizePhoneToChatId(value);
+    if (!normalized) {
+      throw new Error('chatId must be a WhatsApp JID or a phone number with its country code, for example +201001234567');
+    }
+    jid = normalized.chatId;
   }
-  return ctx.whatsappClient.canonicalizeJid ? ctx.whatsappClient.canonicalizeJid(jid) : jid;
+  return ctx.whatsappClient.canonicalizeJid ? ctx.whatsappClient.canonicalizeJid(jid) : canonicalizeParticipantJid(jid);
 }
 
 function resolveDbPath(ctx: McpToolContext, id: DataFileId): string | undefined {

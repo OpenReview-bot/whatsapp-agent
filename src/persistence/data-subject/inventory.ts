@@ -155,6 +155,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   learning_states: { kind: 'notebook', textColumn: 'content', typeColumn: 'state_type', type: 'notebook' },
   // fable_whatsapp.db: CRM and broadcasts
   crm_contact_tags: { kind: 'contact', columns: cols('chat_id') },
+  crm_contact_merges: { kind: 'contact', columns: cols('survivor_chat_id', 'source_chat_id') },
   broadcast_recipients: { kind: 'contact', columns: [...cols('chat_id'), phone('phone_number')] },
   broadcast_opt_outs: {
     kind: 'suppression',
@@ -177,6 +178,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // contact data and never match.
   idempotency_receipts: { kind: 'contact', columns: cols('chat_id') },
   data_subject_erasures: none('the erasure audit itself: a hashed number and a date'),
+  fast_decision_observations: none('Jev fast-decision verdicts, timing and cost only; no message text or chat id (#456)'),
+  fast_decision_task_states: none('Jev fast-decision lifecycle states set by the owner (#456)'),
   schema_migrations: none('schema versions'),
   transport_health: none('transport liveness timestamps and watchdog alert state, with no chat id'),
   transport_recycle_attempts: none('watchdog socket-recycle timestamps, with no chat id'),
@@ -219,6 +222,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   sales_proposal_counters: none('per-brand proposal numbering, with no contact fields'),
   // attribution.sqlite
   attribution_touches: { kind: 'contact', columns: cols('chat_id') },
+  attribution_conversions: { kind: 'contact', columns: cols('chat_id') },
   attribution_secret: none('private key for attribution proof hashes'),
   // other stores
   rsi_transitions: { kind: 'contact', columns: cols('chat_id') },

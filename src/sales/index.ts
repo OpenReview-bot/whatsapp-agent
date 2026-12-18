@@ -80,4 +80,8 @@ export { registerSalesTools } from './sales-tools';
 export { SalesAgent, type SalesTurnResult } from './sales-agent';
 export { registerSalesRoutes } from './sales-routes';
 export { ProposalStore, PROPOSAL_TRANSITIONS, InvalidProposalError } from './proposal-store';
+export { decideProposal, ProposalDecisionError } from './proposal-decisions';
+export type { ProposalDecisionResult } from './proposal-decisions';
+export { proposalFillTargets, suggestProposalFill } from './proposal-fill';
+export type { FillRejectionReason, FillResult, FillSuggestion, FillTarget } from './proposal-fill';
 export type { ProposalItem, ProposalItemInput, ProposalPricingStatus, ProposalStatus, SalesProposal } from './proposal-store';

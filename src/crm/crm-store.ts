@@ -19,6 +19,7 @@ import type { GuardedSender } from '../security/ssrf-guard';
 import type {
   ApiScope,
   AutomationAction,
+  ContactMergeAudit,
   AutomationRule,
   AutomationTrigger,
   CrmOverview,
@@ -108,6 +109,30 @@ function decodeActions(raw: string | null | undefined): AutomationAction[] {
   return out;
 }
 
+function decodeContactMerge(row: Record<string, unknown>): ContactMergeAudit {
+  const decisions = parseJsonUnknown(typeof row.field_decisions_json === 'string' ? row.field_decisions_json : null);
+  const counts = parseJsonUnknown(typeof row.counts_json === 'string' ? row.counts_json : null);
+  const snapshot = parseJsonUnknown(typeof row.source_snapshot_json === 'string' ? row.source_snapshot_json : null);
+  const countsRecord: Record<string, number | boolean> = {};
+  if (isRecord(counts)) {
+    for (const [key, value] of Object.entries(counts)) {
+      if (typeof value === 'number' || typeof value === 'boolean') countsRecord[key] = value;
+    }
+  }
+  return {
+    id: String(row.id),
+    survivorChatId: String(row.survivor_chat_id),
+    sourceChatId: String(row.source_chat_id),
+    canonicalDigits: String(row.canonical_digits),
+    actor: String(row.actor),
+    idempotencyKey: optStr(row.idempotency_key),
+    fieldDecisions: Array.isArray(decisions) ? decisions.filter((d): d is string => typeof d === 'string') : [],
+    counts: countsRecord,
+    sourceSnapshot: isRecord(snapshot) ? snapshot : {},
+    createdAt: Number(row.created_at),
+  };
+}
+
 function decodeStringArray(raw: string | null | undefined): string[] {
   const parsed = parseJsonUnknown(raw);
   return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
@@ -159,6 +184,27 @@ export class CrmStore {
     runMigrations(this.db, 'crm', [
       { version: 1, name: 'baseline', up: () => this.initSchema() },
       { version: 2, name: 'webhook-delivery-ledger', up: (database) => this.migrateWebhookLedger(database) },
+      { version: 3, name: 'contact_merge_audit', up: (migrationDb) => {
+        migrationDb.run(`
+          CREATE TABLE IF NOT EXISTS crm_contact_merges (
+            id TEXT PRIMARY KEY,
+            brand_id TEXT NOT NULL,
+            survivor_chat_id TEXT NOT NULL,
+            source_chat_id TEXT NOT NULL,
+            canonical_digits TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            idempotency_key TEXT,
+            field_decisions_json TEXT NOT NULL,
+            counts_json TEXT NOT NULL,
+            source_snapshot_json TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+          );
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_crm_contact_merges_key
+            ON crm_contact_merges(brand_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+          CREATE INDEX IF NOT EXISTS idx_crm_contact_merges_pair
+            ON crm_contact_merges(brand_id, source_chat_id, survivor_chat_id, created_at DESC);
+        `);
+      } },
     ]);
   }
 
@@ -1278,6 +1324,69 @@ export class CrmStore {
   }
 
   // --- CRM Overview ---
+
+  // --- Contact merge audit (#414) ---
+
+  recordContactMerge(input: {
+    survivorChatId: string;
+    sourceChatId: string;
+    canonicalDigits: string;
+    actor: string;
+    idempotencyKey?: string;
+    fieldDecisions: string[];
+    counts: Record<string, number | boolean>;
+    sourceSnapshot: Record<string, unknown>;
+  }): ContactMergeAudit {
+    if (input.idempotencyKey) {
+      const existing = this.findContactMergeByKey(input.idempotencyKey);
+      if (existing) return existing;
+    }
+    const audit: ContactMergeAudit = {
+      id: randomUUID(),
+      survivorChatId: input.survivorChatId,
+      sourceChatId: input.sourceChatId,
+      canonicalDigits: input.canonicalDigits,
+      actor: input.actor,
+      idempotencyKey: input.idempotencyKey,
+      fieldDecisions: input.fieldDecisions,
+      counts: input.counts,
+      sourceSnapshot: input.sourceSnapshot,
+      createdAt: Date.now(),
+    };
+    this.db.query(`
+      INSERT INTO crm_contact_merges
+        (id, brand_id, survivor_chat_id, source_chat_id, canonical_digits, actor,
+         idempotency_key, field_decisions_json, counts_json, source_snapshot_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      audit.id, this.brandId, audit.survivorChatId, audit.sourceChatId, audit.canonicalDigits,
+      audit.actor, audit.idempotencyKey ?? null, JSON.stringify(audit.fieldDecisions),
+      JSON.stringify(audit.counts), JSON.stringify(audit.sourceSnapshot), audit.createdAt,
+    );
+    return audit;
+  }
+
+  findContactMergeByKey(idempotencyKey: string): ContactMergeAudit | null {
+    const row = this.db.query<Record<string, unknown>, [string, string]>(
+      'SELECT * FROM crm_contact_merges WHERE brand_id = ? AND idempotency_key = ? LIMIT 1',
+    ).get(this.brandId, idempotencyKey);
+    return row ? decodeContactMerge(row) : null;
+  }
+
+  findContactMerge(sourceChatId: string, survivorChatId: string): ContactMergeAudit | null {
+    const row = this.db.query<Record<string, unknown>, [string, string, string]>(
+      `SELECT * FROM crm_contact_merges WHERE brand_id = ? AND source_chat_id = ? AND survivor_chat_id = ?
+       ORDER BY created_at DESC LIMIT 1`,
+    ).get(this.brandId, sourceChatId, survivorChatId);
+    return row ? decodeContactMerge(row) : null;
+  }
+
+  listContactMerges(limit = 100): ContactMergeAudit[] {
+    const rows = this.db.query<Record<string, unknown>, [string, number]>(
+      'SELECT * FROM crm_contact_merges WHERE brand_id = ? ORDER BY created_at DESC LIMIT ?',
+    ).all(this.brandId, Math.min(Math.max(1, limit), 500));
+    return rows.map(decodeContactMerge);
+  }
 
   getOverview(dossiers: readonly { stage: ContactStage }[]): CrmOverview {
     const stageCounts: Record<ContactStage, number> = {
