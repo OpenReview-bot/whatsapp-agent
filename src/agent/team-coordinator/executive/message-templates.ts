@@ -74,6 +74,27 @@ interface ExecutiveCatalog {
   replyWaitingOnPeer: string;
   replyUnavailable: string;
   replyUnreadable: string;
+  /** #465 remainder: executive radar alert headlines and labels; deal metadata only. */
+  radarAlertRaised: string;
+  radarAlertReminded: string;
+  radarAlertEscalated: string;
+  radarAlertRisks: string;
+  radarAlertValue: string;
+  radarAlertPendingDecision: string;
+  radarAlertNeeded: string;
+  radarRiskCooling: string;
+  radarRiskNoNextStep: string;
+  radarRiskOverdue: string;
+  radarRiskProposalExpired: string;
+  radarSeverityMedium: string;
+  radarSeverityHigh: string;
+  radarSeverityCritical: string;
+  radarStageDiscovery: string;
+  radarStageValueFraming: string;
+  radarStageObjectionHandling: string;
+  radarStageClosing: string;
+  radarDigestActive: string;
+  radarDigestResolved: string;
 }
 
 const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
@@ -107,7 +128,27 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     replyDone: 'قال إن المهمة خلصت.',
     replyWaitingOnPeer: 'مستني حد من الفريق عشان يكمل.',
     replyUnavailable: '{label} مش متاح النهاردة، فوقفت متابعة "{task}" 24 ساعة.',
-    replyUnreadable: 'ماقدرتش أفهم رده، شوف المحادثة من الداشبورد.'
+    replyUnreadable: 'ماقدرتش أفهم رده، شوف المحادثة من الداشبورد.',
+    radarAlertRaised: '📉 صفقة معرضة للخطر: {label} ({stage}) — الخطورة {severity} (النتيجة {score}).',
+    radarAlertReminded: '📉 لسه معرضة للخطر: {label} ({stage}) — الخطورة {severity} (النتيجة {score}).',
+    radarAlertEscalated: '📉 الخطر زاد: {label} ({stage}) — الخطورة {severity} (النتيجة {score}).',
+    radarAlertRisks: 'المخاطر: {risks}.',
+    radarAlertValue: 'قيمة الصفقة: {value}.',
+    radarAlertPendingDecision: 'فيه تأكيد خسارة للصفقة دي مستني قرارك أصلًا.',
+    radarAlertNeeded: 'المطلوب منك: افتح لوحة خط المبيعات وقرر الخطوة الجاية.',
+    radarRiskCooling: 'تبريد {days} يوم',
+    radarRiskNoNextStep: 'بدون خطوة تالية ({days} يوم)',
+    radarRiskOverdue: 'خطوة متأخرة {days} يوم',
+    radarRiskProposalExpired: 'عرض منتهي من {days} يوم',
+    radarSeverityMedium: 'متوسطة',
+    radarSeverityHigh: 'عالية',
+    radarSeverityCritical: 'حرجة',
+    radarStageDiscovery: 'اكتشاف',
+    radarStageValueFraming: 'عرض القيمة',
+    radarStageObjectionHandling: 'معالجة الاعتراضات',
+    radarStageClosing: 'إغلاق',
+    radarDigestActive: '📉 {label}: صفقة معرضة للخطر ({stage})، الخطورة {severity} (النتيجة {score})',
+    radarDigestResolved: '📉 {label}: خطر الرادار اتحل ({stage})'
   },
   'ar-SA': {
     fallbackName: 'يا الغالي',
@@ -139,7 +180,27 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     replyDone: 'يقول إن المهمة خلصت.',
     replyWaitingOnPeer: 'ينتظر أحد من الفريق عشان يكمل.',
     replyUnavailable: '{label} مو متاح اليوم، فوقفت متابعة "{task}" 24 ساعة.',
-    replyUnreadable: 'ما قدرت أفهم رده، شوف المحادثة من لوحة التحكم.'
+    replyUnreadable: 'ما قدرت أفهم رده، شوف المحادثة من لوحة التحكم.',
+    radarAlertRaised: '📉 صفقة معرضة للخطر: {label} ({stage}) — الخطورة {severity} (النتيجة {score}).',
+    radarAlertReminded: '📉 ما زالت معرضة للخطر: {label} ({stage}) — الخطورة {severity} (النتيجة {score}).',
+    radarAlertEscalated: '📉 زاد الخطر: {label} ({stage}) — الخطورة {severity} (النتيجة {score}).',
+    radarAlertRisks: 'المخاطر: {risks}.',
+    radarAlertValue: 'قيمة الصفقة: {value}.',
+    radarAlertPendingDecision: 'فيه تأكيد خسارة لهذي الصفقة ينتظر قرارك أصلًا.',
+    radarAlertNeeded: 'المطلوب منك: افتح لوحة خط المبيعات وقرر الخطوة الجاية.',
+    radarRiskCooling: 'تبريد {days} يوم',
+    radarRiskNoNextStep: 'بدون خطوة تالية ({days} يوم)',
+    radarRiskOverdue: 'خطوة متأخرة {days} يوم',
+    radarRiskProposalExpired: 'عرض منتهي من {days} يوم',
+    radarSeverityMedium: 'متوسطة',
+    radarSeverityHigh: 'عالية',
+    radarSeverityCritical: 'حرجة',
+    radarStageDiscovery: 'اكتشاف',
+    radarStageValueFraming: 'عرض القيمة',
+    radarStageObjectionHandling: 'معالجة الاعتراضات',
+    radarStageClosing: 'إغلاق',
+    radarDigestActive: '📉 {label}: صفقة معرضة للخطر ({stage})، الخطورة {severity} (النتيجة {score})',
+    radarDigestResolved: '📉 {label}: انحل خطر الرادار ({stage})'
   },
   ar: {
     fallbackName: 'زميلنا',
@@ -171,7 +232,27 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     replyDone: 'يفيد بأن المهمة أُنجزت.',
     replyWaitingOnPeer: 'ينتظر أحد أعضاء الفريق ليكمل.',
     replyUnavailable: '{label} غير متاح اليوم، فأوقفت متابعة "{task}" لمدة 24 ساعة.',
-    replyUnreadable: 'تعذر عليّ فهم رده، يمكنك مراجعة المحادثة من لوحة التحكم.'
+    replyUnreadable: 'تعذر عليّ فهم رده، يمكنك مراجعة المحادثة من لوحة التحكم.',
+    radarAlertRaised: '📉 صفقة معرضة للخطر: {label} ({stage}) — الخطورة {severity} (النتيجة {score}).',
+    radarAlertReminded: '📉 ما تزال معرضة للخطر: {label} ({stage}) — الخطورة {severity} (النتيجة {score}).',
+    radarAlertEscalated: '📉 ازداد الخطر: {label} ({stage}) — الخطورة {severity} (النتيجة {score}).',
+    radarAlertRisks: 'المخاطر: {risks}.',
+    radarAlertValue: 'قيمة الصفقة: {value}.',
+    radarAlertPendingDecision: 'هناك تأكيد خسارة لهذه الصفقة بانتظار قرارك بالفعل.',
+    radarAlertNeeded: 'المطلوب منك: افتح لوحة خط المبيعات وقرر الخطوة التالية.',
+    radarRiskCooling: 'تبريد {days} يوم',
+    radarRiskNoNextStep: 'بدون خطوة تالية ({days} يوم)',
+    radarRiskOverdue: 'خطوة متأخرة {days} يوم',
+    radarRiskProposalExpired: 'عرض منتهي منذ {days} يوم',
+    radarSeverityMedium: 'متوسطة',
+    radarSeverityHigh: 'عالية',
+    radarSeverityCritical: 'حرجة',
+    radarStageDiscovery: 'اكتشاف',
+    radarStageValueFraming: 'عرض القيمة',
+    radarStageObjectionHandling: 'معالجة الاعتراضات',
+    radarStageClosing: 'إغلاق',
+    radarDigestActive: '📉 {label}: صفقة معرضة للخطر ({stage})، الخطورة {severity} (النتيجة {score})',
+    radarDigestResolved: '📉 {label}: زال خطر الرادار ({stage})'
   },
   en: {
     fallbackName: 'team',
@@ -203,7 +284,27 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     replyDone: 'Says the task is done.',
     replyWaitingOnPeer: 'Waiting on a teammate to continue.',
     replyUnavailable: '{label} is unavailable today, so I paused the follow-up on "{task}" for 24 hours.',
-    replyUnreadable: 'I could not read this reply. You can open the chat on the dashboard.'
+    replyUnreadable: 'I could not read this reply. You can open the chat on the dashboard.',
+    radarAlertRaised: '📉 At-risk deal: {label} ({stage}) — severity {severity} (score {score}).',
+    radarAlertReminded: '📉 Still at risk: {label} ({stage}) — severity {severity} (score {score}).',
+    radarAlertEscalated: '📉 Risk increased: {label} ({stage}) — severity {severity} (score {score}).',
+    radarAlertRisks: 'Risks: {risks}.',
+    radarAlertValue: 'Deal value: {value}.',
+    radarAlertPendingDecision: 'A loss confirmation for this deal is already waiting for your decision.',
+    radarAlertNeeded: 'Needed from you: open the pipeline panel and decide the next step.',
+    radarRiskCooling: 'cooling {days}d',
+    radarRiskNoNextStep: 'no next step ({days}d)',
+    radarRiskOverdue: 'next action overdue {days}d',
+    radarRiskProposalExpired: 'proposal expired {days}d',
+    radarSeverityMedium: 'medium',
+    radarSeverityHigh: 'high',
+    radarSeverityCritical: 'critical',
+    radarStageDiscovery: 'discovery',
+    radarStageValueFraming: 'value framing',
+    radarStageObjectionHandling: 'objection handling',
+    radarStageClosing: 'closing',
+    radarDigestActive: '📉 {label}: at-risk deal ({stage}), severity {severity} (score {score})',
+    radarDigestResolved: '📉 {label}: radar risk cleared ({stage})'
   }
 };
 
@@ -293,6 +394,32 @@ export interface ExecutiveMessages {
   peerQuestion(input: { task: string }): string;
   /** #295: the note to the CEO that the colleague is being asked first. */
   mediatorChecking(input: { label: string; peer: string; task: string; minutes: number }): string;
+  /** #465 remainder: the CEO radar alert; deal metadata only, never customer text. */
+  radarAlert(input: RadarAlertFacts): string;
+  /** #465 remainder: one digest line for an active or just-resolved radar alert. */
+  radarDigestLine(input: RadarDigestFacts): string;
+}
+
+export interface RadarAlertFacts {
+  label: string;
+  stage: string;
+  severity: 'medium' | 'high' | 'critical';
+  severityScore: number;
+  risks: ReadonlyArray<{ code: 'cooling' | 'no_next_step' | 'next_action_overdue' | 'proposal_expired'; days: number }>;
+  /** Preformatted deal value with currency, e.g. "500.00 EGP"; absent when the deal has no value. */
+  valueLabel?: string;
+  kind: 'raised' | 'reminded' | 'escalated';
+  /** A loss confirmation for this deal already waits in the owner inbox (the revise disposition). */
+  pendingDecision: boolean;
+  alertCount: number;
+}
+
+export interface RadarDigestFacts {
+  label: string;
+  stage: string;
+  severity: 'medium' | 'high' | 'critical';
+  severityScore: number;
+  resolved: boolean;
 }
 
 export interface StatusLineFacts {
@@ -387,6 +514,61 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
     },
     mediatorChecking({ label, peer, task, minutes }) {
       return renderTemplate(catalog.mediatorChecking, { label, peer, task, minutes });
+    },
+    radarAlert({ label, stage, severity, severityScore, risks, valueLabel, kind, pendingDecision }) {
+      const headline = kind === 'escalated' ? catalog.radarAlertEscalated
+        : kind === 'reminded' ? catalog.radarAlertReminded
+        : catalog.radarAlertRaised;
+      const riskText = risks.map((risk) => renderTemplate(radarRiskTemplate(catalog, risk.code), { days: risk.days })).join(' · ');
+      return [
+        renderTemplate(headline, {
+          label,
+          stage: radarStageLabel(catalog, stage),
+          severity: radarSeverityLabel(catalog, severity),
+          score: severityScore
+        }),
+        ...(riskText ? [renderTemplate(catalog.radarAlertRisks, { risks: riskText })] : []),
+        ...(valueLabel ? [renderTemplate(catalog.radarAlertValue, { value: valueLabel })] : []),
+        ...(pendingDecision ? [catalog.radarAlertPendingDecision] : []),
+        catalog.radarAlertNeeded
+      ].join('\n');
+    },
+    radarDigestLine({ label, stage, severity, severityScore, resolved }) {
+      return renderTemplate(resolved ? catalog.radarDigestResolved : catalog.radarDigestActive, {
+        label,
+        stage: radarStageLabel(catalog, stage),
+        severity: radarSeverityLabel(catalog, severity),
+        score: severityScore
+      });
     }
   };
+}
+
+function radarRiskTemplate(catalog: ExecutiveCatalog, code: RadarAlertFacts['risks'][number]['code']): string {
+  switch (code) {
+    case 'cooling': return catalog.radarRiskCooling;
+    case 'no_next_step': return catalog.radarRiskNoNextStep;
+    case 'next_action_overdue': return catalog.radarRiskOverdue;
+    case 'proposal_expired': return catalog.radarRiskProposalExpired;
+    default: return catalog.radarRiskCooling;
+  }
+}
+
+function radarSeverityLabel(catalog: ExecutiveCatalog, severity: RadarAlertFacts['severity']): string {
+  switch (severity) {
+    case 'critical': return catalog.radarSeverityCritical;
+    case 'high': return catalog.radarSeverityHigh;
+    case 'medium': return catalog.radarSeverityMedium;
+    default: return catalog.radarSeverityMedium;
+  }
+}
+
+function radarStageLabel(catalog: ExecutiveCatalog, stage: string): string {
+  switch (stage) {
+    case 'discovery': return catalog.radarStageDiscovery;
+    case 'value_framing': return catalog.radarStageValueFraming;
+    case 'objection_handling': return catalog.radarStageObjectionHandling;
+    case 'closing': return catalog.radarStageClosing;
+    default: return stage;
+  }
 }

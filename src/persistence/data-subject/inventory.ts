@@ -204,6 +204,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   sales_deal_events: { kind: 'contact', columns: cols('chat_id') },
   sales_next_action_proposals: { kind: 'contact', columns: cols('chat_id') },
   sales_deal_checklist_items: { kind: 'contact', columns: cols('chat_id') },
+  sales_radar_alerts: { kind: 'contact', columns: cols('chat_id') },
+  sales_radar_alert_events: { kind: 'contact', columns: cols('chat_id') },
   sales_pipeline_settings: none('pipeline forecast settings'),
   sales_loss_reasons: none('loss reason taxonomy'),
   sales_configs: none('sales settings'),

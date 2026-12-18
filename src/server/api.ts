@@ -447,7 +447,15 @@ export function createApiServer(deps: ApiDependencies): Hono {
   registerCeoExecutiveSettingsRoutes(
     app,
     (c) => !dashboardToken.trim() || isVerifiedDashboardOwner(c),
-    deps.ceoSettings
+    deps.ceoSettings,
+    // #465 remainder: the CEO dashboard snapshot carries active radar alerts.
+    () => {
+      const pipeline = deps.salesPipeline ?? deps.capabilities?.salesPipeline;
+      if (!pipeline) return [];
+      return pipeline.listRadarBrandIds()
+        .flatMap((brandId) => pipeline.listActiveRadarAlerts(brandId))
+        .toSorted((a, b) => b.severityScore - a.severityScore || a.chatId.localeCompare(b.chatId));
+    }
   );
   registerTeamCoordinatorRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorDigest);
   const sharedCoordinatorScope = dashboardToken.trim() ? deps.teamCoordinatorDigest : undefined;

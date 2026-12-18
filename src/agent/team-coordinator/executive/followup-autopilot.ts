@@ -8,6 +8,7 @@ import { isInsideWorkingHours, zonedSlot } from '../../../domain/zoned-time';
 import { decideDueNudge } from './nudge-disposition';
 import { executiveMessages, type ExecutiveMessages } from './message-templates';
 import { rankDigestItems } from '../../../domain/digest-ranking';
+import { radarDealLabel, type RadarDigestData, type RadarExecutiveContext, type RadarTickResult } from '../../../sales/radar-alerts';
 
 export interface FollowUpAutopilotDeps {
   store: CeoExecutiveSettingsStore;
@@ -19,6 +20,16 @@ export interface FollowUpAutopilotDeps {
   now?: () => number;
   /** #295: runs the mediator again on waits whose time has passed. */
   resumeMediations?: () => Promise<number>;
+  /**
+   * #465 remainder: radar-hit alert routing on this same tick. The engine
+   * decides each due alert through decideDueNudge; the autopilot supplies
+   * the executive context (CEO chat, quiet window, locale) and the digest
+   * reads its active/resolved alerts.
+   */
+  radarAlerts?: {
+    evaluate: (nowMs: number, ctx: RadarExecutiveContext) => Promise<RadarTickResult>;
+    digestData: (windowStart: number, nowMs: number) => RadarDigestData;
+  };
 }
 
 /** A failed digest is retried on later ticks inside its window, at most this many sends per slot. */
@@ -94,8 +105,8 @@ export class FollowUpAutopilot {
     }
   }
 
-  async tick(nowOverride?: number): Promise<{ nudged: number; escalated: number; digestSent: boolean }> {
-    if (this.isTicking) return { nudged: 0, escalated: 0, digestSent: false };
+  async tick(nowOverride?: number): Promise<{ nudged: number; escalated: number; digestSent: boolean; radarAlerted: number }> {
+    if (this.isTicking) return { nudged: 0, escalated: 0, digestSent: false, radarAlerted: 0 };
     this.isTicking = true;
     try {
       const nowMs = nowOverride ?? this.now();
@@ -114,6 +125,22 @@ export class FollowUpAutopilot {
         await this.deps.resumeMediations?.().catch((err: unknown) => {
           logEvent('warn', 'executive_mediation_resume_failed', { error: describeErrorDetail(err) });
         });
+      }
+
+      // #465 remainder: radar alerts ride this tick, under their own owner
+      // setting; quiet hours defer CEO delivery inside the engine.
+      let radarAlerted = 0;
+      if (this.deps.radarAlerts) {
+        try {
+          const radar = await this.deps.radarAlerts.evaluate(nowMs, {
+            ceoChatId: settings.ceoPhone ? `${settings.ceoPhone}@s.whatsapp.net` : null,
+            quietUntilMs: this.quietUntilMs(nowMs, settings),
+            messages
+          });
+          radarAlerted = radar.sent;
+        } catch (err: unknown) {
+          logEvent('warn', 'radar_alert_evaluate_failed', { error: describeErrorDetail(err) });
+        }
       }
 
       if (settings.autoFollowUpEnabled) {
@@ -301,10 +328,20 @@ export class FollowUpAutopilot {
       }
 
       const digestSent = await this.maybeSendDailyDigest(nowMs);
-      return { nudged, escalated, digestSent };
+      return { nudged, escalated, digestSent, radarAlerted };
     } finally {
       this.isTicking = false;
     }
+  }
+
+  /** #465 remainder: when the current quiet window ends, or null outside quiet hours. */
+  private quietUntilMs(nowMs: number, settings: CeoExecutiveSettings): number | null {
+    const { hour, minute } = zonedSlot(nowMs, settings.timeZone);
+    if (!isInsideQuietHours(hour, settings.quietStartHour, settings.quietEndHour)) return null;
+    const nowMinutes = hour * 60 + minute;
+    let delta = (settings.quietEndHour * 60 - nowMinutes + 1440) % 1440;
+    if (delta === 0) delta = 1440;
+    return nowMs + delta * 60_000;
   }
 
   /** #289: the decision for one due nudge, from fresh thread state and what was said on the chat. */
@@ -520,7 +557,11 @@ export class FollowUpAutopilot {
     const windowStart = settings.lastDigestAt ?? nowMs - DIGEST_WINDOW_FALLBACK_MS;
     const { completed, open } = this.deps.store.listDigestWindow(windowStart, nowMs);
     const conflicts = this.deps.store.listConflicts(20).filter((c) => c.status === 'escalated_to_ceo' || c.status === 'open');
-    if (completed.length === 0 && open.length === 0 && conflicts.length === 0) {
+    // #465 remainder: active radar alerts still wait on the CEO; ones resolved in the window close the loop.
+    const radar = this.deps.radarAlerts?.digestData(windowStart, nowMs);
+    const radarActive = radar?.active ?? [];
+    const radarResolved = radar?.resolved ?? [];
+    if (completed.length === 0 && open.length === 0 && conflicts.length === 0 && radarActive.length === 0 && radarResolved.length === 0) {
       this.deps.store.updateSettings({ lastDigestSlot: matchedSlot }, nowMs);
       return false;
     }
@@ -567,6 +608,24 @@ export class FollowUpAutopilot {
     const messages = executiveMessages(settings.messageLocale, settings.messageTemplates);
     for (const c of conflicts) {
       blocked.push(`• ⚖️ ${messages.conflictLabel} (${c.id}): ${c.summary}`);
+    }
+    for (const alert of radarActive) {
+      blocked.push(`• ${messages.radarDigestLine({
+        label: radarDealLabel(alert.chatId),
+        stage: alert.stage,
+        severity: alert.severity,
+        severityScore: alert.severityScore,
+        resolved: false
+      })}`);
+    }
+    for (const alert of radarResolved) {
+      done.push(`• ${messages.radarDigestLine({
+        label: radarDealLabel(alert.chatId),
+        stage: alert.stage,
+        severity: alert.severity,
+        severityScore: alert.severityScore,
+        resolved: true
+      })}`);
     }
 
     const digestText = messages.digest({ time: matchedSlot.slice(11), done, blocked, waiting });

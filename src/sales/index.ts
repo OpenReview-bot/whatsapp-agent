@@ -29,10 +29,14 @@ export {
   resolveProbability,
   routeNextAction,
   timeInStage,
+  radarSeverityBand,
+  radarSeverityRank,
   DEFAULT_LOSS_REASONS,
   OPEN_STAGES,
   UNKNOWN_CURRENCY,
+  type AtRiskCode,
   type AtRiskEntry,
+  type RadarAlertSeverity,
   type CurrencyForecast,
   type DealOutcomeHistory,
   type ForecastDeal,
@@ -73,9 +77,26 @@ export {
   InvalidPipelineSettingsError,
   InvalidSalesConfigError,
   LossReasonRequiredError,
+  type AtRiskEntryWithAlert,
   type DealWriteInput,
-  type PipelineIntelligence
+  type PipelineIntelligence,
+  type PipelineSettingsPatch,
+  type RadarAlertEventKind,
+  type RadarAlertEventRecord,
+  type RadarAlertRecord,
+  type RadarAlertStatus,
+  type RadarAlertSummary
 } from './pipeline-store';
+export {
+  RadarAlertEngine,
+  radarDealLabel,
+  RADAR_DELIVERY_RETRY_MS,
+  RADAR_QUIET_WINDOW_MS,
+  type RadarAlertEngineDeps,
+  type RadarDigestData,
+  type RadarExecutiveContext,
+  type RadarTickResult
+} from './radar-alerts';
 export { registerSalesTools } from './sales-tools';
 export { SalesAgent, type SalesTurnResult } from './sales-agent';
 export { registerSalesRoutes } from './sales-routes';

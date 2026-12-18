@@ -16,6 +16,7 @@ import { CeoExecutiveSettingsStore } from './agent/team-coordinator/executive/ce
 import { CeoCommandHandler, retireDelegatedLeadDossiers } from './agent/team-coordinator/executive/ceo-command-handler';
 import { ConflictMediator } from './agent/team-coordinator/executive/conflict-mediator';
 import { FollowUpAutopilot } from './agent/team-coordinator/executive/followup-autopilot';
+import { RadarAlertEngine } from './sales/radar-alerts';
 import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
 import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
 import { BroadcastComposer } from './agent/broadcast-composer';
@@ -364,12 +365,31 @@ export async function createFableWhatsAppAgent(options: {
     sendDirectMessage: sendExecutiveText,
     publishSse: (event, data) => sse.broadcast(event, data),
   });
+  // #465 remainder: radar hits route to the CEO through the autopilot tick.
+  // Activity reads timestamps only; delivery rides the executive sender's
+  // logical-id ledger; catalog emission fans out to webhooks and SSE.
+  const radarAlerts = new RadarAlertEngine({
+    pipeline: capabilities.salesPipeline,
+    recentChatActivity: (chatId) => {
+      const messages = memoryStore.getMessages(chatId, 20);
+      return {
+        customerAt: messages.filter((m) => !m.isFromMe).map((m) => m.timestamp),
+        ownerAt: messages.filter((m) => m.isFromMe).map((m) => m.timestamp)
+      };
+    },
+    deliverCeoAlert: sendExecutiveText,
+    emitCatalog: (emission) => emitCatalog(emission, 'crm')
+  });
   const followUpAutopilot = new FollowUpAutopilot({
     store: ceoSettings,
     memoryStore,
     sendDirectMessage: sendExecutiveText,
     publishSse: (event, data) => sse.broadcast(event, data),
     resumeMediations: () => conflictMediator.resumeDueWaits(),
+    radarAlerts: {
+      evaluate: (nowMs, ctx) => radarAlerts.evaluate(nowMs, ctx),
+      digestData: (windowStart, nowMs) => radarAlerts.digestData(windowStart, nowMs)
+    },
   });
   if (options.autoConnect !== false) {
     followUpAutopilot.start();

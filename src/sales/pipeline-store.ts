@@ -18,6 +18,7 @@ import {
   type LossReason,
   type NextActionProposal,
   type PipelineSettings,
+  type RadarAlertSettings,
   type SalesDealEvent,
   type SalesDealState,
   type SalesDialect,
@@ -58,7 +59,9 @@ import {
   timeInStage,
   DEFAULT_LOSS_REASONS,
   OPEN_STAGES,
+  type AtRiskCode,
   type AtRiskEntry,
+  type RadarAlertSeverity,
   type DealOutcomeHistory,
   type IntentCalibrationReport,
   type LossAnalyticsRow,
@@ -230,15 +233,74 @@ export function defaultPlaybookConfig(brandId: string): SalesPlaybookConfig {
   };
 }
 
+/** #465 remainder: per-deal alert state shown beside a radar entry. */
+export interface RadarAlertSummary {
+  severity: RadarAlertSeverity;
+  severityScore: number;
+  alertCount: number;
+  lastAlertedAt?: number;
+  nextDueAt?: number;
+}
+
+export type AtRiskEntryWithAlert = AtRiskEntry & { alert?: RadarAlertSummary };
+
 export interface PipelineIntelligence {
   forecast: PipelineForecast;
   calibration: StageCalibration[];
   intentCalibration: IntentCalibrationReport;
   losses: LossAnalyticsRow[];
-  atRisk: AtRiskEntry[];
+  atRisk: AtRiskEntryWithAlert[];
+  /** #465 remainder: deals with an active executive radar alert. */
+  radarAlerts: RadarAlertRecord[];
   settings: PipelineSettings;
   lossReasons: LossReason[];
   inbox: NextActionProposal[];
+}
+
+/** Settings patch shape: radarAlerts merges field-by-field like the stage maps. */
+export type PipelineSettingsPatch = Partial<Omit<PipelineSettings, 'brandId' | 'updatedAt' | 'radarAlerts'>> & {
+  radarAlerts?: Partial<RadarAlertSettings>;
+};
+
+// ------------------------------------------------------- radar alerts (#465)
+
+export type RadarAlertStatus = 'active' | 'resolved';
+export type RadarAlertEventKind = 'raised' | 'reminded' | 'escalated' | 'resolved' | 'waited' | 'suppressed';
+
+/**
+ * Durable per-deal alert state. One row per deal; a resolved row re-raises
+ * as a fresh episode (alertCount resets) while the event ledger keeps the
+ * full history. Metadata only: risk codes, days and scores — never text.
+ */
+export interface RadarAlertRecord {
+  brandId: string;
+  chatId: string;
+  status: RadarAlertStatus;
+  severity: RadarAlertSeverity;
+  severityScore: number;
+  peakSeverityScore: number;
+  risks: AtRiskEntry['risks'];
+  stage: SalesStage;
+  firstRaisedAt: number;
+  lastEvaluatedAt: number;
+  lastAlertedAt?: number;
+  alertCount: number;
+  nextDueAt?: number;
+  resolvedAt?: number;
+  resolvedReason?: string;
+}
+
+/** One append-only alert decision: deal id, score, rules fired, disposition reason. */
+export interface RadarAlertEventRecord {
+  id: number;
+  brandId: string;
+  chatId: string;
+  kind: RadarAlertEventKind;
+  severity: RadarAlertSeverity;
+  severityScore: number;
+  rules: AtRiskCode[];
+  reason: string;
+  at: number;
 }
 
 const DEAL_COLUMNS: readonly [string, string][] = [
@@ -258,6 +320,106 @@ const DEAL_COLUMNS: readonly [string, string][] = [
   ['probability_pct', 'probability_pct INTEGER'],
   ['quote_expires_at', 'quote_expires_at INTEGER']
 ];
+
+interface RawRadarAlertRow {
+  brand_id: string;
+  chat_id: string;
+  status: string;
+  severity: string;
+  severity_score: number;
+  peak_severity_score: number;
+  risks_json: string;
+  stage: string;
+  first_raised_at: number;
+  last_evaluated_at: number;
+  last_alerted_at: number | null;
+  alert_count: number;
+  next_due_at: number | null;
+  resolved_at: number | null;
+  resolved_reason: string | null;
+}
+
+interface RawRadarAlertEventRow {
+  id: number;
+  brand_id: string;
+  chat_id: string;
+  kind: string;
+  severity: string;
+  severity_score: number;
+  rules_json: string;
+  reason: string;
+  at: number;
+}
+
+function checkedRadarSeverity(raw: string): RadarAlertSeverity {
+  return raw === 'critical' || raw === 'high' ? raw : 'medium';
+}
+
+function checkedAtRiskCode(raw: unknown): AtRiskCode | null {
+  return raw === 'cooling' || raw === 'no_next_step' || raw === 'next_action_overdue' || raw === 'proposal_expired'
+    ? raw
+    : null;
+}
+
+function parseRadarRisks(raw: string): AtRiskEntry['risks'] {
+  const parsed = safeParseJson(raw);
+  if (!Array.isArray(parsed)) return [];
+  const risks: AtRiskEntry['risks'] = [];
+  for (const item of parsed) {
+    if (!isRecordValue(item)) continue;
+    const code = checkedAtRiskCode(item.code);
+    if (!code) continue;
+    risks.push({
+      code,
+      days: typeof item.days === 'number' && Number.isFinite(item.days) ? Math.max(0, Math.floor(item.days)) : 0,
+      severity: item.severity === 'high' ? 'high' : 'medium'
+    });
+  }
+  return risks;
+}
+
+function rowToRadarAlert(row: RawRadarAlertRow): RadarAlertRecord {
+  return {
+    brandId: row.brand_id,
+    chatId: row.chat_id,
+    status: row.status === 'resolved' ? 'resolved' : 'active',
+    severity: checkedRadarSeverity(row.severity),
+    severityScore: row.severity_score,
+    peakSeverityScore: row.peak_severity_score,
+    risks: parseRadarRisks(row.risks_json),
+    stage: checkedStage(row.stage),
+    firstRaisedAt: row.first_raised_at,
+    lastEvaluatedAt: row.last_evaluated_at,
+    ...(row.last_alerted_at !== null ? { lastAlertedAt: row.last_alerted_at } : {}),
+    alertCount: row.alert_count,
+    ...(row.next_due_at !== null ? { nextDueAt: row.next_due_at } : {}),
+    ...(row.resolved_at !== null ? { resolvedAt: row.resolved_at } : {}),
+    ...(row.resolved_reason !== null ? { resolvedReason: row.resolved_reason } : {})
+  };
+}
+
+function rowToRadarAlertEvent(row: RawRadarAlertEventRow): RadarAlertEventRecord {
+  const parsed = safeParseJson(row.rules_json);
+  const rules = Array.isArray(parsed)
+    ? parsed.map(checkedAtRiskCode).filter((code): code is AtRiskCode => code !== null)
+    : [];
+  const kind: RadarAlertEventKind =
+    row.kind === 'raised' || row.kind === 'reminded' || row.kind === 'escalated' ||
+    row.kind === 'resolved' || row.kind === 'waited' || row.kind === 'suppressed'
+      ? row.kind
+      : 'suppressed';
+  return {
+    id: row.id,
+    brandId: row.brand_id,
+    chatId: row.chat_id,
+    kind,
+    severity: checkedRadarSeverity(row.severity),
+    severityScore: row.severity_score,
+    rules,
+    reason: row.reason,
+    at: row.at
+  };
+}
 
 function rowToDeal(row: RawDealRow): SalesDealState {
   const qualification = safeParseQualification(row.qualification_json);
@@ -343,7 +505,8 @@ export class SalesPipelineStore {
     migrateOwnedDatabase(this.db, 'sales.pipeline', [
       { version: 1, name: 'baseline', up: () => this.createBaselineSchema() },
       { version: 2, name: 'stage-machine', up: () => this.createStageMachineSchema() },
-      { version: 3, name: 'pipeline-intelligence', up: () => this.createIntelligenceSchema() }
+      { version: 3, name: 'pipeline-intelligence', up: () => this.createIntelligenceSchema() },
+      { version: 4, name: 'radar-alerts', up: () => this.createRadarAlertsSchema() }
     ]);
   }
 
@@ -535,6 +698,50 @@ export class SalesPipelineStore {
     `);
   }
 
+  /**
+   * #465 remainder: durable radar-alert state (one row per deal) and the
+   * append-only decision ledger. Both tables hold metadata only — risk
+   * codes, days, scores — so alerting survives restarts without ever
+   * storing customer text.
+   */
+  private createRadarAlertsSchema() {
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS sales_radar_alerts (
+        brand_id TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'resolved')),
+        severity TEXT NOT NULL,
+        severity_score REAL NOT NULL,
+        peak_severity_score REAL NOT NULL,
+        risks_json TEXT NOT NULL DEFAULT '[]',
+        stage TEXT NOT NULL,
+        first_raised_at INTEGER NOT NULL,
+        last_evaluated_at INTEGER NOT NULL,
+        last_alerted_at INTEGER,
+        alert_count INTEGER NOT NULL DEFAULT 0,
+        next_due_at INTEGER,
+        resolved_at INTEGER,
+        resolved_reason TEXT,
+        PRIMARY KEY (brand_id, chat_id)
+      )
+    `);
+    this.db.run('CREATE INDEX IF NOT EXISTS idx_sales_radar_alerts_brand_status ON sales_radar_alerts(brand_id, status, severity_score DESC)');
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS sales_radar_alert_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        brand_id TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        severity_score REAL NOT NULL,
+        rules_json TEXT NOT NULL DEFAULT '[]',
+        reason TEXT NOT NULL DEFAULT '',
+        at INTEGER NOT NULL
+      )
+    `);
+    this.db.run('CREATE INDEX IF NOT EXISTS idx_sales_radar_alert_events_deal ON sales_radar_alert_events(brand_id, chat_id, at, id)');
+  }
+
   getConfig(brandId: string): SalesPlaybookConfig {
     const row = this.db
       .query<RawConfigRow, [string]>('SELECT * FROM sales_configs WHERE brand_id=? LIMIT 1')
@@ -623,11 +830,14 @@ export class SalesPipelineStore {
       brandId,
       stageProbabilities: { ...defaults.stageProbabilities, ...raw.stageProbabilities },
       coolingDays: { ...defaults.coolingDays, ...raw.coolingDays },
-      stageChecklists: raw.stageChecklists ?? {}
+      stageChecklists: raw.stageChecklists ?? {},
+      // Settings written before radar alerts existed carry no radarAlerts
+      // key; the quiet defaults fill in instead of failing the load.
+      radarAlerts: { ...defaults.radarAlerts, ...raw.radarAlerts }
     };
   }
 
-  savePipelineSettings(brandId: string, patch: Partial<Omit<PipelineSettings, 'brandId' | 'updatedAt'>>): PipelineSettings {
+  savePipelineSettings(brandId: string, patch: PipelineSettingsPatch): PipelineSettings {
     const current = this.getPipelineSettings(brandId);
     const next: PipelineSettings = {
       ...current,
@@ -636,6 +846,7 @@ export class SalesPipelineStore {
       stageProbabilities: { ...current.stageProbabilities, ...patch.stageProbabilities },
       coolingDays: { ...current.coolingDays, ...patch.coolingDays },
       stageChecklists: patch.stageChecklists ?? current.stageChecklists,
+      radarAlerts: { ...current.radarAlerts, ...patch.radarAlerts },
       monthlyGoalCurrency: patch.monthlyGoalCurrency ? normalizeCurrency(patch.monthlyGoalCurrency) : patch.monthlyGoalCurrency === undefined ? current.monthlyGoalCurrency : undefined,
       updatedAt: Date.now()
     };
@@ -669,10 +880,153 @@ export class SalesPipelineStore {
         throw new InvalidPipelineSettingsError(`stageChecklists.${stage}`, 'must be up to 20 items of 1-120 chars');
       }
     }
+    if (typeof next.radarAlerts.enabled !== 'boolean') {
+      throw new InvalidPipelineSettingsError('radarAlerts.enabled', 'must be a boolean');
+    }
+    if (typeof next.radarAlerts.minSeverityScore !== 'number' || !Number.isFinite(next.radarAlerts.minSeverityScore) ||
+        next.radarAlerts.minSeverityScore < 0 || next.radarAlerts.minSeverityScore > 30) {
+      throw new InvalidPipelineSettingsError('radarAlerts.minSeverityScore', 'must be a number 0-30');
+    }
+    next.radarAlerts.minSeverityScore = Math.round(next.radarAlerts.minSeverityScore * 10) / 10;
+    if (!Number.isSafeInteger(next.radarAlerts.cooldownMinutes) || next.radarAlerts.cooldownMinutes < 15 || next.radarAlerts.cooldownMinutes > 10_080) {
+      throw new InvalidPipelineSettingsError('radarAlerts.cooldownMinutes', 'must be an integer 15-10080');
+    }
     this.db
       .query('INSERT INTO sales_pipeline_settings (brand_id, settings_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(brand_id) DO UPDATE SET settings_json=excluded.settings_json, updated_at=excluded.updated_at')
       .run(brandId, JSON.stringify(next), next.updatedAt);
     return next;
+  }
+
+  // ---------------------------------------------------------- radar alerts
+
+  /** Every brand the radar evaluation must visit: brands with deals, plus brands holding alert state. */
+  listRadarBrandIds(): string[] {
+    return this.db
+      .query<{ brand_id: string }, []>(
+        `SELECT brand_id FROM (
+           SELECT DISTINCT brand_id FROM sales_deals
+           UNION
+           SELECT DISTINCT brand_id FROM sales_radar_alerts
+         ) ORDER BY brand_id`
+      )
+      .all()
+      .map((row) => row.brand_id);
+  }
+
+  getRadarAlert(brandId: string, chatId: string): RadarAlertRecord | null {
+    const row = this.db
+      .query<RawRadarAlertRow, [string, string]>('SELECT * FROM sales_radar_alerts WHERE brand_id=? AND chat_id=? LIMIT 1')
+      .get(brandId, chatId);
+    return row ? rowToRadarAlert(row) : null;
+  }
+
+  listRadarAlerts(brandId: string): RadarAlertRecord[] {
+    return this.db
+      .query<RawRadarAlertRow, [string]>('SELECT * FROM sales_radar_alerts WHERE brand_id=? ORDER BY severity_score DESC, chat_id')
+      .all(brandId)
+      .map(rowToRadarAlert);
+  }
+
+  /** Active alerts whose deal is still open; a just-closed deal drops out at read time, before the next evaluation writes its resolution. */
+  listActiveRadarAlerts(brandId: string): RadarAlertRecord[] {
+    return this.db
+      .query<RawRadarAlertRow, [string]>(
+        `SELECT a.* FROM sales_radar_alerts a
+         JOIN sales_deals d ON d.brand_id = a.brand_id AND d.chat_id = a.chat_id
+         WHERE a.brand_id=? AND a.status='active' AND d.stage IN ('discovery', 'value_framing', 'objection_handling', 'closing')
+         ORDER BY a.severity_score DESC, a.chat_id`
+      )
+      .all(brandId)
+      .map(rowToRadarAlert);
+  }
+
+  listRadarAlertEvents(brandId: string, chatId?: string, limit = 50): RadarAlertEventRecord[] {
+    const bounded = Math.max(1, Math.min(200, Math.floor(limit)));
+    const rows = chatId
+      ? this.db.query<RawRadarAlertEventRow, [string, string, number]>(
+          'SELECT * FROM sales_radar_alert_events WHERE brand_id=? AND chat_id=? ORDER BY at DESC, id DESC LIMIT ?'
+        ).all(brandId, chatId, bounded)
+      : this.db.query<RawRadarAlertEventRow, [string, number]>(
+          'SELECT * FROM sales_radar_alert_events WHERE brand_id=? ORDER BY at DESC, id DESC LIMIT ?'
+        ).all(brandId, bounded);
+    return rows.map(rowToRadarAlertEvent);
+  }
+
+  /** Alerts resolved inside (sinceMs, untilMs]; the CEO digest reports these as closed. */
+  resolvedRadarAlertsSince(brandId: string, sinceMs: number, untilMs: number): RadarAlertRecord[] {
+    return this.db
+      .query<RawRadarAlertRow, [string, number, number]>(
+        `SELECT * FROM sales_radar_alerts
+         WHERE brand_id=? AND status='resolved' AND resolved_at > ? AND resolved_at <= ?
+         ORDER BY resolved_at DESC, chat_id`
+      )
+      .all(brandId, sinceMs, untilMs)
+      .map(rowToRadarAlert);
+  }
+
+  /**
+   * Persist one alert decision: the deal's alert state and its audit event
+   * commit together, so a crash never leaves state without its reason.
+   */
+  commitRadarAlert(
+    alert: RadarAlertRecord,
+    event: { kind: RadarAlertEventKind; severity: RadarAlertSeverity; severityScore: number; rules: AtRiskCode[]; reason: string; at: number }
+  ): void {
+    sqliteTransaction(this.db, 'immediate', () => {
+      this.db
+        .query(
+          `INSERT INTO sales_radar_alerts (
+            brand_id, chat_id, status, severity, severity_score, peak_severity_score, risks_json, stage,
+            first_raised_at, last_evaluated_at, last_alerted_at, alert_count, next_due_at, resolved_at, resolved_reason
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(brand_id, chat_id) DO UPDATE SET
+            status=excluded.status, severity=excluded.severity, severity_score=excluded.severity_score,
+            peak_severity_score=excluded.peak_severity_score, risks_json=excluded.risks_json, stage=excluded.stage,
+            first_raised_at=excluded.first_raised_at, last_evaluated_at=excluded.last_evaluated_at,
+            last_alerted_at=excluded.last_alerted_at, alert_count=excluded.alert_count, next_due_at=excluded.next_due_at,
+            resolved_at=excluded.resolved_at, resolved_reason=excluded.resolved_reason`
+        )
+        .run(
+          alert.brandId,
+          alert.chatId,
+          alert.status,
+          alert.severity,
+          alert.severityScore,
+          alert.peakSeverityScore,
+          JSON.stringify(alert.risks),
+          alert.stage,
+          alert.firstRaisedAt,
+          alert.lastEvaluatedAt,
+          alert.lastAlertedAt ?? null,
+          alert.alertCount,
+          alert.nextDueAt ?? null,
+          alert.resolvedAt ?? null,
+          alert.resolvedReason ?? null
+        );
+      this.db
+        .query('INSERT INTO sales_radar_alert_events (brand_id, chat_id, kind, severity, severity_score, rules_json, reason, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(alert.brandId, alert.chatId, event.kind, event.severity, event.severityScore, JSON.stringify(event.rules), event.reason.slice(0, 200), event.at);
+    });
+  }
+
+  /** Refresh an active alert's observed score without recording a decision (cooldown evaluations). */
+  refreshRadarAlert(alert: RadarAlertRecord): void {
+    this.db
+      .query(
+        `UPDATE sales_radar_alerts
+         SET severity=?, severity_score=?, peak_severity_score=?, risks_json=?, stage=?, last_evaluated_at=?
+         WHERE brand_id=? AND chat_id=? AND status='active'`
+      )
+      .run(
+        alert.severity,
+        alert.severityScore,
+        alert.peakSeverityScore,
+        JSON.stringify(alert.risks),
+        alert.stage,
+        alert.lastEvaluatedAt,
+        alert.brandId,
+        alert.chatId
+      );
   }
 
   // -------------------------------------------------------------- loss taxonomy
@@ -1260,12 +1614,32 @@ export class SalesPipelineStore {
     const deals = this.listPipeline(brandId, 500);
     const { histories, intentSamples } = this.outcomeHistories(brandId);
     const intentReport = intentCalibration(intentSamples, { sampleFloor: settings.calibrationSampleFloor, windowDays: settings.calibrationWindowDays }, now);
+    const radarAlerts = this.listActiveRadarAlerts(brandId);
+    const alertByChat = new Map(radarAlerts.map((alert) => [alert.chatId, alert]));
+    const atRisk: AtRiskEntryWithAlert[] = atRiskRadar(deals, settings, now).map((entry) => {
+      const alert = alertByChat.get(entry.chatId);
+      if (!alert) return entry;
+      return {
+        chatId: entry.chatId,
+        stage: entry.stage,
+        risks: entry.risks,
+        severityScore: entry.severityScore,
+        alert: {
+          severity: alert.severity,
+          severityScore: alert.severityScore,
+          alertCount: alert.alertCount,
+          ...(alert.lastAlertedAt !== undefined ? { lastAlertedAt: alert.lastAlertedAt } : {}),
+          ...(alert.nextDueAt !== undefined ? { nextDueAt: alert.nextDueAt } : {})
+        }
+      };
+    });
     return {
       forecast: buildForecast(deals, settings, now, { intentDriftFlagged: intentReport.driftFlagged }),
       calibration: calibrateStages(histories, settings, now),
       intentCalibration: intentReport,
       losses: lossAnalytics(deals.filter((d) => d.stage === 'lost'), this.listLossReasons(brandId)),
-      atRisk: atRiskRadar(deals, settings, now),
+      atRisk,
+      radarAlerts,
       settings,
       lossReasons: this.listLossReasons(brandId),
       inbox: this.listNextActionInbox(brandId)
@@ -1309,6 +1683,7 @@ export class SalesPipelineStore {
       qualificationRate: deals.length ? qualifiedDeals / deals.length : 0,
       openDeals: deals.filter((d) => OPEN_STAGES.includes(d.stage)).length,
       atRiskCount: atRiskRadar(deals, settings, Date.now()).length,
+      radarAlertCount: this.listActiveRadarAlerts(brandId).length,
       weightedCentsByCurrency
     };
   }
