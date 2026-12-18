@@ -220,6 +220,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
     via: [{ parent: 'sales_proposals', parentKey: 'id', columns: ['proposal_id'] }],
   },
   sales_proposal_counters: none('per-brand proposal numbering, with no contact fields'),
+  // prompt-versions.sqlite
+  prompt_versions: none('immutable prompt layer versions, with no contact fields'),
+  prompt_pointers: none('the version each scope currently resolves to, with no contact fields'),
   // attribution.sqlite
   attribution_touches: { kind: 'contact', columns: cols('chat_id') },
   attribution_conversions: { kind: 'contact', columns: cols('chat_id') },

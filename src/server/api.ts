@@ -1,4 +1,5 @@
 import { registerOwnerAttributionReport, type OwnerAttributionReport } from '../attribution/owner-report';
+import { registerOwnerPromptRoutes, type OwnerPromptReport } from '../prompts/routes';
 import { registerOwnerAgendaRoutes, type OwnerAgenda } from '../agenda/owner-agenda';
 import { secureHeaders } from 'hono/secure-headers';
 import { createHash } from 'node:crypto';
@@ -197,6 +198,8 @@ export interface ApiDependencies {
   dashboardToken?: string;
   ownerAgenda?: OwnerAgenda;
   ownerAttributionReport?: OwnerAttributionReport;
+  /** #459: the composed prompt a scope resolves to right now; read-only. */
+  ownerPromptReport?: OwnerPromptReport;
   ownerIdentityReview?: OwnerIdentityReview;
   /** #442 host pinning overrides; default to AGENT_ALLOWED_HOSTS / AGENT_TRUSTED_PROXY / HOST env. */
   allowedHosts?: string[];
@@ -427,6 +430,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
   }
   if (deps.ownerAttributionReport && dashboardToken.trim()) {
     registerOwnerAttributionReport(app, deps.ownerAttributionReport, isVerifiedDashboardOwner);
+  }
+  if (deps.ownerPromptReport && dashboardToken.trim()) {
+    registerOwnerPromptRoutes(app, deps.ownerPromptReport, isVerifiedDashboardOwner);
   }
   // #454: dashboard writes reserve idempotency receipts scoped to the
   // owner session (browser epoch) or the shared owner identity for
