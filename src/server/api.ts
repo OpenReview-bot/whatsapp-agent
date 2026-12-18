@@ -28,6 +28,12 @@ import type { ChatListFilter, ChatMessage } from '../domain/types';
 import { CONVERSATION_STATUSES, GROUP_POLICIES } from '../domain/types';
 import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
+import type { ProactiveCoordinator } from '../agent/proactive-coordinator';
+import {
+  isOpportunityKind,
+  isPlaybookMode,
+  type ProactiveIntelligenceStore,
+} from '../agent/proactive-intelligence-store';
 import {
   RECYCLE_WINDOW_MS,
   evaluateMuteSignal,
@@ -217,6 +223,8 @@ export interface ApiDependencies {
   /** Optional installed catalog candidates; the existing digest workspace and project grant still authorize every ID. */
   teamCoordinatorProjects?: Pick<TeamCoordinatorProjectRoutes, 'candidateProjectIds'|'readProjectPage'>;
   teamCoordinatorProductionHost?: ProductionHostState;
+  proactiveCoordinator?: ProactiveCoordinator;
+  proactiveIntelligenceStore?: ProactiveIntelligenceStore;
   teamCoordinatorEnrollment?: Pick<ProjectEnrollmentConfig,'canManageProject'>;
   teamCoordinatorGrants?: Omit<TeamCoordinatorGrantRoutes,'database'|'dashboardOwner'>;
   /** Opt-in decision persistence; authority and resolver are explicit, identity/database are shared with the digest. */
@@ -2884,6 +2892,79 @@ export function createApiServer(deps: ApiDependencies): Hono {
   const attachReadHandler = attachHandler(false);
   const attachWriteHandler = attachHandler(true);
   deps.registerRuntimeReadMcp?.((request, write) => (write ? attachWriteHandler : attachReadHandler)(request));
+
+  // Proactive Intelligence & Commitment Tracker API
+  app.get('/api/proactive/overview', (c) => {
+    if (!deps.proactiveCoordinator) {
+      return c.json({ error: 'Proactive coordinator not enabled' }, 503);
+    }
+    return c.json(deps.proactiveCoordinator.getOverview());
+  });
+
+  app.post('/api/proactive/sweep', async (c) => {
+    if (!deps.proactiveCoordinator) {
+      return c.json({ error: 'Proactive coordinator not enabled' }, 503);
+    }
+    const result = await deps.proactiveCoordinator.runSweep();
+    return c.json({ success: true, ...result, overview: deps.proactiveCoordinator.getOverview() });
+  });
+
+  app.post('/api/proactive/opportunities/:id/action', async (c) => {
+    if (!deps.proactiveCoordinator) {
+      return c.json({ error: 'Proactive coordinator not enabled' }, 503);
+    }
+    const body = await c.req.json().catch(() => ({}));
+    const action = body?.action;
+    if (action !== 'draft' && action !== 'dismiss' && action !== 'convert' && action !== 'opt_out') {
+      return c.json({ error: 'Invalid opportunity action' }, 400);
+    }
+    const res = deps.proactiveCoordinator.actOnOpportunity(c.req.param('id'), action);
+    return res.ok ? c.json({ success: true, opportunity: res.opportunity }) : c.json({ error: 'Not found' }, 404);
+  });
+
+  app.put('/api/proactive/playbooks/:kind', async (c) => {
+    if (!deps.proactiveCoordinator) {
+      return c.json({ error: 'Proactive coordinator not enabled' }, 503);
+    }
+    const kind = c.req.param('kind');
+    if (!isOpportunityKind(kind)) {
+      return c.json({ error: 'Invalid playbook kind' }, 400);
+    }
+    const body = await c.req.json().catch(() => ({}));
+    if (!isPlaybookMode(body?.mode)) {
+      return c.json({ error: 'Invalid playbook mode' }, 400);
+    }
+    const weeklyCap = typeof body?.weeklyCap === 'number' ? body.weeklyCap : undefined;
+    const config = deps.proactiveCoordinator.setPlaybookMode(kind, body.mode, weeklyCap);
+    return c.json({ success: true, config });
+  });
+
+  app.post('/api/proactive/commitments/:id/fulfill', (c) => {
+    if (!deps.proactiveIntelligenceStore) {
+      return c.json({ error: 'Proactive intelligence store not enabled' }, 503);
+    }
+    const fulfilled = deps.proactiveIntelligenceStore.fulfillCommitment(c.req.param('id'));
+    return fulfilled ? c.json({ success: true }) : c.json({ error: 'Commitment not found or already closed' }, 404);
+  });
+
+  app.post('/api/proactive/knowledge-gaps/:id/:decision{approve|dismiss}', (c) => {
+    if (!deps.proactiveIntelligenceStore) {
+      return c.json({ error: 'Proactive intelligence store not enabled' }, 503);
+    }
+    const decision = c.req.param('decision') === 'approve' ? 'approved' : 'dismissed';
+    const ok = deps.proactiveIntelligenceStore.resolveKnowledgeGap(c.req.param('id'), decision);
+    return ok ? c.json({ success: true, status: decision }) : c.json({ error: 'Knowledge gap not found' }, 404);
+  });
+
+  app.post('/api/proactive/brief/send', async (c) => {
+    if (!deps.proactiveCoordinator) {
+      return c.json({ error: 'Proactive coordinator not enabled' }, 503);
+    }
+    const body = await c.req.json().catch(() => ({}));
+    const language = body?.language === 'en' ? 'en' : 'ar';
+    const result = await deps.proactiveCoordinator.sendMorningBrief(language);
+    return c.json({ success: true, ...result });
+  });
 
   return app;
 }
