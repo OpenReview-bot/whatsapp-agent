@@ -8,6 +8,7 @@ import { dirname } from 'node:path';
 import { addColumnIfMissing, readSchemaVersions, runMigrations, type SchemaVersion } from '../persistence/sqlite/migrations';
 import { TransportHealthStore } from '../transport/transport-health-store';
 import { SendLedger } from './send-ledger';
+import { FastDecisionStore } from '../ai/fast-decision/observation-store';
 import { WebhookArchiveStore } from './webhook-archive';
 import { FoldRepository } from './fold-repository';
 import { EntityGraphStore } from './entity-graph';
@@ -367,6 +368,7 @@ export class SqliteStore {
   private broadcastStore: BroadcastStore;
   private metaTemplateStore: MetaTemplateStore;
   private crmStore: CrmStore;
+  private fastDecisionStore: FastDecisionStore;
   private idempotencyReceipts: IdempotencyReceiptStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
 
@@ -396,6 +398,7 @@ export class SqliteStore {
       this.broadcastStore = new BroadcastStore(this.db, options.brandId);
       this.metaTemplateStore = new MetaTemplateStore(this.db);
       this.crmStore = new CrmStore(this.db, options.brandId);
+      this.fastDecisionStore = new FastDecisionStore(this.db);
       this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
@@ -1527,6 +1530,11 @@ export class SqliteStore {
 
   getCrmStore(): CrmStore {
     return this.crmStore;
+  }
+
+  /** #456: Jev fast-decision observations + lifecycle state. */
+  getFastDecisionStore(): FastDecisionStore {
+    return this.fastDecisionStore;
   }
 
   getIdempotencyReceipts(): IdempotencyReceiptStore {
