@@ -201,11 +201,23 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         const phoneDigits = dossier.phone ? canonicalizePhoneDigits(dossier.phone) : null;
         if (phoneDigits && !existingByDigits.has(phoneDigits)) existingByDigits.set(phoneDigits, dossier.chatId);
       }
+      const duplicates: Array<{ requestedChatId: string; existingChatIds: string[] }> = [];
+      const addDuplicate = (chatId: string, existingChatId: string, reason: string, phone?: string) => {
+        possibleDuplicates.push({ chatId, phone, existingChatId, reason });
+        const existingEntry = duplicates.find((d) => d.requestedChatId === chatId);
+        if (existingEntry) {
+          if (!existingEntry.existingChatIds.includes(existingChatId)) {
+            existingEntry.existingChatIds.push(existingChatId);
+          }
+        } else {
+          duplicates.push({ requestedChatId: chatId, existingChatIds: [existingChatId] });
+        }
+      };
       for (const row of rows) {
         // Same canonical number twice in one file (any format): report, don't overwrite.
         const previouslyResolved = seenResolvedChatIds.get(row.chatId);
         if (previouslyResolved) {
-          possibleDuplicates.push({ chatId: row.chatId, phone: row.phone, existingChatId: previouslyResolved, reason: 'in_file' });
+          addDuplicate(row.chatId, previouslyResolved, 'in_file', row.phone);
           continue;
         }
         const existing = memoryStore.getDossier(row.chatId);
@@ -219,18 +231,18 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         if (!existing) {
           if (variantMatch) {
             seenResolvedChatIds.set(row.chatId, variantMatch);
-            possibleDuplicates.push({ chatId: row.chatId, phone: row.phone, existingChatId: variantMatch, reason: 'variant_chat_id' });
+            addDuplicate(row.chatId, variantMatch, 'variant_chat_id', row.phone);
             continue;
           }
           if (coexistingPhoneField) {
             seenResolvedChatIds.set(row.chatId, coexistingPhoneField);
-            possibleDuplicates.push({ chatId: row.chatId, phone: row.phone, existingChatId: coexistingPhoneField, reason: 'phone_field' });
+            addDuplicate(row.chatId, coexistingPhoneField, 'phone_field', row.phone);
             continue;
           }
         } else if (variantMatch) {
-          possibleDuplicates.push({ chatId: row.chatId, phone: row.phone, existingChatId: variantMatch, reason: 'variant_chat_id' });
+          addDuplicate(row.chatId, variantMatch, 'variant_chat_id', row.phone);
         } else if (coexistingPhoneField) {
-          possibleDuplicates.push({ chatId: row.chatId, phone: row.phone, existingChatId: coexistingPhoneField, reason: 'phone_field' });
+          addDuplicate(row.chatId, coexistingPhoneField, 'phone_field', row.phone);
         }
         seenResolvedChatIds.set(row.chatId, row.chatId);
         memoryStore.saveDossier({
@@ -250,7 +262,15 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         imported += 1;
       }
       deps.sse?.broadcast('dossier_updated', { imported });
-      return { status: 200, body: { imported, skipped, possibleDuplicates } };
+      return {
+        status: 200,
+        body: {
+          imported,
+          skipped,
+          possibleDuplicates,
+          ...(duplicates.length > 0 ? { duplicates } : {}),
+        },
+      };
     });
     return respondIdempotent(c, outcome, 'dashboard');
   });
@@ -771,6 +791,19 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
           };
         }
       }
+      const coexistingVariant = variantMatch ?? phoneFieldMatch;
+      if (existing && coexistingVariant) {
+        return {
+          status: 409,
+          body: {
+            error: {
+              code: 'contact_identity_conflict',
+              message: 'A legacy contact uses this number. Review the existing records before updating.',
+              existingChatIds: [normalized.chatId, coexistingVariant.chatId],
+            },
+          },
+        };
+      }
       const stageCandidate = parseStage(isRecord(body) ? body.stage : undefined);
       const dossier: ContactDossier = {
         chatId: normalized.chatId,
@@ -789,18 +822,10 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
           if (typeof t === 'string' && t.trim()) crmStore.addTagToContact(normalized.chatId, t);
         }
       }
-      const coexistingVariant = variantMatch ?? phoneFieldMatch;
       return {
         status: 201,
         body: {
           data: { ...dossier, tags: crmStore.getContactTags(normalized.chatId).map((t) => t.name) },
-          ...(coexistingVariant
-            ? {
-                possibleDuplicate: true,
-                existingChatId: coexistingVariant.chatId,
-                possibleDuplicates: [coexistingVariant.chatId],
-              }
-            : {}),
         },
       };
     });

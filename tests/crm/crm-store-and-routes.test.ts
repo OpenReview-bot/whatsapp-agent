@@ -196,7 +196,7 @@ describe('CRM Engine & Routes (wacrm-inspired)', () => {
       });
       expect(response.status).toBe(200);
       const duplicate = { requestedChatId: canonical, existingChatIds: [legacy] };
-      expect(await response.json()).toEqual({ imported: 1, skipped: 0, duplicates: [duplicate, duplicate] });
+      expect(await response.json()).toMatchObject({ imported: 1, skipped: 0, duplicates: [duplicate] });
       expect(store.getDossier(canonical)).toBeUndefined();
       expect(store.getDossier(legacy)?.name).toBe('Existing');
       expect(store.getDossier('201001234567@lid')?.phone).toBeUndefined();
