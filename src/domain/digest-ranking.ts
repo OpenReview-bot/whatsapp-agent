@@ -15,13 +15,18 @@ export interface RankableTask {
   etaAt: number | null;
   updatedAt: number;
   lastEmployeeReplyAt?: number | null;
+  /**
+   * #307: the rank of the CEO priority this task serves, 1 being the most important. Absent or null
+   * means the task is untagged, which puts it after the tagged ones inside its band.
+   */
+  priorityRank?: number | null;
 }
 
 export interface RankedTask<T> {
   task: T;
   reason: DigestReason;
   /** What the sort used, so a line can say why it is where it is. */
-  order: { band: number; eta: number; updatedAt: number };
+  order: { band: number; priority: number; eta: number; updatedAt: number };
 }
 
 const BAND: Record<DigestReason, number> = { decision_needed: 0, overdue: 1, due_soon: 2, waiting: 3 };
@@ -41,8 +46,8 @@ export function digestReason(task: RankableTask, now: number, dueSoonMs = DEFAUL
 
 /**
  * The open work in the order the digest should show it: what needs the CEO first, then what is late,
- * then what is nearly late, then the rest - and inside a band the nearest promised time first, then the
- * task that has been untouched longest. The sort is stable, so equal rows keep the order they arrived in.
+ * then what is nearly late, then the rest - and inside a band the owner's priority first (untagged work
+ * after it), then the nearest promised time, then the task that has been untouched longest. The sort is stable, so equal rows keep the order they arrived in.
  */
 export function rankDigestItems<T extends RankableTask>(
   tasks: readonly T[],
@@ -52,10 +57,21 @@ export function rankDigestItems<T extends RankableTask>(
   return tasks
     .map((task) => {
       const reason = digestReason(task, options.now, dueSoonMs);
-      return { task, reason, order: { band: BAND[reason], eta: task.etaAt ?? Number.MAX_SAFE_INTEGER, updatedAt: task.updatedAt } };
+      return {
+        task,
+        reason,
+        order: {
+          band: BAND[reason],
+          // #307: inside a band the owner's priority decides, and untagged work comes after it.
+          priority: task.priorityRank ?? Number.MAX_SAFE_INTEGER,
+          eta: task.etaAt ?? Number.MAX_SAFE_INTEGER,
+          updatedAt: task.updatedAt,
+        },
+      };
     })
     .toSorted((left, right) =>
       left.order.band - right.order.band ||
+      left.order.priority - right.order.priority ||
       left.order.eta - right.order.eta ||
       left.order.updatedAt - right.order.updatedAt);
 }
