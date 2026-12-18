@@ -70,6 +70,8 @@ export function isValidAction(action: unknown): action is AutomationAction {
   }
 }
 
+import { LabelSourceUnavailableError, reconcileLabels, type LabelSource } from './label-reconcile';
+
 export interface CrmRoutesDeps {
   crmStore: CrmStore;
   memoryStore: MemoryStore;
@@ -79,6 +81,8 @@ export interface CrmRoutesDeps {
   idempotency: IdempotencyReceiptStore;
   /** Owner-session segment of the dashboard receipt scope (session epoch or 'owner'). */
   ownerScope: (c: Context) => string;
+  /** #502: where WhatsApp labels come from. Absent in a runtime with no label reader yet. */
+  labelSource?: LabelSource;
 }
 
 const credentialAlreadyIssued = {
@@ -88,6 +92,24 @@ const credentialAlreadyIssued = {
 
 export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
   const { crmStore, memoryStore } = deps;
+
+  // #502: reconcile WhatsApp labels into CRM tags. Owner-triggered rather than automatic,
+  // because it writes tags; a dry run reports what it would do and writes nothing.
+  app.post('/api/crm/labels/reconcile', async (c) => {
+    const raw: unknown = await c.req.json().catch(() => ({}));
+    const dryRun = isRecord(raw) && raw.dryRun === true;
+    const knownChats = new Set(memoryStore.listDossiers().map((dossier) => dossier.chatId));
+    try {
+      const result = await reconcileLabels(
+        { source: deps.labelSource, crmStore, knownChats },
+        dryRun ? { dryRun: true } : {}
+      );
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof LabelSourceUnavailableError) return c.json({ error: error.message }, 503);
+      throw error;
+    }
+  });
 
   // --- CRM Overview ---
   app.get('/api/crm/overview', (c) => {
