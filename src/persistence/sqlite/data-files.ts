@@ -112,6 +112,11 @@ export const DATA_FILES = {
     owner: 'src/domain/rsi-ledger.ts',
     holds: 'self-improvement transitions and weights',
   },
+  proactiveIntelligence: {
+    file: 'proactive-intelligence.sqlite',
+    owner: 'src/agent/proactive-intelligence-store.ts',
+    holds: 'commitments, proactive opportunities, playbook modes, knowledge gaps, and learning stats',
+  },
 } as const satisfies Record<string, DataFileSpec>;
 
 export type DataFileId = keyof typeof DATA_FILES;

@@ -31,6 +31,7 @@ export type SSEEventType =
   | 'retention_sweep'
   | 'security_alert'
   | 'transport_alert'
+  | 'proactive_updated'
   | 'transport_alert_resolved'
   | 'automation_standdown'
   // #500: call status transitions are internal cockpit events; the

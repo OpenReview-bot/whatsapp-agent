@@ -43,6 +43,9 @@ import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
 import { commercialClaimGate, extractCommercialClaims } from '../domain/commercial-claims';
 import { evidenceFromToolResults, isOfficialHarnessTool, type TurnToolResult } from '../domain/commercial-evidence';
+import type { ProactiveIntelligenceStore } from '../agent/proactive-intelligence-store';
+import { classifyCommitmentParty, inferCommitmentDueAt } from '../agent/proactive-detectors';
+import { deriveConversationGoalState, evaluatePreDecisionWorldGate, formatGoalStatePrompt } from './proactive-intelligence';
 import { checkRegister } from './register-check';
 
 /** #335: the commercial claims a reply carries, in the order they appear, for the parity test. */
@@ -201,6 +204,7 @@ export class ModeratorAgent {
   private mcpClientManager?: McpClientManager;
   private toolRegistry?: ToolRegistry;
   private knowledge?: CustomerGroundingStore;
+  private intelligenceStore?: ProactiveIntelligenceStore;
   private brandId?: string;
   private now: () => number;
   private timezone: string;
@@ -223,6 +227,7 @@ export class ModeratorAgent {
       mcpClientManager?: McpClientManager;
       toolRegistry?: ToolRegistry;
       knowledge?: CustomerGroundingStore;
+      intelligenceStore?: ProactiveIntelligenceStore;
       brandId?: string;
       now?: () => number;
       timezone?: string;
@@ -250,6 +255,7 @@ export class ModeratorAgent {
     this.mcpClientManager = options.mcpClientManager;
     this.toolRegistry = options.toolRegistry;
     this.knowledge = options.knowledge;
+    this.intelligenceStore = options.intelligenceStore;
     this.brandId = options.brandId;
     this.now = options.now ?? Date.now;
     this.timezone = options.timezone ?? process.env.AGENT_TIMEZONE ?? 'system';
@@ -688,9 +694,35 @@ ${commitmentsList}\n`;
       ? `\n📌 اختيار تفاعلي مؤكد (Interactive Selection - حقيقة نظام موثوقة):\nضغط العميل على الاختيار "${tapSelection.selectedTitle}" (id: ${tapSelection.selectedId}) من خيارات عرضناها عليه. النية محددة سلفاً بهذا الاختيار؛ أكمل من هذا الاختيار مباشرة ولا تعيد سؤال العميل عما اختاره، ولا تخمّن نية أخرى.\n`
       : '';
 
+    const brandKey = this.brandId ?? 'default';
+    if (this.intelligenceStore && !options.dryRun && !isGroup) {
+      try {
+        this.intelligenceStore.resolveCustomerCommitmentsOnInbound(brandKey, message.chatId, false, turnNowMs);
+        const repliedOpps = this.intelligenceStore.markContactOpportunitiesReplied(brandKey, message.chatId, turnNowMs);
+        for (const opp of repliedOpps) {
+          this.intelligenceStore.recordArmOutcome({
+            brandId: brandKey,
+            kind: opp.kind,
+            variantId: opp.variantId ?? 'default',
+            outcome: 'replied',
+            now: turnNowMs,
+          });
+        }
+      } catch (err) {
+        logEvent('warn', 'proactive_inbound_reconcile_failed', { chatId: message.chatId, error: describeError(err) });
+      }
+    }
+
+    const openCommitments = this.intelligenceStore && !isGroup
+      ? this.intelligenceStore.listOpenCommitments(brandKey, { chatId: message.chatId, limit: 5 })
+      : [];
+    const goalStatePrompt = !isGroup
+      ? `\n${formatGoalStatePrompt(deriveConversationGoalState({ dossier, openCommitments }))}\n`
+      : '';
+
     const prompt = `${temporalBlock}
 
-${dossierPrompt}
+${dossierPrompt}${goalStatePrompt}
 ${memoryPrompt}
 ${enterprisePrompt}
 ${graph1HopPrompt}
@@ -1286,20 +1318,67 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     }
 
     if (this.worldModel) {
-      const worldState = this.worldModel.encodeObservation({
+      const worldGate = evaluatePreDecisionWorldGate({
+        worldModel: this.worldModel,
         messages: history,
         dossier,
         intent: parsedDecision.intent,
         inboundText,
-        confidence: parsedDecision.confidence
+        confidence: parsedDecision.confidence,
+        proposedAction: finalAction,
       });
-      const prediction = this.worldModel.predictOutcome(worldState, finalAction, parsedDecision.confidence);
+      if (worldGate.downgraded) {
+        finalAction = worldGate.action;
+        parsedDecision.action = worldGate.action;
+        parsedDecision.reasoning = `${parsedDecision.reasoning} [${worldGate.reason}]`.trim();
+      }
       parsedDecision.worldPrediction = {
-        factors: worldState.factors,
-        predictedOverrideProb: prediction.predictedOverrideProb,
-        predictedUtility: prediction.predictedUtility,
-        uncertainty: prediction.uncertainty
+        factors: worldGate.factors,
+        predictedOverrideProb: worldGate.prediction.predictedOverrideProb,
+        predictedUtility: worldGate.prediction.predictedUtility,
+        uncertainty: worldGate.prediction.uncertainty
       };
+    }
+
+    if (this.intelligenceStore && !options.dryRun && !isGroup) {
+      try {
+        if (finalAction !== 'human' && finalAction !== 'ignore' && parsedDecision.extractedCommitments?.length) {
+          const validCommitments = unbacked.length > 0
+            ? []
+            : (heldByChecks || heldByOwnerRule)
+              ? parsedDecision.extractedCommitments.filter((c) => inboundText.includes(c))
+              : parsedDecision.extractedCommitments;
+          for (const desc of validCommitments) {
+            if (!desc.trim()) continue;
+            const party = classifyCommitmentParty(desc, finalAction === 'reply');
+            const { dueAt, dueInferred } = inferCommitmentDueAt(desc, turnNowMs);
+            this.intelligenceStore.upsertCommitment({
+              brandId: brandKey,
+              chatId: message.chatId,
+              contactId: message.chatId,
+              party,
+              description: desc,
+              dueAt,
+              dueInferred,
+              sourceMessageId: message.id,
+              now: turnNowMs,
+            });
+          }
+        }
+        if ((finalAction === 'human' || parsedDecision.confidence < 0.55) &&
+            parsedDecision.intent !== 'spam' &&
+            parsedDecision.intent !== 'greeting' &&
+            inboundText.trim().length >= 8) {
+          this.intelligenceStore.recordKnowledgeGap({
+            brandId: brandKey,
+            topic: `${parsedDecision.intent}:${inboundText.trim().slice(0, 60)}`,
+            sampleQuestion: inboundText.trim(),
+            now: turnNowMs,
+          });
+        }
+      } catch (err) {
+        logEvent('warn', 'proactive_intelligence_record_failed', { chatId: message.chatId, error: describeError(err) });
+      }
     }
 
     // 4. Check Chat Agent Mode

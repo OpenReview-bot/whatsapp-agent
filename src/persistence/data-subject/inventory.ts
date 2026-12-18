@@ -232,6 +232,12 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // attribution.sqlite
   attribution_touches: { kind: 'contact', columns: cols('chat_id') },
   attribution_conversions: { kind: 'contact', columns: cols('chat_id') },
+  // proactive-intelligence.sqlite
+  proactive_commitments: { kind: 'contact', columns: cols('chat_id', 'contact_id') },
+  proactive_opportunities: { kind: 'contact', columns: cols('chat_id', 'contact_id') },
+  proactive_playbook_configs: none('per-brand proactive playbook settings, with no contact fields'),
+  proactive_knowledge_gaps: none('aggregated brand knowledge gap topics, with no contact fields'),
+  proactive_learning_stats: none('aggregate bandit arm outcome counters, with no contact fields'),
   attribution_secret: none('private key for attribution proof hashes'),
   // other stores
   rsi_transitions: { kind: 'contact', columns: cols('chat_id') },

@@ -141,6 +141,25 @@ function isPendingToolCall(value: unknown): value is NonNullable<AgentDraft['too
     && (plannerScope === undefined || typeof plannerScope === 'string');
 }
 
+const PHONE_JID_SERVERS = new Set(['s.whatsapp.net', 'c.us']);
+
+/** `+<digits>` for a phone-number chat id. A @lid, group or other id holds no phone number. */
+function phoneFromChatId(chatId: string): string | undefined {
+  const [user, server] = chatId.split('@');
+  return server && PHONE_JID_SERVERS.has(server) && user && /^\d+$/.test(user) ? `+${user}` : undefined;
+}
+
+/**
+ * The stored phone of a chat, without the internal number of a @lid or group id that
+ * earlier versions saved as the phone. A real number learned for such a chat is kept.
+ */
+function chatPhone(chatId: string, stored: string | undefined): string | undefined {
+  if (!stored) return undefined;
+  const [user, server] = chatId.split('@');
+  if (server && !PHONE_JID_SERVERS.has(server) && user && stored.replace(/\D/g, '') === user.replace(/\D/g, '')) return undefined;
+  return stored;
+}
+
 function decodeLegacyChat(value: unknown): ChatSummary | undefined {
   if (!isRecord(value) || typeof value.id !== 'string' || !value.id.trim() || typeof value.name !== 'string') return undefined;
   const { unreadCount, lastTimestamp, isGroup, agentMode, phoneNumber, lastMessage, avatarUrl } = value;
@@ -158,7 +177,7 @@ function decodeLegacyChat(value: unknown): ChatSummary | undefined {
     lastTimestamp: lastTimestamp ?? undefined,
     isGroup: isGroup ?? false,
     agentMode: agentMode ?? 'autopilot',
-    phoneNumber: phoneNumber ?? undefined,
+    phoneNumber: chatPhone(value.id, phoneNumber ?? undefined),
     lastMessage: lastMessage ?? undefined,
     avatarUrl: avatarUrl ?? undefined
   };
@@ -169,7 +188,7 @@ function decodeChat(value: unknown): ChatSummary {
   return {
     id: textColumn(row, 'id'),
     name: textColumn(row, 'name'),
-    phoneNumber: optionalText(row, 'phone_number'),
+    phoneNumber: chatPhone(textColumn(row, 'id'), optionalText(row, 'phone_number')),
     unreadCount: optionalNumber(row, 'unread_count') ?? 0,
     lastMessage: optionalText(row, 'last_message'),
     lastTimestamp: optionalNumber(row, 'last_timestamp'),
@@ -1076,8 +1095,7 @@ export class SqliteStore {
     });
 
     // Automatically update or create chat summary
-    const phoneCandidate = msg.chatId.split('@')[0] ?? '';
-    const formattedPhone = /^\d+$/.test(phoneCandidate) ? `+${phoneCandidate}` : undefined;
+    const formattedPhone = phoneFromChatId(msg.chatId);
     const existing = this.getChat(msg.chatId);
 
     const chatName = (!msg.isFromMe && msg.senderName)

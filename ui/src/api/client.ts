@@ -1134,4 +1134,128 @@ export const api = {
       (v): v is FablePatchGenerateResponse => isRecordObj(v) && isRecordObj(v.patch) && isRecordObj(v.preview),
     );
   },
+
+  async getProactiveOverview(): Promise<ProactiveOverviewResponse> {
+    const res = await fetch(`${BASE_URL}/proactive/overview`, {
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    return handleResponse(
+      res,
+      'Failed to load proactive overview',
+      (v): v is ProactiveOverviewResponse => isRecordObj(v) && Array.isArray(v.opportunities) && isRecordObj(v.morningBrief),
+    );
+  },
+
+  async triggerProactiveSweep(): Promise<ProactiveOverviewResponse> {
+    const res = await fetch(`${BASE_URL}/proactive/sweep`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    const payload = await handleResponse(
+      res,
+      'Failed to run proactive sweep',
+      (v): v is { overview: ProactiveOverviewResponse } =>
+        isRecordObj(v) && isRecordObj(v.overview) && Array.isArray(v.overview.opportunities),
+    );
+    return payload.overview;
+  },
+
+  async actOnProactiveOpportunity(id: string, action: 'draft' | 'dismiss' | 'convert' | 'opt_out'): Promise<void> {
+    const res = await fetch(`${BASE_URL}/proactive/opportunities/${encodeURIComponent(id)}/action`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action }),
+    });
+    if (!res.ok) throw new Error('Failed to update opportunity');
+  },
+
+  async setProactivePlaybookMode(kind: string, mode: 'shadow' | 'copilot' | 'autopilot', weeklyCap = 2): Promise<void> {
+    const res = await fetch(`${BASE_URL}/proactive/playbooks/${encodeURIComponent(kind)}`, {
+      method: 'PUT',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode, weeklyCap }),
+    });
+    if (!res.ok) throw new Error('Failed to update playbook mode');
+  },
+
+  async fulfillProactiveCommitment(id: string): Promise<void> {
+    const res = await fetch(`${BASE_URL}/proactive/commitments/${encodeURIComponent(id)}/fulfill`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (!res.ok) throw new Error('Failed to fulfill commitment');
+  },
+
+  async resolveKnowledgeGap(id: string, decision: 'approve' | 'dismiss'): Promise<void> {
+    const res = await fetch(`${BASE_URL}/proactive/knowledge-gaps/${encodeURIComponent(id)}/${decision}`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (!res.ok) throw new Error('Failed to resolve knowledge gap');
+  },
 };
+
+export interface ProactiveOverviewResponse {
+  brandId: string;
+  generatedAt: number;
+  opportunities: Array<{
+    id: string;
+    kind: string;
+    chatId: string;
+    title: string;
+    reason: string;
+    suggestedMessage: string;
+    estimatedValue: number;
+    priorityScore: number;
+    state: string;
+    playbookMode: 'shadow' | 'copilot' | 'autopilot';
+  }>;
+  commitments: Array<{
+    id: string;
+    chatId: string;
+    party: 'agent' | 'customer';
+    description: string;
+    dueAt: number;
+    status: string;
+  }>;
+  commitmentMetrics: {
+    total: number;
+    open: number;
+    overdue: number;
+    fulfilled: number;
+    promiseKeptRate: number;
+  };
+  outcomeMetrics: {
+    totalOpportunities: number;
+    sentCount: number;
+    repliedCount: number;
+    convertedCount: number;
+    optOutCount: number;
+    replyRate: number;
+    conversionRate: number;
+    optOutRate: number;
+  };
+  playbooks: Array<{
+    kind: string;
+    mode: 'shadow' | 'copilot' | 'autopilot';
+    weeklyCap: number;
+  }>;
+  knowledgeGaps: Array<{
+    id: string;
+    topic: string;
+    sampleQuestion: string;
+    occurrenceCount: number;
+  }>;
+  morningBrief: {
+    unansweredChatsCount: number;
+    pendingDraftsCount: number;
+    knowledgeGapsCount: number;
+    expectedPipelineValue: number;
+    promiseKeptRate: number;
+    proactiveReplyRate: number;
+    proactiveOptOutRate: number;
+  };
+}
