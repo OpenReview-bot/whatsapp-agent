@@ -16,7 +16,9 @@ export const OVERRIDABLE_TEMPLATE_VARIABLES = {
   nudge2: ['name', 'task'],
   nudge3: ['name', 'task'],
   nudgeBlocker: ['name', 'task', 'blocker'],
-  escalation: ['label', 'count', 'task']
+  escalation: ['label', 'count', 'task'],
+  /** #295: the one private question a colleague gets before the mediator escalates. */
+  peerQuestion: ['task']
 } as const;
 export type OverridableTemplateKey = keyof typeof OVERRIDABLE_TEMPLATE_VARIABLES;
 export type ExecutiveTemplateOverrides = Partial<Record<OverridableTemplateKey, string>>;
@@ -62,6 +64,10 @@ interface ExecutiveCatalog {
   /** #302 review: the line that says how many entries a section left out. */
   digestMore: string;
   conflict: string;
+  /** #295: the private question to a colleague whose side has not been heard yet. */
+  peerQuestion: string;
+  /** #295: what the CEO reads while that question is out, so the silence is explained. */
+  mediatorChecking: string;
   /** #306: what the CEO reads about an employee reply under the default policy; never the employee's words. */
   replyHeadline: string;
   replyDone: string;
@@ -95,6 +101,8 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestNone: '• لا يوجد',
     digestMore: '• +{count} غيرها',
     conflict: 'تعارض',
+    peerQuestion: 'سؤال سريع بخصوص "{task}": في زميل مستني تسليم منها. إيه اللي محتاجه أو اللي معطّلك عشان تخلص؟',
+    mediatorChecking: '⚖️ {label} مستني {peer} على "{task}". سألت {peer} الأول بشكل خاص، وهبلغك أول ما يرد أو بعد {minutes} دقيقة.',
     replyHeadline: '📩 {label} بخصوص "{task}":',
     replyDone: 'قال إن المهمة خلصت.',
     replyWaitingOnPeer: 'مستني حد من الفريق عشان يكمل.',
@@ -125,6 +133,8 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestNone: '• لا يوجد',
     digestMore: '• +{count} غيرها',
     conflict: 'تعارض',
+    peerQuestion: 'سؤال سريع بخصوص "{task}": فيه زميل ينتظر تسليمًا منها. ما الذي تحتاجه أو ما الذي يعيقك حتى تُنجزه؟',
+    mediatorChecking: '⚖️ {label} ينتظر {peer} على "{task}". سألت {peer} أولًا بشكل خاص، وسأبلغك فور ردّه أو بعد {minutes} دقيقة.',
     replyHeadline: '📩 {label} بخصوص "{task}":',
     replyDone: 'يقول إن المهمة خلصت.',
     replyWaitingOnPeer: 'ينتظر أحد من الفريق عشان يكمل.',
@@ -155,6 +165,8 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestNone: '• لا يوجد',
     digestMore: '• +{count} غيرها',
     conflict: 'تعارض',
+    peerQuestion: 'سؤال سريع بخصوص "{task}": هناك زميل ينتظر تسليمًا منها. ماذا تحتاج أو ما الذي يعيقك لإنجازه؟',
+    mediatorChecking: '⚖️ {label} ينتظر {peer} على "{task}". سألت {peer} أولًا على انفراد، وسأبلغك فور الرد أو بعد {minutes} دقيقة.',
     replyHeadline: '📩 {label} بشأن "{task}":',
     replyDone: 'يفيد بأن المهمة أُنجزت.',
     replyWaitingOnPeer: 'ينتظر أحد أعضاء الفريق ليكمل.',
@@ -185,6 +197,8 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestNone: '• None',
     digestMore: '• +{count} more',
     conflict: 'Conflict',
+    peerQuestion: 'Quick question about "{task}": a colleague is waiting on a handover from it. What do you need, or what is holding it up?',
+    mediatorChecking: '⚖️ {label} is waiting on {peer} for "{task}". I have asked {peer} privately first, and will tell you as soon as they answer or after {minutes} minutes.',
     replyHeadline: '📩 {label} on "{task}":',
     replyDone: 'Says the task is done.',
     replyWaitingOnPeer: 'Waiting on a teammate to continue.',
@@ -275,6 +289,10 @@ export interface ExecutiveMessages {
   /** #307: what the store holds about one thread, in the CEO's language; times are wall-clock. */
   statusLine(input: StatusLineFacts): string;
   conflictLabel: string;
+  /** #295: the private question to a colleague, in the owner's language and words. */
+  peerQuestion(input: { task: string }): string;
+  /** #295: the note to the CEO that the colleague is being asked first. */
+  mediatorChecking(input: { label: string; peer: string; task: string; minutes: number }): string;
 }
 
 export interface StatusLineFacts {
@@ -363,6 +381,12 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
         ...(blocker ? [renderTemplate(catalog.briefBlocker, { reason: blocker })] : [])
       ].join('\n');
     },
-    conflictLabel: catalog.conflict
+    conflictLabel: catalog.conflict,
+    peerQuestion({ task }) {
+      return renderTemplate(template('peerQuestion'), { task });
+    },
+    mediatorChecking({ label, peer, task, minutes }) {
+      return renderTemplate(catalog.mediatorChecking, { label, peer, task, minutes });
+    }
   };
 }

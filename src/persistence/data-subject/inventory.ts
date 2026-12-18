@@ -155,6 +155,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   learning_states: { kind: 'notebook', textColumn: 'content', typeColumn: 'state_type', type: 'notebook' },
   // fable_whatsapp.db: CRM and broadcasts
   crm_contact_tags: { kind: 'contact', columns: cols('chat_id') },
+  crm_contact_merges: { kind: 'contact', columns: cols('survivor_chat_id', 'source_chat_id') },
   broadcast_recipients: { kind: 'contact', columns: [...cols('chat_id'), phone('phone_number')] },
   broadcast_opt_outs: {
     kind: 'suppression',
