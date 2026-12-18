@@ -233,13 +233,184 @@ export function normalizeDigits(value: string, depth = 0): string {
   return value.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (d) => String(((d.codePointAt(0) ?? 0) & 0xF)));
 }
 
-function scrubRoutingState(message: string): string {
+/** #456: scrubbed last-message payload shared by every fast-decision task (data minimization). */
+export function scrubRoutingState(message: string): string {
   // Normalize digits first so labeled OTPs written in Arabic-Indic digits match the ASCII credential patterns.
   return scrubCredentials(normalizeDigits(message))
     .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[REDACTED_EMAIL]')
     .replace(/https?:\/\/\S+/gi, '[REDACTED_URL]')
     .replace(/(?<!\w)\+?\d[\d\s().-]{7,}\d(?!\w)/g, '[REDACTED_PHONE]')
     .slice(0, 1000);
+}
+
+/** #456: reason classes for a Jev call that produced no verdict. Only the class is ever recorded. */
+export type JevFailureReason =
+  | 'not_configured'
+  | 'invalid_config'
+  | 'empty_content'
+  | 'invalid_endpoint'
+  | 'http_error'
+  | 'timeout'
+  | 'invalid_response'
+  | 'router_error';
+
+export class JevCallError extends Error {
+  readonly latencyMs: number;
+  constructor(readonly reason: JevFailureReason, message: string, latencyMs = 0) {
+    super(message);
+    this.name = 'JevCallError';
+    this.latencyMs = latencyMs;
+  }
+}
+
+/** #456: Jev may leave the box only with a credential, the router enabled, and external routing opted in. */
+export function isJevConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.TYPESAFE_API_KEY) && env.JEV_ROUTER_ENABLED !== 'false' && env.JEV_EXTERNAL_ROUTING_ALLOWED === 'true';
+}
+
+interface JevCallConfig {
+  apiKey: string;
+  threshold: number;
+  timeoutMs: number;
+  endpoint: string;
+  fetchImpl: typeof fetch;
+  state: string;
+}
+
+function resolveJevCallConfig(input: JevRouteRequest): JevCallConfig {
+  const apiKey = input.apiKey ?? process.env.TYPESAFE_API_KEY;
+  const enabled = input.enabled ?? (process.env.JEV_ROUTER_ENABLED !== 'false' && Boolean(apiKey));
+  const externalRoutingAllowed = input.externalRoutingAllowed ?? (process.env.JEV_EXTERNAL_ROUTING_ALLOWED === 'true');
+  if (!enabled || !apiKey || !externalRoutingAllowed) {
+    throw new JevCallError('not_configured', 'Jev router bypassed (disabled, missing configuration, or external routing not permitted)');
+  }
+  const threshold = input.confidenceThreshold ?? (
+    process.env.JEV_CONFIDENCE_THRESHOLD
+      ? Number(process.env.JEV_CONFIDENCE_THRESHOLD)
+      : DEFAULT_CONFIDENCE_THRESHOLD
+  );
+  const timeoutMs = input.timeoutMs ?? (
+    process.env.JEV_ROUTER_TIMEOUT_MS
+      ? Number(process.env.JEV_ROUTER_TIMEOUT_MS)
+      : DEFAULT_ROUTER_TIMEOUT_MS
+  );
+  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1 ||
+      !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) {
+    throw new JevCallError('invalid_config', 'Invalid optional router configuration');
+  }
+  const state = scrubRoutingState(input.message || '');
+  if (!state.trim()) {
+    throw new JevCallError('empty_content', 'No usable routing content after screening');
+  }
+  const baseUrl = input.baseUrl ?? process.env.TYPESAFE_BASE_URL ?? DEFAULT_JEV_BASE_URL;
+  const endpoint = baseUrl.endsWith('/systemone') ? baseUrl : `${baseUrl.replace(/\/+$/, '')}/systemone`;
+  const parsedEndpoint = URL.canParse(endpoint) ? new URL(endpoint) : null;
+  if (!parsedEndpoint || parsedEndpoint.protocol !== 'https:' ||
+      parsedEndpoint.username || parsedEndpoint.password) {
+    throw new JevCallError('invalid_endpoint', 'Optional router endpoint must use HTTPS');
+  }
+  return { apiKey, threshold, timeoutMs, endpoint, fetchImpl: input.fetchFn ?? globalThis.fetch, state };
+}
+
+async function callJevQuestions(
+  input: JevRouteRequest,
+  questions: Record<string, { type: 'choice'; instructions: string; criteria: Record<string, string> }>
+): Promise<{ answers: Record<string, unknown>; latencyMs: number; threshold: number }> {
+  const config = resolveJevCallConfig(input);
+  const start = performance.now();
+  const elapsed = () => Math.round(performance.now() - start);
+  let res: Response;
+  try {
+    res = await config.fetchImpl(config.endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${config.apiKey}`,
+        'User-Agent': 'whatsapp-agent-jev-router/1.0'
+      },
+      body: JSON.stringify({ model: 'jev-latest', state: config.state, questions }),
+      signal: AbortSignal.timeout(config.timeoutMs)
+    });
+  } catch (err) {
+    const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    throw new JevCallError(timedOut ? 'timeout' : 'router_error', 'Router exception', elapsed());
+  }
+  const latencyMs = elapsed();
+  if (!res.ok) {
+    logEvent('warn', 'router_classifier_http_error', { status: res.status, fallbackModel: DEFAULT_BYPASS_MODEL });
+    throw new JevCallError('http_error', `Router HTTP error ${res.status}`, latencyMs);
+  }
+  let data: unknown;
+  try {
+    data = await res.json();
+  } catch {
+    throw new JevCallError('invalid_response', 'Invalid TypeSafe response: unparseable body', latencyMs);
+  }
+  const answers = isRecord(data) ? data.answers : undefined;
+  if (!isRecord(answers)) {
+    throw new JevCallError('invalid_response', 'Invalid TypeSafe response: missing answers', latencyMs);
+  }
+  return { answers, latencyMs, threshold: config.threshold };
+}
+
+/**
+ * #456: strict model-route call for the fast-decision lifecycle. Throws JevCallError with a
+ * reason class instead of failing open, so the runner can record a coverage trace.
+ */
+export async function callJevModelRoute(input: JevRouteRequest): Promise<RoutingDecision> {
+  const { answers, latencyMs, threshold } = await callJevQuestions(input, {
+    route: {
+      type: 'choice',
+      instructions: 'Classify the reasoning complexity of this customer turn.',
+      criteria: {
+        trivial: 'Greeting, acknowledgment, or simple courtesy with no requested action',
+        standard: 'Ordinary questions, prices, availability, or scheduling requiring routine answers',
+        complex: 'Intricate inquiry or ambiguous reasoning requiring multi-step analysis'
+      }
+    },
+    action_risk: {
+      type: 'choice',
+      instructions: 'Does responding require a consequential business decision, authorization, refund, commitment, or sensitive action?',
+      criteria: {
+        routine: 'Information-only reply without financial or operational commitment',
+        consequential: 'Financial/refund action, disputed transaction, binding commitment, personal data disclosure, or account change'
+      }
+    }
+  });
+  try {
+    return parseJevResponse({ answers }, latencyMs, threshold);
+  } catch (err) {
+    throw new JevCallError('invalid_response', err instanceof Error ? err.message : 'Invalid TypeSafe response', latencyMs);
+  }
+}
+
+export interface JevChoiceRequest extends JevRouteRequest {
+  questionId: string;
+  instructions: string;
+  criteria: Record<string, string>;
+}
+
+export interface JevChoiceResult {
+  choice: string;
+  confidence: number;
+  latencyMs: number;
+}
+
+/** #456: one strict choice question for a fast-decision signal task. Throws JevCallError. */
+export async function askJevChoice(input: JevChoiceRequest): Promise<JevChoiceResult> {
+  const choices = Object.keys(input.criteria);
+  if (choices.length < 2 || choices.length > 8 || !/^[a-z][a-z0-9_]{0,63}$/.test(input.questionId)) {
+    throw new JevCallError('invalid_config', 'Invalid fast-decision choice question');
+  }
+  const { answers, latencyMs } = await callJevQuestions(input, {
+    [input.questionId]: { type: 'choice', instructions: input.instructions, criteria: input.criteria }
+  });
+  try {
+    const parsed = parseChoice(answers, input.questionId, choices);
+    return { choice: parsed.choice, confidence: parsed.confidence, latencyMs };
+  } catch (err) {
+    throw new JevCallError('invalid_response', err instanceof Error ? err.message : 'Invalid TypeSafe response', latencyMs);
+  }
 }
 
 /**
@@ -255,136 +426,24 @@ function scrubRoutingState(message: string): string {
  * 7. No conversation history, sender identity, or raw provider errors are transmitted.
  */
 export async function routeTurnModel(input: JevRouteRequest): Promise<RoutingDecision> {
-  const apiKey = input.apiKey ?? process.env.TYPESAFE_API_KEY;
-  const enabled = input.enabled ?? (process.env.JEV_ROUTER_ENABLED !== 'false' && Boolean(apiKey));
-  const externalRoutingAllowed = input.externalRoutingAllowed ?? (process.env.JEV_EXTERNAL_ROUTING_ALLOWED === 'true');
-
-  // Fast fail-open bypass if disabled or API key absent
-  if (!enabled || !apiKey || !externalRoutingAllowed) {
-    return {
-      selectedModel: DEFAULT_BYPASS_MODEL,
-      tier: 'standard',
-      confidence: 0,
-      routerLatencyMs: 0,
-      reason: 'Jev router bypassed (disabled, missing configuration, or external routing not permitted)',
-      bypassed: true
-    };
-  }
-
-  const threshold = input.confidenceThreshold ?? (
-    process.env.JEV_CONFIDENCE_THRESHOLD
-      ? Number(process.env.JEV_CONFIDENCE_THRESHOLD)
-      : DEFAULT_CONFIDENCE_THRESHOLD
-  );
-
-  const timeoutMs = input.timeoutMs ?? (
-    process.env.JEV_ROUTER_TIMEOUT_MS
-      ? Number(process.env.JEV_ROUTER_TIMEOUT_MS)
-      : DEFAULT_ROUTER_TIMEOUT_MS
-  );
-
-  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1 ||
-      !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) {
-    return {
-      selectedModel: DEFAULT_BYPASS_MODEL,
-      tier: 'standard',
-      confidence: 0,
-      routerLatencyMs: 0,
-      reason: 'Invalid optional router configuration',
-      bypassed: true
-    };
-  }
-
-  const baseUrl = input.baseUrl ?? process.env.TYPESAFE_BASE_URL ?? DEFAULT_JEV_BASE_URL;
-  const fetchImpl = input.fetchFn ?? globalThis.fetch;
-  const state = scrubRoutingState(input.message || '');
-  if (!state.trim()) {
-    return {
-      selectedModel: DEFAULT_BYPASS_MODEL,
-      tier: 'standard',
-      confidence: 0,
-      routerLatencyMs: 0,
-      reason: 'No usable routing content after screening',
-      bypassed: true
-    };
-  }
-
-  const start = performance.now();
-  const endpoint = baseUrl.endsWith('/systemone') ? baseUrl : `${baseUrl.replace(/\/+$/, '')}/systemone`;
-  const parsedEndpoint = URL.canParse(endpoint) ? new URL(endpoint) : null;
-  if (!parsedEndpoint || parsedEndpoint.protocol !== 'https:' ||
-      parsedEndpoint.username || parsedEndpoint.password) {
-    return {
-      selectedModel: DEFAULT_BYPASS_MODEL,
-      tier: 'standard',
-      confidence: 0,
-      routerLatencyMs: 0,
-      reason: 'Optional router endpoint must use HTTPS',
-      bypassed: true
-    };
-  }
-
   try {
-    const res = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-        'User-Agent': 'whatsapp-agent-jev-router/1.0'
-      },
-      body: JSON.stringify({
-        model: 'jev-latest',
-        state,
-        questions: {
-          route: {
-            type: 'choice',
-            instructions: 'Classify the reasoning complexity of this customer turn.',
-            criteria: {
-              trivial: 'Greeting, acknowledgment, or simple courtesy with no requested action',
-              standard: 'Ordinary questions, prices, availability, or scheduling requiring routine answers',
-              complex: 'Intricate inquiry or ambiguous reasoning requiring multi-step analysis'
-            }
-          },
-          action_risk: {
-            type: 'choice',
-            instructions: 'Does responding require a consequential business decision, authorization, refund, commitment, or sensitive action?',
-            criteria: {
-              routine: 'Information-only reply without financial or operational commitment',
-              consequential: 'Financial/refund action, disputed transaction, binding commitment, personal data disclosure, or account change'
-            }
-          }
-        }
-      }),
-      // The bearer key must never bounce to another host.
-      redirect: 'error',
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-
-    const latencyMs = Math.round(performance.now() - start);
-
-    if (!res.ok) {
-      logEvent('warn', 'router_classifier_http_error', { status: res.status, fallbackModel: DEFAULT_BYPASS_MODEL });
-      return {
-        selectedModel: DEFAULT_BYPASS_MODEL,
-        tier: 'standard',
-        confidence: 0,
-        routerLatencyMs: latencyMs,
-        reason: `Router HTTP error ${res.status}; failed open to ${DEFAULT_BYPASS_MODEL}`,
-        bypassed: true
-      };
+    return await callJevModelRoute(input);
+  } catch (err) {
+    const failure = err instanceof JevCallError ? err : new JevCallError('router_error', 'Router exception');
+    if (failure.reason === 'router_error' || failure.reason === 'timeout' || failure.reason === 'invalid_response') {
+      logEvent('warn', 'router_classifier_failed');
     }
-
-    const data: unknown = await res.json();
-    return parseJevResponse(data, latencyMs, threshold);
-  } catch {
-    const latencyMs = Math.round(performance.now() - start);
-    logEvent('warn', 'router_classifier_failed');
+    const reason = failure.reason === 'http_error'
+      ? `${failure.message}; failed open to ${DEFAULT_BYPASS_MODEL}`
+      : failure.reason === 'router_error' || failure.reason === 'timeout' || failure.reason === 'invalid_response'
+        ? `Router exception; failed open to ${DEFAULT_BYPASS_MODEL}`
+        : failure.message;
     return {
       selectedModel: DEFAULT_BYPASS_MODEL,
       tier: 'standard',
       confidence: 0,
-      routerLatencyMs: latencyMs,
-      reason: `Router exception; failed open to ${DEFAULT_BYPASS_MODEL}`,
+      routerLatencyMs: failure.latencyMs,
+      reason,
       bypassed: true
     };
   }

@@ -800,3 +800,6 @@
 .wa-ps-compaction-list { margin: 0 0 14px; padding-inline-start: 18px; font-size: 12px; line-height: 1.6; }
 .wa-ps-compaction-list.is-removed li { color: var(--ps-muted); text-decoration: line-through; }
 .wa-ps-compaction-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.wa-ps-fast-decision { padding: 12px 0; border-top: 1px solid var(--ps-border, rgba(0, 0, 0, 0.08)); }
+.wa-ps-fast-decision:first-of-type { border-top: 0; padding-top: 0; }
+.wa-ps-fast-decision .wa-ps-field-meta { font-size: 12px; }

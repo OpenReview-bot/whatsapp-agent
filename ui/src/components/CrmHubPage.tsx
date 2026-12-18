@@ -163,10 +163,14 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
     if (!csvText.trim()) return;
     void runAction(async () => {
       const result = await crmApi.importContactsCsv(csvText);
-      const duplicateCount = result.duplicates?.length ?? 0;
+      const possibleDuplicates = result.possibleDuplicates ?? [];
+      const duplicateCount = possibleDuplicates.length || (result.duplicates?.length ?? 0);
+      const duplicateSummary = possibleDuplicates.length > 0
+        ? ` (${possibleDuplicates.slice(0, 3).map((d) => `${d.phone ?? d.chatId} -> ${d.existingChatId}`).join(', ')}${possibleDuplicates.length > 3 ? ', ...' : ''})`
+        : '';
       setNotice(tr(
-        `تم استيراد ${result.imported} جهة اتصال، وتخطي ${result.skipped} صف غير صالح و${duplicateCount} صف مكرر.`,
-        `Imported ${result.imported} contacts; skipped ${result.skipped} invalid and ${duplicateCount} duplicate rows.`,
+        `تم استيراد ${result.imported} جهة اتصال، وتخطي ${result.skipped} صف غير صالح و${duplicateCount} صف مكرر محتمل${duplicateSummary}.`,
+        `Imported ${result.imported} contacts; skipped ${result.skipped} invalid and ${duplicateCount} possible duplicate rows${duplicateSummary}.`,
       ));
       setCsvImportOpen(false);
       setCsvText('');
