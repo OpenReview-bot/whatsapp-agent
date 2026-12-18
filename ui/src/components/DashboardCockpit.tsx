@@ -19,6 +19,7 @@ import { PersonaSettingsPage } from './PersonaSettingsPage';
 import { OwnerSignOutButton } from './OwnerAccessGate';
 import { useOwnerAccess } from './owner-access-context';
 import { useLocale } from '../locale-context';
+import { usePendingApprovalsTitle } from '../hooks/usePendingApprovalsTitle';
 
 const LazyTeamCoordinatorPage = lazy(() =>
   import('./team-coordinator/TeamCoordinatorPage').then(mod => ({ default: mod.TeamCoordinatorPage })),
@@ -723,6 +724,7 @@ export function DashboardCockpit() {
 
   const selectedChat = chats.find((c) => c.id === selectedChatId);
   const pendingDraftChatIds = drafts.filter((draft) => draft.status === 'pending').map((draft) => draft.chatId);
+  usePendingApprovalsTitle(pendingDraftChatIds.length);
 
   const selectChat = (chatId: string) => {
     setSelectedChatId(chatId);
