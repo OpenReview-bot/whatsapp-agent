@@ -11,6 +11,7 @@ async function createStandaloneRuntime() {
   const { MemoryStore } = await import('../domain/memory-store');
   const { resolveDataDir, resolveDataPath } = await import('../domain/data-dir');
   const { WhatsAppSocketClient } = await import('../transport/whatsapp-socket');
+  const { resolveEgressProxyConfig } = await import('../transport/egress-proxy');
   const { createMcpRuntime } = await import('./runtime');
   const { resolveRuntimeDatastore } = await import('../persistence/postgres/runtime-selection');
 
@@ -36,6 +37,8 @@ async function createStandaloneRuntime() {
     channelMode: process.env.MCP_WHATSAPP_CHANNEL === 'none' ? 'none' : 'managed',
     createClient: (onStateChange) => new WhatsAppSocketClient({
       sessionDir: resolveDataPath(DATA_DIRECTORIES.session.dir, dataDir),
+      // #494: the MCP-managed socket obeys the same egress proxy policy.
+      egressProxy: resolveEgressProxyConfig(process.env),
       onStateChange: ({ qrDataUrl, pairingCode, error, ...state }) => {
         onStateChange({
           ...state,

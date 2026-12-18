@@ -237,6 +237,15 @@ export interface SystemStatus {
     stuckConnecting: boolean;
     recycleAttemptsInWindow: number;
     alertActive: boolean;
+    /** #494: egress proxy facts; endpoint is credential-free (scheme://host:port). */
+    egressProxy?: {
+      configured: boolean;
+      state: 'none' | 'invalid' | 'unknown' | 'reachable' | 'unreachable';
+      scheme?: string;
+      endpoint?: string;
+      lastError?: string;
+      lastCheckedAt?: number;
+    };
   };
   /** #413: Meta phone quality + messaging tier with freshness, meta-cloud mode only. */
   metaPhoneHealth?: {

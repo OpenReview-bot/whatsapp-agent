@@ -926,7 +926,35 @@ export function DashboardCockpit() {
       ? 'success'
       : 'neutral';
 
+  // #494: proxied egress is visible where the owner looks, with its
+  // reachability named — a configured-but-dead proxy fails closed, so
+  // the label must never read as healthy while it is unreachable.
+  const egressProxy = status?.transportHealth?.egressProxy;
+  const egressProxyLabel = !egressProxy?.configured
+    ? ''
+    : egressProxy.state === 'reachable'
+      ? `${tr('بروكسي الخروج', 'Egress proxy')} ${egressProxy.endpoint ?? ''} · ${tr('يعمل', 'reachable')}`
+      : egressProxy.state === 'invalid'
+        ? tr('بروكسي الخروج: إعداد غير صالح — الاتصال متوقف', 'Egress proxy: invalid config — connection refused')
+        : egressProxy.state === 'unreachable'
+          ? tr('بروكسي الخروج: غير متاح — الاتصال متوقف', 'Egress proxy: unreachable — connection refused')
+          : `${tr('بروكسي الخروج', 'Egress proxy')} ${egressProxy.endpoint ?? ''}`;
+
   const sidebarFooterItems: SidebarItem[] = [
+    ...(egressProxy?.configured ? [{
+      id: 'egress-proxy',
+      label: tr('بروكسي الخروج', 'Egress Proxy'),
+      ariaLabel: tr('حالة بروكسي الخروج', 'Egress proxy status'),
+      icon: <Smartphone size={17} />,
+      trailing: (
+        <StatusDot
+          variant={egressProxy.state === 'reachable' ? 'success' : 'neutral'}
+          label={egressProxyLabel}
+          isPulsing={egressProxy.state === 'unknown'}
+        />
+      ),
+      onClick: () => setIsPairingOpen(true),
+    }] : []),
     ...(metaHealth ? [{
       id: 'meta-health',
       label: tr('صحة رقم Meta', 'Meta Number Health'),

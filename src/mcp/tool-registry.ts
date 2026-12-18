@@ -27,7 +27,7 @@ export type McpToolTransport = Pick<WhatsAppSocketClient, 'getState' | 'sendMess
 
 /** #246: what tools see of the transport. Sends go through ctx.getDelivery() and the send ledger. */
 export type McpToolConnection = Pick<WhatsAppSocketClient, 'getState'>
-  & Partial<Pick<WhatsAppSocketClient, 'canonicalizeJid' | 'start' | 'disconnect'>>;
+  & Partial<Pick<WhatsAppSocketClient, 'canonicalizeJid' | 'start' | 'disconnect' | 'getEgressProxyStatus'>>;
 
 export interface McpToolContext {
   memoryStore: MemoryStore;

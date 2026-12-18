@@ -617,7 +617,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
       transportFailures: evidence.transportFailures,
     });
     const stuck = evaluateStuckConnecting({ now, state: state.state, stateChangedAt });
-    return { transportMode, state, evaluation, stuck, recycleAttemptsInWindow, alertActive };
+    // #494: egress proxy facts ride the same merge — the client's agent
+    // outcomes are the live evidence, credential-free by construction.
+    const egressProxy = deps.whatsappClient?.getEgressProxyStatus?.()
+      ?? { configured: false, state: 'none' as const };
+    return { transportMode, state, evaluation, stuck, recycleAttemptsInWindow, alertActive, egressProxy };
   };
 
   const handleReadiness = (c: Context) => {
@@ -643,7 +647,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       }
     }
 
-    const { transportMode, state, evaluation, stuck, recycleAttemptsInWindow, alertActive } = transportHealthFacts(now);
+    const { transportMode, state, evaluation, stuck, recycleAttemptsInWindow, alertActive, egressProxy } = transportHealthFacts(now);
     // WA-010: readiness must reflect the serving channel, not the datastore
     // alone. Baileys serves only when connected; meta-cloud is a stateless
     // webhook channel, so mode configuration is the readiness signal and
@@ -681,6 +685,20 @@ export function createApiServer(deps: ApiDependencies): Hono {
         runbook: state.state === 'failed'
           ? 'The WhatsApp session ended terminally (logged out or forbidden). Re-pair the device from the dashboard; the watchdog never auto-restarts terminal states.'
           : 'The WhatsApp socket is not connected. Check network reachability and the session state on the dashboard; reconnects run automatically within their bounded budget.',
+      });
+    }
+    // #494: a configured proxy that is invalid or unreachable is its own
+    // readiness failure with its own runbook — "socket not connected"
+    // alone would send the owner debugging the session instead of the
+    // proxy. The socket fails closed, so channelReady already excludes
+    // this state; the failure entry names why.
+    if (transportMode === 'baileys' && egressProxy.configured && egressProxy.state !== 'reachable' && egressProxy.state !== 'unknown') {
+      failures.push({
+        check: 'transport.proxy',
+        cause: egressProxy.state === 'invalid' ? 'config' : 'unavailable',
+        runbook: egressProxy.state === 'invalid'
+          ? 'The egress proxy configuration is invalid and the socket refuses to connect directly. Fix WA_EGRESS_PROXY_URL (http, https, socks5 or socks5h) or unset it, then restart.'
+          : 'The configured egress proxy cannot tunnel to WhatsApp and the socket fails closed instead of connecting directly. Check the proxy process, its credentials and its own egress, or unset WA_EGRESS_PROXY_URL to restore direct egress.',
       });
     }
     if (stuck.stuck) {
@@ -734,6 +752,15 @@ export function createApiServer(deps: ApiDependencies): Hono {
             alertActive,
           },
           stuckConnecting: stuck.stuck,
+          // #494: proxy state is public readiness signal; the endpoint
+          // (host:port) is operator information gated like schema detail.
+          proxy: {
+            configured: egressProxy.configured,
+            state: egressProxy.state,
+            ...(egressProxy.scheme ? { scheme: egressProxy.scheme } : {}),
+            ...(egressProxy.endpoint && isVerifiedDashboardOwner(c) ? { endpoint: egressProxy.endpoint } : {}),
+            ...(egressProxy.lastCheckedAt ? { lastCheckedAt: egressProxy.lastCheckedAt } : {}),
+          },
         },
         ledger: ledger ?? { oldestUncertainAgeMs: 0, oldestPendingInboundAgeMs: 0, pendingInboundCount: 0 },
         ...(transportMode === 'meta-cloud' ? {
@@ -876,7 +903,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     const metaPhoneHealth = isVerifiedDashboardOwner(c) ? await metaHealthPayload() : undefined;
     // #451: the dashboard status carries the same mute facts readiness
     // reports, so "connected but silent" is visible where the owner looks.
-    const { evaluation, stuck, recycleAttemptsInWindow, alertActive } = transportHealthFacts(Date.now());
+    const { evaluation, stuck, recycleAttemptsInWindow, alertActive, egressProxy } = transportHealthFacts(Date.now());
     const transportHealth = {
       mute: evaluation.mute,
       capability: evaluation.capability,
@@ -887,6 +914,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
       stuckConnecting: stuck.stuck,
       recycleAttemptsInWindow,
       alertActive,
+      // #494: the dashboard shows proxied egress where the owner looks;
+      // the endpoint is credential-free (scheme://host:port).
+      egressProxy,
     };
     if (!deps.whatsappClient) {
       return c.json({

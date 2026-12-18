@@ -3,6 +3,12 @@ import { resolveRetentionPolicy } from './persistence/retention-policy';
 import { formatMessagingLimit, metaNextActionText, type MetaPhoneHealth } from './transport/meta-error';
 import { MetaCloudTransportError } from './transport/meta-cloud-api';
 import { resolveHostPinningConfig } from './server/host-pinning';
+import {
+  describeEgressProxy,
+  resolveEgressProxyConfig,
+  type EgressProxyConfig,
+  type EgressProxyProbeResult,
+} from './transport/egress-proxy';
 
 export type CheckLevel = 'pass' | 'warn' | 'fail';
 export interface DoctorCheck {
@@ -44,6 +50,8 @@ export interface DoctorProbes {
     episodeAgeMs: number;
     recycleAttemptsInWindow: number;
   } | undefined;
+  /** #494: tunnels to the WhatsApp endpoint through the configured egress proxy; only consulted in baileys mode with a valid proxy config. */
+  egressProxyProbe?: (config: EgressProxyConfig) => Promise<EgressProxyProbeResult>;
   /** #417: synced Meta template lifecycle summary; undefined when storage is unavailable. */
   metaTemplateHealth?: () => {
     lastSyncAt?: number;
@@ -179,6 +187,16 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
     ? { id: 'ui', section: 'preflight', level: 'pass', label: 'Web cockpit build found (ui/dist)' }
     : { id: 'ui', section: 'preflight', level: 'warn', label: 'Web cockpit not built', detail: 'Run `bun run build` to serve the dashboard.' });
 
+  // #494: an invalid egress proxy config is a preflight failure in
+  // baileys mode — the socket refuses to connect rather than falling
+  // back to direct egress, so the checkout is not runnable as configured.
+  // The resolver's error text never echoes the raw value or credentials.
+  const egressProxy = resolveEgressProxyConfig(probes.env);
+  const doctorTransport = probes.env.WHATSAPP_TRANSPORT ?? 'baileys';
+  if (doctorTransport === 'baileys' && egressProxy.kind === 'invalid') {
+    add({ id: 'egress-proxy', section: 'preflight', level: 'fail', label: 'Egress proxy configuration is invalid', detail: `${egressProxy.error}. Fix WA_EGRESS_PROXY_URL or unset it; while a proxy is configured the socket never connects directly.` });
+  }
+
   if (!options.preflightOnly) {
     // WA-AUDIT-01: an explicit GEMINI_PROVIDER is validated with the runtime's own resolver.
     let providerError = '';
@@ -281,6 +299,30 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         : { id: 'transport', section: 'live', level: 'fail', label: 'No paired WhatsApp session', detail: 'Run `bun run cli pair`.' });
     } else {
       add({ id: 'transport', section: 'live', level: 'fail', label: `Unknown WHATSAPP_TRANSPORT "${printable(transport)}"`, detail: 'Use baileys or meta-cloud.' });
+    }
+
+    // #494: proxy reachability is a live fact, proven by tunnelling to
+    // the WhatsApp endpoint — config validity alone (preflight) does not
+    // mean egress works. In meta-cloud mode the proxy is unused by
+    // design (Baileys socket egress only), which is a warning, not a pass.
+    if (egressProxy.kind === 'configured') {
+      const endpoint = describeEgressProxy(egressProxy.config);
+      if (transport === 'meta-cloud') {
+        add({ id: 'egress-proxy', section: 'live', level: 'warn', label: `Egress proxy ${endpoint} is unused in meta-cloud mode`, detail: 'WA_EGRESS_PROXY_URL scopes Baileys socket egress only; Meta Cloud traffic goes directly to graph.facebook.com. Unset it or switch WHATSAPP_TRANSPORT to baileys.' });
+      } else if (transport === 'baileys') {
+        if (probes.egressProxyProbe) {
+          try {
+            const probe = await probes.egressProxyProbe(egressProxy.config);
+            add(probe.ok
+              ? { id: 'egress-proxy', section: 'live', level: 'pass', label: `Egress proxy ${endpoint} tunnels to WhatsApp (${probe.latencyMs}ms)` }
+              : { id: 'egress-proxy', section: 'live', level: 'fail', label: `Egress proxy ${endpoint} cannot tunnel to WhatsApp`, detail: `${printable(probe.error)}. The socket fails closed while a proxy is configured; fix the proxy or unset WA_EGRESS_PROXY_URL to restore direct egress.` });
+          } catch (err) {
+            add({ id: 'egress-proxy', section: 'live', level: 'fail', label: `Egress proxy ${endpoint} probe failed`, detail: printable(err instanceof Error ? err.message : String(err)) });
+          }
+        } else {
+          add({ id: 'egress-proxy', section: 'live', level: 'warn', label: `Egress proxy ${endpoint} configured (reachability not probed)` });
+        }
+      }
     }
 
     // #451: a saved session can still be silent-dead. The durable watchdog

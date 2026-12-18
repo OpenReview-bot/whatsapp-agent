@@ -107,6 +107,15 @@ const transportHealth = fields({
   stuckConnecting: boolean,
   recycleAttemptsInWindow: number,
   alertActive: boolean,
+  // #494: egress proxy facts (endpoint never carries credentials).
+  egressProxy: optional(fields({
+    configured: boolean,
+    state: oneOf('none', 'invalid', 'unknown', 'reachable', 'unreachable'),
+    scheme: optionalString,
+    endpoint: optionalString,
+    lastError: optionalString,
+    lastCheckedAt: optionalNumber,
+  })),
 });
 
 const pairingStatus = fields({
