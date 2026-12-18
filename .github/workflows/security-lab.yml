@@ -1,0 +1,77 @@
+name: Security Lab (Shannon pentest)
+
+# Disposable lab pentest: boots a lab whatsapp-agent in the runner, seeds
+# synthetic data, and runs Shannon (white-box AI pentester) against it.
+# Findings are uploaded as artifacts; proven vulnerabilities become issues
+# and maximum-improvement PRs. Never runs against production.
+
+'on':
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or SHA to test
+        required: false
+        default: security-lab
+
+permissions:
+  contents: read
+
+jobs:
+  shannon-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+
+      - uses: actions/setup-node@c51defed3c66206641406608e98ae1bd1e8d327f # v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        env:
+          CI: "1"
+        run: bun install --frozen-lockfile
+
+      - name: Build cockpit UI
+        run: bun run build
+
+      - name: Boot lab instance
+        run: bash security-lab/lab-boot.sh
+
+      - name: Seed lab data
+        run: bun run security-lab/seed.ts
+
+      - name: Run Shannon pentest
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.SHANNON_AI_API_KEY }}
+        run: |
+          sed "s|\${LAB_DASHBOARD_TOKEN}|$(cat security-lab/.lab-token)|" security-lab/shannon-config.yaml > security-lab/shannon-config.rendered.yaml
+          npx -y @keygraph/shannon@latest start \
+            -u http://127.0.0.1:3210 \
+            -r . \
+            -c security-lab/shannon-config.rendered.yaml
+
+      - name: Collect lab logs
+        if: always()
+        run: |
+          mkdir -p security-lab/artifacts
+          cp security-lab/lab.log security-lab/artifacts/ 2>/dev/null || true
+          curl -s http://127.0.0.1:3210/api/status > security-lab/artifacts/status-after.json || true
+
+      - name: Upload pentest artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4
+        with:
+          name: shannon-pentest-${{ github.run_id }}
+          path: |
+            security-lab/artifacts/**
+            **/*.sarif
+            **/*report*.md
+            **/*report*.pdf
+          if-no-files-found: ignore
