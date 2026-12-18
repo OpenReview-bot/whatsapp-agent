@@ -17,6 +17,8 @@ import { DATA_DIRECTORIES } from './persistence/sqlite/data-files';
 import { createBackup, restoreBackup } from './persistence/backup';
 import { supportedSchemaVersions } from './persistence/supported-versions';
 import { eraseContact, exportContact, scrubLearningMirror } from './persistence/data-subject/data-subject';
+import { applyPhoneBackfill } from './crm/contact-backfill';
+import { applyContactMerge, ContactMergeError, findDuplicateGroups, planContactMerge } from './crm/contact-merge';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { buildGcloudEnv } from './spawn-env';
 
@@ -317,7 +319,86 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
-const CONTACT_USAGE = 'Usage: bun run cli contact export <phone> [--out <file>] | contact delete <phone> --yes';
+const CONTACT_USAGE = 'Usage: bun run cli contact export <phone> [--out <file>] | contact delete <phone> --yes | contact duplicates | contact merge <sourceChatId> <survivorChatId> [--yes] | contact backfill [--apply --yes] [--batch N]';
+
+/** #414: dedupe tooling — list possible duplicates, preview/apply a merge, or backfill canonical chat ids. */
+function contactDedupe(options: string[]): boolean {
+  const [action] = options;
+  if (action !== 'duplicates' && action !== 'merge' && action !== 'backfill') return false;
+  const memory = new MemoryStore({ dataDir: resolveDataDir() });
+  const crm = memory.getCrmStore();
+  try {
+    if (action === 'duplicates') {
+      const groups = findDuplicateGroups(memory);
+      console.log(JSON.stringify({ groups }, null, 2));
+      console.log(`${groups.length} possible-duplicate group(s). Preview a merge with: bun run cli contact merge <sourceChatId> <survivorChatId>`);
+      return true;
+    }
+    if (action === 'backfill') {
+      const apply = options.includes('--apply');
+      if (apply && !options.includes('--yes')) {
+        console.log('Backfill apply rewrites legacy chat ids to canonical form. Run it again with --apply --yes, or without --apply for a dry-run report.');
+        process.exitCode = 1;
+        return true;
+      }
+      const batchFlag = options.indexOf('--batch');
+      const batchSize = batchFlag >= 0 ? Number(options[batchFlag + 1]) : undefined;
+      let cursor: string | undefined;
+      let renamed = 0;
+      let phoneFieldsFixed = 0;
+      let report = applyPhoneBackfill(memory, crm, { dryRun: !apply, batchSize, cursor, actor: 'cli' });
+      renamed += report.renamed;
+      phoneFieldsFixed += report.phoneFieldsFixed;
+      for (let guard = 0; !report.done && guard < 10000; guard += 1) {
+        if (!apply) break;
+        cursor = report.nextCursor;
+        report = applyPhoneBackfill(memory, crm, { dryRun: false, batchSize, cursor, actor: 'cli' });
+        renamed += report.renamed;
+        phoneFieldsFixed += report.phoneFieldsFixed;
+      }
+      console.log(JSON.stringify({ ...report, renamed, phoneFieldsFixed }, null, 2));
+      console.log(apply
+        ? `Backfill applied: ${renamed} chat id(s) canonicalized, ${phoneFieldsFixed} phone field(s) fixed, ${report.collisions.length} collision(s) left for deliberate merges.`
+        : `Dry run: ${report.renamable.length} rename(s) and ${report.phoneFieldFixes.length} phone fix(es) pending, ${report.collisions.length} collision(s) need deliberate merges.`);
+      return true;
+    }
+    const [, sourceChatId, survivorChatId] = options;
+    if (!sourceChatId || !survivorChatId) {
+      console.log(CONTACT_USAGE);
+      process.exitCode = 1;
+      return true;
+    }
+    if (!options.includes('--yes')) {
+      const plan = planContactMerge(memory, crm, { sourceChatId, survivorChatId });
+      console.log(JSON.stringify({ dryRun: true, ...plan }, null, 2));
+      console.log('Dry run only. Apply with: bun run cli contact merge <sourceChatId> <survivorChatId> --yes');
+      return true;
+    }
+    const keyFlag = options.indexOf('--idempotency-key');
+    const result = applyContactMerge(memory, crm, {
+      sourceChatId,
+      survivorChatId,
+      acknowledgeAmbiguous: options.includes('--acknowledge-ambiguous'),
+      idempotencyKey: keyFlag >= 0 ? options[keyFlag + 1] : undefined,
+      actor: 'cli',
+    });
+    console.log(JSON.stringify(result, null, 2));
+    console.log(result.alreadyMerged
+      ? `Already merged (audit ${result.audit.id}); nothing changed.`
+      : `Merged ${sourceChatId} into ${survivorChatId} (audit ${result.audit.id}).`);
+    return true;
+  } catch (error) {
+    if (error instanceof ContactMergeError) {
+      console.error(`contact ${action} refused (${error.code}): ${error.message}`);
+    } else {
+      console.error(`contact ${action} failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    process.exitCode = 1;
+    return true;
+  } finally {
+    memory.close();
+  }
+}
 
 /** #249: one contact's data, exported to a private JSON file or erased with an audit row. */
 /** The first word after the action that is neither a flag nor the value of --out. */
@@ -326,6 +407,7 @@ function contactPhone(options: string[]): string | undefined {
 }
 
 async function contact(options: string[]) {
+  if (contactDedupe(options)) return;
   const [action] = options;
   const phone = contactPhone(options);
   if (!phone || (action !== 'export' && action !== 'delete')) {
@@ -537,6 +619,11 @@ Usage:
                                      Export everything about one contact as JSON
   bun run cli contact delete <phone> --yes
                                      Erase one contact (stop the agent first)
+  bun run cli contact duplicates     List possible duplicate contacts (phone variants)
+  bun run cli contact merge <sourceChatId> <survivorChatId> [--yes]
+                                     Preview a contact merge; --yes applies it (audited)
+  bun run cli contact backfill [--apply --yes] [--batch N]
+                                     Report legacy chat ids; --apply --yes canonicalizes them
   bun run dev                        Start full web server + agent engine
   bun run mcp                        Start Model Context Protocol stdio server
 `);

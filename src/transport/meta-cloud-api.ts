@@ -3,6 +3,7 @@ import { classifyFailure } from '../domain/failure-classification';
 import type { WebhookArchiveStore } from '../domain/webhook-archive';
 import { buildMetaInteractiveMessage, parseMetaInteractiveTap, validateInteractivePayload, type InteractiveTap } from '../domain/interactive-message';
 import { isMetaTemplateName } from '../domain/meta-template-name';
+import { canonicalizePhoneDigits } from '../crm/phone';
 import { checkOutboundUrl } from '../security/ssrf-guard';
 import type { CtwaAttribution } from '../crm/compliance-guard';
 import { metaClickEvidence } from '../attribution/capture';
@@ -298,7 +299,8 @@ function recipientNumber(value: string): string {
   const fromJid = value.match(CLOUD_JID);
   const phone = fromJid?.[1] ?? value;
   if (!PHONE_NUMBER.test(phone)) throw new TypeError('Meta recipient must be a verified direct phone number');
-  return phone;
+  // A legacy variant chat id must still route to the canonical number.
+  return canonicalizePhoneDigits(phone) ?? phone;
 }
 
 function validTimestamp(value: number, now: number): boolean {
@@ -389,26 +391,27 @@ function parseMessage(rawMessage: unknown, events: MetaCloudWebhookEvent[], drop
   const attribution = ctwa ? { attribution: ctwa } : {};
   const tap = messageType === 'interactive' && quoted.quotedMessageId
     ? parseMetaInteractiveTap(message) : null;
+  const messageChatId = `${canonicalizePhoneDigits(messageFrom) ?? messageFrom}@s.whatsapp.net`;
   if (tap && quoted.quotedMessageId) {
     events.push({
-      kind: 'interactive_reply', chatId: `${messageFrom}@s.whatsapp.net`,
+      kind: 'interactive_reply', chatId: messageChatId,
       nativeMessageId: messageId, timestampMs, quotedMessageId: quoted.quotedMessageId, tap
     });
   } else if (media) {
     events.push({
-      kind: 'inbound_media', chatId: `${messageFrom}@s.whatsapp.net`,
+      kind: 'inbound_media', chatId: messageChatId,
       nativeMessageId: messageId, timestampMs, media,
       ...(replyContext ? { replyContext } : {}), ...quoted, ...attribution
     });
   } else if (messageType === 'text' && typeof text?.body === 'string' && text.body) {
     events.push({
-      kind: 'inbound_text', chatId: `${messageFrom}@s.whatsapp.net`,
+      kind: 'inbound_text', chatId: messageChatId,
       nativeMessageId: messageId, text: text.body, timestampMs,
       ...(replyContext ? { replyContext } : {}), ...quoted, ...attribution
     });
   } else {
     events.push({
-      kind: 'unsupported_content', chatId: `${messageFrom}@s.whatsapp.net`,
+      kind: 'unsupported_content', chatId: messageChatId,
       nativeMessageId: messageId, messageType
     });
   }
@@ -421,7 +424,7 @@ function parseStatus(rawStatus: unknown, events: MetaCloudWebhookEvent[], drops:
     drops.push({ code: 'invalid_status' });
     return;
   }
-  const chatId = `${status.recipient_id}@s.whatsapp.net`;
+  const chatId = `${canonicalizePhoneDigits(status.recipient_id) ?? status.recipient_id}@s.whatsapp.net`;
   if (status.status === 'sent' || status.status === 'delivered' || status.status === 'read') {
     events.push({ kind: 'receipt', chatId, nativeMessageId: status.id, status: status.status });
   } else if (status.status === 'failed') {

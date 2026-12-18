@@ -1,5 +1,7 @@
-import { normalizeCrmAddress } from './phone-normalization';
 import type { ContactDossier, ContactStage } from '../domain/types';
+import { normalizePhoneToChatId, type PhoneNormalizeOptions } from './phone';
+
+export { normalizePhoneToChatId } from './phone';
 
 const VALID_STAGES: readonly ContactStage[] = [
   'lead',
@@ -78,11 +80,10 @@ function parseCsvLine(line: string): string[] {
   return cells;
 }
 
-export function normalizePhoneToChatId(phoneOrJid: string): { chatId: string; phone?: string } | null {
-  return normalizeCrmAddress(phoneOrJid);
-}
-
-export function parseContactsCsv(csvText: string): { rows: ImportedContactRow[]; skipped: number } {
+export function parseContactsCsv(
+  csvText: string,
+  options?: PhoneNormalizeOptions,
+): { rows: ImportedContactRow[]; skipped: number } {
   const lines = csvText
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
@@ -115,7 +116,7 @@ export function parseContactsCsv(csvText: string): { rows: ImportedContactRow[];
       ? (colIdx.chatId >= 0 ? cells[colIdx.chatId] : '') || (colIdx.phone >= 0 ? cells[colIdx.phone] : '')
       : cells[0]) ?? '';
 
-    const normalized = normalizePhoneToChatId(rawChatOrPhone);
+    const normalized = normalizePhoneToChatId(rawChatOrPhone, options);
     if (!normalized) {
       skipped += 1;
       continue;

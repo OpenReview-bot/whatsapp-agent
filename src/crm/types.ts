@@ -164,3 +164,17 @@ export interface CrmOverview {
   /** #419: conversation lifecycle counts and first-response aggregates. */
   conversations?: ConversationMetrics;
 }
+
+/** Audit row for an applied contact merge (#414); the source snapshot keeps the merged-away dossier reconstructable. */
+export interface ContactMergeAudit {
+  id: string;
+  survivorChatId: string;
+  sourceChatId: string;
+  canonicalDigits: string;
+  actor: string;
+  idempotencyKey?: string;
+  fieldDecisions: string[];
+  counts: Record<string, number | boolean>;
+  sourceSnapshot: Record<string, unknown>;
+  createdAt: number;
+}
