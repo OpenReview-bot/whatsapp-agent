@@ -206,7 +206,7 @@ export const salesTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_get_pipeline_intelligence',
-    description: 'Get pipeline intelligence for a brand: per-currency weighted forecast with explicit unknown buckets, suggest-only stage calibration, intentScore calibration, loss analytics by reason/category/stage/currency, at-risk radar, monthly goal progress and the owner next-action inbox.',
+    description: 'Get pipeline intelligence for a brand: per-currency weighted forecast with explicit unknown buckets, suggest-only stage calibration, intentScore calibration, loss analytics by reason/category/stage/currency, at-risk radar with executive alert state, monthly goal progress and the owner next-action inbox.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: {
@@ -217,6 +217,58 @@ export const salesTools: McpToolDefinition[] = [
       const caps = requireService(ctx.capabilities, 'Capabilities engine');
       const brandId = resolveBrandId(args.brandId);
       return caps.salesPipeline.getIntelligence(brandId);
+    },
+  },
+  {
+    name: 'whatsapp_get_radar_alerts',
+    description: 'Get active executive radar alerts for a brand (at-risk deals routed to the CEO path) with severity, score, risk codes and alert counts, plus the recent alert decision ledger. Metadata only; never customer text.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: { brandId: { type: 'string' } },
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      return {
+        alerts: caps.salesPipeline.listActiveRadarAlerts(brandId),
+        recentEvents: caps.salesPipeline.listRadarAlertEvents(brandId, undefined, 50),
+      };
+    },
+  },
+  {
+    name: 'whatsapp_update_radar_alert_settings',
+    description: 'Update executive radar alert settings for a brand: enable or disable CEO alerting for at-risk deals, the minimum radar severity score that alerts (0-30), and the per-deal cooldown in minutes (15-10080). Alerts stay off until enabled.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, idempotentHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brandId: { type: 'string' },
+        enabled: { type: 'boolean' },
+        minSeverityScore: { type: 'number', description: 'Radar severityScore threshold, 0-30' },
+        cooldownMinutes: { type: 'number', description: 'Minutes between alerts for one deal, 15-10080' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      const enabled = optionalBoolean(args.enabled, 'enabled');
+      const minSeverityScore = optionalNumber(args.minSeverityScore, 'minSeverityScore');
+      const cooldownMinutes = optionalNumber(args.cooldownMinutes, 'cooldownMinutes');
+      try {
+        const settings = caps.salesPipeline.savePipelineSettings(brandId, {
+          radarAlerts: {
+            ...(enabled !== undefined ? { enabled } : {}),
+            ...(minSeverityScore !== undefined ? { minSeverityScore } : {}),
+            ...(cooldownMinutes !== undefined ? { cooldownMinutes } : {}),
+          },
+        });
+        return { radarAlerts: settings.radarAlerts };
+      } catch (error) {
+        throw new Error(error instanceof Error ? error.message : 'Invalid radar alert settings', { cause: error });
+      }
     },
   },
   {

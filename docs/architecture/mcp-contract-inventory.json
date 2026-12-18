@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 138,
-      "toolListJsonBytes": 61230,
+      "count": 140,
+      "toolListJsonBytes": 62388,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -69,6 +69,7 @@
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
+        "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -144,6 +145,7 @@
         "whatsapp_update_contact_stage",
         "whatsapp_update_persona_settings",
         "whatsapp_update_quick_reply",
+        "whatsapp_update_radar_alert_settings",
         "whatsapp_update_sales_config",
         "whatsapp_update_sales_deal",
         "whatsapp_update_webhook_events",
@@ -156,8 +158,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 68,
-      "toolListJsonBytes": 25202,
+      "count": 69,
+      "toolListJsonBytes": 25604,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -187,6 +189,7 @@
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
+        "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -252,8 +255,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 139,
-      "toolListJsonBytes": 61863,
+      "count": 141,
+      "toolListJsonBytes": 63021,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -315,6 +318,7 @@
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
+        "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -390,6 +394,7 @@
         "whatsapp_update_contact_stage",
         "whatsapp_update_persona_settings",
         "whatsapp_update_quick_reply",
+        "whatsapp_update_radar_alert_settings",
         "whatsapp_update_sales_config",
         "whatsapp_update_sales_deal",
         "whatsapp_update_webhook_events",
@@ -404,8 +409,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 139,
-      "toolListJsonBytes": 61863,
+      "count": 141,
+      "toolListJsonBytes": 63021,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -467,6 +472,7 @@
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
+        "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -542,6 +548,7 @@
         "whatsapp_update_contact_stage",
         "whatsapp_update_persona_settings",
         "whatsapp_update_quick_reply",
+        "whatsapp_update_radar_alert_settings",
         "whatsapp_update_sales_config",
         "whatsapp_update_sales_deal",
         "whatsapp_update_webhook_events",
@@ -554,8 +561,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 138,
-      "toolListJsonBytes": 61230,
+      "count": 140,
+      "toolListJsonBytes": 62388,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -616,6 +623,7 @@
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
+        "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -691,6 +699,7 @@
         "whatsapp_update_contact_stage",
         "whatsapp_update_persona_settings",
         "whatsapp_update_quick_reply",
+        "whatsapp_update_radar_alert_settings",
         "whatsapp_update_sales_config",
         "whatsapp_update_sales_deal",
         "whatsapp_update_webhook_events",
@@ -703,8 +712,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 138,
-      "toolListJsonBytes": 61230,
+      "count": 140,
+      "toolListJsonBytes": 62388,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -765,6 +774,7 @@
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
+        "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -840,6 +850,7 @@
         "whatsapp_update_contact_stage",
         "whatsapp_update_persona_settings",
         "whatsapp_update_quick_reply",
+        "whatsapp_update_radar_alert_settings",
         "whatsapp_update_sales_config",
         "whatsapp_update_sales_deal",
         "whatsapp_update_webhook_events",
@@ -2151,7 +2162,9 @@
                   "interactive.selection_matched",
                   "interactive.selection_rejected",
                   "presence.updated",
-                  "call.received"
+                  "call.received",
+                  "deal.at_risk",
+                  "deal.risk_resolved"
                 ]
               },
               "description": "Subscribed catalog event names (see whatsapp_list_webhooks catalog for descriptions and payload fields)"
@@ -3367,7 +3380,7 @@
       },
       "schema": {
         "name": "whatsapp_get_pipeline_intelligence",
-        "description": "Get pipeline intelligence for a brand: per-currency weighted forecast with explicit unknown buckets, suggest-only stage calibration, intentScore calibration, loss analytics by reason/category/stage/currency, at-risk radar, monthly goal progress and the owner next-action inbox.",
+        "description": "Get pipeline intelligence for a brand: per-currency weighted forecast with explicit unknown buckets, suggest-only stage calibration, intentScore calibration, loss analytics by reason/category/stage/currency, at-risk radar with executive alert state, monthly goal progress and the owner next-action inbox.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3409,6 +3422,43 @@
             "limit": {
               "type": "number",
               "description": "Max scores to return (default 200)"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_radar_alerts",
+      "source": {
+        "path": "src/mcp/tools/sales.ts",
+        "directContextReferences": [
+          "capabilities"
+        ],
+        "explicitlyRequiredServices": [
+          "capabilities"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_radar_alerts",
+        "description": "Get active executive radar alerts for a brand (at-risk deals routed to the CEO path) with severity, score, risk codes and alert counts, plus the recent alert decision ledger. Metadata only; never customer text.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
             }
           }
         },
@@ -6384,7 +6434,9 @@
                 "interactive.selection_matched",
                 "interactive.selection_rejected",
                 "presence.updated",
-                "call.received"
+                "call.received",
+                "deal.at_risk",
+                "deal.risk_resolved"
               ],
               "description": "Optional catalog event to sample"
             }
@@ -6751,6 +6803,54 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_update_radar_alert_settings",
+      "source": {
+        "path": "src/mcp/tools/sales.ts",
+        "directContextReferences": [
+          "capabilities"
+        ],
+        "explicitlyRequiredServices": [
+          "capabilities"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_update_radar_alert_settings",
+        "description": "Update executive radar alert settings for a brand: enable or disable CEO alerting for at-risk deals, the minimum radar severity score that alerts (0-30), and the per-deal cooldown in minutes (15-10080). Alerts stay off until enabled.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "minSeverityScore": {
+              "type": "number",
+              "description": "Radar severityScore threshold, 0-30"
+            },
+            "cooldownMinutes": {
+              "type": "number",
+              "description": "Minutes between alerts for one deal, 15-10080"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_update_sales_config",
       "source": {
         "path": "src/mcp/tools/sales.ts",
@@ -6942,7 +7042,9 @@
                   "interactive.selection_matched",
                   "interactive.selection_rejected",
                   "presence.updated",
-                  "call.received"
+                  "call.received",
+                  "deal.at_risk",
+                  "deal.risk_resolved"
                 ]
               },
               "description": "New subscribed catalog event names"
@@ -7117,6 +7219,7 @@
       "whatsapp_get_persona_settings",
       "whatsapp_get_pipeline_intelligence",
       "whatsapp_get_predictive_scores",
+      "whatsapp_get_radar_alerts",
       "whatsapp_get_rsi_status",
       "whatsapp_get_runtime_capabilities",
       "whatsapp_get_sales_config",
@@ -7192,6 +7295,7 @@
       "whatsapp_update_contact_stage",
       "whatsapp_update_persona_settings",
       "whatsapp_update_quick_reply",
+      "whatsapp_update_radar_alert_settings",
       "whatsapp_update_sales_config",
       "whatsapp_update_sales_deal",
       "whatsapp_update_webhook_events",
@@ -7252,6 +7356,7 @@
       "whatsapp_update_contact_stage",
       "whatsapp_update_persona_settings",
       "whatsapp_update_quick_reply",
+      "whatsapp_update_radar_alert_settings",
       "whatsapp_update_sales_config",
       "whatsapp_update_sales_deal",
       "whatsapp_update_webhook_events",
@@ -7938,6 +8043,48 @@
         ]
       },
       {
+        "tool": "whatsapp_get_radar_alerts",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_radar_alerts",
+        "mode": "standalone-none",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_radar_alerts",
+        "mode": "full-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_radar_alerts",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_radar_alerts",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_radar_alerts",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
         "tool": "whatsapp_get_rsi_status",
         "mode": "standalone-managed",
         "absentServices": [
@@ -8781,6 +8928,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "ceoSettings"
+        ]
+      },
+      {
+        "tool": "whatsapp_update_radar_alert_settings",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_update_radar_alert_settings",
+        "mode": "full-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_update_radar_alert_settings",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_update_radar_alert_settings",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_update_radar_alert_settings",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "capabilities"
         ]
       },
       {

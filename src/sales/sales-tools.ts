@@ -254,6 +254,21 @@ export function registerSalesTools({
   });
 
   registry.register(brandId, {
+    name: 'sales.radar_alerts',
+    kind: 'read',
+    // #439: brand-global alert state (every at-risk deal) — never a customer turn.
+    customerLane: 'excluded',
+    scope: 'sales:read',
+    description: 'Read active executive radar alerts: at-risk deals routed to the CEO path, with severity, score, risk codes and alert counts',
+    parameters: { type: 'OBJECT', properties: {} },
+    validate: (v): v is Record<string, never> => isRecord(v),
+    execute: async () => ({
+      alerts: pipeline.listActiveRadarAlerts(brandId),
+      recentEvents: pipeline.listRadarAlertEvents(brandId, undefined, 50)
+    })
+  });
+
+  registry.register(brandId, {
     name: 'sales.propose_next_action',
     kind: 'write',
     scope: 'sales:write',
