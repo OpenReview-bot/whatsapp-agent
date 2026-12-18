@@ -558,6 +558,7 @@ interface AgentConnectOptions {
   secureEndpoint?: boolean;
   servername?: string;
   rejectUnauthorized?: boolean;
+  ca?: string | Buffer | Array<string | Buffer>;
   ALPNProtocols?: string[];
   timeout?: number;
 }
@@ -576,6 +577,7 @@ function agentConnectOptions(options: HttpsRequestOptions & { secureEndpoint?: b
     ...(typeof options.secureEndpoint === 'boolean' ? { secureEndpoint: options.secureEndpoint } : {}),
     ...(typeof options.servername === 'string' ? { servername: options.servername } : {}),
     ...(typeof options.rejectUnauthorized === 'boolean' ? { rejectUnauthorized: options.rejectUnauthorized } : {}),
+    ...(typeof options.ca === 'string' || Buffer.isBuffer(options.ca) || Array.isArray(options.ca) ? { ca: options.ca } : {}),
     ...(Array.isArray(options.ALPNProtocols) ? { ALPNProtocols: options.ALPNProtocols } : {}),
   };
 }
@@ -654,6 +656,7 @@ export class EgressProxyAgent extends HttpsAgent {
       const tlsOptions: TlsConnectionOptions = {
         socket: tunnel,
         rejectUnauthorized: options.rejectUnauthorized ?? true,
+        ...(options.ca ? { ca: options.ca } : {}),
         ...(options.ALPNProtocols ? { ALPNProtocols: options.ALPNProtocols } : {}),
       };
       const servername = options.servername ?? (isIP(targetHost) === 0 ? targetHost : undefined);

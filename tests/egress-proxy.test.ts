@@ -386,7 +386,7 @@ describe('egress proxy agent wiring (#494)', () => {
     try {
       const agent = createEgressProxyAgent(baseConfig({ port: proxy.port }));
       const body = await new Promise<string>((resolve, reject) => {
-        const req = httpsRequest({ host: '127.0.0.1', port: targetPort, path: '/', agent, rejectUnauthorized: false }, (res) => {
+        const req = httpsRequest({ host: '127.0.0.1', port: targetPort, path: '/', agent, ca: tls.cert }, (res) => {
           const chunks: Buffer[] = [];
           res.on('data', (chunk: Buffer) => chunks.push(chunk));
           res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
@@ -606,7 +606,7 @@ describe('egress proxy agent wiring (#494)', () => {
     const proxy = await connectProxy();
     try {
       const agent = createEgressProxyAgent(baseConfig({ port: proxy.port }));
-      const wsOptions: WsClientOptions = { agent, rejectUnauthorized: false };
+      const wsOptions: WsClientOptions = { agent, ca: tls.cert };
       const echoed = await new Promise<string>((resolve, reject) => {
         const ws = new WebSocket(`wss://127.0.0.1:${targetPort}`, wsOptions);
         const timer = setTimeout(() => reject(new Error('ws timeout')), 5_000);
