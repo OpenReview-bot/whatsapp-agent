@@ -35,7 +35,7 @@ A self-hosted WhatsApp AI Agent that lets businesses in Egypt and the GCC run a 
 ### Why This Moment
 - WhatsApp remains the dominant sales channel across Egypt and the GCC, used to close deals for e-commerce, clinics, real estate, education, and local services.
 - Meta's Business API fees and third-party chatbot platform pricing ($50–$500+/month) are creating real cost pain as ad budgets get squeezed.
-- Google Cloud's official $300 Vertex AI free trial gives an eligible new user a production-grade AI engine at zero AI cost during the critical first 90 days — this is a concrete, honest acquisition advantage.
+- Google Cloud's official $300 Vertex AI free trial gives an eligible new user a production-grade AI engine at zero eligible AI cost while credit remains valid, for up to 90 days — this is a concrete, honest acquisition advantage.
 - Self-hosting is no longer exotic: a $5–$10/month VPS (DigitalOcean, Hetzner, Contabo) handles this workload, and many Egypt-based business owners already use VPS for other tools.
 
 ### Current Product Stage
@@ -85,6 +85,18 @@ Businesses paying for WhatsApp sales today face two compounding costs:
 ---
 
 ## 3. BUSINESS MODEL & UNIT ECONOMICS
+
+### Launch Bonus | Google Cloud trial credit (managed tiers 1 and 2)
+
+- Egypt: 🎁 بونص الإطلاق: رصيد تشغيل AI مجاني بقيمة 300 دولار (حوالي 15,000 ج.م)، لمدة تصل إلى 3 شهور. قيمة الرصيد الاسمية أكتر من شهرين من اشتراك الشراكة المقترح، وليس استردادًا نقديًا أو خصمًا.
+- GCC: 🎁 بونص الإطلاق: رصيد تشغيل AI مجاني بقيمة 300 دولار (حوالي 1,125 ريال سعودي)، لمدة تصل إلى 3 شهور.
+- EN: 🎁 Launch Bonus: Guided activation of $300 Google Cloud trial credits for eligible Vertex AI usage (up to 90 days; $0 eligible AI API cost while credit remains).
+- During onboarding, handle Google Cloud project and Vertex AI configuration and guide the customer through billing-account verification and credit activation. Google determines eligibility; the customer retains account ownership.
+- Pricing cards: show a distinct green/gold bonus pill on Partnership and Flexibility offers. ROI calculator: place the bonus below Fable's annual cost, without subtracting unused credit or double-counting savings. FAQ: explain eligible usage is covered until the credit expires or runs out, whichever comes first; subsequent usage is billed according to Google terms.
+- Mandatory footnote: خاضع لشروط Google Cloud للحسابات الجديدة / Subject to Google Cloud eligibility terms for new billing accounts. Eligible services only; up to 90 days or until credit is exhausted. Currency anchors are illustrative (50 EGP/USD; 3.75 SAR/USD).
+- No cashback, cash redemption, guaranteed savings, unconditional zero-cost period, or claim that Fable funds Google's credit. Hosting, Fable fees and other providers remain separate. Verify current terms and model eligibility at onboarding: <https://cloud.google.com/free/docs/free-cloud-features>.
+- Closing response: إحنا بنتولى إعداد Google Cloud وVertex AI وبنساعدك تفعل الرصيد لو حسابك مؤهل. تقدر تقيس العائد قبل ما تدفع مقابل استهلاك AI المؤهل، طالما الرصيد مكفي ولسه صالح.
+
 
 ### Three Revenue Layers
 
@@ -217,7 +229,7 @@ LAYER 4 — CTA (single, specific action)
 **Ad Hook — E-Commerce:**
 > عندك متجر وعندك زبائن بيكتبوا على الواتساب كل الوقت؟
 > وكيل AI بيرد عليهم بأسلوبك وبمعلومات متجرك — 24/7.
-> شغّاله على سيرفر بـ 5 دولار في الشهر، وأول 90 يوم بكريدت Google رسمي بـ 300 دولار.
+> شغّاله على سيرفر بـ 5 دولار في الشهر، ورصيد Google رسمي بـ 300 دولار للحسابات المؤهلة، حتى نفاده أو انتهاء 90 يوم.
 > **[احجز جلسة إعداد]**
 
 **Ad Hook — Clinic:**
@@ -323,7 +335,7 @@ LAYER 4 — CTA (single, specific action)
 [Sub]      يرد على زبائنك 24/7 بأسلوبك وبمعلومات متجرك — من غير ما تدفع
            اشتراك شهري مبالغ فيه لأي حد تاني.
 [CTA]      [احجز جلسة إعداد] [اعرف أكتر]
-[Trust]    بيانات عندك. رد فوري. كريدت Google رسمي بـ 300 دولار للأول 90 يوم.
+[Trust]    بيانات عندك. رد فوري. رصيد Google رسمي بـ 300 دولار للحسابات المؤهلة، حتى نفاده أو انتهاء 90 يوم.
 ```
 
 **Section 2 — The Real Cost (Pain)**
@@ -402,7 +414,7 @@ LAYER 4 — CTA (single, specific action)
 
 الوكيل ده:
 ✅ شغّاله على سيرفر بـ 150 جنيه في الشهر
-✅ أول 90 يوم بكريدت Google رسمي بـ 300 دولار
+✅ رصيد Google رسمي بـ 300 دولار للحسابات المؤهلة، حتى نفاده أو انتهاء 90 يوم
 ✅ بيانات الزبائن عندك مش على سيرفرات تانية
 ✅ بيرد على أي عدد محادثات في وقت واحد
 

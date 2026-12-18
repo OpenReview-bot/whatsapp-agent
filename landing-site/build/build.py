@@ -41,6 +41,11 @@ SW = [('eg', 'مصري', 'ar'), ('sa', 'سعودي', 'ar'), ('en', 'English', 'e
 def ph(t):
     return f'<div class="ph"><b>{E(t[0])}</b>{E(t[1])}</div>' if t else ''
 
+def bonus_html(b):
+    if not b:
+        return ''
+    return f'<div class="launch-bonus"><strong>{E(b["title"])}</strong>{E(b["body"])}<small>{E(b["note"])}</small></div>'
+
 def page(k, c):
     d = 'rtl' if k != 'en' else 'ltr'
     lang = 'ar' if k != 'en' else 'en'
@@ -76,11 +81,15 @@ def page(k, c):
     cards = ''
     for n, cd in enumerate(of['cards']):
         lis = ''.join(f'<li>{E(x)}</li>' for x in cd['items'])
-        cards += f'<div{" class=main" if n==0 else ""}><h3>{E(cd["t"])}</h3>{ph(cd.get("ph"))}<ul>{lis}</ul>{ph(cd.get("ph2"))}</div>'
-    o.append(f'<section class="band" id="{i("offer")}"><div class="in"><h2>{E(of["h2"])}</h2><p class="lead">{E(of["lead"])}</p><div class="offer">{cards}</div></div></section>')
+        price = f'<p><strong>{E(cd["price"])}</strong></p>' if cd.get('price') else ''
+        cards += f'<div{" class=main" if n==0 else ""}><h3>{E(cd["t"])}</h3>{price}{ph(cd.get("ph"))}{bonus_html(cd.get("bonus"))}<ul>{lis}</ul>{ph(cd.get("ph2"))}</div>'
+    sm = of.get('summary')
+    summary_html = f'<div class="launch-summary"><strong>{E(sm["title"])}</strong>{bonus_html(sm["bonus"])}<p>{E(sm["note"])}</p></div>' if sm else ''
+    o.append(f'<section class="band" id="{i("offer")}"><div class="in"><h2>{E(of["h2"])}</h2><p class="lead">{E(of["lead"])}</p><div class="offer">{cards}</div>{summary_html}</div></section>')
     f = c['faq']; qs = f['items']; half = (len(qs) + 1) // 2
     def det(q):
-        body = ''.join(f'<p>{E(x)}</p>' for x in q[1]) + ph(q[2] if len(q) > 2 else None)
+        link = f'<p><a href="{E(q[3][0])}">{E(q[3][1])}</a></p>' if len(q) > 3 and q[3] else ''
+        body = ''.join(f'<p>{E(x)}</p>' for x in q[1]) + link + ph(q[2] if len(q) > 2 else None)
         return f'<details><summary>{E(q[0])}</summary><div>{body}</div></details>'
     o.append(f'<section class="band alt" id="{i("faq")}"><div class="in"><h2>{E(f["h2"])}</h2><div class="faq"><div>{"".join(det(q) for q in qs[:half])}</div><div>{"".join(det(q) for q in qs[half:])}</div></div></div></section>')
     dm = c['demo']
