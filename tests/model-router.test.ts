@@ -315,7 +315,11 @@ describe('ModeratorAgent + Jev Routing Integration', () => {
       };
     };
 
-    const agent = new ModeratorAgent(mockGemini, memory, { router: complexRouter });
+    // #456: Jev decides only after explicit promotion; observing is the default.
+    const agent = new ModeratorAgent(mockGemini, memory, {
+      router: complexRouter,
+      fastDecision: { stateOverrides: { model_route: 'deciding' }, jevConfigured: () => true },
+    });
     const incoming: ChatMessage = {
       id: 'msg_jev_1',
       chatId: 'test_student@s.whatsapp.net',
@@ -388,7 +392,11 @@ describe('AI response validation', () => {
     }];
     const agent = new ModeratorAgent({
       generateContent: async () => ({ text: JSON.stringify({ action: 'reply', replyText: { unexpected: 'value' } }) })
-    }, memory, { router: complexRouter, mcpClientManager: manager });
+    }, memory, {
+      router: complexRouter,
+      mcpClientManager: manager,
+      fastDecision: { stateOverrides: { model_route: 'deciding' }, jevConfigured: () => true },
+    });
     const result = await agent.processInboundMessage({
       id: 'invalid-tool-reply',
       chatId: 'customer@s.whatsapp.net',

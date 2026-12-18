@@ -17,8 +17,13 @@ import { DATA_DIRECTORIES } from './persistence/sqlite/data-files';
 import { createBackup, restoreBackup } from './persistence/backup';
 import { supportedSchemaVersions } from './persistence/supported-versions';
 import { eraseContact, exportContact, scrubLearningMirror } from './persistence/data-subject/data-subject';
+import { applyPhoneBackfill } from './crm/contact-backfill';
+import { applyContactMerge, ContactMergeError, findDuplicateGroups, planContactMerge } from './crm/contact-merge';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { buildGcloudEnv } from './spawn-env';
+import { askJevChoice, callJevModelRoute, isJevConfigured } from './ai/model-router';
+import { FastDecisionRunner } from './ai/fast-decision/runner';
+import { REPLAY_FIXTURES, replayFastDecisions } from './ai/fast-decision/replay';
 
 resolveRuntimeDatastore();
 
@@ -317,7 +322,86 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
-const CONTACT_USAGE = 'Usage: bun run cli contact export <phone> [--out <file>] | contact delete <phone> --yes';
+const CONTACT_USAGE = 'Usage: bun run cli contact export <phone> [--out <file>] | contact delete <phone> --yes | contact duplicates | contact merge <sourceChatId> <survivorChatId> [--yes] | contact backfill [--apply --yes] [--batch N]';
+
+/** #414: dedupe tooling — list possible duplicates, preview/apply a merge, or backfill canonical chat ids. */
+function contactDedupe(options: string[]): boolean {
+  const [action] = options;
+  if (action !== 'duplicates' && action !== 'merge' && action !== 'backfill') return false;
+  const memory = new MemoryStore({ dataDir: resolveDataDir() });
+  const crm = memory.getCrmStore();
+  try {
+    if (action === 'duplicates') {
+      const groups = findDuplicateGroups(memory);
+      console.log(JSON.stringify({ groups }, null, 2));
+      console.log(`${groups.length} possible-duplicate group(s). Preview a merge with: bun run cli contact merge <sourceChatId> <survivorChatId>`);
+      return true;
+    }
+    if (action === 'backfill') {
+      const apply = options.includes('--apply');
+      if (apply && !options.includes('--yes')) {
+        console.log('Backfill apply rewrites legacy chat ids to canonical form. Run it again with --apply --yes, or without --apply for a dry-run report.');
+        process.exitCode = 1;
+        return true;
+      }
+      const batchFlag = options.indexOf('--batch');
+      const batchSize = batchFlag >= 0 ? Number(options[batchFlag + 1]) : undefined;
+      let cursor: string | undefined;
+      let renamed = 0;
+      let phoneFieldsFixed = 0;
+      let report = applyPhoneBackfill(memory, crm, { dryRun: !apply, batchSize, cursor, actor: 'cli' });
+      renamed += report.renamed;
+      phoneFieldsFixed += report.phoneFieldsFixed;
+      for (let guard = 0; !report.done && guard < 10000; guard += 1) {
+        if (!apply) break;
+        cursor = report.nextCursor;
+        report = applyPhoneBackfill(memory, crm, { dryRun: false, batchSize, cursor, actor: 'cli' });
+        renamed += report.renamed;
+        phoneFieldsFixed += report.phoneFieldsFixed;
+      }
+      console.log(JSON.stringify({ ...report, renamed, phoneFieldsFixed }, null, 2));
+      console.log(apply
+        ? `Backfill applied: ${renamed} chat id(s) canonicalized, ${phoneFieldsFixed} phone field(s) fixed, ${report.collisions.length} collision(s) left for deliberate merges.`
+        : `Dry run: ${report.renamable.length} rename(s) and ${report.phoneFieldFixes.length} phone fix(es) pending, ${report.collisions.length} collision(s) need deliberate merges.`);
+      return true;
+    }
+    const [, sourceChatId, survivorChatId] = options;
+    if (!sourceChatId || !survivorChatId) {
+      console.log(CONTACT_USAGE);
+      process.exitCode = 1;
+      return true;
+    }
+    if (!options.includes('--yes')) {
+      const plan = planContactMerge(memory, crm, { sourceChatId, survivorChatId });
+      console.log(JSON.stringify({ dryRun: true, ...plan }, null, 2));
+      console.log('Dry run only. Apply with: bun run cli contact merge <sourceChatId> <survivorChatId> --yes');
+      return true;
+    }
+    const keyFlag = options.indexOf('--idempotency-key');
+    const result = applyContactMerge(memory, crm, {
+      sourceChatId,
+      survivorChatId,
+      acknowledgeAmbiguous: options.includes('--acknowledge-ambiguous'),
+      idempotencyKey: keyFlag >= 0 ? options[keyFlag + 1] : undefined,
+      actor: 'cli',
+    });
+    console.log(JSON.stringify(result, null, 2));
+    console.log(result.alreadyMerged
+      ? `Already merged (audit ${result.audit.id}); nothing changed.`
+      : `Merged ${sourceChatId} into ${survivorChatId} (audit ${result.audit.id}).`);
+    return true;
+  } catch (error) {
+    if (error instanceof ContactMergeError) {
+      console.error(`contact ${action} refused (${error.code}): ${error.message}`);
+    } else {
+      console.error(`contact ${action} failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    process.exitCode = 1;
+    return true;
+  } finally {
+    memory.close();
+  }
+}
 
 /** #249: one contact's data, exported to a private JSON file or erased with an audit row. */
 /** The first word after the action that is neither a flag nor the value of --out. */
@@ -326,6 +410,7 @@ function contactPhone(options: string[]): string | undefined {
 }
 
 async function contact(options: string[]) {
+  if (contactDedupe(options)) return;
   const [action] = options;
   const phone = contactPhone(options);
   if (!phone || (action !== 'export' && action !== 'delete')) {
@@ -410,6 +495,52 @@ async function metaTemplatesCommand(cliArgs: string[]) {
   }
 }
 
+const formatRate = (value: number | null) => value === null ? 'n/a' : `${Math.round(value * 100)}%`;
+
+/** #456: Jev fast-decision operator cards and offline replay seeding. */
+async function fastDecisionsCommand(flags: string[]) {
+  const memory = new MemoryStore({ dataDir: resolveDataDir() });
+  try {
+    const store = memory.getFastDecisionStore();
+    const runner = new FastDecisionRunner({ store });
+    if (flags[0] === 'replay') {
+      if (!isJevConfigured()) {
+        console.log('Jev is not configured (TYPESAFE_API_KEY + JEV_EXTERNAL_ROUTING_ALLOWED=true); replay would record coverage only.');
+      }
+      const summary = await replayFastDecisions({
+        store,
+        fixtures: REPLAY_FIXTURES,
+        jevChoice: (task, text) => askJevChoice({
+          message: text,
+          questionId: task.id,
+          instructions: task.jevQuestion.instructions,
+          criteria: task.jevQuestion.criteria,
+        }),
+        routeModel: (input) => callJevModelRoute(input),
+      });
+      console.log(`Replayed ${summary.fixtures} fixtures (mode=replay observations recorded):`);
+      for (const [taskId, task] of Object.entries(summary.tasks)) {
+        const rate = task.rate === null ? 'n/a' : `${Math.round(task.rate * 100)}%`;
+        console.log(`  ${taskId}: compared=${task.compared} agreed=${task.agreed} concordance=${rate} coverage=${task.coverage}`);
+      }
+      return;
+    }
+    if (flags[0] !== undefined && flags[0] !== 'list') {
+      console.error('Usage: bun run cli fast-decisions [list|replay]');
+      process.exitCode = 1;
+      return;
+    }
+    for (const card of runner.operatorCards()) {
+      console.log(`${card.id} [${card.family}] state=${card.effectiveState} (stored=${card.storedState ?? 'default'}) breaker=${card.breaker.state}`);
+      console.log(`  concordance 7d=${formatRate(card.concordance.d7.rate)} (${card.concordance.d7.compared}) 30d=${formatRate(card.concordance.d30.rate)} (${card.concordance.d30.compared}) replay=${formatRate(card.concordance.replay.rate)} (${card.concordance.replay.compared})`);
+      console.log(`  coverage30d=${card.coverage.count30d} latency avg=${card.latency.avgMs ?? 'n/a'}ms p95=${card.latency.p95Ms ?? 'n/a'}ms cost30d=${card.costMicroUsd30d}µ$`);
+      console.log(`  blockers: ${card.blockers.length ? card.blockers.join(', ') : 'none'}`);
+    }
+  } finally {
+    memory.close();
+  }
+}
+
 async function archiveCommand(argv: string[]) {
   const dataDir = resolveDataDir();
   const store = new MemoryStore({ dataDir });
@@ -462,6 +593,14 @@ async function archiveCommand(argv: string[]) {
 }
 
 switch (command) {
+  case 'fast-decisions':
+    try {
+      await fastDecisionsCommand(args);
+    } catch (error) {
+      console.error(`fast-decisions failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
   case 'archive':
     try {
       await archiveCommand(args);
@@ -530,6 +669,8 @@ Usage:
   bun run cli simulate "<text>"      Test Gemini moderator response from CLI
   bun run cli pair [phone]           Initiate WhatsApp companion pairing
   bun run cli db status              Show the schema version of each data file
+  bun run cli fast-decisions [list|replay]
+                                     Jev fast-decision lifecycle cards; replay seeds concordance
   bun run cli backup [--out <folder>] [--no-session]
                                      Snapshot the data directory while the agent runs
   bun run cli restore <folder>       Restore a backup into an empty data directory
@@ -537,6 +678,11 @@ Usage:
                                      Export everything about one contact as JSON
   bun run cli contact delete <phone> --yes
                                      Erase one contact (stop the agent first)
+  bun run cli contact duplicates     List possible duplicate contacts (phone variants)
+  bun run cli contact merge <sourceChatId> <survivorChatId> [--yes]
+                                     Preview a contact merge; --yes applies it (audited)
+  bun run cli contact backfill [--apply --yes] [--batch N]
+                                     Report legacy chat ids; --apply --yes canonicalizes them
   bun run dev                        Start full web server + agent engine
   bun run mcp                        Start Model Context Protocol stdio server
 `);
