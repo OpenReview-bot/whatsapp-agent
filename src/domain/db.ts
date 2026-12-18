@@ -1,5 +1,6 @@
 import { OwnerAgenda } from '../agenda/owner-agenda';
 import { isRecord } from './sqlite-values';
+import { isNativeChoiceReceipt } from './interactive-message';
 import { EXECUTIVE_DRAFT_PURPOSES, type ClaimGateTrace } from './types';
 import type { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -229,10 +230,16 @@ export type AssignConversationResult =
   | { ok: true; chat: ChatSummary; changed: boolean }
   | { ok: false; reason: 'not_found' | 'invalid_assignee' };
 
+function supportsNativeChoice(message: Pick<ChatMessage, 'chatId' | 'sender' | 'isFromMe' | 'type' | 'replyToId'>): boolean {
+  return !message.isFromMe && message.type === 'text' && Boolean(message.replyToId)
+    && message.chatId === message.sender && /^\d{5,20}@s\.whatsapp\.net$/.test(message.chatId);
+}
+
 function decodeMessage(value: unknown): ChatMessage {
   const row = sqliteRow(value);
   const quote = parseJson(optionalText(row, 'quoted_json'));
-  return {
+  const choice = parseJson(optionalText(row, 'native_choice_json'));
+  const message: ChatMessage = {
     id: textColumn(row, 'id'),
     chatId: textColumn(row, 'chat_id'),
     sender: textColumn(row, 'sender'),
@@ -247,6 +254,8 @@ function decodeMessage(value: unknown): ChatMessage {
     transcription: optionalText(row, 'transcription'),
     status: row.status === null ? undefined : enumColumn(row, 'status', 'pending', 'sent', 'delivered', 'read')
   };
+  if (isNativeChoiceReceipt(choice) && supportsNativeChoice(message)) message.nativeChoice = choice;
+  return message;
 }
 
 function decodeDraftHold(value: unknown): AgentDraft['hold'] {
@@ -456,6 +465,9 @@ export class SqliteStore {
       // has to arrive as its own step or every draft read and write fails on an upgraded install.
       { version: 5, name: 'draft_claim_gate', up: (db) => {
         addColumnIfMissing(db, 'drafts', 'claim_gate', 'claim_gate TEXT');
+      } },
+      { version: 6, name: 'native_choice_receipt', up: (db) => {
+        addColumnIfMissing(db, 'messages', 'native_choice_json', 'native_choice_json TEXT');
       } },
     ]);
   }
@@ -945,6 +957,9 @@ export class SqliteStore {
     if (!msg.text?.trim() && msg.type === 'text') return { reopened: false, firstInboundClaimed: false };
     if (msg.text === '[رسالة]') return { reopened: false, firstInboundClaimed: false };
 
+    if (msg.nativeChoice !== undefined && (!isNativeChoiceReceipt(msg.nativeChoice) || !supportsNativeChoice(msg))) {
+      throw new TypeError('Invalid native choice receipt');
+    }
     const pendingKey = `${msg.chatId}::${msg.id}`;
     const previous = msg.isFromMe ? this.getMessage(msg.chatId, msg.id)?.status : undefined;
     const buffered = this.pendingStatuses.get(pendingKey);
@@ -956,10 +971,10 @@ export class SqliteStore {
     const stmt = this.db.prepare(`
       INSERT INTO messages (
         id, chat_id, sender, sender_name, text, timestamp, is_from_me,
-        type, reply_to_id, quoted_json, reactions_json, transcription, status
+        type, reply_to_id, quoted_json, reactions_json, transcription, status, native_choice_json
       ) VALUES (
         $id, $chat_id, $sender, $sender_name, $text, $timestamp, $is_from_me,
-        $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status
+        $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $native_choice_json
       )
       ON CONFLICT(id) DO UPDATE SET
         reactions_json = excluded.reactions_json,
@@ -980,7 +995,8 @@ export class SqliteStore {
       $quoted_json: msg.quotedMessage ? JSON.stringify(msg.quotedMessage) : null,
       $reactions_json: msg.reactions && msg.reactions.length > 0 ? JSON.stringify(msg.reactions) : null,
       $transcription: msg.transcription ?? null,
-      $status: messageStatus ?? null
+      $status: messageStatus ?? null,
+      $native_choice_json: msg.nativeChoice ? JSON.stringify(msg.nativeChoice) : null,
     });
 
     // Automatically update or create chat summary
@@ -1536,10 +1552,10 @@ export class SqliteStore {
       // A replayed delivery must not re-run saveMessage (it would bump the
       // chat unread counter and broadcast state the original delivery set).
       const existing = this.getMessage(msg.chatId, msg.id);
-      const lifecycle = existing ? { reopened: false, firstInboundClaimed: false } : this.saveMessage(msg, options.trackLifecycle === true);
+      const lifecycle = existing ? { reopened: false, firstInboundClaimed: false } : this.saveMessage(msg, options.trackLifecycle === true && msg.nativeChoice === undefined);
       const message = this.getMessage(msg.chatId, msg.id);
       if (!message) return { message: undefined, created: false, isNew: false, ...lifecycle };
-      if (!options.createJob) return { message, created: false, isNew: !existing, ...lifecycle };
+      if (!options.createJob || message.nativeChoice) return { message, created: false, isNew: !existing, ...lifecycle };
       const { job, created } = this.inboundJobLedger.createJobInTransaction(message, now, options.provenance);
       return { message, job, created, isNew: !existing, ...lifecycle };
     };

@@ -61,7 +61,7 @@ export interface SalesProposal {
 /** The status machine. A proposal moves forward only along these edges. */
 export const PROPOSAL_TRANSITIONS: Readonly<Record<ProposalStatus, readonly ProposalStatus[]>> = {
   draft: ['sending', 'cancelled'],
-  sending: ['sent', 'draft', 'cancelled'],
+  sending: ['sent'],
   sent: ['accepted', 'declined', 'expired', 'superseded', 'cancelled'],
   accepted: [],
   declined: [],
@@ -88,7 +88,17 @@ export class InvalidProposalError extends Error {
   constructor(readonly code: string, message: string) { super(message); this.name = 'InvalidProposalError'; }
 }
 
-const CURRENCY = /^[A-Z]{3}$/;
+const CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
+const MAX_ITEMS = 50;
+const MAX_VERSIONS = 50;
+const DIRECT_CHAT = /^\d{5,20}@(?:s\.whatsapp\.net|lid)$/;
+const BRAND = /^[A-Za-z0-9_-]{1,64}$/;
+
+function proposalTime(now: number): void {
+  if (!Number.isSafeInteger(now) || now <= 0 || now > Date.UTC(9999, 11, 31)) {
+    throw new InvalidProposalError('invalid_time', 'Invalid proposal timestamp');
+  }
+}
 
 /** Narrows a driver row to plain fields without asserting a shape the driver did not promise. */
 function asRecord(value: unknown): Record<string, unknown> {
@@ -106,19 +116,33 @@ const isPricingStatus = (value: unknown): value is ProposalPricingStatus =>
 const pricingStatusOf = (items: readonly ProposalItemInput[]): ProposalPricingStatus =>
   items.length > 0 && items.every((item) => typeof item.unitPriceCents === 'number') ? 'priced' : 'unpriced';
 
-const totalOf = (items: readonly ProposalItemInput[]): number => items.reduce((sum, item) => {
-  if (typeof item.unitPriceCents !== 'number') return sum;
-  const gross = item.unitPriceCents * item.quantity;
-  const discount = Math.round(gross * (item.discountPct ?? 0) / 100);
-  return sum + gross - discount;
-}, 0);
+function totalOf(items: readonly ProposalItemInput[]): number {
+  let sum = 0n;
+  const limit = BigInt(Number.MAX_SAFE_INTEGER);
+  for (const item of items) {
+    if (item.unitPriceCents === undefined) continue;
+    const gross = BigInt(item.unitPriceCents) * BigInt(item.quantity);
+    const discount = (gross * BigInt(item.discountPct ?? 0) + 50n) / 100n;
+    if (gross > limit) throw new InvalidProposalError('amount_overflow', 'Proposal line amount exceeds the safe range');
+    sum += gross - discount;
+    if (sum > limit) throw new InvalidProposalError('amount_overflow', 'Proposal total exceeds the safe range');
+  }
+  return Number(sum);
+}
+
+interface ProposalAuthority {
+  verifyDelivery: (claim: Readonly<{ proposalId: string; brandId: string; chatId: string; messageId: string }>) => boolean;
+  verifyDecision: (claim: Readonly<{ proposalId: string; brandId: string; chatId: string; messageId: string; decision: 'accepted' | 'declined' }>) => boolean;
+}
 
 export class ProposalStore {
   private readonly db: Database;
+  private readonly authority?: ProposalAuthority;
 
-  constructor({ dbPath = dataFilePath('salesPipeline') }: { dbPath?: string } = {}) {
+  constructor({ dbPath = dataFilePath('salesPipeline'), authority }: { dbPath?: string; authority?: ProposalAuthority } = {}) {
+    this.authority = authority;
     if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
-    this.db = openDatabase(dbPath);
+    this.db = openDatabase(dbPath, { foreignKeys: true });
     migrateOwnedDatabase(this.db, 'sales.proposals', [
       { version: 1, name: 'proposal-store', up: (db) => {
         db.run(`
@@ -152,13 +176,14 @@ export class ProposalStore {
         db.run(`
           CREATE TABLE IF NOT EXISTS sales_proposal_items (
             id TEXT PRIMARY KEY,
-            proposal_id TEXT NOT NULL,
+            proposal_id TEXT NOT NULL REFERENCES sales_proposals(id) ON DELETE CASCADE,
             position INTEGER NOT NULL,
             sku TEXT,
             description TEXT NOT NULL,
             quantity INTEGER NOT NULL,
             unit_price_cents INTEGER,
-            discount_pct INTEGER
+            discount_pct INTEGER,
+            UNIQUE (proposal_id, position)
           )`);
         db.run('CREATE INDEX IF NOT EXISTS sales_proposals_by_brand ON sales_proposals (brand_id, created_at DESC)');
         db.run('CREATE INDEX IF NOT EXISTS sales_proposals_by_chat ON sales_proposals (brand_id, chat_id, created_at DESC)');
@@ -173,9 +198,17 @@ export class ProposalStore {
     validUntil?: number; now?: number;
   }): SalesProposal {
     const currency = input.currency.trim().toUpperCase();
-    if (!CURRENCY.test(currency)) throw new InvalidProposalError('invalid_currency', 'A proposal needs a three-letter currency');
+    if (!CURRENCIES.has(currency) ||
+        new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits !== 2) {
+      throw new InvalidProposalError('invalid_currency', 'A proposal needs a supported three-letter currency');
+    }
+    if (!BRAND.test(input.brandId) || !DIRECT_CHAT.test(input.chatId)) {
+      throw new InvalidProposalError('invalid_scope', 'A proposal needs a brand and direct recipient');
+    }
     this.validateItems(input.items);
     const now = input.now ?? Date.now();
+    proposalTime(now);
+    if (input.validUntil !== undefined) this.assertValidUntil(input.validUntil, now);
     const year = new Date(now).getUTCFullYear();
     return sqliteTransaction(this.db, 'immediate', () => {
       const counterRow = this.db.query('SELECT last_number FROM sales_proposal_counters WHERE brand_id = ? AND year = ?')
@@ -183,6 +216,7 @@ export class ProposalStore {
       const counter = counterRow === null ? undefined : asRecord(counterRow);
       const last = typeof counter?.last_number === 'number' ? counter.last_number : 0;
       const next = last + 1;
+      if (!Number.isSafeInteger(next) || next < 1) throw new InvalidProposalError('counter_overflow', 'Proposal number exceeds the safe range');
       this.db.run(
         `INSERT INTO sales_proposal_counters (brand_id, year, last_number) VALUES (?, ?, ?)
          ON CONFLICT (brand_id, year) DO UPDATE SET last_number = excluded.last_number`,
@@ -192,7 +226,7 @@ export class ProposalStore {
       const number = `${year}-${String(next).padStart(4, '0')}`;
       this.insertProposal({ id, brandId: input.brandId, chatId: input.chatId, number, year, version: 1,
         status: 'draft', currency, items: input.items, now, ...(input.validUntil !== undefined ? { validUntil: input.validUntil } : {}) });
-      return this.requireProposal(id);
+      return this.requireProposal(input.brandId, id);
     });
   }
 
@@ -201,71 +235,115 @@ export class ProposalStore {
    * customer holding version 1 can see exactly what version 2 changed. An accepted or
    * declined proposal cannot be revised - it is a decision, not a draft.
    */
-  revise(proposalId: string, items: readonly ProposalItemInput[], now = Date.now()): SalesProposal {
+  revise(brandId: string, proposalId: string, items: readonly ProposalItemInput[], now = Date.now()): SalesProposal {
     this.validateItems(items);
-    const current = this.requireProposal(proposalId);
-    if (current.status === 'accepted' || current.status === 'declined') {
-      throw new InvalidProposalError('already_decided', `A ${current.status} proposal cannot be revised`);
-    }
-    if (current.status === 'cancelled' || current.status === 'expired') {
-      throw new InvalidProposalError('closed', `A ${current.status} proposal cannot be revised`);
-    }
+    proposalTime(now);
     return sqliteTransaction(this.db, 'immediate', () => {
-      if (current.status !== 'superseded') {
-        this.db.run("UPDATE sales_proposals SET status = 'superseded', updated_at = ? WHERE id = ?", [now, proposalId]);
+      const current = this.requireCurrentTime(brandId, proposalId, now);
+      if (current.status === 'superseded') throw new InvalidProposalError('stale_version', 'Only the latest proposal can be revised');
+      if (current.status !== 'draft' && current.status !== 'sent') {
+        throw new InvalidProposalError('closed', `A ${current.status} proposal cannot be revised`);
       }
+      if (current.validUntil !== undefined) this.assertValidUntil(current.validUntil, now);
+      if (current.version >= MAX_VERSIONS) throw new InvalidProposalError('version_limit', 'Proposal version limit reached');
+      this.db.run("UPDATE sales_proposals SET status = 'superseded', updated_at = ? WHERE brand_id = ? AND id = ?", [now, brandId, proposalId]);
       const id = randomUUID();
       this.insertProposal({ id, brandId: current.brandId, chatId: current.chatId, number: current.number,
         year: current.year, version: current.version + 1, supersedesId: current.id, status: 'draft',
         currency: current.currency, items, now, ...(current.validUntil !== undefined ? { validUntil: current.validUntil } : {}) });
-      return this.requireProposal(id);
+      return this.requireProposal(brandId, id);
     });
   }
 
-  /** Moves a proposal one legal step. Anything else is refused with the edges that are legal. */
-  transition(proposalId: string, to: ProposalStatus, now = Date.now()): SalesProposal {
-    const current = this.requireProposal(proposalId);
-    if (!PROPOSAL_TRANSITIONS[current.status].includes(to)) {
-      throw new InvalidProposalError('illegal_transition',
-        `A ${current.status} proposal cannot become ${to}; legal next: ${PROPOSAL_TRANSITIONS[current.status].join(', ') || 'none'}`);
-    }
-    // The pricing gate lives here, where every send has to pass, not in the caller.
-    if (to === 'sending' && current.pricingStatus !== 'priced') {
-      throw new InvalidProposalError('unpriced', 'Every line needs a price before a proposal can be sent');
-    }
-    this.db.run('UPDATE sales_proposals SET status = ?, updated_at = ? WHERE id = ?', [to, now, proposalId]);
-    return this.requireProposal(proposalId);
+  transition(brandId: string, proposalId: string, to: ProposalStatus, now = Date.now()): SalesProposal {
+    proposalTime(now);
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const current = this.requireCurrentTime(brandId, proposalId, now);
+      this.assertTransition(current.status, to);
+      if (to === 'sent' || to === 'accepted' || to === 'declined' || to === 'superseded') {
+        throw new InvalidProposalError('specialized_transition', 'This transition requires its dedicated operation');
+      }
+      if (to === 'sending') {
+        if (current.pricingStatus !== 'priced') {
+          throw new InvalidProposalError('unpriced', 'Every line needs a price before a proposal can be sent');
+        }
+        if (current.validUntil !== undefined) this.assertValidUntil(current.validUntil, now);
+        if (!this.authority) throw new InvalidProposalError('delivery_unavailable', 'Proposal delivery is not enabled');
+      }
+      this.db.run('UPDATE sales_proposals SET status = ?, updated_at = ? WHERE brand_id = ? AND id = ?', [to, now, brandId, proposalId]);
+      return this.requireProposal(brandId, proposalId);
+    });
   }
 
-  /** Accepting or declining is only possible from sent, and records when and why. */
-  decide(proposalId: string, decision: 'accepted' | 'declined', reason?: string, now = Date.now()): SalesProposal {
-    const current = this.requireProposal(proposalId);
-    if (current.status !== 'sent') {
-      throw new InvalidProposalError('not_sent', `A proposal can only be decided once it has been sent (it is ${current.status})`);
+  /** For a trusted future delivery adapter, never exposed as an HTTP write. */
+  recordDelivery(brandId: string, proposalId: string, messageId: string, now = Date.now()): SalesProposal {
+    proposalTime(now);
+    if (!/^[A-Za-z0-9._:+/=-]{1,200}$/.test(messageId)) {
+      throw new InvalidProposalError('invalid_receipt', 'A valid provider receipt is required');
     }
-    this.db.run(
-      'UPDATE sales_proposals SET status = ?, decided_at = ?, decision_reason = ?, updated_at = ? WHERE id = ?',
-      [decision, now, reason ? reason.slice(0, 300) : null, now, proposalId]
-    );
-    return this.requireProposal(proposalId);
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const current = this.requireCurrentTime(brandId, proposalId, now);
+      this.assertTransition(current.status, 'sent');
+      if (this.authority?.verifyDelivery({ proposalId, brandId, chatId: current.chatId, messageId }) !== true) {
+        throw new InvalidProposalError('unverified_receipt', 'Proposal delivery was not verified');
+      }
+      this.db.run("UPDATE sales_proposals SET status = 'sent', delivered_message_id = ?, updated_at = ? WHERE brand_id = ? AND id = ?",
+        [messageId, now, brandId, proposalId]);
+      return this.requireProposal(brandId, proposalId);
+    });
   }
 
-  getProposal(proposalId: string): SalesProposal | undefined {
-    const row = this.db.query('SELECT * FROM sales_proposals WHERE id = ?').get(proposalId);
+  /** Future recipient-facing handlers must authenticate and bind the exact proposal version. */
+  decide(brandId: string, proposalId: string, decision: 'accepted' | 'declined', reason?: string, now = Date.now()): SalesProposal {
+    proposalTime(now);
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const current = this.requireCurrentTime(brandId, proposalId, now);
+      if (current.status !== 'sent' || !current.deliveredMessageId) {
+        throw new InvalidProposalError('not_sent', 'A proposal can only be decided once it has been sent and recorded');
+      }
+      if (current.validUntil !== undefined) this.assertValidUntil(current.validUntil, now);
+      if (decision !== 'accepted' && decision !== 'declined') {
+        throw new InvalidProposalError('invalid_decision', 'Invalid proposal decision');
+      }
+      if (this.authority?.verifyDecision({ proposalId, brandId, chatId: current.chatId, messageId: current.deliveredMessageId, decision }) !== true) {
+        throw new InvalidProposalError('unverified_decision', 'Proposal decision was not verified');
+      }
+      this.db.run(
+        'UPDATE sales_proposals SET status = ?, decided_at = ?, decision_reason = ?, updated_at = ? WHERE brand_id = ? AND id = ?',
+        [decision, now, reason?.slice(0, 300) || null, now, brandId, proposalId],
+      );
+      return this.requireProposal(brandId, proposalId);
+    });
+  }
+
+  getProposal(brandId: string, proposalId: string): SalesProposal | undefined {
+    const row = this.db.query('SELECT * FROM sales_proposals WHERE brand_id = ? AND id = ?').get(brandId, proposalId);
     return row ? this.decode(row) : undefined;
   }
 
-  /** The whole chain for one number, oldest version first. */
   versions(brandId: string, number: string): SalesProposal[] {
-    return this.db.query('SELECT * FROM sales_proposals WHERE brand_id = ? AND number = ? ORDER BY version')
-      .all(brandId, number)
+    return this.db.query('SELECT * FROM sales_proposals WHERE brand_id = ? AND number = ? ORDER BY version LIMIT ?')
+      .all(brandId, number, MAX_VERSIONS)
       .map((row) => this.decode(row));
   }
 
-  listProposals(brandId: string, limit = 100): SalesProposal[] {
-    return this.db.query('SELECT * FROM sales_proposals WHERE brand_id = ? ORDER BY created_at DESC, number DESC LIMIT ?')
+  listProposals(brandId: string, limit = 50): SalesProposal[] {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) throw new InvalidProposalError('invalid_limit', 'Invalid proposal list size');
+    return this.db.query('SELECT * FROM sales_proposals WHERE brand_id = ? ORDER BY created_at DESC, number DESC, version DESC LIMIT ?')
       .all(brandId, limit)
       .map((row) => this.decode(row));
+  }
+
+  private assertValidUntil(validUntil: number, now: number): void {
+    proposalTime(validUntil);
+    if (validUntil <= now) throw new InvalidProposalError('expired', 'Proposal validity has expired');
+  }
+
+  private assertTransition(from: ProposalStatus, to: ProposalStatus): void {
+    if (!PROPOSAL_TRANSITIONS[from].includes(to)) {
+      throw new InvalidProposalError('illegal_transition',
+        `A ${from} proposal cannot become ${to}; legal next: ${PROPOSAL_TRANSITIONS[from].join(', ') || 'none'}`);
+    }
   }
 
   close(): void {
@@ -273,9 +351,11 @@ export class ProposalStore {
   }
 
   private validateItems(items: readonly ProposalItemInput[]): void {
-    if (items.length === 0) throw new InvalidProposalError('no_items', 'A proposal needs at least one line');
+    if (items.length === 0 || items.length > MAX_ITEMS) throw new InvalidProposalError('invalid_items', 'A proposal needs at least one line and at most 50');
     for (const item of items) {
-      if (!item.description.trim()) throw new InvalidProposalError('invalid_item', 'Every line needs a description');
+      if (!item.description.trim() || item.description.length > 500 || (item.sku !== undefined && item.sku.length > 120)) {
+        throw new InvalidProposalError('invalid_item', 'Every line needs a bounded description and SKU');
+      }
       if (!Number.isSafeInteger(item.quantity) || item.quantity < 1) {
         throw new InvalidProposalError('invalid_item', 'Every line needs a whole quantity of at least 1');
       }
@@ -317,8 +397,14 @@ export class ProposalStore {
     });
   }
 
-  private requireProposal(proposalId: string): SalesProposal {
-    const proposal = this.getProposal(proposalId);
+  private requireCurrentTime(brandId: string, proposalId: string, now: number): SalesProposal {
+    const proposal = this.requireProposal(brandId, proposalId);
+    if (now < proposal.updatedAt) throw new InvalidProposalError('invalid_time', 'Cannot backdate a proposal change');
+    return proposal;
+  }
+
+  private requireProposal(brandId: string, proposalId: string): SalesProposal {
+    const proposal = this.getProposal(brandId, proposalId);
     if (!proposal) throw new InvalidProposalError('not_found', 'Proposal not found');
     return proposal;
   }

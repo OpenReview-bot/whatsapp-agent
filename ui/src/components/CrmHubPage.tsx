@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { ArrowLeft, Clipboard, Download, KeyRound, Plus, RefreshCw, Search, Tag, Trash2, Upload, Webhook, Workflow, Zap } from 'lucide-react';
 import { crmApi, type ContactStage, type WebhookDeliveryDto } from '../api/crm';
 import { useLocale } from '../locale-context';
+import { IdentityReviewPanel } from './IdentityReviewPanel';
 import { confirmDialog, confirmThen } from './confirm';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { buildAutomationAction, STAGES, type ActionType } from './crm-helpers';
@@ -75,6 +76,7 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [tagInputs, setTagInputs] = useState<Record<string, string>>({});
   const [csvImportOpen, setCsvImportOpen] = useState(false);
+  const [identityReviewOpen, setIdentityReviewOpen] = useState(false);
   const [csvText, setCsvText] = useState('');
   const [qrTitle, setQrTitle] = useState('');
   const [qrShortcut, setQrShortcut] = useState('');
@@ -261,6 +263,12 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
               `Conversations: ${c.statusCounts.open} open · ${c.statusCounts.pending} pending · ${c.statusCounts.resolved} resolved · ${c.awaitingFirstResponse} awaiting first response · median first response ${formatDurationMinutes(c.firstResponse.medianMs)}`,
             )}</output>;
           })()}
+          <div className="crm-actions">
+            <button type="button" className="crm-button" aria-expanded={identityReviewOpen} aria-controls={identityReviewOpen ? 'crm-identity-review' : undefined} onClick={() => setIdentityReviewOpen((open) => !open)}>
+              {identityReviewOpen ? tr('إخفاء مراجعة التكرار', 'Hide duplicate review') : tr('مراجعة جهات الاتصال المحتمل تكرارها', 'Review possible duplicates')}
+            </button>
+          </div>
+          {identityReviewOpen && <IdentityReviewPanel id="crm-identity-review" />}
           {csvImportOpen && <form id="crm-csv-import" className="crm-form" onSubmit={importCsv}><h3>{tr('استيراد جهات الاتصال', 'Import contacts')}</h3><fieldset disabled={busy}><Field wide label={tr('محتوى CSV', 'CSV content')} hint={tr('الأعمدة: رقم الهاتف، الاسم، المرحلة، الوسوم.', 'Columns: phone, name, stage, tags.')}><textarea rows={5} dir="ltr" value={csvText} onChange={e => setCsvText(e.target.value)} placeholder="phone,name,stage,tags" className="crm-mono" required/></Field><div className="crm-actions"><button type="submit" className="crm-button crm-primary" disabled={!csvText.trim()}>{tr('تنفيذ الاستيراد', 'Import contacts')}</button><button type="button" className="crm-button" onClick={() => { setCsvImportOpen(false); setCsvText(''); }}>{tr('إلغاء', 'Cancel')}</button></div></fieldset></form>}
           <div className="crm-filters">
             <Field label={tr('بحث في جهات الاتصال', 'Search contacts')}><div className="crm-search"><Search size={16}/><input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder={tr('الاسم أو الرقم', 'Name or phone')}/></div></Field>

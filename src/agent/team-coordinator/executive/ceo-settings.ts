@@ -4,6 +4,7 @@ import { addColumnIfMissing, migrateOwnedDatabase } from '../../../persistence/s
 import { ExecutivePreferenceStore, OWNER_PREFERENCES_SCHEMA } from './owner-preferences';
 import { isValidTimeZone } from '../../../domain/zoned-time';
 import { CEO_REMINDERS_SCHEMA, CeoReminderStore } from './ceo-reminders';
+import { CEO_PRIORITIES_SCHEMA, CeoPriorityStore, type CeoPriority } from './ceo-priorities';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { isRecord } from '../../../domain/sqlite-values';
@@ -196,6 +197,8 @@ export interface CeoFollowUpThread {
   ceoAckAt: number | null;
   /** #304: the delegation contract, when the CEO stated one. Absent means today's free-text behaviour. */
   contract?: DelegationContract | null;
+  /** #307: the CEO priority this task serves; null when the task is untagged. */
+  priorityId?: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -493,6 +496,8 @@ export class CeoExecutiveSettingsStore {
   /** Things the CEO asked to come back to; the assistant opens the conversation when they are due. */
   readonly reminders: CeoReminderStore;
   readonly preferences: ExecutivePreferenceStore;
+  /** #307: the owner's priorities, which the digest ranks work by. */
+  readonly priorities: CeoPriorityStore;
 
   constructor(dataDir: string) {
     const dbPath = dataFilePath('executive', dataDir);
@@ -530,9 +535,13 @@ export class CeoExecutiveSettingsStore {
       // claim the CEO has since rewritten. Nullable: a thread without a contract has no revision.
       // Numbered 14 because the pending-command contract took 13 on main.
       { version: 14, name: 'completion_claim_revision', up: (db) => this.addCompletionClaimRevisionColumn(db) },
+      // #307: the CEO's short priorities list, and the one priority a task can serve. Nullable: a
+      // task created before this is untagged and ranks exactly as it does today.
+      { version: 15, name: 'ceo_priorities', up: (db) => this.addCeoPriorities(db) },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
     this.reminders = new CeoReminderStore(this.db);
+    this.priorities = new CeoPriorityStore(this.db);
   }
 
   /** A database that never held a roster gets the table here, with the column already in it. */
@@ -559,6 +568,12 @@ export class CeoExecutiveSettingsStore {
     addColumnIfMissing(db, 'ceo_executive_settings', 'last_digest_at', 'last_digest_at INTEGER');
     addColumnIfMissing(db, 'ceo_followup_threads', 'completed_at', 'completed_at INTEGER');
     addColumnIfMissing(db, 'ceo_followup_threads', 'ceo_ack_at', 'ceo_ack_at INTEGER');
+  }
+
+  /** #307: the owner's priorities, and the link from a task to the one it serves. */
+  private addCeoPriorities(db: Database): void {
+    db.exec(CEO_PRIORITIES_SCHEMA);
+    addColumnIfMissing(db, 'ceo_followup_threads', 'priority_id', 'priority_id TEXT');
   }
 
   /** #304: the contract a delegated task carries, as nullable columns so old rows are unchanged. */
@@ -1544,6 +1559,7 @@ export class CeoExecutiveSettingsStore {
       completedAt: typeof row.completed_at === 'number' ? row.completed_at : null,
       ceoAckAt: typeof row.ceo_ack_at === 'number' ? row.ceo_ack_at : null,
       contract: readContract(row),
+      priorityId: typeof row.priority_id === 'string' ? row.priority_id : null,
       completionClaimRevision: typeof row.completion_claim_revision === 'number' ? row.completion_claim_revision : null,
       createdAt: typeof row.created_at === 'number' ? row.created_at : 0,
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
@@ -1603,6 +1619,33 @@ export class CeoExecutiveSettingsStore {
       }).immediate();
     }
     return started;
+  }
+
+  /** #307: the owner's priorities, most important first. */
+  listPriorities(now = Date.now()): CeoPriority[] {
+    return this.priorities.live(now);
+  }
+
+  /**
+   * #307: replaces the owner's priorities in the order given. A task that pointed at a priority the
+   * owner dropped becomes untagged rather than keeping a link to something that no longer exists.
+   */
+  replacePriorities(inputs: readonly { id?: string; title: string; endsAt?: number | null }[], now = Date.now()): CeoPriority[] {
+    const applied = this.priorities.replace(inputs, now);
+    this.db.query('UPDATE ceo_followup_threads SET priority_id = NULL WHERE priority_id IS NOT NULL AND priority_id NOT IN (SELECT id FROM ceo_priorities)').run();
+    return applied;
+  }
+
+  /**
+   * #307: the one priority a task serves, or null to untag it. The task's own timestamps are left
+   * alone: tagging is the owner's filing, not news about the work, so it must not reorder by age.
+   */
+  setThreadPriority(idOrChatId: string, priorityId: string | null): CeoFollowUpThread | undefined {
+    const existing = this.getFollowUpThread(idOrChatId);
+    if (!existing) return undefined;
+    if (priorityId !== null && !this.priorities.get(priorityId)) throw new Error('unknown_priority');
+    this.db.query('UPDATE ceo_followup_threads SET priority_id = ? WHERE id = ?').run(priorityId, existing.id);
+    return this.getFollowUpThread(existing.id);
   }
 
   getFollowUpThread(idOrChatId: string): CeoFollowUpThread | undefined {

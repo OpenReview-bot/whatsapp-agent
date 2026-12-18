@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, test } from 'bun:test';
 import { digestReason, rankDigestItems } from '../src/domain/digest-ranking';
 
 // #307: what needs the CEO first, then what is late or nearly late, then the rest.
@@ -74,5 +74,46 @@ describe('the order of the digest (#307)', () => {
 
   it('returns an empty list for an empty digest', () => {
     expect(rankDigestItems([], { now: NOW })).toEqual([]);
+  });
+});
+
+/** #307: a thread as the ranking sees it, with the priority it serves. */
+function row(id: string, extra: { priorityRank?: number | null; etaAt?: number | null } = {}) {
+  return { id, state: 'pending', etaAt: extra.etaAt ?? null, updatedAt: 1_000, ...extra };
+}
+
+describe('#307 the owner priorities rank work inside a band', () => {
+  test('tagged work comes before untagged work in the same band', () => {
+    const ranked = rankDigestItems([row('untagged'), row('tagged', { priorityRank: 1 })], { now: 5_000 });
+    expect(ranked.map((entry) => entry.task.id)).toEqual(['tagged', 'untagged']);
+  });
+
+  test('the better rank comes first, and the promised time only breaks a tie', () => {
+    const sameBand = rankDigestItems([
+      row('second', { priorityRank: 2 }),
+      row('first', { priorityRank: 1 }),
+    ], { now: 5_000 });
+    expect(sameBand.map((entry) => entry.task.id)).toEqual(['first', 'second']);
+    const tied = rankDigestItems([
+      row('later', { priorityRank: 1, etaAt: 9_000 }),
+      row('sooner', { priorityRank: 1, etaAt: 6_000 }),
+    ], { now: 5_000 });
+    expect(tied.map((entry) => entry.task.id)).toEqual(['sooner', 'later']);
+  });
+
+  test('a decision still outranks the best priority', () => {
+    const ranked = rankDigestItems([
+      row('priority-one', { priorityRank: 1 }),
+      { id: 'decision', state: 'blocked', etaAt: null, updatedAt: 9_000, priorityRank: null },
+    ], { now: 5_000 });
+    expect(ranked.map((entry) => entry.task.id)).toEqual(['decision', 'priority-one']);
+  });
+
+  test('an untagged task with a nearer promise still comes after a tagged one', () => {
+    const ranked = rankDigestItems([
+      row('untagged-soon', { etaAt: 6_000 }),
+      row('tagged-later', { priorityRank: 3, etaAt: 8_000 }),
+    ], { now: 5_000 });
+    expect(ranked.map((entry) => entry.task.id)).toEqual(['tagged-later', 'untagged-soon']);
   });
 });

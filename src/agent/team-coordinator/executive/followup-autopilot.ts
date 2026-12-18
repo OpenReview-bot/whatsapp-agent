@@ -531,9 +531,14 @@ export class FollowUpAutopilot {
 
     // #306: replies kept for the digest show here as the classifier's summary and the agreed time.
     const summaries = this.deps.store.latestReplySummaries();
-    // #307: what needs the CEO first, then what is late or nearly late, then the rest - so a stuck item
-    // is not the one cut at five lines.
-    const rankedOpen = rankDigestItems(open, { now: nowMs }).map((entry) => entry.task);
+    // #307: what needs the CEO first, then what is late or nearly late, then the owner's priorities,
+    // then the rest - so a stuck item is not the one cut at five lines.
+    const prioritiesById = new Map(this.deps.store.listPriorities(nowMs).map((priority) => [priority.id, priority]));
+    const priorityOf = (priorityId: string | null | undefined) => (priorityId ? prioritiesById.get(priorityId) : undefined);
+    const rankedOpen = rankDigestItems(
+      open.map((thread) => Object.assign({}, thread, { priorityRank: priorityOf(thread.priorityId)?.rank ?? null })),
+      { now: nowMs }
+    ).map((entry) => entry.task);
     for (const t of completed) {
       const label = t.employeeName || t.chatId.replace(/@.*/, '');
       const summary = summaries.get(t.taskKey) ?? summaries.get(t.chatId);
@@ -544,7 +549,10 @@ export class FollowUpAutopilot {
       const etaSlot = t.state === 'eta_committed' && t.etaAt !== null ? zonedSlot(t.etaAt, settings.timeZone) : null;
       const eta = etaSlot ? ` · ⏱️ ${etaSlot.dateKey === dateKey ? etaSlot.hhmm : `${etaSlot.dateKey} ${etaSlot.hhmm}`}` : '';
       const summary = summaries.get(t.taskKey) ?? summaries.get(t.chatId);
-      const latest = `${eta}${summary ? ` · ${summary}` : ''}`;
+      // #307: the line says which priority the work serves, so its place in the list is explained.
+      const priority = priorityOf(t.priorityId);
+      const goal = priority ? ` · 🎯 ${priority.title}` : '';
+      const latest = `${eta}${goal}${summary ? ` · ${summary}` : ''}`;
       if (t.state === 'awaiting_verification') {
         if (!t.completionClaimRef || t.ceoChatId !== `${settings.ceoPhone}@s.whatsapp.net`) continue;
         blocked.push(`• ${label}: ${t.taskSummary}${latest}\n${verificationInstructions(settings.messageLocale, t.completionClaimRef)}`);

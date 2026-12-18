@@ -116,12 +116,12 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
  return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,proposals,salesAgent,documents,registry,operator,planner,webScout,registerSheet,
-  close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();taskEngine.close();}
+  close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();proposals.close();taskEngine.close();}
  };
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;
 
-export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine, token:string) {
+export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine, token:string, proposalBrand?: string) {
  const auth=async(c:Context,next:Next)=>{
   if(isAppOwnerSession(app,c)||isAppLocalOwner(app)){await next();return undefined;}
   if(!token){
@@ -324,6 +324,14 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
   pipeline:capabilities.salesPipeline,
   salesAgent:capabilities.salesAgent,
   orders:capabilities.salesOrders,
-  proposals:capabilities.proposals
+  proposals: proposalBrand && validBrand(proposalBrand) ? {
+   store: capabilities.proposals,
+   brandId: proposalBrand,
+   owner: (c: Context) => {
+    if (isAppOwnerSession(app, c)) return true;
+    const provided = c.req.header('x-agent-owner-token');
+    return Boolean(token && provided && timingSafeEqual(digest(provided), digest(token)));
+   }
+  } : undefined
  });
 }

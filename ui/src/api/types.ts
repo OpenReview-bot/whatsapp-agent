@@ -1,3 +1,5 @@
+import type { NativeChoiceReceipt } from '../../../src/domain/interactive-message';
+
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
 /** #292: when the assistant may speak in a group; absent on groups stored before the rule existed. */
 export type GroupPolicy = 'all' | 'assist' | 'mentions_only' | 'off';
@@ -29,6 +31,7 @@ export interface ChatMessage {
   deliveryState?: 'queued' | 'attempting' | 'uncertain' | 'failed';
   lastAttemptAt?: number;
   nativeMessageId?: string;
+  nativeChoice?: NativeChoiceReceipt;
 }
 
 /** #419: conversation lifecycle status, independent of agentMode. */

@@ -149,7 +149,53 @@ async function crmJson<T>(
   return body;
 }
 
+export interface IdentityReviewCandidate {
+  id: string;
+  firstJid: string;
+  secondJid: string;
+  reason: 'matching_display_name' | 'import_overlap' | 'transport_candidate';
+  createdAt: number;
+  candidateOnly: true;
+}
+
+export interface IdentityReviewPage {
+  reviews: IdentityReviewCandidate[];
+  nextCursor: string | null;
+}
+
+const REVIEW_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const REVIEW_CURSOR = /^\d{1,16}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const REVIEW_JID = /^\d{5,20}@(?:s\.whatsapp\.net|lid)$/;
+const REVIEW_PAGE_SIZE = 25;
+
+function isReviewCandidate(value: unknown): value is IdentityReviewCandidate {
+  return record(value) && Object.keys(value).length === 6 &&
+    typeof value.id === 'string' && REVIEW_ID.test(value.id) &&
+    typeof value.firstJid === 'string' && REVIEW_JID.test(value.firstJid) &&
+    typeof value.secondJid === 'string' && REVIEW_JID.test(value.secondJid) && value.secondJid !== value.firstJid &&
+    (value.reason === 'matching_display_name' || value.reason === 'import_overlap' || value.reason === 'transport_candidate') &&
+    typeof value.createdAt === 'number' && Number.isSafeInteger(value.createdAt) && value.createdAt >= 0 &&
+    value.candidateOnly === true;
+}
+
+function isReviewPage(value: unknown): value is IdentityReviewPage {
+  return record(value) && Object.keys(value).length === 2 &&
+    Array.isArray(value.reviews) && value.reviews.length <= REVIEW_PAGE_SIZE && value.reviews.every(isReviewCandidate) &&
+    (value.nextCursor === null || (typeof value.nextCursor === 'string' && REVIEW_CURSOR.test(value.nextCursor)));
+}
+
 export const crmApi = {
+  listIdentityReviews: async (options: { after?: string; signal?: AbortSignal } = {}) => {
+    const query = new URLSearchParams({ limit: String(REVIEW_PAGE_SIZE) });
+    if (options.after) {
+      if (!REVIEW_CURSOR.test(options.after)) throw new ApiError('Invalid identity review cursor', 400);
+      query.set('after', options.after);
+    }
+    return crmJson(`/api/crm/identity-reviews?${query}`, isReviewPage, {
+      method: 'GET', redirect: 'error', signal: options.signal,
+    });
+  },
+
   getOverview: () =>
     crmJson(
       '/api/crm/overview',

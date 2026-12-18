@@ -22,15 +22,15 @@ export function decideProposal(
   deps: { proposals: Pick<ProposalStore, 'getProposal' | 'decide'>; pipeline?: Pick<SalesPipelineStore, 'confirmWon'> },
   input: { brandId: string; proposalId: string; decision: 'accepted' | 'declined'; reason?: string; now?: number }
 ): ProposalDecisionResult {
-  const existing = deps.proposals.getProposal(input.proposalId);
-  if (!existing || existing.brandId !== input.brandId) {
+  const existing = deps.proposals.getProposal(input.brandId, input.proposalId);
+  if (!existing) {
     throw new ProposalDecisionError('not_found', 'Proposal not found');
   }
   if (existing.status !== 'sent') {
     // A decision is only possible on what the customer actually received.
     throw new ProposalDecisionError('not_sent', `A proposal can only be decided once it has been sent (it is ${existing.status})`);
   }
-  const proposal = deps.proposals.decide(input.proposalId, input.decision, input.reason, input.now);
+  const proposal = deps.proposals.decide(input.brandId, input.proposalId, input.decision, input.reason, input.now);
   if (input.decision === 'declined') return { proposal, dealWon: false };
   if (!deps.pipeline) return { proposal, dealWon: false, dealNote: 'no pipeline configured' };
   try {

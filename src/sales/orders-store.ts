@@ -14,6 +14,10 @@ import { openDatabase } from '../persistence/sqlite/datastore';
 import { sqliteTransaction } from '../domain/sqlite-values';
 import { dataFilePath } from '../persistence/sqlite/data-files';
 import {
+  CAPTURED_PAYMENT_EVENT, PAYMENT_PREVIEW_LIMIT, PAYMENT_PREVIEW_WINDOW_MS,
+  summarizePaymentRows, type PaymentEvidencePreview,
+} from './payment-evidence';
+import {
   isSalesOrderStatus,
   type SalesOrder,
   type SalesOrderItem,
@@ -208,6 +212,11 @@ export class SalesOrdersStore {
         db.run(`CREATE TRIGGER IF NOT EXISTS store_order_event_erased AFTER DELETE ON store_webhook_events
           BEGIN INSERT OR IGNORE INTO store_erased_order_keys (order_key) VALUES (OLD.order_key); END`);
       } },
+      { version: 2, name: 'payment-preview-event-lookup', up: (db) => {
+        db.run(`CREATE INDEX IF NOT EXISTS idx_payment_preview_events
+          ON store_webhook_events(brand_id, provider, event_type, status, received_at DESC, id DESC)`);
+        db.run('CREATE INDEX IF NOT EXISTS idx_sales_orders_brand_order_key ON sales_orders(brand_id, provider, order_key)');
+      } },
     ]);
     const key = this.db.query<{ secret: string }, []>('SELECT secret FROM store_order_privacy_key WHERE singleton = 1').get();
     if (!key) throw new Error('Store order privacy key missing');
@@ -380,6 +389,37 @@ export class SalesOrdersStore {
       `SELECT * FROM sales_orders WHERE ${conditions.join(' AND ')} ORDER BY updated_at DESC LIMIT ?`
     ).all(...params, bounded);
     return rows.map(mapOrder);
+  }
+
+  paymentEvidencePreview(brandId: string, now = Date.now()): PaymentEvidencePreview {
+    if (!brandId.trim() || !Number.isSafeInteger(now) || now < 0) throw new TypeError('Invalid payment preview scope');
+    interface EvidenceRow {
+      orderKey: string; at: number | null; linked: number;
+      amount: number; currency: string; orderAmount: number; orderCurrency: string;
+    }
+    const cutoff = now - PAYMENT_PREVIEW_WINDOW_MS;
+    const rows = this.db.query<EvidenceRow, [string, string, number, number, number]>(
+      `WITH recent AS (
+         SELECT brand_id, order_key,
+           CASE WHEN json_valid(payload_json) THEN payload_json ELSE '{}' END AS safe_payload
+         FROM store_webhook_events
+         WHERE brand_id=? AND provider='generic' AND event_type=? AND status='processed'
+           AND received_at BETWEEN ? AND ?
+         ORDER BY received_at DESC,id DESC LIMIT ?
+       )
+       SELECT r.order_key AS orderKey, json_extract(r.safe_payload,'$.capturedPaymentAtMs') AS at,
+         (o.chat_id IS NOT NULL AND o.parked=0) AS linked,
+         json_extract(r.safe_payload,'$.total_cents') AS amount, json_extract(r.safe_payload,'$.currency') AS currency,
+         o.total_cents AS orderAmount, o.currency AS orderCurrency
+       FROM recent r LEFT JOIN sales_orders o
+         ON o.brand_id=r.brand_id AND o.provider='generic' AND o.order_key=r.order_key
+         AND o.status IN ('paid','fulfilled','shipped','delivered')`,
+    ).all(brandId, CAPTURED_PAYMENT_EVENT, cutoff, now, PAYMENT_PREVIEW_LIMIT + 1);
+    const eligible = rows.slice(0, PAYMENT_PREVIEW_LIMIT).flatMap((row) =>
+      typeof row.at === 'number' && Number.isSafeInteger(row.at) && row.at > cutoff && row.at <= now
+      && typeof row.orderAmount === 'number'
+        ? [{ ...row, at: row.at, linked: row.linked === 1 }] : []);
+    return summarizePaymentRows(eligible, rows.length > PAYMENT_PREVIEW_LIMIT);
   }
 
   latestOrderForChat(brandId: string, chatId: string): SalesOrder | null {

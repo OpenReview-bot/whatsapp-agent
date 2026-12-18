@@ -43,8 +43,8 @@ describe('#462 fill-from-conversation', () => {
       expect(result.suggestions[0]).toMatchObject({ value: 250_000, target: { kind: 'item_price' } });
       expect(result.rejected).toEqual([]);
       // The suggestion never writes: the stored proposal is unchanged.
-      expect(s.getProposal(draft.id)?.items.find((item) => item.id === unpriced?.id)?.unitPriceCents).toBeUndefined();
-      expect(s.getProposal(draft.id)?.pricingStatus).toBe('unpriced');
+      expect(s.getProposal('brand-1', draft.id)?.items.find((item) => item.id === unpriced?.id)?.unitPriceCents).toBeUndefined();
+      expect(s.getProposal('brand-1', draft.id)?.pricingStatus).toBe('unpriced');
     } finally {
       s.close();
     }
