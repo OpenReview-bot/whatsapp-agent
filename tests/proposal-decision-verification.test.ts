@@ -30,7 +30,7 @@ function storeWith(
 
 /** A proposal that has been sent and whose delivery is recorded, so only the decision is in question. */
 function sentProposal(store: ProposalStore) {
-  const draft = store.createDraft({ brandId: BRAND, chatId: CHAT, currency: 'EGP', items: priced(), now: Date.UTC(2026, 11, 17) });
+  const draft = store.createDraft({ brandId: BRAND, chatId: CHAT, currency: 'EGP', items: priced(), now: Date.now() });
   store.transition(BRAND, draft.id, 'sending');
   return store.recordDelivery(BRAND, draft.id, DELIVERED);
 }
@@ -78,7 +78,7 @@ describe('#462 a proposal decision is only recorded when it is verified', () => 
   test('a store built without an authority cannot even record a delivery, so no decision is reachable', () => {
     const store = new ProposalStore({ dbPath: ':memory:' });
     try {
-      const draft = store.createDraft({ brandId: BRAND, chatId: CHAT, currency: 'EGP', items: priced(), now: Date.UTC(2026, 11, 17) });
+      const draft = store.createDraft({ brandId: BRAND, chatId: CHAT, currency: 'EGP', items: priced(), now: Date.now() });
       // A store with no authority cannot put a proposal on the wire at all, so there is nothing a
       // decision could ever be checked against and no path to a recorded acceptance.
       expect(() => store.transition(BRAND, draft.id, 'sending')).toThrow(/not enabled/);
@@ -105,7 +105,7 @@ describe('#462 a proposal decision is only recorded when it is verified', () => 
   test('a delivery the authority does not confirm is refused, and the proposal never reaches sent', () => {
     const store = storeWith(() => true, () => false);
     try {
-      const draft = store.createDraft({ brandId: BRAND, chatId: CHAT, currency: 'EGP', items: priced(), now: Date.UTC(2026, 11, 17) });
+      const draft = store.createDraft({ brandId: BRAND, chatId: CHAT, currency: 'EGP', items: priced(), now: Date.now() });
       store.transition(BRAND, draft.id, 'sending');
       expect(() => store.recordDelivery(BRAND, draft.id, DELIVERED)).toThrow(/not verified/);
       // Still sending: a delivery nobody confirmed must not make the proposal decidable.
