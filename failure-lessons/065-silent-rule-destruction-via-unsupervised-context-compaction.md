@@ -3,7 +3,7 @@
 ## Context
 Reflective agent memory, rule consolidation, and workbook governance (`src/domain/learning-memory.ts`, `src/ai/reflection-engine.ts`, `ui/src/components/SettingsModal.tsx`). Tracked in PR #351, #354 and Issue #319.
 
-Additional evidence: #351 made compaction an owner-approved proposal after it overwrote enforced rules, and #354 added the settings surface that shows which rules a pending merge would remove or reword.
+Additional evidence: #351 `160a5d9d` made compaction an owner-approved proposal after the workbook job asked the model for `5-8 guardrails` and overwrote the owner's enforced rules with the result, and #354 `9cf36307` added the settings surface (`ui/src/api/client.ts`, `ui/src/api/response-contracts.ts`) that shows which rules a pending merge would remove or reword.
 
 ## What happened
 Under FL-004, the system implemented context window protection by compacting `workbook.md` whenever the total token count exceeded 2,500 tokens. However, the compaction worker invoked an LLM to distill the entire workbook into "5-8 general guardrails" and **automatically and destructively overwrote the owner's active business rules** in PostgreSQL and disk. To compound the failure, the RSI ledger recorded the mutation as `authorizedByHuman: true`. Because accumulated failure logs were never pruned, workbooks quickly exceeded 2,500 tokens, causing crucial, concrete business policies (e.g. *"10% discount max on Gold package"*, *"75 EGP delivery fee to Alexandria"*) to be completely wiped out without any human notification or confirmation.

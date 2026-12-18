@@ -12,7 +12,7 @@
 1. **Headless Subprocess Hang:** Running `qlty check` in automated agent turns or CI environments causes processes to freeze indefinitely when unformatted files exist. The CLI displays an interactive prompt (`? Format these files? [Yes/no] ›`) waiting on stdin, causing background task timeouts.
 2. **Scanner Bloat & Heavy Runtime Installation:** Running `qlty init` without project-specific exclusions causes Qlty to scan external agent skills (`.agents/skills/`), test fixture directories, and third-party tools. It triggers multi-minute downloads of Java 25 (for `radarlint-python`), Python 3.11, and emits 37+ false positive linter issues on files that are not part of core application code.
 
-Additional evidence: #122 made `qlty check --all --no-formatters` a blocking CI gate without `continue-on-error`, and #126 skipped markdownlint MD013 and MD012 so generated release changelogs stop blocking CI.
+Additional evidence: #122 `a8e13dcb` made `qlty check --all --no-formatters` a blocking CI gate without `continue-on-error`, and #126 `f30efacb` skipped markdownlint MD013 and MD012 for generated release changelogs so automation output stops blocking CI.
 
 ## 2. Root Cause Analysis
 - **Interactive Formatter Default:** By default, Qlty couples linting and formatting into the `check` command. In a non-interactive shell without `--no-formatters`, it prompts the operator interactively.

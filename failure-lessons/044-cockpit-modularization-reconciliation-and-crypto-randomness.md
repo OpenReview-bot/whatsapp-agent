@@ -3,7 +3,7 @@
 ## Context
 Reconciling PR #106 (`feat/interactive-funnel-and-cockpit-modularization`) with `main` after WA-020, WA-024, and WA-026 landed, and resolving 3 CodeQL `Insecure randomness` alerts.
 
-Additional evidence: #44 corrected the TypeSafe System One routing contract on top of an already merged #43, and #45 made the Baileys postinstall patch verifiable and all-or-nothing after it reported success without changing the file.
+Additional evidence: #44 `81dd4e87` corrected the TypeSafe System One routing contract on top of an already merged #43, and #45 `f12b1af2` made the Baileys postinstall patch verifiable and all-or-nothing after it reported success without changing the file.
 
 ## What happened
 1. PR #106 refactored `ui/src/App.tsx` into a thin lazy-loaded router delegating the cockpit to `ui/src/components/DashboardCockpit.tsx`. Meanwhile, `main` landed WA-020 (`ChatRequestCoordinator`), WA-024 (`reactionsEnabled` capability gating), and WA-026 (`DashboardSync` freshness banner) directly in `ui/src/App.tsx`, creating large merge conflicts.

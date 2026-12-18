@@ -15,7 +15,7 @@ Running `react-doctor` on `ui/` revealed 47 latent defects. The most critical de
 3. Unnecessary $O(N)$ lookup algorithms inside hot list rendering paths (`pendingDraftChatIds.includes(chat.id)`).
 4. Handler-only state triggers causing redundant render cycles.
 
-Additional evidence: #111 bounded SSE subscribers and pending writes and closed streams deterministically after `void stream.writeSSE(...)` accumulated unbounded backpressure for a slow client.
+Additional evidence: #111 bounded SSE subscribers and pending writes and closed streams deterministically after `void stream.writeSSE(...)` accumulated unbounded backpressure for a slow client, and the route's day-long `stream.sleep(86400000)` that a plain `setTimeout` never interrupts.
 
 ## 2. Root Cause Analysis
 - **Implicit Happy-Path Transport Calls:** Developers often assume `fetch()` throws on HTTP error status codes (400, 401, 500). In reality, `fetch()` resolves successfully on any HTTP response; only network failures reject the promise. Consuming `await res.json()` unconditionally causes cryptic errors.

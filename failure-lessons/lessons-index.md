@@ -90,6 +90,9 @@
 | FL-084 | [Two Reply Engines Answering the Same Inbound Turn](084-duplicate-reply-engines-per-inbound-turn.md) | Agent / Turn Ownership & Reply Concurrency | Confirmed root cause | Check | `src/index.ts`, `src/agent/automation-standdown.ts` |
 | FL-085 | [Advertised Capability With Nothing Behind It](085-capability-truthfulness-without-behavior.md) | Governance / Capability Truthfulness | Confirmed root cause | Check | `src/agent/capability-contract.ts`, `src/agent/capabilities-api.ts` |
 | FL-086 | [Polynomial Regex Backtracking in the Message Splitter](086-polynomial-regex-backtracking-in-text-splitting.md) | AppSec / ReDoS (CWE-1333) | Confirmed root cause | Check | `src/domain/message-splitter.ts` |
+| FL-087 | [Unredacted Customer Text and Identifiers in Runtime Logs](087-unredacted-pii-in-runtime-logs.md) | AppSec / Privacy & Log Hygiene | Confirmed root cause | Check | `src/observability/safe-log.ts` |
+| FL-088 | [Consent Accepted as an Assertion Instead of Verified Evidence](088-asserted-consent-without-verified-evidence.md) | Authorization / Consent Evidence & Identity Binding | Confirmed root cause | Check | `src/agent/team-coordinator/executive/enrollment.ts` |
+| FL-089 | [Customer-Facing Copy Hardcoded to One Locale](089-customer-copy-hardcoded-to-one-locale.md) | Product / Localisation & Fallback Copy | Confirmed root cause | Check | `src/agent/autonomous-operator.ts` |
 
 ---
 
@@ -186,3 +189,6 @@
 82. **Single Reply Owner Invariant (FL-084)**: One engine owns a turn's reply; once any engine sends for an inbound message, every other engine stands down and records the structured reason.
 83. **Capability Truthfulness Invariant (FL-085)**: Capability availability is derived from the dependency each capability needs, never from a constant, a component's presence or a stub, and unsupported input surfaces as a reasoned event.
 84. **Linear Text Matching Invariant (FL-086)**: No backtracking regex may run over inbound text; text splitting is a single-pass scan covered by a long-input timing regression.
+85. **Log Hygiene Invariant (FL-087)**: A logger never receives a raw identifier or raw customer text; identifiers are salted digests (unpredictable random secret salt of at least 16 characters) and callers using `logEvent` must omit arbitrary customer text and provider prose rather than relying on regex redaction.
+86. **Consent Evidence Invariant (FL-088)**: Consent is a record resolved by a trusted adapter and bound to a specific contact and identity version; a caller-supplied assertion is never sufficient and a grant whose identity moved is invalid.
+87. **Localised Fallback Invariant (FL-089)**: No customer-facing string may be a literal in control flow; executive replies resolve through a declared workspace locale, while deterministic operator fallbacks route through `say(arabic, english)` script-based selection.

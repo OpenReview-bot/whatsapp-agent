@@ -21,7 +21,7 @@ An automated design quality and anti-slop audit (`impeccable detect http://local
 
 ---
 
-Additional evidence: #65 fixed five axe-core WCAG violations found by an automated pass over the built UI, and #20 hardened contrast and header actions from 320px upward.
+Additional evidence: #65 fixed five axe-core WCAG violations found by an automated pass over the built UI, #20 `0e1c19bf` hardened contrast and header actions from 320px upward, and #2 `abb63ad1` compacted the workspace while keeping live receipts.
 
 ## 2. Root Cause Analysis
 

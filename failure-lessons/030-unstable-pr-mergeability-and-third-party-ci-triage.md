@@ -13,7 +13,7 @@ When triaging Pull Request #9, GitHub reported "1/4 checks failing" with `mergeS
 `Deployment has failed — run this Vercel CLI command: npx vercel inspect dpl_HYhzSnAjLAdeouH7sAtfsSLSYJNC --logs`.
 Agents commonly get stuck attempting to repair third-party infrastructure configurations, or mistakenly report that the PR is blocked and cannot be merged.
 
-Additional evidence: #311 and #336 were the follow-ups that reconciled documentation with the merge tip rather than re-running the same triage.
+Additional evidence: #311 `65932775` and #336 `bdd51bdc` were the follow-ups that reconciled documentation with the merge tip rather than re-running the same triage, which is the outcome this lesson asks for.
 
 ## 2. Root Cause Analysis
 - **`UNSTABLE` Semantic Meaning in GitHub API:** In GitHub Actions and the Pull Request API, `mergeStateStatus: "UNSTABLE"` simply indicates that at least one commit status check returned failure. It does *not* mean the branch has merge conflicts or that required branch protections are failing.

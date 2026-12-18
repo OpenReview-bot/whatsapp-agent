@@ -11,7 +11,7 @@
 ## 1. Context
 Unit tests in `tests/reflection-learning.test.ts` test the `scrubCredentials` function to ensure that raw API keys (OpenAI, Gemini, Anthropic), passwords, and OTPs are correctly sanitized before persistence.
 
-Additional evidence: #237 removed credential-shaped examples from tracked documentation that the static scanner matched.
+Additional evidence: #237 `98efb02b` removed three generic-api-key matches from tracked documentation (an idempotency example, a historical scanner quote and an intentionally bad credential sample) rather than excluding the files from the scanner.
 
 ## 2. What Happened
 A unit test fixture used a static literal string starting with `sk-live-...` to verify that `scrubCredentials` replaces it with `[REDACTED_CREDENTIAL]`. When staging the commit, the pre-commit hook executed Bug Killer's security scanner (`bk security scan --staged --fail-on high`), which blocked the commit citing `[High] BK-AI-SEC-001`.

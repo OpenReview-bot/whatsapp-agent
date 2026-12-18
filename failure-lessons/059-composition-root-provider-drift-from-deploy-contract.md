@@ -4,6 +4,8 @@
 
 Gemini model calls in `src/index.ts`, `src/cli.ts` and `src/mcp/cli.ts`, and the documented Docker deployment (`Dockerfile`, `docker-compose.yml`, `DEPLOYMENT.md`). Tracked as issue #241 (WA-AUDIT-01).
 
+Additional evidence: #55 unified the duplicated funnel bootstrap into one factory after `src/index.ts` and `src/server/api.ts` each carried a copy, and #273 `b3fee3f0` resolved the Gemini credential provider from configuration after a documented Docker start reported healthy with no working model client.
+
 ## Observable symptom
 
 A container started exactly as documented, with a valid `GEMINI_API_KEY`, reported a healthy `/health` but every model call failed with `Vertex AI authentication failed`.

@@ -3,7 +3,7 @@
 ## Context
 Full-stack automated testing execution, developer velocity feedback loops, and multi-core CPU hardware thread saturation across Bun backend tests (`bun test --parallel`), UI SSR tests (`node --test --test-concurrency=true`), Python media workers (`pytest -n auto --dist=loadscope`), and sub-packages (`scripts/test-parallel.ts`, `package.json`, `ui/package.json`). Tracked in PR #380 and Issue #274.
 
-Additional evidence: #394 added the universal multi-core parallel test orchestrator behind `bun run test:all`.
+Additional evidence: #394 `eeae97cf` added the universal multi-core orchestrator behind `bun run test:all`; in CI, `ci.yml` runs backend and UI suites separately and `build.yml` runs backend tests with coverage rather than invoking `bun run test:all`.
 
 ## What happened
 As the repository grew to over 2,400+ unit and integration tests across 265 test files, running test suites using default serial execution commands (`bun test`) severely throttled engineering velocity. On modern developer workstations with multi-core processors (e.g. 10+ cores on Apple Silicon or Linux workstations), single-threaded execution utilized less than 10% of available CPU capacity, resulting in test run durations exceeding several minutes. Furthermore, UI tests in `ui/package.json` had hardcoded concurrency flags (`--test-concurrency=10`), which failed to dynamically adapt to host machines with varying core counts (either oversubscribing low-core CI nodes or starving high-core developer machines).

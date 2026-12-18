@@ -3,7 +3,7 @@
 ## Context
 Inbound message webhook ingestion, queue scheduling, and group chat reply behavior (`src/agent/group-reply-gate.ts`, `src/agent/conversation-coordinator.ts`, `src/server/api.ts`). Tracked in PR #370 and Issue #292.
 
-Additional evidence: #370 added a per-group rule evaluated before any model runs, and #376 held sensitive group replies (a correction, taking a side) for the owner as a draft.
+Additional evidence: #370 `10d87290` added `src/agent/group-chime-in-gate.ts`, a per-group rule evaluated before any model runs, and #376 `8b903962` held sensitive group replies (a correction, taking a side) for the owner as a draft instead of posting them.
 
 ## What happened
 Whenever the connected WhatsApp account belonged to a group chat (family group, community group, vendor channel), every single incoming message from any participant automatically created an inbound background job, fetched conversation context, and triggered a full LLM autopilot turn. The only mechanism controlling group replies was a single prompt suggestion asking the model whether it should speak or stay quiet. In active groups with hundreds of daily messages, the agent consumed thousands of LLM API calls and frequently interjected unprompted or interrupted human conversations.

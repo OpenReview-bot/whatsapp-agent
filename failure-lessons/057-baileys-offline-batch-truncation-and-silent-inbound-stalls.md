@@ -4,7 +4,7 @@
 
 Baileys v7 (`@whiskeysockets/baileys@^7.0.0-rc14`) WhatsApp socket transport (`src/transport/whatsapp-socket.ts` and `patch-baileys.mjs`) running in `whatsapp-agent` with accumulated offline notifications (`count > 100`, e.g., 435 items).
 
-Additional evidence: #188 drained the full `offline_preview` count in `patch-baileys.mjs` (`Math.max(100, count)`) instead of capping at 100, after the capped drain stalled real-time inbound delivery.
+Additional evidence: #188 `4a789ba1` drained the full `offline_preview` count in `patch-baileys.mjs` (`Math.max(100, count)`) instead of capping at 100, and kept Baileys Pino logging at `warn`, after the capped drain stalled real-time inbound delivery.
 
 ## What happened
 

@@ -19,6 +19,8 @@ at /Users/mamdouhaboammar/Documents/M-Research/whatsapp-agent/skills/unslop-pref
 ```
 While the WhatsApp Agent's native test suite had 142 passing tests, the foreign tests inside `skills/unslop-preflight/tests/` failed because they expected to run inside their own standalone package directory with specialized environment configurations.
 
+Additional evidence: #337 `07a92eac` is the same contamination seen from the other side: a UI test left `globalThis.window` replaced, and the fix only became redundant once #310 had kept `ui/**` out of the root run.
+
 ## 2. Root Cause Analysis (Fact vs Hypothesis)
 - **Recursive Monorepo Test Discovery:**
   By default, `bun test` recursively scans all directories starting from the working directory root for files matching `*.test.{js,ts,jsx,tsx}` or `*.spec.{js,ts,jsx,tsx}`.

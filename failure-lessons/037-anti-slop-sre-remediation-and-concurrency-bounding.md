@@ -11,7 +11,7 @@ During a codebase-wide forensic audit against `/anti-slop-engineering` and Googl
 7. **Modal Dismissal Duplication (DRY / SRE-03)**: Duplicate `Escape` key and click-outside listeners across modals.
 8. **Deep Cyclomatic Nesting (KISS / SRE-01)**: PPTX/XLSX text extraction in Python workers nested up to 6 levels deep.
 
-Additional evidence: #102 serialized the Baileys lifecycle with a bounded reconnect budget, #103 made the provider circuit breaker, lanes and deadlines observable, #105 bounded caches on every insert path, and #107 applied streaming byte caps and MIME sniffing to media downloads instead of trusting the declared `fileLength`.
+Additional evidence: #102 serialized the Baileys lifecycle with a bounded reconnect budget, #103 made the provider circuit breaker, lanes and deadlines observable after `circuitBreakerThreshold` had no effect on synthetic 429s, #105 bounded caches on every insert path because bounds applied to inbound inserts only, #107 applied streaming byte caps and MIME sniffing because the audio path trusted the declared `fileLength`, and #109 bounded webhook bodies (see FL-072). #298 `0c65521e` is the same rule on an error path: a daily digest that could not be sent crashed the server instead of failing the one task.
 
 ## Root Cause Analysis
 - **Silent Catch Blocks**: Implemented as quick band-aids to avoid crashing the event loop, masking genuine SQLite failures and malformed customer payload bugs.

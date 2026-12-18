@@ -3,7 +3,7 @@
 ## Context
 Autopilot moderation policy evaluation and intent-to-action routing (`src/ai/policy-evaluator.ts`, `src/ai/moderator-agent.ts`). Tracked in PR #353 and Issue #317.
 
-Additional evidence: #377 stopped the saved policy default from releasing a reply the moderator had already held, which is the same inverted-default shape one layer above intent mapping.
+Additional evidence: #377 `c43f3619` stopped the saved policy default from releasing a reply the moderator had already held, which is the same inverted-default shape one layer above intent mapping, in `src/domain/permission-engine.ts`.
 
 ## What happened
 The policy engine that determines whether to auto-send an AI response or hold it for human review (`reply` vs. `draft`) mapped intent strings to policy actions. However, the system prompt offered a limited vocabulary (`greeting | general_faq | casual_chat | sensitive_inquiry | spam | other`), while the permission table expected domain intents like `financial_transaction`. More critically, **any intent without an explicit match fell through to `defaultAction: 'reply'`**.
