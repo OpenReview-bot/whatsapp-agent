@@ -699,6 +699,33 @@ export class EgressProxyAgent extends HttpsAgent {
       onError?: (err: Error) => void;
     },
   ): boolean {
+    try {
+      return this.dispatchInner(options, handler);
+    } catch (err) {
+      // A synchronous throw here can leave fetch pending forever; the
+      // dispatcher contract reports failures through onError instead.
+      handler.onError?.(err instanceof Error ? err : proxyError(this.config, 'proxy dispatch failed'));
+      return true;
+    }
+  }
+
+  private dispatchInner(
+    options: {
+      origin: string | URL;
+      path?: string;
+      method?: string;
+      headers?: Record<string, string> | string[];
+      body?: string | Buffer | Uint8Array | AsyncIterable<Uint8Array> | null;
+      signal?: AbortSignal;
+    },
+    handler: {
+      onConnect?: (abort: () => void) => void;
+      onHeaders?: (statusCode: number, rawHeaders: string[], resume: () => void, statusText: string) => boolean;
+      onData?: (chunk: Buffer) => boolean;
+      onComplete?: (trailers: string[]) => void;
+      onError?: (err: Error) => void;
+    },
+  ): boolean {
     const origin = typeof options.origin === 'string' ? new URL(options.origin) : options.origin;
     const isHttps = origin.protocol === 'https:';
     const headers: Record<string, string> = {};

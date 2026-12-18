@@ -568,7 +568,10 @@ describe('egress proxy agent wiring (#494)', () => {
       // 127.0.0.2, not 127.0.0.1: Bun fetch bypasses proxies for
       // loopback names (production media hosts are public, so the
       // proxy applies there exactly as it does here).
-      const res = await fetch(`http://127.0.0.2:${targetPort}/media`, egressProxyFetchOptions(agent, config));
+      const res = await fetch(`http://127.0.0.2:${targetPort}/media`, {
+        ...egressProxyFetchOptions(agent, config),
+        signal: AbortSignal.timeout(10_000),
+      });
       expect(await res.text()).toBe('fetched-via-proxy');
       expect(proxy.connects).toEqual([`127.0.0.2:${targetPort}`]);
     } finally {
