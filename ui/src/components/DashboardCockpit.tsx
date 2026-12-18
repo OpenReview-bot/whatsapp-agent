@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { BookOpen, Kanban, MessageCircle, PanelRight, Radio, Settings2, Smartphone, Users, Wifi, WifiOff, X } from 'lucide-react';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { AppShell } from './layout/AppShell';
@@ -723,6 +723,10 @@ export function DashboardCockpit() {
   };
 
   const selectedChat = chats.find((c) => c.id === selectedChatId);
+  const draftContacts = useMemo(
+    () => Object.fromEntries(chats.map((c) => [c.id, { name: c.name, phone: c.phoneNumber }])),
+    [chats]
+  );
   const pendingDraftChatIds = drafts.filter((draft) => draft.status === 'pending').map((draft) => draft.chatId);
   usePendingApprovalsTitle(pendingDraftChatIds.length);
 
@@ -1049,7 +1053,7 @@ export function DashboardCockpit() {
         <ChatThread key={selectedChatId || 'empty'} chat={selectedChat} messages={messages} pendingDraftCount={pendingDraftChatIds.filter(id => id === selectedChatId).length} reactionsEnabled={featureEnabled(capabilityRows, 'feature:reactions', true)} interactiveEnabled={featureEnabled(capabilityRows, 'owner:interactive-send', false)} onSendMessage={handleSendMessage} onRetrySendIntent={handleRetrySendIntent} onSendReaction={handleSendReaction} onChangeMode={handleChangeMode} onChangeGroupPolicy={handleChangeGroupPolicy} onChangeStatus={handleChangeStatus} onChangeAssignee={handleChangeAssignee} onBack={() => setMobileView('list')} onOpenInspector={() => openInspector('assistant')} onDeleteChat={handleDeleteChat} onClearMessages={handleClearChatMessages} />
         <aside id="wa-agent-panel" className={'wa-agent-shell ' + (inspectorOpen ? 'is-open' : '')} aria-label={tr('لوحة المساعد الذكي', 'AI assistant panel')} aria-hidden={!inspectorVisible} inert={!inspectorVisible}>
           <button type="button" className="wa-inspector-close wa-icon-button" onClick={() => { closeInspector(); document.querySelector<HTMLButtonElement>('.wa-header-agent-trigger')?.focus(); }} aria-label={tr('إغلاق لوحة المساعد', 'Close assistant panel')}><X size={20} /></button>
-          <ModeratorDrawer key={(selectedChatId || 'none') + inspectorView} view={inspectorView} assistantTab={assistantTab} onAssistantTabChange={setAssistantTab} drafts={drafts} latestThought={latestThought} persona={persona} selectedChatId={selectedChatId} selectedChatMode={selectedChat?.agentMode} onSelectChat={selectChat} onApproveDraft={handleApproveDraft} onRejectDraft={handleRejectDraft} />
+          <ModeratorDrawer key={(selectedChatId || 'none') + inspectorView} view={inspectorView} assistantTab={assistantTab} onAssistantTabChange={setAssistantTab} drafts={drafts} latestThought={latestThought} persona={persona} selectedChatId={selectedChatId} selectedChatMode={selectedChat?.agentMode} onSelectChat={selectChat} onApproveDraft={handleApproveDraft} onRejectDraft={handleRejectDraft} contacts={draftContacts} />
         </aside>
         {inspectorOpen && <button type="button" className="wa-scrim" onClick={closeInspector} aria-label={tr('إغلاق لوحة المساعد', 'Close assistant panel')} />}
       </div>

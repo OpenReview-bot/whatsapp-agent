@@ -265,7 +265,10 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .wa-review-badge { padding: 6px 9px; border-radius: 8px; color: var(--wa-warn-text); background: var(--wa-warn); font-size: 11px; font-weight: 600; }
 .wa-confidence { display: inline-flex; align-items: center; gap: 5px; padding: 6px 9px; border-radius: 8px; color: var(--wa-green-dark); background: var(--fy-soft); font-size: 11px; white-space: nowrap; }
 .wa-confidence b { font-weight: 600; }
-.wa-draft-contact { width: 100%; display: flex; justify-content: space-between; align-items: center; color: var(--muted-foreground); background: var(--muted); border: 0; border-radius: 7px; padding: 8px 9px; font-size: 11px; margin-bottom: 9px; }
+.wa-draft-contact { width: 100%; display: flex; justify-content: space-between; align-items: center; color: var(--muted-foreground); background: var(--muted); border: 0; border-radius: 7px; padding: 8px 9px; font-size: 12px; text-align: start; margin-bottom: 9px; }
+.wa-draft-contact-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+.wa-draft-contact-name bdi:first-child { color: var(--foreground); font-weight: 600; overflow-wrap: anywhere; }
+.wa-draft-waited { margin: 0 0 8px; color: var(--muted-foreground); font-size: 12px; }
 .wa-incoming-context { border-radius: 9px; padding: 10px 12px; background: var(--muted); margin-bottom: 8px; }
 .wa-incoming-context span { display: block; color: var(--wa-muted); font-size: 11px; font-weight: 600; margin-bottom: 4px; }
 .wa-incoming-context p { margin: 0; font-size: 13px; color: var(--foreground); line-height: 1.65; overflow-wrap: anywhere; unicode-bidi: plaintext; }
