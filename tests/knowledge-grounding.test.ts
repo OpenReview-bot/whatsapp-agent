@@ -5,6 +5,7 @@ import { decodeAssistantSettings } from '../src/domain/assistant-settings';
 import { commercialClaimGate } from '../src/domain/commercial-claims';
 import { MemoryStore } from '../src/domain/memory-store';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 for (const mode of ['search', 'direct_read'] as const) {
   describe(`owner-approved versioned customer knowledge: ${mode}`, () => {
@@ -71,14 +72,14 @@ it('keeps official prose advisory and does not authorize an otherwise unverified
       content: 'opening hours from 9 to 5. The draft quote says 5000 EGP.',
     });
     const prompts: string[] = [];
-    const moderator = new ModeratorAgent({
+    const moderator = new ModeratorAgent(llmProviderFromGeminiStub({
       generateContent: async (contents) => {
         prompts.push(JSON.stringify(contents));
         return { text: JSON.stringify({
           action: 'reply', intent: 'general_faq', replyText: 'The price is 5000 EGP', reasoning: 'test', confidence: 0.95
         }) };
       },
-    }, memory, { brandId: 'test', knowledge: store });
+    }), memory, { brandId: 'test', knowledge: store });
     moderator.updateSettings({
       persona: { consultBeforeReply: true, knowledgeMode: 'search', customerKnowledgeSources: [{ sourceId, versionId }] },
     });

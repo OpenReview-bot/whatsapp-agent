@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
-import { GeminiClient } from '../src/ai/gemini-client';
 import { MemoryStore } from '../src/domain/memory-store';
 import { ActionJournal, ToolRegistry } from '../src/agent/tools';
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #334: the budget is given to the model as numbers and checked on the finished reply. A reply over
 // budget gets one shortening retry; a reply still over is sent as written, with the overage recorded.
@@ -14,11 +14,7 @@ const SHORT_REPLY = 'الباقة 5000 جنيه، تحب أبعتلك التفا
 
 function makeAgent(replies: string[]) {
   const memory = new MemoryStore({ dataDir: testDataDir('memory-budget') });
-  const client = new GeminiClient({ apiKey: 'test-key' });
-  const prompts: string[] = [];
-  const systemInstructions: string[] = [];
-  let call = 0;
-  client.generateContent = async (contents: unknown, options?: { systemInstruction?: string }) => {
+  const client = llmProviderFromGeminiStub(async (contents: unknown, options?: { systemInstruction?: string }) => {
     prompts.push(JSON.stringify(contents));
     systemInstructions.push(options?.systemInstruction ?? '');
     const reply = replies[Math.min(call, replies.length - 1)] ?? replies[0] ?? '';
@@ -26,7 +22,11 @@ function makeAgent(replies: string[]) {
     return {
       text: JSON.stringify({ action: 'reply', intent: 'general_faq', replyText: reply, reasoning: 'answer', confidence: 0.95 })
     };
-  };
+  });;
+  const prompts: string[] = [];
+  const systemInstructions: string[] = [];
+  let call = 0;
+  
   const agent = new ModeratorAgent(client, memory);
   memory.saveChat({ id: 'contact-budget@s.whatsapp.net', name: 'Customer', unreadCount: 0, lastTimestamp: Date.now(), isGroup: false, agentMode: 'autopilot' });
   // A customer who writes three words: the budget for this chat is one bubble and twelve words.
@@ -100,9 +100,7 @@ describe('turn budget in the moderator (#334)', () => {
     for (const [index, text] of ['بكام', 'الباقة كام', 'السعر'].entries()) {
       memory.addMessage({ id: `h-${index}`, chatId, sender: chatId, text, timestamp: Date.now() - 60_000 + index, isFromMe: false, type: 'text' });
     }
-    const client = new GeminiClient({ apiKey: 'test-key' });
-    let call = 0;
-    client.generateContent = async () => {
+    const client = llmProviderFromGeminiStub(async () => {
       call += 1;
       if (call === 1) {
         return { text: '', functionCalls: [{ name: 'catalog_lookup', args: { sku: 'gold' } }] };
@@ -110,7 +108,9 @@ describe('turn budget in the moderator (#334)', () => {
       return {
         text: JSON.stringify({ action: 'reply', intent: 'general_faq', replyText: LONG_REPLY, reasoning: 'answer', confidence: 0.95 })
       };
-    };
+    });;
+    let call = 0;
+    
     const journal = new ActionJournal({ dbPath: ':memory:' });
     const registry = new ToolRegistry(journal);
     registry.register('default', {

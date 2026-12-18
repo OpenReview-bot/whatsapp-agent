@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
 import { expect, test } from 'bun:test';
+import type { LlmProvider } from '../src/ai/providers/llm-provider';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ActionJournal, ToolRegistry } from '../src/agent/tools';
 import { BoundedPlanner } from '../src/agent/bounded-planner';
-import type { GeminiClient } from '../src/ai/gemini-client';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
-type Model = Pick<GeminiClient, 'generateContent'>;
+type Model = LlmProvider;
 const asModel = (callback: () => Promise<{ text?: string; functionCalls?: Array<{ name: string; args: Record<string, unknown> }> }>): Model =>
-  ({
+  (llmProviderFromGeminiStub({
     generateContent: async () => ({ text: '', ...await callback() })
-  });
+  }));
 
 test('A05 refuses to reuse a workflow UUID across brands, contacts, or goals', () => {
   const journal = new ActionJournal({ dbPath: ':memory:' });

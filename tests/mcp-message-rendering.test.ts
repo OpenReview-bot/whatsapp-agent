@@ -7,6 +7,7 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { createWhatsAppMcpServer } from '../src/mcp/server';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 import {
   estimateTokens,
   renderCompactMessages,
@@ -308,7 +309,7 @@ async function withMcpServer(run: (call: (name: string, args: Record<string, unk
   memory.addMessage(msg({ id: 'S2', isFromMe: true, sender: 'me', text: 'owner reply', timestamp: BASE_TS + 1000 }));
   const server = createWhatsAppMcpServer({
     memoryStore: memory,
-    moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory),
     whatsappClient: new WhatsAppSocketClient()
   });
   const client = new Client({ name: 'mcp-rendering-test', version: '1.0.0' });

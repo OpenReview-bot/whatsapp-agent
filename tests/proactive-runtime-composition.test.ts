@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
 import { createFableWhatsAppAgent } from '../src/index';
 import type { ChatMessage } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const META_CONFIG = {
   graphVersion: 'v23.0',
@@ -14,7 +15,7 @@ const META_CONFIG = {
 };
 const JID = '201011122233@s.whatsapp.net';
 
-const SALES_HESITATION_MODEL = {
+const SALES_HESITATION_MODEL = llmProviderFromGeminiStub({
   generateContent: async () => ({
     text: JSON.stringify({
       replyText: 'خد وقتك، وأنا معاك لو عندك أي سؤال.',
@@ -23,7 +24,7 @@ const SALES_HESITATION_MODEL = {
       needsHumanApproval: false, followUpInHours: 0.000_001, nextBestAction: 'Follow up shortly'
     })
   })
-};
+});
 
 function salesMessage(id: string): ChatMessage {
   return { id, chatId: JID, sender: JID, text: 'هفكر وارد عليك بكرة', timestamp: Date.now(), isFromMe: false, type: 'text' };

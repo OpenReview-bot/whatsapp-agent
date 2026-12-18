@@ -23,6 +23,7 @@ import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import type { ChatMessage, ConversationFold } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const chatId = 'adversarial-tester@s.whatsapp.net';
 const foreignChatId = 'attacker-isolated@s.whatsapp.net';
@@ -569,7 +570,7 @@ describe('Active Context Pruning (ACP) Behavioral & Adversarial Suite', () => {
       const app = createApiServer({
         memoryStore: store,
         whatsappClient: new WhatsAppSocketClient(),
-        moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), store, {
+        moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), store, {
           contextFoldEngine: foldEngine,
           persona: { model: 'gemini-4-hydrogen' }
         }),
@@ -619,7 +620,7 @@ describe('Active Context Pruning (ACP) Behavioral & Adversarial Suite', () => {
       const app = createApiServer({
         memoryStore: store,
         whatsappClient: new WhatsAppSocketClient(),
-        moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), store),
+        moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), store),
         sse: new SSEBroadcaster()
       });
 
@@ -656,7 +657,7 @@ describe('Active Context Pruning (ACP) Behavioral & Adversarial Suite', () => {
       const app = createApiServer({
         memoryStore: store,
         whatsappClient: new WhatsAppSocketClient(),
-        moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), store),
+        moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), store),
         sse: new SSEBroadcaster()
       });
 

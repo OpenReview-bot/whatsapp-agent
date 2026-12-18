@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { userTextMessage } from '../src/ai/providers/llm-provider';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import {
   McpClientManager,
@@ -7,19 +8,16 @@ import {
   type McpClientsConfig,
   type McpServerConfig
 } from '../src/mcp/client-manager';
-import {
-  executeGeminiToolLoop,
-  sanitizeSchemaForGemini,
-  toGeminiFunctionDeclarations
-} from '../src/mcp/gemini-tool-adapter';
+import { executeLlmToolLoop, toLlmToolDeclarations } from '../src/mcp/llm-tool-adapter';
+import { sanitizeSchemaForGemini } from '../src/ai/providers/gemini-provider';
 import { evaluateMcpToolPermission } from '../src/domain/permission-engine';
 import { MemoryStore } from '../src/domain/memory-store';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
-import { GeminiClient } from '../src/ai/gemini-client';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { runDoctor } from '../src/doctor';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const dummyTransport = (): Transport => ({
   start: async () => {},
@@ -134,13 +132,14 @@ describe('McpClientManager & Gemini Tool Adapter', () => {
     expect(unknownTool.risk).toBe('mutating');
 
     // Sanitization strips unsupported JSON Schema keywords
-    const decls = toGeminiFunctionDeclarations([findTool]);
+    const decls = toLlmToolDeclarations(llmProviderFromGeminiStub(async () => ({ text: '' })), [findTool]);
     expect(decls).toHaveLength(1);
-    const params = decls[0]?.parameters;
-    expect(params?.$schema).toBeUndefined();
-    expect(params?.additionalProperties).toBeUndefined();
-    expect(params?.properties).toMatchObject({ query: { type: 'string', nullable: true } });
-    const properties = params?.properties;
+    const params: unknown = decls[0]?.parameters;
+    if (typeof params !== 'object' || params === null) throw new Error('Expected sanitized schema parameters');
+    expect('$schema' in params).toBe(false);
+    expect('additionalProperties' in params).toBe(false);
+    const properties = 'properties' in params ? params.properties : undefined;
+    expect(properties).toMatchObject({ query: { type: 'string', nullable: true } });
     if (typeof properties !== 'object' || properties === null) throw new Error('Expected schema properties');
     const nestedSchema = 'nested' in properties ? properties.nested : undefined;
     expect(typeof nestedSchema === 'object' && nestedSchema !== null && 'additionalProperties' in nestedSchema
@@ -246,8 +245,8 @@ describe('Permission Engine & Copilot Draft Approval Flow', () => {
 
     // 1. Read-only multi-step loop in copilot mode executes automatically and synthesizes reply
     let callIdx = 0;
-    const readLoop = await executeGeminiToolLoop({
-      gemini: {
+    const readLoop = await executeLlmToolLoop({
+      provider: llmProviderFromGeminiStub({
         generateContent: async () => {
           callIdx++;
           if (callIdx === 1) {
@@ -255,10 +254,10 @@ describe('Permission Engine & Copilot Draft Approval Flow', () => {
           }
           return { text: 'Found contact a@b.com in CRM.' };
         }
-      },
+      }),
       mcpManager: manager,
       tools: manager.listAvailableTools(),
-      contents: [{ role: 'user', parts: [{ text: 'Check CRM for a@b.com' }] }],
+      messages: [userTextMessage('Check CRM for a@b.com')],
       agentMode: 'copilot'
     });
 
@@ -271,11 +270,10 @@ describe('Permission Engine & Copilot Draft Approval Flow', () => {
     const memoryStore = new MemoryStore({ dataDir: ':memory:' });
     memoryStore.setChatMode('201000000001@s.whatsapp.net', 'copilot');
     const sse = new SSEBroadcaster();
-    const modGemini = new GeminiClient({ apiKey: 'test-key' });
-    modGemini.generateContent = async () => ({
+    const modGemini = llmProviderFromGeminiStub(async () => ({
       text: 'I can update the deal stage to Closed Won once you approve.',
       functionCalls: [{ name: 'crm__update_deal', args: { dealId: 'd-42', stage: 'won' } }]
-    });
+    }));
     const moderator = new ModeratorAgent(
       modGemini,
       memoryStore,

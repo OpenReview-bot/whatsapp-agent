@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 import {
   applyFloor, pragmaticIntentOf, stateOf, stateThroughTurn, trajectoryFloor, trajectoryOf, type CustomerTurnState,
 } from '../src/sales/customer-state';
@@ -88,7 +89,7 @@ describe('#294 the sales agent holds a cooling conversation', () => {
     pipeline.saveConfig('default', { enabled: true, maxDiscountPct: 10 });
     catalog.upsertItem('default', { sku: 'PKG-GOLD', name: 'Gold package', category: 'packages', priceCents: 500000, currency: 'EGP', stockCount: 5, benefits: [] });
     const agent = new SalesAgent({
-      model: { generateContent: async () => ({ text: reply }) },
+      model: llmProviderFromGeminiStub({ generateContent: async () => ({ text: reply }) }),
       catalog,
       pipeline,
       customerTurns: () => { if (options.historyError) throw new Error('history unavailable'); return options.prior.map((entry, index) => ({ ...entry, id: entry.id ?? 'prior-'+index })); },

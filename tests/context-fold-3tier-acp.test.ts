@@ -11,6 +11,7 @@ import { createWhatsAppMcpServer } from '../src/mcp/server';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const chatId = 'client-vip@s.whatsapp.net';
 const epoch = 1_770_000_000_000;
@@ -208,7 +209,7 @@ describe('3-Tier LSM Context Compression & Active Context Pruning', () => {
     const store = createStore();
     addMessages(store, 15);
 
-    const mockAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), store, {
+    const mockAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), store, {
       persona: { model: 'gemini-4-argon' },
       contextFoldEngine: new ContextFoldEngine({
         memoryStore: store,

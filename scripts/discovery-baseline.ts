@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createWhatsAppMcpServer, type WhatsAppMcpServerDeps } from '../src/mcp/server';
 import { MemoryStore } from '../src/domain/memory-store';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
+import { GeminiProvider } from '../src/ai/providers/gemini-provider';
 import { CAPABILITY_CONTRACT_VERSION, describeCapabilities } from '../src/agent/capability-contract';
 
 /**
@@ -248,7 +249,7 @@ function parseInventory(text: string): InventoryShape {
 export async function captureDiscoveryBaseline(options: { latencyIterations?: number } = {}) {
   const latencyIterations = options.latencyIterations ?? 100;
   const memoryStore = new MemoryStore({ dataDir: ':memory:' });
-  const moderatorAgent = new ModeratorAgent({ generateContent: failOnInvocation }, memoryStore);
+  const moderatorAgent = new ModeratorAgent(new GeminiProvider({ generateContent: failOnInvocation, setUnifiedModel: () => {}, isConfigured: () => true }), memoryStore);
   try {
     const base = baseDeps(memoryStore, moderatorAgent);
     const scopeStates = [];

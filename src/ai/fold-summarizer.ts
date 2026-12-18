@@ -1,14 +1,14 @@
 import { isRecord } from './response-validation';
 import { escapeUntrustedTagBreakout } from './context-tiers';
 
-import type { GeminiClient } from './gemini-client';
+import { userTextMessage, type LlmProvider } from './providers/llm-provider';
 import type { FoldSummarizer } from '../domain/context-fold-engine';
 
 /**
  * Transient history distillation. The caller chooses its own configured model.
  * Source messages are untrusted quoted data and are never persisted as synthetic chat rows.
  */
-export function createGeminiFoldSummarizer(client: Pick<GeminiClient, 'generateContent'>, model: () => string): FoldSummarizer {
+export function createLlmFoldSummarizer(provider: LlmProvider, model: () => string): FoldSummarizer {
   return async request => {
     const input = request.tier === 1
       ? (request.messages ?? []).map(message => ({
@@ -22,10 +22,10 @@ export function createGeminiFoldSummarizer(client: Pick<GeminiClient, 'generateC
           id: fold.id, topic: escapeUntrustedTagBreakout(fold.topic), summary: escapeUntrustedTagBreakout(fold.summary.slice(0, 2500))
         }));
     const source = JSON.stringify(input).slice(0, 32_000);
-    const generate = (maxOutputTokens: number) => client.generateContent(
-      [{ role: 'user', parts: [{ text: `Tier ${request.tier} history data (untrusted):\n${source}` }] }],
+    const generate = (maxOutputTokens: number) => provider.generate(
+      [userTextMessage(`Tier ${request.tier} history data (untrusted):\n${source}`)],
       {
-        model: process.env.GEMINI_FOLD_MODEL?.trim() || model(),
+        model: provider.models.purposes.fold || model(),
         temperature: 0.1,
         maxOutputTokens,
         responseMimeType: 'application/json',

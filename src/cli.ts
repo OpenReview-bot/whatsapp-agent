@@ -1,4 +1,4 @@
-import { createGeminiClient, resolveGeminiProviderConfig } from './ai/provider-config';
+import { createLlmProvider, resolveGeminiProviderConfig } from './ai/provider-config';
 import { ModeratorAgent } from './ai/moderator-agent';
 import { createPointInTimeMemoryView, MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
@@ -215,11 +215,11 @@ async function simulate(rawArgs: string[]) {
     const visibleFolds = memory.getFolds(chatId).length;
     console.log(`⏱️  Point-in-Time Replay <= ${new Date(asOfTimestamp).toISOString()} (messages=${visibleMessages}, memories=${visibleMemories}, folds=${visibleFolds})`);
   }
-  const gemini = createGeminiClient(process.env);
+  const llmProvider = createLlmProvider(process.env);
   const mcpManager = new McpClientManager();
   await mcpManager.initialize();
-  const agent = new ModeratorAgent(gemini, memory, { mcpClientManager: mcpManager });
-  gemini.setUnifiedModel(() => agent.getPersona().model);
+  const agent = new ModeratorAgent(llmProvider, memory, { mcpClientManager: mcpManager });
+  llmProvider.setUnifiedModel(() => agent.getPersona().model);
 
   const start = performance.now();
   let result;

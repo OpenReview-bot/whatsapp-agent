@@ -313,6 +313,12 @@ export interface SystemStatus {
       lastCheckedAt?: number;
     };
   };
+  /** #258: active LLM provider; supportedModels drives the Settings model picker. */
+  llmProvider?: {
+    id: string;
+    capabilities: { toolCalling: boolean; jsonSchema: boolean; multimodal: boolean; groundedSearch: boolean; thinking: boolean };
+    supportedModels: readonly { id: string; name: string }[];
+  };
   /** #413: Meta phone quality + messaging tier with freshness, meta-cloud mode only. */
   metaPhoneHealth?: {
     qualityRating?: 'GREEN' | 'YELLOW' | 'RED' | 'UNKNOWN';
@@ -332,7 +338,7 @@ export interface SystemStatus {
   };
 }
 
-export interface GeminiModelOption {
+export interface LlmModelOption {
   id: string;
   name: string;
   generation: 4 | 3;
@@ -341,7 +347,8 @@ export interface GeminiModelOption {
   recommendedRole: string;
 }
 
-export const SUPPORTED_GEMINI_MODELS: readonly GeminiModelOption[] = [
+/** Offline fallback for the Settings model picker; the live list comes from /api/status llmProvider.supportedModels. */
+export const SUPPORTED_MODELS_FALLBACK: readonly LlmModelOption[] = [
   {
     id: 'gemini-4-carbon',
     name: 'Gemini 4 Carbon',

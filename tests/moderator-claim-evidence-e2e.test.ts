@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { GeminiClient } from '../src/ai/gemini-client';
+import type { LlmProvider } from '../src/ai/providers/llm-provider';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { ActionJournal, ToolRegistry } from '../src/agent/tools';
 import { AgentTurnCoordinator } from '../src/agent/turn-coordinator';
@@ -7,6 +7,7 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { SalesCatalogStore } from '../src/sales/catalog-store';
 import { SalesPipelineStore } from '../src/sales/pipeline-store';
 import { SalesAgent } from '../src/sales/sales-agent';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #320: the whole way through the moderator, not just the seam. A real turn runs the tool loop,
 // the official catalog tool answers, and the reply that restates what it returned is sent while a
@@ -39,9 +40,9 @@ function catalogRegistry(catalog: unknown): ToolRegistry {
 }
 
 /** First model call asks for the catalog; every later one answers with the decision JSON. */
-function loopGemini(replyText: string, action = 'reply'): { gemini: Pick<GeminiClient, 'generateContent'>; calls: () => number } {
+function loopGemini(replyText: string, action = 'reply'): { gemini: LlmProvider; calls: () => number } {
   let calls = 0;
-  const gemini: Pick<GeminiClient, 'generateContent'> = {
+  const gemini = llmProviderFromGeminiStub({
     generateContent: async () => {
       calls += 1;
       if (calls === 1) {
@@ -52,7 +53,7 @@ function loopGemini(replyText: string, action = 'reply'): { gemini: Pick<GeminiC
         functionCalls: [],
       };
     },
-  };
+  });
   return { gemini, calls: () => calls };
 }
 
@@ -120,7 +121,7 @@ describe('commercial-claim gate through a real moderator tool loop (#320)', () =
       toolRegistry: catalogRegistry(catalog),
       brandId: BRAND
     });
-    const salesModel: Pick<GeminiClient, 'generateContent'> = {
+    const salesModel = llmProviderFromGeminiStub({
       generateContent: async () => ({
         text: JSON.stringify({
           replyText: 'PKG-GOLD بـ 3000 EGP',
@@ -130,7 +131,7 @@ describe('commercial-claim gate through a real moderator tool loop (#320)', () =
           needsHumanApproval: false
         })
       })
-    };
+    });
     const salesAgent = new SalesAgent({ model: salesModel, catalog: salesCatalog, pipeline: salesPipeline });
 
     const coordinator = new AgentTurnCoordinator({

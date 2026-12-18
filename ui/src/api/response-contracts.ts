@@ -125,6 +125,19 @@ const webhookAlerts = fields({
   oldestActiveAgeMs: optionalNumber,
 });
 
+// #258: active LLM provider facts; supportedModels drives the Settings model picker.
+const llmProvider = fields({
+  id: string,
+  capabilities: fields({
+    toolCalling: boolean,
+    jsonSchema: boolean,
+    multimodal: boolean,
+    groundedSearch: boolean,
+    thinking: boolean,
+  }),
+  supportedModels: array(fields({ id: string, name: string })),
+});
+
 const pairingStatus = fields({
   state: connectionState,
   qrDataUrl: optionalString,
@@ -136,6 +149,7 @@ const pairingStatus = fields({
   transportHealth: optional(transportHealth),
   webhookAlerts: optional(webhookAlerts),
   metaPhoneHealth: optional(metaPhoneHealth),
+  llmProvider: optional(llmProvider),
 });
 const disabledStatus = fields({
   state: oneOf('disabled'),
@@ -145,6 +159,7 @@ const disabledStatus = fields({
   transportHealth: optional(transportHealth),
   webhookAlerts: optional(webhookAlerts),
   metaPhoneHealth: optional(metaPhoneHealth),
+  llmProvider: optional(llmProvider),
 });
 
 export function systemStatus(value: unknown): value is ReturnTypeFromStatus {

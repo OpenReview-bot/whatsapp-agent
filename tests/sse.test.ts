@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import { SSEBroadcaster } from '../src/server/sse';
-import { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 import { createApiServer, SSE_KEEP_ALIVE_MS } from '../src/server/api';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 describe('receipt event stream', () => {
   it('publishes message status updates to subscribers', () => {
@@ -30,8 +30,7 @@ describe('dashboard event stream reliability', () => {
 
     const sse = new SSEBroadcaster();
     const memoryStore = new MemoryStore({ dataDir: ':memory:' });
-    const gemini = new GeminiClient({ apiKey: 'test-key' });
-    gemini.generateContent = async () => { throw new Error('Unexpected Gemini call'); };
+    const gemini = llmProviderFromGeminiStub(async () => { throw new Error('Unexpected Gemini call'); });
     const app = createApiServer({
       memoryStore,
       moderatorAgent: new ModeratorAgent(gemini, memoryStore),

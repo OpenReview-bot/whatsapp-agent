@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
-import { GeminiClient } from '../src/ai/gemini-client';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
 import { compilePersonaAnchor, computeStyleMetrics } from '../src/ai/persona-anchor';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #324: the anchor is a short behavioural reminder compiled from the saved persona, and the metrics are
 // the measurement that goes with it.
@@ -71,16 +71,16 @@ describe('style metrics (#324)', () => {
 describe('persona anchor in the prompt (#324)', () => {
   it('sits in the user prompt right before the task, and the metrics land on the decision', async () => {
     const memory = new MemoryStore({ dataDir: testDataDir('memory-anchor') });
-    const client = new GeminiClient({ apiKey: 'test-key' });
-    let userPrompt = '';
-    client.generateContent = async (contents: unknown) => {
+    const client = llmProviderFromGeminiStub(async (contents: unknown) => {
       userPrompt = JSON.stringify(contents);
       return {
         text: JSON.stringify({
           action: 'reply', intent: 'general_faq', replyText: 'عايز أعرف حضرتك تقصد إيه بالظبط؟', reasoning: 'answer', confidence: 0.95
         })
       };
-    };
+    });;
+    let userPrompt = '';
+    
     const agent = new ModeratorAgent(client, memory);
     const incoming: ChatMessage = {
       id: 'msg-anchor', chatId: 'contact-anchor@s.whatsapp.net', sender: 'contact-anchor@s.whatsapp.net',

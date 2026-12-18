@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { CeoExecutiveSettingsStore } from '../src/agent/team-coordinator/executive/ceo-settings';
 import { ConflictMediator } from '../src/agent/team-coordinator/executive/conflict-mediator';
 import { FollowUpAutopilot } from '../src/agent/team-coordinator/executive/followup-autopilot';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // WA-AUDIT-23 (#264): runtime errors are logged as one JSON line with level and event,
 // and never carry the raw error text, which can hold phone numbers or message content.
@@ -32,7 +33,7 @@ describe('structured runtime logging (#264)', () => {
     const mediator = new ConflictMediator({
       store,
       memoryStore: { getMessages: () => [], saveDraft: () => {}, getDraft: () => undefined },
-      geminiClient: { generateContent: async () => ({ text: JSON.stringify({ outcome: 'escalate_to_ceo', summary: 'Blocked on design' }) }) },
+      provider: llmProviderFromGeminiStub({ generateContent: async () => ({ text: JSON.stringify({ outcome: 'escalate_to_ceo', summary: 'Blocked on design' }) }) }),
       sendDirectMessage: async () => { throw leakyError(); },
       publishSse: () => {}
     });

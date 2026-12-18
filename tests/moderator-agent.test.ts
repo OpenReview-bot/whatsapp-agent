@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'bun:test';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
-import { GeminiClient } from '../src/ai/gemini-client';
+import type { GeminiClient } from '../src/ai/gemini-client';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
+import type { LlmProvider } from '../src/ai/providers/llm-provider';
 
-function makeGeminiStub(fn: GeminiClient['generateContent']): GeminiClient {
-  const client = new GeminiClient({ apiKey: 'test-key' });
-  client.generateContent = fn;
-  return client;
+function makeGeminiStub(fn: GeminiClient['generateContent']): LlmProvider {
+  return llmProviderFromGeminiStub(fn);
 }
 
 function isRecord(val: unknown): val is Record<string, unknown> {

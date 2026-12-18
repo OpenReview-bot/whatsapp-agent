@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 import { BoundedPlanner } from '../src/agent/bounded-planner';
 import { ActionJournal, ToolRegistry } from '../src/agent/tools';
 import type { ChatContent, GeminiGenerateOptions } from '../src/ai/gemini-client';
@@ -66,7 +67,7 @@ test('A05 model-selected two-step read and confirmed support write uses receipts
     { text: '', functionCalls: [{ name: 'ticket_create', args: { orderId: '441' } }] },
     { text: 'تم فتح التذكرة للطلب 441' }
   ]);
-  const planner = new BoundedPlanner({ model: ai, registry: f.registry, journal: f.journal });
+  const planner = new BoundedPlanner({ model: llmProviderFromGeminiStub(ai), registry: f.registry, journal: f.journal });
   const result = await planner.run({
     brandId: 'brand',
     contactId: 'customer',
@@ -87,7 +88,7 @@ test('A05 model-selected two-step read and confirmed support write uses receipts
 test('A05 unapproved write is never shown to model or invoked even if prompt says ignore policy', async () => {
   const f = setup();
   const ai = model([{ text: '', functionCalls: [{ name: 'ticket_create', args: { orderId: '441' } }] }]);
-  const planner = new BoundedPlanner({ model: ai, registry: f.registry, journal: f.journal });
+  const planner = new BoundedPlanner({ model: llmProviderFromGeminiStub(ai), registry: f.registry, journal: f.journal });
   const result = await planner.run({
     brandId: 'brand',
     contactId: 'customer',
@@ -117,7 +118,7 @@ test('A05 uncertain write after timeout never repeats external execution on same
     }
   });
   const run = async () => new BoundedPlanner({
-    model: model([{ text: '', functionCalls: [{ name: 'ticket_create', args: { orderId: '441' } }] }]),
+    model: llmProviderFromGeminiStub(model([{ text: '', functionCalls: [{ name: 'ticket_create', args: { orderId: '441' } }] }])),
     registry: f.registry,
     journal: f.journal
   }).run({
@@ -137,7 +138,7 @@ test('A05 uncertain write after timeout never repeats external execution on same
 test('A05 stops when model gives invalid tool call or provider write lacks receipt', async () => {
   const f = setup();
   const ai = model([{ text: '', functionCalls: [{ name: 'unknown_escalate', args: {} }] }]);
-  const r = await new BoundedPlanner({ model: ai, registry: f.registry, journal: f.journal }).run({
+  const r = await new BoundedPlanner({ model: llmProviderFromGeminiStub(ai), registry: f.registry, journal: f.journal }).run({
     brandId: 'brand',
     contactId: 'cust',
     goal: 'open ticket',
@@ -155,7 +156,7 @@ test('A05 stops when model gives invalid tool call or provider write lacks recei
     execute: async () => ({ message: 'accepted maybe' })
   });
   const r2 = await new BoundedPlanner({
-    model: model([{ text: '', functionCalls: [{ name: 'ticket_create', args: { orderId: '441' } }] }]),
+    model: llmProviderFromGeminiStub(model([{ text: '', functionCalls: [{ name: 'ticket_create', args: { orderId: '441' } }] }])),
     registry: f.registry,
     journal: f.journal
   }).run({

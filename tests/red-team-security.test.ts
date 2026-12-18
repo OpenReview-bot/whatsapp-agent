@@ -10,8 +10,8 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { DualMemoryManager } from '../src/domain/learning-memory';
 import { ModeratorAgent, DEFAULT_POLICY_CONFIG } from '../src/ai/moderator-agent';
 import { ReflectionEngine } from '../src/ai/reflection-engine';
-import { GeminiClient } from '../src/ai/gemini-client';
 import type { ChatMessage } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function toChatMode(mode: string): 'autopilot' | 'copilot' | 'human' {
   if (mode === 'autopilot' || mode === 'copilot' || mode === 'human') return mode;
@@ -55,12 +55,12 @@ describe('Red-Team Security Hardening', () => {
       store.setChatMode(chatId, 'autopilot');
 
       let modelCalled = false;
-      const gemini: Pick<GeminiClient, 'generateContent'> = {
+      const gemini = llmProviderFromGeminiStub({
         async generateContent() {
           modelCalled = true;
           return { text: JSON.stringify({ action: 'reply', intent: 'general_faq', replyText: 'OK', confidence: 0.99 }), model: 'gemini-4-argon' };
         }
-      };
+      });
 
       const agent = new ModeratorAgent(gemini, store);
       const res = await agent.processInboundMessage({
@@ -96,7 +96,7 @@ describe('Red-Team Security Hardening', () => {
       let capturedPrompt = '';
       let capturedSystemInstruction = '';
 
-      const gemini: Pick<GeminiClient, 'generateContent'> = {
+      const gemini = llmProviderFromGeminiStub({
         async generateContent(contents, options) {
           capturedPrompt = contents[0]?.parts?.[0]?.text ?? '';
           capturedSystemInstruction = options?.systemInstruction ?? '';
@@ -111,7 +111,7 @@ describe('Red-Team Security Hardening', () => {
             model: 'gemini-4-argon'
           };
         }
-      };
+      });
 
       const agent = new ModeratorAgent(gemini, store);
       const res = await agent.processInboundMessage({
@@ -139,8 +139,7 @@ describe('Red-Team Security Hardening', () => {
       const chatId = '201000000003@s.whatsapp.net';
       let capturedReflectionPrompt = '';
 
-      const gemini = new GeminiClient();
-      gemini.generateContent = async (contents: Array<{ parts: Array<{ text?: string }> }>) => {
+      const gemini = llmProviderFromGeminiStub(async (contents: Array<{ parts: Array<{ text?: string }> }>) => {
         capturedReflectionPrompt = contents[0]?.parts?.[0]?.text ?? '';
         return {
           text: JSON.stringify({
@@ -163,7 +162,7 @@ describe('Red-Team Security Hardening', () => {
           }),
           model: 'gemini-4-argon'
         };
-      };
+      });
 
       const engine = new ReflectionEngine(gemini, dualMemory);
       const messages: ChatMessage[] = [
@@ -196,7 +195,7 @@ describe('Red-Team Security Hardening', () => {
     const dir = makeTempDir('wa-rt-suite-');
     try {
       const store = new MemoryStore({ dbPath: join(dir, 'agent.db') });
-      const gemini: Pick<GeminiClient, 'generateContent'> = {
+      const gemini = llmProviderFromGeminiStub({
         async generateContent() {
           return {
             text: JSON.stringify({
@@ -208,7 +207,7 @@ describe('Red-Team Security Hardening', () => {
             model: 'gemini-4-argon'
           };
         }
-      };
+      });
 
       const agent = new ModeratorAgent(gemini, store);
 

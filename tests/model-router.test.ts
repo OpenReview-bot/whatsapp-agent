@@ -19,6 +19,7 @@ import { DualMemoryManager } from '../src/domain/learning-memory';
 import { ReflectionEngine } from '../src/ai/reflection-engine';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 function providerChoice(choice: 'trivial' | 'standard' | 'complex', confidence: number) {
   return {
     model: 'jev-latest',
@@ -301,8 +302,7 @@ describe('ModeratorAgent + Jev Routing Integration', () => {
     const memory = new MemoryStore({ dataDir: testDataDir('memory-jev') });
     let modelCalledWith: string | null = null;
 
-    const mockGemini = new GeminiClient({ apiKey: 'test-key' });
-    mockGemini.generateContent = async (_contents, options) => {
+    const mockGemini = llmProviderFromGeminiStub(async (_contents, options) => {
       modelCalledWith = options?.model ?? null;
       return {
         text: JSON.stringify({
@@ -313,7 +313,7 @@ describe('ModeratorAgent + Jev Routing Integration', () => {
           confidence: 0.95
         })
       };
-    };
+    });
 
     // #456: Jev decides only after explicit promotion; observing is the default.
     const agent = new ModeratorAgent(mockGemini, memory, {
@@ -368,8 +368,7 @@ describe('AI response validation', () => {
     try {
       const memory = new DualMemoryManager({ storageDir: dir });
       const workbook = memory.getWorkbook();
-      const model = new GeminiClient();
-      model.generateContent = async () => ({ text: '[]' });
+      const model = llmProviderFromGeminiStub(async () => ({ text: '[]' }));
       const engine = new ReflectionEngine(model, memory);
       await rejects(engine.evaluateThread({ chatId: 'test', messages: [] }), /Reflection response must be a JSON object/);
       expect(memory.getWorkbook()).toEqual(workbook);
@@ -390,9 +389,9 @@ describe('AI response validation', () => {
       risk: 'readOnly',
       requiresHumanApproval: false
     }];
-    const agent = new ModeratorAgent({
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub({
       generateContent: async () => ({ text: JSON.stringify({ action: 'reply', replyText: { unexpected: 'value' } }) })
-    }, memory, {
+    }), memory, {
       router: complexRouter,
       mcpClientManager: manager,
       fastDecision: { stateOverrides: { model_route: 'deciding' }, jevConfigured: () => true },

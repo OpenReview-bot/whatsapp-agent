@@ -1,19 +1,18 @@
 import { describe, expect, it } from 'bun:test';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
-import { GeminiClient } from '../src/ai/gemini-client';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #294: the turn's stated state reaches the decision, the next prompt, and the policy floor.
 
 function stub(answer: Record<string, unknown>, captured: { prompt: string; system: string }) {
-  const client = new GeminiClient({ apiKey: 'test-key' });
-  client.generateContent = async (contents, opts) => {
+  const client = llmProviderFromGeminiStub(async (contents, opts) => {
     captured.system = opts?.systemInstruction ?? '';
     captured.prompt = JSON.stringify(contents);
     return { text: JSON.stringify(answer) };
-  };
+  });
   return client;
 }
 

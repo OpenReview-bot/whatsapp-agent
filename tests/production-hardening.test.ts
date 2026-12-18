@@ -23,6 +23,7 @@ import approvedEvaluation from "../fixtures/reply-evaluation/synthetic-reference
 import candidateEvaluation from "../fixtures/reply-evaluation/candidate-demo.json";
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 describe('Production Hardening & Reliability Regressions', () => {
   it("rejects a malformed offline evaluation policy before replay", async () => {
@@ -128,8 +129,7 @@ describe('Production Hardening & Reliability Regressions', () => {
     const testDir = testDataDir('learning');
     const memoryManager = new DualMemoryManager({ storageDir: testDir });
 
-    const fakeGemini = new GeminiClient({ apiKey: 'test-key' });
-    fakeGemini.generateContent = async () => ({
+    const fakeGemini = llmProviderFromGeminiStub(async () => ({
       text: JSON.stringify({
         selfCorrections: [],
         newEnforcedRules: ['NEVER ask for payment upfront'],
@@ -137,7 +137,7 @@ describe('Production Hardening & Reliability Regressions', () => {
         customerInsights: [{ chatId: 'c1', traits: ['interested in wholesale'], stage: 'lead' }],
         threadSemanticSummary: 'Customer asked about pricing'
       })
-    });
+    }));
 
     const engine = new ReflectionEngine(fakeGemini, memoryManager);
 
@@ -232,7 +232,7 @@ describe('Production Hardening & Reliability Regressions', () => {
     const whatsappClient = new WhatsAppSocketClient();
     whatsappClient.getState = () => ({ state: 'connected', updatedAt: Date.now() });
     whatsappClient.disconnect = async () => {};
-    const moderatorAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore);
+    const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore);
     const sendIntents = new SendIntentService({
       memoryStore,
       sendText: async () => ({ messageId: 'test-msg' })

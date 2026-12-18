@@ -3,6 +3,7 @@ import { SalesAgent } from '../src/sales/sales-agent';
 import { SalesCatalogStore } from '../src/sales/catalog-store';
 import { SalesPipelineStore } from '../src/sales/pipeline-store';
 import { describeReading, readingOf, stateOf } from '../src/sales/customer-state';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const reply = JSON.stringify({
   replyText: 'تمام يا فندم، الباقة الذهبية 5000 جنيه.', nextStage: 'objection_handling',
@@ -22,12 +23,12 @@ async function turn(options: {
   const prompts: string[] = [];
   let historyReads = 0;
   const agent = new SalesAgent({
-    model: {
+    model: llmProviderFromGeminiStub({
       generateContent: async (contents) => {
         prompts.push(contents.map((c) => c.parts.map((p) => p.text ?? '').join('')).join('\n'));
         return { text: reply };
       },
-    },
+    }),
     catalog,
     pipeline,
     customerTurns: () => {

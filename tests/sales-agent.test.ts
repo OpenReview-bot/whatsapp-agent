@@ -10,6 +10,7 @@ import {
 import { createCapabilities, registerCapabilityRoutes } from '../src/agent/capabilities-api';
 import { AgentTurnCoordinator } from '../src/agent/turn-coordinator';
 import type { ChatMessage } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function makeMessage(text: string, overrides: Partial<ChatMessage> = {}): ChatMessage {
   return {
@@ -110,7 +111,7 @@ describe('SalesAgent & Pipeline Integration', () => {
     });
 
     const scheduled: Array<{ contactId: string; reason: string }> = [];
-    const fakeModel = {
+    const fakeModel = llmProviderFromGeminiStub({
       generateContent: async () => ({
         text: JSON.stringify({
           replyText: 'فاهمك تماماً، الباقة بتوفرلك فريق كامل بـ 2000 جنيه بس. تحب نبدأ بيها النهارده؟',
@@ -122,7 +123,7 @@ describe('SalesAgent & Pipeline Integration', () => {
           nextBestAction: 'Follow up with case study'
         })
       })
-    };
+    });
 
     const agent = new SalesAgent({
       model: fakeModel,
@@ -169,7 +170,7 @@ describe('SalesAgent & Pipeline Integration', () => {
     const pipeline = new SalesPipelineStore({ dbPath: ':memory:' });
     pipeline.saveConfig('default', { enabled: true });
     const agent = new SalesAgent({
-      model: {
+      model: llmProviderFromGeminiStub({
         generateContent: async () => ({
           text: JSON.stringify({
             replyText: 'أهلاً بك! تحب أعرفك على الباقات المتاحة؟',
@@ -179,7 +180,7 @@ describe('SalesAgent & Pipeline Integration', () => {
             needsHumanApproval: false
           })
         })
-      },
+      }),
       catalog,
       pipeline
     });
@@ -223,7 +224,7 @@ describe('SalesAgent & Pipeline Integration', () => {
   });
 
   test('Capabilities API registers sales tools and protects /api/brands/:brandId/sales/* routes', async () => {
-    const fakeModel = {
+    const fakeModel = llmProviderFromGeminiStub({
       generateContent: async () => ({
         text: JSON.stringify({
           replyText: 'تحت أمرك! السعر 300 جنيه.',
@@ -232,7 +233,7 @@ describe('SalesAgent & Pipeline Integration', () => {
           appliedDiscountPct: 0
         })
       })
-    };
+    });
     const caps = createCapabilities(':memory:', fakeModel);
     const registeredTools = caps.registry.list('default').map((t) => t.name);
     expect(registeredTools).toContain('sales.catalog_search');

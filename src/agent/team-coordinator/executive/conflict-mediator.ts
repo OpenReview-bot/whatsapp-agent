@@ -1,4 +1,4 @@
-import type { GeminiClient } from '../../../ai/gemini-client';
+import { userTextMessage, type LlmProvider } from '../../../ai/providers/llm-provider';
 import type { MemoryStore } from '../../../domain/memory-store';
 import { isRecord } from '../../../domain/sqlite-values';
 import type { CeoExecutiveSettingsStore, CeoFollowUpThread, MediationPeer, TeamConflict, TeamRosterMember } from './ceo-settings';
@@ -16,7 +16,7 @@ const MAX_MEDIATION_MESSAGE_CHARS = 600;
 export interface ConflictMediatorDeps extends ExecutiveDraftDeps {
   store: CeoExecutiveSettingsStore;
   memoryStore: Pick<MemoryStore, 'getMessages' | 'saveDraft' | 'getDraft'> & Partial<Pick<MemoryStore, 'getMessage'>>;
-  geminiClient: Pick<GeminiClient, 'generateContent'>;
+  provider: LlmProvider;
   /** #254: logicalId names the message, so a retry of the same mediation is not sent twice. */
   sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
   now?: () => number;
@@ -208,7 +208,7 @@ export class ConflictMediator {
 
     let analysis: MediationAnalysis | null = null;
     try {
-      const res = await this.deps.geminiClient.generateContent([{ role: 'user', parts: [{ text: prompt }] }], { temperature: 0.1 });
+      const res = await this.deps.provider.generate([userTextMessage(prompt)], { temperature: 0.1 });
       analysis = parseAnalysis(res.text);
     } catch {
       analysis = null;

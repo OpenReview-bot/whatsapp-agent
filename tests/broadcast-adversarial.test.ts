@@ -8,6 +8,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { MetaCloudApi } from '../src/transport/meta-cloud-api';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function seedConnectedChat(store: MemoryStore, chatId: string, name: string, ts: number) {
   store.saveChat({
@@ -35,7 +36,7 @@ function seedConnectedChat(store: MemoryStore, chatId: string, name: string, ts:
 function createTestApi(options: { dashboardToken?: string } = {}) {
   const memoryStore = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
   const sse = new SSEBroadcaster();
-  const moderatorAgent = new ModeratorAgent(new GeminiClient(), memoryStore);
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient()), memoryStore);
   const app = createApiServer({
     memoryStore,
     moderatorAgent,
@@ -130,7 +131,7 @@ describe('Broadcast Adversarial & Red Behavioral Suite', () => {
       store,
       memoryStore,
       composer: new BroadcastComposer({
-        gemini: { generateContent: async () => ({ text: 'Reviewed offer.' }) },
+        provider: llmProviderFromGeminiStub({ generateContent: async () => ({ text: 'Reviewed offer.' }) }),
       }),
       whatsappClient: {
         getState: () => ({ state: 'connected', updatedAt: now }),
@@ -538,12 +539,12 @@ describe('Broadcast Adversarial & Red Behavioral Suite', () => {
   test('test_composer_redacts_leaked_credentials_from_ai_output', async () => {
     const fakeSecret = ['sk', 'live', '1234567890abcdefghijklmnop'].join('-');
     const composer = new BroadcastComposer({
-      gemini: {
+      provider: llmProviderFromGeminiStub({
         generateContent: async () => ({
           text: `Hi Ahmed, use key ${fakeSecret} for access.`,
           functionCalls: [],
         }),
-      },
+      }),
     });
     const out = await composer.personalizeForContact(
       {

@@ -7,6 +7,7 @@ import { FollowUpAutopilot } from '../../src/agent/team-coordinator/executive/fo
 import { decideWhen } from '../../src/agent/team-coordinator/executive/mediation-timing';
 import { readSchemaVersions } from '../../src/persistence/sqlite/migrations';
 import { registerCeoExecutiveSettingsRoutes } from '../../src/server/team-coordinator-executive-routes';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 // #295 part 1: before any model call, rules decide whether a "waiting on a colleague" reply needs the
 // mediator now, later, or not at all, and the decision is recorded.
@@ -109,13 +110,13 @@ describe('ConflictMediator records when it steps in (#295)', () => {
         saveDraft: () => {},
         getDraft: () => undefined,
       },
-      geminiClient: { generateContent: async (contents) => {
+      provider: llmProviderFromGeminiStub({ generateContent: async (contents) => {
         modelCalls++;
         const part = contents[0]?.parts?.[0];
         prompts.push(part && 'text' in part && typeof part.text === 'string' ? part.text : '');
         await gate;
         return { text: JSON.stringify({ outcome: 'escalate_to_ceo', summary: 'قسورة مستني التصميم', optionA: 'متابعة', optionB: 'إسناد' }) };
-      } },
+      } }),
       sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
       publishSse: () => {},
       now,
@@ -349,9 +350,9 @@ describe('resuming recorded waits safely (#295)', () => {
         saveDraft: () => {},
         getDraft: () => undefined,
       },
-      geminiClient: { generateContent: async () => {
+      provider: llmProviderFromGeminiStub({ generateContent: async () => {
         return { text: JSON.stringify({ outcome: 'escalate_to_ceo', summary: 'منتظر', optionA: 'متابعة', optionB: 'إسناد' }) };
-      } },
+      } }),
       sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
       publishSse: () => {},
       now: () => clock.now,
@@ -472,11 +473,11 @@ describe('the minimum wait clock (#295)', () => {
         saveDraft: () => {},
         getDraft: () => undefined,
       },
-      geminiClient: { generateContent: async (contents) => {
+      provider: llmProviderFromGeminiStub({ generateContent: async (contents) => {
         const part = contents[0]?.parts?.[0];
         prompts.push(part && 'text' in part && typeof part.text === 'string' ? part.text : '');
         return { text: JSON.stringify({ outcome: 'escalate_to_ceo', summary: 'منتظر', optionA: 'متابعة', optionB: 'إسناد' }) };
-      } },
+      } }),
       sendDirectMessage: async (chatId) => {
         sent.push(chatId);
       },
@@ -597,10 +598,10 @@ describe('waits and replies that cross (#295)', () => {
     const mediator = new ConflictMediator({
       store,
       memoryStore: { getMessages: () => [], getMessage: () => undefined, saveDraft: () => {}, getDraft: () => undefined },
-      geminiClient: { generateContent: async () => {
+      provider: llmProviderFromGeminiStub({ generateContent: async () => {
         await gate;
         return { text: JSON.stringify({ outcome: 'escalate_to_ceo', summary: 'منتظر', optionA: 'متابعة', optionB: 'إسناد' }) };
-      } },
+      } }),
       sendDirectMessage: async (chatId) => { sent.push(chatId); },
       publishSse: () => {},
       now: () => clock.now,
@@ -786,7 +787,7 @@ describe('a reply that is not a wait closes the recorded waits (#295)', () => {
       const handler = new CeoCommandHandler({
         store,
         memoryStore: { getMessages: () => [], saveDraft: () => {}, getDraftOutcome: () => 'waiting' as const, getChat: () => undefined, saveChat: () => {} },
-        geminiClient: { generateContent: async () => ({ text: JSON.stringify({ intent: 'eta_committed', etaMinutesFromNow: 30 }) }) },
+        provider: llmProviderFromGeminiStub({ generateContent: async () => ({ text: JSON.stringify({ intent: 'eta_committed', etaMinutesFromNow: 30 }) }) }),
         sendDirectMessage: async () => {},
         publishSse: () => {},
       });

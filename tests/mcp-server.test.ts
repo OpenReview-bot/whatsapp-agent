@@ -8,6 +8,7 @@ import { GeminiClient } from '../src/ai/gemini-client';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 async function connectClient(server: ReturnType<typeof createWhatsAppMcpServer>): Promise<Client> {
   const client = new Client({ name: 'mcp-test', version: '1.0.0' });
@@ -54,7 +55,7 @@ describe('WhatsApp MCP Server', () => {
     const memory = new MemoryStore({ dataDir: ':memory:' });
     const server = createWhatsAppMcpServer({
       memoryStore: memory,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memory),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memory),
       whatsappClient: new WhatsAppSocketClient(),
       funnelEngine: { dispatch: async () => { throw new Error('Unexpected dispatch'); } }
     });
@@ -78,7 +79,7 @@ describe('WhatsApp MCP Server', () => {
     em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: target.id, relation: 'works_at', validFrom: 300 });
     const server = createWhatsAppMcpServer({
       memoryStore: memory,
-      moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory),
       whatsappClient: new WhatsAppSocketClient()
     });
     const client = await connectClient(server);
@@ -98,7 +99,7 @@ describe('WhatsApp MCP Server', () => {
 
   it('registers all 7 essential whatsapp agent tools', async () => {
     const memory = new MemoryStore({ dataDir: testDataDir('mcp-1') });
-    const agent = new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory);
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory);
     const mockClient = new WhatsAppSocketClient();
     mockClient.getState = () => ({ state: 'connected', updatedAt: 1, connectedUser: { id: '201000000000@s.whatsapp.net', phone: '201000000000' } });
 
@@ -126,7 +127,7 @@ describe('WhatsApp MCP Server', () => {
 
   it('sends whatsapp_send_reaction through the send ledger, once per mutation id (#329)', async () => {
     const memory = new MemoryStore({ dataDir: ':memory:' });
-    const agent = new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory);
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory);
     const mockClient = new WhatsAppSocketClient();
     const reactions: string[] = [];
     mockClient.canonicalizeJid = async (jid) => jid === '201000000329@s.whatsapp.net' ? 'user329@s.whatsapp.net' : jid;
@@ -152,7 +153,7 @@ describe('WhatsApp MCP Server', () => {
 
   it('handles whatsapp_get_status tool call', async () => {
     const memory = new MemoryStore({ dataDir: testDataDir('mcp-2') });
-    const agent = new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory);
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory);
     const mockClient = new WhatsAppSocketClient();
     mockClient.getState = () => ({
       state: 'connected',
@@ -174,7 +175,7 @@ describe('WhatsApp MCP Server', () => {
 
   it('handles whatsapp_set_chat_style and whatsapp_manage_memory via MCP', async () => {
     const memory = new MemoryStore({ dataDir: ':memory:' });
-    const agent = new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory);
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory);
     const mockClient = new WhatsAppSocketClient();
     mockClient.getState = () => ({ state: 'connected', updatedAt: 1 });
 

@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { orchestrateModel, toRoutingTrace } from '../src/ai/model-orchestrator';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
-import type { GeminiClient } from '../src/ai/gemini-client';
 import type { ChatMessage } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const stores: MemoryStore[] = [];
 afterEach(() => {
@@ -128,7 +128,7 @@ describe('ModelOrchestrator', () => {
     stores.push(memory);
     const calls: Array<{ model?: string; thinkingLevel?: string }> = [];
 
-    const mockGemini: Pick<GeminiClient, 'generateContent'> = {
+    const mockGemini = llmProviderFromGeminiStub({
       generateContent: async (_contents, options) => {
         calls.push({ model: options?.model, thinkingLevel: options?.thinkingConfig?.thinkingLevel });
         return {
@@ -141,7 +141,7 @@ describe('ModelOrchestrator', () => {
           })
         };
       }
-    };
+    });
 
     const agent = new ModeratorAgent(mockGemini, memory);
 

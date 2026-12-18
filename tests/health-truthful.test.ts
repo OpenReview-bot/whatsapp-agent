@@ -7,6 +7,7 @@ import { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import type { PairingState } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const MIN = 60_000;
 
@@ -24,7 +25,7 @@ function appWith(options: {
     whatsappClient.getState = () => ({ state, updatedAt });
     whatsappClient.disconnect = async () => {};
   }
-  const moderatorAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore);
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore);
   const app = createApiServer({
     memoryStore,
     whatsappClient,

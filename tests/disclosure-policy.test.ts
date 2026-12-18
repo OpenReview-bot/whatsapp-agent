@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { ModeratorAgent, DEFAULT_MODERATOR_PERSONA } from '../src/ai/moderator-agent';
-import { GeminiClient, type GeminiGenerateOptions } from '../src/ai/gemini-client';
+import { type GeminiGenerateOptions } from '../src/ai/gemini-client';
 import { DignityGuardian } from '../src/ai/dignity-guardian';
 import {
   claimsToBeHuman, compileDisclosureRules, DEFAULT_DISCLOSURE_POLICY, isIdentityQuestion, withDisclosure
@@ -8,6 +8,7 @@ import {
 import { decodeAssistantSettings } from '../src/domain/assistant-settings';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { ChatMessage, DisclosurePolicy } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // WA-AUDIT-10 (#251): disclosure is the owner's setting; never claiming to be human is not.
 const persona = { name: 'Nour', language: 'ar-EG' };
@@ -19,11 +20,10 @@ function inbound(text: string, id = 'msg_identity'): ChatMessage {
 
 function agentReplying(replyText: string, disclosure?: DisclosurePolicy, captured?: { systemInstruction?: string }) {
   const memory = new MemoryStore({ dataDir: ':memory:' });
-  const gemini = new GeminiClient({ apiKey: 'test-key' });
-  gemini.generateContent = async (_contents, options: GeminiGenerateOptions) => {
+  const gemini = llmProviderFromGeminiStub(async (_contents, options: GeminiGenerateOptions) => {
     if (captured) captured.systemInstruction = options.systemInstruction;
     return { text: JSON.stringify({ action: 'reply', intent: 'general_faq', replyText, reasoning: 'stub', confidence: 0.95 }) };
-  };
+  });
   const agent = new ModeratorAgent(gemini, memory, disclosure ? { persona: { disclosure } } : {});
   return { agent, memory };
 }

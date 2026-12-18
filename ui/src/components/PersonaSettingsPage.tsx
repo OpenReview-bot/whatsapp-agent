@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Brush, AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, HardDrive, LockKeyhole, LogOut, RefreshCw, RotateCcw, Save, Settings2, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
 import type { CallRecord, DisclosurePolicy, ModeratorPersona, PolicyConfig, SystemStatus, WorkspaceStats } from '../api/types';
-import { SUPPORTED_GEMINI_MODELS } from '../api/types';
+import { SUPPORTED_MODELS_FALLBACK } from '../api/types';
 import { api } from '../api/client';
 import { Gemini, Google, ModelIcon } from '@lobehub/icons';
 import { AgentAvatar } from '@lobehub/ui';
@@ -220,6 +220,23 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
   const [savedNotice, setSavedNotice] = useState(false);
   const [showPresets, setShowPresets] = useState(false);
   const [stats, setStats] = useState<WorkspaceStats | null>(null);
+  // #258: the model picker follows the active provider's catalog from /api/status.
+  const [llmProviderInfo, setLlmProviderInfo] = useState<SystemStatus['llmProvider']>(undefined);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const status = await api.getStatus();
+        if (!cancelled) setLlmProviderInfo(status.llmProvider);
+      } catch {
+        /* static fallback stays */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+  const modelOptions = llmProviderInfo?.supportedModels?.length ? llmProviderInfo.supportedModels : SUPPORTED_MODELS_FALLBACK;
+  const llmProviderId = llmProviderInfo?.id ?? 'gemini';
+  const llmProviderLabel = llmProviderId === 'gemini' ? 'Google Gemini' : llmProviderId;
   const [recentCalls, setRecentCalls] = useState<CallRecord[]>([]);
   const [statsLoading, setStatsLoading] = useState(active === 'data');
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
@@ -571,15 +588,15 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     <div className="wa-ps-card-head"><div><h2 className="flex items-center gap-2"><Gemini.Color size={22} /> {tr('النموذج الأساسي', 'Primary AI model')}</h2><p>{tr('النموذج الافتراضي للمحادثات. قد يختار التوجيه الذكي نموذجًا آخر.', 'Default for conversations. Smart routing may select another model.')}</p></div></div>
                     <div className="wa-ps-section-body">
                     <label className="wa-ps-field">
-                      <span>{tr('نموذج Gemini', 'Gemini model')}</span>
+                      <span>{tr('النموذج', 'Model')}</span>
                       <select dir="ltr" value={persona.model} onChange={(event) => setField('model', event.target.value)}>
-                        {SUPPORTED_GEMINI_MODELS.map(model=><option key={model.id} value={model.id}>{model.name}</option>)}
-                        {!SUPPORTED_GEMINI_MODELS.some((m) => m.id === persona.model) && (
+                        {modelOptions.map(model=><option key={model.id} value={model.id}>{model.name}</option>)}
+                        {!modelOptions.some((m) => m.id === persona.model) && (
                           <option value={persona.model}>{persona.model}</option>
                         )}
                       </select>
                     </label>
-                    <div className="wa-ps-detail-row"><span>{tr('مزود الخدمة', 'API provider')}</span><strong className="flex items-center gap-1.5"><Google.Color size={16} /><span aria-hidden="true" style={{ display: 'contents' }}><ModelIcon model={persona.model} size={16} /></span> Google Gemini</strong></div>
+                    <div className="wa-ps-detail-row"><span>{tr('مزود الخدمة', 'API provider')}</span><strong className="flex items-center gap-1.5">{llmProviderId === 'gemini' ? <Google.Color size={16} /> : null}<span aria-hidden="true" style={{ display: 'contents' }}><ModelIcon model={persona.model} size={16} /></span> {llmProviderLabel}</strong></div>
                     </div>
                   </section>
                   <VoiceNotesSettings onDesignBusy={setVoiceDesignBusy} key={voiceReset} profiles={persona.voiceProfiles ?? []} legacyVoice={persona.voiceName} onChange={profiles=>setField('voiceProfiles', profiles)} onLegacyChange={voice=>setField('voiceName',voice)} />

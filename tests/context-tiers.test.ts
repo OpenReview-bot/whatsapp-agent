@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { userTextMessage } from '../src/ai/providers/llm-provider';
 import type { ContextTier, ContextBlock } from '../src/ai/context-tiers';
 import {
   renderTierHeader,
@@ -9,8 +10,9 @@ import {
   TIER_DEFINITIONS,
   STRICT_PRECEDENCE_RULE
 } from '../src/ai/context-tiers';
-import { executeGeminiToolLoop } from '../src/mcp/gemini-tool-adapter';
+import { executeLlmToolLoop } from '../src/mcp/llm-tool-adapter';
 import type { DiscoveredMcpTool } from '../src/mcp/client-manager';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 interface ToolResponseEnvelope {
   content?: unknown;
@@ -115,8 +117,8 @@ describe('Context Tiers Architecture (#323)', () => {
     };
 
     // 1. Official tool response must be tagged as Tier 2 and trust='official'
-    await executeGeminiToolLoop({
-      gemini: {
+    await executeLlmToolLoop({
+      provider: llmProviderFromGeminiStub({
         generateContent: async (contents) => {
           turn++;
           if (turn === 1) {
@@ -132,12 +134,12 @@ describe('Context Tiers Architecture (#323)', () => {
           }
           return { text: 'Done' };
         }
-      },
+      }),
       mcpManager: {
         callTool: async () => ({ ok: true, durationMs: 10, content: [{ type: 'text', text: 'Item 1: $10' }] })
       },
       tools: [officialTool],
-      contents: [{ role: 'user', parts: [{ text: 'Catalog please' }] }],
+      messages: [userTextMessage('Catalog please')],
       agentMode: 'autopilot'
     });
 
@@ -149,8 +151,8 @@ describe('Context Tiers Architecture (#323)', () => {
     // 2. Untrusted tool response must be tagged as Tier 5 and trust='untrusted'
     let capturedUntrusted: ToolResponseEnvelope | undefined;
     turn = 0;
-    await executeGeminiToolLoop({
-      gemini: {
+    await executeLlmToolLoop({
+      provider: llmProviderFromGeminiStub({
         generateContent: async (contents) => {
           turn++;
           if (turn === 1) {
@@ -166,12 +168,12 @@ describe('Context Tiers Architecture (#323)', () => {
           }
           return { text: 'Done' };
         }
-      },
+      }),
       mcpManager: {
         callTool: async () => ({ ok: true, durationMs: 10, content: [{ type: 'text', text: 'Web result' }] })
       },
       tools: [untrustedTool],
-      contents: [{ role: 'user', parts: [{ text: 'Search please' }] }],
+      messages: [userTextMessage('Search please')],
       agentMode: 'autopilot'
     });
 

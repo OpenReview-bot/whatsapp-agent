@@ -21,7 +21,7 @@ Auth column: D = dashboard token, C = capability owner token, F = funnel key, S 
 | Area | Routes | Auth |
 | --- | --- | --- |
 | Session | `GET /api/auth/status`, `POST/DELETE /api/auth/session` | N (these establish auth) |
-| Status | `GET /api/status`, `/api/diagnostics`, `/api/db/health`, `/api/agent/status`* | D (`/api/agent/status` is C) |
+| Status | `GET /api/status` (includes `llmProvider`: active provider id, capabilities, supported models — #258), `/api/diagnostics`, `/api/db/health`, `/api/agent/status`* | D (`/api/agent/status` is C) |
 | Connection | `POST /api/connect`, `/api/disconnect` (Baileys pairing; 409 in Meta mode) | D |
 | Chats | `GET /api/chats`, `/api/chats/:id/messages`, `/api/chats/:id/folds`; `POST .../messages`, `/voice` (owner voice note in the persona voice), `/mode`, `/reaction`, `/fold-now` | D |
 | Team coordinator (executive) | `GET/PUT /api/team-coordinator/v1/executive/roster` (members with `context`: who they are and what they own; `id` edits in place), `DELETE .../roster/:id`, `GET .../reminders`, `POST .../reminders/:id/cancel` | D |
@@ -74,7 +74,7 @@ attach credential, whatever the caller asks for.
 | --- | --- |
 | Server | `PORT`, `HOST`, `WHATSAPP_TRANSPORT` (baileys default, meta-cloud). State lives in `./data` and the Baileys session in `./data/session`; `DATA_DIR` appears in `.env.example` but no runtime code reads it. |
 | Access | `AGENT_DASHBOARD_TOKEN`, `AGENT_CAPABILITIES_OWNER_TOKEN`, `AGENT_CAPABILITY_TOKEN`, `FUNNEL_API_KEY`, `AGENT_ALLOWED_ORIGINS`, `AGENT_ALLOWED_HOSTS` (pinned Host values; other non-loopback Hosts are rejected with 403), `AGENT_TRUSTED_PROXY` (honor forwarded host/proto headers; requires a 24+ char dashboard token), `AGENT_LOCAL_OWNER` (single-user loopback mode; honoured only without a dashboard token) |
-| Models (the Settings persona model answers every text call; see `docs/features/2026-12-copilot-upgrades.md`) | `GEMINI_API_KEY`, `GEMINI_PROVIDER`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`, `GEMINI_FOLD_MODEL`, `GEMINI_REFLECTION_MODEL`, `GEMINI_TRANSCRIBE_MODEL`, `GOOGLE_CLOUD_PROJECT`, `GCP_PROJECT`, `TYPESAFE_API_KEY`, `TYPESAFE_BASE_URL` |
+| Models (the Settings persona model answers every text call; see `docs/features/2026-12-copilot-upgrades.md`) | `LLM_PROVIDER` (provider adapter selector, #258; `gemini` today, unknown values fail closed), `LLM_MODEL`, `GEMINI_API_KEY`, `GEMINI_PROVIDER`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`, `GEMINI_FOLD_MODEL`, `GEMINI_REFLECTION_MODEL`, `GEMINI_TRANSCRIBE_MODEL`, `GOOGLE_CLOUD_PROJECT`, `GCP_PROJECT`, `TYPESAFE_API_KEY`, `TYPESAFE_BASE_URL` |
 | Router | `JEV_ROUTER_ENABLED`, `JEV_EXTERNAL_ROUTING_ALLOWED`, `JEV_CONFIDENCE_THRESHOLD`, `JEV_ROUTER_TIMEOUT_MS` |
 | Planner | `AGENT_PLANNER_ALLOW_WRITES`, `AGENT_PLANNER_ALLOWED_SCOPES`, `AGENT_PLANNER_BRAND_ID`, `AGENT_PLANNER_INBOUND`, `AGENT_PLANNER_MAX_STEPS`, `AGENT_AUTOPILOT_BRAND_ID`, `AGENT_CAPABILITIES_AUTOPILOT` |
 | Meta Cloud | `META_CLOUD_ACCESS_TOKEN`, `META_CLOUD_APP_SECRET`, `META_CLOUD_VERIFY_TOKEN`, `META_CLOUD_PHONE_NUMBER_ID`, `META_CLOUD_BUSINESS_ACCOUNT_ID`, `META_CLOUD_GRAPH_VERSION` |

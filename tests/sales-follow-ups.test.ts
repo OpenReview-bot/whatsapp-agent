@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, spyOn, test } from 'bun:test';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 import { join } from 'node:path';
 import { testDataDir } from './helpers/test-data-dir';
 import { FollowUpOptedOutError, FollowUpStore } from '../src/agent/follow-ups';
@@ -49,7 +50,7 @@ function salesAgent(resolveFollowUpContact?: SalesFollowUpContactResolver, follo
   const pipeline = new SalesPipelineStore({ dbPath: ':memory:' });
   const followups = new FollowUpStore({ dbPath: ':memory:' });
   pipeline.saveConfig('store', { enabled: true, followUpTemplate: 'sales_followup' });
-  const agent = new SalesAgent({ model: hesitationModel(followUpInHours), catalog, pipeline, followups, resolveFollowUpContact });
+  const agent = new SalesAgent({ model: llmProviderFromGeminiStub(hesitationModel(followUpInHours)), catalog, pipeline, followups, resolveFollowUpContact });
   return { agent, followups, close: () => { catalog.close(); pipeline.close(); followups.close(); } };
 }
 
@@ -311,7 +312,7 @@ describe('sales.schedule_followup tool', () => {
 
 describe('follow-up HTTP surfaces', () => {
   test('rejects an invalid follow-up template instead of keeping the old value silently', async () => {
-    const caps = createCapabilities(':memory:', hesitationModel());
+    const caps = createCapabilities(':memory:', llmProviderFromGeminiStub(hesitationModel()));
     try {
       const response = await app(caps).request('/api/brands/default/sales/config', {
         method: 'PUT', headers, body: JSON.stringify({ followUpTemplate: 'Promo_Offer' })

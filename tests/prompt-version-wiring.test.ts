@@ -18,6 +18,7 @@ import {
 import { runVersionTest } from '../src/prompts/version-test';
 import { registerOwnerPromptRoutes } from '../src/prompts/routes';
 import { SalesPipelineStore } from '../src/sales/pipeline-store';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const SCOPE = 'brand-wiring';
 const PLATFORM = 'platform hierarchy text';
@@ -259,13 +260,13 @@ function harness(onGenerate?: (systemInstruction: string) => void) {
   const s = store();
   const ledger = new AiUsageLedger();
   let lastSystem = '';
-  const agent = new ModeratorAgent({
+  const agent = new ModeratorAgent(llmProviderFromGeminiStub({
     generateContent: async (_contents, options) => {
       lastSystem = options?.systemInstruction ?? '';
       onGenerate?.(lastSystem);
       return { text: JSON.stringify({ action: 'draft', intent: 'greeting', replyText: 'hi', reasoning: 'ok', confidence: 0.9 }) };
     },
-  }, memory, { brandId: SCOPE, promptVersions: s, usageLedger: ledger });
+  }), memory, { brandId: SCOPE, promptVersions: s, usageLedger: ledger });
   return { memory, s, ledger, agent, system: () => lastSystem };
 }
 

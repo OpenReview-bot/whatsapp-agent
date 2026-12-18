@@ -1,5 +1,5 @@
 import { isRecord } from '../mcp/records';
-import type { GeminiClient } from '../ai/gemini-client';
+import { userTextMessage, type LlmProvider } from '../ai/providers/llm-provider';
 import { consultCustomerGrounding, type CustomerGroundingSettings, type CustomerGroundingStore } from '../domain/knowledge-grounding';
 import type { FollowUpStore } from '../agent/follow-ups';
 import type { AgentDecision, AgentMode, ChatMessage, ContactStage, MediaAttachment } from '../domain/types';
@@ -214,7 +214,7 @@ export class SalesAgent {
 
   constructor(
     private readonly deps: {
-      model: Pick<GeminiClient, 'generateContent'>;
+      model: LlmProvider;
       catalog: SalesCatalogStore;
       pipeline: SalesPipelineStore;
       /** #464: store orders, for deterministic order-status answers. */
@@ -376,10 +376,10 @@ export class SalesAgent {
     let parsed: ReturnType<typeof parseLlmSalesJson> = null;
     let unparseable = false;
     try {
-      const response = await this.deps.model.generateContent(
-        [{ role: 'user', parts: [{ text: userPrompt }] }],
+      const response = await this.deps.model.generate(
+        [userTextMessage(userPrompt)],
         {
-          model: 'gemini-3.8-flash',
+          model: this.deps.model.models.purposes.sales,
           temperature: 0.45,
           maxOutputTokens: 700,
           systemInstruction

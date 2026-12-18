@@ -5,6 +5,7 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const stores: MemoryStore[] = [];
 const CHAT = '201000000001@s.whatsapp.net';
@@ -15,7 +16,7 @@ function createTestApp() {
   const memoryStore = new MemoryStore({ dataDir: ':memory:' });
   stores.push(memoryStore);
   const whatsappClient = new WhatsAppSocketClient();
-  const moderatorAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore);
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore);
   const sse = new SSEBroadcaster();
   const app = createApiServer({ memoryStore, whatsappClient, moderatorAgent, sse });
   return { app, memoryStore };

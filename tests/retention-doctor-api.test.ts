@@ -6,6 +6,7 @@ import { GeminiClient } from '../src/ai/gemini-client';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import type { ChatMessage } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const base = (over: Partial<DoctorProbes> = {}): DoctorProbes => ({
   bunVersion: '1.4.5',
@@ -86,7 +87,7 @@ afterEach(() => {
 function apiApp() {
   const memoryStore = new MemoryStore({ dataDir: ':memory:' });
   stores.push(memoryStore);
-  const moderatorAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore);
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore);
   const app = createApiServer({ memoryStore, moderatorAgent, sse: new SSEBroadcaster() });
   return { app, memoryStore };
 }

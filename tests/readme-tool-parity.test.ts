@@ -5,16 +5,15 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createWhatsAppMcpServer } from '../src/mcp/server';
 import { MemoryStore } from '../src/domain/memory-store';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
-import { GeminiClient } from '../src/ai/gemini-client';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { FableFunnelEngine, FunnelRegistry } from '../src/funnel';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 async function runtimeTools(): Promise<Array<{ name: string; properties: string[]; required: string[] }>> {
   const memoryStore = new MemoryStore({ dataDir: ':memory:' });
-  const gemini = new GeminiClient({ apiKey: 'test-key' });
-  gemini.generateContent = async () => ({ text: '{}' });
+  const gemini = llmProviderFromGeminiStub(async () => ({ text: '{}' }));
   const agent = new ModeratorAgent(gemini, memoryStore);
   const server = createWhatsAppMcpServer({
     memoryStore,

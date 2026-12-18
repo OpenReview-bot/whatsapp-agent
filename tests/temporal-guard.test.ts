@@ -15,7 +15,6 @@ import {
 } from '../src/ai/temporal-guard';
 import { routeTurnModel } from '../src/ai/model-router';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
-import type { GeminiClient } from '../src/ai/gemini-client';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { ChatMessage } from '../src/domain/types';
 import { WebScout } from '../src/agent/web-scout';
@@ -23,6 +22,7 @@ import { BoundedPlanner } from '../src/agent/bounded-planner';
 import { ActionJournal, ToolRegistry } from '../src/agent/tools';
 import { createWhatsAppMcpServer } from '../src/mcp/server';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function readText(result: unknown): unknown {
   const content = typeof result === 'object' && result !== null && 'content' in result ? result.content : undefined;
@@ -183,7 +183,7 @@ describe('NowGuard Temporal Freshness & Real-Time Awareness', () => {
 
     let capturedPrompt = '';
     let callCount = 0;
-    const mockGemini: Pick<GeminiClient, 'generateContent'> = {
+    const mockGemini = llmProviderFromGeminiStub({
       generateContent: async (contents) => {
         callCount += 1;
         capturedPrompt = JSON.stringify(contents);
@@ -197,7 +197,7 @@ describe('NowGuard Temporal Freshness & Real-Time Awareness', () => {
           })
         };
       }
-    };
+    });
 
     const agent = new ModeratorAgent(mockGemini, memory, {
       now: () => FIXED_NOW,
@@ -235,7 +235,7 @@ describe('NowGuard Temporal Freshness & Real-Time Awareness', () => {
 
   it('WebScout and BoundedPlanner inject authoritative clock truth', async () => {
     const scoutCalls: string[] = [];
-    const scoutModel: ConstructorParameters<typeof WebScout>[0] = {
+    const scoutModel: ConstructorParameters<typeof WebScout>[0] = llmProviderFromGeminiStub({
       generateContent: async (contents) => {
         scoutCalls.push(JSON.stringify(contents));
         return {
@@ -245,7 +245,7 @@ describe('NowGuard Temporal Freshness & Real-Time Awareness', () => {
           }
         };
       }
-    };
+    });
     const scout = new WebScout(scoutModel, () => FIXED_NOW);
     const scoutRes = await scout.search({ question: 'Is example.com down right now?', freshnessNeed: 'current' });
     expect(scoutCalls[0]).toContain('2026-11-26T09:17:32.000Z');
@@ -266,12 +266,12 @@ describe('NowGuard Temporal Freshness & Real-Time Awareness', () => {
       validate: (v): v is { id: string } => typeof v === 'object' && v !== null && 'id' in v,
       execute: async ({ id }) => ({ id, status: 'shipped' })
     });
-    const plannerModel: ConstructorParameters<typeof BoundedPlanner>[0]['model'] = {
+    const plannerModel: ConstructorParameters<typeof BoundedPlanner>[0]['model'] = llmProviderFromGeminiStub({
       generateContent: async (_c, opts) => {
         plannerCalls.push(opts?.systemInstruction);
         return { text: 'ممكن رقم الطلب؟' };
       }
-    };
+    });
     const planner = new BoundedPlanner({
       model: plannerModel,
       registry,
@@ -291,9 +291,9 @@ describe('NowGuard Temporal Freshness & Real-Time Awareness', () => {
     const server = createWhatsAppMcpServer({
       memoryStore,
       whatsappClient: new WhatsAppSocketClient(),
-      moderatorAgent: new ModeratorAgent({
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({
         generateContent: async () => { throw new Error('Unexpected Gemini call'); }
-      }, memoryStore),
+      }), memoryStore),
       readOnly: true
     });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

@@ -9,7 +9,7 @@ import {AutonomousOperator} from './autonomous-operator';
 import {BoundedPlanner} from './bounded-planner';
 import {WebScout} from './web-scout';
 import type { CustomerTurnHistory } from '../sales/customer-state';
-import type {GeminiClient} from '../ai/gemini-client';
+import type {LlmProvider} from '../ai/providers/llm-provider';
 import {CustomerContextStore} from './customer-context';
 import {FollowUpContactIdError,FollowUpStore,isFollowUpStatus} from './follow-ups';
 import { pageQuery } from '../server/page-query';
@@ -54,7 +54,7 @@ function isValidBase64(str: string): boolean {
   }
   return true;
 }
-export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'generateContent'>,{resolveFollowUpContact,directoryContactId,customerTurns,customerStateFloor}:{
+export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFollowUpContact,directoryContactId,customerTurns,customerStateFloor}:{
  resolveFollowUpContact?:SalesFollowUpContactResolver;
  /** Maps a chat JID to the identity directory's contact, where the transport keeps a directory. */
  directoryContactId?:(brandId:string,jid:string)=>string|undefined;

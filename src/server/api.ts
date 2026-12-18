@@ -280,6 +280,8 @@ export interface ApiDependencies {
   decisionQueues?: DecisionQueueStore;
   safeguardAudits?: ToolSafeguardAuditLedger;
   secretProposals?: SecretProposalStore;
+  /** #258: active LLM provider facts for the status surface. */
+  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[] };
   trafficRadar?: AiTrafficRadar;
   capabilities?: CapabilityEngine;
   salesPipeline?: SalesPipelineStore;
@@ -960,6 +962,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
         reason: 'Baileys transport is not enabled in this runtime profile',
         transportHealth,
         webhookAlerts,
+        ...(deps.llmProvider ? { llmProvider: deps.llmProvider } : {}),
         ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
       });
     }
@@ -974,6 +977,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       inboundJobs: { failed: deps.memoryStore.getInboundJobLedger().failedCount() },
       transportHealth,
       webhookAlerts,
+      ...(deps.llmProvider ? { llmProvider: deps.llmProvider } : {}),
       ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
     });
   });

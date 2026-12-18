@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { buildExecutiveBriefing, decideRoomApproval } from '../../src/agent/team-coordinator/executive/decision-room';
 import { classifyEmployeeReply } from '../../src/agent/team-coordinator/executive/reply-classifier';
 import type { GeminiClient } from '../../src/ai/gemini-client';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 // #262: the decision room gates approvals, and the reply classifier decides what the CEO is told
 // about an employee's answer. Both had untested branches; a wrong branch here is a wrong decision.
@@ -84,33 +85,33 @@ describe('reading an employee reply (#262)', () => {
   };
 
   test('marks a reply with no task news, and keeps a question to the CEO', async () => {
-    const noNews = await classifyEmployeeReply(model({ intent: 'general_update', taskNews: false }), input);
+    const noNews = await classifyEmployeeReply(llmProviderFromGeminiStub(model({ intent: 'general_update', taskNews: false })), input);
     expect(noNews).toMatchObject({ intent: 'general_update', noTaskNews: true, ceoSummary: null });
 
-    const asks = await classifyEmployeeReply(model({
+    const asks = await classifyEmployeeReply(llmProviderFromGeminiStub(model({
       intent: 'general_update',
       taskNews: true,
       asksCeo: true,
       ceoSummary: 'Sara asks whether five days is acceptable.'
-    }), input);
+    })), input);
     expect(asks.asksCeo).toBe(true);
     expect(asks.noTaskNews).toBeUndefined();
     expect(asks.ceoSummary).toBe('Sara asks whether five days is acceptable.');
   });
 
   test('trims the CEO summary and drops one that is only whitespace', async () => {
-    const trimmed = await classifyEmployeeReply(model({ intent: 'done', ceoSummary: `  ${'x'.repeat(400)}  ` }), input);
+    const trimmed = await classifyEmployeeReply(llmProviderFromGeminiStub(model({ intent: 'done', ceoSummary: `  ${'x'.repeat(400)}  ` })), input);
     expect(trimmed.ceoSummary?.length).toBe(280);
-    const blank = await classifyEmployeeReply(model({ intent: 'done', ceoSummary: '   ' }), input);
+    const blank = await classifyEmployeeReply(llmProviderFromGeminiStub(model({ intent: 'done', ceoSummary: '   ' })), input);
     expect(blank.ceoSummary).toBeNull();
   });
 
   test('reports an unreadable reply when the model answers outside the contract', async () => {
-    const broken = await classifyEmployeeReply({ generateContent: async () => ({ text: 'not json' }) }, input);
+    const broken = await classifyEmployeeReply(llmProviderFromGeminiStub({ generateContent: async () => ({ text: 'not json' }) }), input);
     expect(broken.unreadable).toBe(true);
     expect(broken.intent).toBe('general_update');
 
-    const unknownIntent = await classifyEmployeeReply(model({ intent: 'celebrating', taskNews: true }), input);
+    const unknownIntent = await classifyEmployeeReply(llmProviderFromGeminiStub(model({ intent: 'celebrating', taskNews: true })), input);
     expect(unknownIntent.unreadable).toBe(true);
   });
 });

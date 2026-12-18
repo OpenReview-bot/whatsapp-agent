@@ -11,6 +11,7 @@ import {
 import { GeminiClient, functionCallTurn, type ChatContent } from '../src/ai/gemini-client';
 import { ModeratorAgent, DEFAULT_MODERATOR_PERSONA } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 describe('Gemini 4 Models Family Support', () => {
   it('defines all major Gemini 4 model identifiers and descriptors', () => {
@@ -169,7 +170,7 @@ describe('Gemini 4 Models Family Support', () => {
     const mockGemini = new GeminiClient({ apiKey: 'dummy-key' });
     const memory = new MemoryStore({ dataDir: ':memory:' });
     try {
-      const agent = new ModeratorAgent(mockGemini, memory, {
+      const agent = new ModeratorAgent(llmProviderFromGeminiStub(mockGemini), memory, {
         persona: {
           model: 'gemini-4-carbon'
         }

@@ -1,13 +1,14 @@
 import { expect, test } from 'bun:test';
 import { planVoiceDesign } from '../src/ai/voice-design-planner';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 test('AI chooses a bounded voice identity and separate delivery direction', async () => {
-  const result = await planVoiceDesign({generateContent: async (contents, options) => {
+  const result = await planVoiceDesign(llmProviderFromGeminiStub({generateContent: async (contents, options) => {
     expect(contents[0]?.parts[0]?.text).toContain('مصري');
     expect(options?.responseMimeType).toBe('application/json');
     expect(options?.systemInstruction).toContain('alternatives');
     return {text:JSON.stringify({candidates:[{name:'Bright voice',voice:'Zephyr',style:'Energetic'},{name:'Cairo advisor',voice:'Kore',style:'Conversational and reassuring'},{name:'Deep voice',voice:'Charon',style:'Slow'}],selectedIndex:1})};
-  }},'مصري صوته هادي');
+  }}),'مصري صوته هادي');
   expect(result).toEqual({name:'Cairo advisor',voice:'Kore',style:'Conversational and reassuring'});
 });
 
@@ -16,7 +17,7 @@ test('invalid AI plans never become voice creation instructions', async () => {
   for (const payload of [{candidates:[{...valid,name:''},valid,valid],selectedIndex:0},{candidates:[{...valid,voice:'invented-voice'},valid,valid],selectedIndex:0},{candidates:[{...valid,style:42},valid,valid],selectedIndex:0},{candidates:[valid,valid,valid],selectedIndex:3},{candidates:[valid],selectedIndex:0}]) {
     let rejected = false;
     try {
-      await planVoiceDesign({generateContent:async()=>({text:JSON.stringify(payload)})},'Warm');
+      await planVoiceDesign(llmProviderFromGeminiStub({generateContent:async()=>({text:JSON.stringify(payload)})}),'Warm');
     } catch {
       rejected = true;
     }

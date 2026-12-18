@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 import {
   classifyFailure,
   ARCHIVE_RETRY_LADDER_MS,
@@ -606,7 +607,7 @@ describe('ops API surface', () => {
         dashboardToken: 'owner-only-test-authorization-value',
         memoryStore: store,
         whatsappClient: new WhatsAppSocketClient(),
-        moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), store),
+        moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), store),
         sse: new SSEBroadcaster(),
         webhookReplay: replay,
       });
