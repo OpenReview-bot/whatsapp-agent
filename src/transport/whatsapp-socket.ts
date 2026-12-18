@@ -27,6 +27,14 @@ import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
 import { canonicalizeParticipantJid, samePhoneIdentity } from '../crm/phone';
 import { callerPnJid, normalizeCallEvent, type NormalizedCallEvent } from './call-events';
+import {
+  createEgressProxyAgent,
+  egressProxyFetchOptions,
+  egressProxyStatus,
+  type EgressProxyAgent,
+  type EgressProxyResolution,
+  type EgressProxyStatus,
+} from './egress-proxy';
 
 const VALID_PINO_LEVELS = new Set(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']);
 
@@ -170,6 +178,12 @@ export type WhatsAppSocketOptions = {
   /** WA-017 test seam: media download as a stream so byte caps are enforced during
    * transfer. Production default preserves Baileys downloadMediaMessage behavior. */
   mediaDownloader?: (message: WAMessage) => Promise<Readable>;
+  /**
+   * #494: resolved egress proxy for socket + media egress. `invalid`
+   * refuses every start (fail-closed: never a silent direct fallback);
+   * `none`/absent preserves direct egress.
+   */
+  egressProxy?: EgressProxyResolution;
 } & ({
   socketFactory?: undefined;
   authStateFactory?: AuthStateFactory<AuthenticationState>;
@@ -368,6 +382,11 @@ export class WhatsAppSocketClient {
   private readonly versionProvider: () => Promise<{ version: [number, number, number] }>;
   private readonly reconnectDelays: { baseMs: number; maxMs: number };
   private readonly mediaDownloader: (message: WAMessage) => Promise<Readable>;
+  // #494: one agent for the client's life — reconnects and watchdog
+  // recycles reuse it, so proxied egress cannot lapse between generations.
+  private readonly egressProxyResolution: EgressProxyResolution;
+  private readonly egressProxyAgent?: EgressProxyAgent;
+  private egressProxyOutcome?: { reachable: boolean; at: number; error?: string };
 
   constructor(options: WhatsAppSocketOptions = {}) {
     this.sessionDir = options.sessionDir ?? resolveDataPath(DATA_DIRECTORIES.session.dir);
@@ -392,8 +411,37 @@ export class WhatsAppSocketClient {
       return fetchLatestBaileysVersion();
     });
     this.reconnectDelays = options.reconnectDelays ?? { baseMs: 500, maxMs: 15_000 };
+    this.egressProxyResolution = options.egressProxy ?? { kind: 'none' };
+    if (this.egressProxyResolution.kind === 'configured') {
+      this.egressProxyAgent = createEgressProxyAgent(this.egressProxyResolution.config, {
+        onOutcome: (outcome) => {
+          const previous = this.egressProxyOutcome;
+          this.egressProxyOutcome = outcome.ok
+            ? { reachable: true, at: Date.now() }
+            : { reachable: false, at: Date.now(), error: outcome.error };
+          // Log transitions only: a dead proxy under bounded reconnect
+          // would otherwise spam one line per attempt.
+          if (previous?.reachable !== outcome.ok) {
+            logEvent(outcome.ok ? 'info' : 'warn', 'whatsapp_egress_proxy_outcome', {
+              endpoint: egressProxyStatus(this.egressProxyResolution, undefined).endpoint,
+              reachable: outcome.ok,
+              ...(outcome.ok ? {} : { error: outcome.error }),
+            });
+          }
+        },
+      });
+    }
+    const agent = this.egressProxyAgent;
+    const resolution = this.egressProxyResolution;
     this.mediaDownloader = options.mediaDownloader
-      ?? ((message) => downloadMediaMessage(message, 'stream', {}));
+      ?? ((message) => downloadMediaMessage(message, 'stream', agent && resolution.kind === 'configured'
+        ? { options: egressProxyFetchOptions(agent, resolution.config) }
+        : {}));
+  }
+
+  /** #494: credential-free proxy facts for readiness, status and doctor surfaces. */
+  getEgressProxyStatus(): EgressProxyStatus {
+    return egressProxyStatus(this.egressProxyResolution, this.egressProxyOutcome);
   }
 
   /** Trust the current authenticated socket, never a browser or parsed chat identity. */
@@ -606,6 +654,17 @@ export class WhatsAppSocketClient {
       this.setState({ state: 'failed', error: 'Previous transport shutdown is still pending; retry after shutdown' });
       return;
     }
+    // #494: an invalid proxy config refuses the connection outright.
+    // Connecting direct would silently defeat the owner's egress policy,
+    // so the failure is terminal until the config is fixed or unset.
+    if (this.egressProxyResolution.kind === 'invalid') {
+      this.isConnecting = false;
+      this.setState({
+        state: 'failed',
+        error: `Egress proxy configuration is invalid: ${this.egressProxyResolution.error}. Fix WA_EGRESS_PROXY_URL or unset it to restore direct egress; the socket will not connect directly while a proxy is configured.`,
+      });
+      return;
+    }
     // #451: a watchdog recycle replaces a stuck-connecting socket instead of
     // deferring to it; unlike refresh it never clears credentials.
     if (this.isConnecting && !options?.refresh && !options?.recycle) return;
@@ -679,7 +738,11 @@ export class WhatsAppSocketClient {
           syncFullHistory: false,
           markOnlineOnConnect: true,
           connectTimeoutMs: 60_000,
-          defaultQueryTimeoutMs: 60_000
+          defaultQueryTimeoutMs: 60_000,
+          // #494: the same agent serves the ws upgrade (agent) and media
+          // upload/download (fetchAgent), so no Baileys egress path can
+          // bypass the configured proxy.
+          ...(this.egressProxyAgent ? { agent: this.egressProxyAgent, fetchAgent: this.egressProxyAgent } : {})
         });
       } catch (error) {
         this.uncertainTeardown = true;

@@ -105,8 +105,11 @@ export const EVENT_CATALOG = [
       { name: 'state', type: 'string', required: true, values: ['open', 'connecting', 'close'] },
       { name: 'rawState', type: 'string' },
       { name: 'reason', type: 'string' },
+      // #494: whether socket egress rides the owner-configured proxy.
+      // The proxy endpoint and credentials are never event data.
+      { name: 'egress', type: 'string', values: ['direct', 'proxy'] },
     ],
-    sample: { state: 'open', rawState: 'connected' },
+    sample: { state: 'open', rawState: 'connected', egress: 'direct' },
   },
   {
     name: 'connection.qr_updated', version: 1, sources: ['baileys'],
@@ -361,26 +364,26 @@ export interface PairingStateLike {
  * pairing codes are pairing credentials: only the fact of an update leaves
  * the process, never the credential.
  */
-export function mapBaileysPairingState(snapshot: PairingStateLike): CatalogEmission[] {
+export function mapBaileysPairingState(snapshot: PairingStateLike, egress: 'direct' | 'proxy' = 'direct'): CatalogEmission[] {
   switch (snapshot.state) {
     case 'connected':
-      return [{ event: 'connection.state_changed', data: { state: 'open', rawState: 'connected' } }];
+      return [{ event: 'connection.state_changed', data: { state: 'open', rawState: 'connected', egress } }];
     case 'connecting':
-      return [{ event: 'connection.state_changed', data: { state: 'connecting', rawState: 'connecting' } }];
+      return [{ event: 'connection.state_changed', data: { state: 'connecting', rawState: 'connecting', egress } }];
     case 'qr_ready':
       return [
-        { event: 'connection.state_changed', data: { state: 'connecting', rawState: 'qr_ready' } },
+        { event: 'connection.state_changed', data: { state: 'connecting', rawState: 'qr_ready', egress } },
         { event: 'connection.qr_updated', data: { pairing: 'qr', state: 'qr_ready' } },
       ];
     case 'pairing_code_ready':
       return [
-        { event: 'connection.state_changed', data: { state: 'connecting', rawState: 'pairing_code_ready' } },
+        { event: 'connection.state_changed', data: { state: 'connecting', rawState: 'pairing_code_ready', egress } },
         { event: 'connection.qr_updated', data: { pairing: 'pairing_code', state: 'pairing_code_ready' } },
       ];
     case 'disconnected':
-      return [{ event: 'connection.state_changed', data: { state: 'close', rawState: 'disconnected', reason: 'disconnected' } }];
+      return [{ event: 'connection.state_changed', data: { state: 'close', rawState: 'disconnected', reason: 'disconnected', egress } }];
     case 'failed':
-      return [{ event: 'connection.state_changed', data: { state: 'close', rawState: 'failed', reason: 'failed' } }];
+      return [{ event: 'connection.state_changed', data: { state: 'close', rawState: 'failed', reason: 'failed', egress } }];
     default:
       return [];
   }

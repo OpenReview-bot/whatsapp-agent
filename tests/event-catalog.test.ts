@@ -155,10 +155,10 @@ describe('#492 transport event catalog', () => {
 
   test('Baileys pairing states map to connection catalog events without leaking credentials', () => {
     expect(mapBaileysPairingState({ state: 'connected' })).toEqual([
-      { event: 'connection.state_changed', data: { state: 'open', rawState: 'connected' } },
+      { event: 'connection.state_changed', data: { state: 'open', rawState: 'connected', egress: 'direct' } },
     ]);
     expect(mapBaileysPairingState({ state: 'connecting' })).toEqual([
-      { event: 'connection.state_changed', data: { state: 'connecting', rawState: 'connecting' } },
+      { event: 'connection.state_changed', data: { state: 'connecting', rawState: 'connecting', egress: 'direct' } },
     ]);
     const qr = mapBaileysPairingState({ state: 'qr_ready', qrDataUrl: 'data:secret' });
     expect(qr.map((e) => e.event)).toEqual(['connection.state_changed', 'connection.qr_updated']);
@@ -167,10 +167,10 @@ describe('#492 transport event catalog', () => {
     expect(pairing[1]?.data).toEqual({ pairing: 'pairing_code', state: 'pairing_code_ready' });
     expect(JSON.stringify(pairing)).not.toContain('1234');
     expect(mapBaileysPairingState({ state: 'failed' })[0]?.data).toEqual(
-      { state: 'close', rawState: 'failed', reason: 'failed' },
+      { state: 'close', rawState: 'failed', reason: 'failed', egress: 'direct' },
     );
     expect(mapBaileysPairingState({ state: 'disconnected' })[0]?.data).toEqual(
-      { state: 'close', rawState: 'disconnected', reason: 'disconnected' },
+      { state: 'close', rawState: 'disconnected', reason: 'disconnected', egress: 'direct' },
     );
   });
 

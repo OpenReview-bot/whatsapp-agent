@@ -3,6 +3,7 @@ import { ModeratorAgent } from './ai/moderator-agent';
 import { createPointInTimeMemoryView, MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { WhatsAppSocketClient } from './transport/whatsapp-socket';
+import { probeEgressProxy, resolveEgressProxyConfig } from './transport/egress-proxy';
 import { isPairedCreds } from './transport/paired-creds';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -101,6 +102,8 @@ async function doctor(flags: string[]) {
         webhookVerifyToken: process.env.META_CLOUD_VERIFY_TOKEN ?? ''
       }
     }).fetchPhoneHealth(),
+    // #494: prove the configured egress proxy can tunnel to WhatsApp.
+    egressProxyProbe: (config) => probeEgressProxy(config),
     metaTemplateHealth: () => {
       const store = new MemoryStore({ dataDir });
       try {
@@ -255,6 +258,8 @@ async function pair(phoneNumber?: string) {
   console.log('📱 [WhatsApp Pairing] Starting WhatsApp companion client...');
   const client = new WhatsAppSocketClient({
     sessionDir: resolveDataPath(DATA_DIRECTORIES.session.dir),
+    // #494: pairing egress obeys the same proxy policy as the server socket.
+    egressProxy: resolveEgressProxyConfig(process.env),
     onStateChange: (state) => {
       if (state.state === 'qr_ready') {
         console.log('\n📷 [QR Code Ready] Open the Web UI at http://localhost:3000 to scan the QR code!\n');

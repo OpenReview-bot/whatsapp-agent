@@ -68,7 +68,7 @@ export const workspaceAndOpsTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_get_workspace_stats',
-    description: 'Get workspace database storage statistics, connection state, and transport mode.',
+    description: 'Get workspace database storage statistics, connection state, transport mode, and egress proxy state (credential-free).',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },
@@ -80,6 +80,8 @@ export const workspaceAndOpsTools: McpToolDefinition[] = [
         connectionState: wsState.state,
         connectedUser: wsState.connectedUser ?? null,
         transportMode: ctx.transportMode ?? 'baileys',
+        // #494: same credential-free proxy facts readiness reports.
+        egressProxy: ctx.whatsappClient.getEgressProxyStatus?.() ?? { configured: false, state: 'none' },
       };
     },
   },

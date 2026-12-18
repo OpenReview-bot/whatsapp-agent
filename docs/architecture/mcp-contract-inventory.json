@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 138,
-      "toolListJsonBytes": 60996,
+      "toolListJsonBytes": 61034,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -157,7 +157,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 68,
-      "toolListJsonBytes": 25164,
+      "toolListJsonBytes": 25202,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -253,7 +253,7 @@
         "funnelEngine"
       ],
       "count": 139,
-      "toolListJsonBytes": 61629,
+      "toolListJsonBytes": 61667,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -405,7 +405,7 @@
         "funnelEngine"
       ],
       "count": 139,
-      "toolListJsonBytes": 61629,
+      "toolListJsonBytes": 61667,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -555,7 +555,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 138,
-      "toolListJsonBytes": 60996,
+      "toolListJsonBytes": 61034,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -704,7 +704,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 138,
-      "toolListJsonBytes": 60996,
+      "toolListJsonBytes": 61034,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -3697,7 +3697,7 @@
       },
       "schema": {
         "name": "whatsapp_get_workspace_stats",
-        "description": "Get workspace database storage statistics, connection state, and transport mode.",
+        "description": "Get workspace database storage statistics, connection state, transport mode, and egress proxy state (credential-free).",
         "inputSchema": {
           "type": "object",
           "properties": {}
