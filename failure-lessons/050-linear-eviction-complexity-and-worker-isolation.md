@@ -3,6 +3,8 @@
 ## Context
 Auditing memory footprint (Idle RSS $< 180\text{ MB}$, Peak RSS $< 350\text{ MB}$, zero unbounded memory growth) and worker isolation in `src/observability/diagnostics-core.ts`, `src/transport/whatsapp-socket.ts`, and `src/agent/media-service.ts` for lean 24/7 self-hosted operation on 1–2 GB RAM VPS instances.
 
+Additional evidence: #104 bounded extraction concurrency and added query-plan work over the SQLite stores.
+
 ## What happened
 1. **$O(N)$ Linear Eviction in Diagnostics**: In `DiagnosticsCore.startTrace()`, when the trace buffer reached its capacity (`maxTraces = 500`), the engine iterated through every key-value pair in `this.traces` using `for (const [id, trace] of this.traces)` to find the trace with the minimum `startTime`. Under high message frequency, this linear traversal added algorithmic overhead to every new turn trace.
 2. **Unbounded Transport Maps**: In `WhatsAppSocket`, `rawMessages` (inbound message de-duplication) and `transportJids` (LID-to-phone mappings) were plain in-memory `Map` instances without size limits or TTL expiration, risking progressive memory leakage over weeks of continuous operation.

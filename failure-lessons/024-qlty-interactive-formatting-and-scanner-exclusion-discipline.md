@@ -2,7 +2,7 @@
 
 - **Failure Class:** Tooling / Autonomous Agent Terminal Deadlock & Scanner Bloat
 - **Truth State:** Confirmed root cause
-- **Enforcement Rung:** structure ([.qlty/qlty.toml](file:///Users/mamdouhaboammar/Documents/M-Research/whatsapp-agent/.qlty/qlty.toml), [package.json](file:///Users/mamdouhaboammar/Documents/M-Research/whatsapp-agent/package.json))
+- **Enforcement Rung:** structure ([.qlty/qlty.toml](../.qlty/qlty.toml), [package.json](../package.json))
 - **Primary Source:** `.qlty/qlty.toml`, `package.json`, `~/.qlty/bin/qlty`
 - **Quote:** `UNFORMATTED FILES: 1 \n ? Format these files? [Yes/no] ›` - Qlty CLI interactive prompt blocking headless execution
 
@@ -11,6 +11,8 @@
 ## 1. Problem Description & Symptoms
 1. **Headless Subprocess Hang:** Running `qlty check` in automated agent turns or CI environments causes processes to freeze indefinitely when unformatted files exist. The CLI displays an interactive prompt (`? Format these files? [Yes/no] ›`) waiting on stdin, causing background task timeouts.
 2. **Scanner Bloat & Heavy Runtime Installation:** Running `qlty init` without project-specific exclusions causes Qlty to scan external agent skills (`.agents/skills/`), test fixture directories, and third-party tools. It triggers multi-minute downloads of Java 25 (for `radarlint-python`), Python 3.11, and emits 37+ false positive linter issues on files that are not part of core application code.
+
+Additional evidence: #122 made `qlty check --all --no-formatters` a blocking CI gate without `continue-on-error`, and #126 skipped markdownlint MD013 and MD012 so generated release changelogs stop blocking CI.
 
 ## 2. Root Cause Analysis
 - **Interactive Formatter Default:** By default, Qlty couples linting and formatting into the `check` command. In a non-interactive shell without `--no-formatters`, it prompts the operator interactively.

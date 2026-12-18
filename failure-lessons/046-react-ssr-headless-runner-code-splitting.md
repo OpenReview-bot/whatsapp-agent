@@ -3,6 +3,8 @@
 ## Context
 Tuning the frontend application (`ui/`) for fast mobile performance on public landing and lead funnel routes (`/start`, `/lp/*`) by code-splitting the operator console (`DashboardCockpit`) with `React.lazy`, while maintaining 100% passing headless SSR regression suites (`ui/tests/locale-ssr.test.mjs`, `ui/tests/a11y-ssr.test.mjs`) executed via `node:test` and `renderToStaticMarkup`.
 
+Additional evidence: #106 added cockpit code-splitting for the marketing landing pages, the same bundle boundary applied to the public funnel.
+
 ## What happened
 1. To meet the performance budget of $< 80\text{ kB}$ gzipped JavaScript for the public funnel, the monolithic `ui/src/App.tsx` was refactored into a thin router that dynamically loads the private operator dashboard via `const DashboardCockpit = lazy(() => import('./components/DashboardCockpit'))` wrapped in a `<Suspense>` boundary.
 2. In the browser client, Vite / Rollup cleanly split the bundle, moving `@lobehub/ui`, `@lobehub/icons`, and dashboard components into isolated lazy chunks.

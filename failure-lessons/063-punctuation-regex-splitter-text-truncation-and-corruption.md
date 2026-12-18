@@ -3,6 +3,8 @@
 ## Context
 WhatsApp outbound message formatting, bubble chunking, and delivery pipeline (`src/domain/message-splitter.ts`). Tracked in PR #347 and Issue #328 (WA-AUDIT-23).
 
+Additional evidence: #347 split replies by positional index so a bubble could not carry a different price or time from the one the model wrote.
+
 ## What happened
 To provide a natural chat feel, `split()` divided multi-sentence AI responses into separate WhatsApp bubbles. The implementation used a naive punctuation regular expression to capture chunks:
 ```typescript

@@ -3,6 +3,8 @@
 ## Context
 Production customer turn processing, Moderator agent decision contract, and tool calling runtime (`src/ai/moderator-agent.ts`, `src/ai/moderator-decision.ts`, `src/mcp/gemini-tool-adapter.ts`). Tracked in PR #349 and Issue #316 (WA-AUDIT-22).
 
+Additional evidence: #349 routed every model reply through one decision contract and failed closed, and #353 held replies whose intent had no rule while tying the policy to the intents the prompt actually offers.
+
 ## What happened
 Every customer turn in production executed the tool-loop branch because sales tools are continuously registered. That branch invoked the model without strict JSON mode and used a lenient parsing fallback:
 ```typescript

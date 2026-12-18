@@ -3,6 +3,8 @@
 ## Context
 Integrating a 21-PR linear hardening stack (`#97–#103`, `#105`, `#107–#119`) from a contributor fork (`OpenReview-bot`) alongside independent feature and performance PRs (`#104`, `#106`) into `main`.
 
+Additional evidence from the closed-PR mining pass: the December 2026 re-integration wave (#486, #487, #488, #491, #507, #510, #513, #518, #519, #520, #523, #526, #527) each re-landed an earlier head with its ancestry preserved because the original merge had lost behaviour, and four redundant pairs (#276/#284, #279/#285, #337/#310, #489/#421) show the same change proposed twice while its predecessor was still open or freshly merged.
+
 ## What happened
 1. Earlier PRs in the stack (`#97`, `#98`) failed `Typecheck and Lint (blocking)` due to an unused variable (`NEGATIVE_WINDOW_MS` in `tests/conversation-execution-integrity.test.ts`), which was already fixed in `#99`.
 2. PR `#100` (`fix/77-78-reflection-isolation-persistence`) received a late commit (`dba75b2`, `atomicMirrorWrite` in `src/domain/learning-memory.ts`) after `#101–#119` had already branched off `7daa228`. As a result, `#100` passed CodeQL, while `#101–#119` all failed CodeQL on `src/domain/learning-memory.ts:208` (potential filesystem race condition).

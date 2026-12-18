@@ -8,42 +8,89 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 ## Index of Lessons
 - [lessons-index.md](lessons-index.md) - Full catalog of failure records, truth states, and enforced rules.
 - [testing-and-verification.md](testing-and-verification.md) - Regression test mappings, oracle proofs, and falsification protocols.
-- [001-supabase-postgresql-memory-tier.md](001-supabase-postgresql-memory-tier.md) - Supabase PostgreSQL vs. Local SQLite persistence in production SaaS.
-- [002-offline-reflection-latency-decoupling.md](002-offline-reflection-latency-decoupling.md) - Decoupling slow high-reasoning reflection loops from online WhatsApp socket turns.
-- [003-fail-closed-credential-sanitization.md](003-fail-closed-credential-sanitization.md) - Unicode-aware fail-closed regex screening for long-term memory.
-- [004-context-protection-and-rule-distillation.md](004-context-protection-and-rule-distillation.md) - Preventing context window exhaustion via dynamic rule compaction.
-- [005-api-controller-payload-desynchronization.md](005-api-controller-payload-desynchronization.md) - Payload alias normalization in REST controllers.
-- [006-buck2-hermetic-genrule-path-isolation.md](006-buck2-hermetic-genrule-path-isolation.md) - Buck2 hermetic genrule path isolation and macro collisions.
-- [007-codeql-regex-range-ascii-collision.md](007-codeql-regex-range-ascii-collision.md) - CodeQL regex range ASCII collision (CWE-20).
-- [008-file-system-race-condition-toctou.md](008-file-system-race-condition-toctou.md) - Elimination of file system race conditions (TOCTOU, CWE-367).
-- [009-fable-mutation-evidence-synchronization.md](009-fable-mutation-evidence-synchronization.md) - Life-cycle state synchronization before git push.
-- [010-ambient-hook-stdout-pollution.md](010-ambient-hook-stdout-pollution.md) - Stream separation: routing informational banners to stderr.
-- [011-git-remote-tracking-ref-pruning.md](011-git-remote-tracking-ref-pruning.md) - Post-merge remote tracking ref pruning and clean tree transitions.
-- [012-meta-astryx-stylex-layer-coexistence.md](012-meta-astryx-stylex-layer-coexistence.md) - Meta Astryx & StyleX CSS layer isolation alongside Tailwind v4.
-- [013-react-peer-dependency-and-ssr-hook-dispatcher.md](013-react-peer-dependency-and-ssr-hook-dispatcher.md) - React 19 peer dependencies and SSR hook dispatchers.
-- [014-scope-discipline-and-incremental-ui-adoption.md](014-scope-discipline-and-incremental-ui-adoption.md) - Scope discipline and incremental UI component adoption.
-- [015-git-history-secret-scanner-remediation.md](015-git-history-secret-scanner-remediation.md) - Git branch history secret scanning & interactive rebase remediation.
-- [016-react-doctor-transport-and-sse-resilience.md](016-react-doctor-transport-and-sse-resilience.md) - React Doctor transport hardening & resilient SSE stream parsing.
-- [017-github-action-sha-pinning-and-ci-isolation.md](017-github-action-sha-pinning-and-ci-isolation.md) - Authoritative GitHub Action SHA pinning & hermetic runner environments.
-- [018-bug-killer-staged-symlink-security-gate.md](018-bug-killer-staged-symlink-security-gate.md) - Bug Killer staged Git index symlink prevention.
-- [019-polyglot-dependency-vulnerability-scanning-and-transitive-overrides.md](019-polyglot-dependency-vulnerability-scanning-and-transitive-overrides.md) - Polyglot dependency vulnerability scanning & transitive overrides.
-- [020-stop-hook-lifecycle-fencing-and-two-step-verification.md](020-stop-hook-lifecycle-fencing-and-two-step-verification.md) - Stop-hook lifecycle fencing & two-step verification transitions.
-- [021-supabase-ipv6-routing-and-pooler-discovery.md](021-supabase-ipv6-routing-and-pooler-discovery.md) - Supabase IPv6-only direct host vs. IPv4 Supavisor pooler cluster discovery.
-- [022-postgresql-extension-schema-namespace-isolation.md](022-postgresql-extension-schema-namespace-isolation.md) - PostgreSQL extension schema namespace isolation (the `pgmq` schema invariant).
-- [023-agent-kernel-vault-service-account-binding.md](023-agent-kernel-vault-service-account-binding.md) - Agent Kernel vault service account binding & permission drift hygiene.
-- [024-supabase-cli-multi-org-token-scope-collision.md](024-supabase-cli-multi-org-token-scope-collision.md) - Supabase CLI multi-organization token scope collision.
-- [037-anti-slop-sre-remediation-and-concurrency-bounding.md](037-anti-slop-sre-remediation-and-concurrency-bounding.md) - Anti-slop SRE remediation, unbounded concurrency bounding, and error telemetry.
-- [038-ponytail-audit-remediation-and-lifecycle-integrity.md](038-ponytail-audit-remediation-and-lifecycle-integrity.md) - Ponytail forensic audit remediation, transport lifecycle & fail-closed guardrails.
-- [039-impeccable-ui-ux-design-quality-and-accessibility-remediation.md](039-impeccable-ui-ux-design-quality-and-accessibility-remediation.md) - Impeccable UI/UX quality remediation, anti-slop elimination & accessibility invariants.
-- [040-root-ai-slop-config-bloat-and-platform-sprawl.md](040-root-ai-slop-config-bloat-and-platform-sprawl.md) - Root AI slop, speculative config bloat & multi-platform scaffolding sprawl.
-- [061-dual-model-parser-divergence-and-unparsed-autopilot-bypass.md](061-dual-model-parser-divergence-and-unparsed-autopilot-bypass.md) - Dual model parser divergence & tool-loop unparsed autopilot bypass.
-- [062-hallucinated-commercial-claims-and-unanchored-offer-drift.md](062-hallucinated-commercial-claims-and-unanchored-offer-drift.md) - Hallucinated commercial claims & unanchored offer drift in autopilot.
-- [063-punctuation-regex-splitter-text-truncation-and-corruption.md](063-punctuation-regex-splitter-text-truncation-and-corruption.md) - Punctuation-regex splitter text truncation & decimal/time corruption.
-- [064-outbound-send-ledger-bypass-and-unbounded-multi-channel-flooding.md](064-outbound-send-ledger-bypass-and-unbounded-multi-channel-flooding.md) - Outbound send ledger bypass & unbounded multi-channel flooding.
-- [065-silent-rule-destruction-via-unsupervised-context-compaction.md](065-silent-rule-destruction-via-unsupervised-context-compaction.md) - Silent rule destruction via unsupervised context compaction.
-- [066-cross-domain-pipeline-contamination-between-staff-and-customers.md](066-cross-domain-pipeline-contamination-between-staff-and-customers.md) - Cross-domain pipeline contamination between staff and customer lanes.
-- [067-non-idempotent-automation-retries-and-ephemeral-identifier-collision.md](067-non-idempotent-automation-retries-and-ephemeral-identifier-collision.md) - Non-idempotent automation retries & ephemeral identifier collision.
-- [068-inverted-default-policy-fallthrough-and-unregistered-intent-replies.md](068-inverted-default-policy-fallthrough-and-unregistered-intent-replies.md) - Inverted default policy fallthrough & unregistered intent auto-replies.
-- [069-ungated-whatsapp-group-processing-and-resource-exhaustion.md](069-ungated-whatsapp-group-processing-and-resource-exhaustion.md) - Ungated WhatsApp group processing & resource exhaustion.
-- [070-unversioned-sqlite-schema-evolution-and-silent-migration-failures.md](070-unversioned-sqlite-schema-evolution-and-silent-migration-failures.md) - Unversioned SQLite schema evolution & silent table migration failures.
-- [071-parallel-multi-core-test-saturation-and-worker-isolation.md](071-parallel-multi-core-test-saturation-and-worker-isolation.md) - Parallel multi-core test saturation & isolated worker concurrency.
+- [001-supabase-postgresql-memory-tier.md](001-supabase-postgresql-memory-tier.md) - Supabase PostgreSQL as Production Memory Tier.
+- [002-offline-reflection-latency-decoupling.md](002-offline-reflection-latency-decoupling.md) - Decoupling Offline Reflection from Online Turn Latency.
+- [003-fail-closed-credential-sanitization.md](003-fail-closed-credential-sanitization.md) - Fail-Closed Unicode Credential Sanitization in Memory.
+- [004-context-protection-and-rule-distillation.md](004-context-protection-and-rule-distillation.md) - Context Window Protection via Rule Compaction.
+- [005-api-controller-payload-desynchronization.md](005-api-controller-payload-desynchronization.md) - API Controller Payload Field Desynchronization.
+- [006-buck2-hermetic-genrule-path-isolation.md](006-buck2-hermetic-genrule-path-isolation.md) - Buck2 Hermetic Scratch Isolation & Path Macro Resolution.
+- [007-codeql-regex-range-ascii-collision.md](007-codeql-regex-range-ascii-collision.md) - CodeQL Regex Range Misinterpretation (ASCII Range Collisions).
+- [008-file-system-race-condition-toctou.md](008-file-system-race-condition-toctou.md) - Elimination of File System Race Conditions (TOCTOU) in Tooling and Storage Layers.
+- [009-fable-mutation-evidence-synchronization.md](009-fable-mutation-evidence-synchronization.md) - Fable Mutation-Evidence Life-Cycle Synchronization.
+- [010-ambient-hook-stdout-pollution.md](010-ambient-hook-stdout-pollution.md) - Ambient Hook Stdout Stream Pollution and Shell Redirection Integrity.
+- [011-git-remote-tracking-ref-pruning.md](011-git-remote-tracking-ref-pruning.md) - Git Remote Tracking Ref Pruning & Clean Tree Branch Transitions.
+- [012-meta-astryx-stylex-layer-coexistence.md](012-meta-astryx-stylex-layer-coexistence.md) - Meta Astryx & StyleX CSS Layer Isolation Alongside Tailwind v4 & RTL Cockpit.
+- [013-react-peer-dependency-and-ssr-hook-dispatcher.md](013-react-peer-dependency-and-ssr-hook-dispatcher.md) - React DOM SSR Hook Mismatch & Peer Dependency Deduplication in Bun Monorepos.
+- [014-scope-discipline-and-incremental-ui-adoption.md](014-scope-discipline-and-incremental-ui-adoption.md) - Scope Discipline & Two-Phase Design System Adoption (Infrastructure Before Surface Refactoring).
+- [015-static-secret-scanner-test-fixtures.md](015-static-secret-scanner-test-fixtures.md) - Pre-Commit Static Secret Scanning on Test Fixtures.
+- [016-markdown-table-parsing-and-regex-escapes.md](016-markdown-table-parsing-and-regex-escapes.md) - Markdown Table Parsing and Regex Escape Safety.
+- [017-react-doctor-transport-and-sse-resilience.md](017-react-doctor-transport-and-sse-resilience.md) - React Doctor Transport & SSE Event Stream Hardening.
+- [018-git-history-secret-scanner-remediation.md](018-git-history-secret-scanner-remediation.md) - Git Branch History Secret Scanning & Interactive Rebase Remediation.
+- [019-github-action-sha-pinning-and-ci-isolation.md](019-github-action-sha-pinning-and-ci-isolation.md) - GitHub Actions Upstream SHA Resolution & Hermetic Runners.
+- [020-bug-killer-staged-symlink-security-gate.md](020-bug-killer-staged-symlink-security-gate.md) - Bug Killer Staged Git Index Symlink Prevention.
+- [021-polyglot-dependency-vulnerability-scanning-and-transitive-overrides.md](021-polyglot-dependency-vulnerability-scanning-and-transitive-overrides.md) - Polyglot Dependency Vulnerability Scanning & Transitive Overrides under Bun Monorepo Runtime.
+- [022-stop-hook-lifecycle-fencing-and-two-step-verification.md](022-stop-hook-lifecycle-fencing-and-two-step-verification.md) - Stop-Hook Lifecycle Fencing & Two-Step Verification Transitions in get-fable.
+- [023-trufflehog-base-head-collision-and-shallow-clone-pitfalls.md](023-trufflehog-base-head-collision-and-shallow-clone-pitfalls.md) - TruffleHog Base-Head Collision, Shallow Clone Pitfalls & Test Fixture Exclusion Discipline.
+- [024-qlty-interactive-formatting-and-scanner-exclusion-discipline.md](024-qlty-interactive-formatting-and-scanner-exclusion-discipline.md) - Qlty Interactive Formatting Deadlock & Scanner Exclusion Discipline.
+- [025-supabase-ipv6-routing-and-pooler-discovery.md](025-supabase-ipv6-routing-and-pooler-discovery.md) - Supabase IPv6-Only Direct Host vs. IPv4 Supavisor Pooler Cluster Discovery.
+- [026-sourcery-mandatory-ci-tokens-and-multi-client-mcp-headers.md](026-sourcery-mandatory-ci-tokens-and-multi-client-mcp-headers.md) - Sourcery Mandatory CI Token Authentication & Multi-Client Remote MCP Tri-Wiring.
+- [027-postgresql-extension-schema-namespace-isolation.md](027-postgresql-extension-schema-namespace-isolation.md) - PostgreSQL Extension Schema Namespace Isolation (The `pgmq` Schema Invariant).
+- [028-sonarqube-lcov-coverage-coupling-and-multi-branch-triggers.md](028-sonarqube-lcov-coverage-coupling-and-multi-branch-triggers.md) - SonarQube LCOV Coverage Coupling & Multi-Branch Workflow Triggers.
+- [029-agent-kernel-vault-service-account-binding.md](029-agent-kernel-vault-service-account-binding.md) - Agent Kernel Vault Service Account Binding & Permission Drift Hygiene.
+- [030-unstable-pr-mergeability-and-third-party-ci-triage.md](030-unstable-pr-mergeability-and-third-party-ci-triage.md) - Unstable PR Mergeability Triage & Disconnected Third-Party Webhook Isolation.
+- [031-supabase-cli-multi-org-token-scope-collision.md](031-supabase-cli-multi-org-token-scope-collision.md) - Supabase CLI Multi-Organization Token Scope Collision.
+- [032-runtime-motion-provider-boundary.md](032-runtime-motion-provider-boundary.md) - Runtime Motion Provider Boundary in React Component Libraries (@lobehub/ui).
+- [033-nested-skill-package-test-hoisting.md](033-nested-skill-package-test-hoisting.md) - Package Hoisting & Nested Test Runner Isolation in Skill Workspaces.
+- [034-anti-slop-regex-keyword-inversion.md](034-anti-slop-regex-keyword-inversion.md) - Anti-Slop Audit Regex Keyword Inversion & False Positives in Policy Docs.
+- [035-strict-unused-identifier-build-enforcement.md](035-strict-unused-identifier-build-enforcement.md) - Strict Unused Identifier Build Enforcement (TS6133) in Vite/TypeScript.
+- [036-self-hosted-runner-up-and-ephemeral-runner-dispatch.md](036-self-hosted-runner-up-and-ephemeral-runner-dispatch.md) - Self-Hosted Runner-Up Architecture & Ephemeral Runner Token Dispatch for GitHub Actions.
+- [037-anti-slop-sre-remediation-and-concurrency-bounding.md](037-anti-slop-sre-remediation-and-concurrency-bounding.md) - Anti-Slop SRE Remediation, Unbounded Concurrency Bounding, and Error Telemetry.
+- [038-ponytail-audit-remediation-and-lifecycle-integrity.md](038-ponytail-audit-remediation-and-lifecycle-integrity.md) - Ponytail Forensic Audit Remediation, Transport Lifecycle & Fail-Closed Guardrails.
+- [039-impeccable-ui-ux-design-quality-and-accessibility-remediation.md](039-impeccable-ui-ux-design-quality-and-accessibility-remediation.md) - Impeccable UI/UX Quality Remediation, Anti-Slop Elimination & Accessibility Invariants.
+- [040-root-ai-slop-config-bloat-and-platform-sprawl.md](040-root-ai-slop-config-bloat-and-platform-sprawl.md) - Root AI Slop, Speculative Config Bloat & Multi-Platform Scaffolding Sprawl.
+- [041-stacked-pr-integration-and-ancestry-preservation.md](041-stacked-pr-integration-and-ancestry-preservation.md) - Stacked PR Integration & Upstream Ancestry Preservation.
+- [042-pre-commit-scanner-scope-on-merge-commits.md](042-pre-commit-scanner-scope-on-merge-commits.md) - Pre-Commit Security Scanner Scope Inflation on Merge Commits.
+- [043-local-env-pooler-exhaustion-and-gitignore-hygiene.md](043-local-env-pooler-exhaustion-and-gitignore-hygiene.md) - Local `.env` Pooler Exhaustion & `.gitignore` Scratch Hygiene.
+- [044-cockpit-modularization-reconciliation-and-crypto-randomness.md](044-cockpit-modularization-reconciliation-and-crypto-randomness.md) - Cockpit Modularization Reconciliation & CodeQL Cryptographic Randomness.
+- [045-isomorphic-ssr-route-gating-and-public-funnel-isolation.md](045-isomorphic-ssr-route-gating-and-public-funnel-isolation.md) - Isomorphic SSR Route Gating, Public Funnel Isolation & Monorepo Tooling Boundaries.
+- [046-react-ssr-headless-runner-code-splitting.md](046-react-ssr-headless-runner-code-splitting.md) - Failure Lesson: React Synchronous Headless SSR Runner vs. Client-Side Code-Splitting.
+- [047-transitive-provider-hoisting-and-bundle-isolation.md](047-transitive-provider-hoisting-and-bundle-isolation.md) - Failure Lesson: Transitive Component Provider Hoisting & Marketing Funnel Bundle Isolation.
+- [048-sqlite-foreign-keys-and-orphan-test-invariants.md](048-sqlite-foreign-keys-and-orphan-test-invariants.md) - Failure Lesson: SQLite Foreign Key Constraints vs. Integration Test Orphan Pruning.
+- [049-turn-extraction-batching-and-atomic-dossier-persistence.md](049-turn-extraction-batching-and-atomic-dossier-persistence.md) - Failure Lesson: N+1 Turn Extraction Latency & Atomic Dossier Persistence.
+- [050-linear-eviction-complexity-and-worker-isolation.md](050-linear-eviction-complexity-and-worker-isolation.md) - Failure Lesson: Linear In-Memory Eviction Complexity & Worker Isolation.
+- [051-reflection-isolation-and-serialized-execution.md](051-reflection-isolation-and-serialized-execution.md) - Reflection Memory Isolation & Serialized Turn/Send Fencing.
+- [052-process-lifecycle-readiness-and-container-determinism.md](052-process-lifecycle-readiness-and-container-determinism.md) - Deterministic Process Lifecycle, Channel-Aware Readiness & Container Hardening.
+- [053-stale-async-ui-fencing-and-explicit-capabilities.md](053-stale-async-ui-fencing-and-explicit-capabilities.md) - Stale Async UI Request Fencing, Explicit Transport Capabilities & Sync Health.
+- [054-agents-md-rule-truncation-and-scoped-splitting.md](054-agents-md-rule-truncation-and-scoped-splitting.md) - AGENTS.md 24 KB Rule Truncation Cap & Scoped Rule Splitting.
+- [055-baileys-post-pairing-credential-purging-loop.md](055-baileys-post-pairing-credential-purging-loop.md) - Baileys Post-Pairing Credential Purging Loop.
+- [056-owner-access-gate-connectivity-fallback.md](056-owner-access-gate-connectivity-fallback.md) - Owner Access Gate Connectivity Fallback & Dual-Port Lifecycle Desynchronization.
+- [057-baileys-offline-batch-truncation-and-silent-inbound-stalls.md](057-baileys-offline-batch-truncation-and-silent-inbound-stalls.md) - Baileys Offline Batch Truncation & Silent Inbound Message Stalls.
+- [058-zzzops-policy-approval-integrity.md](058-zzzops-policy-approval-integrity.md) - ZzzOps policy approval integrity.
+- [059-composition-root-provider-drift-from-deploy-contract.md](059-composition-root-provider-drift-from-deploy-contract.md) - Composition Root Provider Drift From the Deploy Contract.
+- [060-test-suite-writing-into-runtime-data-dir.md](060-test-suite-writing-into-runtime-data-dir.md) - Test Suite Writing Into the Runtime Data Folder.
+- [061-dual-model-parser-divergence-and-unparsed-autopilot-bypass.md](061-dual-model-parser-divergence-and-unparsed-autopilot-bypass.md) - Dual Model Parser Divergence & Tool-Loop Unparsed Autopilot Bypass.
+- [062-hallucinated-commercial-claims-and-unanchored-offer-drift.md](062-hallucinated-commercial-claims-and-unanchored-offer-drift.md) - Hallucinated Commercial Claims & Unanchored Offer Drift in Autopilot.
+- [063-punctuation-regex-splitter-text-truncation-and-corruption.md](063-punctuation-regex-splitter-text-truncation-and-corruption.md) - Punctuation-Regex Splitter Text Truncation & Decimal/Time Corruption.
+- [064-outbound-send-ledger-bypass-and-unbounded-multi-channel-flooding.md](064-outbound-send-ledger-bypass-and-unbounded-multi-channel-flooding.md) - Outbound Send Ledger Bypass & Unbounded Multi-Channel Flooding.
+- [065-silent-rule-destruction-via-unsupervised-context-compaction.md](065-silent-rule-destruction-via-unsupervised-context-compaction.md) - Silent Rule Destruction via Unsupervised Context Compaction.
+- [066-cross-domain-pipeline-contamination-between-staff-and-customers.md](066-cross-domain-pipeline-contamination-between-staff-and-customers.md) - Cross-Domain Pipeline Contamination Between Staff and Customer Lanes.
+- [067-non-idempotent-automation-retries-and-ephemeral-identifier-collision.md](067-non-idempotent-automation-retries-and-ephemeral-identifier-collision.md) - Non-Idempotent Automation Retries & Ephemeral Identifier Collision.
+- [068-inverted-default-policy-fallthrough-and-unregistered-intent-replies.md](068-inverted-default-policy-fallthrough-and-unregistered-intent-replies.md) - Inverted Default Policy Fallthrough & Unregistered Intent Auto-Replies.
+- [069-ungated-whatsapp-group-processing-and-resource-exhaustion.md](069-ungated-whatsapp-group-processing-and-resource-exhaustion.md) - Ungated WhatsApp Group Processing & Resource Exhaustion.
+- [070-unversioned-sqlite-schema-evolution-and-silent-migration-failures.md](070-unversioned-sqlite-schema-evolution-and-silent-migration-failures.md) - Unversioned SQLite Schema Evolution & Silent Table Migration Failures.
+- [071-parallel-multi-core-test-saturation-and-worker-isolation.md](071-parallel-multi-core-test-saturation-and-worker-isolation.md) - Parallel Multi-Core Test Saturation & Isolated Worker Concurrency.
+- [072-pre-auth-request-body-buffering.md](072-pre-auth-request-body-buffering.md) - Unbounded Request Body Buffering Before Authentication.
+- [073-untrusted-tag-breakout-and-trust-tier-provenance.md](073-untrusted-tag-breakout-and-trust-tier-provenance.md) - Untrusted Tag Breakout and Unprovenanced Context Tiers.
+- [074-customer-lane-read-scoping.md](074-customer-lane-read-scoping.md) - Customer-Lane Reads Without Chat Scoping.
+- [075-unverified-network-destinations-ssrf-and-dns-rebinding.md](075-unverified-network-destinations-ssrf-and-dns-rebinding.md) - Unverified Network Destinations (SSRF and DNS Rebinding).
+- [076-child-process-environment-inheritance.md](076-child-process-environment-inheritance.md) - Child Process Environment Inheritance.
+- [077-mutating-external-tool-approval-default.md](077-mutating-external-tool-approval-default.md) - Mutating External Tool Approval Defaulted to Allowed.
+- [078-whatsapp-session-ownership.md](078-whatsapp-session-ownership.md) - WhatsApp Session Ownership Without a Cross-Process Guard.
+- [079-non-atomic-multi-write-and-side-effect-before-commit.md](079-non-atomic-multi-write-and-side-effect-before-commit.md) - Non-Atomic Multi-Write and Side Effect Before Durable Record.
+- [080-truncate-then-filter-query-ordering.md](080-truncate-then-filter-query-ordering.md) - Truncating a Candidate Set Before Applying Filters.
+- [081-attempt-counted-state-versus-delivery-evidence.md](081-attempt-counted-state-versus-delivery-evidence.md) - State Advanced on an Attempt Instead of a Confirmed Delivery.
+- [082-identity-resolution-natural-key-collisions.md](082-identity-resolution-natural-key-collisions.md) - Identity Resolution on Non-Unique or Unreachable Natural Keys.
+- [083-host-clock-scheduling-and-workspace-time-zone.md](083-host-clock-scheduling-and-workspace-time-zone.md) - Scheduling Against the Host Clock Instead of the Workspace Time Zone.
+- [084-duplicate-reply-engines-per-inbound-turn.md](084-duplicate-reply-engines-per-inbound-turn.md) - Two Reply Engines Answering the Same Inbound Turn.
+- [085-capability-truthfulness-without-behavior.md](085-capability-truthfulness-without-behavior.md) - Advertised Capability With Nothing Behind It.
+- [086-polynomial-regex-backtracking-in-text-splitting.md](086-polynomial-regex-backtracking-in-text-splitting.md) - Polynomial Regex Backtracking in the Message Splitter.

@@ -3,6 +3,8 @@
 ## Context
 Executive autopilot delegation, internal team roster coordination, and multi-lane message routing (`src/agent/executive-autopilot.ts`, `src/agent/conversation-coordinator.ts`, `src/agent/conflict-mediator.ts`, `src/domain/roster.ts`). Tracked in PR #360, #362, #364 and Issues #301, #288, #287.
 
+Additional evidence: #360 kept employee replies to executive follow-ups out of the customer pipeline, #364 detected employees waiting on each other through the roster after a roster member id was stored where a task key was expected, and #378 triaged employee replies before they reached the CEO.
+
 ## What happened
 1. **Customer Funnel Contamination (Issue #301)**: When the CEO used WhatsApp to delegate a task to an employee, the employee's reply was forwarded to the CEO, but **simultaneously entered the public customer sales and moderation pipeline**! The customer-facing persona replied to the colleague with *"Thanks for contacting us! How can I help you today?"*, and the CRM engine automatically generated a new `lead` CRM dossier for the employee with a `[CEO Follow-up Task]` note.
 2. **Breach of Staff Chat Confidentiality (Issue #288)**: In peer conflict mediation, when an employee reported waiting on a teammate, `ConflictMediator` inspected the teammate's private 1-on-1 messages with the bot and, upon resolving, automatically quoted the teammate's private chat text into the other employee's chat without owner approval.

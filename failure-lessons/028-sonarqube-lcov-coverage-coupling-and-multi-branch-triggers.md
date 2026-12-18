@@ -2,7 +2,7 @@
 
 - **Failure Class:** CI/CD & Code Quality Gate Alignment
 - **Truth State:** Confirmed root cause
-- **Enforcement Rung:** structure ([.github/workflows/build.yml](file:///Users/mamdouhaboammar/Documents/M-Research/whatsapp-agent/.github/workflows/build.yml), [.gitignore](file:///Users/mamdouhaboammar/Documents/M-Research/whatsapp-agent/.gitignore))
+- **Enforcement Rung:** structure ([.github/workflows/build.yml](../.github/workflows/build.yml), [.gitignore](../.gitignore))
 - **Primary Source:** `.github/workflows/build.yml`, `bun test --coverage`
 - **Quote:** `"Here is a base configuration to run a SonarQube Cloud analysis on your master branch and Pull Requests... The build and test steps are optional."` - User Request
 

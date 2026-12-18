@@ -3,7 +3,7 @@
 - **Failure Class:** AppSec / Concurrency (CWE-367 TOCTOU)
 - **Truth State:** Confirmed root cause
 - **Enforcement Rung:** Structure (`patch-baileys.mjs`, `src/domain/learning-memory.ts`) & Check (CodeQL AST Security Analysis)
-- **Primary Source:** [patch-baileys.mjs](file:///Users/mamdouhaboammar/Documents/M-Research/whatsapp-agent/patch-baileys.mjs) & [src/domain/learning-memory.ts](file:///Users/mamdouhaboammar/Documents/M-Research/whatsapp-agent/src/domain/learning-memory.ts)
+- **Primary Source:** [patch-baileys.mjs](../patch-baileys.mjs) & [src/domain/learning-memory.ts](../src/domain/learning-memory.ts)
 - **Quote:** `"The file may have changed since it was checked."` - GitHub CodeQL Alert (`js/file-system-race`)
 
 ---

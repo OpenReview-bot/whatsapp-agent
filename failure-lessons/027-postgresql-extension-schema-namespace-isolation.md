@@ -26,7 +26,7 @@ While other extensions cleanly installed into `extensions`, `pgmq` failed to act
      CREATE SCHEMA IF NOT EXISTS pgmq;
      CREATE EXTENSION IF NOT EXISTS pgmq WITH SCHEMA pgmq;
      ```
-2. **Schema-Aware Migration Definition in [`supabase/migrations/20261107000000_enable_agent_extensions.sql`](file:///Users/mamdouhaboammar/Documents/M-Research/whatsapp-agent/supabase/migrations/20261107000000_enable_agent_extensions.sql):**
+2. **Schema-Aware Migration Definition in [`supabase/migrations/20261107000000_enable_agent_extensions.sql`](../supabase/migrations/20261107000000_enable_agent_extensions.sql):**
    - Partition extensions into their proper architectural namespaces:
      - `extensions`: `vector`, `pg_trgm`, `unaccent`, `btree_gist`, `btree_gin`, `pgcrypto`, `uuid-ossp`, `pg_net`, `pg_jsonschema`, `pg_stat_statements`.
      - `graphql`: `pg_graphql`.

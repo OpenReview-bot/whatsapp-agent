@@ -3,6 +3,8 @@
 ## Context
 Server lifecycle management (`src/server/lifecycle.ts`), HTTP readiness/SSE endpoints (`src/server/api.ts`, `src/server/sse.ts`), CLI diagnostics (`src/doctor.ts`, `src/cli.ts`), and production Docker packaging (`Dockerfile`, `docker-compose.yml`, `DEPLOYMENT.md`) across WA-006, WA-010, WA-011, WA-019, and WA-021 (PR #119).
 
+Additional evidence: #119 pinned Bun 1.4 with frozen lockfile installs and a daemon-verified non-root runtime in the Docker image, #239 enforced frozen installs in every dependency workflow after a Sourcery finding on a release PR, #312 pinned one Bun version for every workflow and the image, and #173 replaced `bun --cwd <dir> install --frozen-lockfile` with a subshell `cd` because Bun read `install` as a script name.
+
 ## What happened
 1. **Masked Teardown Failures & Duplicate Shutdowns (WA-006)**: Concurrent shutdown signals could trigger duplicate teardown runs, and failing teardown hooks did not propagate into a non-zero process exit code.
 2. **Datastore-Only Readiness Probe (WA-010)**: The readiness endpoint reported healthy based solely on datastore connectivity even when the serving WhatsApp channel was not ready.

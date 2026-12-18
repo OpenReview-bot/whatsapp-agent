@@ -3,6 +3,8 @@
 ## Context
 Tuning database query latency and connection PRAGMAs in `src/domain/db.ts` (`SqliteStore`) for high-concurrency 24/7 uptime on low-spec hardware (1–2 GB RAM VPS).
 
+Additional evidence: #58 verified the migrations and the learning store on a real Postgres engine through pglite, which is the same invariant proved against the other store.
+
 ## What happened
 1. During Phase 2 database tuning, standard relational database hardening PRAGMAs were evaluated: `PRAGMA journal_mode = WAL;`, `PRAGMA synchronous = NORMAL;`, `PRAGMA busy_timeout = 5000;`, `PRAGMA temp_store = MEMORY;`, `PRAGMA cache_size = -16000;`, and `PRAGMA foreign_keys = ON;`.
 2. Applying `PRAGMA foreign_keys = ON;` in `SqliteStore.init()` immediately broke the existing integration test suite in `tests/context-fold-integration.test.ts`.
