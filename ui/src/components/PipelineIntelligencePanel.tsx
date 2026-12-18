@@ -25,6 +25,9 @@ export function PipelineIntelligencePanel({ scope }: { scope: BrandScope }) {
   const [cooling, setCooling] = useState<Record<string, string>>({});
   const [goalCents, setGoalCents] = useState('');
   const [goalCurrency, setGoalCurrency] = useState('EGP');
+  const [radarEnabled, setRadarEnabled] = useState(false);
+  const [radarThreshold, setRadarThreshold] = useState('3');
+  const [radarCooldown, setRadarCooldown] = useState('1440');
   const [resolveChat, setResolveChat] = useState<Record<number, string>>({});
   const lock = useRef(false);
 
@@ -34,6 +37,10 @@ export function PipelineIntelligencePanel({ scope }: { scope: BrandScope }) {
     setCooling(Object.fromEntries(OPEN_STAGES.map((s) => [s, String(intel.settings.coolingDays[s] ?? '')])));
     setGoalCents(intel.settings.monthlyGoalCents !== undefined ? String(intel.settings.monthlyGoalCents) : '');
     setGoalCurrency(intel.settings.monthlyGoalCurrency ?? 'EGP');
+    const radar = intel.settings.radarAlerts ?? { enabled: false, minSeverityScore: 3, cooldownMinutes: 1440 };
+    setRadarEnabled(radar.enabled);
+    setRadarThreshold(String(radar.minSeverityScore));
+    setRadarCooldown(String(radar.cooldownMinutes));
     setLoading(false);
   }, []);
 
@@ -85,10 +92,15 @@ export function PipelineIntelligencePanel({ scope }: { scope: BrandScope }) {
       if (Number.isSafeInteger(days) && days >= 1 && days <= 365) coolingDays[stage] = days;
     }
     const goal = Number(goalCents);
+    const threshold = Number(radarThreshold);
+    const cooldown = Number(radarCooldown);
     await salesAgentApi.savePipelineSettings(scope, {
       stageProbabilities,
       coolingDays,
-      ...(Number.isSafeInteger(goal) && goal >= 0 && goalCents.trim() !== '' ? { monthlyGoalCents: goal, monthlyGoalCurrency: goalCurrency.trim().toUpperCase() } : {})
+      ...(Number.isSafeInteger(goal) && goal >= 0 && goalCents.trim() !== '' ? { monthlyGoalCents: goal, monthlyGoalCurrency: goalCurrency.trim().toUpperCase() } : {}),
+      ...(Number.isFinite(threshold) && threshold >= 0 && threshold <= 30 && Number.isSafeInteger(cooldown) && cooldown >= 15 && cooldown <= 10080
+        ? { radarAlerts: { enabled: radarEnabled, minSeverityScore: threshold, cooldownMinutes: cooldown } }
+        : {})
     });
   });
 
@@ -138,12 +150,24 @@ export function PipelineIntelligencePanel({ scope }: { scope: BrandScope }) {
 
     <section aria-labelledby="bb-radar-title">
       <h3 id="bb-radar-title">{tr('رادار الصفقات المعرضة للخطر', 'At-risk radar')} <span className="bb-count">{data.atRisk.length}</span></h3>
+      <p className="bb-muted">
+        {data.settings.radarAlerts?.enabled
+          ? tr(`تنبيهات تنفيذية نشطة: ${data.radarAlerts?.length ?? 0} — تصل للمدير التنفيذي عند تجاوز النتيجة ${data.settings.radarAlerts.minSeverityScore}.`, `Active executive alerts: ${data.radarAlerts?.length ?? 0} — the CEO is alerted when a score reaches ${data.settings.radarAlerts.minSeverityScore}.`)
+          : tr('التنبيهات التنفيذية متوقفة: الرادار يعرض هنا فقط. فعّلها من الإعدادات بالأسفل لتصل للمدير التنفيذي.', 'Executive alerts are off: the radar only shows here. Enable them in the settings below to alert the CEO.')}
+      </p>
       {data.atRisk.length === 0 && <p className="bb-muted">{tr('لا صفقات معرضة للخطر الآن.', 'No at-risk deals right now.')}</p>}
       {data.atRisk.map((entry) => (
         <div key={entry.chatId} className="bb-tool">
           <code dir="ltr">{entry.chatId}</code>
           <span>{stageLabel(entry.stage)}</span>
-          <small>{entry.risks.map((risk) => `${riskLabel(risk.code)} (${risk.days}${tr('ي', 'd')})`).join(' · ')}</small>
+          <small>
+            {tr('النتيجة', 'Score')} <bdi>{entry.severityScore}</bdi> · {entry.risks.map((risk) => `${riskLabel(risk.code)} (${risk.days}${tr('ي', 'd')})`).join(' · ')}
+            {entry.alert
+              ? <> · <strong>{tr(`تنبيه نشط (${entry.alert.severity}) ×${entry.alert.alertCount}`, `Alert active (${entry.alert.severity}) ×${entry.alert.alertCount}`)}</strong></>
+              : data.settings.radarAlerts?.enabled && entry.severityScore >= data.settings.radarAlerts.minSeverityScore
+                ? <> · {tr('تنبيه قيد الانتظار', 'Alert pending')}</>
+                : null}
+          </small>
         </div>
       ))}
     </section>
@@ -224,6 +248,20 @@ export function PipelineIntelligencePanel({ scope }: { scope: BrandScope }) {
         </label>
         <label>{tr('عملة الهدف', 'Goal currency')}
           <input dir="ltr" maxLength={3} value={goalCurrency} onChange={(e) => setGoalCurrency(e.target.value)} />
+        </label>
+      </div>
+      <h4>{tr('تنبيهات الرادار التنفيذية', 'Executive radar alerts')}</h4>
+      <p className="bb-muted">{tr('عند التفعيل، تصل الصفقات التي تتجاوز حد الخطر للمدير التنفيذي في محادثته والملخص اليومي، مع فترة تهدئة لكل صفقة. متوقفة افتراضيًا.', 'When enabled, deals crossing the risk threshold alert the CEO in their chat and the daily digest, with a per-deal cooldown. Off by default.')}</p>
+      <div className="bb-form-row">
+        <label>
+          <input type="checkbox" checked={radarEnabled} onChange={(e) => setRadarEnabled(e.target.checked)} />
+          {' '}{tr('تفعيل تنبيهات المدير التنفيذي', 'Alert the CEO about at-risk deals')}
+        </label>
+        <label>{tr('حد النتيجة (0-30)', 'Score threshold (0-30)')}
+          <input inputMode="decimal" dir="ltr" value={radarThreshold} onChange={(e) => setRadarThreshold(e.target.value)} />
+        </label>
+        <label>{tr('فترة التهدئة (دقائق)', 'Cooldown (minutes)')}
+          <input inputMode="numeric" dir="ltr" value={radarCooldown} onChange={(e) => setRadarCooldown(e.target.value)} />
         </label>
       </div>
       <button className="bb-button bb-primary" type="button" disabled={busy} onClick={saveSettings}>{tr('حفظ الإعدادات', 'Save settings')}</button>

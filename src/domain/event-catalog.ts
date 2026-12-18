@@ -215,6 +215,31 @@ export const EVENT_CATALOG = [
     ],
     sample: { chatId: '201001234567@s.whatsapp.net', callId: 'call-sample', isVideo: false },
   },
+  {
+    name: 'deal.at_risk', version: 1, sources: ['crm'],
+    description: 'A sales deal crossed the owner radar-alert threshold and an executive alert was raised, reminded or escalated. Metadata only: stage, severity band, score and risk codes — never customer text.',
+    fields: [
+      chat,
+      { name: 'stage', type: 'string', required: true, values: ['discovery', 'value_framing', 'objection_handling', 'closing'] },
+      { name: 'severity', type: 'string', required: true, values: ['medium', 'high', 'critical'] },
+      { name: 'severityScore', type: 'number', required: true },
+      { name: 'alertKind', type: 'string', required: true, values: ['raised', 'reminded', 'escalated'] },
+      { name: 'alertSeq', type: 'number' },
+      { name: 'risks', type: 'array' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', stage: 'closing', severity: 'high', severityScore: 4.2, alertKind: 'raised', alertSeq: 1, risks: ['cooling'] },
+  },
+  {
+    name: 'deal.risk_resolved', version: 1, sources: ['crm'],
+    description: 'An active radar alert resolved: the risk cleared, the deal closed, or the owner disabled radar alerts.',
+    fields: [
+      chat,
+      { name: 'stage', type: 'string' },
+      { name: 'severityScore', type: 'number' },
+      { name: 'reason', type: 'string', required: true, values: ['risk_cleared', 'deal_closed', 'alerts_disabled'] },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', stage: 'closing', severityScore: 1.1, reason: 'risk_cleared' },
+  },
 ] as const satisfies readonly CatalogEntry[];
 
 export type CatalogEventName = (typeof EVENT_CATALOG)[number]['name'];
@@ -494,6 +519,53 @@ export interface MetaTemplateLike {
   providerTemplateId?: string;
   qualityScore?: string;
   previousQualityScore?: string;
+}
+
+// --- Radar alert mappers (#465 remainder) --------------------------------
+
+export interface RadarAlertRaisedLike {
+  chatId: string;
+  stage: string;
+  severity: 'medium' | 'high' | 'critical';
+  severityScore: number;
+  alertKind: 'raised' | 'reminded' | 'escalated';
+  alertSeq: number;
+  risks: readonly string[];
+}
+
+/** Radar alerts carry deal metadata only; alertSeq lets consumers dedupe at-least-once delivery. */
+export function mapRadarAlertRaised(input: RadarAlertRaisedLike): CatalogEmission {
+  return {
+    event: 'deal.at_risk',
+    data: {
+      chatId: input.chatId,
+      stage: input.stage,
+      severity: input.severity,
+      severityScore: input.severityScore,
+      alertKind: input.alertKind,
+      alertSeq: input.alertSeq,
+      risks: [...input.risks],
+    },
+  };
+}
+
+export interface RadarAlertResolvedLike {
+  chatId: string;
+  stage: string;
+  severityScore: number;
+  reason: 'risk_cleared' | 'deal_closed' | 'alerts_disabled';
+}
+
+export function mapRadarAlertResolved(input: RadarAlertResolvedLike): CatalogEmission {
+  return {
+    event: 'deal.risk_resolved',
+    data: {
+      chatId: input.chatId,
+      stage: input.stage,
+      severityScore: input.severityScore,
+      reason: input.reason,
+    },
+  };
 }
 
 /** Template events carry name/status/quality only — never provider bodies or tokens. */

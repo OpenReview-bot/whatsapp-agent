@@ -257,6 +257,7 @@ export interface SalesPipelineMetricsDto {
   qualificationRate?: number;
   openDeals: number;
   atRiskCount: number;
+  radarAlertCount?: number;
   weightedCentsByCurrency: Record<string, number>;
 }
 
@@ -274,6 +275,30 @@ export interface CurrencyForecastDto {
   goal?: { goalCents: number; wonThisMonthCents: number; forecastThisMonthWeightedCents: number; progressPct: number };
 }
 
+export interface RadarAlertSettingsDto {
+  enabled: boolean;
+  minSeverityScore: number;
+  cooldownMinutes: number;
+}
+
+export interface RadarAlertDto {
+  brandId: string;
+  chatId: string;
+  status: string;
+  severity: string;
+  severityScore: number;
+  peakSeverityScore: number;
+  risks: { code: string; days: number; severity: string }[];
+  stage: string;
+  firstRaisedAt: number;
+  lastEvaluatedAt: number;
+  lastAlertedAt?: number;
+  alertCount: number;
+  nextDueAt?: number;
+  resolvedAt?: number;
+  resolvedReason?: string;
+}
+
 export interface PipelineSettingsDto {
   brandId: string;
   stageProbabilities: Record<string, number>;
@@ -285,6 +310,7 @@ export interface PipelineSettingsDto {
   monthlyGoalCurrency?: string;
   quoteValidityDays: number;
   stageChecklists: Record<string, string[]>;
+  radarAlerts: RadarAlertSettingsDto;
   updatedAt: number;
 }
 
@@ -310,7 +336,11 @@ export interface PipelineIntelligenceDto {
   calibration: { stage: string; sampleSize: number; wins: number; winRatePct: number | null; currentPct: number | null; suggestedPct: number | null; suppressed: boolean }[];
   intentCalibration: { deciles: { decile: number; rangeLabel: string; sampleSize: number; wins: number; actualRatePct: number | null; expectedMidpointPct: number; drift: boolean }[]; driftFlagged: boolean; sampleSize: number };
   losses: { reason: string; category: string; lostFromStage: string; currency: string; deals: number; valueCents: number }[];
-  atRisk: { chatId: string; stage: string; risks: { code: string; days: number; severity: string }[]; severityScore: number }[];
+  atRisk: {
+    chatId: string; stage: string; risks: { code: string; days: number; severity: string }[]; severityScore: number;
+    alert?: { severity: string; severityScore: number; alertCount: number; lastAlertedAt?: number; nextDueAt?: number };
+  }[];
+  radarAlerts: RadarAlertDto[];
   settings: PipelineSettingsDto;
   lossReasons: LossReasonDto[];
   inbox: NextActionProposalDto[];

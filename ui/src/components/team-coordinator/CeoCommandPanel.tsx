@@ -49,6 +49,16 @@ interface TeamConflict {
   options: Array<{ key: 'A' | 'B'; label: string }>;
 }
 
+/** #465 remainder: an active executive radar alert from the CEO snapshot. */
+interface RadarAlert {
+  chatId: string;
+  stage: string;
+  severity: string;
+  severityScore: number;
+  risks: Array<{ code: string; days: number }>;
+  alertCount: number;
+}
+
 const PREFIX = '/api/team-coordinator/v1/executive';
 const CEO_SETTINGS_URL = `${PREFIX}/ceo-settings`;
 
@@ -120,6 +130,30 @@ function parseConflicts(value: unknown): TeamConflict[] {
   return result;
 }
 
+function parseRadarAlerts(value: unknown): RadarAlert[] {
+  if (!Array.isArray(value)) return [];
+  const result: RadarAlert[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.chatId !== 'string') continue;
+    const risks = Array.isArray(item.risks)
+      ? item.risks.flatMap((risk) =>
+          isRecord(risk) && typeof risk.code === 'string'
+            ? [{ code: risk.code, days: typeof risk.days === 'number' ? risk.days : 0 }]
+            : []
+        )
+      : [];
+    result.push({
+      chatId: item.chatId,
+      stage: typeof item.stage === 'string' ? item.stage : '',
+      severity: typeof item.severity === 'string' ? item.severity : 'medium',
+      severityScore: typeof item.severityScore === 'number' ? item.severityScore : 0,
+      risks,
+      alertCount: typeof item.alertCount === 'number' ? item.alertCount : 0,
+    });
+  }
+  return result;
+}
+
 function isSettingsSnapshot(data: unknown): data is Record<string, unknown> {
   return isRecord(data) && (data.ceoPhone === null || typeof data.ceoPhone === 'string')
     && (data.executionMode === 'approval' || data.executionMode === 'direct')
@@ -148,6 +182,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
   const [threads, setThreads] = useState<FollowUpThread[]>([]);
   const [roster, setRoster] = useState<RosterMember[]>([]);
   const [conflicts, setConflicts] = useState<TeamConflict[]>([]);
+  const [radarAlerts, setRadarAlerts] = useState<RadarAlert[]>([]);
   const [memberName, setMemberName] = useState('');
   const [memberRole, setMemberRole] = useState('');
   const [memberPhone, setMemberPhone] = useState('');
@@ -271,6 +306,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     if ('activeThreads' in data) setThreads(parseThreads(data.activeThreads));
     if ('roster' in data) setRoster(parseRoster(data.roster));
     if ('conflicts' in data) setConflicts(parseConflicts(data.conflicts));
+    if ('radarAlerts' in data) setRadarAlerts(parseRadarAlerts(data.radarAlerts));
     setNow(Date.now());
   }, []);
 
@@ -519,7 +555,19 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
         <div><span>{tr('المتابعات المكتملة', 'Completed follow-ups')}</span><strong>{completedThreads.length}</strong></div>
         <div><span>{tr('أعضاء الفريق', 'Roster members')}</span><strong>{roster.length}</strong></div>
         <div><span>{tr('تعارضات مفتوحة', 'Open conflicts')}</span><strong>{openConflicts.length}</strong></div>
-      </div></>}
+        <div><span>{tr('تنبيهات صفقات معرضة للخطر', 'At-risk deal alerts')}</span><strong>{radarAlerts.length}</strong></div>
+      </div>
+      {radarAlerts.length > 0 && <div className="tc-radar-alerts">
+        <h3>{tr('صفقات معرضة للخطر تحتاج قرارك', 'At-risk deals needing your decision')}</h3>
+        {radarAlerts.map((alert) => (
+          <p key={alert.chatId}>
+            <code dir="ltr">{alert.chatId.endsWith('@s.whatsapp.net') ? `+${alert.chatId.replace(/@.*/, '')}` : alert.chatId}</code>
+            {' '}· {alert.stage} · {tr('الخطورة', 'severity')} {alert.severity} ({tr('النتيجة', 'score')} {alert.severityScore})
+            {alert.risks.length > 0 && <> · {alert.risks.map((risk) => `${risk.code} ${risk.days}${tr('ي', 'd')}`).join(' · ')}</>}
+            {' '}· {tr(`تنبيه ×${alert.alertCount}`, `alert ×${alert.alertCount}`)}
+          </p>
+        ))}
+      </div>}</>}
       {section === 'settings' && <>
       <div className="tc-executive-settings-head flex flex-wrap items-start justify-between gap-3">
         <div>

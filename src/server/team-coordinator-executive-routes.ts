@@ -9,6 +9,7 @@ import type { ExecutiveRoomBindingStore } from '../agent/team-coordinator/execut
 import type { MemoryCurator } from '../agent/team-coordinator/learning/curator';
 import type { ExecutiveMemoryRepository } from '../agent/team-coordinator/learning/repository';
 import { MAX_MEDIATION_MIN_WAIT_MINUTES, MAX_ROSTER_CONTEXT, normalizePhoneDigits, type CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
+import type { RadarAlertRecord } from '../sales/pipeline-store';
 import { isRecord } from '../domain/sqlite-values';
 import { MAX_PREFERENCE_LENGTH } from '../agent/team-coordinator/executive/owner-preferences';
 
@@ -77,6 +78,8 @@ export function registerCeoExecutiveSettingsRoutes(
   app: Hono,
   isVerifiedOwner: (c: Context) => boolean | Promise<boolean>,
   store?: CeoExecutiveSettingsStore,
+  /** #465 remainder: active radar alerts for the CEO dashboard snapshot. */
+  radarAlerts?: () => RadarAlertRecord[],
 ): void {
   const guard = async (c: Context): Promise<Response | undefined> => {
     if (!await isVerifiedOwner(c)) return c.json({ error: 'unauthorized' }, 401);
@@ -166,6 +169,7 @@ export function registerCeoExecutiveSettingsRoutes(
       activeThreads: store.listFollowUpThreads(),
       roster: store.listRoster(),
       conflicts: store.listConflicts(),
+      radarAlerts: radarAlerts?.() ?? [],
     }, 200);
   });
 
