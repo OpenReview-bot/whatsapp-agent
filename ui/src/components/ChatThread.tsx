@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
-import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
+import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, MousePointerClick, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
 import { Gemini } from '@lobehub/icons';
 import { ChatAvatar } from './ChatAvatar';
 import { InteractiveComposer } from './InteractiveComposer';
@@ -491,7 +491,34 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                   </>}
                   {message.type === 'document' && <div className="wa-document-note"><FileText size={20} /><span>{tr('مستند مرفق', 'Attached document')}</span></div>}
                   {(message.type==='image'||message.type==='video')&&!message.mediaUrl&&<div className="wa-media-placeholder">{message.type==='image'?<Image size={24}/>:<Video size={24}/>}<div><strong>{message.type==='image'?tr('صورة','Image'):tr('فيديو','Video')}</strong><small>{tr('المعاينة غير متاحة','Preview unavailable')}</small></div></div>}
-                  {message.type !== 'audio' && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.text)}</p>}
+                  {message.type !== 'audio' && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.interactive ? message.interactive.body : message.text)}</p>}
+                  {message.interactive && (
+                    <div className="wa-interactive-choices" aria-label={tr('الاختيارات المعروضة', 'Offered choices')}>
+                      {message.interactive.kind === 'buttons'
+                        ? message.interactive.buttons.map((button) => (
+                          <span key={button.id} className="wa-choice-chip" dir="auto">{button.title}</span>
+                        ))
+                        : message.interactive.sections.map((section) => (
+                          <div key={section.rows.map((row) => row.id).join(',')} className="wa-choice-section">
+                            {section.title && <strong dir="auto">{section.title}</strong>}
+                            {section.rows.map((row) => (
+                              <span key={row.id} className="wa-choice-chip" dir="auto">
+                                {row.title}{row.description ? <small>{row.description}</small> : null}
+                              </span>
+                            ))}
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                  {message.interactiveSelection && (
+                    <div className="wa-selection-chip" dir="auto">
+                      <MousePointerClick size={13} aria-hidden="true" />
+                      <span>{tr('اختيار العميل', 'Customer choice')}: {message.interactiveSelection.selectedTitle}</span>
+                      {message.interactiveSelection.status !== 'matched' && (
+                        <small>{tr('اختيار قديم أو غير معروف، لم يُنفذ تلقائياً', 'Stale or unknown choice, not acted on automatically')}</small>
+                      )}
+                    </div>
+                  )}
                   {isOutbound && message.deliveryState && (
                     <div className={'wa-delivery-status is-' + message.deliveryState} role={message.deliveryState === 'uncertain' ? 'alert' : 'status'}>
                       {message.deliveryState === 'uncertain' || message.deliveryState === 'failed' ? <AlertCircle size={15} aria-hidden="true" /> : <Clock3 size={15} aria-hidden="true" />}

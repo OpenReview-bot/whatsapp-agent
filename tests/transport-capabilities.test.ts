@@ -55,11 +55,14 @@ describe('WA-024 transport capability contract', () => {
     expect(supportsFeature(meta, 'inbound-media')).toBe(true);
     expect(supportsFeature(meta, 'text')).toBe(true);
     expect(supportsFeature(meta, 'receipts')).toBe(true);
+    // #418: native interactive choices exist only on Meta Cloud.
+    expect(supportsFeature(meta, 'interactive')).toBe(true);
     const baileys = transportCapabilities('baileys');
     expect(supportsFeature(baileys, 'interactive')).toBe(false);
     expect(supportsFeature(baileys, 'reactions')).toBe(true);
     expect(supportsFeature(baileys, 'voice-notes')).toBe(true);
     expect(supportsFeature(baileys, 'inbound-media')).toBe(true);
+    expect(supportsFeature(baileys, 'interactive')).toBe(false);
   });
 
   test('capability matrix surfaces transport feature rows with reasons', () => {
@@ -72,6 +75,10 @@ describe('WA-024 transport capability contract', () => {
     expect(voice?.enabled).toBe(true);
     const baileysRows = capabilityMatrix(profile, 'baileys');
     expect(baileysRows.find((r) => r.capability === 'feature:reactions')?.enabled).toBe(true);
+    expect(rows.find((r) => r.capability === 'feature:interactive')?.enabled).toBe(true);
+    const baileysInteractive = baileysRows.find((r) => r.capability === 'feature:interactive');
+    expect(baileysInteractive?.enabled).toBe(false);
+    expect(baileysInteractive?.reason).toMatch(/numbered text/);
   });
 
   test('valid non-text meta messages surface an explicit unsupported_content event', async () => {

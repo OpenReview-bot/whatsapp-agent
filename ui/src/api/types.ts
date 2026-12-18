@@ -12,6 +12,24 @@ export interface QuotedMessageInfo {
   type?: string;
 }
 
+/** #418: reply buttons / list offered to the customer (Meta Cloud native, Baileys numbered text). */
+export type InteractivePayload =
+  | { kind: 'buttons'; body: string; header?: string; footer?: string; buttons: Array<{ id: string; title: string }> }
+  | {
+      kind: 'list'; body: string; header?: string; footer?: string; buttonLabel: string;
+      sections: Array<{ title?: string; rows: Array<{ id: string; title: string; description?: string }> }>;
+    };
+
+export interface InteractiveSelection {
+  status: 'matched' | 'unknown_selection' | 'stale_prompt' | 'expired_prompt' | 'no_prompt';
+  tapKind: 'button_reply' | 'list_reply' | 'template_button' | 'text_fallback';
+  selectedId: string;
+  selectedTitle: string;
+  selectedDescription?: string;
+  promptMessageId?: string;
+  promptIntentId?: string;
+}
+
 export interface ChatMessage {
   id: string;
   chatId: string;
@@ -31,6 +49,8 @@ export interface ChatMessage {
   deliveryState?: 'queued' | 'attempting' | 'uncertain' | 'failed';
   lastAttemptAt?: number;
   nativeMessageId?: string;
+  interactive?: InteractivePayload;
+  interactiveSelection?: InteractiveSelection;
   nativeChoice?: NativeChoiceReceipt;
 }
 
@@ -160,6 +180,7 @@ export interface AgentDraft {
   incomingText: string;
   proposedReply: string;
   sendAsVoiceNote?: boolean;
+  interactive?: InteractivePayload;
   reasoning: string;
   confidence: number;
   status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';

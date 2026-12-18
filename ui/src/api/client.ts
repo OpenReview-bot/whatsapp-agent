@@ -601,6 +601,16 @@ export const api = {
     return handleResponse(res, 'Failed to send interactive prompt', responseContracts.sendInteractive);
   },
 
+  /** #418: sends reply buttons/a list; deliveryMode says native choices vs numbered-text fallback. */
+  async sendInteractiveMessage(chatId: string, interactive: InteractivePayload, replyToMessageId?: string, clientMutationId?: string): Promise<{ success: boolean; message?: ChatMessage; state: string; intentId: string; deliveryMode?: 'interactive' | 'text_fallback' }> {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/interactive`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ interactive, replyToMessageId, clientMutationId: clientMutationId || crypto.randomUUID() })
+    });
+    return handleResponse(res, 'Failed to send interactive message', responseContracts.sendInteractive);
+  },
+
   async retrySendIntent(intentId: string, clientMutationId: string): Promise<{ success: boolean; state: string; intentId: string }> {
     const res = await fetch(`${BASE_URL}/send-intents/${encodeURIComponent(intentId)}/retry`, {
       method: 'POST',

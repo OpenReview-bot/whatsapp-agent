@@ -1,4 +1,5 @@
 import type { AutonomyAction, ContactStage, GroupIntervention } from '../domain/types';
+import { validateInteractivePayload, type InteractivePayload } from '../domain/interactive-message';
 import { isPoisonedMemoryCandidate } from '../domain/prompt-injection-guard';
 import { isModeratorIntent } from '../domain/moderator-intents';
 import type { ReactionProposal } from '../domain/reaction-guard';
@@ -27,6 +28,8 @@ export interface ModeratorOutput {
   contactStage?: ContactStage;
   /** #292: set when the model flags a group reply as sensitive; see NOT_FLAGGED for what reads as no flag. */
   groupIntervention?: GroupIntervention;
+  /** #418: reply buttons/list offered with the reply; validated against Meta's caps. */
+  interactive?: InteractivePayload;
   /** #322: the checks the model stated before writing the reply, when it stated any code can read. */
   checks?: DecisionChecks;
   /** #294: what this turn says about where the conversation is going; absent when it does not parse. */
@@ -117,6 +120,14 @@ export function parseModeratorDecision(raw: string): ParsedModeratorOutput {
     return { ok: false, error: 'invalid_reply_text' };
   }
   const replyText = typeof value.replyText === 'string' ? value.replyText : undefined;
+  // #418: an interactive prompt the model offered must satisfy Meta's caps or
+  // the whole decision fails closed, like an invalid replyText.
+  let interactive: InteractivePayload | undefined;
+  if (value.interactive !== undefined && value.interactive !== null) {
+    const validated = validateInteractivePayload(value.interactive);
+    if (!validated.ok) return { ok: false, error: 'invalid_interactive' };
+    interactive = validated.value;
+  }
   return {
     ok: true,
     value: {
@@ -131,6 +142,7 @@ export function parseModeratorDecision(raw: string): ParsedModeratorOutput {
       extractedCommitments: memoryCandidates(value.extractedCommitments),
       contactStage: isStage(value.contactStage) ? value.contactStage : undefined,
       groupIntervention: groupInterventionOf(value.groupIntervention),
+      ...(interactive ? { interactive } : {}),
       checks: parseDecisionChecks(value.checks),
       // #294: the turn is stamped with its own time by the caller; an unreadable reading is dropped,
       // never guessed, because the floor it sets can hold a real reply.

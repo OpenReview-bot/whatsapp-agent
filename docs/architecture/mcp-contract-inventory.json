@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 134,
-      "toolListJsonBytes": 55973,
+      "count": 135,
+      "toolListJsonBytes": 57534,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -122,6 +122,7 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
@@ -247,8 +248,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 135,
-      "toolListJsonBytes": 56606,
+      "count": 136,
+      "toolListJsonBytes": 58167,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -363,6 +364,7 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
@@ -395,8 +397,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 135,
-      "toolListJsonBytes": 56606,
+      "count": 136,
+      "toolListJsonBytes": 58167,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -511,6 +513,7 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
@@ -541,8 +544,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 134,
-      "toolListJsonBytes": 55973,
+      "count": 135,
+      "toolListJsonBytes": 57534,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -656,6 +659,7 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
@@ -686,8 +690,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 134,
-      "toolListJsonBytes": 55973,
+      "count": 135,
+      "toolListJsonBytes": 57534,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -801,6 +805,7 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
@@ -5541,6 +5546,132 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_send_interactive",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_interactive",
+        "description": "Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys sends numbered text the customer can answer by number, title, or id). Taps return as deterministic interactive_selection intents.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "interactive": {
+              "type": "object",
+              "description": "Buttons: {kind:\"buttons\", body, header?, footer?, buttons:[{id, title}]} (1-3 buttons, title ≤20 chars, body ≤1024). List: {kind:\"list\", body, buttonLabel, sections:[{title?, rows:[{id, title, description?}]}]} (≤10 rows total, row title ≤24). Ids must be unique.",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "buttons",
+                    "list"
+                  ]
+                },
+                "body": {
+                  "type": "string"
+                },
+                "header": {
+                  "type": "string"
+                },
+                "footer": {
+                  "type": "string"
+                },
+                "buttons": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "title"
+                    ]
+                  }
+                },
+                "buttonLabel": {
+                  "type": "string"
+                },
+                "sections": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "type": "string"
+                      },
+                      "rows": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "description": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "title"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "rows"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "body"
+              ]
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId",
+            "interactive"
+          ]
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_send_message",
       "source": {
         "path": "src/mcp/server.ts",
@@ -6817,6 +6948,7 @@
       "whatsapp_search_chat_memory",
       "whatsapp_search_enterprise_memory",
       "whatsapp_search_learning_harness",
+      "whatsapp_send_interactive",
       "whatsapp_send_message",
       "whatsapp_send_reaction",
       "whatsapp_set_chat_mode",
@@ -6876,6 +7008,7 @@
       "whatsapp_resume_webhook",
       "whatsapp_retry_send_intent",
       "whatsapp_run_agent_plan",
+      "whatsapp_send_interactive",
       "whatsapp_send_message",
       "whatsapp_send_reaction",
       "whatsapp_set_chat_mode",

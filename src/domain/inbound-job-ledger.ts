@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { ChatMessage, QuotedMessageInfo } from './types';
+import { isInteractiveSelection } from './interactive-message';
 import { isRecord, isStringArray, readChoice, sqliteTransaction, readSqliteRow, readSqliteText, readSqliteNumber, readNullableSqliteNumber, readNullableSqliteText } from './sqlite-values';
 import { runMigrations } from '../persistence/sqlite/migrations';
 import {
@@ -154,9 +155,10 @@ function decodePayload(value: unknown, row: InboundJobRow): ChatMessage {
     if (field === undefined || typeof field === 'string') return field;
     throw new Error(`Invalid inbound job payload ${key}`);
   };
-  const { quotedMessage, reactions, lastAttemptAt } = value;
+  const { quotedMessage, reactions, lastAttemptAt, interactiveSelection } = value;
   if ((quotedMessage !== undefined && !isQuotedMessage(quotedMessage))
       || (reactions !== undefined && !isStringArray(reactions))
+      || (interactiveSelection !== undefined && !isInteractiveSelection(interactiveSelection))
       || (lastAttemptAt !== undefined && (typeof lastAttemptAt !== 'number' || !Number.isFinite(lastAttemptAt)))) {
     throw new Error('Invalid inbound job payload fields');
   }
@@ -181,6 +183,7 @@ function decodePayload(value: unknown, row: InboundJobRow): ChatMessage {
       : readChoice(value.deliveryState, ['queued', 'attempting', 'uncertain', 'failed'], 'inbound job payload delivery state'),
     lastAttemptAt,
     nativeMessageId: optionalText('nativeMessageId'),
+    ...(interactiveSelection !== undefined ? { interactiveSelection } : {}),
   };
 }
 

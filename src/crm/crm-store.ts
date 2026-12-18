@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { ContactStage } from '../domain/types';
+import { validateInteractivePayload } from '../domain/interactive-message';
 import { extractApiKeyPrefix, generateScopedApiKey, isApiScope, verifyApiKeyHash } from './api-keys';
 import {
   classifyWebhookFailure,
@@ -71,6 +72,12 @@ function decodeTrigger(raw: string | null | undefined): AutomationTrigger {
     const toStage = STAGES.find((s) => s === parsed.toStage);
     return { type: 'stage_changed', toStage };
   }
+  if (parsed.type === 'interactive_selection') {
+    const selectionIds = Array.isArray(parsed.selectionIds)
+      ? parsed.selectionIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      : undefined;
+    return { type: 'interactive_selection', ...(selectionIds?.length ? { selectionIds } : {}) };
+  }
   return { type: 'new_contact' };
 }
 
@@ -84,6 +91,10 @@ function decodeActions(raw: string | null | undefined): AutomationAction[] {
       out.push({ type: 'send_text', text: item.text });
     } else if (item.type === 'send_quick_reply' && typeof item.quickReplyId === 'string') {
       out.push({ type: 'send_quick_reply', quickReplyId: item.quickReplyId });
+    } else if (item.type === 'send_interactive') {
+      // A stored prompt that no longer validates is dropped, never sent as-is.
+      const validated = validateInteractivePayload(item.interactive);
+      if (validated.ok) out.push({ type: 'send_interactive', interactive: validated.value });
     } else if (item.type === 'add_tag' && typeof item.tagName === 'string') {
       out.push({ type: 'add_tag', tagName: item.tagName });
     } else if (item.type === 'set_stage') {

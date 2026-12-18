@@ -41,6 +41,7 @@ import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/
 import { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
+import { validateInteractivePayload } from './domain/interactive-message';
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
@@ -398,7 +399,8 @@ export async function createFableWhatsAppAgent(options: {
         isFromMe: false,
         type: 'text',
         replyToId: burst.replyToId,
-        quotedMessage: burst.quotedMessage
+        quotedMessage: burst.quotedMessage,
+        ...(burst.interactiveSelection ? { interactiveSelection: burst.interactiveSelection } : {})
       };
 
       logEvent('info', 'burst_fused', describeBurst(fusedMsg));
@@ -421,6 +423,25 @@ export async function createFableWhatsAppAgent(options: {
             chatId: fusedMsg.chatId,
             text: fusedMsg.text ?? '',
             isNewContact,
+            selection: fusedMsg.interactiveSelection,
+            sendInteractive: async (targetChatId, payload) => {
+              const sendIntents = deferredServices.sendIntents;
+              if (!sendIntents) return;
+              const replyIdx = ++autoReplyIndex;
+              await rateLimiter.enqueue(targetChatId, async () => {
+                await sendIntents.sendInteractive({
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:automation-interactive:${replyIdx}`,
+                  sourceRevision: 1,
+                  actionKind: 'interactive',
+                  chatId: targetChatId,
+                  text: payload.body,
+                  interactive: payload,
+                  policyRevision: moderatorAgent.getPolicy().version
+                });
+                sse.broadcast('chat_updated', { chatId: targetChatId });
+              });
+            },
             sendText: async (targetChatId, text) => {
               const sendIntents = deferredServices.sendIntents;
               if (!sendIntents) return { disposition: 'failed' as const, state: 'unavailable' };
@@ -551,6 +572,31 @@ export async function createFableWhatsAppAgent(options: {
               if (!replyText) {
                 sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
                 return;
+              }
+
+              // #418: an offered prompt goes out as choices (native on Meta,
+              // numbered text on Baileys), with the final reply text as its body.
+              if (result.decision.interactive) {
+                const validated = validateInteractivePayload({ ...result.decision.interactive, body: replyText });
+                if (validated.ok) {
+                  const interactiveResult = await sendIntents.sendInteractive({
+                    sourceKind: 'autopilot',
+                    sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:interactive`,
+                    sourceRevision: 1,
+                    actionKind: 'interactive',
+                    chatId: fusedMsg.chatId,
+                    text: validated.value.body,
+                    interactive: validated.value,
+                    replyToMessageId: fusedMsg.id,
+                    policyRevision: moderatorAgent.getPolicy().version
+                  });
+                  if (!['accepted', 'delivered', 'read'].includes(interactiveResult.intent.state)) {
+                    logEvent('warn', 'interactive_delivery_pending', { state: interactiveResult.intent.state });
+                  }
+                  sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+                  return;
+                }
+                logEvent('warn', 'interactive_prompt_dropped', { reason: 'final reply text broke Meta caps; sending text' });
               }
 
               // 2. Decide between Voice Note (PTT) vs Split Text Bubbles

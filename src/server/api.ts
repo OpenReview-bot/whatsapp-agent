@@ -1,7 +1,6 @@
 import { registerOwnerAttributionReport, type OwnerAttributionReport } from '../attribution/owner-report';
 import { registerOwnerPromptRoutes, type OwnerPromptReport } from '../prompts/routes';
 import { registerOwnerAgendaRoutes, type OwnerAgenda } from '../agenda/owner-agenda';
-import { validateInteractivePayload } from '../domain/interactive-message';
 import { secureHeaders } from 'hono/secure-headers';
 import { createHash } from 'node:crypto';
 import { decodeAssistantSettings, isVoiceProfile } from '../domain/assistant-settings';
@@ -21,6 +20,7 @@ import type { MemoryStore } from '../domain/memory-store';
 import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
 import { isValidReaction } from '../domain/send-ledger';
+import { renderInteractiveSummary, validateInteractivePayload } from '../domain/interactive-message';
 import { SendIntentService } from '../domain/send-intent-service';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatListFilter, ChatMessage } from '../domain/types';
@@ -1262,12 +1262,14 @@ export function createApiServer(deps: ApiDependencies): Hono {
       : new Map<string, number>();
 
     const outstanding: ChatMessage[] = outstandingIntents.map((intent): ChatMessage => {
-      return {
+      const message: ChatMessage = {
         id: `intent:${intent.id}`,
         sendIntentId: intent.id,
         chatId: intent.chatId,
         sender: 'me',
-        text: intent.text,
+        text: intent.actionKind === 'interactive' && intent.interactive
+          ? renderInteractiveSummary(intent.interactive)
+          : intent.text,
         timestamp: intent.createdAt,
         isFromMe: true,
         type: intent.actionKind === 'voice' ? 'audio' : 'text',
@@ -1277,6 +1279,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
         lastAttemptAt: lastAttemptMap.get(intent.id),
         nativeMessageId: intent.nativeMessageId
       };
+      if (intent.actionKind === 'interactive' && intent.interactive) message.interactive = intent.interactive;
+      return message;
     });
     messages.push(...outstanding);
     messages.sort((a, b) => a.timestamp - b.timestamp);

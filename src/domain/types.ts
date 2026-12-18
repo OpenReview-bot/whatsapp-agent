@@ -1,5 +1,4 @@
-import type { NativeChoiceReceipt } from './interactive-message';
-
+import type { InteractivePayload, InteractiveSelection, NativeChoiceReceipt } from './interactive-message';
 import type { CustomerTurnState } from './customer-state';
 export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
 export type PolicyEffect = 'allow' | 'require_approval' | 'deny';
@@ -74,6 +73,10 @@ export interface ChatMessage {
   deliveryState?: 'queued' | 'attempting' | 'uncertain' | 'failed';
   lastAttemptAt?: number;
   nativeMessageId?: string;
+  /** #418: outbound interactive prompt this message carried, when it offered choices. */
+  interactive?: InteractivePayload;
+  /** #418: inbound tap resolution, when the customer answered a prompt by tapping. */
+  interactiveSelection?: InteractiveSelection;
   /** Advisory receipt from a matched native choice; it grants no action. */
   nativeChoice?: NativeChoiceReceipt;
 }
@@ -266,12 +269,15 @@ export interface AgentDecision {
   securityAlert?: SecurityAlertTrace;
   /** #333: set when a closing turn was answered by code with a reaction or a couple of words. */
   acknowledgement?: AcknowledgementTrace;
+  /** #418: reply buttons/list to offer with this reply; replyText carries the prompt body. */
+  interactive?: InteractivePayload;
+  /** #418: the matched tap this turn answers, when the customer tapped a choice. */
+  interactiveSelection?: InteractiveSelection;
   /** #415: set when a deterministic automation already replied this turn and the moderator stood down. */
   automationStandDown?: AutomationStandDownTrace;
   /** #320: the commercial claims a reply states and which of them nothing in the turn backs up. */
   claimGate?: ClaimGateTrace;
   grounding?: { mode: KnowledgeMode; state: 'evidence' | 'empty' | 'unavailable'; hits: number; truncated: boolean };
-
   /** #335: what the register check found in the reply that goes out or waits as a draft. */
   registerFindings?: RegisterFinding[];
   /** #324: what the reply actually sounds like, for the drift indicator. */
@@ -538,6 +544,8 @@ export interface AgentDraft {
   incomingText: string;
   proposedReply: string;
   sendAsVoiceNote?: boolean;
+  /** #418: interactive prompt held with the draft; approval sends it as choices, not plain text. */
+  interactive?: InteractivePayload;
   reasoning: string;
   confidence: number;
   status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';

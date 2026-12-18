@@ -29,7 +29,7 @@ const BAILEYS_FEATURES: TransportFeatureRow[] = [
   { feature: 'voice-notes', supported: true, reason: 'Baileys voice-note upload pipeline' },
   { feature: 'inbound-media', supported: true, reason: 'Baileys parses and downloads media messages' },
   { feature: 'group-messaging', supported: true, reason: 'Baileys group addressing' },
-  { feature: 'interactive', supported: false, reason: 'Native owner reply prompts require Meta Cloud' }
+  { feature: 'interactive', supported: false, reason: 'Native owner reply prompts require Meta Cloud; Baileys sends numbered text' }
 ];
 
 const META_CLOUD_FEATURES: TransportFeatureRow[] = [

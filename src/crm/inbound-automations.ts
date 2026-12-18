@@ -1,6 +1,9 @@
 import type { MemoryStore } from '../domain/memory-store';
 import type { AutomationReplyDispatch, AutomationTurnSignal, ContactDossier } from '../domain/types';
 import { summarizeAutomationDispatches } from '../agent/automation-standdown';
+import {
+  validateInteractivePayload, type InteractivePayload, type InteractiveSelection
+} from '../domain/interactive-message';
 import { evaluateAutomations, interpolateTemplate } from './automation-engine';
 import type { CrmStore } from './crm-store';
 
@@ -13,9 +16,13 @@ export interface RunInboundAutomationsParams {
   /**
    * Dispatch one automation reply. Returning a dispatch records its precise outcome;
    * returning nothing keeps the legacy meaning "the reply was sent". A throw is
-   * recorded as 'unknown' \u2014 the reply may have reached the customer before failing.
+   * recorded as 'unknown' — the reply may have reached the customer before failing.
    */
   sendText?: (chatId: string, text: string) => Promise<AutomationReplyDispatch | void>;
+  /** #418: tap resolution for this turn; interactive_selection triggers read it. */
+  selection?: InteractiveSelection;
+  /** #418: sends a validated interactive prompt (Meta buttons/list or text fallback). */
+  sendInteractive?: (chatId: string, payload: InteractivePayload) => Promise<unknown>;
 }
 
 export interface InboundAutomationExecutionResult {
@@ -24,25 +31,62 @@ export interface InboundAutomationExecutionResult {
   updatedStage?: ContactDossier['stage'];
   /** Replies not proven failed: dispatched, plus unknown-outcome replies that may have arrived. */
   sentReplies: string[];
+  /** #418: bodies of interactive prompts sent, in send order. */
+  sentInteractiveBodies: string[];
   dispatches: AutomationReplyDispatch[];
   /** #415: the turn-level signal the moderator stand-down consumes. */
   automation: AutomationTurnSignal;
 }
 
+/**
+ * #418: contact fields interpolate into every customer-visible string of a
+ * prompt, then the result re-validates — an interpolation that breaks Meta's
+ * caps (a long contact name in a button title) skips the send entirely.
+ */
+function interpolateInteractive(
+  payload: InteractivePayload,
+  dossier: ContactDossier | undefined
+): InteractivePayload | undefined {
+  const fill = (value: string) => interpolateTemplate(value, dossier);
+  const candidate = payload.kind === 'buttons'
+    ? {
+        kind: 'buttons' as const, body: fill(payload.body),
+        ...(payload.header ? { header: fill(payload.header) } : {}),
+        ...(payload.footer ? { footer: fill(payload.footer) } : {}),
+        buttons: payload.buttons.map((button) => ({ id: button.id, title: fill(button.title) }))
+      }
+    : {
+        kind: 'list' as const, body: fill(payload.body),
+        ...(payload.header ? { header: fill(payload.header) } : {}),
+        ...(payload.footer ? { footer: fill(payload.footer) } : {}),
+        buttonLabel: fill(payload.buttonLabel),
+        sections: payload.sections.map((section) => ({
+          ...(section.title ? { title: fill(section.title) } : {}),
+          rows: section.rows.map((row) => ({
+            id: row.id, title: fill(row.title),
+            ...(row.description ? { description: fill(row.description) } : {})
+          }))
+        }))
+      };
+  const validated = validateInteractivePayload(candidate);
+  return validated.ok ? validated.value : undefined;
+}
+
 export async function runInboundAutomations(
   params: RunInboundAutomationsParams,
 ): Promise<InboundAutomationExecutionResult> {
-  const { crmStore, memoryStore, chatId, text, isNewContact, sendText } = params;
+  const { crmStore, memoryStore, chatId, text, isNewContact, sendText, selection, sendInteractive } = params;
   const rules = crmStore.listAutomations();
   const matches = [
     ...(isNewContact ? evaluateAutomations(rules, { event: 'new_contact' }) : []),
-    ...evaluateAutomations(rules, { event: 'inbound_message', text }),
+    ...evaluateAutomations(rules, { event: 'inbound_message', text, selection }),
   ];
 
   const result: InboundAutomationExecutionResult = {
     matchedRuleIds: [],
     appliedTags: [],
     sentReplies: [],
+    sentInteractiveBodies: [],
     dispatches: [],
     automation: summarizeAutomationDispatches([]),
   };
@@ -103,6 +147,12 @@ export async function runInboundAutomations(
             result.sentReplies.push(rendered);
           }
         }
+      } else if (action.type === 'send_interactive' && sendInteractive) {
+        const rendered = interpolateInteractive(action.interactive, dossier);
+        if (rendered) {
+          await sendInteractive(chatId, rendered);
+          result.sentInteractiveBodies.push(rendered.body);
+        }
       } else if (action.type === 'fire_webhook') {
         void crmStore.dispatchWebhookEvent(action.event, { chatId, ruleId: match.ruleId, text });
       }
@@ -112,6 +162,7 @@ export async function runInboundAutomations(
       ruleId: match.ruleId,
       ruleName: match.ruleName,
       chatId,
+      ...(selection?.status === 'matched' ? { selectionId: selection.selectedId } : {}),
     });
   }
 

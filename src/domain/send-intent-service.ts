@@ -1,4 +1,4 @@
-import { renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
+import { renderInteractiveFallbackText, renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
 import { decodeStickerBase64 } from '../agent/media-bounds';
 import { randomUUID } from 'node:crypto';
 import type { TeamDeliveryVerifier } from '../agent/team-coordinator/delivery';
@@ -30,6 +30,7 @@ export interface SendResult {
   intent: SendIntent;
   message?: ChatMessage;
   metaError?: MetaErrorExplanation;
+  interactiveDelivery?: 'interactive' | 'text_fallback';
 }
 
 type SendText = (
@@ -217,6 +218,38 @@ export class SendIntentService {
 
   get interactiveAvailable(): boolean {
     return Boolean(this.options.interactiveTransport && this.options.recipientDirectory && this.options.brandId);
+  }
+
+  async sendInteractive(input: SendIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'interactive' || !input.interactive) {
+      throw new Error('Interactive delivery requires an interactive payload');
+    }
+    const validated = validateInteractivePayload(input.interactive);
+    if (!validated.ok) throw new Error('Invalid interactive payload');
+    this.requireAutopilotMode(input);
+    const transport = this.options.interactiveTransport;
+    if (transport && this.interactiveAvailable) {
+      const ledger = this.options.memoryStore.getSendLedger();
+      const { intent, created } = ledger.createIntentWithStatus(this.captureRecipient({
+        ...input,
+        text: validated.value.body,
+        interactive: validated.value,
+        transportAccountId: input.transportAccountId ?? transport.accountId,
+      }));
+      if (created) this.observeCreated(intent);
+      const res = await this.dispatch(intent.id);
+      return { ...res, interactiveDelivery: 'interactive' };
+    }
+    const fallbackText = renderInteractiveFallbackText(validated.value);
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
+      ...input,
+      actionKind: 'text',
+      text: fallbackText,
+      interactive: undefined,
+    }));
+    if (created) this.observeCreated(intent);
+    const res = await this.dispatch(intent.id);
+    return { ...res, interactiveDelivery: 'text_fallback' };
   }
 
   async sendOwnerInteractive(input: { chatId: string; sourceId: string; payload: InteractivePayload }): Promise<SendResult> {

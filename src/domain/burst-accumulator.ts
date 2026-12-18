@@ -1,4 +1,5 @@
 import type { ChatMessage, QuotedMessageInfo } from './types';
+import type { InteractiveSelection } from './interactive-message';
 import { describeError, hashChatId, logEvent } from '../observability/safe-log';
 
 export interface FusedBurst {
@@ -11,6 +12,8 @@ export interface FusedBurst {
   lastMessageId: string;
   quotedMessage?: QuotedMessageInfo;
   replyToId?: string;
+  /** #418: the newest tap resolution in the burst, so a tap turn stays deterministic. */
+  interactiveSelection?: ChatMessage['interactiveSelection'];
 }
 
 export interface BurstAccumulatorOptions {
@@ -146,6 +149,16 @@ export class BurstAccumulator {
       }
     }
 
+    // #418: the newest tap in the burst is the selection this turn answers.
+    let interactiveSelection: InteractiveSelection | undefined;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const selection = messages[i]?.interactiveSelection;
+      if (selection) {
+        interactiveSelection = selection;
+        break;
+      }
+    }
+
     const burst: FusedBurst = {
       chatId,
       messages,
@@ -155,7 +168,8 @@ export class BurstAccumulator {
       timestamp: lastMsg.timestamp,
       lastMessageId: lastMsg.id,
       quotedMessage,
-      replyToId
+      replyToId,
+      ...(interactiveSelection ? { interactiveSelection } : {})
     };
 
     const callback = (async () => {

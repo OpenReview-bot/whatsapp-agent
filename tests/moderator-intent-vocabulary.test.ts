@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import type { GeminiClient } from '../src/ai/gemini-client';
 import { DEFAULT_POLICY_CONFIG, ModeratorAgent } from '../src/ai/moderator-agent';
 import { parseModeratorDecision } from '../src/ai/moderator-decision';
-import { MODERATOR_INTENTS } from '../src/domain/moderator-intents';
+import { MODERATOR_INTENTS, POLICY_RULE_INTENTS, SYSTEM_INTENTS } from '../src/domain/moderator-intents';
 import { decodeAssistantSettings } from '../src/domain/assistant-settings';
 import { MemoryStore } from '../src/domain/memory-store';
 
@@ -47,7 +47,14 @@ describe('one intent vocabulary for prompt and policy (#317)', () => {
     const { prompt } = await turn(output({ intent: 'greeting', replyText: 'أهلا' }));
 
     expect(prompt).toContain(`"intent": "${MODERATOR_INTENTS.join(' | ')}"`);
-    for (const rule of DEFAULT_POLICY_CONFIG.rules) expect(MODERATOR_INTENTS).toContain(rule.intent);
+    // Every default rule names a known intent; model-facing rules are offered
+    // to the model, while system intents (acknowledgement, interactive tap)
+    // are assigned deterministically and must stay out of the prompt.
+    for (const rule of DEFAULT_POLICY_CONFIG.rules) {
+      expect(POLICY_RULE_INTENTS).toContain(rule.intent);
+      if (!SYSTEM_INTENTS.includes(rule.intent)) expect(MODERATOR_INTENTS).toContain(rule.intent);
+    }
+    for (const systemIntent of SYSTEM_INTENTS) expect(MODERATOR_INTENTS).not.toContain(systemIntent);
     expect(MODERATOR_INTENTS).toContain('financial_transaction');
   });
 

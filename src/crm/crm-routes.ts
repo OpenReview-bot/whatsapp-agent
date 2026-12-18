@@ -14,6 +14,7 @@ import { applyPhoneBackfill } from './contact-backfill';
 import { applyContactMerge, ContactMergeError, findDuplicateGroups, planContactMerge } from './contact-merge';
 import { canonicalizePhoneDigits, normalizePhoneToChatId, phoneSearchMatches, phoneVariantChatIds, samePhoneIdentity } from './phone';
 import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord } from './types';
+import { validateInteractivePayload } from '../domain/interactive-message';
 import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from './webhook-dispatcher';
 
 const MAX_CONTACT_IMPORT_BYTES = 4 * 1024 * 1024;
@@ -47,9 +48,22 @@ export function isValidTrigger(trigger: unknown): trigger is AutomationTrigger {
       return true;
     case 'stage_changed':
       return trigger.toStage === undefined || parseStage(trigger.toStage) !== undefined;
+    case 'interactive_selection':
+      return trigger.selectionIds === undefined ||
+        (Array.isArray(trigger.selectionIds) && trigger.selectionIds.length <= 32 &&
+          trigger.selectionIds.every((id) => typeof id === 'string' && id.trim().length > 0 && id.length <= 256));
     default:
       return false;
   }
+}
+
+/** #418: stored interactive actions carry the normalized payload, never the raw request shape. */
+export function normalizeAutomationActions(actions: AutomationAction[]): AutomationAction[] {
+  return actions.map((action) => {
+    if (action.type !== 'send_interactive') return action;
+    const validated = validateInteractivePayload(action.interactive);
+    return validated.ok ? { type: 'send_interactive', interactive: validated.value } : action;
+  });
 }
 
 export function isValidAction(action: unknown): action is AutomationAction {
@@ -59,6 +73,8 @@ export function isValidAction(action: unknown): action is AutomationAction {
       return typeof action.text === 'string' && action.text.trim().length > 0;
     case 'send_quick_reply':
       return typeof action.quickReplyId === 'string' && action.quickReplyId.trim().length > 0;
+    case 'send_interactive':
+      return validateInteractivePayload(action.interactive).ok;
     case 'add_tag':
       return typeof action.tagName === 'string' && action.tagName.trim().length > 0;
     case 'set_stage':
@@ -536,7 +552,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       enabled: typeof body.enabled === 'boolean' ? body.enabled : true,
       priority: typeof body.priority === 'number' && Number.isFinite(body.priority) ? body.priority : 100,
       trigger: body.trigger,
-      actions: body.actions,
+      actions: normalizeAutomationActions(body.actions),
     };
     const keyInfo = normalizeIdempotencyKey(c.req.header('idempotency-key'));
     const outcome = await runIdempotent(deps.idempotency, {
@@ -563,7 +579,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
       priority: typeof body.priority === 'number' && Number.isFinite(body.priority) ? body.priority : undefined,
       trigger: body.trigger,
-      actions: body.actions,
+      actions: Array.isArray(body.actions) ? normalizeAutomationActions(body.actions) : body.actions,
     });
     if (!updated) return c.json({ error: 'Automation not found' }, 404);
     return c.json({ automation: updated });
@@ -584,6 +600,15 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       event,
       text: typeof body?.text === 'string' ? body.text : '',
       toStage: parseStage(body?.toStage),
+      // #418: a test selectionId stands in for a matched tap on that choice.
+      ...(typeof body?.selectionId === 'string' && body.selectionId.trim()
+        ? {
+            selection: {
+              status: 'matched' as const, tapKind: 'button_reply' as const,
+              selectedId: body.selectionId.trim(), selectedTitle: body.selectionId.trim()
+            }
+          }
+        : {}),
     });
     return c.json({ matched: matches.length > 0, actions: matches[0]?.actions ?? [] });
   });
@@ -879,6 +904,34 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     const to = typeof body?.to === 'string' ? body.to : typeof body?.chatId === 'string' ? body.chatId : '';
     const text = typeof body?.text === 'string' ? body.text.trim() : '';
     const normalized = normalizePhoneToChatId(to);
+    const idempotencyKey = c.req.header('idempotency-key')?.trim() || crypto.randomUUID();
+    // #418: an interactive prompt is an alternative to text, never both at once.
+    if (body?.interactive !== undefined) {
+      if (!normalized || text) {
+        return c.json({ error: { code: 'bad_request', message: 'Send either text or interactive, with a valid to/chatId' } }, 400);
+      }
+      const validated = validateInteractivePayload(body.interactive);
+      if (!validated.ok) {
+        return c.json({
+          error: {
+            code: 'bad_request', message: 'Invalid interactive payload',
+            details: validated.errors.map((e) => `${e.field}: ${e.message}`)
+          }
+        }, 400);
+      }
+      const result = await deps.getDelivery().sendInteractive({
+        chatId: normalized.chatId,
+        text: validated.value.body,
+        interactive: validated.value,
+        sourceKind: 'mcp',
+        sourceId: `api_v1:${idempotencyKey}`,
+        sourceRevision: 1,
+        actionKind: 'interactive',
+        policyRevision: 1,
+      });
+      void crmStore.dispatchWebhookEvent('message.sent', { chatId: normalized.chatId, text: validated.value.body, status: result.intent.state });
+      return c.json({ data: result }, 200);
+    }
     if (!normalized || !text) {
       return c.json({ error: { code: 'bad_request', message: 'Valid to/chatId and text are required' } }, 400);
     }
