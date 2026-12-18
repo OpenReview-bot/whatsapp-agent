@@ -75,7 +75,7 @@ export const DATA_FILES = {
   salesPipeline: {
     file: 'sales-pipeline.sqlite',
     owner: 'src/sales/pipeline-store.ts',
-    holds: 'sales deals, sales settings, store orders, and store webhook events',
+    holds: 'sales deals, sales settings, store orders, store webhook events, and commercial proposals',
   },
   attribution: {
     file: 'attribution.sqlite',

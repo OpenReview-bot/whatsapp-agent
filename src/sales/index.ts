@@ -79,3 +79,5 @@ export {
 export { registerSalesTools } from './sales-tools';
 export { SalesAgent, type SalesTurnResult } from './sales-agent';
 export { registerSalesRoutes } from './sales-routes';
+export { ProposalStore, PROPOSAL_TRANSITIONS, InvalidProposalError } from './proposal-store';
+export type { ProposalItem, ProposalItemInput, ProposalPricingStatus, ProposalStatus, SalesProposal } from './proposal-store';
