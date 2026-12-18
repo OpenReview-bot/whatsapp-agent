@@ -17,6 +17,18 @@ export interface SchemaVersion {
   version: number;
 }
 
+/**
+ * A test seam, and only that: the upgrade matrix records the migrations a store actually runs
+ * so it can rebuild the same database at any earlier version without every store exporting its
+ * list. Production never sets it.
+ */
+export type MigrationObserver = (store: string, migration: SqliteMigration) => void;
+let migrationObserver: MigrationObserver | undefined;
+
+export function observeMigrations(observer: MigrationObserver | undefined): void {
+  migrationObserver = observer;
+}
+
 function ensureMigrationTable(db: Database): void {
   db.run(`CREATE TABLE IF NOT EXISTS schema_migrations (
     store TEXT NOT NULL,
@@ -69,6 +81,7 @@ function migrateStore(db: Database, store: string, migrations: readonly SqliteMi
       sqliteTransaction(db, 'immediate', () => {
         // Another process starting on the same file may have applied it while this one waited for the lock.
         if (currentVersion(db, store) >= migration.version) return;
+        migrationObserver?.(store, migration);
         migration.up(db);
         db.query('INSERT INTO schema_migrations (store, version, name, applied_at) VALUES (?, ?, ?, ?)')
           .run(store, migration.version, migration.name, Date.now());
