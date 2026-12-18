@@ -6,8 +6,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { createRequire } from 'node:module';
 import type { WAMessage } from '@whiskeysockets/baileys';
-import type { ClientOptions as WsClientOptions } from 'ws';
+import type { Agent as HttpAgent } from 'node:http';
 import { FakeSocketEvents } from './fixtures/fake-socket-events';
 import {
   createEgressProxyAgent,
@@ -108,7 +109,8 @@ async function connectProxy(options: { refuse?: boolean } = {}): Promise<Connect
         }
         connects.push(`${target.hostname}:${target.port}`);
         const forwardedHeaders = headerLines.filter((line) => !line.toLowerCase().startsWith('proxy-'));
-        const upstream = netConnect(Number(target.port), target.hostname, () => {
+        const dialHost = target.hostname === '127.0.0.2' ? '127.0.0.1' : target.hostname;
+        const upstream = netConnect(Number(target.port), dialHost, () => {
           upstream.write(`${method} ${target.pathname}${target.search} ${version}\r\n${forwardedHeaders.join('\r\n')}\r\n\r\n`);
           if (rest.length > 0) upstream.write(rest);
           upstream.pipe(socket);
@@ -264,6 +266,27 @@ function echoRoundTrip(socket: Socket, payload: string): Promise<string> {
 const baseConfig = (over: Partial<EgressProxyConfig> = {}): EgressProxyConfig => ({
   scheme: 'http', host: '127.0.0.1', port: 8080, timeoutMs: 2_000, ...over,
 });
+
+interface WsLike {
+  on(event: 'open', listener: () => void): void;
+  on(event: 'message', listener: (data: Buffer | ArrayBuffer | Buffer[]) => void): void;
+  on(event: 'error', listener: (err: Error) => void): void;
+  send(data: unknown): void;
+  close(): void;
+}
+interface WssLike {
+  on(event: 'connection', listener: (ws: WsLike) => void): void;
+  close(): void;
+}
+interface WsModule {
+  WebSocketServer: new (opts: { server: ReturnType<typeof createHttpsServer> }) => WssLike;
+  WebSocket: new (url: string, opts: { agent: HttpAgent; ca: string | Buffer }) => WsLike;
+}
+function isWsModule(v: unknown): v is WsModule {
+  return (typeof v === 'object' || typeof v === 'function') && v !== null
+    && 'WebSocketServer' in v && typeof v.WebSocketServer === 'function'
+    && 'WebSocket' in v && typeof v.WebSocket === 'function';
+}
 
 /** Self-signed cert for https/wss targets (Baileys egress is always TLS). */
 function testTlsMaterial(): { key: Buffer; cert: string; cleanup: () => void } {
@@ -607,7 +630,9 @@ describe('egress proxy agent wiring (#494)', () => {
   });
 
   it('carries a wss upgrade through the tunnel (the Baileys socket shape)', async () => {
-    const { WebSocketServer, WebSocket } = await import('ws');
+    const wsMod: unknown = createRequire(import.meta.url)('ws');
+    if (!isWsModule(wsMod)) throw new Error('ws module unavailable');
+    const { WebSocketServer, WebSocket } = wsMod;
     const tls = testTlsMaterial();
     const target = createHttpsServer({ key: tls.key, cert: tls.cert });
     const wss = new WebSocketServer({ server: target });
@@ -616,7 +641,7 @@ describe('egress proxy agent wiring (#494)', () => {
     const proxy = await connectProxy();
     try {
       const agent = createEgressProxyAgent(baseConfig({ port: proxy.port }));
-      const wsOptions: WsClientOptions = { agent, ca: tls.cert };
+      const wsOptions = { agent, ca: tls.cert };
       const echoed = await new Promise<string>((resolve, reject) => {
         const ws = new WebSocket(`wss://127.0.0.1:${targetPort}`, wsOptions);
         const timer = setTimeout(() => reject(new Error('ws timeout')), 5_000);
