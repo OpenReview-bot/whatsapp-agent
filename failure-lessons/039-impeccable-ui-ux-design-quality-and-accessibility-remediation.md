@@ -21,6 +21,8 @@ An automated design quality and anti-slop audit (`impeccable detect http://local
 
 ---
 
+Additional evidence: #65 fixed five axe-core WCAG violations found by an automated pass over the built UI, and #20 hardened contrast and header actions from 320px upward.
+
 ## 2. Root Cause Analysis
 
 ### A. Dark Container Slop in Light Cockpit

@@ -3,7 +3,7 @@
 - **Failure Class:** Build Infrastructure / Toolchain Isolation
 - **Truth State:** Confirmed root cause
 - **Enforcement Rung:** Structure (`BUCK`, `.buckconfig`)
-- **Primary Source:** [BUCK](file:///Users/mamdouhaboammar/Documents/M-Research/whatsapp-agent/BUCK), [.buckconfig](file:///Users/mamdouhaboammar/Documents/M-Research/whatsapp-agent/.buckconfig)
+- **Primary Source:** [BUCK](../BUCK), [.buckconfig](../.buckconfig)
 - **Quotes:** 
   - `src/App.tsx(2,130): error TS2307: Cannot find module 'lucide-react'`
   - `Error resolving $(pwd). There was no mapping for pwd.`

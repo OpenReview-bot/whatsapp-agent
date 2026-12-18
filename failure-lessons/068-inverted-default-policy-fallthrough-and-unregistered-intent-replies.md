@@ -3,6 +3,8 @@
 ## Context
 Autopilot moderation policy evaluation and intent-to-action routing (`src/ai/policy-evaluator.ts`, `src/ai/moderator-agent.ts`). Tracked in PR #353 and Issue #317.
 
+Additional evidence: #377 stopped the saved policy default from releasing a reply the moderator had already held, which is the same inverted-default shape one layer above intent mapping.
+
 ## What happened
 The policy engine that determines whether to auto-send an AI response or hold it for human review (`reply` vs. `draft`) mapped intent strings to policy actions. However, the system prompt offered a limited vocabulary (`greeting | general_faq | casual_chat | sensitive_inquiry | spam | other`), while the permission table expected domain intents like `financial_transaction`. More critically, **any intent without an explicit match fell through to `defaultAction: 'reply'`**.
 When a customer asked a complex financial question (e.g. *"لو خدت 3 قطع تعملي خصم 30%؟"*), the model labelled it as `other` or invented an unprompted intent like `discount_request`. Because no explicit rule matched `discount_request`, it defaulted to `reply`, sending the model's auto-generated promise immediately to the customer without owner oversight.

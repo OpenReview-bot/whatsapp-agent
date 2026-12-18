@@ -3,7 +3,7 @@
 - **Failure Class:** AppSec / Input Validation (CWE-20)
 - **Truth State:** Confirmed root cause
 - **Enforcement Rung:** Check & Test (`tests/whatsapp-formatter.test.ts`)
-- **Primary Source:** [src/domain/whatsapp-formatter.ts](file:///Users/mamdouhaboammar/Documents/M-Research/whatsapp-agent/src/domain/whatsapp-formatter.ts#L77)
+- **Primary Source:** [src/domain/whatsapp-formatter.ts](../src/domain/whatsapp-formatter.ts#L77)
 - **Quote:** `"Suspicious character range that is equivalent to [:;<=>?@A-Z\[\\\]^_`a-z{|]"` - GitHub CodeQL Alert #1 (`js/overly-large-range`)
 
 ---

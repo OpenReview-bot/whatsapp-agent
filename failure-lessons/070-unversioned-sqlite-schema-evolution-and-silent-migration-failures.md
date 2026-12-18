@@ -3,6 +3,8 @@
 ## Context
 Embedded SQLite persistence, schema initialization, and multi-release database upgrades (`src/domain/schema-migrations.ts`, `src/domain/db.ts`). Tracked in PR #374 and Issue #248.
 
+Additional evidence: #374 recorded a schema version for stores that change shape, #379 versioned every runtime store and added `db status`, #383 versioned the Team Coordinator modules with an upgrade test from 1.7.0, and #571 proved every store reaches the current schema from every earlier version.
+
 ## What happened
 Across releases, SQLite stores initialized tables using `CREATE TABLE IF NOT EXISTS` at process startup and executed inline `ALTER TABLE ADD COLUMN` statements. Critically, several of these column additions (such as `chats.group_policy` and `drafts.tool_call`) were wrapped in generic `try/catch` blocks that swallowed all errors silently (`catch {}`). If an `ALTER TABLE` statement failed due to a disk I/O error, temporary lock contention, or syntax discrepancy, the exception was discarded without logging. The application continued running with a stale schema missing expected columns, causing downstream queries to crash at runtime. Furthermore, databases lacked any on-disk record of their current schema version, making it impossible for diagnostics or support to determine what schema version was actually present.
 

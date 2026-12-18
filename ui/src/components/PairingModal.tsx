@@ -3,6 +3,7 @@ import { CheckCircle2, Phone, QrCode, RefreshCw, LogOut } from 'lucide-react';
 import type { SystemStatus } from '../api/types';
 import { useLocale } from '../locale-context';
 import { ConfirmAction, ToolDialog } from './ToolDialog';
+import { parsePairingPhone } from '../lib/pairing-phone';
 
 interface PairingModalProps {
   status: SystemStatus | null;
@@ -27,8 +28,18 @@ function PairingContent({ status, onClose, onConnect, onDisconnect }: PairingMod
   const connected = status?.state === 'connected';
   const failed = status?.state === 'failed';
   const unavailable = status?.state === 'disabled';
-  const digits = phone.replace(/[\s()+-]/g, '');
-  const validPhone = /^[1-9]\d{6,14}$/.test(digits);
+  const parsedPhone = parsePairingPhone(phone);
+  const digits = parsedPhone.digits;
+  const validPhone = parsedPhone.problem === null;
+  // A short number is usually still being typed, so it gets the plain guidance, not an error.
+  const phoneProblem = parsedPhone.problem === 'empty' || parsedPhone.problem === 'too_short' ? null : parsedPhone.problem;
+  const phoneHint = phoneProblem === 'local_number'
+    ? tr('اكتب الرقم بكود الدولة من غير الصفر اللي في الأول، مثلًا 201012345678 بدل 01012345678.', 'Add the country code and drop the leading zero, for example 201012345678 instead of 01012345678.')
+    : phoneProblem === 'too_long'
+      ? tr('الرقم أطول من اللازم. راجع إنك ما كتبتش كود الدولة مرتين.', 'This number is too long. Check that the country code is not typed twice.')
+      : phoneProblem === 'invalid'
+        ? tr('اكتب أرقام بس، ممكن تبدأ بـ + أو 00.', 'Use digits only. You can start with + or 00.')
+        : tr('اكتب كود الدولة والرقم، مثلًا +20 101 234 5678. بعدها اكتب الكود اللي هيظهر في الأجهزة المرتبطة على موبايلك.', 'Enter the country code and number, for example +20 101 234 5678. Then enter the code that appears in Linked devices on your phone.');
   const run = async (action: () => void | Promise<void>) => {
     if (busy) return;
     setBusy(true); setError('');
@@ -56,8 +67,8 @@ function PairingContent({ status, onClose, onConnect, onDisconnect }: PairingMod
           <div className="wa-link-qr">{status?.qrDataUrl ? <img src={status.qrDataUrl} alt={tr('رمز واتساب للربط', 'WhatsApp pairing QR code')}/> : <div><QrCode size={42}/><p>{connecting ? tr('جارٍ إنشاء الرمز', 'Generating QR code…') : tr('اطلب رمز الربط أولًا', 'Generate a code to begin')}</p></div>}</div>
           <ol className="wa-link-steps"><li>{tr('افتح واتساب على هاتفك', 'Open WhatsApp on your phone')}</li><li>{tr('افتح الأجهزة المرتبطة', 'Open Linked devices')}</li><li>{tr('اختر ربط جهاز وامسح الرمز', 'Choose Link a device and scan the code')}</li></ol>
         </div> : <div className="wa-tool-stack">
-          <label className="wa-tool-field">{tr('رقم الهاتف بكود الدولة', 'Phone number with country code')}<input dir="ltr" type="tel" autoComplete="tel" placeholder="+201012345678" value={phone} onChange={e => setPhone(e.target.value)} disabled={busy}/></label>
-          <p className="wa-tool-note">{tr('أدخل كود الدولة بدون صفر في البداية. أدخل الكود الناتج في الأجهزة المرتبطة داخل واتساب.', 'Use the country code without a leading zero. Enter the resulting code in Linked devices on your phone.')}</p>
+          <label className="wa-tool-field">{tr('رقم الهاتف بكود الدولة', 'Phone number with country code')}<input dir="ltr" type="tel" inputMode="tel" autoComplete="tel" placeholder="+20 101 234 5678" value={phone} onChange={e => setPhone(e.target.value)} disabled={busy} aria-invalid={phoneProblem ? true : undefined} aria-describedby="wa-pairing-phone-hint"/></label>
+          <p id="wa-pairing-phone-hint" className={phoneProblem ? 'wa-tool-note wa-tool-error' : 'wa-tool-note'} aria-live="polite">{phoneHint}</p>
           {status?.pairingCode && <output className="wa-link-code"><span>{tr('كود الربط', 'Pairing code')}</span><strong dir="ltr">{status.pairingCode}</strong></output>}
         </div>}
       </>}

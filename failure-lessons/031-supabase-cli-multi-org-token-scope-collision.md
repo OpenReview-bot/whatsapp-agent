@@ -26,7 +26,7 @@ Target: project fqnuoomndmjdoqqkeugd
 
 ## 3. Smart Solution & Architectural Rectification
 1. **Direct On-Disk Project Reference Binding:**
-   - Established the project ref in the canonical local file: [`supabase/.temp/project-ref`](file:///Users/mamdouhaboammar/Documents/M-Research/whatsapp-agent/supabase/.temp/project-ref), specifying `fqnuoomndmjdoqqkeugd`.
+   - Established the project ref in the canonical local file: [`supabase/.temp/project-ref`](../supabase/.temp/project-ref), specifying `fqnuoomndmjdoqqkeugd`.
 2. **Explicit Decoupling of Automation from CLI Login:**
    - Database migrations, schema inspection, and backend runtime code must utilize direct connection parameters (`DATABASE_URL` via the IPv4 pooler and `SUPABASE_SECRET_KEY`) rather than depending on global developer CLI session state.
 3. **Actionable Developer Guidance:**

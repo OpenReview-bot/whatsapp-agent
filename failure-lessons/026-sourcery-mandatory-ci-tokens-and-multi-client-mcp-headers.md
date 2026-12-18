@@ -2,7 +2,7 @@
 
 - **Failure Class:** Authentication & CI Pipeline Resilience / Multi-Client MCP Architecture
 - **Truth State:** Confirmed root cause
-- **Enforcement Rung:** check ([.github/workflows/ci.yml](file:///Users/mamdouhaboammar/Documents/M-Research/whatsapp-agent/.github/workflows/ci.yml), [~/.gemini/config/mcp_config.json](file:///Users/mamdouhaboammar/.gemini/config/mcp_config.json), [~/.codex/config.toml](file:///Users/mamdouhaboammar/.codex/config.toml), [~/.claude.json](file:///Users/mamdouhaboammar/.claude.json))
+- **Enforcement Rung:** check ([.github/workflows/ci.yml](../.github/workflows/ci.yml), [~/.gemini/config/mcp_config.json](file:///Users/mamdouhaboammar/.gemini/config/mcp_config.json), [~/.codex/config.toml](file:///Users/mamdouhaboammar/.codex/config.toml), [~/.claude.json](file:///Users/mamdouhaboammar/.claude.json))
 - **Primary Source:** `.github/workflows/ci.yml`, `.sourcery.yaml`, `mcp_config.json`
 - **Quote:** `"Copy and paste the following snippet into your .yml file. - name: Sourcery Action uses: sourcery-ai/action@v1"` and `"sk_srcry_..."` - User Request
 

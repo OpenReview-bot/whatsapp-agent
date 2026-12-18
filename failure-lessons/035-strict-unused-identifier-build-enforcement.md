@@ -19,6 +19,8 @@ error: script "build" exited with code 1
 ```
 These errors blocked bundling even though the application rendered properly in dev mode (`bun run dev`).
 
+Additional evidence: #120 enforced zero-tolerance polyglot lint gates and runtime type safety across the monorepo.
+
 ## 2. Root Cause Analysis (Fact vs Hypothesis)
 - **Strict Local & Parameter Compiler Flags:**
   In `ui/tsconfig.json`, TypeScript is configured with:

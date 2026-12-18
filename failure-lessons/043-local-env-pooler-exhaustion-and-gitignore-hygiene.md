@@ -3,6 +3,8 @@
 ## Context
 Running `bun test` locally in a workspace with `.env` configured for Supabase's IPv4 session pooler, and auditing untracked/scratch directories (`fable-hero-preview/`, `test-session/`, `ui/src/marketing/landing/data/`) during PR #106 integration.
 
+Additional evidence: #276 and #284 both added runtime-artifact ignore patterns and one was closed in favour of the other, and #365 plus #399 continued the gitignore hardening for package stores, credentials and worktree directories.
+
 ## What happened
 1. Bun automatically loads `.env` into `process.env`. Running `bun test` across 146 files opened concurrent Postgres connections to Supabase's session pooler (`pool_size: 15`), causing `PostgresError: (EMAXCONNSESSION) max clients reached in session mode` and 5000ms timeouts in `tests/engine-integration.test.ts`.
 2. Setting only `DATABASE_URL=""` resolved the pooler timeouts (669 pass / 3 skip) but caused `fails closed when environment variables are missing` to fail because `SUPABASE_URL` remained loaded from `.env`.

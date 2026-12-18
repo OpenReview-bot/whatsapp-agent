@@ -8,6 +8,8 @@ Each file contained identical, uncurated 11-line boilerplate stubs (`get-fable r
 2. **Context Pollution & Indexing Overhead**: Language servers, grep, ripgrep, and AST indexing tools traversed 15 redundant folders and parsed duplicate prompt markdown files on every scan.
 3. **Hypocrisy with Anti-Slop Discipline**: While the repository maintained `unslop-preflight` and `/anti-slop-engineering` to eliminate cosmetic and behavioral slop in UI and code, the project's root front door was drowning in multi-platform AI slop.
 
+Additional evidence: #42 purged fifteen speculative AI config directories, and later hygiene PRs kept the root clean (#172, #187, #233, #356, #365, #393, #399, #411).
+
 ## Root Cause Analysis
 - **Speculative Multi-Platform Scaffolding**: Automated CLI commands (e.g. multi-platform rule generators) indiscriminately scaffold rule files for every known AI agent in the repository root rather than honoring actual project tooling.
 - **Absence of Root Directory Governance**: Lack of a fail-closed `.gitignore` rule or invariant prohibiting speculative third-party editor stubs in shared version control.

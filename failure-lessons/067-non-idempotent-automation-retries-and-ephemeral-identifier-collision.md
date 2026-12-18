@@ -3,6 +3,8 @@
 ## Context
 Scheduled automated nudges, executive follow-ups, daily briefings, and send ledger idempotency (`src/agent/executive-followup.ts`, `src/domain/send-ledger.ts`, `src/agent/turn-coordinator.ts`). Tracked in PR #344, #367, #371 and Issues #254, #300, #303.
 
+Additional evidence: #344 gave every executive send a logical id so a retry could not send twice, and #480 added route-level idempotency receipts so a repeated keyed write cannot repeat its effect.
+
 ## What happened
 Automated executive routines (e.g. employee nudges, escalation alerts, daily digests, conflict warnings) used ephemeral random UUIDs for their `sourceId` on every dispatch attempt. If the process crashed, timed out, or restarted immediately after dispatching a message to WhatsApp but before committing the updated follow-up state to disk, the subsequent scheduler tick triggered the same routine again with a fresh random UUID. Because the send ledger keyed deduplication by `sourceId`, it treated the retry as a brand new message, causing repeated nudges and reminders to be dispatched to employees. Furthermore, under approval mode, follow-up tracking failed to verify whether a draft send had actually succeeded or was in a retry chain, triggering premature nudges for messages the recipient never received.
 

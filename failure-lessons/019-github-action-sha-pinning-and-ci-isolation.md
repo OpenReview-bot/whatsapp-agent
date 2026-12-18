@@ -14,6 +14,8 @@ In Pull Request #10, the newly introduced OpenReview and CI workflows failed imm
 2. The OpenReview automated test workflow crashed with `Cannot find package 'hono'` during unit test execution.
 3. CI runners with `bun install --frozen-lockfile` failed because the lockfile had not been updated after dependency additions.
 
+Additional evidence: the dependabot action bumps (#12, #13, #14, #17, #19, #39, #40, #47, #48, #49, #67, #68, #138, #139, #140, #142, #143, #177, #178, #179, #180, #181, #403, #405, #406, #407, #408, #409) are the routine half of this rule; #13, #14 and #19 were closed unmerged as superseded.
+
 ## 2. Root Cause Analysis
 - **Speculative Action Hashes:** Pinning actions by copying truncated or hallucinated SHAs from older templates breaks GitHub Actions workflow validation. GitHub requires an exact 40-character commit SHA or an active tag/branch ref that actually exists in the remote repository.
 - **Missing Dependency Step in Ephemeral VMs:** GitHub Actions runners start as clean, empty virtual machines. A job cannot execute test files importing packages (like `hono` or `@supabase/supabase-js`) without an explicit dependency installation step beforehand.

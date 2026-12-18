@@ -4,6 +4,8 @@
 
 The backend test suite (`bun test`) and the runtime data folder resolved by `src/domain/data-dir.ts`. Tracked as issue #255 (WA-AUDIT-14).
 
+Additional evidence: #325 isolated `DATA_DIR` so `bun test` no longer writes into `./data`, and #310 kept the `changelog-site` tests out of the root `bun test` run so a clean clone no longer ends with one failure and one error.
+
 ## Observable symptom
 
 After `bun test` in a working checkout, `./data` held dozens of `test-*` and `test_learning_*` folders plus a `learning` folder, next to the real `data/session` WhatsApp credentials. Fixed folder names such as `./data/test-memory-1` were reused across runs, so one run's state could leak into the next.
