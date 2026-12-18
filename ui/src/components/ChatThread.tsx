@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
-import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, MousePointerClick, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
+import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, MousePointerClick, Phone, PhoneMissed, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
 import { Gemini } from '@lobehub/icons';
 import { ChatAvatar } from './ChatAvatar';
 import { InteractiveComposer } from './InteractiveComposer';
@@ -457,6 +457,21 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
             const day = localDateKey(message.timestamp);
             const previous = visibleMessages[index - 1];
             const startsDay = Boolean(day && (!previous || localDateKey(previous.timestamp) !== day));
+            // #500: call entries are timeline markers, not bubbles: centered,
+            // icon + outcome text + time, with no reply/react affordances.
+            if (message.type === 'call') {
+              const missed = message.text.includes('فائتة') || message.text.includes('مرفوضة');
+              return (
+                <Fragment key={message.id}>
+                  {startsDay && <div className="wa-message-date"><time dateTime={day}>{messageDate(message.timestamp, language)}</time></div>}
+                  <div className="wa-call-marker" role="note" aria-label={message.text}>
+                    {missed ? <PhoneMissed size={14} aria-hidden="true" /> : <Phone size={14} aria-hidden="true" />}
+                    <span dir="auto">{message.text}</span>
+                    <time dir="auto">{messageTime(message.timestamp, language)}</time>
+                  </div>
+                </Fragment>
+              );
+            }
             return (
               <Fragment key={message.id}>
                 {startsDay && <div className="wa-message-date"><time dateTime={day}>{messageDate(message.timestamp, language)}</time></div>}

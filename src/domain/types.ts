@@ -57,7 +57,7 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isFromMe: boolean;
-  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other';
+  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
   mediaUrl?: string;
   mediaBuffer?: Buffer | Uint8Array;
   transcription?: string;
@@ -485,6 +485,12 @@ export interface ModeratorPersona {
   constitution?: string[];
   /** #332: whether a newer customer message withdraws the rest of a multi-bubble reply; default is yes. */
   cancelOnNewMessage?: 'remaining_bubbles' | 'never';
+  /** #500: reject incoming WhatsApp calls automatically; off by default so ringing behavior is unchanged until the owner opts in. */
+  callAutoReject?: boolean;
+  /** #500: text sent once after a call ends unanswered, redirecting the caller to messaging; empty disables it. */
+  callFallbackText?: string;
+  /** #500: minimum minutes between fallback texts to the same contact; 0 disables the cooldown. */
+  callFallbackCooldownMinutes?: number;
 }
 
 export type RegisterCheckMode = 'off' | 'report' | 'fix';

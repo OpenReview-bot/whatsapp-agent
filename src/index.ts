@@ -53,6 +53,8 @@ import {
   mapBaileysPairingState, mapBaileysReceipt, mapInteractiveSelection, mapMetaStatusEvent, mapMetaTemplateEvent,
   type CatalogEmission, type CatalogSource,
 } from './domain/event-catalog';
+import { CallHandler } from './agent/call-handler';
+import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT } from './domain/assistant-settings';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { assertTrustedProxyRequiresToken } from './server/host-pinning';
 import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
@@ -336,6 +338,7 @@ export async function createFableWhatsAppAgent(options: {
   const deferredServices: {
     sendIntents?: SendIntentService;
     broadcastOrchestrator?: BroadcastOrchestrator;
+    callHandler?: CallHandler;
   } = {};
 
   const ceoSettings = new CeoExecutiveSettingsStore(dataDir);
@@ -1008,6 +1011,9 @@ export async function createFableWhatsAppAgent(options: {
       sse.broadcast('message_reaction', { chatId, messageId, emoji });
       sse.broadcast('chat_updated', { chatId });
     },
+    onCall: (event) => {
+      void deferredServices.callHandler?.handle(event);
+    },
     onTeamProviderMessage: event => {
       try {
         participantAuthorization?.accept(event);
@@ -1462,6 +1468,39 @@ export async function createFableWhatsAppAgent(options: {
     publish: (event, data) => sse.broadcast(event, data)
   });
   deferredServices.sendIntents = sendIntents;
+
+  // #500: call handling composes the call log, the send ledger, and the
+  // transport's reject. Baileys-only: Meta Cloud exposes no call events
+  // (see the call-handling capability row), so no handler exists there.
+  if (whatsappClient) {
+    const client = whatsappClient;
+    deferredServices.callHandler = new CallHandler({
+      callLog: memoryStore.getCallLogStore(),
+      settings: () => {
+        const persona = moderatorAgent.getPersona();
+        return {
+          autoReject: persona.callAutoReject === true,
+          fallbackText: persona.callFallbackText ?? CALL_FALLBACK_DEFAULT_TEXT,
+          fallbackCooldownMinutes: persona.callFallbackCooldownMinutes ?? CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES,
+        };
+      },
+      policyRevision: () => moderatorAgent.getPolicy().version,
+      rejectCall: (callId, callFrom) => client.rejectCall(callId, callFrom),
+      sendFallbackText: (input) => sendIntents.sendText(input),
+      sendFailureReason: (intentId) => memoryStore.getSendLedger().getEvents(intentId).at(-1)?.reason,
+      timeline: {
+        save: (message) => memoryStore.addCallTimelineMessage(message),
+        updateText: (chatId, messageId, text) => memoryStore.updateCallTimelineText(chatId, messageId, text),
+      },
+      publish: (event, data) => sse.broadcast(event, data),
+      // #492: call.received rides the catalog — one emission fans out to
+      // webhook endpoints and SSE parity under the catalog name.
+      onCallReceived: (record) => emitCatalog({
+        event: 'call.received',
+        data: { chatId: record.chatId, callId: record.callId, isVideo: record.isVideo, status: record.status },
+      }, 'baileys'),
+    });
+  }
 
   // Proactive delivery is opt-in at runtime: a trusted source must provide live
   // consent, template approval and workflow relevance for every actual send.

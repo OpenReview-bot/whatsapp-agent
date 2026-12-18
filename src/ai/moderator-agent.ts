@@ -1,5 +1,5 @@
 import { consultCustomerGrounding, type CustomerGroundingStore } from '../domain/knowledge-grounding';
-import { decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
+import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT, decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
 import { formatRuleBlock, formatTemplateBlock, injectedRules, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
@@ -103,7 +103,11 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
   minTypingDelayMs: 2000,
   maxTypingDelayMs: 5000,
   voiceName: 'kore',
-  reactions: 'on'
+  reactions: 'on',
+  // #500: calls keep ringing until the owner opts in; the fallback text is prefilled so enabling reject is one switch.
+  callAutoReject: false,
+  callFallbackText: CALL_FALLBACK_DEFAULT_TEXT,
+  callFallbackCooldownMinutes: CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES
 };
 
 /** #317: an intent with no rule is held as a draft on new installs; saved policies keep their own default. */

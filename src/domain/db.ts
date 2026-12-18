@@ -22,6 +22,7 @@ import { BroadcastStore } from './broadcast-store';
 import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
+import { CallLogStore } from './call-log-store';
 import { scrubCredentials } from './learning-memory';
 import { validateReadOnlySql } from './sql-guardrail';
 import type {
@@ -248,7 +249,7 @@ function decodeMessage(value: unknown): ChatMessage {
     text: textColumn(row, 'text'),
     timestamp: numberColumn(row, 'timestamp'),
     isFromMe: Boolean(numberColumn(row, 'is_from_me')),
-    type: row.type === null ? 'text' : enumColumn(row, 'type', 'text', 'audio', 'image', 'video', 'document', 'other'),
+    type: row.type === null ? 'text' : enumColumn(row, 'type', 'text', 'audio', 'image', 'video', 'document', 'other', 'call'),
     replyToId: optionalText(row, 'reply_to_id'),
     quotedMessage: isQuotedMessage(quote) ? quote : undefined,
     reactions: stringArray(parseJson(optionalText(row, 'reactions_json'))),
@@ -370,6 +371,7 @@ export class SqliteStore {
   private crmStore: CrmStore;
   private fastDecisionStore: FastDecisionStore;
   private idempotencyReceipts: IdempotencyReceiptStore;
+  private callLogStore: CallLogStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
 
   constructor(options: SqliteStoreOptions = {}) {
@@ -400,6 +402,7 @@ export class SqliteStore {
       this.crmStore = new CrmStore(this.db, options.brandId);
       this.fastDecisionStore = new FastDecisionStore(this.db);
       this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
+      this.callLogStore = new CallLogStore(this.db);
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
       this.db.close();
@@ -1539,6 +1542,31 @@ export class SqliteStore {
 
   getIdempotencyReceipts(): IdempotencyReceiptStore {
     return this.idempotencyReceipts;
+  }
+
+  /** #500: durable inbound call log. */
+  getCallLogStore(): CallLogStore {
+    return this.callLogStore;
+  }
+
+  /**
+   * #500: a call timeline entry's text tracks the call outcome (ringing →
+   * missed/rejected/answered). Only call rows are rewritable this way; chat
+   * message text stays immutable outside the edit flows. The chat list's
+   * last-message preview follows when the call entry is still the latest.
+   */
+  updateCallMessageText(chatId: string, messageId: string, text: string): boolean {
+    const updated = this.db.prepare(
+      "UPDATE messages SET text = ? WHERE chat_id = ? AND id = ? AND type = 'call'"
+    ).run(text, chatId, messageId);
+    if (updated.changes === 0) return false;
+    const message = this.getMessage(chatId, messageId);
+    if (message) {
+      this.db.prepare(
+        'UPDATE chats SET last_message = ? WHERE id = ? AND COALESCE(last_timestamp, 0) <= ?'
+      ).run(text, chatId, message.timestamp);
+    }
+    return true;
   }
 
   /** Read-side handle for the durable inbound work ledger. */

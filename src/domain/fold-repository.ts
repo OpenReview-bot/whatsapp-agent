@@ -53,7 +53,7 @@ function readMessage(row: unknown): ChatMessage {
   if (typeof id !== 'string' || typeof chat_id !== 'string' || typeof sender !== 'string' ||
       typeof text !== 'string' || typeof timestamp !== 'number' || typeof is_from_me !== 'number' ||
       (type !== 'text' && type !== 'audio' && type !== 'image' && type !== 'video' &&
-        type !== 'document' && type !== 'other') ||
+        type !== 'document' && type !== 'other' && type !== 'call') ||
       (status !== null && status !== 'pending' && status !== 'sent' && status !== 'delivered' && status !== 'read') ||
       (sender_name !== null && typeof sender_name !== 'string') ||
       (reply_to_id !== null && typeof reply_to_id !== 'string') ||

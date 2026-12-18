@@ -62,7 +62,7 @@ function isChatMessage(value: EventPayload): value is EventPayload & ChatMessage
   return typeof value.id === 'string' && typeof value.chatId === 'string' &&
     typeof value.sender === 'string' && typeof value.text === 'string' &&
     typeof value.timestamp === 'number' && typeof value.isFromMe === 'boolean' &&
-    (type === 'text' || type === 'audio' || type === 'image' || type === 'video' || type === 'document' || type === 'other') &&
+    (type === 'text' || type === 'audio' || type === 'image' || type === 'video' || type === 'document' || type === 'other' || type === 'call') &&
     (status === undefined || isMessageStatus(status)) &&
     (deliveryState === undefined || deliveryState === 'queued' || deliveryState === 'attempting' ||
       deliveryState === 'uncertain' || deliveryState === 'failed') &&
@@ -562,6 +562,29 @@ export function DashboardCockpit() {
     eventSource.addEventListener('chat_updated', () => {
       void refreshChats(setChats);
     });
+
+    // #500: a call arrived or changed state. The timeline entry itself rides
+    // new_message; this refresh keeps its outcome text and the chat list honest.
+    const onCallEvent = (e: MessageEvent) => {
+      try {
+        const payload = readEvent(e);
+        void refreshChats(setChats);
+        const chatId = payload?.chatId;
+        if (typeof chatId !== 'string' || chatId !== selectedChatIdRef.current) return;
+        void (async () => {
+          try {
+            const response = await api.getMessages(chatId);
+            if (chatId === selectedChatIdRef.current) setMessages(response.messages);
+          } catch (error) {
+            console.warn('[Calls] Could not refresh messages:', error);
+          }
+        })();
+      } catch {
+        console.debug('[Dashboard] Ignored malformed call event');
+      }
+    };
+    eventSource.addEventListener('call.received', onCallEvent);
+    eventSource.addEventListener('call_updated', onCallEvent);
 
     // #415: a stand-down holds or suppresses the reply; the draft itself arrives via
     // new_draft, this refresh keeps chat rows and counts honest for suppressions too.

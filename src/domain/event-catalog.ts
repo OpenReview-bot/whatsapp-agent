@@ -203,7 +203,7 @@ export const EVENT_CATALOG = [
   },
   {
     name: 'call.received', version: 1, sources: ['baileys'],
-    description: 'An inbound WhatsApp call was received (emitter wired by #500 after this catalog merges).',
+    description: 'An inbound WhatsApp call was received (emitter wired by #500).',
     fields: [
       chat,
       { name: 'callId', type: 'string', required: true },

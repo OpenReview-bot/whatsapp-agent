@@ -10,6 +10,7 @@ import { settingsTools } from './settings';
 import { teamAndTaskMcpTools } from './team-and-tasks';
 import { workspaceAndOpsTools } from './workspace-and-ops';
 import { fastDecisionTools } from './fast-decisions';
+import { callsTools } from './calls';
 
 export const extendedMcpTools: McpToolDefinition[] = [
   ...settingsTools,
@@ -23,6 +24,7 @@ export const extendedMcpTools: McpToolDefinition[] = [
   ...teamAndTaskMcpTools,
   ...workspaceAndOpsTools,
   ...fastDecisionTools,
+  ...callsTools,
 ];
 
 export const extendedMcpToolMap = new Map<string, McpToolDefinition>(

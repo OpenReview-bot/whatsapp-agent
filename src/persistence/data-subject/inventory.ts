@@ -104,6 +104,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   learning_reflections: { kind: 'contact', columns: cols('chat_id') },
   // #419: lifecycle audit rows about one conversation (status, assignment, response times).
   conversation_lifecycle_events: { kind: 'contact', columns: cols('chat_id') },
+  // #500: call log rows name the calling contact (chat id + raw caller jid).
+  call_log: { kind: 'contact', columns: cols('chat_id', 'caller_jid') },
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
   inbound_job_clock: none('A single monotonic integer; no contact identifiers or messages'),
   webhook_archive_contacts: { kind: 'contact', columns: cols('chat_id') },
