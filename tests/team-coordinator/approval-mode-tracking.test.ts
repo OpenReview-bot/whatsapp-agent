@@ -79,7 +79,8 @@ describe('executive follow-ups in approval mode', () => {
 
     await f.handler.tryHandle(message(EMPLOYEE, 'done, sent it'));
     expect(f.forwarded).toEqual([CEO]);
-    expect(f.store.getFollowUpThread(EMPLOYEE)).toMatchObject({ status: 'completed', taskSummary: 'Q1 deck', ceoChatId: CEO });
+    // #305: the claim waits for the CEO's check instead of closing the task on the employee's word.
+    expect(f.store.getFollowUpThread(EMPLOYEE)).toMatchObject({ status: 'active', state: 'awaiting_verification', taskSummary: 'Q1 deck', ceoChatId: CEO });
   });
 
   it('starts tracking on the next autopilot round and tells the dashboard', async () => {

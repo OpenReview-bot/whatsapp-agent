@@ -5,7 +5,7 @@ import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { createApiServer } from '../src/server/api';
-import { assertSafeDashboardBind } from '../src/server/dashboard-auth';
+import { assertSafeDashboardBind, dashboardLoginPeer, readTrustedLoginProxies } from '../src/server/dashboard-auth';
 
 const DASHBOARD_TOKEN = 'test-owner-token-with-adequate-entropy-123456';
 
@@ -42,9 +42,16 @@ describe('Self-hosted dashboard access', () => {
     expect(status.status).toBe(200);
     expect(await status.json()).toEqual({ required: true, authenticated: false });
 
-    // Exempt endpoints bypass dashboard owner authentication
-    const funnelStatus = (await app.request('/api/funnel/methods')).status;
-    expect(funnelStatus).not.toBe(401);
+    // Funnel reads are owner/key-gated (#446): the /api/funnel/ prefix
+    // stays exempt from the session middleware (machine API), but the
+    // handlers authorize explicitly, so unauthenticated reads are 401
+    // and the owner session passes.
+    expect((await app.request('/api/funnel/methods')).status).toBe(401);
+    expect((await app.request('/api/funnel/stats')).status).toBe(401);
+    const ownerFunnel = await app.request('/api/funnel/methods', {
+      headers: { Authorization: `Bearer ${DASHBOARD_TOKEN}` }
+    });
+    expect(ownerFunnel.status).toBe(200);
   });
 
   test('owner login sets a private same-site cookie, supports requests, and logout invalidates it', async () => {
@@ -76,6 +83,45 @@ describe('Self-hosted dashboard access', () => {
     const logout = await app.request('/api/auth/session', { method: 'DELETE', headers: { cookie } });
     expect(logout.status).toBe(200);
     expect((await app.request('/api/chats', { headers: { cookie } })).status).toBe(401);
+  });
+
+  test('expires idle owner sessions without changing the absolute lifetime', async () => {
+    const { app } = appWithDashboardAuth();
+    let now = Date.now();
+    const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const res = await app.request('/api/auth/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token: DASHBOARD_TOKEN })
+      });
+      expect(res.status).toBe(200);
+      const cookie = (res.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+      now += 60 * 60_000;
+      expect((await app.request('/api/chats', { headers: { cookie } })).status).toBe(200);
+      now += 2 * 60 * 60_000;
+      expect((await app.request('/api/chats', { headers: { cookie } })).status).toBe(401);
+    } finally { clock.mockRestore(); }
+  });
+
+  test('enforces the documented login request size limit', async () => {
+    const { app } = appWithDashboardAuth();
+    const res = await app.request('/api/auth/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: DASHBOARD_TOKEN, padding: ' '.repeat(4096) })
+    });
+    expect(res.status).toBe(413);
+    expect(res.headers.get('set-cookie')).toBeNull();
+  });
+
+  test('scopes login accounting to the adjacent client of an explicitly trusted proxy', () => {
+    const trusted = readTrustedLoginProxies('192.0.2.1, 2001:0db8::1, true');
+    expect([...trusted]).toEqual(['192.0.2.1', '2001:db8::1']);
+    expect(dashboardLoginPeer('192.0.2.1', '198.51.100.5, 203.0.113.6', trusted)).toBe('203.0.113.6');
+    expect(dashboardLoginPeer('2001:db8::1', '2001:db8::2', trusted)).toBe('2001:db8::2');
+    expect(dashboardLoginPeer('192.0.2.1', undefined, trusted)).toBe('192.0.2.1');
+    expect(dashboardLoginPeer('192.0.2.2', '203.0.113.6', trusted)).toBe('192.0.2.2');
   });
 
   test('protects dashboard and API responses with browser security headers', async () => {

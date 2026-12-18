@@ -1,3 +1,5 @@
+import { isNativeChoiceReceipt } from '../../../src/domain/interactive-message';
+
 export type ResponseContract<T> = (value: unknown) => value is T;
 
 type ContractOutput<T> = T extends ResponseContract<infer Value> ? Value : never;
@@ -93,6 +95,19 @@ const metaPhoneHealth = fields({
   fbtraceId: optionalString,
 });
 
+// #451: silent-dead session facts from the mute watchdog.
+const transportHealth = fields({
+  mute: boolean,
+  capability: oneOf('ack', 'webhook-silence', 'none'),
+  episodeAgeMs: number,
+  unackedCount: number,
+  transportFailureCount: number,
+  lastConfirmationAt: nullable(number),
+  stuckConnecting: boolean,
+  recycleAttemptsInWindow: number,
+  alertActive: boolean,
+});
+
 const pairingStatus = fields({
   state: connectionState,
   qrDataUrl: optionalString,
@@ -101,6 +116,7 @@ const pairingStatus = fields({
   error: optionalString,
   pendingDraftsCount: number,
   updatedAt: number,
+  transportHealth: optional(transportHealth),
   metaPhoneHealth: optional(metaPhoneHealth),
 });
 const disabledStatus = fields({
@@ -108,6 +124,7 @@ const disabledStatus = fields({
   transportMode: string,
   metaCloudConfigured: boolean,
   reason: string,
+  transportHealth: optional(transportHealth),
   metaPhoneHealth: optional(metaPhoneHealth),
 });
 
@@ -126,23 +143,40 @@ const chatMessage = fields({
   quotedMessage: optional(quotedMessage), reactions: optional(strings),
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')), sendIntentId: optionalString,
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
-  lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
+  lastAttemptAt: optionalNumber, nativeMessageId: optionalString, nativeChoice: optional(isNativeChoiceReceipt),
 });
 
 const chatSummary = fields({
   id: string, name: string, phoneNumber: optionalString, unreadCount: number, lastMessage: optionalString,
   lastTimestamp: optionalNumber, isGroup: boolean, agentMode: oneOf('autopilot', 'copilot', 'human'),
   avatarUrl: optionalString, groupPolicy: optional(oneOf('all', 'assist', 'mentions_only', 'off')),
+  conversationStatus: optional(oneOf('open', 'pending', 'resolved')), assignee: optionalString,
+  statusChangedAt: optionalNumber, resolvedAt: optionalNumber, reopenedAt: optionalNumber,
+  reopenCount: optionalNumber, lifecycleVersion: optionalNumber, firstInboundAt: optionalNumber,
+  firstResponseAt: optionalNumber, firstResponseKind: optional(oneOf('human', 'agent', 'unknown')),
+  firstHumanResponseAt: optionalNumber,
 });
 
 const modelRouting = fields({
   selectedModel: string, tier: oneOf('trivial', 'standard', 'complex'), confidence: number,
   routerLatencyMs: number, reason: string, bypassed: optional(boolean),
 });
+const automationStandDown = fields({
+  reason: oneOf('automation_already_replied', 'automation_dispatch_unknown'), outcome: oneOf('draft', 'suppressed'),
+  disposition: oneOf('dispatched', 'unknown'), ruleIds: strings,
+  dispatchedCount: number, failedCount: number, unknownCount: number,
+  heldDraftId: optionalString, expiresAt: optionalNumber, suppressedReaction: optional(boolean),
+  alreadyHeld: optional(boolean), handoffNote: string,
+});
+const draftHold = fields({
+  kind: oneOf('automation_standdown'), reason: oneOf('automation_already_replied', 'automation_dispatch_unknown'),
+  disposition: oneOf('dispatched', 'unknown'), ruleIds: strings, heldAt: number, handoffNote: string,
+});
+const claimGateTrace = fields({ claims: strings, unverified: strings, evidence: strings });
 const agentDecision = fields({
   action: oneOf('reply', 'draft', 'ignore', 'human', 'act'), intent: string, replyText: optionalString,
   reasoning: string, confidence: number, simulatedDelayMs: number, suggestedReaction: optionalString,
-  modelRouting: optional(modelRouting),
+  modelRouting: optional(modelRouting), automationStandDown: optional(automationStandDown), claimGate: optional(claimGateTrace),
 });
 const pendingToolCall = fields({
   namespacedName: string, serverName: string, toolName: string, args: record,
@@ -151,8 +185,9 @@ const pendingToolCall = fields({
 const agentDraft = fields({
   id: string, chatId: string, incomingMessageId: string, incomingText: string, proposedReply: string,
   sendAsVoiceNote: optional(boolean), reasoning: string, confidence: number,
-  status: oneOf('pending', 'approved', 'rejected', 'sent'), createdAt: number,
-  modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall),
+  status: oneOf('pending', 'approved', 'rejected', 'sent', 'expired'), createdAt: number,
+  expiresAt: optionalNumber, hold: optional(draftHold),
+  modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall), claimGate: optional(claimGateTrace),
 });
 const dossier = fields({
   chatId: string, name: string, phone: optionalString,
@@ -290,6 +325,20 @@ const fastDecisionCard = fields({
   lastObservationAt: nullable(number),
 });
 
+const interactiveSendShape = fields({
+  success: boolean,
+  state: oneOf('queued', 'attempting', 'accepted', 'delivered', 'read', 'uncertain', 'failed', 'superseded'),
+  intentId: string,
+  message: optional(chatMessage),
+  needsReconciliation: boolean,
+});
+
+const sendInteractive: ResponseContract<ContractOutput<typeof interactiveSendShape>> = (
+  value,
+): value is ContractOutput<typeof interactiveSendShape> => interactiveSendShape(value)
+  && value.intentId.trim().length > 0
+  && value.success === ['accepted', 'delivered', 'read'].includes(value.state)
+  && value.needsReconciliation === (value.state === 'uncertain');
 export const responseContracts = {
   fastDecisions: fields({ tasks: array(fastDecisionCard) }),
   fastDecisionState: fields({ task: fastDecisionCard }),
@@ -310,7 +359,17 @@ export const responseContracts = {
   status: fields({ status: string }),
   capabilities: fields({ capabilities: array(fields({ capability: string, enabled: boolean, reason: string })) }),
   chats: fields({ chats: array(chatSummary) }),
+  conversationLifecycle: fields({
+    chat: chatSummary,
+    events: array(fields({
+      id: string, chatId: string,
+      kind: oneOf('status_changed', 'reopened', 'assigned', 'unassigned', 'first_inbound', 'first_response', 'first_human_response'),
+      fromStatus: optional(oneOf('open', 'pending', 'resolved')), toStatus: optional(oneOf('open', 'pending', 'resolved')),
+      assignee: optionalString, actor: oneOf('owner', 'system', 'inbound', 'agent'), createdAt: number,
+    })),
+  }),
   chatMessages: fields({ messages: array(chatMessage) }),
+  sendInteractive,
   sendMessage: fields({ success: boolean, message: optional(chatMessage), state: string, intentId: string }),
   sendIntent: fields({ success: boolean, state: string, intentId: string }),
   success: fields({ success: boolean }),

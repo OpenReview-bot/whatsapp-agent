@@ -4,9 +4,11 @@ import { addColumnIfMissing, migrateOwnedDatabase } from '../../../persistence/s
 import { ExecutivePreferenceStore, OWNER_PREFERENCES_SCHEMA } from './owner-preferences';
 import { isValidTimeZone } from '../../../domain/zoned-time';
 import { CEO_REMINDERS_SCHEMA, CeoReminderStore } from './ceo-reminders';
+import { CEO_PRIORITIES_SCHEMA, CeoPriorityStore, type CeoPriority } from './ceo-priorities';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { isRecord } from '../../../domain/sqlite-values';
+import { parseMediationBrief, type MediationBrief } from './mediation-brief';
 import {
   DEFAULT_EXECUTIVE_LOCALE, EXECUTIVE_LOCALES, isExecutiveLocale, validateTemplateOverrides,
   type ExecutiveLocale, type ExecutiveTemplateOverrides
@@ -19,14 +21,15 @@ import { openDatabase } from '../../../persistence/sqlite/datastore';
 import { dataFilePath } from '../../../persistence/sqlite/data-files';
 
 export type ExecutiveExecutionMode = 'approval' | 'direct';
-export type FollowUpThreadState =
-  | 'pending'
-  | 'replied'
-  | 'eta_committed'
-  | 'blocked'
-  | 'sick_snoozed'
-  | 'escalated'
-  | 'completed';
+/** Every state a follow-up thread can hold. One list, so the row mapper cannot drift from the type. */
+export const FOLLOW_UP_THREAD_STATES = [
+  'pending', 'replied', 'eta_committed', 'blocked', 'sick_snoozed', 'escalated',
+  /** #305: the employee says it is done; the verifier has not accepted it yet. */
+  'awaiting_verification',
+  'completed',
+] as const;
+
+export type FollowUpThreadState = (typeof FOLLOW_UP_THREAD_STATES)[number];
 
 export type TeamConflictStatus = 'open' | 'auto_resolved' | 'escalated_to_ceo' | 'resolved';
 
@@ -122,6 +125,44 @@ const REPLY_ROUTING_SCHEMA = `
 /** Routing records older than this are pruned as new ones arrive, except each task's newest. */
 const REPLY_ROUTING_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
+function validNudgeInterval(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 5 && value <= 10_080;
+}
+
+/** A valid per-task cadence overrides the owner's default first-check interval. */
+export function firstIntervalMinutes(
+  settings: { nudgeIntervalsMinutes: number[] },
+  contract?: DelegationContract | null
+): number {
+  const fromContract = contract?.checkInEveryMinutes;
+  if (validNudgeInterval(fromContract)) return fromContract;
+  return settings.nudgeIntervalsMinutes[0] ?? 180;
+}
+
+/** The owner's explicit deliverable, evidence criteria and delegation limits. */
+export interface DelegationContract {
+  /** What is handed over, in the CEO's own terms ("final deck PDF in the shared folder"). */
+  deliverable: string;
+  /** 1-3 checkable lines that say when it is done. */
+  doneWhen: string[];
+  /** The owner's deadline, separate from the employee's own ETA. */
+  dueAt: number | null;
+  authority: 'report_only' | 'decide_within_scope' | 'needs_ceo_approval';
+  scopeNotes: string | null;
+  /** Per-task check-in cadence; null keeps the global nudge intervals. */
+  checkInEveryMinutes: number | null;
+  verifier: 'ceo' | { rosterMemberId: string } | 'none';
+  criticality: 'low' | 'normal' | 'high';
+  /** Bumped on every change; a reply is matched against the revision it answered. */
+  revision: number;
+}
+
+/** #304: what happened to a completion claim the CEO answered. */
+export type CompletionSettlement =
+  | { kind: 'settled'; thread: CeoFollowUpThread }
+  | { kind: 'stale'; thread: CeoFollowUpThread; claimedRevision: number | null; currentRevision: number | null }
+  | { kind: 'unmatched' };
+
 export interface CeoFollowUpThread {
   id: string;
   chatId: string;
@@ -139,6 +180,9 @@ export interface CeoFollowUpThread {
   blockerReason: string | null;
   waitingOnMemberId: string | null;
   lastEmployeeReplyAt: number | null;
+  completionClaimRef?: string | null;
+  /** #304: the contract revision the claim answered; null when the task carries no contract. */
+  completionClaimRevision?: number | null;
   /** #303: when the private check-in after a missed commitment went out (or was drafted); cleared by any reply. */
   checkInSentAt: number | null;
   /** #303: agreed times that passed on the current task; a reply does not reset it. */
@@ -151,6 +195,10 @@ export interface CeoFollowUpThread {
   completedAt: number | null;
   /** #302: when the CEO acknowledged the escalation, so the digest stops asking for a decision. */
   ceoAckAt: number | null;
+  /** #304: the delegation contract, when the CEO stated one. Absent means today's free-text behaviour. */
+  contract?: DelegationContract | null;
+  /** #307: the CEO priority this task serves; null when the task is untagged. */
+  priorityId?: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -254,6 +302,111 @@ export interface TeamConflict {
   updatedAt: number;
 }
 
+/**
+ * #304: the contract columns are nullable, and a row written before they existed has none of them.
+ * Reading is total: a partial or unreadable contract is treated as absent rather than half-applied.
+ */
+function readContract(row: Record<string, unknown>): DelegationContract | null {
+  const deliverable = typeof row.contract_deliverable === 'string' ? row.contract_deliverable : '';
+  if (!deliverable.trim()) return null;
+  let doneWhen: string[] = [];
+  if (typeof row.contract_done_when === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(row.contract_done_when);
+      if (Array.isArray(parsed)) doneWhen = parsed.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0).slice(0, 3);
+    } catch {
+      doneWhen = [];
+    }
+  }
+  if (!doneWhen.length) return null;
+  let verifier: DelegationContract['verifier'] = 'ceo';
+  if (typeof row.contract_verifier === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(row.contract_verifier);
+      if (parsed === 'ceo' || parsed === 'none') verifier = parsed;
+      else if (isRecord(parsed) && typeof parsed.rosterMemberId === 'string') verifier = { rosterMemberId: parsed.rosterMemberId };
+    } catch {
+      verifier = 'ceo';
+    }
+  }
+  const authority = row.contract_authority === 'report_only' || row.contract_authority === 'decide_within_scope'
+    ? row.contract_authority
+    : 'needs_ceo_approval';
+  const criticality = row.contract_criticality === 'low' || row.contract_criticality === 'high' ? row.contract_criticality : 'normal';
+  return {
+    deliverable,
+    doneWhen,
+    dueAt: typeof row.contract_due_at === 'number' ? row.contract_due_at : null,
+    authority,
+    scopeNotes: typeof row.contract_scope_notes === 'string' ? row.contract_scope_notes : null,
+    checkInEveryMinutes: typeof row.contract_checkin_minutes === 'number' ? row.contract_checkin_minutes : null,
+    verifier,
+    criticality,
+    revision: typeof row.contract_revision === 'number' ? row.contract_revision : 1,
+  };
+}
+
+function isPendingVerifier(value: unknown): value is DelegationContract['verifier'] {
+  return value === 'ceo' || value === 'none' ||
+    (isRecord(value) && typeof value.rosterMemberId === 'string' &&
+      value.rosterMemberId.trim().length > 0 && value.rosterMemberId.length <= 200);
+}
+
+/** Non-null unreadable contracts must not start a default follow-up. */
+function readStoredContract(raw: string): DelegationContract | null {
+  if (raw.length > 8_192) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return null; }
+  if (!isRecord(parsed)) return null;
+  const { deliverable, doneWhen, dueAt, authority, scopeNotes, checkInEveryMinutes, verifier, criticality, revision } = parsed;
+  if (typeof deliverable !== 'string' || !deliverable.trim() || deliverable.length > 300 ||
+      !Array.isArray(doneWhen) || doneWhen.length < 1 || doneWhen.length > 3 ||
+      !doneWhen.every((entry): entry is string => typeof entry === 'string' && !!entry.trim() && entry.length <= 200)) return null;
+  if (authority !== 'report_only' && authority !== 'decide_within_scope' && authority !== 'needs_ceo_approval') return null;
+  if (criticality !== 'low' && criticality !== 'normal' && criticality !== 'high') return null;
+  if (!isPendingVerifier(verifier) || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) return null;
+  if (dueAt !== null && (typeof dueAt !== 'number' || !Number.isSafeInteger(dueAt) || dueAt < 1)) return null;
+  if (scopeNotes !== null && (typeof scopeNotes !== 'string' || scopeNotes.length > 2_000)) return null;
+  if (checkInEveryMinutes !== null && !validNudgeInterval(checkInEveryMinutes)) return null;
+  return { deliverable, doneWhen, dueAt, authority, scopeNotes, checkInEveryMinutes, verifier, criticality, revision };
+}
+
+function hasPersistedContract(row: Record<string, unknown>): boolean {
+  return Object.entries(row).some(([key, value]) => key.startsWith('contract_') && value !== null);
+}
+
+function readVerifiedContractRevision(row: Record<string, unknown>): number | null {
+  try {
+    if (typeof row.contract_done_when !== 'string' || typeof row.contract_verifier !== 'string') return null;
+    return readStoredContract(JSON.stringify({
+      deliverable: row.contract_deliverable,
+      doneWhen: JSON.parse(row.contract_done_when),
+      dueAt: row.contract_due_at,
+      authority: row.contract_authority,
+      scopeNotes: row.contract_scope_notes,
+      checkInEveryMinutes: row.contract_checkin_minutes,
+      verifier: JSON.parse(row.contract_verifier),
+      criticality: row.contract_criticality,
+      revision: row.contract_revision,
+    }))?.revision ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * #295: a conflict written before the brief column existed has none, and a brief that no longer parses
+ * is treated as absent rather than half-applied.
+ */
+function readBrief(raw: unknown): MediationBrief | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    return parseMediationBrief(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
 const DEFAULT_NUDGE_INTERVALS = [180, 360, 60];
 const DEFAULT_DIGEST_TIMES = ['10:00', '18:00'];
 
@@ -270,7 +423,7 @@ export function sanitizeNudgeIntervals(input: unknown): number[] {
   if (!Array.isArray(input)) return [...DEFAULT_NUDGE_INTERVALS];
   const valid = input
     .map((v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : NaN))
-    .filter((v) => v >= 5 && v <= 10_080);
+    .filter(validNudgeInterval);
   return valid.length > 0 ? valid.slice(0, 5) : [...DEFAULT_NUDGE_INTERVALS];
 }
 
@@ -343,6 +496,8 @@ export class CeoExecutiveSettingsStore {
   /** Things the CEO asked to come back to; the assistant opens the conversation when they are due. */
   readonly reminders: CeoReminderStore;
   readonly preferences: ExecutivePreferenceStore;
+  /** #307: the owner's priorities, which the digest ranks work by. */
+  readonly priorities: CeoPriorityStore;
 
   constructor(dataDir: string) {
     const dbPath = dataFilePath('executive', dataDir);
@@ -359,9 +514,34 @@ export class CeoExecutiveSettingsStore {
       { version: 6, name: 'ceo_reminders', up: (db) => db.exec(CEO_REMINDERS_SCHEMA) },
       { version: 7, name: 'roster_context', up: (db) => this.addRosterContext(db) },
       { version: 8, name: 'digest_window', up: (db) => this.addDigestWindowColumns(db) },
+      // #289 landed after the digest window, so its table takes the next version rather than
+      // reusing 8: an install that already ran 8 must still get this one.
+      { version: 9, name: 'followup_dispositions', up: (db) => this.addFollowUpDispositions(db) },
+      { version: 10, name: 'completion_claim_reference', up: (db) => {
+        addColumnIfMissing(db, 'ceo_followup_threads', 'completion_claim_ref', 'completion_claim_ref TEXT');
+        db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_ceo_completion_claim ON ceo_followup_threads(completion_claim_ref) WHERE completion_claim_ref IS NOT NULL');
+      } },
+      // #304: a delegated task carries an explicit contract. Every column is nullable, so a thread
+      // created before this migration keeps exactly today's behaviour. Numbered above #305's
+      // completion_claim_reference (10) because that one is already on main.
+      { version: 11, name: 'delegation_contract', up: (db) => this.addDelegationContractColumns(db) },
+      // #295: a mediation records the structured brief it reasoned from, so a proposal can be
+      // reviewed part by part. Nullable: a conflict opened before this has no brief and reads as before.
+      { version: 12, name: 'mediation_brief', up: (db) => this.addMediationBriefColumns(db) },
+      // #304: a command waiting for its draft to be approved carries its contract, so a follow-up
+      // started later in approval mode keeps what the CEO asked for. Nullable: old rows are unchanged.
+      { version: 13, name: 'pending_command_contract', up: (db) => this.addPendingCommandContractColumn(db) },
+      // #304: a claim records the contract revision it answered, so an approval cannot settle a
+      // claim the CEO has since rewritten. Nullable: a thread without a contract has no revision.
+      // Numbered 14 because the pending-command contract took 13 on main.
+      { version: 14, name: 'completion_claim_revision', up: (db) => this.addCompletionClaimRevisionColumn(db) },
+      // #307: the CEO's short priorities list, and the one priority a task can serve. Nullable: a
+      // task created before this is untagged and ranks exactly as it does today.
+      { version: 15, name: 'ceo_priorities', up: (db) => this.addCeoPriorities(db) },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
     this.reminders = new CeoReminderStore(this.db);
+    this.priorities = new CeoPriorityStore(this.db);
   }
 
   /** A database that never held a roster gets the table here, with the column already in it. */
@@ -388,6 +568,94 @@ export class CeoExecutiveSettingsStore {
     addColumnIfMissing(db, 'ceo_executive_settings', 'last_digest_at', 'last_digest_at INTEGER');
     addColumnIfMissing(db, 'ceo_followup_threads', 'completed_at', 'completed_at INTEGER');
     addColumnIfMissing(db, 'ceo_followup_threads', 'ceo_ack_at', 'ceo_ack_at INTEGER');
+  }
+
+  /** #307: the owner's priorities, and the link from a task to the one it serves. */
+  private addCeoPriorities(db: Database): void {
+    db.exec(CEO_PRIORITIES_SCHEMA);
+    addColumnIfMissing(db, 'ceo_followup_threads', 'priority_id', 'priority_id TEXT');
+  }
+
+  /** #304: the contract a delegated task carries, as nullable columns so old rows are unchanged. */
+  private addDelegationContractColumns(db: Database): void {
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_deliverable', 'contract_deliverable TEXT');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_done_when', 'contract_done_when TEXT');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_due_at', 'contract_due_at INTEGER');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_authority', 'contract_authority TEXT');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_scope_notes', 'contract_scope_notes TEXT');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_checkin_minutes', 'contract_checkin_minutes INTEGER');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_verifier', 'contract_verifier TEXT');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_criticality', 'contract_criticality TEXT');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_revision', 'contract_revision INTEGER');
+  }
+
+  /** #304: the contract travels with a command that waits for approval. */
+  private addPendingCommandContractColumn(db: Database): void {
+    const table = db.query<{ name: string }, []>('PRAGMA table_info(ceo_pending_commands)').all();
+    if (table.length === 0) return;
+    addColumnIfMissing(db, 'ceo_pending_commands', 'contract_json', 'contract_json TEXT');
+  }
+
+  /** #304: the contract revision a completion claim answered. */
+  private addCompletionClaimRevisionColumn(db: Database): void {
+    addColumnIfMissing(db, 'ceo_followup_threads', 'completion_claim_revision', 'completion_claim_revision INTEGER');
+  }
+
+  /** #295: the structured brief behind a mediation, as nullable columns so old rows are unchanged. */
+  private addMediationBriefColumns(db: Database): void {
+    // A database that never held a conflict gets the table from the baseline; only add the columns
+    // when the table is there, so a legacy schema from before conflicts existed still upgrades.
+    const table = db.query<{ name: string }, []>('PRAGMA table_info(team_conflicts)').all();
+    if (table.length === 0) return;
+    addColumnIfMissing(db, 'team_conflicts', 'brief_json', 'brief_json TEXT');
+    addColumnIfMissing(db, 'team_conflicts', 'brief_stage', 'brief_stage TEXT');
+  }
+
+  /** #289: every due nudge records the one decision taken, so the CEO can see why one never arrived. */
+  private addFollowUpDispositions(db: Database): void {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS followup_dispositions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        thread_id TEXT NOT NULL,
+        due_at INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('send', 'wait', 'revise', 'withdraw')),
+        reason TEXT NOT NULL,
+        until_at INTEGER,
+        decided_at INTEGER NOT NULL,
+        UNIQUE(thread_id, due_at)
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_followup_dispositions_thread_due ON followup_dispositions(thread_id, due_at);
+      CREATE INDEX IF NOT EXISTS idx_followup_dispositions_thread ON followup_dispositions(thread_id, decided_at DESC);
+    `);
+  }
+
+  /** #289: one row per due event; the same due time is decided once, however often the tick runs. */
+  recordFollowUpDisposition(input: {
+    threadId: string; dueAt: number; kind: 'send' | 'wait' | 'revise' | 'withdraw';
+    reason: string; untilAt?: number | null;
+  }, now = Date.now()): void {
+    this.db.prepare(`INSERT OR IGNORE INTO followup_dispositions (thread_id, due_at, kind, reason, until_at, decided_at)
+                     VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(input.threadId, input.dueAt, input.kind, input.reason, input.untilAt ?? null, now);
+  }
+
+  listFollowUpDispositions(threadId: string, limit = 5): Array<{
+    threadId: string; dueAt: number; kind: 'send' | 'wait' | 'revise' | 'withdraw'; reason: string; untilAt: number | null; decidedAt: number;
+  }> {
+    return this.db.query(`SELECT * FROM followup_dispositions WHERE thread_id = ? ORDER BY decided_at DESC, id DESC LIMIT ?`)
+      .all(threadId, limit)
+      .flatMap((row) => {
+        if (!isRecord(row) || typeof row.thread_id !== 'string') return [];
+        const kind: 'send' | 'wait' | 'revise' | 'withdraw' = row.kind === 'wait' || row.kind === 'revise' || row.kind === 'withdraw' ? row.kind : 'send';
+        return [{
+          threadId: row.thread_id,
+          dueAt: typeof row.due_at === 'number' ? row.due_at : 0,
+          kind,
+          reason: typeof row.reason === 'string' ? row.reason : '',
+          untilAt: typeof row.until_at === 'number' ? row.until_at : null,
+          decidedAt: typeof row.decided_at === 'number' ? row.decided_at : 0,
+        }];
+      });
   }
 
   private migrateToStableTaskIdentity(db: Database): void {
@@ -755,6 +1023,10 @@ export class CeoExecutiveSettingsStore {
     )`).run(now - REPLY_ROUTING_RETENTION_MS);
   }
 
+  markReplyRoutingNotified(chatId: string, messageId: string): void {
+    this.db.prepare('UPDATE ceo_reply_routing SET messaged_ceo = 1 WHERE chat_id = ? AND message_id = ?').run(chatId, messageId);
+  }
+
   /**
    * #306: the summary of the newest reply on each chat's current task, for the digest. An acknowledgement
    * does not replace it; a newer reply without a summary (an absence, an unreadable reply) clears it.
@@ -939,9 +1211,11 @@ export class CeoExecutiveSettingsStore {
     taskKey?: string;
     nextNudgeAt?: number | null;
     startedAt?: number;
+    /** #304: the contract's own check-in cadence applies from the first look. */
+    contract?: DelegationContract | null;
   }, now = Date.now()): CeoFollowUpThread {
     const settings = this.getSettings();
-    const firstIntervalMin = settings.nudgeIntervalsMinutes[0] ?? 180;
+    const firstIntervalMin = firstIntervalMinutes(settings, input.contract);
     const defaultNextNudge = input.nextNudgeAt !== undefined
       ? input.nextNudgeAt
       : (settings.autoFollowUpEnabled ? now + firstIntervalMin * 60_000 : null);
@@ -999,6 +1273,37 @@ export class CeoExecutiveSettingsStore {
     return this.createFollowUpTask(input, now);
   }
 
+  settleCompletionClaim(input: { ref: string; ceoChatId: string; sender: string; approve: boolean }, now: number): CompletionSettlement {
+    let outcome: CompletionSettlement = { kind: 'unmatched' };
+    this.db.transaction(() => {
+      if (!/^\d+(?::\d+)?@s\.whatsapp\.net$/.test(input.sender) ||
+        !this.isVerifiedCeoSender(input.sender) || input.ceoChatId !== `${this.getSettings().ceoPhone}@s.whatsapp.net`) return;
+      const row = this.db.query(`
+        SELECT * FROM ceo_followup_threads
+        WHERE completion_claim_ref = ? AND ceo_chat_id = ?
+          AND state = 'awaiting_verification' AND status = 'active'
+      `).get(input.ref, input.ceoChatId);
+      const thread = this.mapFollowUpRow(row);
+      if (!thread) return;
+      // #304: the CEO has rewritten the contract since this claim was made, so approving it would
+      // accept work against a promise the employee never saw. The claim stays open and is refused.
+      const claimedRevision = thread.completionClaimRevision ?? null;
+      if (!isRecord(row)) return;
+      const currentRevision = readVerifiedContractRevision(row);
+      const unreadableContract = currentRevision === null && hasPersistedContract(row);
+      if (unreadableContract || claimedRevision !== currentRevision) {
+        outcome = { kind: 'stale', thread, claimedRevision, currentRevision };
+        return;
+      }
+      const firstInterval = firstIntervalMinutes(this.getSettings(), thread.contract) * 60_000;
+      const settled = this.updateFollowUpThreadState(thread.id, input.approve
+        ? { status: 'completed', state: 'completed', nextNudgeAt: null, etaAt: null }
+        : { state: 'replied', nextNudgeAt: now + firstInterval }, now);
+      if (settled) outcome = { kind: 'settled', thread: settled };
+    }).immediate();
+    return outcome;
+  }
+
   updateFollowUpThreadState(idOrChatId: string, patch: {
     status?: 'active' | 'completed';
     state?: FollowUpThreadState;
@@ -1009,6 +1314,9 @@ export class CeoExecutiveSettingsStore {
     blockerReason?: string | null;
     waitingOnMemberId?: string | null;
     lastEmployeeReplyAt?: number | null;
+    completionClaimRef?: string | null;
+    completionClaimRevision?: number | null;
+    completionSource?: Omit<ReplyRoutingRecord, 'createdAt' | 'messagedCeo'>;
     checkInSentAt?: number | null;
     missedCommitments?: number;
     deliveryFailureCount?: number;
@@ -1020,9 +1328,20 @@ export class CeoExecutiveSettingsStore {
     if (!existing) return undefined;
     const status = patch.status ?? existing.status;
     const state = patch.state ?? existing.state;
+    const completionClaimRef = status === 'active' && state === 'awaiting_verification'
+      ? (patch.completionClaimRef !== undefined ? patch.completionClaimRef : existing.completionClaimRef ?? null)
+      : null;
+    // #304: the revision travels with the claim and is dropped with it, so a settled claim can never
+    // be read against a contract it never saw.
+    const completionClaimRevision = completionClaimRef === null
+      ? null
+      : (patch.completionClaimRevision !== undefined
+        ? patch.completionClaimRevision
+        : completionClaimRef === existing.completionClaimRef ? existing.completionClaimRevision ?? null : null);
     const etaAt = patch.etaAt !== undefined ? patch.etaAt : existing.etaAt;
     const nudgeCount = patch.nudgeCount ?? existing.nudgeCount;
-    const nextNudgeAt = patch.nextNudgeAt !== undefined ? patch.nextNudgeAt : existing.nextNudgeAt;
+    // #289: a completed task has nothing left to nudge, whatever the caller passed.
+    const nextNudgeAt = status === 'completed' ? null : (patch.nextNudgeAt !== undefined ? patch.nextNudgeAt : existing.nextNudgeAt);
     const snoozedUntil = patch.snoozedUntil !== undefined ? patch.snoozedUntil : existing.snoozedUntil;
     const blockerReason = patch.blockerReason !== undefined ? patch.blockerReason : existing.blockerReason;
     const waitingOnMemberId = patch.waitingOnMemberId !== undefined ? patch.waitingOnMemberId : existing.waitingOnMemberId;
@@ -1040,25 +1359,109 @@ export class CeoExecutiveSettingsStore {
     const reEscalated = state === 'escalated' && existing.state !== 'escalated';
     const leftEscalation = existing.state === 'escalated' && state !== 'escalated';
     const reopened = existing.status === 'completed' && status === 'active';
-    const clearAck = reEscalated || leftEscalation || reopened;
+    const clearAck = reEscalated || leftEscalation || reopened || (state === 'awaiting_verification' && patch.completionClaimRef !== undefined);
     const ceoAckAt = status === 'completed'
       ? existing.ceoAckAt
       : (patch.ceoAckAt !== undefined ? patch.ceoAckAt : (clearAck ? null : existing.ceoAckAt));
 
-    this.db.prepare(`
+    let applied = false;
+    this.db.transaction(() => {
+      if (patch.completionSource) {
+        const source = patch.completionSource;
+        const seen = this.db.query('SELECT 1 FROM ceo_reply_routing WHERE chat_id = ? AND message_id = ?')
+          .get(source.chatId, source.messageId);
+        if (seen) return;
+        this.recordReplyRouting({ ...source, messagedCeo: false }, now);
+      }
+      this.db.prepare(`
+        UPDATE ceo_followup_threads
+        SET status = ?, state = ?, eta_at = ?, nudge_count = ?, next_nudge_at = ?,
+            snoozed_until = ?, blocker_reason = ?, waiting_on_member_id = ?,
+            last_employee_reply_at = ?, check_in_sent_at = ?, missed_commitments = ?, delivery_failure_count = ?, last_delivery_error = ?,
+            completed_at = ?, ceo_ack_at = ?, completion_claim_ref = ?, completion_claim_revision = ?, updated_at = ?
+        WHERE id = ?
+      `).run(
+        status, state, etaAt, nudgeCount, nextNudgeAt,
+        snoozedUntil, blockerReason, waitingOnMemberId,
+        lastEmployeeReplyAt, checkInSentAt, missedCommitments, deliveryFailureCount, lastDeliveryError,
+        completedAt, ceoAckAt, completionClaimRef, completionClaimRevision, now, existing.id
+      );
+      applied = true;
+      if (status === 'completed' && existing.status !== 'completed' && existing.nextNudgeAt !== null) {
+        this.recordFollowUpDisposition({
+          threadId: existing.id,
+          dueAt: existing.nextNudgeAt,
+          kind: 'withdraw',
+          reason: 'the task is no longer active',
+          untilAt: null,
+        }, now);
+      }
+    }).immediate();
+    return applied ? this.getFollowUpThread(existing.id) : undefined;
+  }
+
+  /** The task and its initial contract commit together after provider acceptance. */
+  recordDirectDelegation(input: {
+    commandId: string; chatId: string; employeeName: string | null; taskSummary: string; ceoChatId: string;
+    contract: DelegationContract;
+    /** #304: a command that waited for approval keeps the time it was given. */
+    startedAt?: number;
+  }, now = Date.now()): CeoFollowUpThread | undefined {
+    let recorded: CeoFollowUpThread | undefined;
+    this.db.transaction(() => {
+      const existing = this.getFollowUpThreadByTaskKey(input.commandId);
+      if (existing) {
+        if (existing.chatId !== input.chatId || existing.ceoChatId !== input.ceoChatId) {
+          throw new Error('Delegation command recipient changed');
+        }
+        recorded = existing;
+        return;
+      }
+      const task = this.createFollowUpTask({
+        taskKey: input.commandId,
+        chatId: input.chatId,
+        ceoChatId: input.ceoChatId,
+        employeeName: input.employeeName,
+        taskSummary: input.taskSummary,
+        startedAt: input.startedAt,
+        contract: input.contract
+      }, now);
+      if (!this.setDelegationContract(task.id, input.contract, now)?.contract) throw new Error('Delegation contract not stored');
+      recorded = this.getFollowUpThread(task.id);
+    }).immediate();
+    return recorded;
+  }
+
+  /**
+   * #304: records the contract for a thread. A revision is bumped on every write, because a reply
+   * matched against the previous revision is answering an older promise.
+   */
+  setDelegationContract(idOrChatId: string, contract: DelegationContract, now = Date.now()): CeoFollowUpThread | undefined {
+    const existing = this.getFollowUpThread(idOrChatId);
+    if (!existing) return undefined;
+    if (!contract.deliverable.trim() || contract.deliverable.length > 300 || !contract.doneWhen.length ||
+        contract.doneWhen.length > 3 || contract.doneWhen.some((entry) => !entry.trim() || entry.length > 200)) {
+      throw new Error('A contract requires a deliverable and one to three criteria');
+    }
+    const updated = this.db.prepare(`
       UPDATE ceo_followup_threads
-      SET status = ?, state = ?, eta_at = ?, nudge_count = ?, next_nudge_at = ?,
-          snoozed_until = ?, blocker_reason = ?, waiting_on_member_id = ?,
-          last_employee_reply_at = ?, check_in_sent_at = ?, missed_commitments = ?, delivery_failure_count = ?, last_delivery_error = ?,
-          completed_at = ?, ceo_ack_at = ?, updated_at = ?
-      WHERE id = ?
+      SET contract_deliverable = ?, contract_done_when = ?, contract_due_at = ?, contract_authority = ?,
+          contract_scope_notes = ?, contract_checkin_minutes = ?, contract_verifier = ?, contract_criticality = ?,
+          contract_revision = COALESCE(contract_revision, 0) + 1, updated_at = ?
+      WHERE id = ? AND COALESCE(contract_revision, 0) >= 0 AND COALESCE(contract_revision, 0) < 9007199254740991
     `).run(
-      status, state, etaAt, nudgeCount, nextNudgeAt,
-      snoozedUntil, blockerReason, waitingOnMemberId,
-      lastEmployeeReplyAt, checkInSentAt, missedCommitments, deliveryFailureCount, lastDeliveryError,
-      completedAt, ceoAckAt, now, existing.id
+      contract.deliverable,
+      JSON.stringify(contract.doneWhen),
+      contract.dueAt,
+      contract.authority,
+      contract.scopeNotes,
+      contract.checkInEveryMinutes,
+      JSON.stringify(contract.verifier),
+      contract.criticality,
+      now,
+      existing.id
     );
-    return this.getFollowUpThread(existing.id);
+    return updated.changes === 1 ? this.getFollowUpThread(existing.id) : undefined;
   }
 
   /**
@@ -1119,10 +1522,7 @@ export class CeoExecutiveSettingsStore {
     if (!isRecord(row) || typeof row.chat_id !== 'string' || typeof row.task_summary !== 'string' || typeof row.ceo_chat_id !== 'string') {
       return undefined;
     }
-    const validStates: readonly FollowUpThreadState[] = [
-      'pending', 'replied', 'eta_committed', 'blocked', 'sick_snoozed', 'escalated', 'completed',
-    ];
-    const matchedState = validStates.find((s) => s === row.state);
+    const matchedState = FOLLOW_UP_THREAD_STATES.find((s) => s === row.state);
     const rawState: FollowUpThreadState = matchedState ?? (row.status === 'completed' ? 'completed' : 'pending');
 
     const rawId = typeof row.id === 'string' && row.id
@@ -1155,18 +1555,27 @@ export class CeoExecutiveSettingsStore {
       missedCommitments: typeof row.missed_commitments === 'number' ? row.missed_commitments : 0,
       deliveryFailureCount: typeof row.delivery_failure_count === 'number' ? row.delivery_failure_count : 0,
       lastDeliveryError: typeof row.last_delivery_error === 'string' ? row.last_delivery_error : null,
+      completionClaimRef: typeof row.completion_claim_ref === 'string' ? row.completion_claim_ref : null,
       completedAt: typeof row.completed_at === 'number' ? row.completed_at : null,
       ceoAckAt: typeof row.ceo_ack_at === 'number' ? row.ceo_ack_at : null,
+      contract: readContract(row),
+      priorityId: typeof row.priority_id === 'string' ? row.priority_id : null,
+      completionClaimRevision: typeof row.completion_claim_revision === 'number' ? row.completion_claim_revision : null,
       createdAt: typeof row.created_at === 'number' ? row.created_at : 0,
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
     };
   }
 
   /** Approval mode: the follow-up a CEO command will start once its draft is sent. */
-  savePendingCommand(input: { draftId: string; chatId: string; employeeName: string | null; taskSummary: string; ceoChatId: string }, now = Date.now()): void {
+  savePendingCommand(input: {
+    draftId: string; chatId: string; employeeName: string | null; taskSummary: string; ceoChatId: string;
+    /** #304: the contract the command carries, recorded now so approval mode does not lose it. */
+    contract?: DelegationContract;
+  }, now = Date.now()): void {
     this.db
-      .query('INSERT OR IGNORE INTO ceo_pending_commands (draft_id, chat_id, employee_name, task_summary, ceo_chat_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(input.draftId, input.chatId, input.employeeName, input.taskSummary, input.ceoChatId, now);
+      .query('INSERT OR IGNORE INTO ceo_pending_commands (draft_id, chat_id, employee_name, task_summary, ceo_chat_id, created_at, contract_json) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(input.draftId, input.chatId, input.employeeName, input.taskSummary, input.ceoChatId, now,
+        input.contract ? JSON.stringify(input.contract) : null);
   }
 
   hasPendingCommand(chatId: string): boolean {
@@ -1179,27 +1588,64 @@ export class CeoExecutiveSettingsStore {
    */
   syncPendingCommands(outcomeOf: (draftId: string) => DraftOutcome, now = Date.now()): CeoFollowUpThread[] {
     const pending = this.db
-      .query<{ draft_id: string; chat_id: string; employee_name: string | null; task_summary: string; ceo_chat_id: string; created_at: number }, []>(
-        'SELECT draft_id, chat_id, employee_name, task_summary, ceo_chat_id, created_at FROM ceo_pending_commands ORDER BY created_at'
+      .query<{ draft_id: string; chat_id: string; employee_name: string | null; task_summary: string; ceo_chat_id: string; created_at: number; contract_json: string | null }, []>(
+        'SELECT draft_id, chat_id, employee_name, task_summary, ceo_chat_id, created_at, contract_json FROM ceo_pending_commands ORDER BY created_at'
       )
       .all();
     const started: CeoFollowUpThread[] = [];
     for (const command of pending) {
       const outcome = outcomeOf(command.draft_id);
       if (outcome === 'waiting') continue;
+      const rawContract = command.contract_json;
+      const contract = outcome === 'sent' && rawContract !== null ? readStoredContract(rawContract) : null;
+      if (outcome === 'sent' && rawContract !== null && !contract) continue;
       this.db.transaction(() => {
-        const claimed = this.db.query('DELETE FROM ceo_pending_commands WHERE draft_id = ?').run(command.draft_id).changes === 1;
+        const claimed = this.db.query('DELETE FROM ceo_pending_commands WHERE draft_id = ? AND contract_json IS ?')
+          .run(command.draft_id, rawContract).changes === 1;
         if (!claimed || outcome === 'dropped') return;
-        started.push(this.upsertFollowUpThread({
-          chatId: command.chat_id,
-          employeeName: command.employee_name,
-          taskSummary: command.task_summary,
-          ceoChatId: command.ceo_chat_id,
-          startedAt: command.created_at,
-        }, now));
+        const thread = contract
+          ? this.recordDirectDelegation({
+            commandId: `pending:${command.draft_id}`, chatId: command.chat_id, employeeName: command.employee_name,
+            taskSummary: command.task_summary, ceoChatId: command.ceo_chat_id, contract, startedAt: command.created_at,
+          }, now)
+          : this.upsertFollowUpThread({
+            chatId: command.chat_id,
+            employeeName: command.employee_name,
+            taskSummary: command.task_summary,
+            ceoChatId: command.ceo_chat_id,
+            startedAt: command.created_at,
+          }, now);
+        if (thread) started.push(thread);
       }).immediate();
     }
     return started;
+  }
+
+  /** #307: the owner's priorities, most important first. */
+  listPriorities(now = Date.now()): CeoPriority[] {
+    return this.priorities.live(now);
+  }
+
+  /**
+   * #307: replaces the owner's priorities in the order given. A task that pointed at a priority the
+   * owner dropped becomes untagged rather than keeping a link to something that no longer exists.
+   */
+  replacePriorities(inputs: readonly { id?: string; title: string; endsAt?: number | null }[], now = Date.now()): CeoPriority[] {
+    const applied = this.priorities.replace(inputs, now);
+    this.db.query('UPDATE ceo_followup_threads SET priority_id = NULL WHERE priority_id IS NOT NULL AND priority_id NOT IN (SELECT id FROM ceo_priorities)').run();
+    return applied;
+  }
+
+  /**
+   * #307: the one priority a task serves, or null to untag it. The task's own timestamps are left
+   * alone: tagging is the owner's filing, not news about the work, so it must not reorder by age.
+   */
+  setThreadPriority(idOrChatId: string, priorityId: string | null): CeoFollowUpThread | undefined {
+    const existing = this.getFollowUpThread(idOrChatId);
+    if (!existing) return undefined;
+    if (priorityId !== null && !this.priorities.get(priorityId)) throw new Error('unknown_priority');
+    this.db.query('UPDATE ceo_followup_threads SET priority_id = ? WHERE id = ?').run(priorityId, existing.id);
+    return this.getFollowUpThread(existing.id);
   }
 
   getFollowUpThread(idOrChatId: string): CeoFollowUpThread | undefined {
@@ -1400,6 +1846,23 @@ export class CeoExecutiveSettingsStore {
           WHERE later.thread_chat_id = d.thread_chat_id AND later.peer_key = d.peer_key AND later.id > d.id)
       ORDER BY d.wait_until ASC, d.id ASC LIMIT ?
     `).all(now, limit).map(mapMediationDecision);
+  }
+
+  /** Internal assistant note, deliberately omitted from generic conflict/dashboard/MCP projections. */
+  getConflictBrief(id: string): MediationBrief | null {
+    const row = this.db.query<{ brief_json: string | null }, [string]>(
+      "SELECT brief_json FROM team_conflicts WHERE id=? AND brief_stage='advisory'"
+    ).get(id);
+    return readBrief(row?.brief_json);
+  }
+
+  /** First valid advisory note wins; it cannot change a conflict decision or its update time. */
+  setConflictBrief(id: string, input: MediationBrief): MediationBrief | null {
+    const brief = parseMediationBrief(input);
+    if (!brief) return null;
+    this.db.query("UPDATE team_conflicts SET brief_json=?, brief_stage='advisory' WHERE id=? AND status='escalated_to_ceo' AND brief_json IS NULL")
+      .run(JSON.stringify(brief), id);
+    return this.getConflictBrief(id);
   }
 
   getConflict(id: string): TeamConflict | undefined {

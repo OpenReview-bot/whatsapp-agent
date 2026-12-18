@@ -1,14 +1,20 @@
+import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
 import type { Context, Hono } from 'hono';
+import { normalizeIdempotencyKey, type IdempotencyReceiptStore } from '../domain/idempotency-receipts';
 import type { MemoryStore } from '../domain/memory-store';
+import { respondIdempotent, runIdempotent } from '../server/idempotency';
 import type { ContactDossier, ContactStage } from '../domain/types';
 import type { SendIntentService } from '../domain/send-intent-service';
 import type { SSEBroadcaster } from '../server/sse';
 import { hasApiScope, looksLikeScopedApiKey, normalizeApiScopes } from './api-keys';
 import { evaluateAutomations, interpolateTemplate } from './automation-engine';
 import type { CrmStore } from './crm-store';
+import { indexCrmPhoneAliases } from './phone-normalization';
 import { exportContactsToCsv, normalizePhoneToChatId, parseContactsCsv } from './csv';
 import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord } from './types';
 import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from './webhook-dispatcher';
+
+const MAX_CONTACT_IMPORT_BYTES = 4 * 1024 * 1024;
 
 const VALID_STAGES: readonly ContactStage[] = [
   'lead',
@@ -69,7 +75,16 @@ export interface CrmRoutesDeps {
   memoryStore: MemoryStore;
   sse?: SSEBroadcaster;
   getDelivery?: () => SendIntentService;
+  /** #454: receipt store every write below reserves through when a key is sent. */
+  idempotency: IdempotencyReceiptStore;
+  /** Owner-session segment of the dashboard receipt scope (session epoch or 'owner'). */
+  ownerScope: (c: Context) => string;
 }
+
+const credentialAlreadyIssued = {
+  status: 409,
+  body: { code: 'idempotency_credential_already_issued', error: 'The credential was issued once and cannot be replayed' },
+};
 
 export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
   const { crmStore, memoryStore } = deps;
@@ -77,7 +92,9 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
   // --- CRM Overview ---
   app.get('/api/crm/overview', (c) => {
     const dossiers = memoryStore.listDossiers();
-    return c.json({ overview: crmStore.getOverview(dossiers) });
+    return c.json({
+      overview: { ...crmStore.getOverview(dossiers), conversations: memoryStore.getConversationMetrics() },
+    });
   });
 
   // --- Contacts + Stages + Tags + CSV ---
@@ -139,33 +156,61 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
   });
 
   app.post('/api/crm/contacts/import', async (c) => {
-    const body = await c.req.json().catch(() => null);
-    const csv = typeof body?.csv === 'string' ? body.csv : '';
+    let body: unknown;
+    try {
+      body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, MAX_CONTACT_IMPORT_BYTES));
+    } catch (err) {
+      if (err instanceof MediaTooLargeError) return c.json({ error: 'Contact import is too large' }, 413);
+      body = null;
+    }
+    const csv = isRecord(body) && typeof body.csv === 'string' ? body.csv : '';
     if (!csv.trim()) {
       return c.json({ error: 'csv text is required' }, 400);
     }
-    const { rows, skipped } = parseContactsCsv(csv);
-    let imported = 0;
-    for (const row of rows) {
-      const existing = memoryStore.getDossier(row.chatId);
-      memoryStore.saveDossier({
-        chatId: row.chatId,
-        name: row.name,
-        phone: row.phone ?? existing?.phone,
-        stage: row.stage,
-        facts: existing?.facts ?? [],
-        commitments: existing?.commitments ?? [],
-        preferredTone: existing?.preferredTone,
-        notes: row.notes ?? existing?.notes,
-        updatedAt: Date.now(),
-      });
-      for (const tag of row.tags) {
-        crmStore.addTagToContact(row.chatId, tag);
+    const keyInfo = normalizeIdempotencyKey(c.req.header('idempotency-key'));
+    const outcome = await runIdempotent(deps.idempotency, {
+      scope: `dashboard:${deps.ownerScope(c)}:POST /api/crm/contacts/import`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { csv },
+      route: 'POST /api/crm/contacts/import',
+    }, async () => {
+      const { rows, skipped } = parseContactsCsv(csv);
+      let imported = 0;
+      const aliases = indexCrmPhoneAliases(memoryStore.listDossiers().map(dossier => dossier.chatId));
+      const written = new Set<string>();
+      const duplicates: Array<{ requestedChatId: string; existingChatIds: string[] }> = [];
+      for (const row of rows) {
+        const legacy = aliases.get(row.chatId);
+        if (legacy || written.has(row.chatId)) {
+          const existingChatIds = memoryStore.getDossier(row.chatId)
+            ? [row.chatId, ...(legacy ?? [])]
+            : legacy ?? [];
+          duplicates.push({ requestedChatId: row.chatId, existingChatIds });
+          continue;
+        }
+        const existing = memoryStore.getDossier(row.chatId);
+        memoryStore.saveDossier({
+          chatId: row.chatId,
+          name: row.name,
+          phone: row.phone ?? existing?.phone,
+          stage: row.stage,
+          facts: existing?.facts ?? [],
+          commitments: existing?.commitments ?? [],
+          preferredTone: existing?.preferredTone,
+          notes: row.notes ?? existing?.notes,
+          updatedAt: Date.now(),
+        });
+        for (const tag of row.tags) {
+          crmStore.addTagToContact(row.chatId, tag);
+        }
+        written.add(row.chatId);
+        imported += 1;
       }
-      imported += 1;
-    }
-    deps.sse?.broadcast('dossier_updated', { imported });
-    return c.json({ imported, skipped });
+      deps.sse?.broadcast('dossier_updated', { imported });
+      return { status: 200, body: { imported, skipped, ...(duplicates.length > 0 ? { duplicates } : {}) } };
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   // --- Tags ---
@@ -178,8 +223,15 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
     const color = typeof body?.color === 'string' ? body.color.trim() : '#10b981';
     if (!name) return c.json({ error: 'Tag name is required' }, 400);
-    const tag = crmStore.findOrCreateTag(name, color);
-    return c.json({ tag }, 201);
+    const keyInfo = normalizeIdempotencyKey(c.req.header('idempotency-key'));
+    const outcome = await runIdempotent(deps.idempotency, {
+      scope: `dashboard:${deps.ownerScope(c)}:POST /api/crm/tags`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { name, color },
+      route: 'POST /api/crm/tags',
+    }, async () => ({ status: 201, body: { tag: crmStore.findOrCreateTag(name, color) } }));
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   app.delete('/api/crm/tags/:id', (c) => {
@@ -209,9 +261,21 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     const body = await c.req.json().catch(() => null);
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
     if (!name) return c.json({ error: 'Tag name is required' }, 400);
-    const tag = crmStore.addTagToContact(chatId, name, typeof body?.color === 'string' ? body.color : undefined);
-    void crmStore.dispatchWebhookEvent('contact.tagged', { chatId, tag: tag.name });
-    return c.json({ tag }, 201);
+    const color = typeof body?.color === 'string' ? body.color : undefined;
+    const keyInfo = normalizeIdempotencyKey(c.req.header('idempotency-key'));
+    const outcome = await runIdempotent(deps.idempotency, {
+      scope: `dashboard:${deps.ownerScope(c)}:POST /api/crm/contacts/:chatId/tags`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { chatId, name, color },
+      chatId,
+      route: 'POST /api/crm/contacts/:chatId/tags',
+    }, async () => {
+      const tag = crmStore.addTagToContact(chatId, name, color);
+      void crmStore.dispatchWebhookEvent('contact.tagged', { chatId, tag: tag.name });
+      return { status: 201, body: { tag } };
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   app.delete('/api/crm/contacts/:chatId/tags/:tagId', (c) => {
@@ -233,13 +297,21 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     if (!title || !contentText) {
       return c.json({ error: 'title and contentText are required' }, 400);
     }
-    const quickReply = crmStore.createQuickReply({
+    const input = {
       title,
       contentText,
       shortcut: typeof body?.shortcut === 'string' ? body.shortcut : undefined,
       category: typeof body?.category === 'string' ? body.category : undefined,
-    });
-    return c.json({ quickReply }, 201);
+    };
+    const keyInfo = normalizeIdempotencyKey(c.req.header('idempotency-key'));
+    const outcome = await runIdempotent(deps.idempotency, {
+      scope: `dashboard:${deps.ownerScope(c)}:POST /api/crm/quick-replies`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: input,
+      route: 'POST /api/crm/quick-replies',
+    }, async () => ({ status: 201, body: { quickReply: crmStore.createQuickReply(input) } }));
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   app.patch('/api/crm/quick-replies/:id', async (c) => {
@@ -270,10 +342,21 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     if (!qr) return c.json({ error: 'Quick reply not found' }, 404);
     const body = await c.req.json().catch(() => ({}));
     const chatId = typeof body?.chatId === 'string' ? body.chatId : undefined;
-    const dossier = chatId ? memoryStore.getDossier(chatId) : undefined;
-    const rendered = interpolateTemplate(qr.contentText, dossier);
-    crmStore.incrementQuickReplyUsage(qr.id);
-    return c.json({ rendered, quickReply: qr });
+    const keyInfo = normalizeIdempotencyKey(c.req.header('idempotency-key'));
+    const outcome = await runIdempotent(deps.idempotency, {
+      scope: `dashboard:${deps.ownerScope(c)}:POST /api/crm/quick-replies/:id/render`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { quickReplyId: qr.id, chatId },
+      chatId,
+      route: 'POST /api/crm/quick-replies/:id/render',
+    }, async () => {
+      const dossier = chatId ? memoryStore.getDossier(chatId) : undefined;
+      const rendered = interpolateTemplate(qr.contentText, dossier);
+      crmStore.incrementQuickReplyUsage(qr.id);
+      return { status: 200, body: { rendered, quickReply: qr } };
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   // --- Automations ---
@@ -292,14 +375,22 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     if (!Array.isArray(body.actions) || body.actions.length === 0 || !body.actions.every(isValidAction)) {
       return c.json({ error: 'Invalid automation actions' }, 400);
     }
-    const automation = crmStore.createAutomation({
+    const input = {
       name: body.name,
       enabled: typeof body.enabled === 'boolean' ? body.enabled : true,
       priority: typeof body.priority === 'number' && Number.isFinite(body.priority) ? body.priority : 100,
       trigger: body.trigger,
       actions: body.actions,
-    });
-    return c.json({ automation }, 201);
+    };
+    const keyInfo = normalizeIdempotencyKey(c.req.header('idempotency-key'));
+    const outcome = await runIdempotent(deps.idempotency, {
+      scope: `dashboard:${deps.ownerScope(c)}:POST /api/crm/automations`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: input,
+      route: 'POST /api/crm/automations',
+    }, async () => ({ status: 201, body: { automation: crmStore.createAutomation(input) } }));
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   app.patch('/api/crm/automations/:id', async (c) => {
@@ -352,8 +443,18 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     if (!name) return c.json({ error: 'API key name is required' }, 400);
     const scopes = normalizeApiScopes(body?.scopes ?? []);
     if (!scopes) return c.json({ error: 'Invalid scopes list' }, 400);
-    const created = crmStore.createApiKey(name, scopes);
-    return c.json({ apiKey: created.record, plaintextKey: created.plaintextKey }, 201);
+    const keyInfo = normalizeIdempotencyKey(c.req.header('idempotency-key'));
+    const outcome = await runIdempotent(deps.idempotency, {
+      scope: `dashboard:${deps.ownerScope(c)}:POST /api/crm/api-keys`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { name, scopes },
+      route: 'POST /api/crm/api-keys',
+    }, async () => {
+      const created = crmStore.createApiKey(name, scopes);
+      return { status: 201, body: { apiKey: created.record, plaintextKey: created.plaintextKey }, replay: credentialAlreadyIssued };
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   app.delete('/api/crm/api-keys/:id', (c) => {
@@ -373,8 +474,18 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     if (!urlCheck.ok) return c.json({ error: urlCheck.message }, 400);
     const events = normalizeWebhookEvents(body?.events);
     if (!events) return c.json({ error: 'events must be a non-empty array of valid webhook event names' }, 400);
-    const created = crmStore.createWebhook(urlCheck.url, events);
-    return c.json({ webhook: created.endpoint, secret: created.secret }, 201);
+    const keyInfo = normalizeIdempotencyKey(c.req.header('idempotency-key'));
+    const outcome = await runIdempotent(deps.idempotency, {
+      scope: `dashboard:${deps.ownerScope(c)}:POST /api/crm/webhooks`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { url: urlCheck.url, events },
+      route: 'POST /api/crm/webhooks',
+    }, async () => {
+      const created = crmStore.createWebhook(urlCheck.url, events);
+      return { status: 201, body: { webhook: created.endpoint, secret: created.secret }, replay: credentialAlreadyIssued };
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   app.delete('/api/crm/webhooks/:id', (c) => {
@@ -387,16 +498,54 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     return c.json({ deliveries: crmStore.listWebhookDeliveries(c.req.param('id')) });
   });
 
+  app.get('/api/crm/webhooks/alerts', (c) => {
+    return c.json({ alerts: crmStore.listWebhookAlerts() });
+  });
+
+  app.post('/api/crm/webhooks/:id/deliveries/:deliveryId/redrive', (c) => {
+    const delivery = crmStore.getWebhookDelivery(c.req.param('deliveryId'));
+    if (!delivery || delivery.endpointId !== c.req.param('id')) {
+      return c.json({ error: 'Webhook delivery not found' }, 404);
+    }
+    const redriven = crmStore.redriveWebhookDelivery(delivery.id);
+    if (!redriven) {
+      return c.json({ error: 'Delivery cannot be redriven (already delivered or no stored payload)' }, 409);
+    }
+    return c.json({ delivery: redriven });
+  });
+
+  app.post('/api/crm/webhooks/:id/resume', async (c) => {
+    const resumed = await crmStore.resumeWebhookEndpoint(c.req.param('id'));
+    if (!resumed) return c.json({ error: 'Webhook not found' }, 404);
+    return c.json({ webhook: resumed.endpoint, probe: resumed.probe ?? null });
+  });
+
+  app.post('/api/crm/webhooks/:id/disable', async (c) => {
+    const disabled = await crmStore.setWebhookEnabled(c.req.param('id'), false);
+    if (!disabled) return c.json({ error: 'Webhook not found' }, 404);
+    return c.json({ webhook: disabled.endpoint });
+  });
+
   app.post('/api/crm/webhooks/:id/test', async (c) => {
     const endpointId = c.req.param('id');
     const exists = crmStore.listWebhooks().some((w) => w.id === endpointId);
     if (!exists) return c.json({ error: 'Webhook not found' }, 404);
-    const logs = await crmStore.dispatchWebhookEvent(
-      'webhook.test',
-      { message: 'Test delivery from whatsapp-agent CRM' },
-      { endpointId },
-    );
-    return c.json({ delivery: logs[0] ?? null });
+    const keyInfo = normalizeIdempotencyKey(c.req.header('idempotency-key'));
+    const outcome = await runIdempotent(deps.idempotency, {
+      scope: `dashboard:${deps.ownerScope(c)}:POST /api/crm/webhooks/:id/test`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { endpointId },
+      route: 'POST /api/crm/webhooks/:id/test',
+    }, async () => {
+      const logs = await crmStore.dispatchWebhookEvent(
+        'webhook.test',
+        { message: 'Test delivery from whatsapp-agent CRM' },
+        { endpointId },
+      );
+      return { status: 200, body: { delivery: logs[0] ?? null } };
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
   });
 
   // --- Public Scoped REST API (/api/v1/*) ---
@@ -460,26 +609,46 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     if (!normalized) {
       return c.json({ error: { code: 'bad_request', message: 'Valid phone or chatId is required' } }, 400);
     }
-    const existing = memoryStore.getDossier(normalized.chatId);
-    const stageCandidate = parseStage(isRecord(body) ? body.stage : undefined);
-    const dossier: ContactDossier = {
+    const keyInfo = normalizeIdempotencyKey(c.req.header('idempotency-key'));
+    const outcome = await runIdempotent(deps.idempotency, {
+      scope: `v1:${auth.key.id}:POST /api/v1/contacts`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { chatId: normalized.chatId, body: isRecord(body) ? body : {} },
       chatId: normalized.chatId,
-      name: typeof body?.name === 'string' && body.name.trim() ? body.name.trim() : existing?.name ?? normalized.phone ?? normalized.chatId,
-      phone: normalized.phone ?? existing?.phone,
-      stage: stageCandidate ?? existing?.stage ?? 'lead',
-      facts: existing?.facts ?? [],
-      commitments: existing?.commitments ?? [],
-      preferredTone: existing?.preferredTone,
-      notes: typeof body?.notes === 'string' ? body.notes : existing?.notes,
-      updatedAt: Date.now(),
-    };
-    memoryStore.saveDossier(dossier);
-    if (Array.isArray(body?.tags)) {
-      for (const t of body.tags) {
-        if (typeof t === 'string' && t.trim()) crmStore.addTagToContact(normalized.chatId, t);
+      route: 'POST /api/v1/contacts',
+    }, async () => {
+      const aliases = normalized.phone
+        ? indexCrmPhoneAliases(memoryStore.listDossiers().map(dossier => dossier.chatId)).get(normalized.chatId)
+        : undefined;
+      if (aliases?.length) {
+        return { status: 409, body: { error: { code: 'contact_identity_conflict',
+          message: 'A legacy contact uses this number. Review the existing records before updating.',
+          existingChatIds: memoryStore.getDossier(normalized.chatId) ? [normalized.chatId, ...aliases] : aliases
+        } } };
       }
-    }
-    return c.json({ data: { ...dossier, tags: crmStore.getContactTags(normalized.chatId).map((t) => t.name) } }, 201);
+      const existing = memoryStore.getDossier(normalized.chatId);
+      const stageCandidate = parseStage(isRecord(body) ? body.stage : undefined);
+      const dossier: ContactDossier = {
+        chatId: normalized.chatId,
+        name: typeof body?.name === 'string' && body.name.trim() ? body.name.trim() : existing?.name ?? normalized.phone ?? normalized.chatId,
+        phone: normalized.phone ?? existing?.phone,
+        stage: stageCandidate ?? existing?.stage ?? 'lead',
+        facts: existing?.facts ?? [],
+        commitments: existing?.commitments ?? [],
+        preferredTone: existing?.preferredTone,
+        notes: typeof body?.notes === 'string' ? body.notes : existing?.notes,
+        updatedAt: Date.now(),
+      };
+      memoryStore.saveDossier(dossier);
+      if (Array.isArray(body?.tags)) {
+        for (const t of body.tags) {
+          if (typeof t === 'string' && t.trim()) crmStore.addTagToContact(normalized.chatId, t);
+        }
+      }
+      return { status: 201, body: { data: { ...dossier, tags: crmStore.getContactTags(normalized.chatId).map((t) => t.name) } } };
+    });
+    return respondIdempotent(c, outcome, 'v1');
   });
 
   app.get('/api/v1/conversations', (c) => {
@@ -510,17 +679,45 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     if (!normalized || !text) {
       return c.json({ error: { code: 'bad_request', message: 'Valid to/chatId and text are required' } }, 400);
     }
-    const idempotencyKey = c.req.header('idempotency-key')?.trim() || crypto.randomUUID();
-    const result = await deps.getDelivery().sendText({
+    const delivery = deps.getDelivery();
+    const keyInfo = normalizeIdempotencyKey(c.req.header('idempotency-key'));
+    const outcome = await runIdempotent(deps.idempotency, {
+      scope: `v1:${auth.key.id}:POST /api/v1/messages`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { chatId: normalized.chatId, text },
       chatId: normalized.chatId,
-      text,
-      sourceKind: 'mcp',
-      sourceId: `api_v1:${idempotencyKey}`,
-      sourceRevision: 1,
-      actionKind: 'text',
-      policyRevision: 1,
+      route: 'POST /api/v1/messages',
+    }, async () => {
+      // The SendLedger stays the second line of defense: its source id is
+      // scoped to the API key too, so the same client key under two API
+      // keys can no longer collide into one intent.
+      const sourceId = keyInfo.key
+        ? `api_v1:${auth.key.id}:${keyInfo.key}`
+        : `api_v1:${crypto.randomUUID()}`;
+      try {
+        const result = await delivery.sendText({
+          chatId: normalized.chatId,
+          text,
+          sourceKind: 'mcp',
+          sourceId,
+          sourceRevision: 1,
+          actionKind: 'text',
+          policyRevision: 1,
+        });
+        void crmStore.dispatchWebhookEvent('message.sent', { chatId: normalized.chatId, text, status: result.intent.state });
+        return { status: 200, body: { data: result } };
+      } catch (error) {
+        if (error instanceof Error && error.name === 'SendIntentConflictError') {
+          return {
+            status: 409,
+            body: { error: { code: 'idempotency_conflict', message: 'Idempotency-Key was already used with a different request' } },
+            store: false,
+          };
+        }
+        throw error;
+      }
     });
-    void crmStore.dispatchWebhookEvent('message.sent', { chatId: normalized.chatId, text, status: result.intent.state });
-    return c.json({ data: result }, 200);
+    return respondIdempotent(c, outcome, 'v1');
   });
 }

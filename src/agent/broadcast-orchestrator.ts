@@ -42,6 +42,7 @@ import {
 import { MetaCloudNotSentError, MetaCloudTransportError, type MetaCloudApi, type MetaCloudTemplateComponent } from '../transport/meta-cloud-api';
 import { metaRetryDecision } from '../transport/meta-error';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
+import { commercialClaimGate } from '../domain/commercial-claims';
 import type { BroadcastComposer } from './broadcast-composer';
 
 const OPT_OUT_PATTERN = /\b(stop|unsubscribe|opt[\s-]?out)\b|(?:إلغاء\s*الاشتراك|توقف|لا\s*ترسل|ما\s*ترسلش|وقف\s*الرسايل|مش\s*مهتم|مش\s*عايز\s*رسايل)/i;
@@ -969,6 +970,21 @@ export class BroadcastOrchestrator {
         `${campaign.followUp.messagePrompt}\nOriginal message: ${recipient.personalizedText}`,
         { isFollowUp: true, history: this.deps.store.getConversationContext(recipient.chatId), templateOnly: campaign.richContent.compositionMode === 'template' }
       );
+
+      // #320: a free-form follow-up brief isn't authoritative scoped pricing or policy.
+      // Leave generated commitments to the owner's review path rather than sending them.
+      if (campaign.richContent.compositionMode !== 'template') {
+        const gate = commercialClaimGate(followUpText);
+        if (gate.unverified.length > 0) {
+          const current = this.deps.store.getRecipient(recipient.id);
+          this.deps.store.updateRecipientDelivery(recipient.id, {
+            status: current?.status ?? recipient.status,
+            nextFollowUpAt: null,
+            error: `Follow-up held by claim gate: ${gate.unverified.join(', ')}`
+          });
+          continue;
+        }
+      }
 
       const latest = this.deps.store.getRecipient(recipient.id);
       const latestCampaign = this.deps.store.getCampaign(campaign.id);

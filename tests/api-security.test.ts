@@ -100,7 +100,13 @@ test('GET /api/funnel/methods does not leak target credentials', async () => {
     funnelEngine: new FableFunnelEngine({ registry }),
     dashboardToken: 'owner-token-owner-token-1234'
   });
-  const res = await app.request('/api/funnel/methods');
+  // #446: unauthenticated reads are refused outright, not just stripped.
+  const unauth = await app.request('/api/funnel/methods');
+  expect(unauth.status).toBe(401);
+  expect(await unauth.text()).not.toContain('x.example');
+  const res = await app.request('/api/funnel/methods', {
+    headers: { Authorization: 'Bearer owner-token-owner-token-1234' }
+  });
   const text = await res.text();
   expect(res.status).toBe(200);
   expect(text).not.toContain('SECRET-TOKEN');
@@ -111,7 +117,7 @@ test('GET /api/funnel/methods does not leak target credentials', async () => {
 test('GET /api/funnel/methods tolerates a method registered without targets', async () => {
   const { FableFunnelEngine } = await import('../src/funnel/engine');
   const { FunnelRegistry } = await import('../src/funnel/registry');
-  const registry = new FunnelRegistry();
+  const registry = new FunnelRegistry({ apiKeys: ['bare-key'] });
   registry.registerMethod({
     method: 'bare',
     description: '',
@@ -126,7 +132,7 @@ test('GET /api/funnel/methods tolerates a method registered without targets', as
     ...createTestDeps(),
     funnelEngine: new FableFunnelEngine({ registry })
   });
-  const res = await app.request('/api/funnel/methods');
+  const res = await app.request('/api/funnel/methods', { headers: { 'X-API-Key': 'bare-key' } });
   expect(res.status).toBe(200);
   expect(JSON.parse(await res.text()).methods[0].targets).toEqual([]);
 });
@@ -170,6 +176,33 @@ test('persona settings survive recreation of the moderator', async () => {
   expect(res.status).toBe(200);
   const recreated = new ModeratorAgent(new GeminiClient({apiKey:'test-key'}),deps.memoryStore);
   expect(recreated.getPersona()).toMatchObject({name:'Support assistant',language:'en',minConfidence:0.95,rules:['Confirm stock before promising']});
+});
+
+test('customer knowledge sharing fields require a verified dashboard owner', async () => {
+  const deps = createTestDeps();
+  const app = createApiServer(deps);
+  const before = deps.moderatorAgent.getPersona();
+  const response = await app.request('/api/persona', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ persona: {
+      consultBeforeReply: true, knowledgeMode: 'direct_read',
+      customerKnowledgeSources: [{ sourceId: 'a'.repeat(64), versionId: '10000000-0000-4000-8000-000000000001' }],
+    } }),
+  });
+  expect(response.status).toBe(401);
+  expect(deps.moderatorAgent.getPersona()).toEqual(before);
+});
+
+test('unauthenticated callers cannot modify persona.claimGate via PUT /api/persona', async () => {
+  const deps = createTestDeps();
+  const app = createApiServer(deps);
+  const res = await app.request('/api/persona', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ persona: { claimGate: 'warn_only' } })
+  });
+  expect(res.status).toBe(401);
+  expect(deps.moderatorAgent.getPersona().claimGate).not.toBe('warn_only');
 });
 
 test('voice preview validates input and returns audio without changing the persona', async () => {

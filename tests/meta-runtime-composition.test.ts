@@ -276,3 +276,64 @@ describe('B2 Meta runtime composition', () => {
     expect(result).toMatchObject({ message: expect.stringMatching(/meta|credential|config/i) });
   });
 });
+
+test('owner sends one native prompt and sees only the verified canonical selection', async () => {
+  const ownerToken = ['owner', 'meta', 'signed', 'interactive', 'fixture'].join('-');
+  const outbound: unknown[] = [];
+  const fetcher = Object.assign(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    outbound.push(typeof init?.body === 'string' ? JSON.parse(init.body) : undefined);
+    return Response.json({ messages: [{ id: 'wamid.owner-prompt' }] });
+  }, { preconnect: () => undefined });
+  const agent = await createFableWhatsAppAgent({
+    dataDir: ':memory:', autoConnect: false, dashboardToken: ownerToken, capabilityAutopilotBrandId: 'store',
+    transport: 'meta-cloud', metaCloud: { config: CONFIG, fetch: fetcher }
+  });
+  const phone = '201011122233';
+  const chat = phone + '@s.whatsapp.net';
+  const headers = { 'content-type': 'application/json', authorization: `Bearer ${ownerToken}`, 'idempotency-key': 'owner-prompt-key' };
+  const route = `/api/chats/${encodeURIComponent(chat)}/interactive`;
+  const payload = { kind: 'buttons', body: 'Pick a color', buttons: [{ id: 'red', title: 'Red' }, { id: 'green', title: 'Green' }] };
+  function signedPost(body: string, valid = true) {
+    const signature = 'sha256=' + (valid ? createHmac('sha256', CONFIG.appSecret).update(body).digest('hex') : '0'.repeat(64));
+    return agent.app.request('/webhooks/meta', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': signature }, body });
+  }
+  function tap(id: string, choice: string, prompt = 'wamid.owner-prompt') {
+    const value = JSON.parse(signedInbound(id, phone, 'placeholder', prompt).body);
+    const message = value.entry[0].changes[0].value.messages[0];
+    message.type = 'interactive';
+    delete message.text;
+    message.interactive = { type: 'button_reply', button_reply: { id: choice, title: 'Untrusted echo' } };
+    return JSON.stringify(value);
+  }
+  try {
+    const post = (body: unknown, h = headers) => agent.app.request(route, { method: 'POST', body: JSON.stringify(body), headers: h });
+    const { body } = signedInbound('wamid.signed-customer', phone, 'Hello');
+    expect((await signedPost(body)).status).toBe(200);
+    expect((await post({ payload }, { ...headers, authorization: 'Bearer wrong' })).status).toBe(401);
+    expect((await post({ payload, transportAccountId: '12345' })).status).toBe(400);
+    expect((await post({ payload }, { ...headers, 'idempotency-key': '' })).status).toBe(400);
+    expect((await post({ payload: { ...payload, buttons: [] } })).status).toBe(400);
+    expect((await post({ payload })).status).toBe(200);
+    expect((await post({ payload })).status).toBe(200);
+    expect((await post({ payload: { ...payload, body: 'Other' } })).status).toBe(409);
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({ type: 'interactive', to: phone });
+    expect((await signedPost(tap('wamid.bad-signature', 'green'), false)).status).toBe(401);
+    await signedPost(tap('wamid.unoffered', 'missing'));
+    await signedPost(tap('wamid.wrong-origin', 'green', 'wamid.other'));
+    await signedPost(tap('wamid.good-choice', 'green'));
+    await signedPost(tap('wamid.replayed-choice', 'red'));
+    const messages = agent.memoryStore.getMessages(chat, 20);
+    const expected = { text: 'Green', replyToId: 'wamid.owner-prompt', nativeChoice: { kind: 'button_reply', optionId: 'green' } };
+    expect(messages.find(m => m.id === 'wamid.good-choice')).toMatchObject(expected);
+    const response = await agent.app.request(`/api/chats/${encodeURIComponent(chat)}/messages`, { headers });
+    expect(response.status).toBe(200);
+    const history: { messages: Array<{ id: string }> } = await response.json();
+    expect(history.messages.find(m => m.id === 'wamid.good-choice')).toMatchObject(expected);
+    expect(messages.some(m => ['wamid.bad-signature', 'wamid.unoffered', 'wamid.wrong-origin', 'wamid.replayed-choice'].includes(m.id))).toBe(false);
+    expect(agent.memoryStore.getInboundJobLedger().getJob(InboundJobLedger.jobIdFor(chat, 'wamid.good-choice'))).toBeUndefined();
+    expect(outbound).toHaveLength(1);
+  } finally {
+    await closeTestRuntime(agent);
+  }
+});

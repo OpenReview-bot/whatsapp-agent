@@ -365,4 +365,41 @@ describe('webhook SSRF DNS guard (#412)', () => {
     expect(result.ok).toBe(true);
     expect(received).toEqual([{ url: 'https://hooks.example.com/wa', addresses: [PUBLIC_V4], host: 'hooks.example.com' }]);
   });
+  // Security-lab probes (#438, 2026-12-16): each of these returned 201 on
+  // main's literal-host check and delivery connected. They must fail closed.
+  test('lab #438: IPv6 loopback [::1] is rejected at creation and delivery', async () => {
+    expect(checkWebhookUrl('https://[::1]/hook', { allowPrivate: false }).ok).toBe(false);
+    expect((await checkWebhookUrlDeliverable('https://[::1]/hook', { allowPrivate: false })).ok).toBe(false);
+    let fetchCalls = 0;
+    const result = await deliverWebhookEvent({ url: 'https://[::1]/hook' }, SECRET, 'webhook.test', {}, {
+      fetchImpl: async () => { fetchCalls += 1; return new Response('ok', { status: 200 }); },
+      allowPrivate: false,
+    });
+    expect(result.ok).toBe(false);
+    expect(fetchCalls).toBe(0);
+  });
+
+  test('lab #438: metadata.google.internal is rejected and never delivered', async () => {
+    expect(checkWebhookUrl('https://metadata.google.internal/hook', { allowPrivate: false }).ok).toBe(false);
+    let fetchCalls = 0;
+    const result = await deliverWebhookEvent({ url: 'https://metadata.google.internal/hook' }, SECRET, 'webhook.test', {}, {
+      fetchImpl: async () => { fetchCalls += 1; return new Response('ok', { status: 200 }); },
+      lookupImpl: lookupReturning(['169.254.169.254'], 'metadata.google.internal'),
+      allowPrivate: false,
+    });
+    expect(result.ok).toBe(false);
+    expect(fetchCalls).toBe(0);
+  });
+
+  test('lab #438: a public name resolving to loopback at delivery time is refused', async () => {
+    let fetchCalls = 0;
+    const result = await deliverWebhookEvent({ url: 'https://hooks.example.com/wa' }, SECRET, 'webhook.test', {}, {
+      fetchImpl: async () => { fetchCalls += 1; return new Response('ok', { status: 200 }); },
+      lookupImpl: lookupReturning(['::1']),
+      allowPrivate: false,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.blockReason).toBe('dns_private_address');
+    expect(fetchCalls).toBe(0);
+  });
 });

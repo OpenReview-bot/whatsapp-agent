@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 119 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 135 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
 - **Persistence, security and migration**: Chat, draft and capability runtime stores use SQLite WAL with sandboxed `DATA_DIR` test isolation. Hardened dashboard security headers (`CSP`, `HSTS`, `X-Frame-Options`), login failure rate-limiting, structured safe runtime logging, and PostgreSQL migration tooling. See [Implementation status](docs/IMPLEMENTATION_STATUS.md).
@@ -87,6 +87,9 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `GEMINI_TRANSCRIBE_MODEL` | string | `gemini-3.8-flash` | Voice note audio transcription model (e.g. `gemini-4-hydrogen` or `gemini-4-neon`) |
 | `MAX_MESSAGES_PER_CHAT_PER_MINUTE` | number | `20` | Per-chat outbound cap for every send path (auto, manual, drafts, MCP); refused sends are recorded as `rate_limited` |
 | `AGENT_DASHBOARD_TOKEN` | string | | Secret token (24+ characters) required to access web cockpit |
+| `AGENT_MAX_AUTOPILOT_REPLIES_PER_CHAT` | integer | `0` | Maximum AI reply turns per chat since the last confirmed dashboard reply, within retained ledger history; 0 disables it |
+| `AGENT_SALES_CUSTOMER_STATE_FLOOR` | 0 or 1 | 0 | Let recent, distinct sales turns raise the review requirement for a reply; never grants permission to send |
+| `AGENT_DASHBOARD_TRUSTED_PROXY` | string | | Optional exact IPs of controlled immediate proxies for per-client login throttling; proxy must overwrite or append the adjacent client to X-Forwarded-For |
 | `AGENT_ALLOWED_ORIGINS` | string | | Comma-separated allowed origins when running behind a reverse proxy |
 | `AGENT_ALLOWED_HOSTS` | string | | Comma-separated pinned Host values (`host`, `host:port`, `*.domain`); requests with any other non-loopback Host are rejected (DNS-rebinding guard) |
 | `AGENT_TRUSTED_PROXY` | boolean | `false` | Honor `X-Forwarded-Host/Proto` only when a proxy you control sets them; requires a 24+ char `AGENT_DASHBOARD_TOKEN` |
@@ -133,11 +136,11 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 119 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 135 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 | Tool | Parameters | Description |
 |---|---|---|
-| `whatsapp_list_chats` | `limit?: number`, `unreadOnly?: boolean` | List recent WhatsApp chats, contacts, unread message counts, and current agent modes. |
+| `whatsapp_list_chats` | `limit?: number`, `unreadOnly?: boolean`, `status?: string`, `assignee?: string`, `unassigned?: boolean`, `needsAttention?: boolean` | List recent WhatsApp chats, contacts, unread message counts, current agent modes, and conversation lifecycle state (status, assignee, first-response times). |
 | `whatsapp_get_messages` | `chatId: string`, `limit?: number` | Retrieve conversation history for a specific WhatsApp chat, including message text, timestamps, and voice note transcriptions. |
 | `whatsapp_search_chat_memory` | `chatId: string`, `query: string`, `limit?: number` | Search a single WhatsApp chat in raw messages and summarized historical folds. |
 | `whatsapp_search_enterprise_memory` | `scopeId: string`, `query: string`, `scope?: string`, `limit?: number` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. |
@@ -150,7 +153,14 @@ The MCP server exposes 119 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_send_message` | `chatId: string`, `text: string`, `replyToMessageId?: string`, `mutationId?: string` | Send a WhatsApp message or reply to a contact as a human moderator with realistic typing delay. |
 | `whatsapp_send_reaction` | `chatId: string`, `messageId: string`, `emoji: string`, `mutationId?: string` | React to a WhatsApp message with an emoji (e.g. 👍, ❤️, 🙏, 😂). |
 | `whatsapp_get_status` | *(none)* | Check WhatsApp companion device connection status, authenticated account phone number, and pending moderator drafts. |
+| `whatsapp_inbound_archive_status` | `limit?: number` | Inspect inbound durability: raw webhook archive counts, replay and drop totals, failed inbound jobs, and recent dead/error rows needing operator action. |
+| `whatsapp_inbound_archive_requeue` | `id: string` | Requeue a dead or error inbound archive row for replay through the same parser and dispatch; delivery is idempotent by message id. |
+| `whatsapp_inbound_job_requeue` | `id: string` | Requeue a terminally failed inbound job with a fresh attempt budget. |
 | `whatsapp_set_chat_mode` | `chatId: string`, `mode: string` | Set the agent operation mode for a specific chat: autopilot (AI replies automatically), copilot (AI prepares drafts for human approval), or human (AI disabled). |
+| `whatsapp_set_conversation_status` | `chatId: string`, `status: string` | Set a conversation lifecycle status: open (needs handling), pending (parked, still handled), or resolved (done; a new customer message reopens it). Status is independent of agent mode. |
+| `whatsapp_assign_conversation` | `chatId: string`, `assignee?: string` | Assign a conversation to the owner or a roster member (team-coordinator member id). Omit assignee or pass null to unassign. |
+| `whatsapp_get_conversation_metrics` | *(none)* | Conversation lifecycle metrics: counts by status, unassigned/needs-attention totals, reopens, conversations awaiting a first response, and average/median first-response and first-human-response times. |
+| `whatsapp_get_conversation_lifecycle` | `chatId: string`, `limit?: number` | Lifecycle state and audit trail (status changes, assignments, reopens, first inbound/response) for one conversation. |
 | `whatsapp_approve_draft` | `draftId: string`, `editedText?: string` | Approve and send a pending AI moderator draft reply to the contact. |
 | `whatsapp_manage_memory` | `chatId: string`, `action: string`, `content?: string`, `index?: number` | Manage explicit contact facts, preferences, and long-term memory (save, list, delete by index, or clear). Intercepts and rejects credentials. |
 | `whatsapp_set_chat_style` | `chatId: string`, `style: string` | Configure conversational persona and tone for a specific contact: professional, casual, playful, assertive, or empathetic. |
@@ -207,6 +217,8 @@ The MCP server exposes 119 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_create_webhook` | `url: string`, `events: array` | Register a new CRM outbound webhook endpoint (returns signing secret once on creation). |
 | `whatsapp_delete_webhook` | `id: string` | Delete a CRM outbound webhook endpoint by ID. |
 | `whatsapp_get_webhook_deliveries` | `id: string`, `limit?: number` | Inspect recent delivery logs for a CRM webhook endpoint. |
+| `whatsapp_redrive_webhook_delivery` | `deliveryId: string` | Redrive a dead/failed webhook delivery: fresh retry chain under the same delivery id. |
+| `whatsapp_resume_webhook` | `id: string` | Resume a circuit-breaker-paused webhook endpoint with a half-open probe delivery. |
 | `whatsapp_list_api_keys` | *(none)* | List scoped CRM API keys (metadata and prefixes only; never exposes raw secret hashes). |
 | `whatsapp_create_api_key` | `name: string`, `scopes: array` | Create a scoped CRM API key. |
 | `whatsapp_delete_api_key` | `id: string` | Revoke and delete a scoped CRM API key by ID. |
@@ -221,9 +233,16 @@ The MCP server exposes 119 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_get_sales_config` | `brandId?: string` | Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement). |
 | `whatsapp_update_sales_config` | `brandId?: string`, `enabled?: boolean`, `personaStyle?: string`, `dialect?: string`, `maxDiscountPct?: number`, `requireApprovalAboveCents?: number`, `autoFollowUpHours?: number`, `followUpTemplate?: string`, `valueProposition?: string`, `guaranteeStatement?: string` | Update Sales Agent playbook configuration for a brand. |
 | `whatsapp_list_sales_catalog` | `brandId?: string`, `query?: string` | List or search products in the brand sales catalog. |
-| `whatsapp_upsert_sales_product` | `brandId?: string`, `sku: string`, `name: string`, `category?: string`, `priceCents: number`, `currency?: string`, `stockCount: number`, `description?: string` | Create or update a product in the brand sales catalog. |
+| `whatsapp_upsert_sales_product` | `brandId?: string`, `sku: string`, `name: string`, `category?: string`, `priceCents: number`, `currency?: string`, `stockCount: number`, `description?: string`, `externalId?: string`, `imageUrls?: string[]`, `presentationText?: string` | Create or update a product in the brand sales catalog. |
 | `whatsapp_delete_sales_product` | `brandId?: string`, `sku: string` | Delete a product from the brand sales catalog by SKU. |
+| `whatsapp_list_catalog_feed_sources` | `brandId?: string` | List feed configuration summaries without remote URLs. |
+| `whatsapp_plan_catalog_feed` | `brandId?: string`, `sourceId: string`, `content?: string` | Record a dry-run import plan without changing the catalog. |
+| `whatsapp_apply_catalog_feed` | `brandId?: string`, `sourceId: string`, `content?: string` | Apply the catalog update while holding large price changes for dashboard approval. |
+| `whatsapp_catalog_sync_health` | `brandId?: string` | Report sync status and the number of orders awaiting verification. |
+| `whatsapp_list_sales_orders` | `brandId?: string`, `parked?: boolean`, `chatId?: string` | List order states without customer details. |
 | `whatsapp_get_sales_pipeline` | `brandId?: string` | Get active sales deals and pipeline metrics for a brand. |
+| `whatsapp_get_pipeline_intelligence` | `brandId?: string` | Get pipeline intelligence for a brand: per-currency weighted forecast with explicit unknown buckets, suggest-only stage calibration, intentScore calibration, loss analytics by reason/category/stage/currency, at-risk radar, monthly goal progress and the owner next-action inbox. |
+| `whatsapp_update_sales_deal` | `brandId?: string`, `chatId: string`, `stage?: string`, `valueCents?: number`, `currency?: string`, `expectedCloseAt?: number`, `probabilityPct?: number`, `recurringValueCents?: number`, `recurringPeriod?: string`, `nextBestAction?: string`, `nextActionDueAt?: number`, `lostReason?: string`, `wonReason?: string` | Owner update of a sales deal forecast fields (value, currency, expected close, probability, recurring, next action), or confirm an outcome: stage lost requires a taxonomy lostReason, stage post_sale records a win, stage discovery reopens a closed deal. |
 | `whatsapp_simulate_sales` | `brandId?: string`, `text: string`, `contactId?: string` | Simulate a dry-run Sales Agent turn for a prospect message. |
 | `whatsapp_list_brand_sources` | `brandId?: string` | List BrandBrain knowledge sources configured for a brand. |
 | `whatsapp_add_brand_source` | `brandId?: string`, `title: string`, `content: string`, `type?: string`, `authority?: string`, `locale?: string` | Ingest a knowledge source (text, faq, csv) into BrandBrain. |
@@ -259,7 +278,11 @@ The MCP server exposes 119 tools (`whatsapp_funnel_scatter_gather` is registered
 
 Graph history recorded before the version-history migration cannot be reconstructed reliably. The migration establishes a baseline at upgrade time; knowledge-cutoff queries before that baseline omit those legacy rows. The HTTP memory-graph endpoint also accepts the optional `asOf` and `knownAt` cutoffs. The legacy PostgreSQL importer does not yet support these durable graph tables and refuses databases containing them rather than silently dropping history.
 
-### Meta template lifecycle
+#### Catalog feed and store orders
+
+Feed plans are reviewable before applying, and a held price change requires the confirmation ID for that exact price change. A missing or incomplete feed cannot retire listings implicitly. Store events retain submitted phone numbers as candidates; an owner must verify and assign a direct recipient before the agent can report order status in a conversation. Catalog picture delivery uses checked bytes on Baileys; Meta Cloud catalog pictures are not enabled.
+
+## Meta template lifecycle
 
 Meta Cloud template broadcasts are gated on Meta's approval lifecycle. Sync the WhatsApp Business Account's templates with `bun run cli templates sync`, `POST /api/broadcasts/templates/sync`, or the `whatsapp_sync_meta_templates` MCP tool; `GET /api/broadcasts/templates` and `whatsapp_list_meta_templates` report each template's normalized status (`approved`, `pending`, `rejected`, `paused`, `disabled`, `unknown`), sendability, and last-sync state, and `doctor` warns when the sync is missing, stale, or holding non-sendable templates. Provider statuses are normalized (`PENDING_REVIEW`/`IN_APPEAL` → `pending`, `LIMIT_EXCEEDED` → `paused`, unrecognized → `unknown`), `message_template_status_update` and quality webhooks update the stored status between syncs, and a complete sync marks templates Meta stopped returning as missing. Campaign creation and dispatch fail fast — pausing mid-campaign with recipients intact — when the synced status is not `approved`; templates with no sync record at all keep the pre-sync behavior until the first successful sync.
 
@@ -378,3 +401,7 @@ Source code authored in this repository is licensed under the [Mozilla Public Li
 - Modifications to MPL-covered files must be made available under the same license when distributed.
 - Separately developed extensions, plugins, and custom skills may maintain their own licensing terms.
 - See [Licensing and Extensions](docs/LICENSING.md) for details. WhatsApp and Meta trademarks belong to their respective owners.
+
+### Customer-facing BrandBrain knowledge
+
+Customer turns do not share BrandBrain documents by default. To opt in, use the owner-authenticated `PUT /api/persona` endpoint with `persona.consultBeforeReply: true`, `persona.knowledgeMode: "search"` (matching excerpts) or `"direct_read"` (a bounded read), and `persona.customerKnowledgeSources` containing up to 32 `{"sourceId":"…","versionId":"…"}` pairs returned by ingestion. Only explicitly selected current official versions of the same brand are available. Editing or retiring a source stops the old approval from applying. Disable the consult or clear the selections to stop sharing. This is separate from catalog pricing and never authorizes a discount, commercial promise or send. Direct-read does not expose a document-reading MCP tool.

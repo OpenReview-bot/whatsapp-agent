@@ -20,7 +20,11 @@ const table = (
 
 export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'chats',
-    ['id','name','phone_number','unread_count','last_message','last_timestamp','is_group','agent_mode','avatar_url'], ['id'], true),
+    ['id','name','phone_number','unread_count','last_message','last_timestamp','is_group','agent_mode','avatar_url','group_policy',
+      'conversation_status','assignee','status_changed_at','resolved_at','reopened_at','reopen_count','lifecycle_version',
+      'first_inbound_at','first_response_at','first_response_kind','first_human_response_at'], ['id'], true),
+  table('main', 'conversation_lifecycle_events',
+    ['id','chat_id','kind','from_status','to_status','assignee','actor','created_at'], ['id'], true),
   table('main', 'messages',
     ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status'], ['id'], true),
   table('main', 'contact_dossiers',
@@ -29,6 +33,10 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
     ['id','chat_id','incoming_message_id','incoming_text','proposed_reply','reasoning','confidence','status','created_at'], ['id'], true),
   table('main', 'contact_memories',
     ['id','brand_id','jid','content','created_at'], ['id']),
+  table('main', 'webhook_archive',
+    ['id','dedupe_key','provider','received_at','signature_valid','status','attempts','replay_count','dropped_count','last_error','reason_code','raw_body','truncated','headers_json','historical','next_attempt_at','processed_at','updated_at'], ['id'], true),
+  table('main', 'webhook_archive_contacts',
+    ['archive_id','chat_id'], ['archive_id','chat_id'], true),
   table('knowledge', 'brand_sources',
     ['source_id','brand_id','type','locator','authority','locale','retired'], ['source_id']),
   table('knowledge', 'brand_source_versions',
@@ -50,7 +58,18 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('followups', 'engagement_optouts',
     ['brand_id','contact_id','created_at'], ['brand_id','contact_id']),
   table('quality', 'agent_evaluations',
-    ['brand_id','scenario_id','intent','resolved','supported','missing_source','question_hash','created_at'], ['brand_id','scenario_id'])
+    ['brand_id','scenario_id','intent','resolved','supported','missing_source','question_hash','created_at'], ['brand_id','scenario_id']),
+  // #454: receipts migrate with the data so the 24h replay window survives
+  // the cutover instead of re-executing writes clients already made.
+  table('main', 'idempotency_receipts',
+    ['scope','idempotency_key','request_hash','state','status_code','response_json','chat_id','reserved_at','created_at','expires_at'],
+    ['scope','idempotency_key']),
+  // #451: durable watchdog state migrates with the main store so the recycle
+  // cap and alert dedupe survive a move to PostgreSQL.
+  table('main', 'transport_health',
+    ['id','state','state_changed_at','last_inbound_at','last_receipt_at','alert_active_since','alert_episode_started_at'], ['id']),
+  table('main', 'transport_recycle_attempts',
+    ['id','attempted_at','reason'], ['id'])
 ];
 
 export interface ImportManifest {
@@ -98,7 +117,8 @@ function numericSafe(value: unknown): unknown {
   return value;
 }
 const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
-  chats: ['unread_count','last_timestamp','is_group'],
+  chats: ['unread_count','last_timestamp','is_group','status_changed_at','resolved_at','reopened_at','reopen_count','lifecycle_version','first_inbound_at','first_response_at','first_human_response_at'],
+  conversation_lifecycle_events: ['created_at'],
   messages: ['timestamp','is_from_me'],
   contact_dossiers: ['updated_at'],
   drafts: ['confidence','created_at'],
@@ -113,7 +133,10 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   customer_cases: ['updated_at'],
   engagement_triggers: ['due_at','updated_at'],
   engagement_optouts: ['created_at'],
-  agent_evaluations: ['resolved','supported','created_at']
+  agent_evaluations: ['resolved','supported','created_at'],
+  idempotency_receipts: ['status_code','reserved_at','created_at','expires_at'],
+  transport_health: ['id','state_changed_at','last_inbound_at','last_receipt_at','alert_active_since','alert_episode_started_at'],
+  transport_recycle_attempts: ['attempted_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -131,11 +154,29 @@ function hashRow(hash: ReturnType<typeof createHash>, values: unknown[]): void {
 function sourceValues(spec: TableSpec, row: Record<string, unknown>, brand: string): unknown[] {
   return columnNames(spec).map(col => col === 'brand_id' && spec.addLegacyBrand ? brand : numericSafe(row[col]));
 }
+const LEGACY_CHAT_DEFAULTS: Readonly<Partial<Record<string, string>>> = {
+  conversation_status: "'open'",
+  reopen_count: '0',
+  lifecycle_version: '0',
+};
+function sourceColumns(db: Database, tableName: string): Set<string> {
+  return new Set(
+    db.query(`PRAGMA table_info(${quoted(tableName)})`).all()
+      .map((value) => readSqlRow(value).name)
+      .filter((name): name is string => typeof name === 'string'),
+  );
+}
 function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, unknown>> {
   if (!ALLOWED_TABLES.has(spec.table)) {
     throw new Error(`Table not allowed: ${spec.table}`);
   }
-  const columns = spec.columns.map(quoted).join(', ');
+  const existing = sourceColumns(db, spec.table);
+  if (spec.table === 'conversation_lifecycle_events' && existing.size === 0 && isPreLifecycleSource(db)) return;
+  const columns = spec.columns.map((col) => {
+    if (existing.has(col)) return quoted(col);
+    const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
+    return `${fallback ?? 'NULL'} AS ${quoted(col)}`;
+  }).join(', ');
   const keys = spec.primaryKey.map(quoted).join(', ');
   const selectQuery = `SELECT ${columns} FROM ${quoted(spec.table)} ORDER BY ${keys}`;
   for (const row of db.query(selectQuery).iterate()) yield readSqlRow(row);
@@ -167,6 +208,10 @@ function openReadonly(dataDir: string, filename: string): Database {
   }
   return db;
 }
+function isPreLifecycleSource(db: Database): boolean {
+  const columns = sourceColumns(db, 'chats');
+  return columns.size > 0 && Object.keys(LEGACY_CHAT_DEFAULTS).every(name => !columns.has(name));
+}
 function assertSourceTables(db: Database, filename: string): void {
   const names = db.query("SELECT name FROM sqlite_master WHERE type='table'").all();
   const found = new Set(names.map(value => {
@@ -176,6 +221,7 @@ function assertSourceTables(db: Database, filename: string): void {
   }));
   const known = new Set(SQLITE_TABLES.filter(t => t.databaseFile === filename).map(t => t.table));
   for (const expected of known) {
+    if (expected === 'conversation_lifecycle_events' && !found.has(expected) && isPreLifecycleSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a
@@ -258,7 +304,7 @@ async function targetDigest(tx: PgTransaction, spec: TableSpec): Promise<{count:
   const keys = [...(spec.addLegacyBrand ? ['brand_id'] : []), ...spec.primaryKey];
   // SQLite default BINARY comparison follows UTF-8 byte order; PostgreSQL's
   // "C" collation keeps the same ordering for deterministic fingerprints.
-  const order = keys.map(key => spec.table === 'knowledge_chunks' && key === 'id'
+  const order = keys.map(key => key === 'id' && (spec.table === 'knowledge_chunks' || spec.table === 'transport_health')
     ? quoted(key) : `${quoted(key)} COLLATE "C"`).join(', ');
   const hash = createHash('sha256');
   let count = 0;

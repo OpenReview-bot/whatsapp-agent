@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { formatDoctorReport, runDoctor, verifyBaileysPatch } from './doctor';
 import { syncMetaTemplateLifecycle, templateSendBlockReason } from './domain/meta-template-lifecycle';
 import { MetaCloudApi } from './transport/meta-cloud-api';
+import { RECYCLE_WINDOW_MS, evaluateMuteSignal } from './transport/mute-signal';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { McpClientManager } from './mcp/client-manager';
 import { collectSchemaStatus, formatSchemaStatus } from './persistence/sqlite/db-status';
@@ -51,6 +52,8 @@ async function doctor(flags: string[]) {
     openStorage: () => new MemoryStore({ dataDir }).listChats().length,
     // WA-011: prove a write commits instead of trusting a stats read.
     testStorageWrite: () => new MemoryStore({ dataDir }).verifyWriteCommit(),
+    // #452: per-table sizes for the retention growth warning.
+    storageSize: () => new MemoryStore({ dataDir }).getTableSizeBreakdown(),
     baileysPatched: () => {
       try {
         const content = readFileSync('./node_modules/@whiskeysockets/baileys/lib/Utils/validate-connection.js', 'utf8');
@@ -108,6 +111,36 @@ async function doctor(flags: string[]) {
           nonSendable: templates
             .filter((template) => templateSendBlockReason(template, sync, template.name) !== null)
             .map((template) => ({ name: template.name, language: template.language, status: template.status })),
+        };
+      } finally {
+        store.close();
+      }
+    },
+    // #451: evaluate the durable mute facts the watchdog and readiness use.
+    transportHealth: () => {
+      const store = new MemoryStore({ dataDir });
+      try {
+        const health = store.getTransportHealthStore();
+        const snapshot = health.snapshot();
+        const now = Date.now();
+        const mode = (process.env.WHATSAPP_TRANSPORT ?? 'baileys').trim().toLowerCase() === 'meta-cloud' ? 'meta-cloud' as const : 'baileys' as const;
+        const evidence = store.getSendLedger().getMuteEvidence(now);
+        const evaluation = evaluateMuteSignal({
+          now,
+          mode,
+          state: mode === 'meta-cloud' ? 'meta-cloud' : snapshot.state,
+          connectedSince: snapshot.stateChangedAt > 0 ? snapshot.stateChangedAt : null,
+          lastInboundAt: snapshot.lastInboundAt,
+          lastReceiptAt: snapshot.lastReceiptAt,
+          sends: evidence.sends,
+          transportFailures: evidence.transportFailures,
+        });
+        return {
+          state: snapshot.state,
+          mute: evaluation.mute,
+          alertActive: snapshot.alertActiveSince !== null,
+          episodeAgeMs: evaluation.episodeAgeMs,
+          recycleAttemptsInWindow: health.recycleAttempts(now - RECYCLE_WINDOW_MS).length,
         };
       } finally {
         store.close();
@@ -426,12 +459,71 @@ async function fastDecisionsCommand(flags: string[]) {
   }
 }
 
+async function archiveCommand(argv: string[]) {
+  const dataDir = resolveDataDir();
+  const store = new MemoryStore({ dataDir });
+  try {
+    const archive = store.getWebhookArchive();
+    const ledger = store.getInboundJobLedger();
+    const [sub, id] = argv;
+    if (sub === 'requeue') {
+      if (!id) {
+        console.error('Usage: bun run cli archive requeue <row-id>');
+        process.exitCode = 1;
+        return;
+      }
+      const requeued = archive.requeue(id, Date.now());
+      console.log(requeued
+        ? `Requeued ${id}; the running agent replay sweep will re-drive it.`
+        : `Archive row ${id} not found or not requeueable.`);
+      if (!requeued) process.exitCode = 1;
+      return;
+    }
+    if (sub === 'requeue-job') {
+      if (!id) {
+        console.error('Usage: bun run cli archive requeue-job <chatId:messageId>');
+        process.exitCode = 1;
+        return;
+      }
+      const job = ledger.requeue(id, Date.now());
+      console.log(job
+        ? `Requeued inbound job ${id}; the recovery sweep will re-drive it.`
+        : `Inbound job ${id} not found or not failed.`);
+      if (!job) process.exitCode = 1;
+      return;
+    }
+    if (sub === 'list') {
+      for (const row of archive.list(20)) {
+        console.log(`${row.id} ${row.provider} ${row.status} attempts=${row.attempts} reason=${row.reasonCode ?? '-'} received=${new Date(row.receivedAt).toISOString()}`);
+      }
+      for (const job of ledger.listByState('failed', 20)) {
+        console.log(`job ${job.id} failed attempts=${job.attemptCount} error=${job.lastError ?? '-'}`);
+      }
+      return;
+    }
+    console.log(JSON.stringify({
+      archive: archive.summary(Date.now()),
+      failedInboundJobs: ledger.failedCount()
+    }, null, 2));
+  } finally {
+    store.close();
+  }
+}
+
 switch (command) {
   case 'fast-decisions':
     try {
       await fastDecisionsCommand(args);
     } catch (error) {
       console.error(`fast-decisions failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    break;
+  case 'archive':
+    try {
+      await archiveCommand(args);
+    } catch (error) {
+      console.error(`archive failed: ${error instanceof Error ? error.message : String(error)}`);
       process.exitCode = 1;
     }
     break;

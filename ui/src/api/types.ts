@@ -1,3 +1,5 @@
+import type { NativeChoiceReceipt } from '../../../src/domain/interactive-message';
+
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
 /** #292: when the assistant may speak in a group; absent on groups stored before the rule existed. */
 export type GroupPolicy = 'all' | 'assist' | 'mentions_only' | 'off';
@@ -29,7 +31,12 @@ export interface ChatMessage {
   deliveryState?: 'queued' | 'attempting' | 'uncertain' | 'failed';
   lastAttemptAt?: number;
   nativeMessageId?: string;
+  nativeChoice?: NativeChoiceReceipt;
 }
+
+/** #419: conversation lifecycle status, independent of agentMode. */
+export type ConversationStatus = 'open' | 'pending' | 'resolved';
+export type FirstResponseKind = 'human' | 'agent' | 'unknown';
 
 export interface ChatSummary {
   id: string;
@@ -42,9 +49,43 @@ export interface ChatSummary {
   agentMode: AgentMode;
   avatarUrl?: string;
   groupPolicy?: GroupPolicy;
+  conversationStatus?: ConversationStatus;
+  assignee?: string;
+  statusChangedAt?: number;
+  resolvedAt?: number;
+  reopenedAt?: number;
+  reopenCount?: number;
+  lifecycleVersion?: number;
+  firstInboundAt?: number;
+  firstResponseAt?: number;
+  firstResponseKind?: FirstResponseKind;
+  firstHumanResponseAt?: number;
   predictiveClassification?: 'hot_lead' | 'churn_risk' | 'warm' | 'neutral';
   buyProbability?: number;
   churnRisk?: number;
+}
+
+export interface ConversationMetrics {
+  totalChats: number;
+  statusCounts: Record<ConversationStatus, number>;
+  needsAttention: number;
+  unassignedNeedsAttention: number;
+  reopenedConversations: number;
+  totalReopens: number;
+  awaitingFirstResponse: number;
+  firstResponse: { count: number; averageMs?: number; medianMs?: number };
+  firstHumanResponse: { count: number; averageMs?: number; medianMs?: number };
+}
+
+export interface ConversationLifecycleEvent {
+  id: string;
+  chatId: string;
+  kind: 'status_changed' | 'reopened' | 'assigned' | 'unassigned' | 'first_inbound' | 'first_response' | 'first_human_response';
+  fromStatus?: ConversationStatus;
+  toStatus?: ConversationStatus;
+  assignee?: string;
+  actor: 'owner' | 'system' | 'inbound' | 'agent';
+  createdAt: number;
 }
 
 export interface ModelRoutingTrace {
@@ -56,6 +97,39 @@ export interface ModelRoutingTrace {
   bypassed?: boolean;
 }
 
+export interface AutomationStandDownTrace {
+  reason: 'automation_already_replied' | 'automation_dispatch_unknown';
+  outcome: 'draft' | 'suppressed';
+  disposition: 'dispatched' | 'unknown';
+  ruleIds: string[];
+  dispatchedCount: number;
+  failedCount: number;
+  unknownCount: number;
+  heldDraftId?: string;
+  expiresAt?: number;
+  suppressedReaction?: boolean;
+  alreadyHeld?: boolean;
+  handoffNote: string;
+}
+
+export type DraftHold =
+  | {
+    kind: 'automation_standdown';
+    reason: 'automation_already_replied' | 'automation_dispatch_unknown';
+    disposition: 'dispatched' | 'unknown';
+    ruleIds: string[];
+    heldAt: number;
+    handoffNote: string;
+  }
+  | {
+    kind: 'reply_cap';
+    reason: 'autopilot_reply_cap' | 'autopilot_reply_cap_unavailable';
+    used: number | null;
+    cap: number;
+    heldAt: number;
+    handoffNote: string;
+  };
+
 export interface AgentDecision {
   action: 'reply' | 'draft' | 'ignore' | 'human' | 'act';
   intent: string;
@@ -65,6 +139,8 @@ export interface AgentDecision {
   simulatedDelayMs: number;
   suggestedReaction?: string;
   modelRouting?: ModelRoutingTrace;
+  automationStandDown?: AutomationStandDownTrace;
+  claimGate?: ClaimGateTrace;
 }
 
 export interface PendingToolCall {
@@ -86,10 +162,20 @@ export interface AgentDraft {
   sendAsVoiceNote?: boolean;
   reasoning: string;
   confidence: number;
-  status: 'pending' | 'approved' | 'rejected' | 'sent';
+  status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';
   createdAt: number;
+  expiresAt?: number;
+  hold?: DraftHold;
   modelRouting?: ModelRoutingTrace;
   toolCall?: PendingToolCall;
+  /** #320: what the commercial-claim check read out of the reply, and which claims held it. */
+  claimGate?: ClaimGateTrace;
+}
+
+export interface ClaimGateTrace {
+  claims: string[];
+  unverified: string[];
+  evidence: string[];
 }
 
 export interface ContactDossier {
@@ -119,6 +205,18 @@ export interface SystemStatus {
   transportMode?: string;
   metaCloudConfigured?: boolean;
   reason?: string;
+  /** #451: silent-dead session facts — connected is not the same as flowing. */
+  transportHealth?: {
+    mute: boolean;
+    capability: 'ack' | 'webhook-silence' | 'none';
+    episodeAgeMs: number;
+    unackedCount: number;
+    transportFailureCount: number;
+    lastConfirmationAt: number | null;
+    stuckConnecting: boolean;
+    recycleAttemptsInWindow: number;
+    alertActive: boolean;
+  };
   /** #413: Meta phone quality + messaging tier with freshness, meta-cloud mode only. */
   metaPhoneHealth?: {
     qualityRating?: 'GREEN' | 'YELLOW' | 'RED' | 'UNKNOWN';

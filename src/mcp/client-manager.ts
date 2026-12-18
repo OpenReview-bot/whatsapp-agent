@@ -190,24 +190,26 @@ function classifyToolRisk(
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean }
 ): { risk: McpToolRisk; requiresHumanApproval: boolean; customerLaneScope?: McpToolPolicyOverride['customerLaneScope'] } {
   const override = server.tools?.[rawName];
-  const requiresHumanApproval = Boolean(override?.requiresHumanApproval);
   const customerLaneScope = override?.customerLaneScope;
+  // #440: fail closed. A mutating tool needs human approval unless this server's config names it
+  // and opts out; a read-only tool does not need approval unless the config says so.
+  const approvalFor = (risk: McpToolRisk): boolean => override?.requiresHumanApproval ?? risk === 'mutating';
 
   if (override?.risk === 'readOnly' || override?.risk === 'mutating') {
-    return { risk: override.risk, requiresHumanApproval, customerLaneScope };
+    return { risk: override.risk, requiresHumanApproval: approvalFor(override.risk), customerLaneScope };
   }
 
   // Fail-closed: destructiveHint always wins over readOnlyHint.
   if (annotations?.destructiveHint === true) {
-    return { risk: 'mutating', requiresHumanApproval, customerLaneScope };
+    return { risk: 'mutating', requiresHumanApproval: approvalFor('mutating'), customerLaneScope };
   }
   if (annotations?.readOnlyHint === true) {
-    return { risk: 'readOnly', requiresHumanApproval, customerLaneScope };
+    return { risk: 'readOnly', requiresHumanApproval: approvalFor('readOnly'), customerLaneScope };
   }
   if (server.defaultRisk === 'readOnly') {
-    return { risk: 'readOnly', requiresHumanApproval, customerLaneScope };
+    return { risk: 'readOnly', requiresHumanApproval: approvalFor('readOnly'), customerLaneScope };
   }
-  return { risk: 'mutating', requiresHumanApproval, customerLaneScope };
+  return { risk: 'mutating', requiresHumanApproval: approvalFor('mutating'), customerLaneScope };
 }
 
 function buildNamespacedName(serverName: string, rawToolName: string): string {

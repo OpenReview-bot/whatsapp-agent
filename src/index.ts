@@ -3,6 +3,9 @@ import { compress } from 'hono/compress';
 import { createCapabilities, registerCapabilityRoutes } from './agent/capabilities-api';
 import type { SalesFollowUpContactResolver } from './sales/follow-up-routing';
 import { runInboundAutomations } from './crm/inbound-automations';
+import { isRecord } from './domain/sqlite-values';
+import { classifySendState, shouldStandDown, summarizeAutomationDispatches } from './agent/automation-standdown';
+import type { AutomationReplyDispatch } from './domain/types';
 import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
 import { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
@@ -28,11 +31,15 @@ import { ModeratorAgent } from './ai/moderator-agent';
 import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
+import { deliverBubbles } from './domain/bubble-delivery';
+import type { DecisionResult } from './agent/turn-coordinator';
 import { planReplyBubbles } from './domain/reply-pacing';
 import { pacingDelays, planPacing } from './domain/pacing-plan';
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
+import { WebhookReplayService } from './domain/webhook-archive';
+import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
@@ -44,10 +51,11 @@ import { SSEBroadcaster } from './server/sse';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { assertTrustedProxyRequiresToken } from './server/host-pinning';
 import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
+import { MuteWatchdog } from './transport/mute-watchdog';
 import { isWhatsAppServiceChat } from './transport/service-chats';
-import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent } from './transport/meta-cloud-api';
+import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent, type MetaCloudDeliverySource } from './transport/meta-cloud-api';
 import { metaInboundMediaMessage } from './transport/meta-inbound-media';
-import { sharedMediaLimiter } from './agent/media-bounds';
+import { fetchGuardedImage, sharedMediaLimiter } from './agent/media-bounds';
 import { registerMetaCloudWebhookRoutes } from './server/meta-cloud-routes';
 import { ContactIdentityDirectory } from './identity/contact-directory';
 import { createDefaultFunnelEngine } from './funnel/default-engine';
@@ -62,9 +70,14 @@ import { PostgresLearningStore } from './persistence/postgres/learning-store';
 import { DataDirectoryUse } from './persistence/data-directory-use';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
+import { RetentionScheduler } from './persistence/retention-sweep';
 import { isAbsolute, join } from 'node:path';
+import { existsSync } from 'node:fs';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
+import { toNativeChoiceReceipt } from './domain/interactive-message';
+import { AttributionStore, campaignRevenue, captureMetaReferral, captureOrganic } from './attribution';
+import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
 import { McpClientManager } from './mcp/client-manager';
@@ -78,9 +91,18 @@ export async function createFableWhatsAppAgent(options: {
   baileys?: Pick<Extract<WhatsAppSocketOptions,{socketFactory:unknown}>,'socketFactory'|'authStateFactory'|'versionProvider'>;
   capabilityToken?: string;
   dashboardToken?: string;
+  metaAttributionBrandId?: string;
+  ownerAgendaEnabled?: boolean;
   /** #442: bind host pinned alongside loopback/configured hosts. Defaults to HOST env. */
   bindHost?: string;
   capabilityAutopilotBrandId?: string;
+  /**
+   * #416: how many autopilot replies one conversation may get before a human takes over.
+   * 0 (the default) turns the cap off. Global config, not a per-brand column.
+   */
+  maxAutopilotRepliesPerConversation?: number;
+  /** #294: apply the customer-state trajectory floor in the sales turn path. Off by default. */
+  salesCustomerStateFloor?: boolean;
   capabilityModel?: Pick<GeminiClient,'generateContent'>;
   transport?: 'baileys' | 'meta-cloud';
   /** WA-023: explicit runtime profile. Defaults to FULL (current behavior). */
@@ -155,7 +177,27 @@ export async function createFableWhatsAppAgent(options: {
     const contactId = directoryContactId(salesBrandId, chatId);
     return contactId ? { contactId } : { unavailable: 'unknown_contact' };
   };
-  const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient, { resolveFollowUpContact, directoryContactId });
+  const attributionPath = dataFilePath('attribution', dataDir);
+  const captureAttribution = transportMode === 'meta-cloud' && Boolean(brandId) &&
+    (options.metaAttributionBrandId ?? process.env.WA_META_ATTRIBUTION_BRAND_ID) === brandId;
+  const attributionStore = captureAttribution || (attributionPath !== ':memory:' && existsSync(attributionPath))
+    ? new AttributionStore({ dbPath: attributionPath }) : undefined;
+  const pruneAttribution = () => {
+    try { attributionStore?.pruneExpired(); }
+    catch { logEvent('warn', 'attribution_retention_failed'); }
+  };
+  pruneAttribution();
+  const attributionTimer = attributionStore ? setInterval(pruneAttribution, 6 * 60 * 60_000) : undefined;
+  attributionTimer?.unref();
+  const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient, {
+    resolveFollowUpContact,
+    directoryContactId,
+    // #294: off unless the owner turns it on; the reading is recomputed from stored messages.
+    customerStateFloor: options.salesCustomerStateFloor ?? process.env.AGENT_SALES_CUSTOMER_STATE_FLOOR === '1',
+    customerTurns: (chatId, beforeTimestamp) => memoryStore.getMessages(chatId, 20, beforeTimestamp - 1)
+      .filter((m) => !m.isFromMe && m.text.trim().length > 0)
+      .map((m) => ({ id: m.id, text: m.text, at: m.timestamp }))
+  });
   const audioTranscriber = new AudioTranscriber(geminiClient);
   const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex', provider: modelProvider.provider, apiKey: process.env.GEMINI_API_KEY}) : undefined;
   const rateLimiter = new HumanRateLimiter();
@@ -228,8 +270,11 @@ export async function createFableWhatsAppAgent(options: {
     worldModel: jepaWorldModel,
     mcpClientManager,
     toolRegistry: capabilities.registry,
+    knowledge: capabilities.knowledge,
     brandId: learningBrandId
   });
+
+  capabilities.salesAgent?.setGroundingSettingsProvider(() => moderatorAgent.getPersona());
 
   // One unified model: whatever the owner picks in Settings answers customers, the team and the CEO.
   geminiClient.setUnifiedModel(() => moderatorAgent.getPersona().model);
@@ -301,7 +346,8 @@ export async function createFableWhatsAppAgent(options: {
     salesAgent: capabilities.salesAgent,
     ceoCommand,
     brandId,
-    enabled: process.env.AGENT_CAPABILITIES_AUTOPILOT === '1' || Boolean(options.capabilityAutopilotBrandId)
+    enabled: process.env.AGENT_CAPABILITIES_AUTOPILOT === '1' || Boolean(options.capabilityAutopilotBrandId),
+    autopilotReplyCap: resolveAutopilotReplyCap(options)
   });
 
   let participantAuthorization: ProductionParticipantAuthorization | undefined;
@@ -309,6 +355,7 @@ export async function createFableWhatsAppAgent(options: {
   const newContactChats = new Set<string>();
 
   // Burst Accumulator: fuses multi-line rapid messages before calling Gemini
+  const webhookReplayRef: { current?: WebhookReplayService } = {};
   const burstAccumulator = new BurstAccumulator({
     windowMs: 2000,
     maxBurstMessages: 6,
@@ -332,6 +379,11 @@ export async function createFableWhatsAppAgent(options: {
 
       const isNewContact = newContactChats.delete(fusedMsg.chatId);
       const crmStore = memoryStore.getCrmStore();
+      // #415: precise per-reply dispatch outcomes decide the stand-down. Tag/stage-only
+      // automations dispatch nothing; a terminally failed reply never reached the
+      // customer, so the moderator may still answer; an unknown outcome holds the reply.
+      const automationDispatches: AutomationReplyDispatch[] = [];
+      let automationSignal = summarizeAutomationDispatches([]);
       if (crmStore.listAutomations().some((rule) => rule.enabled)) {
         try {
           let autoReplyIndex = 0;
@@ -343,170 +395,261 @@ export async function createFableWhatsAppAgent(options: {
             isNewContact,
             sendText: async (targetChatId, text) => {
               const sendIntents = deferredServices.sendIntents;
-              if (!sendIntents) return;
+              if (!sendIntents) return { disposition: 'failed' as const, state: 'unavailable' };
               const replyIdx = ++autoReplyIndex;
-              await rateLimiter.enqueue(targetChatId, async () => {
-                await sendIntents.sendText({
-                  sourceKind: 'autopilot',
-                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:automation:${replyIdx}`,
-                  sourceRevision: 1,
-                  actionKind: 'text',
-                  chatId: targetChatId,
-                  text,
-                  policyRevision: moderatorAgent.getPolicy().version
+              let dispatch: AutomationReplyDispatch = { disposition: 'unknown', state: 'dispatch_incomplete' };
+              try {
+                await rateLimiter.enqueue(targetChatId, async () => {
+                  const sent = await sendIntents.sendText({
+                    sourceKind: 'autopilot',
+                    sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:automation:${replyIdx}`,
+                    sourceRevision: 1,
+                    actionKind: 'text',
+                    chatId: targetChatId,
+                    text,
+                    policyRevision: moderatorAgent.getPolicy().version
+                  });
+                  dispatch = { disposition: classifySendState(sent.intent.state), intentId: sent.intent.id, state: sent.intent.state };
+                  sse.broadcast('chat_updated', { chatId: targetChatId });
                 });
-                sse.broadcast('chat_updated', { chatId: targetChatId });
-              });
+              } finally {
+                automationDispatches.push(dispatch);
+              }
+              return dispatch;
             }
           });
+          automationSignal = autoResult.automation;
           if (autoResult.appliedTags.length > 0 || autoResult.updatedStage) {
             sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
           }
         } catch (err) {
-          logEvent('warn', 'crm_inbound_automation_failed', { error: describeError(err) });
+          // A mid-run failure keeps the dispatches already recorded: partial success
+          // still stands the moderator down instead of double-texting.
+          automationSignal = summarizeAutomationDispatches(automationDispatches);
+          logEvent('warn', 'crm_inbound_automation_failed', { error: describeError(err), disposition: automationSignal.disposition });
         }
+      }
+      if (automationSignal.dispatches.length > 0) {
+        logEvent('info', 'automation_dispatch', {
+          chat: hashChatId(fusedMsg.chatId), disposition: automationSignal.disposition,
+          dispatched: automationSignal.dispatchedCount, failed: automationSignal.failedCount,
+          unknown: automationSignal.unknownCount, rules: automationSignal.ruleIds.join(',')
+        });
       }
 
       try {
-        // #334: the burst size is what the reply shape needs; the fused text alone hides it.
-        const result = await coordinator.processInboundMessage(fusedMsg, { burstSize: burst.messages.length });
 
-        // Broadcast thought & reasoning to live UI
-        sse.broadcast('agent_thought', {
-          chatId: fusedMsg.chatId,
-          messageId: fusedMsg.id,
-          decision: result.decision
-        });
-
-        if (result.decision.securityAlert?.detected) {
-          logEvent('warn', 'security_prompt_injection_detected', {
-            chat: hashChatId(fusedMsg.chatId),
-            categories: result.decision.securityAlert.categories.join(',')
-          });
-          sse.broadcast('security_alert', {
+        const inboundLedger = memoryStore.getInboundJobLedger();
+        const answeredIngress = inboundLedger.answeredIngress(fusedMsg.chatId, burst.messages.map((message) => message.id));
+        const deliverDecision = async (result: DecisionResult) => {
+          // Broadcast thought & reasoning to live UI
+          sse.broadcast('agent_thought', {
             chatId: fusedMsg.chatId,
             messageId: fusedMsg.id,
-            ...result.decision.securityAlert
+            decision: result.decision
           });
-          sse.broadcast('chat_updated', { chatId: fusedMsg.chatId, agentMode: 'human' });
-        }
 
-        if (result.draftCreated) {
-          logEvent('info', 'draft_created', { chat: hashChatId(fusedMsg.chatId) });
-          sse.broadcast('new_draft', result.draftCreated);
-        }
+          if (result.decision.securityAlert?.detected) {
+            logEvent('warn', 'security_prompt_injection_detected', {
+              chat: hashChatId(fusedMsg.chatId),
+              categories: result.decision.securityAlert.categories.join(',')
+            });
+            sse.broadcast('security_alert', {
+              chatId: fusedMsg.chatId,
+              messageId: fusedMsg.id,
+              ...result.decision.securityAlert
+            });
+            sse.broadcast('chat_updated', { chatId: fusedMsg.chatId, agentMode: 'human' });
+          }
 
-        // #333: an acknowledgement can be a reaction with no text; it is delivered on its own.
-        if (result.shouldSendImmediately && (result.decision.replyText || result.decision.suggestedReaction)) {
-          await rateLimiter.enqueue(fusedMsg.chatId, async () => {
-            const sendIntents = deferredServices.sendIntents;
-            if (!sendIntents) throw new Error('SendIntentService not initialized');
+          if (result.draftCreated) {
+            logEvent('info', 'draft_created', { chat: hashChatId(fusedMsg.chatId) });
+            sse.broadcast('new_draft', result.draftCreated);
+          }
 
-            // 1. #329: the reaction is a ledgered send; it is recorded only after the transport accepted it.
-            const emoji = result.decision.suggestedReaction;
-            // #333: true only when the ledger proves the reaction never left; an uncertain send may have arrived.
-            let reactionNotSent = false;
-            if (emoji) {
-              try {
-                const reaction = await sendIntents.sendReaction({
+          // #415: the stand-down rides the agent_thought decision above; broadcast it
+          // explicitly too so the cockpit can show why no autopilot reply followed.
+          if (result.decision.automationStandDown) {
+            sse.broadcast('automation_standdown', {
+              chatId: fusedMsg.chatId,
+              messageId: fusedMsg.id,
+              ...result.decision.automationStandDown
+            });
+            sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+          }
+
+          // #333: an acknowledgement can be a reaction with no text; it is delivered on its own.
+          if (result.shouldSendImmediately && (result.decision.replyText || result.decision.suggestedReaction)) {
+            await rateLimiter.enqueue(fusedMsg.chatId, async () => {
+              const capHold = coordinator.checkAutopilotReplyCap(fusedMsg);
+              if (capHold) {
+                if (capHold.draftCreated) sse.broadcast('new_draft', capHold.draftCreated);
+                sse.broadcast('agent_thought', { chatId: fusedMsg.chatId, messageId: fusedMsg.id, decision: capHold.decision });
+                sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+                return;
+              }
+              const sendIntents = deferredServices.sendIntents;
+              if (!sendIntents) throw new Error('SendIntentService not initialized');
+
+              // 1. #329: the reaction is a ledgered send; it is recorded only after the transport accepted it.
+              const emoji = result.decision.suggestedReaction;
+              // #333: true only when the ledger proves the reaction never left; an uncertain send may have arrived.
+              let reactionNotSent = false;
+              if (emoji) {
+                try {
+                  const reaction = await sendIntents.sendReaction({
+                    sourceKind: 'autopilot',
+                    sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:reaction`,
+                    sourceRevision: 1,
+                    actionKind: 'reaction',
+                    chatId: fusedMsg.chatId,
+                    text: emoji,
+                    replyToMessageId: fusedMsg.id,
+                    policyRevision: moderatorAgent.getPolicy().version
+                  });
+                  reactionNotSent = reaction.intent.state === 'failed';
+                  if (reaction.intent.state !== 'accepted') {
+                    logEvent('warn', 'reaction_delivery_pending', { state: reaction.intent.state });
+                  }
+                } catch (err) {
+                  reactionNotSent = true;
+                  logEvent('warn', 'reaction_delivery_failed', { error: describeError(err) });
+                }
+              }
+
+              // #333: an acknowledgement whose reaction could not be delivered is answered in a few words.
+              const replyText = result.decision.replyText
+                ?? (reactionNotSent ? result.decision.acknowledgement?.fallbackText ?? '' : '');
+              if (!replyText) {
+                sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+                return;
+              }
+
+              // 2. Decide between Voice Note (PTT) vs Split Text Bubbles
+              if (result.decision.sendAsVoiceNote && voiceTransportReady) {
+                const voiceResult = await sendIntents.sendVoice({
                   sourceKind: 'autopilot',
-                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:reaction`,
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:voice`,
                   sourceRevision: 1,
-                  actionKind: 'reaction',
+                  actionKind: 'voice',
                   chatId: fusedMsg.chatId,
-                  text: emoji,
+                  text: replyText,
                   replyToMessageId: fusedMsg.id,
                   policyRevision: moderatorAgent.getPolicy().version
                 });
-                reactionNotSent = reaction.intent.state === 'failed';
-                if (reaction.intent.state !== 'accepted') {
-                  logEvent('warn', 'reaction_delivery_pending', { state: reaction.intent.state });
+                if (voiceResult.intent.state !== 'accepted') {
+                  logEvent('warn', 'voice_delivery_pending', { state: voiceResult.intent.state });
                 }
-              } catch (err) {
-                reactionNotSent = true;
-                logEvent('warn', 'reaction_delivery_failed', { error: describeError(err) });
+                sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+                return;
               }
-            }
 
-            // #333: an acknowledgement whose reaction could not be delivered is answered in a few words.
-            const replyText = result.decision.replyText
-              ?? (reactionNotSent ? result.decision.acknowledgement?.fallbackText ?? '' : '');
-            if (!replyText) {
-              sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
-              return;
-            }
-
-            // 2. Decide between Voice Note (PTT) vs Split Text Bubbles
-            if (result.decision.sendAsVoiceNote && voiceTransportReady) {
-              const voiceResult = await sendIntents.sendVoice({
-                sourceKind: 'autopilot',
-                sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:voice`,
-                sourceRevision: 1,
-                actionKind: 'voice',
-                chatId: fusedMsg.chatId,
-                text: replyText,
-                replyToMessageId: fusedMsg.id,
-                policyRevision: moderatorAgent.getPolicy().version
+              // Natural multi-bubble human splitting for text replies
+              const replyPersona = moderatorAgent.getPersona();
+              const bubbles = planReplyBubbles(replyText, replyPersona, fusedMsg.id);
+              // #331: one timeline for the turn. The model's own time counts toward the think pause, the
+              // typing wait per bubble comes from the plan, and the whole thing stays under the owner's
+              // ceiling. The customer's message is marked read before the first indicator.
+              const pacing = planPacing({
+                inboundChars: (fusedMsg.text ?? '').length,
+                bubbles: bubbles.map((bubble) => ({ chars: bubble.text.length })),
+                elapsedSinceBurstMs: Math.max(0, Date.now() - fusedMsg.timestamp),
+                settings: {
+                  charsPerSecond: replyPersona.charsPerSecond,
+                  maxReplyLatencyMs: replyPersona.maxReplyLatencyMs,
+                  readReceipts: replyPersona.readReceipts,
+                  simulateTypingDelay: replyPersona.simulateTypingDelay
+                }
               });
-              if (voiceResult.intent.state !== 'accepted') {
-                logEvent('warn', 'voice_delivery_pending', { state: voiceResult.intent.state });
-              }
-              sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
-              return;
-            }
+              const typingDelays = pacingDelays(bubbles, pacing);
+              logEvent('info', 'auto_reply_started', { bubbles: bubbles.length, pacingMs: pacing.totalMs });
 
-            // Natural multi-bubble human splitting for text replies
-            const replyPersona = moderatorAgent.getPersona();
-            const bubbles = planReplyBubbles(replyText, replyPersona, fusedMsg.id);
-            // #331: one timeline for the turn. The model's own time counts toward the think pause, the
-            // typing wait per bubble comes from the plan, and the whole thing stays under the owner's
-            // ceiling. The customer's message is marked read before the first indicator.
-            const pacing = planPacing({
-              inboundChars: (fusedMsg.text ?? '').length,
-              bubbles: bubbles.map((bubble) => ({ chars: bubble.text.length })),
-              elapsedSinceBurstMs: Math.max(0, Date.now() - fusedMsg.timestamp),
-              settings: {
-                charsPerSecond: replyPersona.charsPerSecond,
-                maxReplyLatencyMs: replyPersona.maxReplyLatencyMs,
-                readReceipts: replyPersona.readReceipts,
-                simulateTypingDelay: replyPersona.simulateTypingDelay
-              }
-            });
-            const typingDelays = pacingDelays(bubbles, pacing);
-            logEvent('info', 'auto_reply_started', { bubbles: bubbles.length, pacingMs: pacing.totalMs });
+              // WA-015: commit every bubble durably as one batch BEFORE the first dispatch.
+              // A crash mid-replay resumes from the ledger instead of re-splitting, and the
+              // predecessor gate keeps bubbles strictly ordered across retries.
+              const batch = await sendIntents.createTextBatch(bubbles.map((bubble, i) => ({
+                sourceKind: 'autopilot',
+                sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:part-${i + 1}-of-${bubbles.length}`,
+                sourceRevision: 1,
+                actionKind: 'text' as const,
+                chatId: fusedMsg.chatId,
+                text: bubble.text,
+                replyToMessageId: i === 0 ? fusedMsg.id : undefined,
+                simulatedDelayMs: typingDelays[i] ?? bubble.simulatedDelayMs,
+                answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
+                policyRevision: moderatorAgent.getPolicy().version
+              })));
 
-            // WA-015: commit every bubble durably as one batch BEFORE the first dispatch.
-            // A crash mid-replay resumes from the ledger instead of re-splitting, and the
-            // predecessor gate keeps bubbles strictly ordered across retries.
-            const batch = await sendIntents.createTextBatch(bubbles.map((bubble, i) => ({
-              sourceKind: 'autopilot',
-              sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:part-${i + 1}-of-${bubbles.length}`,
-              sourceRevision: 1,
-              actionKind: 'text' as const,
-              chatId: fusedMsg.chatId,
-              text: bubble.text,
-              replyToMessageId: i === 0 ? fusedMsg.id : undefined,
-              simulatedDelayMs: typingDelays[i] ?? bubble.simulatedDelayMs,
-              policyRevision: moderatorAgent.getPolicy().version
-            })));
+              const delivery = await sendIntents.withLiveBatch(batch, () => deliverBubbles(batch, {
+                dispatch: async (intentId) => {
+                  const index = batch.findIndex((part) => part.intent.id === intentId);
+                  if (batch[index]?.intent.state === 'queued') {
+                    const pause = index === 0 ? pacing.thinkMs
+                      : batch[index - 1]?.intent.state === 'queued' ? pacing.bubbles[index - 1]?.gapMs ?? 0 : 0;
+                    if (pause > 0) await Bun.sleep(pause);
+                  }
+                  return sendIntents.dispatch(intentId);
+                },
+                supersede: (intentId, reason) => memoryStore.getSendLedger().supersede(intentId, reason) !== undefined,
+                onAccepted: () => sse.broadcast('chat_updated', { chatId: fusedMsg.chatId }),
+              }));
+              const bubblesAccepted = delivery.sent.length === batch.length;
+              if (delivery.stoppedAt) logEvent('warn', 'reply_bubbles_stopped', { state: delivery.stoppedAt });
 
-            await sendIntents.withLiveBatch(batch, async () => {
-              for (const [index, part] of batch.entries()) {
-                if (part.intent.state === 'queued') {
-                  const pause = index === 0 ? pacing.thinkMs
-                    : batch[index - 1]?.intent.state === 'queued' ? pacing.bubbles[index - 1]?.gapMs ?? 0 : 0;
-                  if (pause > 0) await Bun.sleep(pause);
-                }
-                const deliveryResult = await sendIntents.dispatch(part.intent.id);
-                if (!['accepted', 'delivered', 'read'].includes(deliveryResult.intent.state)) {
-                  logEvent('warn', 'reply_bubbles_stopped', { state: deliveryResult.intent.state });
-                  break;
+              // #464: product media follows the text it belongs to — cover photo
+              // first, then the owner-approved voice presentation. Each is its
+              // own ledgered send; a media failure never unsends the reply.
+              if (bubblesAccepted && result.decision.mediaAttachments?.length) {
+                for (const attachment of result.decision.mediaAttachments) {
+                  if (replyPersona.cancelOnNewMessage !== 'never' && answeredIngress > 0 &&
+                      inboundLedger.latestIngress(fusedMsg.chatId) > answeredIngress) break;
+                  try {
+                    if (attachment.kind === 'image') {
+                      if (!whatsappClient || metaClient) continue;
+                      const imageResult = await sendIntents.sendImage({
+                        sourceKind: 'autopilot',
+                        sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:product-image-${attachment.sku ?? 'item'}`,
+                        sourceRevision: 1,
+                        actionKind: 'image',
+                        chatId: fusedMsg.chatId,
+                        text: attachment.caption ?? '',
+                        mediaUrl: attachment.url,
+                        replyToMessageId: fusedMsg.id,
+                        policyRevision: moderatorAgent.getPolicy().version
+                      });
+                      if (imageResult.intent.state !== 'accepted') {
+                        logEvent('warn', 'product_image_delivery_pending', { state: imageResult.intent.state });
+                      }
+                    } else if (voiceTransportReady) {
+                      const voiceResult = await sendIntents.sendVoice({
+                        sourceKind: 'autopilot',
+                        sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:product-presentation-${attachment.sku ?? 'item'}`,
+                        sourceRevision: 1,
+                        actionKind: 'voice',
+                        chatId: fusedMsg.chatId,
+                        text: attachment.text,
+                        replyToMessageId: fusedMsg.id,
+                        policyRevision: moderatorAgent.getPolicy().version
+                      });
+                      if (voiceResult.intent.state !== 'accepted') {
+                        logEvent('warn', 'product_presentation_delivery_pending', { state: voiceResult.intent.state });
+                      }
+                    }
+                  } catch (err) {
+                    logEvent('warn', 'product_media_delivery_failed', { error: describeError(err) });
+                  }
                 }
                 sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
               }
             });
-          });
-        }
+          }
+
+        };
+        const result = await coordinator.processInboundMessage(fusedMsg, {
+          automation: automationSignal,
+          automationReplied: shouldStandDown(automationSignal),
+          burstSize: burst.messages.length
+        }, deliverDecision);
 
         // WA-005: the turn's durable jobs are done once the decision executed.
         // A fail-closed rejection means the turn NEVER processed: release the
@@ -521,6 +664,7 @@ export async function createFableWhatsAppAgent(options: {
             memoryStore.getInboundJobLedger().complete(jobId);
           }
         }
+        webhookReplayRef.current?.refreshAlert();
       } catch (err: unknown) {
         logEvent('error', 'agent_processing_error', { error: describeError(err) });
         for (const m of burst.messages) {
@@ -528,6 +672,7 @@ export async function createFableWhatsAppAgent(options: {
             InboundJobLedger.jobIdFor(m.chatId, m.id), describeError(err)
           );
         }
+        webhookReplayRef.current?.refreshAlert();
       }
     }
   });
@@ -537,9 +682,16 @@ export async function createFableWhatsAppAgent(options: {
 
   // Both transports share the durable inbound path and replay detection.
   const groupGate = new GroupChimeInGate();
+  // #451: durable transport liveness facts feeding the mute watchdog and
+  // truthful readiness. Historical sync is not a live confirmation.
+  const transportHealth = memoryStore.getTransportHealthStore();
+
   const handleInboundMessage = async (
-    msg: ChatMessage, delivery?: { historical: boolean; provenance?: MetaInboundProvenance; replyContext?: MetaReplyContext }
+    msg: ChatMessage, delivery?: { historical: boolean; replayed?: boolean; provenance?: MetaInboundProvenance; replyContext?: MetaReplyContext }
   ): Promise<void> => {
+    if (transportMode === 'baileys' && delivery?.historical !== true && delivery?.replayed !== true) {
+      transportHealth.recordInbound(Date.now());
+    }
     if (!msg.text?.trim() && msg.type === 'text') return;
     if (msg.text === '[رسالة]') return;
 
@@ -589,6 +741,7 @@ export async function createFableWhatsAppAgent(options: {
       const ownPhone = whatsappClient?.getState().connectedUser?.phone;
       if (ownPhone && msg.chatId.startsWith(ownPhone)) eligible = false;
     }
+    const trackLifecycle = eligible && delivery?.replayed !== true && !msg.chatId.endsWith('@g.us');
     // #292: in a group, decide whether the assistant may speak before any job or model call.
     const storedChat = memoryStore.getChat(msg.chatId);
     if (msg.chatId.endsWith('@g.us')) {
@@ -618,7 +771,7 @@ export async function createFableWhatsAppAgent(options: {
     const alreadyKnown = !!memoryStore.getMessage(msg.chatId, msg.id);
     const wasNewContact = eligible && !alreadyKnown && !storedChat && !memoryStore.getDossier(msg.chatId);
     const persisted = memoryStore.saveInboundMessageWithJob(msg, {
-      createJob: eligible && !alreadyKnown, provenance: delivery?.provenance
+      createJob: eligible && !alreadyKnown, trackLifecycle, provenance: delivery?.provenance
     });
     if (!persisted.message) return;
     if (wasNewContact && persisted.isNew) {
@@ -627,6 +780,20 @@ export async function createFableWhatsAppAgent(options: {
     if (persisted.isNew) {
       sse.broadcast('new_message', persisted.message);
       sse.broadcast('chat_updated', { chatId: msg.chatId });
+      // #415: a genuinely new owner-sent message (e.g. from the phone) answers the
+      // chat, so held stand-down drafts for it are stale. Ledger sends are already
+      // stored, so their echoes never reach this branch.
+      if (msg.isFromMe && delivery?.historical !== true && delivery?.replayed !== true) {
+        const expired = memoryStore.expireHeldDraftsForChat(msg.chatId, undefined, msg.timestamp);
+        if (expired.length > 0) {
+          logEvent('info', 'held_drafts_superseded', { chat: hashChatId(msg.chatId), count: expired.length, by: 'owner_message' });
+          for (const draftId of expired) sse.broadcast('draft_updated', { draftId, status: 'expired' });
+        }
+      }
+    }
+    // The reopen and webhook are committed; notify the live cockpit.
+    if (persisted.reopened) {
+      sse.broadcast('chat_updated', { chatId: msg.chatId, conversationStatus: 'open', reopened: true });
     }
 
     if (!eligible || !persisted.created || !persisted.job) return;
@@ -660,6 +827,36 @@ export async function createFableWhatsAppAgent(options: {
   const inboundRecoveryTimer = setInterval(recoverInboundJobs, 5000);
   inboundRecoveryTimer.unref();
 
+  // #452: retention lifecycle for the operational ledgers — a deferred boot
+  // sweep, then one batched sweep per policy interval (6h by default).
+  const retentionScheduler = new RetentionScheduler({
+    runSweep: (policy, sweepOptions) => memoryStore.runRetentionSweep(policy, sweepOptions),
+    diagnostics,
+    onVacuum: () => memoryStore.checkpointAndVacuum(),
+    onSweep: (report) => sse.broadcast('retention_sweep', {
+      ok: report.ok,
+      emptied: report.tables.reduce((sum, t) => sum + t.emptied, 0),
+      deleted: report.tables.reduce((sum, t) => sum + t.deleted, 0),
+      budgetExhausted: report.budgetExhausted,
+    }),
+  });
+  retentionScheduler.start();
+  // #415: held stand-down drafts expire with the service window; the sweep is
+  // idempotent and lazy reads expire too, so a missed tick never sends a stale draft.
+  const expireHeldDrafts = () => {
+    try {
+      const expired = memoryStore.expirePendingDrafts();
+      if (expired.length === 0) return;
+      logEvent('info', 'held_drafts_expired', { count: expired.length });
+      for (const draftId of expired) sse.broadcast('draft_updated', { draftId, status: 'expired' });
+    } catch (err) {
+      logEvent('warn', 'held_draft_expiry_failed', { error: describeError(err) });
+    }
+  };
+  expireHeldDrafts();
+  const heldDraftExpiryTimer = setInterval(expireHeldDrafts, 60_000);
+  heldDraftExpiryTimer.unref();
+
   // WA-023: the Baileys wrapper exists only for the Baileys transport. Meta mode never
   // constructs it, in any profile.
   if (runtimeProfile.baileysWrapperEnabled(transportMode)) {
@@ -668,12 +865,14 @@ export async function createFableWhatsAppAgent(options: {
     audioTranscriber,
     onStateChange: (state) => {
       logEvent('info', 'whatsapp_state_changed', { state: state.state });
+      transportHealth.recordState(state.state, Date.now());
       sse.broadcast('state_change', state);
       if (state.state === 'connected') {
         void sendIntents?.dispatchDue().catch((error) => logEvent('warn', 'delivery_resume_failed', { error: describeError(error) }));
       }
     },
     onMessageStatus: ({ chatId, messageId, status }) => {
+      if (status !== 'pending') transportHealth.recordReceipt(Date.now());
       if (status !== 'pending') sendIntents?.receipt(chatId, messageId, status);
       if (status === 'delivered' || status === 'read') broadcastOrchestrator?.onMessageReceipt(messageId, status);
       const persistedStatus = memoryStore.updateMessageStatus(chatId, messageId, status);
@@ -693,7 +892,30 @@ export async function createFableWhatsAppAgent(options: {
         });
       }
     },
-    onMessage: handleInboundMessage
+    onMessage: handleInboundMessage,
+    onDroppedMessage: ({ reason, raw, historical, messageId }) => {
+      const archive = memoryStore.getWebhookArchive();
+      const now = Date.now();
+      try {
+        const recorded = archive.record({
+          provider: 'baileys',
+          rawBody: JSON.stringify(raw),
+          headers: {},
+          receivedAt: now,
+          dedupeKey: messageId ? `baileys:${messageId}` : undefined,
+          historical
+        });
+        if (recorded.created) {
+          archive.markAttemptFailed(recorded.row.id, reason, classifyFailure({ code: reason }), now, reason);
+        }
+        const rawKey = isRecord(raw) && isRecord(raw.key) ? raw.key : undefined;
+        archive.linkContacts(recorded.row.id, [rawKey?.remoteJid, rawKey?.participant].filter(
+          (jid): jid is string => typeof jid === 'string' && jid.length > 0
+        ));
+      } catch (error) {
+        logEvent('warn', 'inbound_archive_baileys_drop_failed', { error: describeError(error) });
+      }
+    }
     };
     whatsappClient = new WhatsAppSocketClient(options.baileys ? {...socketOptions,...options.baileys} : socketOptions);
     // The CEO and the team can write from a LID chat that carries no phone number; let the
@@ -704,7 +926,67 @@ export async function createFableWhatsAppAgent(options: {
     ]);
   }
 
-  const handleMetaEvent = async (event: MetaCloudWebhookEvent): Promise<void> => {
+  // #451: silent-dead session watchdog. Baileys sockets recycle through the
+  // client's generation machinery (bounded, durable cap, no credential
+  // flush); Meta mode has no socket, so the same signal alerts directly.
+  if (transportMode === 'meta-cloud') transportHealth.recordState('meta-cloud', Date.now());
+  const muteWatchdog = new MuteWatchdog({
+    mode: transportMode,
+    store: transportHealth,
+    getEvidence: (now) => memoryStore.getSendLedger().getMuteEvidence(now),
+    recycle: whatsappClient ? () => whatsappClient.recycle() : undefined,
+    onAlert: (alert) => sse.broadcast('transport_alert', alert),
+    onAlertResolved: () => sse.broadcast('transport_alert_resolved', {}),
+  });
+  if (options.autoConnect) muteWatchdog.start();
+
+  /**
+   * #463: stamp where the conversation came from, at the moment the inbound arrives.
+   * A capture failure never drops a customer message, but it is logged, not swallowed.
+   */
+  const recordAttribution = (event: { chatId: string; timestampMs: number; attribution?: CtwaAttribution }): void => {
+    if (!captureAttribution || !attributionStore || !brandId || isWhatsAppServiceChat(event.chatId)) return;
+    const now = Date.now();
+    if (event.timestampMs > now || now - event.timestampMs > 24 * 60 * 60_000) return;
+    try {
+      const context = { brandId, chatId: event.chatId, capturedAt: event.timestampMs };
+      if (event.attribution) captureMetaReferral(attributionStore, context, event.attribution);
+      else captureOrganic(attributionStore, context);
+    } catch {
+      logEvent('warn', 'attribution_capture_failed');
+    }
+  };
+
+  const handleMetaEvent = async (event: MetaCloudWebhookEvent, source: MetaCloudDeliverySource): Promise<void> => {
+    // A replay proves only that stored work was drained, not that the provider is reachable now.
+    if (source === 'live') {
+      const receivedAt = Date.now();
+      transportHealth.recordInbound(receivedAt);
+      if (event.kind === 'receipt') transportHealth.recordReceipt(receivedAt);
+    }
+    if (event.kind === 'interactive_reply') {
+      if (!recipientDirectory || !brandId || isWhatsAppServiceChat(event.chatId)) return;
+      const alias = recipientDirectory.resolve({ brandId, jid: event.chatId });
+      if (alias?.kind !== 'direct' || memoryStore.getMessage(event.chatId, event.nativeMessageId)) return;
+      const recipient = recipientDirectory.bindRecipient({ brandId, jid: event.chatId });
+      let message: ChatMessage | undefined;
+      memoryStore.getSendLedger().consumeInteractiveReply({
+        recipient, transportAccountId: metaConfig.phoneNumberId, nativePromptId: event.quotedMessageId,
+        providerTimestamp: event.timestampMs, receivedAt: Date.now(), tap: event.tap
+      }, (selection) => {
+        const nativeChoice = toNativeChoiceReceipt(selection);
+        if (!nativeChoice) throw new Error('Invalid native choice receipt');
+        const persisted = memoryStore.saveInboundMessageWithJob({
+          id: event.nativeMessageId, chatId: event.chatId, sender: event.chatId, text: selection.selectedTitle,
+          timestamp: event.timestampMs, isFromMe: false, type: 'text', replyToId: event.quotedMessageId, nativeChoice
+        }, { createJob: false });
+        if (!persisted.isNew || !persisted.message) throw new Error('Interactive selection could not be persisted');
+        message = persisted.message;
+      });
+      // Advisory conversation history only: do not trigger broadcast, CRM or agent work.
+      if (message) sse.broadcast('new_message', message);
+      return;
+    }
     if (event.kind === 'unsupported_content') {
       // WA-024: surface unsupported inbound content explicitly; never fake
       // parity by routing it into the text pipeline.
@@ -721,6 +1003,7 @@ export async function createFableWhatsAppAgent(options: {
       // transcribed, other media carries its caption or a label.
       const client = metaClient;
       if (!client) throw new Error('Meta Cloud transport is not initialized');
+      recordAttribution(event);
       const { message, audio } = await metaInboundMediaMessage(event, {
         download: (mediaId, capBytes) => client.downloadMedia(mediaId, capBytes),
         transcriber: audioTranscriber,
@@ -746,6 +1029,7 @@ export async function createFableWhatsAppAgent(options: {
       return;
     }
     if (event.kind === 'inbound_text') {
+      recordAttribution(event);
       await handleInboundMessage({
         id: event.nativeMessageId,
         chatId: event.chatId,
@@ -841,9 +1125,54 @@ export async function createFableWhatsAppAgent(options: {
       config: metaConfig,
       fetch: options.metaCloud?.fetch,
       now: options.metaCloud?.now,
-      onEvent: handleMetaEvent
+      onEvent: handleMetaEvent,
+      archive: memoryStore.getWebhookArchive()
     })
     : undefined;
+
+  // Replay sweep: re-drives unfinished accepted archive rows through the
+  // same parse+dispatch as live traffic; InboundJobLedger job ids and
+  // message-id dedupe keep redelivery idempotent across restarts.
+  const webhookReplay = new WebhookReplayService({
+    store: memoryStore.getWebhookArchive(),
+    extraDeadCount: () => memoryStore.getInboundJobLedger().failedCount(),
+    processors: {
+      'meta-cloud': async (row) => metaClient ? metaClient.replayArchived(row.id) : 'skipped',
+      baileys: async (row) => {
+        if (!whatsappClient) return 'skipped';
+        const archive = memoryStore.getWebhookArchive();
+        const now = Date.now();
+        archive.noteReplay(row.id, now);
+        const outcome = await whatsappClient.replayArchivedMessage(row.rawBody);
+        if (outcome.message && !outcome.dropReason) {
+          await handleInboundMessage(outcome.message, { historical: row.historical, replayed: true });
+          archive.markProcessed(row.id, now);
+          return 'processed';
+        }
+        const reason = outcome.dropReason ?? 'unknown_drop';
+        const updated = archive.markAttemptFailed(
+          row.id, reason, classifyFailure({ code: reason }), now, reason
+        );
+        return updated?.status === 'dead' ? 'dead' : 'error';
+      }
+    },
+    onAlert: (kind, summary) => {
+      sse.broadcast('inbound_archive_alert', {
+        kind, summary, failedInboundJobs: memoryStore.getInboundJobLedger().failedCount()
+      });
+      if (kind === 'raised') {
+        logEvent('warn', 'inbound_dead_letter_alert', {
+          deadArchiveRows: summary.dead,
+          failedInboundJobs: memoryStore.getInboundJobLedger().failedCount()
+        });
+        try {
+          const traceId = diagnostics.startTrace();
+          diagnostics.recordStage({ traceId, stage: 'received', outcome: 'failed' });
+        } catch { /* diagnostics must never break intake */ }
+      }
+    }
+  });
+  webhookReplayRef.current = webhookReplay;
 
   // Meta's 24-hour service window opens with the customer's latest inbound message.
   const lastInboundAtMs = (chatId: string): number => memoryStore.getMessages(chatId, 100)
@@ -915,8 +1244,23 @@ export async function createFableWhatsAppAgent(options: {
   const sendIntents = new SendIntentService({
     memoryStore,
     diagnostics,
+    cancelOnNewMessage: () => moderatorAgent.getPersona().cancelOnNewMessage,
     brandId: recipientDirectory ? brandId : undefined,
     recipientDirectory,
+    interactiveTransport: metaClient && recipientDirectory && brandId ? {
+      accountId: metaConfig.phoneNumberId,
+      send: (to, payload) => {
+        const ledger = memoryStore.getInboundJobLedger();
+        const now = Date.now();
+        const recent = memoryStore.getMessages(to, 100).find(message => {
+          if (message.isFromMe || message.timestamp <= now - 86_400_000 || message.timestamp > now) return false;
+          const source = ledger.getJob(InboundJobLedger.jobIdFor(to, message.id))?.provenance;
+          return source?.provider === 'meta-cloud' && source.providerMessageId === message.id &&
+            source.transportAccountId === metaConfig.phoneNumberId && source.brandId === brandId;
+        });
+        return metaClient.sendInteractive({ to, payload, lastInboundAtMs: recent?.timestamp ?? 0 });
+      }
+    } : undefined,
     sendTemplate: metaClient ? (request) => metaClient.sendTemplate(request) : undefined,
     verifyTemplateEligibility: metaClient && options.proactiveEligibility
       ? verifyProactiveTemplateAuthorization
@@ -933,8 +1277,11 @@ export async function createFableWhatsAppAgent(options: {
         }
         const remaining = Math.max(0, typingMs - (Date.now() - startedAt));
         if (remaining > 0) await Bun.sleep(remaining);
-      } else if (readReceipts && intent.batchOrdinal === 0 && whatsappClient) {
-        await whatsappClient.markRead(intent.chatId, inboundId);
+      } else {
+        if (readReceipts && intent.batchOrdinal === 0 && whatsappClient) {
+          await whatsappClient.markRead(intent.chatId, inboundId);
+        }
+        if (typingMs > 0) await Bun.sleep(typingMs);
       }
     },
     sendText: (chatId, text, sendOptions) => {
@@ -947,6 +1294,13 @@ export async function createFableWhatsAppAgent(options: {
     sendReaction: sendChatReaction,
     sendSticker: transportMode === 'baileys' && whatsappClient
       ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
+      : undefined,
+    // Send the exact inspected bytes; Meta image delivery is not enabled here.
+    prepareImage: transportMode === 'baileys' && whatsappClient ? (mediaUrl) => fetchGuardedImage(mediaUrl) : undefined,
+    sendImage: transportMode === 'baileys' && whatsappClient
+      ? (chatId, bytes, sendOptions) => whatsappClient.sendRichMedia(chatId, {
+        kind: 'image', buffer: bytes, caption: sendOptions?.caption, mimetype: sendOptions?.mimetype
+      }, { replyToMessageId: sendOptions?.replyToMessageId })
       : undefined,
     prepareVoice: voiceSynthesizer && voiceTransportReady
       ? (text, chatId) => voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(moderatorAgent.getPersona(), chatId))
@@ -1105,14 +1459,38 @@ export async function createFableWhatsAppAgent(options: {
     teamCoordinatorProjects: { readProjectPage: host.readProjectPage },
   };
 
+  const ownerAgenda = (options.ownerAgendaEnabled ?? process.env.WA_OWNER_AGENDA_ENABLED === '1') &&
+    dashboardToken.trim() && brandId
+    ? memoryStore.createOwnerAgenda(brandId, (jid) => {
+      if (!memoryStore.getChat(jid) || isWhatsAppServiceChat(jid) || ceoSettings.isVerifiedCeoSender(jid)) return false;
+      const phone = jid.split('@')[0];
+      if (ceoSettings.listRoster(true).some(member => member.phone.replace(/\D/g, '') === phone)) return false;
+      return transportMode !== 'meta-cloud' || recipientDirectory?.resolve({ brandId, jid })?.kind === 'direct';
+    })
+    : undefined;
+
   // Create API App
   const app = createApiServer({
+    ownerAgenda,
+    ownerIdentityReview: brandId && recipientDirectory ? { brandId, directory: recipientDirectory } : undefined,
+    ownerAttributionReport: captureAttribution && brandId && attributionStore ? {
+      brandId,
+      readPaymentPreview: () => capabilities.salesOrders.paymentEvidencePreview(brandId),
+      read: () => {
+        const cutoff = Date.now() - 30 * 86_400_000;
+        return campaignRevenue(capabilities.salesPipeline.listPipeline(brandId, 500), (chatId) => {
+          const origin = attributionStore.getOrigin(brandId, chatId);
+          return origin && origin.capturedAt > cutoff ? origin : undefined;
+        });
+      }
+    } : undefined,
     registerRuntimeReadMcp: options.registerRuntimeReadMcp,
     memoryStore,
     whatsappClient,
     moderatorAgent,
     sendIntents,
     diagnostics,
+    retention: retentionScheduler,
     sse,
     audioTranscriber,
     voiceSynthesizer,
@@ -1130,6 +1508,7 @@ export async function createFableWhatsAppAgent(options: {
     rsiOrchestrator,
     jepaWorldModel,
     transportMode,
+    webhookReplay,
     // #413: phone quality + messaging tier on the status surface, with
     // transitions pushed to the operator cockpit as they happen.
     metaPhoneHealth: metaClient ? () => metaClient.fetchPhoneHealth() : undefined,
@@ -1153,7 +1532,7 @@ export async function createFableWhatsAppAgent(options: {
     ...options.teamCoordinatorHost
   });
 
-  registerCapabilityRoutes(app, capabilities, options.capabilityToken ?? process.env.AGENT_CAPABILITIES_OWNER_TOKEN ?? '');
+  registerCapabilityRoutes(app, capabilities, options.capabilityToken ?? process.env.AGENT_CAPABILITIES_OWNER_TOKEN ?? '', brandId);
   if (metaClient) registerMetaCloudWebhookRoutes(app, metaClient);
 
   // Enable HTTP response compression (gzip/deflate)
@@ -1185,21 +1564,54 @@ export async function createFableWhatsAppAgent(options: {
       onError: (error) => logEvent('warn', 'proactive_scheduler_tick_failed', { error: describeError(error) })
     });
   }
+  // #453: durable CRM webhook delivery. Enqueue happens at the event
+  // site; this sweep claims due ledger rows under a lease, retries on
+  // the ladder, and dead-letters with an operator alert. It runs
+  // regardless of WhatsApp connectivity — receivers are independent.
+  const crmWebhookStore = memoryStore.getCrmStore();
+  crmWebhookStore.onWebhookAlert = (alert) =>
+    logEvent('warn', 'crm_webhook_alert', { endpointId: alert.endpointId, kind: alert.kind, message: alert.message });
+  let webhookDrain: Promise<void> | undefined;
+  let webhookDrainStopping = false;
+  const drainWebhooks = () => {
+    if (webhookDrain || webhookDrainStopping) return;
+    webhookDrain = crmWebhookStore
+      .drainDueWebhookDeliveries({ shouldContinue: () => !webhookDrainStopping })
+      .then(() => undefined)
+      .catch((error) => logEvent('warn', 'crm_webhook_drain_failed', { error: describeError(error) }))
+      .finally(() => { webhookDrain = undefined; });
+  };
+  drainWebhooks();
+  const webhookDrainTimer = setInterval(drainWebhooks, 30_000);
+  webhookDrainTimer.unref();
+  const stopWebhookDrain = () => {
+    webhookDrainStopping = true;
+    clearInterval(webhookDrainTimer);
+    return webhookDrain;
+  };
+
   let deliveryRetryTimer: ReturnType<typeof setInterval> | undefined;
   if (options.autoConnect) {
+    // Crash-between-ack recovery: rows accepted before a restart replay now.
+    void webhookReplay.sweep().catch((error) => logEvent('warn', 'inbound_archive_boot_replay_failed', { error: describeError(error) }));
     deliveryRetryTimer = setInterval(() => {
       if (metaClient || whatsappClient?.getState().state === 'connected') {
         void sendIntents.dispatchDue().catch((error) => logEvent('warn', 'delivery_retry_scan_failed', { error: describeError(error) }));
       }
+      void webhookReplay.sweep().catch((error) => logEvent('warn', 'inbound_archive_replay_sweep_failed', { error: describeError(error) }));
     }, 5000);
     deliveryRetryTimer.unref();
     if (whatsappClient) void whatsappClient.start();
   }
 
   const shutdown = async () => {
+    muteWatchdog.stop();
+    const webhookDrainFinished = stopWebhookDrain();
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
     clearInterval(inboundRecoveryTimer);
+    clearInterval(heldDraftExpiryTimer);
     clearInterval(broadcastFollowUpTimer);
+    retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();
     proactiveAbort?.abort();
     // WA-008: drain and retry outstanding learning-state writes before closing stores.
@@ -1215,6 +1627,9 @@ export async function createFableWhatsAppAgent(options: {
     if (transportMode === 'baileys') {
       await whatsappClient?.disconnect(false);
     }
+    await webhookDrainFinished;
+    clearInterval(attributionTimer);
+    attributionStore?.close();
     memoryStore.close();
     rsiLedger.close();
     shadowIngress?.close();
@@ -1229,8 +1644,12 @@ export async function createFableWhatsAppAgent(options: {
   };
 
   const unregSchedulers = defaultLifecycle.register('schedulers', 'stop_ingestion', async () => {
+    muteWatchdog.stop();
+    void stopWebhookDrain();
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
+    clearInterval(heldDraftExpiryTimer);
     clearInterval(broadcastFollowUpTimer);
+    retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();
     proactiveAbort?.abort();
   });
@@ -1250,6 +1669,9 @@ export async function createFableWhatsAppAgent(options: {
   });
   const unregDatastores = defaultLifecycle.register('datastores', 'close_datastores', async () => {
     await dualMemoryManager.flushPendingWrites();
+    await stopWebhookDrain();
+    clearInterval(attributionTimer);
+    attributionStore?.close();
     memoryStore.close();
     rsiLedger.close();
     shadowIngress?.close();
@@ -1287,6 +1709,7 @@ export async function createFableWhatsAppAgent(options: {
     dualMemoryManager,
     reflectionWorker,
     reflectionEngine,
+    webhookReplay,
     shutdown,
     unregisterLifecycle: () => {
       unregSchedulers();
@@ -1319,4 +1742,17 @@ if (import.meta.main) {
     await defaultLifecycle.shutdown('STARTUP_FAILURE');
     throw error;
   }
+}
+
+/**
+ * #416: the owner's reply cap. An explicit option wins; the env var is the deployment knob, and a
+ * missing or invalid value means off, which is the shipped default.
+ */
+export function resolveAutopilotReplyCap(
+  options: { maxAutopilotRepliesPerConversation?: number },
+  env: Readonly<Record<string, string | undefined>> = process.env
+): number {
+  const raw = options.maxAutopilotRepliesPerConversation ?? Number(env.AGENT_MAX_AUTOPILOT_REPLIES_PER_CHAT ?? 0);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.min(100, Math.floor(raw));
 }

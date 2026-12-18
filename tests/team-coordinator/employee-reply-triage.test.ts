@@ -118,7 +118,9 @@ describe('employee reply triage (#306)', () => {
 
       f.store.updateFollowUpThreadState(EMPLOYEE, { state: 'pending', etaAt: null, checkInSentAt: null, nextNudgeAt: Date.now() + 60_000 });
       await f.reply('ok');
-      expect(f.store.getFollowUpThread(EMPLOYEE)).toMatchObject({ state: 'replied', nextNudgeAt: null });
+      const replied = f.store.getFollowUpThread(EMPLOYEE);
+      expect(replied).toMatchObject({ state: 'replied' });
+      expect(replied?.nextNudgeAt).toBeGreaterThan(Date.now() + 60_000);
     } finally {
       f.store.close();
     }
@@ -130,7 +132,8 @@ describe('employee reply triage (#306)', () => {
       const file: ChatMessage = { ...message('تمام 👍'), type: 'document' };
       await f.handleRaw(file);
       expect(f.prompts.filter((p) => !p.includes('Write your next WhatsApp message'))).toHaveLength(1);
-      expect(f.store.getFollowUpThread(EMPLOYEE)?.status).toBe('completed');
+      // #305: the file is the evidence, and the claim waits for the CEO's check.
+      expect(f.store.getFollowUpThread(EMPLOYEE)?.state).toBe('awaiting_verification');
     } finally {
       f.store.close();
     }
@@ -396,8 +399,7 @@ describe('reply routing schema (#306)', () => {
         store.close();
       }
       const check = new Database(join(dir, 'executive-ceo.sqlite'));
-      // Later migrations (#295, #308, #250, CEO reminders, roster context, digest window) run on top of it too.
-      expect(readSchemaVersions(check)).toEqual([{ store: 'executive', version: 8 }]);
+      expect(readSchemaVersions(check)).toEqual([{ store: 'executive', version: 15 }]);
       check.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });

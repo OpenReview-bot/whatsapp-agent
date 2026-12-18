@@ -8,6 +8,7 @@ import {ConnectorSettings} from './connector-settings';
 import {AutonomousOperator} from './autonomous-operator';
 import {BoundedPlanner} from './bounded-planner';
 import {WebScout} from './web-scout';
+import type { CustomerTurnHistory } from '../sales/customer-state';
 import type {GeminiClient} from '../ai/gemini-client';
 import {CustomerContextStore} from './customer-context';
 import {FollowUpContactIdError,FollowUpStore,isFollowUpStatus} from './follow-ups';
@@ -15,13 +16,19 @@ import { pageQuery } from '../server/page-query';
 import {QualityLoop} from './quality-loop';
 import {DocumentExtractionService} from './media-service';
 import {clockTruth} from '../ai/temporal-guard';
+import {CAPABILITY_CONTRACT_VERSION, describeCapabilities, negotiateCapabilityContract} from './capability-contract';
 import {
   SalesAgent,
   SalesCatalogStore,
+  SalesOrdersStore,
   SalesPipelineStore,
+  processPendingStoreEvents,
   registerSalesRoutes,
-  registerSalesTools
+  ProposalStore,
+  registerSalesTools,
+  runDueCatalogFeedSyncs
 } from '../sales';
+import { describeError, logEvent } from '../observability/safe-log';
 import type { SalesFollowUpContactResolver } from '../sales/follow-up-routing';
 import { registerOfferLabTools } from './harness-tools';
 import { registerRufloHarnessTools } from './ruflo-harness-tools';
@@ -45,10 +52,14 @@ function isValidBase64(str: string): boolean {
   }
   return true;
 }
-export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'generateContent'>,{resolveFollowUpContact,directoryContactId}:{
+export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'generateContent'>,{resolveFollowUpContact,directoryContactId,customerTurns,customerStateFloor}:{
  resolveFollowUpContact?:SalesFollowUpContactResolver;
  /** Maps a chat JID to the identity directory's contact, where the transport keeps a directory. */
  directoryContactId?:(brandId:string,jid:string)=>string|undefined;
+ /** #294: the customer's own recent messages, oldest first, for the trajectory reading. */
+ customerTurns?:CustomerTurnHistory;
+ /** #294: off by default; on, a cooling trajectory can only make a turn more conservative. */
+ customerStateFloor?:boolean;
 }={}) {
  const path=(id:DataFileId)=>dataFilePath(id,dataDir);
  // A store built on its own before #247 may hold this data under its older file name.
@@ -61,15 +72,37 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  const quality=new QualityLoop({dbPath:path('quality')});
  const salesCatalog=new SalesCatalogStore({dbPath:path('salesCatalog')});
  const salesPipeline=new SalesPipelineStore({dbPath:path('salesPipeline')});
+ // #464: store orders share the pipeline database file under their own migration stream.
+ const salesOrders=new SalesOrdersStore({dbPath:path('salesPipeline')});
+ // #462: commercial proposals share the pipeline file under their own migration stream.
+ const proposals=new ProposalStore({dbPath:path('salesPipeline')});
  const taskEngine=new TaskSwitchEngine({dbPath:path('taskClaims')});
  const documents=new DocumentExtractionService();
  const registry=new ToolRegistry(journal);
  const webScout=model ? new WebScout(model) : undefined;
  const operator=new AutonomousOperator({knowledge,journal,registry,webScout});
  const planner=model ? new BoundedPlanner({model,registry,journal}) : undefined;
- const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,knowledge,followups,resolveFollowUpContact}) : undefined;
- registerSalesTools({registry,brandId:'default',catalog:salesCatalog,pipeline:salesPipeline,followups,resolveFollowUpContact,
+ const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;
+ registerSalesTools({registry,brandId:'default',catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,followups,resolveFollowUpContact,
   workflowContact:journal.workflowContact.bind(journal)});
+ // #464: scheduled feed re-sync + a safety drain for store events whose
+ // intake-time processing was interrupted. Swings stay held for the owner.
+ let catalogSyncRunning=false;
+ const catalogSyncTimer=setInterval(()=>{
+  if(catalogSyncRunning)return;
+  catalogSyncRunning=true;
+  void (async()=>{
+   try{
+    await runDueCatalogFeedSyncs(salesCatalog);
+    await processPendingStoreEvents({orders:salesOrders,pipeline:salesPipeline});
+   }catch(error){
+    logEvent('warn','catalog_sync_tick_failed',{error:describeError(error)});
+   }finally{
+    catalogSyncRunning=false;
+   }
+  })();
+ },5*60_000);
+ catalogSyncTimer.unref();
  registerOfferLabTools(registry,'default');
  registerRufloHarnessTools(registry,'default',{taskEngine});
  const registerSheet=(brandId:string,sheetId:string,gid?:string)=>{
@@ -82,13 +115,13 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
- return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesAgent,documents,registry,operator,planner,webScout,registerSheet,
-  close:()=>{knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();taskEngine.close();}
+ return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,proposals,salesAgent,documents,registry,operator,planner,webScout,registerSheet,
+  close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();proposals.close();taskEngine.close();}
  };
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;
 
-export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine, token:string) {
+export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine, token:string, proposalBrand?: string) {
  const auth=async(c:Context,next:Next)=>{
   if(isAppOwnerSession(app,c)||isAppLocalOwner(app)){await next();return undefined;}
   if(!token){
@@ -103,7 +136,16 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  app.use('/api/brands/*',auth);
  app.use('/api/agent/*',auth);
 
- app.get('/api/agent/status',(c)=>c.json({available:true,configuredTools:capabilities.registry.list('default').length,clock:clockTruth()}));
+ app.get('/api/agent/status',(c)=>c.json({available:true,configuredTools:capabilities.registry.list('default').length,clock:clockTruth(),contractVersion:CAPABILITY_CONTRACT_VERSION}));
+
+ // #208: what this runtime can offer right now, and whether the caller speaks the same contract.
+ // A missing dependency is reported per capability with 200, so a partial install never crashes a
+ // caller; only a contract version this runtime does not serve is refused.
+ app.get('/api/agent/capabilities',(c)=>{
+  const negotiation=negotiateCapabilityContract(c.req.header('x-agent-contract-version'));
+  if(!negotiation.ok)return c.json({error:negotiation.code,contractVersion:CAPABILITY_CONTRACT_VERSION},negotiation.code==='VERSION_MISMATCH'?409:400);
+  return c.json({contractVersion:negotiation.version,capabilities:describeCapabilities((key)=>capabilities[key] !== undefined)});
+ });
 
  // Owner-authenticated planner runtime. Callers are trusted owners, never inbound WhatsApp contacts.
  app.post('/api/agent/plan',async(c)=>{
@@ -280,6 +322,16 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  registerSalesRoutes(app,{
   catalog:capabilities.salesCatalog,
   pipeline:capabilities.salesPipeline,
-  salesAgent:capabilities.salesAgent
+  salesAgent:capabilities.salesAgent,
+  orders:capabilities.salesOrders,
+  proposals: proposalBrand && validBrand(proposalBrand) ? {
+   store: capabilities.proposals,
+   brandId: proposalBrand,
+   owner: (c: Context) => {
+    if (isAppOwnerSession(app, c)) return true;
+    const provided = c.req.header('x-agent-owner-token');
+    return Boolean(token && provided && timingSafeEqual(digest(provided), digest(token)));
+   }
+  } : undefined
  });
 }

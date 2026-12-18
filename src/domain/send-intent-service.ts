@@ -1,3 +1,4 @@
+import { renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
 import { decodeStickerBase64 } from '../agent/media-bounds';
 import { randomUUID } from 'node:crypto';
 import type { TeamDeliveryVerifier } from '../agent/team-coordinator/delivery';
@@ -8,6 +9,7 @@ import { RecipientBindingChangedError } from '../identity/contact-directory';
 import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import type { DiagnosticsCore, DiagnosticStage, DiagnosticOutcome, ReceiptState } from '../observability/diagnostics-core';
 import { MessageSplitter } from './message-splitter';
+import { describeError, logEvent } from '../observability/safe-log';
 import { metaRetryDecision, type MetaErrorExplanation } from '../transport/meta-error';
 import { MetaCloudNotSentError, MetaCloudTransportError } from '../transport/meta-cloud-api';
 
@@ -41,6 +43,18 @@ type SendVoice = (
   chatId: string,
   preparedAudio: Buffer | Uint8Array,
   options?: { replyToMessageId?: string }
+) => Promise<{ messageId: string }>;
+
+/** #464: product photo delivery — bytes are prepared (guarded fetch) before any WhatsApp call. */
+export interface PreparedImage {
+  bytes: Buffer | Uint8Array;
+  mimetype: string;
+}
+
+type SendImage = (
+  chatId: string,
+  bytes: Buffer | Uint8Array,
+  options?: { caption?: string; mimetype?: string; replyToMessageId?: string; mediaUrl?: string }
 ) => Promise<{ messageId: string }>;
 
 export interface VerifiedTemplateAuthorization {
@@ -109,8 +123,14 @@ export class SendIntentService {
     prepareText?: (intent: SendIntent, inboundId: string) => Promise<void>;
     prepareVoice?: (text: string, chatId: string) => Promise<Buffer | Uint8Array>;
     sendVoice?: SendVoice;
+    prepareImage?: (mediaUrl: string, chatId: string) => Promise<PreparedImage>;
+    sendImage?: SendImage;
     sendSticker?: SendVoice;
     sendReaction?: SendReaction;
+    interactiveTransport?: {
+      accountId: string;
+      send: (to: string, payload: InteractivePayload) => Promise<{ messageId: string }>;
+    };
     sendTemplate?: (input: MetaTemplateTransportRequest) => Promise<{ messageId: string }>;
     verifyTemplateEligibility?: (intent: SendIntent, now: number) => Promise<VerifiedTemplateAuthorization>;
     verifyTeamDelivery?: TeamDeliveryVerifier;
@@ -122,6 +142,7 @@ export class SendIntentService {
     random?: () => number;
     publish?: (event: 'new_message' | 'send_intent' | 'message_reaction', data: unknown) => void;
     outboundLimits?: OutboundLimits;
+    cancelOnNewMessage?: () => 'remaining_bubbles' | 'never' | undefined;
   }) {
     this.limits = options.outboundLimits ?? outboundLimitsFromEnv();
     this.maxAttempts = Math.max(1, Math.min(10, options.maxAttempts ?? 3));
@@ -144,6 +165,16 @@ export class SendIntentService {
 
   async sendVoice(input: SendIntentInput): Promise<SendResult> {
     if (input.actionKind !== 'voice') throw new Error('Voice delivery requires a voice intent');
+    this.requireAutopilotMode(input);
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient(input));
+    if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
+  async sendImage(input: SendIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'image' || input.sourceKind === 'team' || !this.options.prepareImage || !this.options.sendImage) {
+      throw new Error('Image delivery requires an image intent and a transport that sends images');
+    }
     this.requireAutopilotMode(input);
     const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient(input));
     if (created) this.observeCreated(intent);
@@ -179,6 +210,25 @@ export class SendIntentService {
     }
     const { intent, created } = this.options.memoryStore.getSendLedger()
       .createIntentWithStatus(this.captureRecipient(input));
+    if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
+  get interactiveAvailable(): boolean {
+    return Boolean(this.options.interactiveTransport && this.options.recipientDirectory && this.options.brandId);
+  }
+
+  async sendOwnerInteractive(input: { chatId: string; sourceId: string; payload: InteractivePayload }): Promise<SendResult> {
+    const transport = this.options.interactiveTransport;
+    if (!transport || !this.interactiveAvailable) throw new Error('Interactive delivery unavailable');
+    const validated = validateInteractivePayload(input.payload);
+    if (!validated.ok) throw new Error('Invalid interactive payload');
+    const ledger = this.options.memoryStore.getSendLedger();
+    const { intent, created } = ledger.createIntentWithStatus(this.captureRecipient({
+      sourceKind: 'ui', sourceId: input.sourceId, sourceRevision: 1, actionKind: 'interactive',
+      text: validated.value.body, chatId: input.chatId, interactive: validated.value,
+      transportAccountId: transport.accountId, policyRevision: 1
+    }));
     if (created) this.observeCreated(intent);
     return this.dispatch(intent.id);
   }
@@ -320,6 +370,13 @@ export class SendIntentService {
     return false;
   }
 
+  private hasNewerInbound(intent: SendIntent): boolean {
+    if (intent.sourceKind !== 'autopilot' || !intent.batchOrdinal ||
+        this.options.cancelOnNewMessage?.() === 'never') return false;
+    const jobs = this.options.memoryStore.getInboundJobLedger();
+    return intent.answeredIngress !== undefined && jobs.latestIngress(intent.chatId) > intent.answeredIngress;
+  }
+
   async dispatch(id: string, now = Date.now()): Promise<SendResult> {
     const ledger = this.options.memoryStore.getSendLedger();
     const current = ledger.getIntent(id);
@@ -331,6 +388,15 @@ export class SendIntentService {
     // because a partial reply must not arrive out of order after a permanent gap.
     const predecessor = ledger.batchPredecessor(id);
     if (predecessor) {
+      // #332: the retry scanner must obey the same cancellation rule as live delivery.
+      // Use the persisted first bubble's inbound anchor, not a process-local timestamp.
+      if (current.sourceKind === 'autopilot') {
+        if (predecessor.state === 'superseded' || this.hasNewerInbound(current)) {
+          const stopped = ledger.supersede(id, 'superseded_by_newer_inbound', now);
+          if (stopped) this.notify(stopped);
+          return this.result(stopped ?? this.requireIntent(id));
+        }
+      }
       if (predecessor.state === 'failed') {
         const stopped = ledger.failQueued(id, 'predecessor_failed', now);
         if (stopped) this.notify(stopped);
@@ -374,6 +440,24 @@ export class SendIntentService {
         sent = await this.options.sendVoice(destination, audio, {
           replyToMessageId: intent.replyToMessageId
         });
+      } else if (intent.actionKind === 'image') {
+        // The guarded fetch finishes before the WhatsApp call starts, like voice synthesis.
+        if (!this.options.prepareImage || !this.options.sendImage || !intent.mediaUrl) {
+          throw new Error('Image adapter is not configured');
+        }
+        const prepared = await this.options.prepareImage(intent.mediaUrl, intent.chatId);
+        const destination = this.destinationFor(intent);
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) {
+          return this.result(this.requireIntent(intent.id));
+        }
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        sent = await this.options.sendImage(destination, prepared.bytes, {
+          caption: intent.text || undefined,
+          mimetype: prepared.mimetype,
+          replyToMessageId: intent.replyToMessageId,
+          mediaUrl: intent.mediaUrl
+        });
       } else if (intent.actionKind === 'sticker') {
         const bytes = decodeStickerBase64(intent.stickerBase64);
         if (!bytes || !this.options.sendSticker) throw new Error('Sticker adapter or payload unavailable');
@@ -389,6 +473,18 @@ export class SendIntentService {
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendReaction(destination, intent.replyToMessageId, intent.text);
+      } else if (intent.actionKind === 'interactive') {
+        const transport = this.options.interactiveTransport;
+        if (!this.interactiveAvailable || !transport || !intent.interactive || transport.accountId !== intent.transportAccountId) {
+          const failed = ledger.failAttempt(intent.id, attempt.id, 'interactive_adapter_unavailable');
+          if (failed) this.notify(failed);
+          return this.result(failed ?? this.requireIntent(intent.id));
+        }
+        const destination = this.destinationFor(intent);
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        sent = await transport.send(destination, intent.interactive);
       } else if (intent.actionKind === 'template') {
         const policy = await this.verifyTemplate(intent, Date.now());
         const destination = this.destinationFor(intent);
@@ -404,10 +500,14 @@ export class SendIntentService {
           eligibility: { optedInAtMs: policy.optedInAtMs, approvedTemplate: true }
         });
       } else {
-        // The first durable bubble retains the inbound anchor; accepted parts never reach this path again.
-        if (intent.sourceKind === 'autopilot' && intent.batchId && this.options.prepareText) {
-          const inboundId = ledger.batchFirst(intent.id)?.replyToMessageId;
-          if (inboundId) await this.options.prepareText(intent, inboundId);
+        const inboundId = intent.sourceKind === 'autopilot' && intent.batchId
+          ? ledger.batchFirst(intent.id)?.replyToMessageId : undefined;
+        const preparedText = Boolean(inboundId && this.options.prepareText);
+        if (inboundId && this.options.prepareText) await this.options.prepareText(intent, inboundId);
+        if (this.hasNewerInbound(intent)) {
+          const stopped = ledger.supersedePreparing(intent.id, attempt.id);
+          if (stopped) this.notify(stopped);
+          return this.result(stopped ?? this.requireIntent(intent.id));
         }
         const destination = intent.sourceKind === 'team' ? intent.chatId : this.destinationFor(intent);
         if (!this.fenceNetworkStart(intent.id, attempt.id)) {
@@ -417,7 +517,7 @@ export class SendIntentService {
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendText(destination, intent.text, {
           replyToMessageId: intent.replyToMessageId,
-          simulatedDelayMs: intent.simulatedDelayMs
+          simulatedDelayMs: preparedText ? undefined : intent.simulatedDelayMs
         });
       }
       if (!sent.messageId) throw new Error('Transport acceptance did not include a native message ID');
@@ -447,6 +547,13 @@ export class SendIntentService {
       const explicitPreNetwork = !whatsappCallMayHaveStarted ||
         (typeof error === 'object' && error !== null && 'code' in error &&
           (error.code === 'WHATSAPP_NOT_CONNECTED' || error.code === 'WHATSAPP_NOT_SENT'));
+      if (intent.actionKind === 'interactive' && error instanceof MetaCloudNotSentError && !error.metaError) {
+        const failed = ledger.failAttempt(intent.id, attempt.id, 'interactive_not_sent');
+        if (failed) {
+          this.notify(failed);
+          return this.result(failed);
+        }
+      }
       // #413: a classified Meta explanation refines the outcome. A proven Meta
       // rejection is not ambiguous: permanent rejections (bad token, paused
       // template, unreachable recipient) fail terminally instead of sitting
@@ -540,6 +647,11 @@ export class SendIntentService {
   async approveDraft(draftId: string, text?: string, policyRevision = 1, asVoice = false): Promise<{ created: boolean; result?: SendResult }> {
     const draft = this.options.memoryStore.getDraft(draftId);
     if (!draft) return { created: false };
+    // #415: an expired held draft never becomes a send, even if approval raced the sweep.
+    if (draft.status === 'expired' || (draft.status === 'pending' && draft.expiresAt !== undefined && draft.expiresAt <= Date.now())) {
+      if (draft.status === 'pending') this.options.memoryStore.updateDraftStatus(draftId, 'expired');
+      return { created: false };
+    }
     if (draft.status !== 'pending') {
       // Historical approvals are read-only acknowledgements, even if aliases changed.
       const existing = this.options.memoryStore.getSendLedger().approveDraft(
@@ -558,9 +670,17 @@ export class SendIntentService {
       jid: draft.chatId
     });
     const replyText = text?.trim() || draft.proposedReply;
+    const requiredBriefing = draft.executive?.requiredBriefing;
+    if (requiredBriefing !== undefined &&
+        (!requiredBriefing || asVoice || replyText.length > 4096 || !replyText.endsWith(`\n\n${requiredBriefing}`))) {
+      return { created: false };
+    }
+    if (draft.hold?.kind === 'reply_cap' && !text?.trim()) {
+      return { created: false };
+    }
     // Text drafts go out as the same WhatsApp bubbles an autopilot reply would ("|||" markers,
     // paragraphs, long replies); a voice note carries the whole reply as one recording.
-    const parts = asVoice ? undefined : draftSplitter.split(replyText);
+    const parts = asVoice || requiredBriefing !== undefined ? undefined : draftSplitter.split(replyText);
     const claim = this.options.memoryStore.getSendLedger().approveDraft(
       draftId, replyText, policyRevision, Date.now(),
       asVoice ? 'voice' : 'text', recipientBinding, parts
@@ -596,6 +716,7 @@ export class SendIntentService {
       chatId: original.chatId,
       text: original.text,
       stickerBase64: original.stickerBase64,
+      mediaUrl: original.mediaUrl,
       replyToMessageId: original.replyToMessageId,
       policyRevision: original.policyRevision,
       recipientBinding: original.recipientBinding
@@ -619,6 +740,7 @@ export class SendIntentService {
     const intent = this.options.memoryStore.getSendLedger().advanceReceipt(chatId, nativeMessageId, status);
     if (intent) {
       this.observeReceipt(intent, status === 'sent' ? 'accepted' : status);
+      this.recordDeliveredResponse(intent, this.options.memoryStore.getMessage(chatId, nativeMessageId));
       this.notify(intent);
     }
     return intent;
@@ -636,11 +758,12 @@ export class SendIntentService {
           ? `🎵 [رسالة صوتية صادرة: ${intent.text}]`
           : intent.actionKind === 'template'
             ? `[Meta template: ${intent.template?.name ?? 'approved'}]`
-            : intent.text,
+            : intent.interactive ? renderInteractiveSummary(intent.interactive) : intent.text,
         transcription: intent.actionKind === 'voice' ? intent.text : undefined,
+        mediaUrl: intent.actionKind === 'image' ? intent.mediaUrl : undefined,
         timestamp: intent.updatedAt,
         isFromMe: true,
-        type: intent.actionKind === 'voice' ? 'audio' : 'text',
+        type: intent.actionKind === 'voice' ? 'audio' : intent.actionKind === 'image' ? 'image' : 'text',
         replyToId: intent.replyToMessageId,
         status: intent.state === 'read' ? 'read' : intent.state === 'delivered' ? 'delivered' : 'sent'
       });
@@ -653,7 +776,21 @@ export class SendIntentService {
       this.observeReceipt(caughtUp, caughtUp.state === 'read' ? 'read' : 'delivered');
       this.notify(caughtUp);
     }
-    return { intent: caughtUp ?? intent, message };
+    const deliveredIntent = caughtUp ?? intent;
+    this.recordDeliveredResponse(deliveredIntent, message);
+    return { intent: deliveredIntent, message };
+  }
+
+  private recordDeliveredResponse(intent: SendIntent, message: ChatMessage | undefined): void {
+    if ((intent.state !== 'delivered' && intent.state !== 'read') ||
+        (intent.actionKind !== 'text' && intent.actionKind !== 'voice') ||
+        intent.sourceKind === 'team' || !message?.isFromMe) return;
+    try {
+      const kind = intent.sourceKind === 'ui' || intent.sourceKind === 'draft' ? 'human' : 'agent';
+      this.options.memoryStore.recordFirstResponse(intent.chatId, message.timestamp, kind);
+    } catch (error) {
+      logEvent('warn', 'conversation_response_metric_failed', { error: describeError(error) });
+    }
   }
 
   /** Metrics are advisory and must never change the persisted send result. */

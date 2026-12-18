@@ -28,3 +28,17 @@ void test('automation action rejects unknown stages and blank values rather than
   assert.deepEqual(crmHelpers.buildAutomationAction('set_stage', 'vip'), {type:'set_stage',stage:'vip'});
   assert.deepEqual(crmHelpers.buildAutomationAction('send_text', ' Hello '), {type:'send_text',text:'Hello'});
 });
+
+const { IdentityReviewPanel } = await vite.ssrLoadModule('/src/components/IdentityReviewPanel.tsx');
+
+void test('possible duplicates are collapsed by default and opening the view is explicitly read-only', () => {
+  const english = render('en');
+  const arabic = render('ar');
+  assert.match(english, /aria-expanded="false"[^>]*>Review possible duplicates/);
+  assert.match(arabic, /مراجعة جهات الاتصال المحتمل تكرارها/);
+  assert.doesNotMatch(english, /id="crm-identity-review"/);
+  const panel = renderToStaticMarkup(createElement(LocaleProvider, { initial: 'en' }, createElement(IdentityReviewPanel, { id: 'test-review' })));
+  assert.match(panel, /not proof that they are the same person/);
+  assert.match(panel, /<output[^>]*>Loading candidates/);
+  assert.doesNotMatch(panel, /<button[^>]*>Merge|<form/);
+});

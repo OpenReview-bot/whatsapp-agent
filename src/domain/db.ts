@@ -1,11 +1,15 @@
+import { OwnerAgenda } from '../agenda/owner-agenda';
 import { isRecord } from './sqlite-values';
-import { EXECUTIVE_DRAFT_PURPOSES } from './types';
+import { isNativeChoiceReceipt } from './interactive-message';
+import { EXECUTIVE_DRAFT_PURPOSES, type ClaimGateTrace } from './types';
 import type { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
+import { addColumnIfMissing, readSchemaVersions, runMigrations, type SchemaVersion } from '../persistence/sqlite/migrations';
+import { TransportHealthStore } from '../transport/transport-health-store';
 import { SendLedger } from './send-ledger';
 import { FastDecisionStore } from '../ai/fast-decision/observation-store';
+import { WebhookArchiveStore } from './webhook-archive';
 import { FoldRepository } from './fold-repository';
 import { EntityGraphStore } from './entity-graph';
 import { PredictiveScoreStore } from '../sales/predictive-scorer';
@@ -17,22 +21,43 @@ import { InboundJobLedger, type InboundJob, type InboundMessageOptions } from '.
 import { BroadcastStore } from './broadcast-store';
 import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
+import { IdempotencyReceiptStore } from './idempotency-receipts';
 import { scrubCredentials } from './learning-memory';
 import { validateReadOnlySql } from './sql-guardrail';
 import type {
   AgentDraft,
   ExecutiveDraftOrigin,
   AgentMode,
+  ChatListFilter,
   ChatMessage,
   ChatSummary,
   ContactDossier,
   ContactStage,
+  ConversationLifecycleEvent,
+  ConversationLifecycleEventKind,
+  ConversationMetrics,
+  ConversationStatus,
   GroupPolicy
 } from './types';
 import { GROUP_POLICIES } from './types';
+import {
+  aggregateDurations,
+  canTransitionConversation,
+  isValidAssignee,
+  mostAttentiveStatus,
+  parseConversationStatus
+} from './conversation-lifecycle';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { dataFilePath } from '../persistence/sqlite/data-files';
+import type { ResolvedRetentionPolicy } from '../persistence/retention-policy';
+import {
+  collectStorageSizes,
+  runRetentionSweep as runRetentionSweepOnDb,
+  type RetentionSweepOptions,
+  type RetentionSweepReport,
+  type StorageSizes,
+} from '../persistence/retention-sweep';
 
 const STATUS_RANK: Record<NonNullable<ChatMessage['status']>, number> = {
   pending: 0,
@@ -153,14 +178,69 @@ function decodeChat(value: unknown): ChatSummary {
     // An unreadable stored value falls back to the quietest default rather than to every message.
     groupPolicy: row.group_policy === null || row.group_policy === undefined
       ? undefined
-      : GROUP_POLICIES.find((policy) => policy === row.group_policy) ?? 'mentions_only'
+      : GROUP_POLICIES.find((policy) => policy === row.group_policy) ?? 'mentions_only',
+    // #419: an unreadable stored status falls back to open so the conversation stays visible
+    // as needing attention instead of silently disappearing from the cockpit filters.
+    conversationStatus: parseConversationStatus(row.conversation_status) ?? 'open',
+    assignee: optionalText(row, 'assignee'),
+    statusChangedAt: optionalNumber(row, 'status_changed_at'),
+    resolvedAt: optionalNumber(row, 'resolved_at'),
+    reopenedAt: optionalNumber(row, 'reopened_at'),
+    reopenCount: optionalNumber(row, 'reopen_count') ?? 0,
+    lifecycleVersion: optionalNumber(row, 'lifecycle_version') ?? 0,
+    firstInboundAt: optionalNumber(row, 'first_inbound_at'),
+    firstResponseAt: optionalNumber(row, 'first_response_at'),
+    firstResponseKind: row.first_response_kind === 'human' || row.first_response_kind === 'agent' || row.first_response_kind === 'unknown'
+      ? row.first_response_kind
+      : undefined,
+    firstHumanResponseAt: optionalNumber(row, 'first_human_response_at')
   };
+}
+
+function decodeLifecycleEvent(value: unknown): ConversationLifecycleEvent {
+  const row = sqliteRow(value);
+  const actor = row.actor;
+  return {
+    id: textColumn(row, 'id'),
+    chatId: textColumn(row, 'chat_id'),
+    kind: enumColumn(row, 'kind', 'status_changed', 'reopened', 'assigned', 'unassigned', 'first_inbound', 'first_response', 'first_human_response'),
+    fromStatus: parseConversationStatus(row.from_status),
+    toStatus: parseConversationStatus(row.to_status),
+    assignee: optionalText(row, 'assignee'),
+    actor: actor === 'owner' || actor === 'inbound' || actor === 'agent' ? actor : 'system',
+    createdAt: numberColumn(row, 'created_at')
+  };
+}
+
+function minDefined(...values: Array<number | undefined>): number | null {
+  const defined = values.filter((v): v is number => v !== undefined);
+  return defined.length > 0 ? Math.min(...defined) : null;
+}
+
+function maxDefined(...values: Array<number | undefined>): number | null {
+  const defined = values.filter((v): v is number => v !== undefined);
+  return defined.length > 0 ? Math.max(...defined) : null;
+}
+
+export type SetConversationStatusResult =
+  | { ok: true; chat: ChatSummary; changed: boolean; reopened: boolean }
+  | { ok: false; reason: 'not_found' }
+  | { ok: false; reason: 'invalid_transition'; from: ConversationStatus; to: ConversationStatus };
+
+export type AssignConversationResult =
+  | { ok: true; chat: ChatSummary; changed: boolean }
+  | { ok: false; reason: 'not_found' | 'invalid_assignee' };
+
+function supportsNativeChoice(message: Pick<ChatMessage, 'chatId' | 'sender' | 'isFromMe' | 'type' | 'replyToId'>): boolean {
+  return !message.isFromMe && message.type === 'text' && Boolean(message.replyToId)
+    && message.chatId === message.sender && /^\d{5,20}@s\.whatsapp\.net$/.test(message.chatId);
 }
 
 function decodeMessage(value: unknown): ChatMessage {
   const row = sqliteRow(value);
   const quote = parseJson(optionalText(row, 'quoted_json'));
-  return {
+  const choice = parseJson(optionalText(row, 'native_choice_json'));
+  const message: ChatMessage = {
     id: textColumn(row, 'id'),
     chatId: textColumn(row, 'chat_id'),
     sender: textColumn(row, 'sender'),
@@ -175,6 +255,24 @@ function decodeMessage(value: unknown): ChatMessage {
     transcription: optionalText(row, 'transcription'),
     status: row.status === null ? undefined : enumColumn(row, 'status', 'pending', 'sent', 'delivered', 'read')
   };
+  if (isNativeChoiceReceipt(choice) && supportsNativeChoice(message)) message.nativeChoice = choice;
+  return message;
+}
+
+function decodeDraftHold(value: unknown): AgentDraft['hold'] {
+  if (!isRecord(value) || typeof value.heldAt !== 'number' || typeof value.handoffNote !== 'string') return undefined;
+  if (value.kind === 'reply_cap') {
+    if ((value.reason !== 'autopilot_reply_cap' && value.reason !== 'autopilot_reply_cap_unavailable') ||
+        typeof value.cap !== 'number' || !Number.isInteger(value.cap) || value.cap <= 0 || value.cap > 100 ||
+        (value.used !== null && (typeof value.used !== 'number' || !Number.isInteger(value.used) || value.used < value.cap)) ||
+        ((value.used === null) !== (value.reason === 'autopilot_reply_cap_unavailable'))) return undefined;
+    return { kind: 'reply_cap', reason: value.reason, used: value.used, cap: value.cap, heldAt: value.heldAt, handoffNote: value.handoffNote };
+  }
+  if (value.kind !== 'automation_standdown') return undefined;
+  if (value.reason !== 'automation_already_replied' && value.reason !== 'automation_dispatch_unknown') return undefined;
+  if (value.disposition !== 'dispatched' && value.disposition !== 'unknown') return undefined;
+  const ruleIds = Array.isArray(value.ruleIds) ? value.ruleIds.filter((id): id is string => typeof id === 'string') : [];
+  return { kind: 'automation_standdown', reason: value.reason, disposition: value.disposition, ruleIds, heldAt: value.heldAt, handoffNote: value.handoffNote };
 }
 
 function decodeDraft(value: unknown): AgentDraft {
@@ -188,10 +286,13 @@ function decodeDraft(value: unknown): AgentDraft {
     proposedReply: textColumn(row, 'proposed_reply'),
     reasoning: textColumn(row, 'reasoning'),
     confidence: numberColumn(row, 'confidence'),
-    status: enumColumn(row, 'status', 'pending', 'approved', 'rejected', 'sent'),
+    status: enumColumn(row, 'status', 'pending', 'approved', 'rejected', 'sent', 'expired'),
     createdAt: numberColumn(row, 'created_at'),
+    expiresAt: optionalNumber(row, 'expires_at') ?? undefined,
+    hold: decodeDraftHold(parseJson(optionalText(row, 'hold'))),
     toolCall: isPendingToolCall(toolCall) ? toolCall : undefined,
-    executive: decodeExecutiveOrigin(parseJson(optionalText(row, 'executive')))
+    executive: decodeExecutiveOrigin(parseJson(optionalText(row, 'executive'))),
+    claimGate: decodeClaimGate(parseJson(optionalText(row, 'claim_gate')))
   };
 }
 
@@ -200,10 +301,25 @@ const LEGACY_EXECUTIVE_DRAFT_IDS: ReadonlyArray<[string, ExecutiveDraftOrigin['p
   ['ceo_draft_', 'command'], ['autopilot_nudge_', 'nudge'], ['autopilot_check_in_', 'check_in'], ['conflict_auto:', 'mediation'],
 ];
 
+function stringList(field: unknown): string[] | undefined {
+  return Array.isArray(field) && field.every((entry) => typeof entry === 'string') ? field : undefined;
+}
+
+function decodeClaimGate(value: unknown): ClaimGateTrace | undefined {
+  if (!isRecord(value)) return undefined;
+  const claims = stringList(value.claims);
+  const unverified = stringList(value.unverified);
+  const evidence = stringList(value.evidence);
+  return claims && unverified && evidence ? { claims, unverified, evidence } : undefined;
+}
+
 function decodeExecutiveOrigin(value: unknown): ExecutiveDraftOrigin | undefined {
   if (!isRecord(value) || typeof value.employeeChatId !== 'string') return undefined;
   const purpose = EXECUTIVE_DRAFT_PURPOSES.find((candidate) => candidate === value.purpose);
-  return purpose ? { purpose, employeeChatId: value.employeeChatId } : undefined;
+  const requiredBriefing = Object.hasOwn(value, 'requiredBriefing')
+    ? (typeof value.requiredBriefing === 'string' ? value.requiredBriefing : '') : undefined;
+  return purpose ? { purpose, employeeChatId: value.employeeChatId,
+    ...(requiredBriefing !== undefined ? { requiredBriefing } : {}) } : undefined;
 }
 
 function decodeReflection(value: unknown) {
@@ -228,11 +344,20 @@ export interface SqliteStoreOptions {
   brandId?: string;
 }
 
+export class ConversationWorkPendingError extends Error {
+  constructor() {
+    super('A conversation reply is pending; try clearing after it finishes.');
+    this.name = 'ConversationWorkPendingError';
+  }
+}
+
 export class SqliteStore {
   private db: Database;
   private dbPath: string;
   private sendLedger: SendLedger;
+  private webhookArchive: WebhookArchiveStore;
   private inboundJobLedger: InboundJobLedger;
+  private transportHealth: TransportHealthStore;
   private foldRepository: FoldRepository;
   private enterpriseMemory: EnterpriseMemoryStore;
   private entityGraph: EntityGraphStore;
@@ -244,6 +369,7 @@ export class SqliteStore {
   private metaTemplateStore: MetaTemplateStore;
   private crmStore: CrmStore;
   private fastDecisionStore: FastDecisionStore;
+  private idempotencyReceipts: IdempotencyReceiptStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
 
   constructor(options: SqliteStoreOptions = {}) {
@@ -259,7 +385,9 @@ export class SqliteStore {
     try {
       this.init();
       this.sendLedger = new SendLedger(this.db);
+      this.webhookArchive = new WebhookArchiveStore(this.db);
       this.inboundJobLedger = new InboundJobLedger(this.db);
+      this.transportHealth = new TransportHealthStore(this.db);
       this.foldRepository = new FoldRepository(this.db);
       this.enterpriseMemory = new EnterpriseMemoryStore(this.db);
       this.entityGraph = new EntityGraphStore(this.db);
@@ -271,6 +399,7 @@ export class SqliteStore {
       this.metaTemplateStore = new MetaTemplateStore(this.db);
       this.crmStore = new CrmStore(this.db, options.brandId);
       this.fastDecisionStore = new FastDecisionStore(this.db);
+      this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
       this.db.close();
@@ -298,6 +427,50 @@ export class SqliteStore {
           db.query(`UPDATE drafts SET executive = json_object('purpose', ?, 'employeeChatId', chat_id)
             WHERE executive IS NULL AND substr(id, 1, ?) = ?`).run(purpose, prefix.length, prefix);
         }
+      } },
+      // #415: held stand-down drafts carry why they are held and when they expire.
+      { version: 3, name: 'draft_hold_expiry', up: (db) => {
+        addColumnIfMissing(db, 'drafts', 'expires_at', 'expires_at INTEGER');
+        addColumnIfMissing(db, 'drafts', 'hold', 'hold TEXT');
+      } },
+      // #419: conversation lifecycle (status + assignment + first-response measurement),
+      // Existing chats start open/unassigned. Historical messages do not say
+      // whether the inbound was live or the outbound was a delivered reply.
+      { version: 4, name: 'conversation_lifecycle', up: (db) => {
+        addColumnIfMissing(db, 'chats', 'conversation_status', "conversation_status TEXT NOT NULL DEFAULT 'open'");
+        addColumnIfMissing(db, 'chats', 'assignee', 'assignee TEXT');
+        addColumnIfMissing(db, 'chats', 'status_changed_at', 'status_changed_at INTEGER');
+        addColumnIfMissing(db, 'chats', 'resolved_at', 'resolved_at INTEGER');
+        addColumnIfMissing(db, 'chats', 'reopened_at', 'reopened_at INTEGER');
+        addColumnIfMissing(db, 'chats', 'reopen_count', 'reopen_count INTEGER NOT NULL DEFAULT 0');
+        addColumnIfMissing(db, 'chats', 'lifecycle_version', 'lifecycle_version INTEGER NOT NULL DEFAULT 0');
+        addColumnIfMissing(db, 'chats', 'first_inbound_at', 'first_inbound_at INTEGER');
+        addColumnIfMissing(db, 'chats', 'first_response_at', 'first_response_at INTEGER');
+        addColumnIfMissing(db, 'chats', 'first_response_kind', 'first_response_kind TEXT');
+        addColumnIfMissing(db, 'chats', 'first_human_response_at', 'first_human_response_at INTEGER');
+        db.run(`
+          CREATE TABLE IF NOT EXISTS conversation_lifecycle_events (
+            id TEXT PRIMARY KEY,
+            chat_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            from_status TEXT,
+            to_status TEXT,
+            assignee TEXT,
+            actor TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+          );
+        `);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_chats_conversation_status ON chats(conversation_status, COALESCE(last_timestamp, 0) DESC);`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_chats_assignee ON chats(assignee);`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_lifecycle_events_chat ON conversation_lifecycle_events(chat_id, created_at DESC);`);
+      } },
+      // #320: a database whose baseline already ran keeps its drafts table, so the claim gate column
+      // has to arrive as its own step or every draft read and write fails on an upgraded install.
+      { version: 5, name: 'draft_claim_gate', up: (db) => {
+        addColumnIfMissing(db, 'drafts', 'claim_gate', 'claim_gate TEXT');
+      } },
+      { version: 6, name: 'native_choice_receipt', up: (db) => {
+        addColumnIfMissing(db, 'messages', 'native_choice_json', 'native_choice_json TEXT');
       } },
     ]);
   }
@@ -370,6 +543,7 @@ export class SqliteStore {
       );
     `);
     addColumnIfMissing(this.db, 'drafts', 'tool_call', 'tool_call TEXT');
+    addColumnIfMissing(this.db, 'drafts', 'claim_gate', 'claim_gate TEXT');
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_drafts_pending ON drafts(status, created_at DESC);`);
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_drafts_chat_status ON drafts(chat_id, status, created_at DESC);`);
 
@@ -463,10 +637,17 @@ export class SqliteStore {
 
   // --- Chats ---
   saveChat(chat: ChatSummary) {
+    // On update, lifecycle state belongs to the dedicated transition methods.
+    // A summary may carry an outdated snapshot of that state.
     const stmt = this.db.prepare(`
-      INSERT INTO chats (id, name, phone_number, unread_count, last_message, last_timestamp, is_group, agent_mode, avatar_url, group_policy)
+      INSERT INTO chats (id, name, phone_number, unread_count, last_message, last_timestamp, is_group, agent_mode, avatar_url, group_policy,
+        conversation_status, assignee, status_changed_at, resolved_at, reopened_at, reopen_count, lifecycle_version,
+        first_inbound_at, first_response_at, first_response_kind, first_human_response_at)
       VALUES ($id, $name, $phone_number, $unread_count, $last_message, $last_timestamp, $is_group, $agent_mode, $avatar_url,
-        COALESCE($group_policy, CASE WHEN $is_group = 1 THEN 'mentions_only' END))
+        COALESCE($group_policy, CASE WHEN $is_group = 1 THEN 'mentions_only' END),
+        COALESCE($conversation_status, 'open'), $assignee, $status_changed_at, $resolved_at, $reopened_at,
+        COALESCE($reopen_count, 0), COALESCE($lifecycle_version, 0),
+        $first_inbound_at, $first_response_at, $first_response_kind, $first_human_response_at)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
         phone_number = COALESCE(excluded.phone_number, chats.phone_number),
@@ -489,7 +670,18 @@ export class SqliteStore {
       $is_group: chat.isGroup ? 1 : 0,
       $agent_mode: chat.agentMode ?? 'autopilot',
       $avatar_url: chat.avatarUrl ?? null,
-      $group_policy: chat.groupPolicy ?? null
+      $group_policy: chat.groupPolicy ?? null,
+      $conversation_status: chat.conversationStatus ?? null,
+      $assignee: chat.assignee ?? null,
+      $status_changed_at: chat.statusChangedAt ?? null,
+      $resolved_at: chat.resolvedAt ?? null,
+      $reopened_at: chat.reopenedAt ?? null,
+      $reopen_count: chat.reopenCount ?? null,
+      $lifecycle_version: chat.lifecycleVersion ?? null,
+      $first_inbound_at: chat.firstInboundAt ?? null,
+      $first_response_at: chat.firstResponseAt ?? null,
+      $first_response_kind: chat.firstResponseKind ?? null,
+      $first_human_response_at: chat.firstHumanResponseAt ?? null
     });
   }
 
@@ -502,8 +694,253 @@ export class SqliteStore {
     return row === null ? undefined : decodeChat(row);
   }
 
-  listChats(): ChatSummary[] {
-    return this.db.query('SELECT * FROM chats ORDER BY COALESCE(last_timestamp, 0) DESC;').all().map(decodeChat);
+  listChats(filter: ChatListFilter = {}): ChatSummary[] {
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+    if (filter.status) {
+      clauses.push('conversation_status = ?');
+      params.push(filter.status);
+    }
+    if (filter.needsAttention) clauses.push("conversation_status IN ('open', 'pending')");
+    if (filter.assignee) {
+      clauses.push('assignee = ?');
+      params.push(filter.assignee);
+    }
+    if (filter.unassigned) clauses.push('assignee IS NULL');
+    const where = clauses.length > 0 ? ` WHERE ${clauses.join(' AND ')}` : '';
+    return this.db.query(`SELECT * FROM chats${where} ORDER BY COALESCE(last_timestamp, 0) DESC;`).all(...params).map(decodeChat);
+  }
+
+  // --- Conversation lifecycle (#419) ---
+
+  /** Runs fn atomically, joining the caller's transaction when one is already open. */
+  private withLifecycleTxn(fn: () => void): void {
+    if (this.db.inTransaction) {
+      fn();
+      return;
+    }
+    this.db.transaction(fn).immediate();
+  }
+
+  private recordLifecycleEvent(event: {
+    chatId: string;
+    kind: ConversationLifecycleEventKind;
+    fromStatus?: ConversationStatus;
+    toStatus?: ConversationStatus;
+    assignee?: string;
+    actor: ConversationLifecycleEvent['actor'];
+    createdAt: number;
+  }): void {
+    this.db.run(
+      `INSERT INTO conversation_lifecycle_events (id, chat_id, kind, from_status, to_status, assignee, actor, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
+      [crypto.randomUUID(), event.chatId, event.kind, event.fromStatus ?? null, event.toStatus ?? null,
+        event.assignee ?? null, event.actor, event.createdAt],
+    );
+  }
+
+  /**
+   * Validated status transition. Same-status writes are idempotent no-ops (no event, no
+   * version bump). Resolving stamps resolved_at; reopening a resolved chat stamps
+   * reopened_at and counts the reopen. Mode is never touched.
+   */
+  setConversationStatus(
+    chatId: string,
+    status: ConversationStatus,
+    actor: ConversationLifecycleEvent['actor'] = 'owner',
+    now = Date.now(),
+  ): SetConversationStatusResult {
+    let result: SetConversationStatusResult | undefined;
+    this.withLifecycleTxn(() => {
+      const chat = this.getChat(chatId);
+      if (!chat) {
+        result = { ok: false, reason: 'not_found' };
+        return;
+      }
+      const from = chat.conversationStatus ?? 'open';
+      if (from === status) {
+        result = { ok: true, chat, changed: false, reopened: false };
+        return;
+      }
+      if (!canTransitionConversation(from, status)) {
+        result = { ok: false, reason: 'invalid_transition', from, to: status };
+        return;
+      }
+      const reopened = from === 'resolved' && status === 'open';
+      this.db.run(
+        `UPDATE chats SET conversation_status = ?, status_changed_at = ?, lifecycle_version = lifecycle_version + 1,
+           resolved_at = CASE WHEN ? = 'resolved' THEN ? ELSE resolved_at END,
+           reopened_at = CASE WHEN ? THEN ? ELSE reopened_at END,
+           reopen_count = reopen_count + CASE WHEN ? THEN 1 ELSE 0 END
+         WHERE id = ?;`,
+        [status, now, status, now, reopened ? 1 : 0, now, reopened ? 1 : 0, chatId],
+      );
+      this.recordLifecycleEvent({
+        chatId, kind: reopened ? 'reopened' : 'status_changed', fromStatus: from, toStatus: status, actor, createdAt: now,
+      });
+      this.crmStore.enqueueWebhookEvent('conversation.status_changed', { chatId, status });
+      if (reopened) this.crmStore.enqueueWebhookEvent('conversation.reopened', { chatId, status });
+      result = { ok: true, chat: this.getChat(chatId) ?? chat, changed: true, reopened };
+    });
+    if (result === undefined) throw new Error('Lifecycle status transaction did not run');
+    return result;
+  }
+
+  /** Validated assignment: 'owner', a roster-shaped member id, or null to unassign. */
+  assignConversation(
+    chatId: string,
+    assignee: string | null,
+    actor: ConversationLifecycleEvent['actor'] = 'owner',
+    now = Date.now(),
+  ): AssignConversationResult {
+    if (assignee !== null && !isValidAssignee(assignee)) return { ok: false, reason: 'invalid_assignee' };
+    let result: AssignConversationResult | undefined;
+    this.withLifecycleTxn(() => {
+      const chat = this.getChat(chatId);
+      if (!chat) {
+        result = { ok: false, reason: 'not_found' };
+        return;
+      }
+      if ((chat.assignee ?? null) === assignee) {
+        result = { ok: true, chat, changed: false };
+        return;
+      }
+      this.db.run(
+        'UPDATE chats SET assignee = ?, lifecycle_version = lifecycle_version + 1 WHERE id = ?;',
+        [assignee, chatId],
+      );
+      this.recordLifecycleEvent({
+        chatId, kind: assignee === null ? 'unassigned' : 'assigned', assignee: assignee ?? undefined, actor, createdAt: now,
+      });
+      this.crmStore.enqueueWebhookEvent('conversation.assigned', { chatId, assignee });
+      result = { ok: true, chat: this.getChat(chatId) ?? chat, changed: true };
+    });
+    if (result === undefined) throw new Error('Lifecycle assignment transaction did not run');
+    return result;
+  }
+
+  /**
+   * Guarded reopen for inbound traffic on a resolved chat. The UPDATE re-checks the
+   * resolved status and the lifecycle version observed by the caller, so a concurrent
+   * re-close (which bumps the version) deterministically wins over a stale reopen.
+   */
+  reopenResolvedConversation(chatId: string, now: number, expectedVersion?: number, messageId?: string): boolean {
+    const chat = this.getChat(chatId);
+    if (!chat || chat.conversationStatus !== 'resolved') return false;
+    const guardVersion = expectedVersion ?? chat.lifecycleVersion ?? 0;
+    let reopened = false;
+    this.withLifecycleTxn(() => {
+      const res = this.db.run(
+        `UPDATE chats SET conversation_status = 'open', status_changed_at = ?, reopened_at = ?,
+           reopen_count = reopen_count + 1, lifecycle_version = lifecycle_version + 1
+         WHERE id = ? AND conversation_status = 'resolved' AND lifecycle_version = ?
+           AND (resolved_at IS NULL OR resolved_at <= ?);`,
+        [now, now, chatId, guardVersion, now],
+      );
+      reopened = res.changes > 0;
+      if (reopened) {
+        this.recordLifecycleEvent({
+          chatId, kind: 'reopened', fromStatus: 'resolved', toStatus: 'open', actor: 'inbound', createdAt: now,
+        });
+        this.crmStore.enqueueWebhookEvent('conversation.reopened', { chatId, messageId });
+      }
+    });
+    return reopened;
+  }
+
+  /**
+   * Atomically records the first observed live inbound. History and later arrivals
+   * do not rewrite the metric's baseline or its audit event.
+   */
+  claimFirstInbound(chatId: string, timestamp: number): boolean {
+    let claimed = false;
+    this.withLifecycleTxn(() => {
+      const res = this.db.run(
+        'UPDATE chats SET first_inbound_at = ? WHERE id = ? AND first_inbound_at IS NULL;',
+        [timestamp, chatId],
+      );
+      claimed = res.changes > 0;
+      if (claimed) {
+        this.recordLifecycleEvent({ chatId, kind: 'first_inbound', actor: 'inbound', createdAt: timestamp });
+      }
+    });
+    return claimed;
+  }
+
+  /**
+   * Claims the first conversational response to the first inbound. A response counts when
+   * an outbound text/voice message is delivered through the send-intent funnel at or after
+   * first_inbound_at: 'human' for owner sends (manual UI send or approved draft), 'agent'
+   * for autopilot/automation sends. Broadcasts, templates and reactions never claim.
+   * The first human response is claimed separately so human response time stays measurable
+   * even when the agent answered first.
+   */
+  recordFirstResponse(chatId: string, timestamp: number, kind: 'human' | 'agent'): { firstResponse: boolean; firstHumanResponse: boolean } {
+    let firstResponse = false;
+    let firstHumanResponse = false;
+    this.withLifecycleTxn(() => {
+      const res = this.db.run(
+        `UPDATE chats SET first_response_at = ?, first_response_kind = ?
+         WHERE id = ? AND first_response_at IS NULL AND first_inbound_at IS NOT NULL AND first_inbound_at <= ?;`,
+        [timestamp, kind, chatId, timestamp],
+      );
+      firstResponse = res.changes > 0;
+      if (firstResponse) {
+        this.recordLifecycleEvent({ chatId, kind: 'first_response', actor: kind === 'human' ? 'owner' : 'agent', createdAt: timestamp });
+      }
+      if (kind === 'human') {
+        const human = this.db.run(
+          `UPDATE chats SET first_human_response_at = ?
+           WHERE id = ? AND first_human_response_at IS NULL AND first_inbound_at IS NOT NULL AND first_inbound_at <= ?;`,
+          [timestamp, chatId, timestamp],
+        );
+        firstHumanResponse = human.changes > 0;
+        if (firstHumanResponse) {
+          this.recordLifecycleEvent({ chatId, kind: 'first_human_response', actor: 'owner', createdAt: timestamp });
+        }
+      }
+    });
+    return { firstResponse, firstHumanResponse };
+  }
+
+  listLifecycleEvents(chatId: string, limit = 50): ConversationLifecycleEvent[] {
+    const bounded = Math.max(1, Math.min(200, Math.floor(limit || 50)));
+    return this.db.query(
+      'SELECT * FROM conversation_lifecycle_events WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?;',
+    ).all(chatId, bounded).map(decodeLifecycleEvent);
+  }
+
+  getConversationMetrics(): ConversationMetrics {
+    const statusCounts: Record<ConversationStatus, number> = { open: 0, pending: 0, resolved: 0 };
+    const rows = this.db.query<{ conversation_status: string; c: number }, []>(
+      'SELECT conversation_status, COUNT(*) AS c FROM chats GROUP BY conversation_status;',
+    ).all();
+    for (const row of rows) {
+      const status = parseConversationStatus(row.conversation_status) ?? 'open';
+      statusCounts[status] += row.c;
+    }
+    const scalar = (sql: string): number => {
+      const row = this.db.query<{ c: number }, []>(sql).get();
+      return row?.c ?? 0;
+    };
+    const durations = (column: 'first_response_at' | 'first_human_response_at'): number[] =>
+      this.db.query<{ d: number }, []>(
+        `SELECT (${column} - first_inbound_at) AS d FROM chats
+         WHERE ${column} IS NOT NULL AND first_inbound_at IS NOT NULL AND ${column} >= first_inbound_at;`,
+      ).all().map((row) => row.d);
+    return {
+      totalChats: statusCounts.open + statusCounts.pending + statusCounts.resolved,
+      statusCounts,
+      needsAttention: statusCounts.open + statusCounts.pending,
+      unassignedNeedsAttention: scalar("SELECT COUNT(*) AS c FROM chats WHERE conversation_status IN ('open', 'pending') AND assignee IS NULL;"),
+      reopenedConversations: scalar('SELECT COUNT(*) AS c FROM chats WHERE reopen_count > 0;'),
+      totalReopens: scalar('SELECT COALESCE(SUM(reopen_count), 0) AS c FROM chats;'),
+      awaitingFirstResponse: scalar(
+        "SELECT COUNT(*) AS c FROM chats WHERE first_inbound_at IS NOT NULL AND first_response_at IS NULL AND conversation_status != 'resolved';",
+      ),
+      firstResponse: aggregateDurations(durations('first_response_at')),
+      firstHumanResponse: aggregateDurations(durations('first_human_response_at')),
+    };
   }
 
   setChatMode(id: string, mode: AgentMode) {
@@ -519,10 +956,13 @@ export class SqliteStore {
   }
 
   // --- Messages ---
-  saveMessage(msg: ChatMessage) {
-    if (!msg.text?.trim() && msg.type === 'text') return;
-    if (msg.text === '[رسالة]') return;
+  saveMessage(msg: ChatMessage, trackLifecycle = false): { reopened: boolean; firstInboundClaimed: boolean } {
+    if (!msg.text?.trim() && msg.type === 'text') return { reopened: false, firstInboundClaimed: false };
+    if (msg.text === '[رسالة]') return { reopened: false, firstInboundClaimed: false };
 
+    if (msg.nativeChoice !== undefined && (!isNativeChoiceReceipt(msg.nativeChoice) || !supportsNativeChoice(msg))) {
+      throw new TypeError('Invalid native choice receipt');
+    }
     const pendingKey = `${msg.chatId}::${msg.id}`;
     const previous = msg.isFromMe ? this.getMessage(msg.chatId, msg.id)?.status : undefined;
     const buffered = this.pendingStatuses.get(pendingKey);
@@ -534,10 +974,10 @@ export class SqliteStore {
     const stmt = this.db.prepare(`
       INSERT INTO messages (
         id, chat_id, sender, sender_name, text, timestamp, is_from_me,
-        type, reply_to_id, quoted_json, reactions_json, transcription, status
+        type, reply_to_id, quoted_json, reactions_json, transcription, status, native_choice_json
       ) VALUES (
         $id, $chat_id, $sender, $sender_name, $text, $timestamp, $is_from_me,
-        $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status
+        $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $native_choice_json
       )
       ON CONFLICT(id) DO UPDATE SET
         reactions_json = excluded.reactions_json,
@@ -558,7 +998,8 @@ export class SqliteStore {
       $quoted_json: msg.quotedMessage ? JSON.stringify(msg.quotedMessage) : null,
       $reactions_json: msg.reactions && msg.reactions.length > 0 ? JSON.stringify(msg.reactions) : null,
       $transcription: msg.transcription ?? null,
-      $status: messageStatus ?? null
+      $status: messageStatus ?? null,
+      $native_choice_json: msg.nativeChoice ? JSON.stringify(msg.nativeChoice) : null,
     });
 
     // Automatically update or create chat summary
@@ -582,6 +1023,12 @@ export class SqliteStore {
       lastMessage: msg.text || (msg.type === 'audio' ? '🎵 [رسالة صوتية]' : `[${msg.type}]`),
       lastTimestamp: msg.timestamp
     });
+
+    if (!trackLifecycle || msg.isFromMe) return { reopened: false, firstInboundClaimed: false };
+    // The live inbound wrapper commits the message, lifecycle audit, webhook and job together.
+    const firstInboundClaimed = this.claimFirstInbound(msg.chatId, msg.timestamp);
+    const reopened = this.reopenResolvedConversation(msg.chatId, msg.timestamp, undefined, msg.id);
+    return { reopened, firstInboundClaimed };
   }
 
   updateMessageStatus(chatId: string, messageId: string, status: NonNullable<ChatMessage['status']>): ChatMessage['status'] | undefined {
@@ -784,12 +1231,15 @@ export class SqliteStore {
   // --- Drafts ---
   saveDraft(draft: AgentDraft) {
     const stmt = this.db.prepare(`
-      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive)
-      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive)
+      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate)
+      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate)
       ON CONFLICT(id) DO UPDATE SET
         proposed_reply = excluded.proposed_reply,
         status = excluded.status,
-        tool_call = excluded.tool_call;
+        tool_call = excluded.tool_call,
+        expires_at = excluded.expires_at,
+        hold = excluded.hold,
+        claim_gate = excluded.claim_gate;
     `);
 
     stmt.run({
@@ -803,7 +1253,10 @@ export class SqliteStore {
       $status: draft.status,
       $created_at: draft.createdAt,
       $tool_call: draft.toolCall ? JSON.stringify(draft.toolCall) : null,
-      $executive: draft.executive ? JSON.stringify(draft.executive) : null
+      $executive: draft.executive ? JSON.stringify(draft.executive) : null,
+      $expires_at: draft.expiresAt ?? null,
+      $hold: draft.hold ? JSON.stringify(draft.hold) : null,
+      $claim_gate: draft.claimGate ? JSON.stringify(draft.claimGate) : null
     });
   }
 
@@ -812,7 +1265,38 @@ export class SqliteStore {
     return row === null ? undefined : decodeDraft(row);
   }
 
+  /** #415: expire due held drafts; idempotent, returns the ids expired by this call. */
+  expirePendingDrafts(now: number = Date.now()): string[] {
+    const rows = this.db.query('SELECT id FROM drafts WHERE status = "pending" AND expires_at IS NOT NULL AND expires_at <= ?;').all(now);
+    const ids = rows.map((row) => textColumn(sqliteRow(row), 'id'));
+    if (ids.length > 0) {
+      this.db.run('UPDATE drafts SET status = "expired" WHERE status = "pending" AND expires_at IS NOT NULL AND expires_at <= ?;', [now]);
+    }
+    return ids;
+  }
+
+  /** #415: annotate a still-pending draft as held; a decided draft is never re-held. */
+  setDraftHold(id: string, hold: AgentDraft['hold'], expiresAt?: number): AgentDraft | undefined {
+    if (!hold) return undefined;
+    const changed = this.db.prepare(
+      'UPDATE drafts SET hold = ?, expires_at = ? WHERE id = ? AND status = "pending";'
+    ).run(JSON.stringify(hold), expiresAt ?? null, id);
+    return changed.changes === 1 ? this.getDraft(id) : undefined;
+  }
+
+  /** #415: a newer turn or an owner send supersedes earlier held drafts for the chat. */
+  expireHeldDraftsForChat(chatId: string, exceptId?: string, createdThrough = Number.MAX_SAFE_INTEGER): string[] {
+    const rows = this.db.query(`
+      UPDATE drafts SET status = 'expired'
+      WHERE status = 'pending' AND hold IS NOT NULL AND chat_id = ?
+        AND created_at <= ? AND (? IS NULL OR id != ?)
+      RETURNING id;
+    `).all(chatId, createdThrough, exceptId ?? null, exceptId ?? null);
+    return rows.map((row) => textColumn(sqliteRow(row), 'id'));
+  }
+
   getPendingDrafts(chatId?: string): AgentDraft[] {
+    this.expirePendingDrafts();
     const rows = chatId
       ? this.db.query('SELECT * FROM drafts WHERE status = "pending" AND chat_id = ? ORDER BY created_at DESC;').all(chatId)
       : this.db.query('SELECT * FROM drafts WHERE status = "pending" ORDER BY created_at DESC;').all();
@@ -820,6 +1304,8 @@ export class SqliteStore {
   }
 
   updateDraftStatus(id: string, status: AgentDraft['status'], newReply?: string): AgentDraft | undefined {
+    // An expired draft is terminal: later transitions never revive or rewrite it.
+    if (this.getDraft(id)?.status === 'expired') return this.getDraft(id);
     if (newReply) {
       this.db.run('UPDATE drafts SET status = ?, proposed_reply = ? WHERE id = ?;', [status, newReply, id]);
     } else {
@@ -1002,12 +1488,35 @@ export class SqliteStore {
     return this.experienceLedger;
   }
 
+  createOwnerAgenda(brand: string, isKnownContact: (chatId: string) => boolean): OwnerAgenda {
+    return new OwnerAgenda(this.db, brand, isKnownContact);
+  }
+
   getSendLedger(): SendLedger {
     return this.sendLedger;
   }
 
+  getWebhookArchive(): WebhookArchiveStore {
+    return this.webhookArchive;
+  }
+
   getInboundJobLedger(): InboundJobLedger {
     return this.inboundJobLedger;
+  }
+
+  getTransportHealthStore(): TransportHealthStore {
+    return this.transportHealth;
+  }
+
+  /**
+   * #451: a real liveness probe — an actual round-trip query plus the
+   * recorded schema versions. Throws when the database cannot answer; the
+   * caller classifies the failure. A database that answers but records no
+   * schema version was never migrated by this app.
+   */
+  probeDatabase(): { schemaVersions: SchemaVersion[] } {
+    this.db.query('SELECT 1').get();
+    return { schemaVersions: readSchemaVersions(this.db) };
   }
 
   getBroadcastStore(): BroadcastStore {
@@ -1027,6 +1536,10 @@ export class SqliteStore {
     return this.fastDecisionStore;
   }
 
+  getIdempotencyReceipts(): IdempotencyReceiptStore {
+    return this.idempotencyReceipts;
+  }
+
   /** Read-side handle for the durable inbound work ledger. */
   get inboundJobs(): InboundJobLedger {
     return this.inboundJobLedger;
@@ -1042,17 +1555,17 @@ export class SqliteStore {
     msg: ChatMessage,
     options: InboundMessageOptions,
     now = Date.now()
-  ): { message?: ChatMessage; job?: InboundJob; created: boolean; isNew: boolean } {
+  ): { message?: ChatMessage; job?: InboundJob; created: boolean; isNew: boolean; reopened: boolean; firstInboundClaimed: boolean } {
     const persist = () => {
       // A replayed delivery must not re-run saveMessage (it would bump the
       // chat unread counter and broadcast state the original delivery set).
       const existing = this.getMessage(msg.chatId, msg.id);
-      if (!existing) this.saveMessage(msg);
+      const lifecycle = existing ? { reopened: false, firstInboundClaimed: false } : this.saveMessage(msg, options.trackLifecycle === true && msg.nativeChoice === undefined);
       const message = this.getMessage(msg.chatId, msg.id);
-      if (!message) return { message: undefined, created: false, isNew: false };
-      if (!options.createJob) return { message, created: false, isNew: !existing };
+      if (!message) return { message: undefined, created: false, isNew: false, ...lifecycle };
+      if (!options.createJob || message.nativeChoice) return { message, created: false, isNew: !existing, ...lifecycle };
       const { job, created } = this.inboundJobLedger.createJobInTransaction(message, now, options.provenance);
-      return { message, job, created, isNew: !existing };
+      return { message, job, created, isNew: !existing, ...lifecycle };
     };
     // Older Bun type declarations omit the return value of immediate().
     let result: ReturnType<typeof persist> | undefined;
@@ -1067,11 +1580,19 @@ export class SqliteStore {
     this.db.close();
   }
 
+  private deleteAgendaReservations(chatId?: string): boolean {
+    if (!this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agenda_reservations'").get()) return false;
+    if (chatId === undefined) this.db.run('DELETE FROM agenda_reservations');
+    else this.db.run('DELETE FROM agenda_reservations WHERE contact_id=?', [chatId]);
+    return true;
+  }
+
   /**
    * Deletes a single chat and all associated data (messages, folds, drafts, dossier, memories, intents)
    */
   deleteChat(chatId: string): boolean {
     const transaction = this.db.transaction(() => {
+      this.deleteAgendaReservations(chatId);
       this.db.prepare('DELETE FROM messages WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_folds WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM drafts WHERE chat_id = ?').run(chatId);
@@ -1079,6 +1600,7 @@ export class SqliteStore {
       this.db.prepare('DELETE FROM contact_memories WHERE jid = ?').run(chatId);
       this.db.prepare('DELETE FROM learning_reflections WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM send_intents WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
       const res = this.db.prepare('DELETE FROM chats WHERE id = ?').run(chatId);
       return res.changes > 0;
     });
@@ -1106,6 +1628,7 @@ export class SqliteStore {
         ['contact_dossiers', 'chat_id'], ['contact_memories', 'jid'], ['learning_reflections', 'chat_id'],
         ['chat_pre_resolved_context', 'chat_id'], ['predictive_scores', 'chat_id'],
         ['experience_trajectories', 'chat_id'], ['crm_contact_tags', 'chat_id'], ['broadcast_opt_outs', 'chat_id'],
+        ['conversation_lifecycle_events', 'chat_id'],
       ];
       for (const [table, column] of moves) {
         if (!tables.has(table)) continue;
@@ -1123,13 +1646,34 @@ export class SqliteStore {
       const name = fromName && !/^\+?\d+$/.test(fromName) && (!toName || /^\+?\d+$/.test(toName)) ? fromName : toName;
       const fromTs = typeof from.last_timestamp === 'number' ? from.last_timestamp : 0;
       const toTs = typeof to.last_timestamp === 'number' ? to.last_timestamp : 0;
+      // #419: the merged thread keeps the most-attentive lifecycle state and the earliest
+      // first-inbound/first-response measurements from either side.
+      const fromChat = decodeChat(from);
+      const toChat = decodeChat(to);
+      const mergedStatus = mostAttentiveStatus(fromChat.conversationStatus ?? 'open', toChat.conversationStatus ?? 'open');
+      const earlierResponse = [fromChat, toChat]
+        .filter((c) => c.firstResponseAt !== undefined)
+        .toSorted((a, b) => (a.firstResponseAt ?? 0) - (b.firstResponseAt ?? 0))[0];
       this.db.prepare(`
         UPDATE chats SET name = ?, unread_count = COALESCE(unread_count, 0) + ?,
-          last_message = ?, last_timestamp = ?, agent_mode = COALESCE(?, agent_mode), avatar_url = COALESCE(avatar_url, ?)
+          last_message = ?, last_timestamp = ?, agent_mode = COALESCE(?, agent_mode), avatar_url = COALESCE(avatar_url, ?),
+          conversation_status = ?, assignee = COALESCE(assignee, ?),
+          status_changed_at = ?, resolved_at = ?, reopened_at = ?,
+          reopen_count = COALESCE(reopen_count, 0) + ?, lifecycle_version = lifecycle_version + 1,
+          first_inbound_at = ?, first_response_at = ?, first_response_kind = ?, first_human_response_at = ?
         WHERE id = ?
       `).run(name, typeof from.unread_count === 'number' ? from.unread_count : 0,
         lastMessageOf(toTs >= fromTs ? to : from), Math.max(fromTs, toTs),
-        typeof from.agent_mode === 'string' ? from.agent_mode : null, typeof from.avatar_url === 'string' ? from.avatar_url : null, toId);
+        typeof from.agent_mode === 'string' ? from.agent_mode : null, typeof from.avatar_url === 'string' ? from.avatar_url : null,
+        mergedStatus, fromChat.assignee ?? null,
+        maxDefined(fromChat.statusChangedAt, toChat.statusChangedAt),
+        mergedStatus === 'resolved' ? maxDefined(fromChat.resolvedAt, toChat.resolvedAt) : (toChat.resolvedAt ?? fromChat.resolvedAt ?? null),
+        maxDefined(fromChat.reopenedAt, toChat.reopenedAt),
+        fromChat.reopenCount ?? 0,
+        minDefined(fromChat.firstInboundAt, toChat.firstInboundAt),
+        earlierResponse?.firstResponseAt ?? null, earlierResponse?.firstResponseKind ?? null,
+        minDefined(fromChat.firstHumanResponseAt, toChat.firstHumanResponseAt),
+        toId);
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(fromId);
       return true;
     });
@@ -1140,26 +1684,46 @@ export class SqliteStore {
    * Clears messages and folds for a chat without removing the contact dossier or chat entry
    */
   clearChatMessages(chatId: string): boolean {
+    let cleared = false;
     const transaction = this.db.transaction(() => {
+      if (this.db.query("SELECT 1 FROM inbound_jobs WHERE chat_id = ? AND state IN ('pending', 'claimed') LIMIT 1").get(chatId)) {
+        throw new ConversationWorkPendingError();
+      }
       this.db.prepare('DELETE FROM messages WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_folds WHERE chat_id = ?').run(chatId);
-      this.db.prepare('UPDATE chats SET last_message = \'\', last_timestamp = ?, unread_count = 0 WHERE id = ?').run(Date.now(), chatId);
-      return true;
+      // #419: a cleared thread starts a fresh lifecycle measurement; mode and assignee stay.
+      this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
+      this.db.prepare(
+        `UPDATE chats SET last_message = '', last_timestamp = ?, unread_count = 0,
+           conversation_status = 'open', status_changed_at = NULL, resolved_at = NULL, reopened_at = NULL,
+           reopen_count = 0, lifecycle_version = lifecycle_version + 1,
+           first_inbound_at = NULL, first_response_at = NULL, first_response_kind = NULL, first_human_response_at = NULL
+         WHERE id = ?`,
+      ).run(Date.now(), chatId);
+      cleared = true;
     });
-    return transaction();
+    transaction.immediate();
+    return cleared;
   }
 
   /**
    * Purges all chats, messages, and conversation folds
    */
   clearAllChats(): { deletedChats: number; deletedMessages: number } {
+    let result: { deletedChats: number; deletedMessages: number } | undefined;
     const transaction = this.db.transaction(() => {
+      if (this.db.query("SELECT 1 FROM inbound_jobs WHERE state IN ('pending', 'claimed') LIMIT 1").get()) {
+        throw new ConversationWorkPendingError();
+      }
       const msgRes = this.db.prepare('DELETE FROM messages').run();
       this.db.prepare('DELETE FROM conversation_folds').run();
+      this.db.prepare('DELETE FROM conversation_lifecycle_events').run();
       const chatRes = this.db.prepare('DELETE FROM chats').run();
-      return { deletedChats: chatRes.changes, deletedMessages: msgRes.changes };
+      result = { deletedChats: chatRes.changes, deletedMessages: msgRes.changes };
     });
-    return transaction();
+    transaction.immediate();
+    if (!result) throw new Error('Conversation purge transaction did not run');
+    return result;
   }
 
   /**
@@ -1263,6 +1827,16 @@ export class SqliteStore {
     }
   }
 
+  /** #452: per-table byte sizes (dbstat, indexes folded in) with row counts and freelist share. */
+  getTableSizeBreakdown(): StorageSizes {
+    return collectStorageSizes(this.db);
+  }
+
+  /** #452: one batched retention sweep over the operational ledgers. */
+  runRetentionSweep(policy: ResolvedRetentionPolicy, options: RetentionSweepOptions = {}): RetentionSweepReport {
+    return runRetentionSweepOnDb(this.db, policy, options);
+  }
+
   /**
    * Wipes all persisted application tables and reclaims disk space
    */
@@ -1281,6 +1855,7 @@ export class SqliteStore {
     ];
 
     const transaction = this.db.transaction(() => {
+      if (this.deleteAgendaReservations()) clearedTables.push('agenda_reservations');
       this.db.prepare('DELETE FROM messages;').run();
       this.db.prepare('DELETE FROM conversation_folds;').run();
       this.db.prepare('DELETE FROM drafts;').run();

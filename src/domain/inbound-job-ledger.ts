@@ -3,6 +3,12 @@ import { randomUUID } from 'node:crypto';
 import type { ChatMessage, QuotedMessageInfo } from './types';
 import { isRecord, isStringArray, readChoice, sqliteTransaction, readSqliteRow, readSqliteText, readSqliteNumber, readNullableSqliteNumber, readNullableSqliteText } from './sqlite-values';
 import { runMigrations } from '../persistence/sqlite/migrations';
+import {
+  classifyFailure,
+  INBOUND_JOB_RETRY_LADDER_MS,
+  MAX_INBOUND_JOB_ATTEMPTS,
+  nextRetryDelayMs,
+} from './failure-classification';
 
 export type MetaReplyContext = 'standalone' | 'quoted' | 'unknown';
 
@@ -21,6 +27,7 @@ export interface MetaInboundProvenance {
 
 export interface InboundMessageOptions {
   createJob: boolean;
+  trackLifecycle?: boolean;
   /** Set by the verified Meta callback; never accept it from a message or API request. */
   provenance?: MetaInboundProvenance;
 }
@@ -218,7 +225,16 @@ export interface FailAttemptOptions {
  */
 export class InboundJobLedger {
   constructor(private db: Database) {
-    runMigrations(this.db, 'memory.inbound_jobs', [{ version: 1, name: 'baseline', up: () => this.init() }]);
+    runMigrations(this.db, 'memory.inbound_jobs', [
+      { version: 1, name: 'baseline', up: () => this.init() },
+      { version: 2, name: 'durable_ingress_order', up: () => this.db.exec(`
+        ALTER TABLE inbound_jobs ADD COLUMN ingress_sequence INTEGER NOT NULL DEFAULT 0;
+        UPDATE inbound_jobs SET ingress_sequence = rowid;
+        CREATE INDEX idx_inbound_jobs_chat_ingress ON inbound_jobs(chat_id, ingress_sequence);
+        CREATE TABLE inbound_job_clock (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), value INTEGER NOT NULL);
+        INSERT INTO inbound_job_clock (singleton, value) SELECT 1, coalesce(max(ingress_sequence), 0) FROM inbound_jobs;
+      `) }
+    ]);
   }
 
   private init() {
@@ -285,6 +301,20 @@ export class InboundJobLedger {
     };
   }
 
+  latestIngress(chatId: string): number {
+    return this.db.query<{ ingress_sequence: number }, [string]>(`
+      SELECT ingress_sequence FROM inbound_jobs WHERE chat_id=? ORDER BY ingress_sequence DESC LIMIT 1
+    `).get(chatId)?.ingress_sequence ?? 0;
+  }
+
+  answeredIngress(chatId: string, messageIds: readonly string[]): number {
+    const query = this.db.query<{ ingress_sequence: number }, [string, string]>(
+      'SELECT ingress_sequence FROM inbound_jobs WHERE chat_id=? AND id=?',
+    );
+    return messageIds.reduce((latest, id) => Math.max(latest,
+      query.get(chatId, InboundJobLedger.jobIdFor(chatId, id))?.ingress_sequence ?? 0), 0);
+  }
+
   /** Stable job identity for an inbound event: one job per message, ever. */
   static jobIdFor(chatId: string, messageId: string): string {
     return `${chatId}:${messageId}`;
@@ -310,12 +340,16 @@ export class InboundJobLedger {
     const id = InboundJobLedger.jobIdFor(message.chatId, message.id);
     const existing = this.getJob(id);
     if (existing) return { job: existing, created: false };
+    const clock = this.db.query<{ value: number }, []>(
+      'UPDATE inbound_job_clock SET value=value+1 WHERE singleton=1 RETURNING value'
+    ).get();
+    if (!clock || !Number.isSafeInteger(clock.value)) throw new Error('Inbound admission sequence unavailable');
     this.db.prepare(`
       INSERT INTO inbound_jobs (
-        id, chat_id, message_id, payload_json, state, next_attempt_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)
+        id, chat_id, message_id, payload_json, state, next_attempt_at, created_at, updated_at, ingress_sequence
+      ) VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?)
     `).run(id, message.chatId, message.id,
-      JSON.stringify({ ...message, provenance: readMetaProvenance(provenance, message) }), now, now);
+      JSON.stringify({ ...message, provenance: readMetaProvenance(provenance, message) }), now, now, clock.value);
     this.event(id, undefined, 'pending', 'job_created', now);
     const createdJob = this.getJob(id);
     if (!createdJob) throw new Error(`Failed to load created inbound job ${id}`);
@@ -350,20 +384,63 @@ export class InboundJobLedger {
     });
   }
 
-  failAttempt(id: string, error: string, now = Date.now(), options: FailAttemptOptions = { maxAttempts: 3, retryDelayMs: 5_000 }): InboundJob | undefined {
+  /**
+   * Classified retry (issue #450): permanent failures (schema/validation/
+   * identity) fail terminally at once; transient failures climb the
+   * 30s/2m/10m/30m ladder to max 5 attempts instead of the old flat 3x5s,
+   * so a two-minute outage no longer exhausts a customer's message.
+   * Explicit options still cap attempts / override the delay (test seams).
+   */
+  failAttempt(id: string, error: string, now = Date.now(), options: Partial<FailAttemptOptions> = {}): InboundJob | undefined {
     return this.atomic(() => {
       const job = this.getJob(id);
       if (!job || job.state !== 'claimed') return undefined;
-      const willRetry = job.attemptCount < options.maxAttempts;
+      const maxAttempts = options.maxAttempts ?? MAX_INBOUND_JOB_ATTEMPTS;
+      const permanent = classifyFailure(error) === 'permanent';
+      const willRetry = !permanent && job.attemptCount < maxAttempts;
+      const delay = options.retryDelayMs ?? nextRetryDelayMs(INBOUND_JOB_RETRY_LADDER_MS, job.attemptCount) ?? 0;
       const nextState: InboundJobState = willRetry ? 'pending' : 'failed';
       const changed = this.db.prepare(`
         UPDATE inbound_jobs SET state=?, next_attempt_at=?, lease_expires_at=NULL, lease_owner=NULL,
         last_error=?, updated_at=? WHERE id=? AND state='claimed'
-      `).run(nextState, willRetry ? now + options.retryDelayMs : 0, error, now, id);
+      `).run(nextState, willRetry ? now + delay : 0, error, now, id);
       if (changed.changes !== 1) return undefined;
-      this.event(id, 'claimed', nextState, willRetry ? 'attempt_failed' : 'attempts_exhausted', now);
+      this.event(id, 'claimed', nextState,
+        willRetry ? 'attempt_failed' : permanent ? 'permanent_failure' : 'attempts_exhausted', now);
       return this.getJob(id);
     });
+  }
+
+  /** Operator requeue: a failed job re-enters pending with a fresh attempt budget. */
+  requeue(id: string, now = Date.now()): InboundJob | undefined {
+    return this.atomic(() => {
+      const job = this.getJob(id);
+      if (!job || job.state !== 'failed') return undefined;
+      const changed = this.db.prepare(`
+        UPDATE inbound_jobs SET state='pending', attempt_count=0, next_attempt_at=?,
+        lease_expires_at=NULL, lease_owner=NULL, last_error=NULL, updated_at=?
+        WHERE id=? AND state='failed'
+      `).run(now, now, id);
+      if (changed.changes !== 1) return undefined;
+      this.event(id, 'failed', 'pending', 'requeued', now);
+      return this.getJob(id);
+    });
+  }
+
+  /** Terminally failed jobs awaiting operator action (dead-letter alert input). */
+  failedCount(): number {
+    const row = this.db.prepare<unknown, []>(
+      `SELECT COUNT(*) AS c FROM inbound_jobs WHERE state='failed'`
+    ).get();
+    return readSqliteNumber(readSqliteRow(row), 'c');
+  }
+
+  listByState(state: InboundJobState, limit = 50): InboundJob[] {
+    const bounded = Math.max(1, Math.min(200, Math.floor(limit) || 50));
+    const rows = this.db.prepare<unknown, [string, number]>(`
+      SELECT * FROM inbound_jobs WHERE state=? ORDER BY updated_at DESC LIMIT ?
+    `).all(state, bounded);
+    return rows.map((r) => this.rowToJob(r));
   }
 
   /** Returns expired claims to pending; the owner process is presumed dead. */
@@ -382,6 +459,27 @@ export class InboundJobLedger {
       }
       return rows.length;
     });
+  }
+
+  /**
+   * #451: read-only backlog summary for readiness. A pending job's age runs
+   * from its creation; a claimed job is being worked, so it is counted but
+   * does not age the backlog (its lease expiry returns it to pending).
+   */
+  getPendingSummary(now = Date.now()): { pendingCount: number; claimedCount: number; oldestPendingAgeMs: number } {
+    const row = readSqliteRow(this.db.prepare(`
+      SELECT
+        COALESCE(SUM(CASE WHEN state = 'pending' THEN 1 ELSE 0 END), 0) AS pending_count,
+        COALESCE(SUM(CASE WHEN state = 'claimed' THEN 1 ELSE 0 END), 0) AS claimed_count,
+        MIN(CASE WHEN state = 'pending' THEN created_at END) AS oldest_pending_at
+      FROM inbound_jobs
+    `).get());
+    const oldest = readNullableSqliteNumber(row, 'oldest_pending_at');
+    return {
+      pendingCount: readSqliteNumber(row, 'pending_count'),
+      claimedCount: readSqliteNumber(row, 'claimed_count'),
+      oldestPendingAgeMs: oldest === null ? 0 : Math.max(0, now - oldest),
+    };
   }
 
   due(now = Date.now(), limit = 100): InboundJob[] {

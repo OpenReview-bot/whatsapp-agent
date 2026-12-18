@@ -1,4 +1,5 @@
 import { isRecord } from './response-validation';
+import { escapeUntrustedTagBreakout } from './context-tiers';
 
 import type { GeminiClient } from './gemini-client';
 import type { FoldSummarizer } from '../domain/context-fold-engine';
@@ -13,10 +14,12 @@ export function createGeminiFoldSummarizer(client: Pick<GeminiClient, 'generateC
       ? (request.messages ?? []).map(message => ({
           id: message.id,
           sender: message.isFromMe ? 'owner' : 'contact',
-          text: (message.transcription || message.text).slice(0, 2000)
+          // #444: escape breakouts so the summarizer cannot echo wrapper
+          // tokens into a fold summary that is later re-embedded.
+          text: escapeUntrustedTagBreakout((message.transcription || message.text).slice(0, 2000))
         }))
       : (request.folds ?? []).map(fold => ({
-          id: fold.id, topic: fold.topic, summary: fold.summary.slice(0, 2500)
+          id: fold.id, topic: escapeUntrustedTagBreakout(fold.topic), summary: escapeUntrustedTagBreakout(fold.summary.slice(0, 2500))
         }));
     const source = JSON.stringify(input).slice(0, 32_000);
     const generate = (maxOutputTokens: number) => client.generateContent(

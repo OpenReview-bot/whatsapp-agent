@@ -11,6 +11,7 @@ export type SSEEventType =
   | 'draft_updated'
   | 'chat_updated'
   | 'message_reaction'
+  | 'inbound_archive_alert'
   | 'dossier_updated'
   | 'chat_deleted'
   | 'messages_cleared'
@@ -19,7 +20,11 @@ export type SSEEventType =
   | 'broadcast_recipient_updated'
   | 'template_status_updated'
   | 'template_quality_updated'
-  | 'security_alert';
+  | 'retention_sweep'
+  | 'security_alert'
+  | 'transport_alert'
+  | 'transport_alert_resolved'
+  | 'automation_standdown';
 
 export interface SSEMessage {
   event: SSEEventType;
