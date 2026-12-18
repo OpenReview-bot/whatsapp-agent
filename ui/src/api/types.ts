@@ -38,7 +38,7 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isFromMe: boolean;
-  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other';
+  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
   mediaUrl?: string;
   transcription?: string;
   replyToId?: string;
@@ -342,6 +342,26 @@ export interface VoiceProfile {
   enabled: boolean;
 }
 
+export interface CallRecord {
+  callId: string;
+  chatId: string;
+  callerJid: string;
+  direction: 'inbound';
+  isVideo: boolean;
+  isGroup: boolean;
+  status: 'offered' | 'accepted' | 'rejected' | 'timeout' | 'terminated';
+  offeredAt: number;
+  updatedAt: number;
+  acceptedAt?: number;
+  endedAt?: number;
+  rejectOutcome: 'not_attempted' | 'rejected_by_agent' | 'rejected_by_owner_device' | 'failed';
+  rejectError?: string;
+  fallbackOutcome: 'pending' | 'sent' | 'suppressed' | 'failed';
+  fallbackReason?: string;
+  fallbackIntentId?: string;
+  fallbackAt?: number;
+}
+
 export interface ModeratorPersona {
   name: string;
   language: string;
@@ -358,6 +378,9 @@ export interface ModeratorPersona {
   voiceProfiles?: VoiceProfile[];
   disclosure?: DisclosurePolicy;
   reactions?: 'on' | 'off';
+  callAutoReject?: boolean;
+  callFallbackText?: string;
+  callFallbackCooldownMinutes?: number;
 }
 
 export interface DisclosurePolicy {

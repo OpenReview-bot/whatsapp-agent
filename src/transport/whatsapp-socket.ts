@@ -26,6 +26,7 @@ import { resolveDataPath } from '../domain/data-dir';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
 import { canonicalizeParticipantJid, samePhoneIdentity } from '../crm/phone';
+import { callerPnJid, normalizeCallEvent, type NormalizedCallEvent } from './call-events';
 
 const VALID_PINO_LEVELS = new Set(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']);
 
@@ -116,6 +117,8 @@ export const MAX_QR_CYCLES = 20;
 export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpdate' | 'requestPairingCode' | 'end'> & {
   /** #331: optional so a provider without read receipts (and a test fake) can leave it out. */
   readMessages?: (keys: Array<{ remoteJid: string; id: string; fromMe?: boolean }>) => Promise<void>;
+  /** #500: optional like readMessages; rejectCall fails honestly when a port leaves it out. */
+  rejectCall?: (callId: string, callFrom: string) => Promise<void>;
   ev: Pick<WASocket['ev'], 'on' | 'removeAllListeners'>;
   authState: { creds: Pick<AuthenticationState['creds'], 'registered'> };
   user?: Pick<NonNullable<WASocket['user']>, 'id' | 'lid' | 'name'>;
@@ -147,6 +150,8 @@ export type WhatsAppSocketOptions = {
   onTeamProviderMessage?: (event: TeamProviderMessage) => void;
   onReaction?: (reaction: WhatsAppReactionEvent) => void;
   onMessageStatus?: (event: WhatsAppMessageStatusEvent) => void;
+  /** #500: normalized inbound call events with canonical chat ids. */
+  onCall?: (event: NormalizedCallEvent) => void;
   /**
    * Normalization drops that used to vanish silently (undecryptable/stub
    * bodies, unresolved LIDs, unsupported types, parse exceptions). The
@@ -263,6 +268,7 @@ export class WhatsAppSocketClient {
   private onReactionCallback?: (reaction: WhatsAppReactionEvent) => void;
   private onDroppedMessageCallback?: WhatsAppSocketOptions['onDroppedMessage'];
   private onMessageStatusCallback?: (event: WhatsAppMessageStatusEvent) => void;
+  private onCallCallback?: (event: NormalizedCallEvent) => void;
   // WA-016: every insertion path into these caches enforces the bound (FIFO eviction).
   private static readonly MAX_RAW_MESSAGES = 500;
   private static readonly MAX_TRANSPORT_JIDS = 1000;
@@ -372,6 +378,7 @@ export class WhatsAppSocketClient {
     this.onReactionCallback = options.onReaction;
     this.onDroppedMessageCallback = options.onDroppedMessage;
     this.onMessageStatusCallback = options.onMessageStatus;
+    this.onCallCallback = options.onCall;
     this.loadSocket = options.socketFactory
       ? prepareSocket(options.authStateFactory ?? useMultiFileAuthState, options.socketFactory)
       : prepareSocket(options.authStateFactory ?? useMultiFileAuthState, makeWASocket);
@@ -853,6 +860,30 @@ export class WhatsAppSocketClient {
         }
       });
 
+      // #500: inbound calls. Each payload is normalized and canonicalized
+      // (LID callers resolve through callerPn/mappings like messages do);
+      // malformed payloads are dropped with a log line, never a crash, and
+      // never reach the handler — fail closed means no reject without a
+      // well-formed offer id and caller.
+      sock.ev.on('call', async (events) => {
+        if (generation !== this.socketGeneration) return;
+        if (!Array.isArray(events)) return;
+        for (const raw of events) {
+          try {
+            const normalized = normalizeCallEvent(raw);
+            if (!normalized) {
+              logEvent('warn', 'whatsapp_call_event_malformed');
+              continue;
+            }
+            const chatId = await this.canonicalizeJid(normalized.chatId, callerPnJid(normalized.callerPn));
+            if (generation !== this.socketGeneration || this.sock !== sock) return;
+            this.onCallCallback?.({ ...normalized, chatId });
+          } catch (error) {
+            logEvent('warn', 'whatsapp_call_event_failed', { error: describeErrorDetail(error) });
+          }
+        }
+      });
+
       // Handle incoming & synced messages (both real-time 'notify' and background 'append')
       sock.ev.on('messages.upsert', async ({ messages, type }) => {
         if (generation !== this.socketGeneration) return;
@@ -1279,6 +1310,19 @@ export class WhatsAppSocketClient {
    * `read-self` according to the account's own privacy setting, so an owner who turned blue ticks off
    * keeps them off. A failure is logged and never blocks the reply.
    */
+  /**
+   * #500: reject a ringing call. Single attempt by design — a ringing call
+   * will not wait for retries — and failures throw so the caller can record
+   * the outcome; nothing here retries or swallows.
+   */
+  async rejectCall(callId: string, callFrom: string): Promise<void> {
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.rejectCall) {
+      throw new Error('Call rejection is not supported by this socket');
+    }
+    await socketAtEntry.rejectCall(callId, callFrom);
+  }
+
   async markRead(chatId: string, messageId: string): Promise<boolean> {
     const generationAtEntry = this.socketGeneration;
     const socketAtEntry = this.sock;

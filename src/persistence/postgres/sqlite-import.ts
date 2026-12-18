@@ -69,7 +69,13 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'transport_health',
     ['id','state','state_changed_at','last_inbound_at','last_receipt_at','alert_active_since','alert_episode_started_at'], ['id']),
   table('main', 'transport_recycle_attempts',
-    ['id','attempted_at','reason'], ['id'])
+    ['id','attempted_at','reason'], ['id']),
+  // #500: the call log migrates with the main store so call history and
+  // fallback cooldowns survive the cutover.
+  table('main', 'call_log',
+    ['call_id','chat_id','caller_jid','direction','is_video','is_group','status','offered_at','updated_at',
+      'accepted_at','ended_at','reject_outcome','reject_error','fallback_outcome','fallback_reason',
+      'fallback_intent_id','fallback_at'], ['call_id'], true)
 ];
 
 export interface ImportManifest {
@@ -136,7 +142,8 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   agent_evaluations: ['resolved','supported','created_at'],
   idempotency_receipts: ['status_code','reserved_at','created_at','expires_at'],
   transport_health: ['id','state_changed_at','last_inbound_at','last_receipt_at','alert_active_since','alert_episode_started_at'],
-  transport_recycle_attempts: ['attempted_at']
+  transport_recycle_attempts: ['attempted_at'],
+  call_log: ['is_video','is_group','offered_at','updated_at','accepted_at','ended_at','fallback_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -172,6 +179,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   }
   const existing = sourceColumns(db, spec.table);
   if (spec.table === 'conversation_lifecycle_events' && existing.size === 0 && isPreLifecycleSource(db)) return;
+  if (spec.table === 'call_log' && existing.size === 0 && isPreCallLogSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -212,6 +220,14 @@ function isPreLifecycleSource(db: Database): boolean {
   const columns = sourceColumns(db, 'chats');
   return columns.size > 0 && Object.keys(LEGACY_CHAT_DEFAULTS).every(name => !columns.has(name));
 }
+function isPreCallLogSource(db: Database): boolean {
+  // A source the #500 app never opened has neither the table nor its schema
+  // version record; a recorded calls.log version without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'calls.log'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 function assertSourceTables(db: Database, filename: string): void {
   const names = db.query("SELECT name FROM sqlite_master WHERE type='table'").all();
   const found = new Set(names.map(value => {
@@ -222,6 +238,7 @@ function assertSourceTables(db: Database, filename: string): void {
   const known = new Set(SQLITE_TABLES.filter(t => t.databaseFile === filename).map(t => t.table));
   for (const expected of known) {
     if (expected === 'conversation_lifecycle_events' && !found.has(expected) && isPreLifecycleSource(db)) continue;
+    if (expected === 'call_log' && !found.has(expected) && isPreCallLogSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

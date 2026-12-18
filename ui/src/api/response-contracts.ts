@@ -156,7 +156,7 @@ const interactiveSelection = fields({
 });
 const chatMessage = fields({
   id: string, chatId: string, sender: string, senderName: optionalString, text: string,
-  timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other'),
+  timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call'),
   mediaUrl: optionalString, transcription: optionalString, replyToId: optionalString,
   quotedMessage: optional(quotedMessage), reactions: optional(strings),
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')), sendIntentId: optionalString,
@@ -220,6 +220,7 @@ const persona = fields({
   name: string, language: string, tone: string, systemPrompt: string, rules: strings, model: string,
   temperature: number, minConfidence: number, simulateTypingDelay: boolean, minTypingDelayMs: number,
   maxTypingDelayMs: number, voiceName: optionalString, reactions: optional(oneOf('on', 'off')),
+  callAutoReject: optional(boolean), callFallbackText: optionalString, callFallbackCooldownMinutes: optionalNumber,
   voiceProfiles: optional(array(fields({id:string,name:string,voice:string,model:oneOf("gemini-3.8-flash-tts","gemini-3.8-flash-lite-tts"),style:string,enabled:boolean}))),
 });
 const policy = fields({
@@ -380,6 +381,19 @@ export const responseContracts = {
   status: fields({ status: string }),
   capabilities: fields({ capabilities: array(fields({ capability: string, enabled: boolean, reason: string })) }),
   chats: fields({ chats: array(chatSummary) }),
+  calls: fields({
+    calls: array(fields({
+      callId: string, chatId: string, callerJid: string, direction: oneOf('inbound'),
+      isVideo: boolean, isGroup: boolean,
+      status: oneOf('offered', 'accepted', 'rejected', 'timeout', 'terminated'),
+      offeredAt: number, updatedAt: number, acceptedAt: optionalNumber, endedAt: optionalNumber,
+      rejectOutcome: oneOf('not_attempted', 'rejected_by_agent', 'rejected_by_owner_device', 'failed'),
+      rejectError: optionalString,
+      fallbackOutcome: oneOf('pending', 'sent', 'suppressed', 'failed'),
+      fallbackReason: optionalString, fallbackIntentId: optionalString, fallbackAt: optionalNumber,
+    })),
+    total: number, limit: number, offset: number,
+  }),
   conversationLifecycle: fields({
     chat: chatSummary,
     events: array(fields({

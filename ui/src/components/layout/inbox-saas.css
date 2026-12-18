@@ -137,6 +137,8 @@
 .saas-shell .wa-message-date { display: flex; align-items: center; justify-content: center; gap: 12px; color: var(--fy-readable-muted); margin: 4px 0 8px; font-size: 12px; font-weight: 500; }
 .saas-shell .wa-message-date::before, .saas-shell .wa-message-date::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .saas-shell .wa-message-date time { white-space: nowrap; }
+.saas-shell .wa-call-marker { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--fy-readable-muted); margin: 4px auto 8px; font-size: 12px; font-weight: 500; }
+.saas-shell .wa-call-marker time { white-space: nowrap; }
 .saas-shell .wa-message { max-width: min(85%, 540px); box-shadow: none; }
 .saas-shell .wa-message.has-reactions { margin-block-end: 12px; }
 .saas-shell .wa-bubble { border-radius: 12px; padding: 10px 13px 8px; box-shadow: none; border: 1px solid var(--border); overflow-wrap: anywhere; }

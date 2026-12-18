@@ -549,6 +549,25 @@ export class MemoryStore {
     return this.sqlite.getIdempotencyReceipts();
   }
 
+  /** #500: durable inbound call log. */
+  getCallLogStore() {
+    return this.sqlite.getCallLogStore();
+  }
+
+  /**
+   * #500: persists a call timeline entry. Unlike addMessage this skips entity
+   * pre-resolution (a call marker is not customer text to mine) and tracks the
+   * conversation lifecycle, so a missed call reopens a resolved thread.
+   */
+  addCallTimelineMessage(msg: ChatMessage): ChatMessage {
+    this.sqlite.saveMessage(msg, true);
+    return this.sqlite.getMessage(msg.chatId, msg.id) ?? msg;
+  }
+
+  updateCallTimelineText(chatId: string, messageId: string, text: string): boolean {
+    return this.sqlite.updateCallMessageText(chatId, messageId, text);
+  }
+
   queryReadOnly(sql: string, maxRows?: number) {
     return this.sqlite.queryReadOnly(sql, maxRows);
   }

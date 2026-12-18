@@ -30,10 +30,10 @@ async function hasTable(db: PGlite, name: string): Promise<boolean> {
 describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
   const table = hasTable;
 
-  test('migrations apply 001 to 006, are idempotent, and refuse a newer schema', async () => {
+  test('migrations apply 001 to 007, are idempotent, and refuse a newer schema', async () => {
     const db = new PGlite();
     const first = await migratePostgres(pgClient(db));
-    expect(first).toEqual({ applied: true, version: 6 });
+    expect(first).toEqual({ applied: true, version: 7 });
     expect(await table(db, 'schema_migrations')).toBe(true);
     expect(await table(db, 'knowledge_chunks')).toBe(true);
     expect(await table(db, 'learning_states')).toBe(true);
@@ -43,6 +43,7 @@ describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
     expect(await table(db, 'transport_health')).toBe(true);
     expect(await table(db, 'transport_recycle_attempts')).toBe(true);
     expect(await table(db, 'conversation_lifecycle_events')).toBe(true);
+    expect(await table(db, 'call_log')).toBe(true);
     const lifecycleColumns = await db.query<{ column_name: string }>(
       "SELECT column_name FROM information_schema.columns WHERE table_schema = 'wa_agent' AND table_name = 'chats'",
     );
@@ -66,7 +67,7 @@ describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
       expect(await table(db, 'webhook_archive')).toBe(true);
       expect(await table(db, 'idempotency_receipts')).toBe(version === 4);
       expect(await table(db, 'transport_health')).toBe(false);
-      expect(await migratePostgres(pgClient(db))).toEqual({ applied: true, version: 6 });
+      expect(await migratePostgres(pgClient(db))).toEqual({ applied: true, version: 7 });
       expect(await table(db, 'webhook_archive')).toBe(true);
       expect(await table(db, 'webhook_archive_contacts')).toBe(true);
       expect(await table(db, 'idempotency_receipts')).toBe(true);
@@ -86,7 +87,7 @@ describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
         ALTER TABLE wa_agent.chats DROP COLUMN conversation_status;
         DELETE FROM wa_agent.schema_migrations WHERE version = 6;
         INSERT INTO wa_agent.chats (id, brand_id, name) VALUES ('old', 'test', 'Before migration');`);
-      expect(await migratePostgres(pgClient(db))).toEqual({ applied: true, version: 6 });
+      expect(await migratePostgres(pgClient(db))).toEqual({ applied: true, version: 7 });
       const result = await db.query("SELECT name, conversation_status FROM wa_agent.chats WHERE id = 'old'");
       expect(result.rows).toEqual([{ name: 'Before migration', conversation_status: 'open' }]);
       expect(await table(db, 'transport_health')).toBe(true);

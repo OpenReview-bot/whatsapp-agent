@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Brush, AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, HardDrive, LockKeyhole, LogOut, RefreshCw, RotateCcw, Save, Settings2, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
-import type { DisclosurePolicy, ModeratorPersona, PolicyConfig, SystemStatus, WorkspaceStats } from '../api/types';
+import type { CallRecord, DisclosurePolicy, ModeratorPersona, PolicyConfig, SystemStatus, WorkspaceStats } from '../api/types';
 import { SUPPORTED_GEMINI_MODELS } from '../api/types';
 import { api } from '../api/client';
 import { Gemini, Google, ModelIcon } from '@lobehub/icons';
@@ -219,6 +219,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
   const [savedNotice, setSavedNotice] = useState(false);
   const [showPresets, setShowPresets] = useState(false);
   const [stats, setStats] = useState<WorkspaceStats | null>(null);
+  const [recentCalls, setRecentCalls] = useState<CallRecord[]>([]);
   const [statsLoading, setStatsLoading] = useState(active === 'data');
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
   const [feedbackNotice, setFeedbackNotice] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -244,6 +245,38 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
       document.body.style.overflow = previousOverflow;
     };
   }, [showFactoryConfirm]);
+
+  const fetchCalls = async () => {
+    try {
+      const data = await api.listCalls(10);
+      setRecentCalls(data.calls);
+    } catch {
+      setFeedbackNotice({type:'error',message:tr('تعذر تحميل سجل المكالمات','Could not load the call log')});
+    }
+  };
+
+  const callStatusLabel = (call: CallRecord): string => {
+    if (call.status === 'rejected') return call.rejectOutcome === 'rejected_by_agent' ? tr('مرفوضة تلقائياً', 'Auto-rejected') : tr('مرفوضة', 'Rejected');
+    if (call.status === 'timeout') return tr('فائتة', 'Missed');
+    if (call.status === 'accepted') return tr('جارية', 'In progress');
+    if (call.status === 'terminated') return call.acceptedAt !== undefined ? tr('تم الرد عليها', 'Answered') : tr('فائتة', 'Missed');
+    return tr('واردة', 'Incoming');
+  };
+
+  useEffect(() => {
+    if (active !== 'models') return undefined;
+    let mounted = true;
+    const loadCalls = async () => {
+      try {
+        const data = await api.listCalls(10);
+        if (mounted) setRecentCalls(data.calls);
+      } catch {
+        // The refresh button surfaces load failures; initial load stays quiet.
+      }
+    };
+    void loadCalls();
+    return () => { mounted = false; };
+  }, [active]);
 
   const fetchStats = async () => {
     setStatsLoading(true);
@@ -555,6 +588,29 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     <div className="wa-ps-section-body">
                     <label className="wa-ps-range"><span>{tr('الحد الأدنى للثقة', 'Minimum confidence')}</span><strong dir="ltr">{Math.round(persona.minConfidence * 100)}%</strong><input type="range" min="0" max="1" step="0.01" value={persona.minConfidence} onChange={(event) => setField('minConfidence', Number(event.target.value))} /><small>{tr('يُطبق الحد الأعلى بين هذه القيمة وسياسة الصلاحيات', 'The stricter of this value and the permission policy is applied')}</small></label>
                     <label className="wa-ps-switch-row" htmlFor="wa-ps-typing-delay" aria-labelledby="wa-ps-typing-delay-label"><span><strong id="wa-ps-typing-delay-label">{tr('محاكاة الكتابة الطبيعية', 'Natural typing delay')}</strong><small>{tr('انتظار قصير قبل إرسال الردود التلقائية', 'Pause briefly before sending automatic replies')}</small></span><input id="wa-ps-typing-delay" type="checkbox" role="switch" aria-checked={persona.simulateTypingDelay} checked={persona.simulateTypingDelay} onChange={(event) => setField('simulateTypingDelay', event.target.checked)} /></label>
+                    </div>
+                  </section>
+                  <section className="wa-ps-card">
+                    <div className="wa-ps-card-head"><div><h2>{tr('المكالمات الواردة', 'Incoming calls')}</h2><p>{tr('رفض المكالمات تلقائياً وتحويل المتصل للرسائل، مع سجل مكالمات ظاهر في المحادثة', 'Reject calls automatically and redirect callers to messaging, with a call log in the conversation')}</p></div></div>
+                    <div className="wa-ps-section-body">
+                    <label className="wa-ps-switch-row" htmlFor="wa-ps-call-reject" aria-labelledby="wa-ps-call-reject-label"><span><strong id="wa-ps-call-reject-label">{tr('رفض المكالمات تلقائياً', 'Auto-reject calls')}</strong><small>{tr('المكالمة تترفض فور وصولها بدل ما ترن بدون رد', 'Calls are rejected as they arrive instead of ringing unanswered')}</small></span><input id="wa-ps-call-reject" type="checkbox" role="switch" aria-checked={persona.callAutoReject === true} checked={persona.callAutoReject === true} onChange={(event) => setField('callAutoReject', event.target.checked)} /></label>
+                    <label className="wa-ps-field"><span>{tr('نص الرد بعد المكالمة', 'Fallback text after a call')}</span><textarea dir="auto" maxLength={500} rows={3} value={persona.callFallbackText ?? ''} onChange={(event) => setField('callFallbackText', event.target.value)} placeholder={tr('سيبه فاضي لو مش عايز رد تلقائي بعد المكالمات', 'Leave empty for no automatic text after calls')} /><small>{tr('بيتبعت مرة واحدة بعد ما المكالمة تخلص بدون رد، في المحادثات الفردية اللي المساعد بيرد فيها. فاضي = مفيش رد.', 'Sent once after a call ends unanswered, in direct chats the agent answers. Empty means no text.')} {(persona.callFallbackText ?? '').length}/500</small></label>
+                    <label className="wa-ps-field"><span>{tr('الحد الأدنى بين ردود المكالمات (دقائق)', 'Minimum minutes between call fallback texts')}</span><input dir="ltr" type="number" min={0} max={1440} step={1} value={persona.callFallbackCooldownMinutes ?? 60} onChange={(event) => setField('callFallbackCooldownMinutes', Math.max(0, Math.min(1440, Math.trunc(Number(event.target.value) || 0))))} /><small>{tr('بيمنع تكرار نفس الرد لنفس العميل لو اتصل كذا مرة ورا بعض. صفر = بدون حد.', 'Stops the same text repeating when a customer calls several times in a row. Zero disables the limit.')}</small></label>
+                    <div className="wa-ps-call-log">
+                      <div className="wa-ps-detail-row"><span>{tr('أحدث المكالمات', 'Recent calls')}</span><button type="button" className="wa-ps-text-action" onClick={() => void fetchCalls()}>{tr('تحديث', 'Refresh')}</button></div>
+                      {recentCalls.length === 0 ? (
+                        <p className="wa-ps-call-empty">{tr('لسه مفيش مكالمات متسجلة', 'No calls logged yet')}</p>
+                      ) : (
+                        <ul className="wa-ps-call-list">
+                          {recentCalls.map((call) => (
+                            <li key={call.callId} className="wa-ps-call-row">
+                              <span dir="auto">{call.isVideo ? tr('مكالمة فيديو', 'Video call') : tr('مكالمة صوتية', 'Voice call')} · {callStatusLabel(call)}</span>
+                              <time dir="auto">{new Date(call.offeredAt).toLocaleString(language === 'ar' ? 'ar-EG' : 'en-US')}</time>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
                     </div>
                   </section>
                 </>

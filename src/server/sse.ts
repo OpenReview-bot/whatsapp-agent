@@ -32,7 +32,10 @@ export type SSEEventType =
   | 'security_alert'
   | 'transport_alert'
   | 'transport_alert_resolved'
-  | 'automation_standdown';
+  | 'automation_standdown'
+  // #500: call status transitions are internal cockpit events; the
+  // catalog carries call.received (dotted) for integrators.
+  | 'call_updated';
 
 export interface SSEMessage {
   event: SSEEventType;

@@ -4,6 +4,12 @@ import { isConstitution } from './constitution';
 import type { CustomerKnowledgeSource, DisclosurePolicy, ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
 
 const bounded = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+
+/** #500: call-handling owner controls; shared by validation, defaults, and the handler. */
+export const CALL_FALLBACK_TEXT_MAX_LENGTH = 500;
+export const CALL_FALLBACK_COOLDOWN_MAX_MINUTES = 1440;
+export const CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES = 60;
+export const CALL_FALLBACK_DEFAULT_TEXT = 'أهلاً بيك! إحنا بنرد على الرسايل النصية هنا، ابعتلنا رسالتك وهنرد عليك على طول.';
 const numeric = (value: unknown, min: number, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
 const action = (value: unknown): value is AutonomyAction => value === 'reply' || value === 'draft' || value === 'ignore' || value === 'human' || value === 'act';
 const rule = (value: unknown): value is PolicyRule => isRecord(value) && bounded(value.id, 120) && typeof value.intent === 'string' && POLICY_RULE_INTENTS.includes(value.intent) &&
@@ -64,6 +70,9 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'temperature': return numeric(v,0,2);
       case 'minConfidence': return numeric(v,0,1);
       case 'simulateTypingDelay': return typeof v === 'boolean';
+      case 'callAutoReject': return typeof v === 'boolean';
+      case 'callFallbackText': return typeof v === 'string' && v.length <= CALL_FALLBACK_TEXT_MAX_LENGTH;
+      case 'callFallbackCooldownMinutes': return numeric(v,0,CALL_FALLBACK_COOLDOWN_MAX_MINUTES) && Number.isInteger(v);
       case 'minTypingDelayMs': case 'maxTypingDelayMs': return numeric(v,0,60000) && Number.isInteger(v);
       default: return false;
     }
