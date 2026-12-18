@@ -52,6 +52,8 @@ export interface ChatMessage {
   interactive?: InteractivePayload;
   interactiveSelection?: InteractiveSelection;
   nativeChoice?: NativeChoiceReceipt;
+  /** #321: on an outbound reply, the rule trace of the turn that produced it. */
+  ruleTrace?: DecisionRuleTrace;
 }
 
 /** #419: conversation lifecycle status, independent of agentMode. */
@@ -161,6 +163,7 @@ export interface AgentDecision {
   modelRouting?: ModelRoutingTrace;
   automationStandDown?: AutomationStandDownTrace;
   claimGate?: ClaimGateTrace;
+  ruleTrace?: DecisionRuleTrace;
 }
 
 export interface PendingToolCall {
@@ -191,12 +194,43 @@ export interface AgentDraft {
   toolCall?: PendingToolCall;
   /** #320: what the commercial-claim check read out of the reply, and which claims held it. */
   claimGate?: ClaimGateTrace;
+  /** #321: which owner rules the reply was written under, and why the rest stayed out. */
+  ruleTrace?: DecisionRuleTrace;
 }
 
 export interface ClaimGateTrace {
   claims: string[];
   unverified: string[];
   evidence: string[];
+}
+
+/** #321: one rule that fired for a turn, with the condition that fired it. */
+export interface RuleTraceMatch {
+  ruleId: string;
+  via: 'always' | 'intent' | 'keyword';
+  detail?: string;
+  intentSource?: 'previous_turn' | 'classified';
+  action: string;
+  template?: boolean;
+  allowedValues?: Array<{ kind: 'amount'; value: number; currency?: string } | { kind: 'percent'; value: number }>;
+  late?: boolean;
+}
+
+/** #321: one rule that did not fire, with the reason. */
+export interface RuleTraceMiss {
+  ruleId: string;
+  reason: 'intent_unknown' | 'intent_mismatch' | 'keyword_miss';
+  detail?: string;
+}
+
+/** #321: which rules a turn was matched against, which fired, and why the rest did not. */
+export interface DecisionRuleTrace {
+  rulesConsidered: string[];
+  rulesInjected: string[];
+  matches: RuleTraceMatch[];
+  misses: RuleTraceMiss[];
+  intent?: string;
+  intentSource?: 'previous_turn' | 'classified';
 }
 
 export interface ContactDossier {

@@ -75,7 +75,11 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'call_log',
     ['call_id','chat_id','caller_jid','direction','is_video','is_group','status','offered_at','updated_at',
       'accepted_at','ended_at','reject_outcome','reject_error','fallback_outcome','fallback_reason',
-      'fallback_intent_id','fallback_at'], ['call_id'], true)
+      'fallback_intent_id','fallback_at'], ['call_id'], true),
+  // #321: per-turn rule traces migrate with the main store so the dashboard
+  // keeps showing which rules produced each sent reply after the cutover.
+  table('main', 'rule_traces',
+    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true)
 ];
 
 export interface ImportManifest {
@@ -128,6 +132,7 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   messages: ['timestamp','is_from_me'],
   contact_dossiers: ['updated_at'],
   drafts: ['confidence','created_at'],
+  rule_traces: ['created_at'],
   contact_memories: ['created_at'],
   brand_sources: ['retired'],
   brand_source_versions: ['current','last_checked'],
@@ -180,6 +185,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   const existing = sourceColumns(db, spec.table);
   if (spec.table === 'conversation_lifecycle_events' && existing.size === 0 && isPreLifecycleSource(db)) return;
   if (spec.table === 'call_log' && existing.size === 0 && isPreCallLogSource(db)) return;
+  if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -220,6 +226,16 @@ function isPreLifecycleSource(db: Database): boolean {
   const columns = sourceColumns(db, 'chats');
   return columns.size > 0 && Object.keys(LEGACY_CHAT_DEFAULTS).every(name => !columns.has(name));
 }
+function isPreRuleTraceSource(db: Database): boolean {
+  // A source the #321 app never opened records memory.core below version 7
+  // (or has no version record at all); version 7 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 7;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -239,6 +255,7 @@ function assertSourceTables(db: Database, filename: string): void {
   for (const expected of known) {
     if (expected === 'conversation_lifecycle_events' && !found.has(expected) && isPreLifecycleSource(db)) continue;
     if (expected === 'call_log' && !found.has(expected) && isPreCallLogSource(db)) continue;
+    if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

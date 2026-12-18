@@ -4,6 +4,7 @@ import { ModelIcon } from '@lobehub/icons';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import type { AgentDecision, AgentDraft, AgentMode, ContactDossier, ModeratorPersona } from '../api/types';
 import { api } from '../api/client';
+import { RuleTraceNote } from './RuleTraceNote';
 import { useLocale } from '../locale-context';
 import { ProactiveIntelligencePanel } from './ProactiveIntelligencePanel';
 
@@ -280,6 +281,7 @@ export function ModeratorDrawer({
                     <span dir="auto">{draft.claimGate.unverified.join(' · ')}</span>
                   </div>
                 )}
+                {draft.ruleTrace && <RuleTraceNote trace={draft.ruleTrace} tr={tr} />}
                 <div className="wa-draft-actions">
                   <button type="button" className="wa-draft-approve" disabled={Boolean(workingDraftId) || (!draft.toolCall && !(editingDraftId === draft.id ? editText : draft.proposedReply).trim())}
                     onClick={() => void performDraftAction(draft, 'approve')}>

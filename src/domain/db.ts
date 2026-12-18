@@ -39,7 +39,7 @@ import type {
   ConversationMetrics,
   ConversationStatus,
   GroupPolicy
-} from './types';
+, DecisionRuleTrace } from './types';
 import { GROUP_POLICIES } from './types';
 import {
   aggregateDurations,
@@ -312,7 +312,8 @@ function decodeDraft(value: unknown): AgentDraft {
     hold: decodeDraftHold(parseJson(optionalText(row, 'hold'))),
     toolCall: isPendingToolCall(toolCall) ? toolCall : undefined,
     executive: decodeExecutiveOrigin(parseJson(optionalText(row, 'executive'))),
-    claimGate: decodeClaimGate(parseJson(optionalText(row, 'claim_gate')))
+    claimGate: decodeClaimGate(parseJson(optionalText(row, 'claim_gate'))),
+    ruleTrace: decodeRuleTrace(parseJson(optionalText(row, 'rule_trace')))
   };
 }
 
@@ -331,6 +332,51 @@ function decodeClaimGate(value: unknown): ClaimGateTrace | undefined {
   const unverified = stringList(value.unverified);
   const evidence = stringList(value.evidence);
   return claims && unverified && evidence ? { claims, unverified, evidence } : undefined;
+}
+
+/** #321: a stored rule trace, read back strictly; anything malformed reads as no trace. */
+export function decodeRuleTrace(value: unknown): DecisionRuleTrace | undefined {
+  if (!isRecord(value)) return undefined;
+  const rulesConsidered = stringList(value.rulesConsidered);
+  const rulesInjected = stringList(value.rulesInjected);
+  if (!rulesConsidered || !rulesInjected || !Array.isArray(value.matches) || !Array.isArray(value.misses)) return undefined;
+  const matches: DecisionRuleTrace['matches'] = [];
+  for (const entry of value.matches.slice(0, 64)) {
+    if (!isRecord(entry) || typeof entry.ruleId !== 'string' || typeof entry.action !== 'string') return undefined;
+    if (entry.via !== 'always' && entry.via !== 'intent' && entry.via !== 'keyword') return undefined;
+    const allowedValues: NonNullable<DecisionRuleTrace['matches'][number]['allowedValues']> = [];
+    if (Array.isArray(entry.allowedValues)) {
+      for (const item of entry.allowedValues.slice(0, 12)) {
+        if (!isRecord(item) || typeof item.value !== 'number' || !Number.isFinite(item.value)) continue;
+        if (item.kind === 'percent') allowedValues.push({ kind: 'percent', value: item.value });
+        else if (item.kind === 'amount') allowedValues.push({ kind: 'amount', value: item.value, ...(typeof item.currency === 'string' ? { currency: item.currency } : {}) });
+      }
+    }
+    matches.push({
+      ruleId: entry.ruleId,
+      via: entry.via,
+      ...(typeof entry.detail === 'string' ? { detail: entry.detail } : {}),
+      ...(entry.intentSource === 'previous_turn' || entry.intentSource === 'classified' ? { intentSource: entry.intentSource } : {}),
+      action: entry.action,
+      ...(entry.template === true ? { template: true } : {}),
+      ...(allowedValues.length > 0 ? { allowedValues } : {}),
+      ...(entry.late === true ? { late: true } : {})
+    });
+  }
+  const misses: DecisionRuleTrace['misses'] = [];
+  for (const entry of value.misses.slice(0, 64)) {
+    if (!isRecord(entry) || typeof entry.ruleId !== 'string') return undefined;
+    if (entry.reason !== 'intent_unknown' && entry.reason !== 'intent_mismatch' && entry.reason !== 'keyword_miss') return undefined;
+    misses.push({ ruleId: entry.ruleId, reason: entry.reason, ...(typeof entry.detail === 'string' ? { detail: entry.detail } : {}) });
+  }
+  return {
+    rulesConsidered,
+    rulesInjected,
+    matches,
+    misses,
+    ...(typeof value.intent === 'string' ? { intent: value.intent } : {}),
+    ...(value.intentSource === 'previous_turn' || value.intentSource === 'classified' ? { intentSource: value.intentSource } : {})
+  };
 }
 
 function decodeExecutiveOrigin(value: unknown): ExecutiveDraftOrigin | undefined {
@@ -494,6 +540,20 @@ export class SqliteStore {
       { version: 6, name: 'native_choice_receipt', up: (db) => {
         addColumnIfMissing(db, 'messages', 'native_choice_json', 'native_choice_json TEXT');
       } },
+      // #321: the per-turn rule trace the dashboard renders beside each reply and draft. Drafts
+      // carry their own copy; sent replies read theirs from rule_traces by inbound message id.
+      { version: 7, name: 'rule_traces', up: (db) => {
+        addColumnIfMissing(db, 'drafts', 'rule_trace', 'rule_trace TEXT');
+        db.run(`
+          CREATE TABLE IF NOT EXISTS rule_traces (
+            inbound_message_id TEXT PRIMARY KEY,
+            chat_id TEXT NOT NULL,
+            trace_json TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+          );
+        `);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_rule_traces_chat ON rule_traces(chat_id, created_at DESC);`);
+      } },
     ]);
   }
 
@@ -566,6 +626,16 @@ export class SqliteStore {
     `);
     addColumnIfMissing(this.db, 'drafts', 'tool_call', 'tool_call TEXT');
     addColumnIfMissing(this.db, 'drafts', 'claim_gate', 'claim_gate TEXT');
+    addColumnIfMissing(this.db, 'drafts', 'rule_trace', 'rule_trace TEXT');
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS rule_traces (
+        inbound_message_id TEXT PRIMARY KEY,
+        chat_id TEXT NOT NULL,
+        trace_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+    `);
+    this.db.run(`CREATE INDEX IF NOT EXISTS idx_rule_traces_chat ON rule_traces(chat_id, created_at DESC);`);
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_drafts_pending ON drafts(status, created_at DESC);`);
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_drafts_chat_status ON drafts(chat_id, status, created_at DESC);`);
 
@@ -1253,15 +1323,16 @@ export class SqliteStore {
   // --- Drafts ---
   saveDraft(draft: AgentDraft) {
     const stmt = this.db.prepare(`
-      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate)
-      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate)
+      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate, rule_trace)
+      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate, $rule_trace)
       ON CONFLICT(id) DO UPDATE SET
         proposed_reply = excluded.proposed_reply,
         status = excluded.status,
         tool_call = excluded.tool_call,
         expires_at = excluded.expires_at,
         hold = excluded.hold,
-        claim_gate = excluded.claim_gate;
+        claim_gate = excluded.claim_gate,
+        rule_trace = excluded.rule_trace;
     `);
 
     stmt.run({
@@ -1278,13 +1349,52 @@ export class SqliteStore {
       $executive: draft.executive ? JSON.stringify(draft.executive) : null,
       $expires_at: draft.expiresAt ?? null,
       $hold: draft.hold ? JSON.stringify(draft.hold) : null,
-      $claim_gate: draft.claimGate ? JSON.stringify(draft.claimGate) : null
+      $claim_gate: draft.claimGate ? JSON.stringify(draft.claimGate) : null,
+      $rule_trace: draft.ruleTrace ? JSON.stringify(draft.ruleTrace) : null
     });
   }
 
   getDraft(id: string): AgentDraft | undefined {
     const row = this.db.query('SELECT * FROM drafts WHERE id = ? LIMIT 1;').get(id);
     return row === null ? undefined : decodeDraft(row);
+  }
+
+  // --- Rule traces (#321) ---
+
+  /** Stores one turn's rule trace, keyed by the inbound message that produced it. */
+  saveRuleTrace(record: { chatId: string; inboundMessageId: string; trace: DecisionRuleTrace; createdAt: number }) {
+    this.db.prepare(`
+      INSERT INTO rule_traces (inbound_message_id, chat_id, trace_json, created_at)
+      VALUES ($inbound_message_id, $chat_id, $trace_json, $created_at)
+      ON CONFLICT(inbound_message_id) DO UPDATE SET
+        chat_id = excluded.chat_id,
+        trace_json = excluded.trace_json,
+        created_at = excluded.created_at;
+    `).run({
+      $inbound_message_id: record.inboundMessageId,
+      $chat_id: record.chatId,
+      $trace_json: JSON.stringify(record.trace),
+      $created_at: record.createdAt
+    });
+    // Bounded per chat: the dashboard only ever reads recent turns.
+    this.db.prepare(`
+      DELETE FROM rule_traces WHERE chat_id = $chat_id AND inbound_message_id NOT IN (
+        SELECT inbound_message_id FROM rule_traces WHERE chat_id = $chat_id ORDER BY created_at DESC LIMIT 1000
+      );
+    `).run({ $chat_id: record.chatId });
+  }
+
+  /** The traces for a chat's recent turns, keyed by inbound message id. */
+  getRuleTraces(chatId: string, limit: number = 200): Map<string, DecisionRuleTrace> {
+    const rows = this.db.query('SELECT inbound_message_id, trace_json FROM rule_traces WHERE chat_id = ? ORDER BY created_at DESC LIMIT ?;')
+      .all(chatId, Math.max(1, Math.min(Math.floor(limit) || 200, 1000)));
+    const traces = new Map<string, DecisionRuleTrace>();
+    for (const row of rows) {
+      const record = sqliteRow(row);
+      const trace = decodeRuleTrace(parseJson(optionalText(record, 'trace_json')));
+      if (trace) traces.set(textColumn(record, 'inbound_message_id'), trace);
+    }
+    return traces;
   }
 
   /** #415: expire due held drafts; idempotent, returns the ids expired by this call. */

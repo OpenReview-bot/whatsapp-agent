@@ -34,6 +34,13 @@ export interface ClaimEvidence {
    * waiting for the owner. Anything else still waits, so an empty list holds every promise.
    */
   commitments?: Commitment[];
+  /**
+   * Values the owner approved in advance in a rule that fired this turn (#321). They are not
+   * SKU-scoped catalog facts, so SKU scoping never empties them; a claim they back exactly
+   * (amount and currency, or percent) does not wait for the owner.
+   */
+  ownerAmounts?: Array<{ value: number; currency?: string }>;
+  ownerPercents?: number[];
 }
 
 const NUMBER = /(\d{1,3}(?:[,٬]\d{3})+|\d+)(?:[.٫](\d+))?/g;
@@ -259,8 +266,18 @@ export function commercialClaimGate(replyText: string, evidence?: ClaimEvidence)
   // turn; every other promise, and every price with no evidence, waits for the owner.
   const allowed = new Set(scopedEvidence?.commitments ?? []);
   const heldPromises = promises.filter((promise) => !allowed.has(promise.commitment)).map((promise) => promise.text);
+  // #321: a value the owner approved in a rule that fired backs the claim it names exactly, beside
+  // (never instead of) the turn's catalog evidence; anything else still waits.
+  const ownerEvidence: ClaimEvidence = {
+    amounts: (evidence?.ownerAmounts ?? []).map((amount) => ({ value: amount.value, currency: amount.currency ?? '' })),
+    percents: evidence?.ownerPercents ?? []
+  };
+  const backedByOwner = (claim: CommercialClaim): boolean => claim.kind === 'percent'
+    ? ownerEvidence.percents.includes(claim.value)
+    : ownerEvidence.amounts.some((amount) => sameAmount(amount.value, claim.value) &&
+        (!amount.currency || !claim.currency || claim.currency === amount.currency.toUpperCase()));
   const unverified = scopedEvidence
-    ? [...verifyCommercialClaims(amounts, scopedEvidence).map((claim) => claim.text), ...(inWords ? [inWords] : []), ...heldPromises]
+    ? [...verifyCommercialClaims(amounts, scopedEvidence).filter((claim) => !backedByOwner(claim)).map((claim) => claim.text), ...(inWords ? [inWords] : []), ...heldPromises]
     : claims;
   return {
     claims,
@@ -269,6 +286,8 @@ export function commercialClaimGate(replyText: string, evidence?: ClaimEvidence)
       ? [
           ...scopedEvidence.amounts.map((amount) => `${amount.value} ${amount.currency}`),
           ...scopedEvidence.percents.map((percent) => `${percent}%`),
+          ...ownerEvidence.amounts.map((amount) => `owner-approved: ${amount.value}${amount.currency ? ` ${amount.currency}` : ''}`),
+          ...ownerEvidence.percents.map((percent) => `owner-approved: ${percent}%`),
           ...[...allowed].map((commitment) => `${commitment} allowed`)
         ]
       : [],

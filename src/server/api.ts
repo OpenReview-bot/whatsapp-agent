@@ -25,6 +25,8 @@ import { renderInteractiveSummary, validateInteractivePayload } from '../domain/
 import { SendIntentService } from '../domain/send-intent-service';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatListFilter, ChatMessage } from '../domain/types';
+import { parsedRulePreview, ruleTextValuesIssue } from '../domain/conditional-rules';
+import { attachRuleTraces } from '../domain/rule-trace-pairing';
 import { CONVERSATION_STATUSES, GROUP_POLICIES } from '../domain/types';
 import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
@@ -1371,6 +1373,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
     });
     messages.push(...outstanding);
     messages.sort((a, b) => a.timestamp - b.timestamp);
+    // #321: each sent reply carries the rule trace of the turn that produced it.
+    const withTraces = attachRuleTraces(messages, deps.memoryStore.getRuleTraces(chatId, limit * 2));
+    messages.splice(0, messages.length, ...withTraces);
     deps.memoryStore.markChatRead(chatId);
     deps.sse.broadcast('chat_updated', { chatId, unreadCount: 0 });
     return c.json({ messages });
@@ -1991,8 +1996,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
       return c.json({ error: 'Dual memory manager not initialized' }, 404);
     }
     if (typeof body?.rule === 'string' && body.rule.trim()) {
+      // #321: a [values:] marker with no readable approved value is rejected at write time, and
+      // the parsed condition/values come back so the owner sees what the rule will do.
+      const valuesIssue = ruleTextValuesIssue(body.rule);
+      if (valuesIssue) return c.json({ error: valuesIssue }, 400);
       memoryManager.addEnforcedRule(body.rule);
-      return c.json({ success: true, workbook: memoryManager.getWorkbook() });
+      return c.json({ success: true, workbook: memoryManager.getWorkbook(), parsed: parsedRulePreview(body.rule) });
     }
     return c.json({ error: 'Invalid rule string' }, 400);
   });
