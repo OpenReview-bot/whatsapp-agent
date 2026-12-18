@@ -7,6 +7,7 @@ import { revealsPrivateChat, saveExecutiveDraft, type ExecutiveDraftDeps } from 
 import { zonedSlot } from '../../../domain/zoned-time';
 import { decideWhen, type WhenDecision } from './mediation-timing';
 import { prepareAdvisoryBrief, parseMediationBrief, renderBriefNotice, type MediationBrief } from './mediation-brief';
+import { executiveMessages } from './message-templates';
 import { formatUntrustedEmployeeMessage, neutralizeUntrustedInlineText, sanitizeUntrustedPromptLabel } from '../../../ai/context-tiers';
 
 /** #447: a mediated message to an employee is a short WhatsApp note, never a payload. */
@@ -55,6 +56,12 @@ function parseAnalysis(raw: string): MediationAnalysis | null {
 
 /** #295: how long a resumed wait whose run failed before deciding waits before the next try. */
 export const MEDIATION_RETRY_MINUTES = 15;
+/**
+ * #295: how long the colleague has to answer the private question before the mediator escalates
+ * without their side. Long enough to be answered in a working day, short enough that the employee
+ * who is blocked is not left waiting on the mediation itself.
+ */
+export const PEER_ASK_WINDOW_MINUTES = 45;
 
 export class ConflictMediator {
   /** #295: waits being mediated right now, so a resumed wait and a live message never both escalate. */
@@ -254,6 +261,18 @@ export class ConflictMediator {
       return resolved;
     }
 
+    // #295: the colleague has not been heard yet, so the next step is one neutral question to them
+    // privately - not an escalation that guesses their side. The wait this records brings the
+    // mediation back when they answer or when the window closes.
+    if (await this.askPeerFirst({
+      thread: current, peer, peerRef, brief: analysis.brief, peerThread,
+      sourceMessageId: input.sourceMessageId, originMessageId: input.originMessageId, clockStart, now,
+      // The decision to step in is recorded either way, so the log shows the question was the step taken.
+      recordIntervene: () => record(null),
+    })) {
+      return null;
+    }
+
     const optionA = analysis.optionA?.trim() || `التصعيد والمتابعة العاجلة مع ${peer?.name ?? input.peerNameOrRole}`;
     const optionB = analysis.optionB?.trim() || 'إعادة إسناد المهمة أو تعديل الأولوية';
     // A proposed brief cannot author executable A/B options, grant approvals or resolve a conflict.
@@ -288,6 +307,102 @@ export class ConflictMediator {
       logEvent('warn', 'executive_conflict_escalation_failed', { error: describeErrorDetail(err) });
     });
     return conflict;
+  }
+
+  /**
+   * #295: whether the colleague should be asked for their side before the CEO is told about this.
+   * Asking is only useful when there is someone to ask, their answer could still change the outcome,
+   * and it has not already happened for this task.
+   */
+  private shouldAskPeer(input: {
+    thread: CeoFollowUpThread;
+    peer: TeamRosterMember | undefined;
+    peerThread: CeoFollowUpThread | undefined;
+    brief: MediationBrief | undefined;
+    now: number;
+  }): boolean {
+    if (!input.peer?.chatId) return false;
+    // The owner turned the question off: escalate the way this did before the setting existed.
+    if (!this.deps.store.getSettings().mediationAskPeer) return false;
+    // Their side is already in the brief: nothing to ask.
+    if (input.brief?.sideB) return false;
+    // The employee's own commitment has passed: the delay is the fact, not the missing side.
+    if (input.thread.etaAt !== null && input.thread.etaAt < input.now) return false;
+    // A circular wait is a deadlock the CEO has to break, and the two sides are already known.
+    const employee = this.deps.store.getRosterMemberByChatId(input.thread.chatId);
+    if (employee && input.peerThread && input.peerThread.status === 'active' && input.peerThread.waitingOnMemberId === employee.id) return false;
+    return !this.deps.store.peerAskedSince(input.thread.chatId, input.thread.createdAt);
+  }
+
+  /**
+   * #295: one private, neutral question to the colleague, then a recorded wait for their answer.
+   * Returns true when the question went out (or waits as a draft) and the escalation should hold.
+   */
+  private async askPeerFirst(input: {
+    thread: CeoFollowUpThread;
+    peer: TeamRosterMember | undefined;
+    peerRef: MediationPeer;
+    brief: MediationBrief | undefined;
+    peerThread: CeoFollowUpThread | undefined;
+    sourceMessageId: string;
+    originMessageId?: string;
+    clockStart: number;
+    now: number;
+    /** Records the decision to step in; the question is what that decision turned into. */
+    recordIntervene: () => void;
+  }): Promise<boolean> {
+    const peer = input.peer;
+    if (!peer?.chatId) return false;
+    if (!this.shouldAskPeer({ thread: input.thread, peer, peerThread: input.peerThread, brief: input.brief, now: input.now })) return false;
+    const logicalId = `conflict_ask_peer:${input.thread.chatId}:${input.sourceMessageId}`;
+    const settings = this.deps.store.getSettings();
+    const messages = executiveMessages(settings.messageLocale, settings.messageTemplates);
+    // Neutral by construction: the template names the work, never the colleague who complained, and
+    // quotes neither side. The colleague is asked what they need, not told they are at fault.
+    const question = messages.peerQuestion({ task: neutralizeUntrustedInlineText(input.thread.taskSummary) });
+    const needsApproval = settings.executionMode === 'approval';
+    if (needsApproval) {
+      if (!this.deps.memoryStore.getDraft(logicalId)) {
+        saveExecutiveDraft(this.deps, {
+          id: logicalId,
+          chatId: peer.chatId,
+          incomingMessageId: input.sourceMessageId,
+          incomingText: '',
+          proposedReply: question,
+          reasoning: `وساطة: سؤال ${peer.name} قبل التصعيد`,
+          confidence: 0.8,
+          createdAt: this.deps.now?.() ?? Date.now(),
+        }, 'mediation');
+      }
+    } else {
+      try {
+        await this.deps.sendDirectMessage(peer.chatId, question, logicalId);
+      } catch (err) {
+        logEvent('warn', 'executive_peer_question_failed', { error: describeErrorDetail(err) });
+        // The question never reached them, so there is nothing to wait for: escalate as before.
+        return false;
+      }
+    }
+    input.recordIntervene();
+    this.deps.store.recordMediationDecision({
+      threadChatId: input.thread.chatId,
+      peer: input.peerRef,
+      // One decision row per source message, so the question's wait is named apart from the decision.
+      sourceMessageId: `${input.sourceMessageId}:peer-ask`,
+      originMessageId: input.originMessageId,
+      clockStart: input.clockStart,
+      decision: 'wait',
+      reason: 'peer_asked',
+      waitUntil: input.now + PEER_ASK_WINDOW_MINUTES * 60_000,
+      conflictId: null,
+    }, input.now);
+    // The CEO hears why nothing has arrived yet, instead of a silence that looks like a stall.
+    const label = input.thread.employeeName || input.thread.chatId.replace(/@.*/, '');
+    const notice = messages.mediatorChecking({ label, peer: peer.name, task: neutralizeUntrustedInlineText(input.thread.taskSummary), minutes: PEER_ASK_WINDOW_MINUTES });
+    await this.deps.sendDirectMessage(input.thread.ceoChatId, notice, `conflict_checking:${input.thread.chatId}:${input.sourceMessageId}`).catch((err) => {
+      logEvent('warn', 'executive_mediation_checking_notice_failed', { error: describeErrorDetail(err) });
+    });
+    return true;
   }
 
   private canShareAdvisoryBrief(chatId: string): boolean {
