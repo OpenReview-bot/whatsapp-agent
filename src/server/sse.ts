@@ -1,4 +1,12 @@
+import type { CatalogEventName } from '../domain/event-catalog';
+
+/**
+ * SSE carries two families: internal cockpit events (underscored names,
+ * never sent to webhook endpoints) and #492 catalog events (dotted names,
+ * broadcast with the same versioned envelope webhooks receive).
+ */
 export type SSEEventType =
+  | CatalogEventName
   | 'state_change'
   | 'new_message'
   | 'message_status'

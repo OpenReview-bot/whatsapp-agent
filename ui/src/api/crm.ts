@@ -77,6 +77,15 @@ export interface WebhookEndpointDto {
   createdAt: number;
 }
 
+/** #492: one transport event catalog entry as served with the webhook list. */
+export interface WebhookCatalogEntryDto {
+  name: string;
+  version: number;
+  description: string;
+  sources: string[];
+  fields: Array<{ name: string; required: boolean }>;
+}
+
 export interface WebhookDeliveryDto {
   id: string;
   endpointId: string;
@@ -347,7 +356,14 @@ export const crmApi = {
   listWebhooks: () =>
     crmJson(
       '/api/crm/webhooks',
-      (v): v is { webhooks: WebhookEndpointDto[] } => hasArrayProp(v, 'webhooks'),
+      (v): v is { webhooks: WebhookEndpointDto[]; catalog?: WebhookCatalogEntryDto[] } => hasArrayProp(v, 'webhooks'),
+    ),
+
+  updateWebhookEvents: (id: string, events: string[]) =>
+    crmJson(
+      `/api/crm/webhooks/${encodeURIComponent(id)}/events`,
+      (v): v is { webhook: WebhookEndpointDto } => hasObjectProp(v, 'webhook'),
+      { method: 'PATCH', body: JSON.stringify({ events }) },
     ),
 
   createWebhook: (url: string, events: string[]) =>
@@ -365,12 +381,12 @@ export const crmApi = {
       { method: 'DELETE' },
     ),
 
-  testWebhook: (id: string) =>
+  testWebhook: (id: string, event?: string) =>
     crmJson(
       `/api/crm/webhooks/${encodeURIComponent(id)}/test`,
       (v): v is { delivery: { ok: boolean; statusCode?: number; error?: string; durationMs: number } | null } =>
         record(v) && 'delivery' in v,
-      { method: 'POST' },
+      { method: 'POST', ...(event ? { body: JSON.stringify({ event }) } : {}) },
     ),
 
   listWebhookDeliveries: (id: string) =>

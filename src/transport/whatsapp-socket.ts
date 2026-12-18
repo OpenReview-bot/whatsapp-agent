@@ -61,6 +61,18 @@ export interface WhatsAppMessageStatusEvent {
   chatId: string;
   messageId: string;
   status: NonNullable<ChatMessage['status']>;
+  /** #492: receipt granularity for the event catalog; `played` still persists as `read`. */
+  receipt?: 'sent' | 'delivered' | 'read' | 'played';
+}
+
+export function mapWhatsAppReceiptKind(status: number | null | undefined): WhatsAppMessageStatusEvent['receipt'] {
+  switch (status) {
+    case WAMessageStatus.SERVER_ACK: return 'sent';
+    case WAMessageStatus.DELIVERY_ACK: return 'delivered';
+    case WAMessageStatus.READ: return 'read';
+    case WAMessageStatus.PLAYED: return 'played';
+    default: return undefined;
+  }
 }
 
 export function mapWhatsAppMessageStatus(status: number | null | undefined): ChatMessage['status'] | undefined {
@@ -813,11 +825,11 @@ export class WhatsAppSocketClient {
       });
 
 
-      const publishStatus = (remoteJid: string, messageId: string, status: NonNullable<ChatMessage['status']>) => {
+      const publishStatus = (remoteJid: string, messageId: string, status: NonNullable<ChatMessage['status']>, receipt?: WhatsAppMessageStatusEvent['receipt']) => {
         // #451: any receipt is a confirmation that the socket still moves.
         this.lastReceiptAt = Date.now();
         void this.canonicalizeJid(remoteJid)
-          .then((chatId) => this.onMessageStatusCallback?.({ chatId, messageId, status }))
+          .then((chatId) => this.onMessageStatusCallback?.({ chatId, messageId, status, ...(receipt ? { receipt } : {}) }))
           .catch((error: unknown) => logEvent('warn', 'whatsapp_receipt_jid_unresolved', { error: describeErrorDetail(error) }));
       };
 
@@ -826,7 +838,7 @@ export class WhatsAppSocketClient {
         for (const { key, update } of updates) {
           if (!key.id || !key.remoteJid || key.fromMe === false) continue;
           const status = mapWhatsAppMessageStatus(update.status);
-          if (status) publishStatus(key.remoteJid, key.id, status);
+          if (status) publishStatus(key.remoteJid, key.id, status, mapWhatsAppReceiptKind(update.status));
         }
       });
 
@@ -835,8 +847,9 @@ export class WhatsAppSocketClient {
         if (generation !== this.socketGeneration) return;
         for (const { key, receipt } of receipts) {
           if (!key.id || !key.remoteJid || key.fromMe === false || key.remoteJid.endsWith('@g.us')) continue;
-          const status = receipt.readTimestamp ? 'read' : receipt.receiptTimestamp ? 'delivered' : undefined;
-          if (status) publishStatus(key.remoteJid, key.id, status);
+          const kind = receipt.playedTimestamp ? 'played' : receipt.readTimestamp ? 'read' : receipt.receiptTimestamp ? 'delivered' : undefined;
+          const status = kind === 'played' || kind === 'read' ? 'read' : kind === 'delivered' ? 'delivered' : undefined;
+          if (status && kind) publishStatus(key.remoteJid, key.id, status, kind);
         }
       });
 

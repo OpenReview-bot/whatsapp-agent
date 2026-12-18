@@ -100,13 +100,31 @@ describe('durable webhook delivery ledger', () => {
     const summary = await restarted.drainDueWebhookDeliveries({ now: T0 + 1_000, fetchImpl, random: noJitter });
     expect(summary.delivered).toBe(1);
     expect(calls.length).toBe(1);
-    expect(JSON.parse(calls[0]?.body ?? '{}').data).toEqual({ chatId: '123', tag: 'vip' });
+    // #492: the signed body carries the versioned envelope; legacy fields
+    // stay readable at data.<field> exactly as before.
+    const deliveredBody: unknown = JSON.parse(calls[0]?.body ?? '{}');
+    if (deliveredBody === null || typeof deliveredBody !== 'object' || Array.isArray(deliveredBody)) {
+      throw new Error('expected delivered body object');
+    }
+    const bodyRecord = Object.fromEntries(Object.entries(deliveredBody));
+    expect(bodyRecord.version).toBe(1);
+    expect(bodyRecord.source).toBe('crm');
+    const bodyData = bodyRecord.data;
+    if (bodyData === null || typeof bodyData !== 'object' || Array.isArray(bodyData)) {
+      throw new Error('expected delivered body data object');
+    }
+    const dataRecord = Object.fromEntries(Object.entries(bodyData));
+    expect(dataRecord.chatId).toBe('123');
+    expect(dataRecord.tag).toBe('vip');
+    expect(dataRecord.data).toEqual({ chatId: '123', tag: 'vip' });
 
     const [log] = restarted.listWebhookDeliveries(endpointId);
     expect(log?.state).toBe('delivered');
     expect(log?.ok).toBe(true);
     expect(log?.attemptCount).toBe(1);
-    expect(log?.payload).toEqual({ chatId: '123', tag: 'vip' });
+    expect(log?.payload?.chatId).toBe('123');
+    expect(log?.payload?.tag).toBe('vip');
+    expect(log?.payload?.version).toBe(1);
   });
 
   test('transient failure follows the ladder and goes dead after max attempts', async () => {

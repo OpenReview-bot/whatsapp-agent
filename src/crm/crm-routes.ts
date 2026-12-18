@@ -16,6 +16,7 @@ import { canonicalizePhoneDigits, normalizePhoneToChatId, phoneSearchMatches, ph
 import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord } from './types';
 import { validateInteractivePayload } from '../domain/interactive-message';
 import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from './webhook-dispatcher';
+import { catalogSampleData, isCatalogEvent, publicEventCatalog } from '../domain/event-catalog';
 
 const MAX_CONTACT_IMPORT_BYTES = 4 * 1024 * 1024;
 
@@ -118,6 +119,11 @@ const credentialAlreadyIssued = {
 
 export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
   const { crmStore, memoryStore } = deps;
+  // #492: SSE parity for catalog emissions when this surface owns the stream.
+  if (deps.sse && !crmStore.onCatalogEvent) {
+    const sse = deps.sse;
+    crmStore.onCatalogEvent = (envelope) => sse.broadcast(envelope.event, envelope);
+  }
 
   // #502: reconcile WhatsApp labels into CRM tags. Owner-triggered rather than automatic,
   // because it writes tags; a dry run reports what it would do and writes nothing.
@@ -646,7 +652,18 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
 
   // --- Outbound Webhooks ---
   app.get('/api/crm/webhooks', (c) => {
-    return c.json({ webhooks: crmStore.listWebhooks() });
+    // #492: the catalog rides along so pickers render names + descriptions
+    // from the single source of truth instead of a hardcoded list.
+    return c.json({ webhooks: crmStore.listWebhooks(), catalog: publicEventCatalog() });
+  });
+
+  app.patch('/api/crm/webhooks/:id/events', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const events = normalizeWebhookEvents(body?.events);
+    if (!events) return c.json({ error: 'events must be a non-empty array of valid webhook event names' }, 400);
+    const updated = crmStore.updateWebhookEvents(c.req.param('id'), events);
+    if (!updated) return c.json({ error: 'Webhook not found' }, 404);
+    return c.json({ webhook: updated });
   });
 
   app.post('/api/crm/webhooks', async (c) => {
@@ -711,19 +728,32 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     const endpointId = c.req.param('id');
     const exists = crmStore.listWebhooks().some((w) => w.id === endpointId);
     if (!exists) return c.json({ error: 'Webhook not found' }, 404);
+    // #492: `{ event }` sends a catalog sample in the real envelope shape;
+    // no body keeps the legacy `webhook.test` probe.
+    const body = await c.req.json().catch(() => null);
+    const requestedEvent: unknown = body?.event;
+    if (requestedEvent !== undefined && !isCatalogEvent(requestedEvent)) {
+      return c.json({ error: 'event must be a valid catalog event name' }, 400);
+    }
     const keyInfo = normalizeIdempotencyKey(c.req.header('idempotency-key'));
     const outcome = await runIdempotent(deps.idempotency, {
       scope: `dashboard:${deps.ownerScope(c)}:POST /api/crm/webhooks/:id/test`,
       key: keyInfo.key,
       invalidKey: keyInfo.invalid,
-      identity: { endpointId },
+      identity: { endpointId, event: requestedEvent ?? 'webhook.test' },
       route: 'POST /api/crm/webhooks/:id/test',
     }, async () => {
-      const logs = await crmStore.dispatchWebhookEvent(
-        'webhook.test',
-        { message: 'Test delivery from whatsapp-agent CRM' },
-        { endpointId },
-      );
+      const logs = requestedEvent === undefined
+        ? await crmStore.dispatchWebhookEvent(
+          'webhook.test',
+          { message: 'Test delivery from whatsapp-agent CRM' },
+          { endpointId },
+        )
+        : await crmStore.dispatchWebhookEvent(
+          requestedEvent,
+          { ...catalogSampleData(requestedEvent), sample: true },
+          { endpointId },
+        );
       return { status: 200, body: { delivery: logs[0] ?? null } };
     });
     return respondIdempotent(c, outcome, 'dashboard');

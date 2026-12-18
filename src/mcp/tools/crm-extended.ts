@@ -2,6 +2,7 @@ import { isValidAction, isValidTrigger, parseStage } from '../../crm/crm-routes'
 import { normalizeApiScopes } from '../../crm/api-keys';
 import { interpolateTemplate } from '../../crm/automation-engine';
 import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from '../../crm/webhook-dispatcher';
+import { CATALOG_EVENT_NAMES, catalogSampleData, isCatalogEvent, publicEventCatalog } from '../../domain/event-catalog';
 import {
   canonicalizeChatId,
   type McpToolDefinition,
@@ -256,7 +257,7 @@ export const crmExtendedTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_list_webhooks',
-    description: 'List configured CRM outbound webhook endpoints.',
+    description: 'List configured CRM outbound webhook endpoints and the transport event catalog they can subscribe to.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },
@@ -268,18 +269,23 @@ export const crmExtendedTools: McpToolDefinition[] = [
         enabled,
         createdAt,
       })),
+      catalog: publicEventCatalog(),
     }),
   },
   {
     name: 'whatsapp_create_webhook',
-    description: 'Register a new CRM outbound webhook endpoint (returns signing secret once on creation).',
+    description: 'Register a new CRM outbound webhook endpoint subscribed to catalog events (returns signing secret once on creation). Deliveries carry the versioned catalog envelope; the durable outbox retries with a ladder and circuit-breaker.',
     readOnly: false,
     annotations: { readOnlyHint: false },
     inputSchema: {
       type: 'object',
       properties: {
         url: { type: 'string', description: 'HTTPS webhook target URL' },
-        events: { type: 'array', items: { type: 'string' }, description: 'Subscribed webhook event names' },
+        events: {
+          type: 'array',
+          items: { type: 'string', enum: [...CATALOG_EVENT_NAMES] },
+          description: 'Subscribed catalog event names (see whatsapp_list_webhooks catalog for descriptions and payload fields)',
+        },
       },
       required: ['url', 'events'],
     },
@@ -298,6 +304,61 @@ export const crmExtendedTools: McpToolDefinition[] = [
         secretNote: 'Store this signing secret securely; it will not be shown again.',
         signingSecret: secret,
       };
+    },
+  },
+  {
+    name: 'whatsapp_update_webhook_events',
+    description: 'Replace the catalog event subscriptions of a CRM outbound webhook endpoint.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Webhook ID' },
+        events: {
+          type: 'array',
+          items: { type: 'string', enum: [...CATALOG_EVENT_NAMES] },
+          description: 'New subscribed catalog event names',
+        },
+      },
+      required: ['id', 'events'],
+    },
+    handler: async (args, ctx) => {
+      const id = requiredString(args.id, 'id');
+      const events = normalizeWebhookEvents(args.events);
+      if (!events || events.length === 0) {
+        throw new Error('events must be a non-empty array of valid webhook event names');
+      }
+      const webhook = ctx.memoryStore.getCrmStore().updateWebhookEvents(id, events);
+      if (!webhook) throw new Error('Webhook not found');
+      return { webhook: { id: webhook.id, url: webhook.url, events: webhook.events, enabled: webhook.enabled, createdAt: webhook.createdAt } };
+    },
+  },
+  {
+    name: 'whatsapp_test_webhook',
+    description: 'Send a test delivery to a CRM webhook endpoint: a catalog sample in the real versioned envelope when `event` is given, otherwise the legacy webhook.test probe.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Webhook ID' },
+        event: { type: 'string', enum: [...CATALOG_EVENT_NAMES], description: 'Optional catalog event to sample' },
+      },
+      required: ['id'],
+    },
+    handler: async (args, ctx) => {
+      const id = requiredString(args.id, 'id');
+      const store = ctx.memoryStore.getCrmStore();
+      if (!store.getWebhook(id)) throw new Error('Webhook not found');
+      const event = optionalString(args.event, 'event');
+      if (event !== undefined && !isCatalogEvent(event)) {
+        throw new Error('event must be a valid catalog event name');
+      }
+      const logs = event === undefined
+        ? await store.dispatchWebhookEvent('webhook.test', { message: 'Test delivery from whatsapp-agent CRM' }, { endpointId: id })
+        : await store.dispatchWebhookEvent(event, { ...catalogSampleData(event), sample: true }, { endpointId: id });
+      return { delivery: logs[0] ?? null };
     },
   },
   {
