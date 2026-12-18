@@ -501,3 +501,13 @@
 .wa-app .saas-shell .wa-memory-group-heading > span { min-width:0; }
 
 .wa-app .saas-shell .wa-tool-approval-note { display:flex; flex-direction:column; gap:4px; margin-block:0 12px; padding:10px; border:1px solid var(--mode-copilot-border); background:var(--mode-copilot-bg); color:var(--mode-copilot-text); border-radius:6px; font-size:13px; overflow-wrap:anywhere; }
+.wa-app .saas-shell .wa-rule-trace { display:flex; flex-direction:column; gap:6px; margin-block:8px 0; padding:10px; border:1px solid var(--mode-copilot-border); background:var(--mode-copilot-bg); color:var(--mode-copilot-text); border-radius:6px; font-size:12px; overflow-wrap:anywhere; }
+.wa-app .saas-shell .wa-rule-trace-head { display:flex; align-items:center; gap:6px; font-size:12px; }
+.wa-app .saas-shell .wa-rule-trace-row { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; }
+.wa-app .saas-shell .wa-rule-trace-row.is-miss { opacity:0.75; }
+.wa-app .saas-shell .wa-rule-trace-id { font-family:ui-monospace, monospace; font-size:11px; padding:1px 6px; border:1px solid var(--mode-copilot-border); border-radius:999px; }
+.wa-app .saas-shell .wa-rule-trace-badge { font-size:11px; padding:1px 6px; border-radius:999px; border:1px solid var(--mode-copilot-border); }
+.wa-app .saas-shell .wa-rule-trace-badge.is-late { font-weight:600; }
+.wa-app .saas-shell .wa-rule-trace-values { display:inline-flex; gap:4px; }
+.wa-app .saas-shell .wa-rule-trace-value { font-size:11px; padding:1px 6px; border-radius:999px; border:1px solid var(--mode-copilot-border); }
+.wa-app .saas-shell .wa-rule-trace-misses summary { cursor:pointer; font-size:12px; }

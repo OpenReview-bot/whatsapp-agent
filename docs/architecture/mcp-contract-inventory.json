@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 138,
-      "toolListJsonBytes": 61034,
+      "toolListJsonBytes": 61230,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -253,7 +253,7 @@
         "funnelEngine"
       ],
       "count": 139,
-      "toolListJsonBytes": 61667,
+      "toolListJsonBytes": 61863,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -405,7 +405,7 @@
         "funnelEngine"
       ],
       "count": 139,
-      "toolListJsonBytes": 61667,
+      "toolListJsonBytes": 61863,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -555,7 +555,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 138,
-      "toolListJsonBytes": 61034,
+      "toolListJsonBytes": 61230,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -704,7 +704,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 138,
-      "toolListJsonBytes": 61034,
+      "toolListJsonBytes": 61230,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -932,7 +932,7 @@
       },
       "schema": {
         "name": "whatsapp_add_learning_rule",
-        "description": "Add a permanent enforced rule to the AI learning workbook.",
+        "description": "Add a permanent enforced rule to the AI learning workbook. A rule may carry markers: [when: keyword, intent=name] for when it applies, [values: 500 EGP, 10%] for owner-approved amounts/percents the claim gate accepts, and [template] for approved wording.",
         "inputSchema": {
           "type": "object",
           "properties": {

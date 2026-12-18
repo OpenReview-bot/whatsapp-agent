@@ -121,3 +121,39 @@ describe('verifyCommercialClaims (#318)', () => {
     expect(verifyCommercialClaims(found, { amounts: [{ value: 5000, currency: 'EGP' }, { value: 4500, currency: 'EGP' }], percents: [10] })).toEqual([]);
   });
 });
+
+describe('owner-approved rule values as gate evidence (#321 remainder)', () => {
+  it('backs an amount and a percent the owner approved in a fired rule', async () => {
+    const { commercialClaimGate } = await import('../src/domain/commercial-claims');
+    const gate = commercialClaimGate('السعر 500 جنيه وبخصم 10% النهاردة', {
+      amounts: [], percents: [], ownerAmounts: [{ value: 500, currency: 'EGP' }], ownerPercents: [10]
+    });
+    expect(gate.unverified).toEqual([]);
+  });
+
+  it('still holds a value the owner never approved', async () => {
+    const { commercialClaimGate } = await import('../src/domain/commercial-claims');
+    const gate = commercialClaimGate('السعر 600 جنيه', {
+      amounts: [], percents: [], ownerAmounts: [{ value: 500, currency: 'EGP' }], ownerPercents: []
+    });
+    expect(gate.unverified).toHaveLength(1);
+  });
+
+  it('holds an approved number stated in another currency', async () => {
+    const { commercialClaimGate } = await import('../src/domain/commercial-claims');
+    const gate = commercialClaimGate('السعر 500 دولار', {
+      amounts: [], percents: [], ownerAmounts: [{ value: 500, currency: 'EGP' }], ownerPercents: []
+    });
+    expect(gate.unverified).toHaveLength(1);
+  });
+
+  it('keeps owner values when SKU-scoped catalog evidence would otherwise empty the evidence', async () => {
+    const { commercialClaimGate } = await import('../src/domain/commercial-claims');
+    const gate = commercialClaimGate('السعر 500 جنيه', {
+      amounts: [{ value: 900, currency: 'EGP' }], percents: [], requireSku: true,
+      bySku: { 'SKU-1': { amounts: [{ value: 900, currency: 'EGP' }], percents: [] } },
+      ownerAmounts: [{ value: 500, currency: 'EGP' }], ownerPercents: []
+    });
+    expect(gate.unverified).toEqual([]);
+  });
+});

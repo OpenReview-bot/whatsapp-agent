@@ -1,6 +1,6 @@
 import { consultCustomerGrounding, type CustomerGroundingStore } from '../domain/knowledge-grounding';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT, decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
-import { formatRuleBlock, formatTemplateBlock, injectedRules, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type RuleSelection } from '../domain/conditional-rules';
+import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBlock, injectedRules, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
 import { evaluatePermission } from '../domain/permission-engine';
@@ -183,6 +183,13 @@ export class ModeratorAgent {
    * taken. Bounded by appendCustomerState.
    */
   private readonly customerStates = new Map<string, CustomerTurnState[]>();
+  /**
+   * #321: the last intent the model classified for this chat, carried into the next turn's rule
+   * matching so an intent-conditioned rule can fire into the prompt instead of only holding the
+   * reply afterwards. In memory like customerStates: a restart costs one turn of intent matching
+   * (the trace records intent_unknown), never a decision already taken. Bounded like the states.
+   */
+  private readonly lastIntentByChat = new Map<string, string>();
   private persona: ModeratorPersona;
   private policy: PolicyConfig;
   private dualMemoryManager?: DualMemoryManager;
@@ -604,7 +611,7 @@ ${commitmentsList}\n`;
     let localTacticsPrompt = '';
     let workbookRulesPrompt = '';
     // #321: which rules this turn was matched against and which were injected, recorded on the decision.
-    let ruleSelection: RuleSelection = { considered: [], injected: [] };
+    let ruleSelection: RuleSelection = { considered: [], injected: [], matches: [], misses: [] };
     let turnRules: ConditionalRule[] = [];
 
     if (this.dualMemoryManager) {
@@ -615,10 +622,16 @@ ${commitmentsList}\n`;
       // Tier 1 & Tier 3: Enforced rules and owner-approved best practices for system instruction
       // #321: the rules are matched per turn, so the block carries only what applies; a workbook of
       // always-on rules matches everything and the block is byte-identical to the old one. The prompt
-      // is built before the model names an intent, so a rule conditioned on an intent cannot match
-      // here and only keyword conditions do; the trace shows exactly what was matched.
+      // is built before the model names this turn's intent, so intent-conditioned rules match on the
+      // intent carried from the previous turn; with none carried they stay out and the trace records
+      // intent_unknown. After the decision, the classified intent re-matches and any rule it reveals
+      // that the prompt missed holds the reply for the owner.
       turnRules = rulesFromEnforcedRules(this.dualMemoryManager.getWorkbook().enforcedRules);
-      ruleSelection = selectRules(turnRules, { text: inboundText });
+      const carriedIntent = this.lastIntentByChat.get(message.chatId);
+      ruleSelection = selectRules(turnRules, {
+        text: inboundText,
+        ...(carriedIntent ? { intent: carriedIntent, intentSource: 'previous_turn' as const } : {})
+      });
       const enforcedRules = formatRuleBlock(turnRules, ruleSelection);
       // #321: wording the owner approved for a sensitive moment, for the rules that actually fired.
       const approvedWording = formatTemplateBlock(turnRules, ruleSelection);
@@ -980,6 +993,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
           trace: `${routingTrace}${toolSummary}`,
           externalToolCalls: loopResult.toolTrace,
           ruleSelection,
+          turnRules,
         });
         // #334: the tool loop's answer is held to the same budget. It is not retried here: a second
         // loop could call the tools again, so the overage is recorded for the owner instead.
@@ -1053,6 +1067,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
           routing,
           trace: `[Jev: ${routing.tier} -> ${routing.selectedModel} (${Math.round(routing.confidence * 100)}%, ${routing.routerLatencyMs}ms)]`,
           ruleSelection,
+          turnRules,
         });
         if (budgetViolation && !budgetViolation.ok) {
           const stillOver = parsedDecision.replyText ? checkBudget(parsedDecision.replyText, turnBudget) : null;
@@ -1169,15 +1184,21 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     // #320: a price, a discount or a promise waits for the owner until owner-approved values exist.
     // A code check with no model call, on the model's own words (the disclosure line is added below);
     // it only ever lowers a send to a draft.
-    // #320: evidence is only what an official tool returned in this turn; nothing else backs a claim.
+    // #320: evidence is what an official tool returned in this turn, plus the values the owner
+    // approved in the rules that fired into this turn's prompt (#321); nothing else backs a claim.
     const turnEvidence = evidenceFromToolResults(turnToolResults, turnNowMs);
+    const ruleEvidence = evidenceFromRules(turnRules, ruleSelection);
     const claimGate = parsedDecision.replyText
-      ? commercialClaimGate(parsedDecision.replyText, turnEvidence.evidence)
+      ? commercialClaimGate(parsedDecision.replyText, {
+          ...turnEvidence.evidence,
+          ownerAmounts: ruleEvidence.amounts,
+          ownerPercents: ruleEvidence.percents
+        })
       : undefined;
     const unbacked = claimGate?.unverified ?? [];
     if (claimGate && claimGate.claims.length > 0 && finalAction !== 'human' && finalAction !== 'ignore') {
       // #320: the record travels with the decision and the draft, so the dashboard shows what held it.
-      parsedDecision.claimGate = { ...claimGate, evidence: turnEvidence.labels };
+      parsedDecision.claimGate = { ...claimGate, evidence: [...turnEvidence.labels, ...ruleEvidence.labels] };
       if (unbacked.length > 0) {
         // FL-062: unverified commercial claims are always held in drafts for owner review,
         // even if warn_only is configured in persona settings.
@@ -1225,9 +1246,20 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       parsedDecision.styleMetrics = computeStyleMetrics(parsedDecision.replyText, this.persona.language);
     }
 
-    const applicableRules = selectRules(turnRules, { text: inboundText, intent: parsedDecision.intent });
+    const applicableRules = selectRules(turnRules, { text: inboundText, intent: parsedDecision.intent, intentSource: 'classified' });
     const promptedRules = new Set(ruleSelection.injected);
     const lateRuleIds = applicableRules.injected.filter((id) => !promptedRules.has(id));
+    // #321: the trace the dashboard renders is the final one: prompt-time matches, the rules the
+    // classified intent revealed too late (marked late), and the final miss reasons.
+    if (turnRules.length > 0) parsedDecision.ruleTrace = decisionRuleTrace(turnRules, ruleSelection, applicableRules);
+    if (!options.dryRun && parsedDecision.intent && parsedDecision.intent !== UNPARSEABLE_INTENT) {
+      this.lastIntentByChat.delete(message.chatId);
+      this.lastIntentByChat.set(message.chatId, parsedDecision.intent);
+      if (this.lastIntentByChat.size > MAX_TRACKED_CUSTOMER_CHATS) {
+        const oldest = this.lastIntentByChat.keys().next().value;
+        if (oldest !== undefined) this.lastIntentByChat.delete(oldest);
+      }
+    }
     const wordingNeedsReview = injectedRules(turnRules, applicableRules).some(({ template }) =>
       template !== undefined && (templateSlots(template).length > 0 || template.trim() !== parsedDecision.replyText?.trim())
     );
@@ -1291,7 +1323,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         status: 'pending',
         createdAt: Date.now(),
         modelRouting: routing,
-        claimGate: parsedDecision.claimGate
+        claimGate: parsedDecision.claimGate,
+        ruleTrace: parsedDecision.ruleTrace
       };
       if (!options.dryRun) this.memoryStore.saveDraft(draftCreated);
       shouldSendImmediately = false;
@@ -1302,6 +1335,21 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     // Distillation is fire-and-forget and never blocks the live reply path.
     if (!options.dryRun && this.contextFoldEngine) {
       void this.contextFoldEngine.triggerFoldCheck(message.chatId);
+    }
+
+    // #321: the trace is stored beside the turn so the dashboard can show it next to the sent
+    // reply as well as the draft; a failed trace write never blocks the reply.
+    if (!options.dryRun && parsedDecision.ruleTrace) {
+      try {
+        this.memoryStore.saveRuleTrace({
+          chatId: message.chatId,
+          inboundMessageId: message.id,
+          trace: parsedDecision.ruleTrace,
+          createdAt: Date.now()
+        });
+      } catch (err: unknown) {
+        logEvent('warn', 'rule_trace_save_failed', { chatId: message.chatId, error: describeError(err) });
+      }
     }
 
     // #330: the wait text delivery will apply to this reply, as sent (after disclosure is added).
@@ -1494,6 +1542,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       trace: string;
       externalToolCalls?: AgentDecision['externalToolCalls'];
       ruleSelection?: RuleSelection;
+      turnRules?: ConditionalRule[];
     }
   ): AgentDecision {
     if (!parsed.ok) {
@@ -1506,7 +1555,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         simulatedDelayMs: 0,
         modelRouting: context.routing,
         externalToolCalls: context.externalToolCalls,
-        ...(context.ruleSelection ? ruleTrace(context.ruleSelection) : {})
+        ...(context.ruleSelection ? ruleTrace(context.ruleSelection) : {}),
+        ...(context.ruleSelection && context.turnRules ? { ruleTrace: decisionRuleTrace(context.turnRules, context.ruleSelection) } : {})
       };
     }
     const output = parsed.value;
@@ -1538,7 +1588,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       externalToolCalls: context.externalToolCalls,
       // #294: the state the model stated for this turn, stamped by the caller.
       customerState: output.customerState,
-      ...(context.ruleSelection ? ruleTrace(context.ruleSelection) : {})
+      ...(context.ruleSelection ? ruleTrace(context.ruleSelection) : {}),
+      ...(context.ruleSelection && context.turnRules ? { ruleTrace: decisionRuleTrace(context.turnRules, context.ruleSelection) } : {})
     };
   }
 

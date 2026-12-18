@@ -163,6 +163,21 @@ const interactiveSelection = fields({
   selectedId: string, selectedTitle: string, selectedDescription: optionalString,
   promptMessageId: optionalString, promptIntentId: optionalString,
 });
+const ruleAllowedValue = (value: unknown): value is { kind: 'amount'; value: number; currency?: string } | { kind: 'percent'; value: number } =>
+  record(value) && typeof value.value === 'number' && Number.isFinite(value.value) &&
+  (value.kind === 'percent' || (value.kind === 'amount' && (value.currency === undefined || typeof value.currency === 'string')));
+const ruleTraceMatch = fields({
+  ruleId: string, via: oneOf('always', 'intent', 'keyword'), detail: optionalString,
+  intentSource: optional(oneOf('previous_turn', 'classified')), action: string,
+  template: optional(boolean), allowedValues: optional(array(ruleAllowedValue)), late: optional(boolean),
+});
+const ruleTraceMiss = fields({
+  ruleId: string, reason: oneOf('intent_unknown', 'intent_mismatch', 'keyword_miss'), detail: optionalString,
+});
+const ruleTrace = fields({
+  rulesConsidered: strings, rulesInjected: strings, matches: array(ruleTraceMatch), misses: array(ruleTraceMiss),
+  intent: optionalString, intentSource: optional(oneOf('previous_turn', 'classified')),
+});
 const chatMessage = fields({
   id: string, chatId: string, sender: string, senderName: optionalString, text: string,
   timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call'),
@@ -172,7 +187,7 @@ const chatMessage = fields({
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
   lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
   interactive: optional(interactivePayload), interactiveSelection: optional(interactiveSelection),
-  nativeChoice: optional(isNativeChoiceReceipt),
+  nativeChoice: optional(isNativeChoiceReceipt), ruleTrace: optional(ruleTrace),
 });
 
 const chatSummary = fields({
@@ -205,7 +220,7 @@ const claimGateTrace = fields({ claims: strings, unverified: strings, evidence: 
 const agentDecision = fields({
   action: oneOf('reply', 'draft', 'ignore', 'human', 'act'), intent: string, replyText: optionalString,
   reasoning: string, confidence: number, simulatedDelayMs: number, suggestedReaction: optionalString,
-  modelRouting: optional(modelRouting), automationStandDown: optional(automationStandDown), claimGate: optional(claimGateTrace),
+  modelRouting: optional(modelRouting), automationStandDown: optional(automationStandDown), claimGate: optional(claimGateTrace), ruleTrace: optional(ruleTrace),
 });
 const pendingToolCall = fields({
   namespacedName: string, serverName: string, toolName: string, args: record,
@@ -216,7 +231,7 @@ const agentDraft = fields({
   sendAsVoiceNote: optional(boolean), reasoning: string, confidence: number,
   status: oneOf('pending', 'approved', 'rejected', 'sent', 'expired'), createdAt: number,
   expiresAt: optionalNumber, hold: optional(draftHold),
-  modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall), claimGate: optional(claimGateTrace),
+  modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall), claimGate: optional(claimGateTrace), ruleTrace: optional(ruleTrace),
   interactive: optional(interactivePayload),
 });
 const dossier = fields({

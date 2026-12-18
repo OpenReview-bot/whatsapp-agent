@@ -75,6 +75,8 @@ export interface ChatMessage {
   nativeMessageId?: string;
   /** #418: outbound interactive prompt this message carried, when it offered choices. */
   interactive?: InteractivePayload;
+  /** #321: on an outbound reply, the rule trace of the turn that produced it. */
+  ruleTrace?: DecisionRuleTrace;
   /** #418: inbound tap resolution, when the customer answered a prompt by tapping. */
   interactiveSelection?: InteractiveSelection;
   /** Advisory receipt from a matched native choice; it grants no action. */
@@ -290,6 +292,45 @@ export interface AgentDecision {
   rulesConsidered?: string[];
   /** #321: rule ids actually injected into the system instruction for this turn. */
   rulesInjected?: string[];
+  /** #321: the full rule trace for this turn: what fired, why, and what did not. */
+  ruleTrace?: DecisionRuleTrace;
+}
+
+/** #321: one rule that fired for a turn, with the condition that fired it. */
+export interface RuleTraceMatch {
+  ruleId: string;
+  via: 'always' | 'intent' | 'keyword';
+  /** The keyword or intent that matched, when the rule fired on a condition. */
+  detail?: string;
+  /** Where the matched intent came from: carried from the previous turn, or classified this turn. */
+  intentSource?: 'previous_turn' | 'classified';
+  /** The rule text as injected, so the dashboard shows what the reply was written under. */
+  action: string;
+  /** True when the rule fired on approved wording the reply had to fill, not write freely. */
+  template?: boolean;
+  /** Owner-approved values this rule carried into the claim gate's evidence set. */
+  allowedValues?: Array<{ kind: 'amount'; value: number; currency?: string } | { kind: 'percent'; value: number }>;
+  /** True when the rule matched only after the reply was written, so the reply was held. */
+  late?: boolean;
+}
+
+/** #321: one rule that did not fire, with the reason the dashboard shows. */
+export interface RuleTraceMiss {
+  ruleId: string;
+  reason: 'intent_unknown' | 'intent_mismatch' | 'keyword_miss';
+  /** The known intent, when the rule named a different one. */
+  detail?: string;
+}
+
+/** #321: which rules a turn was matched against, which fired, and why the rest did not. */
+export interface DecisionRuleTrace {
+  rulesConsidered: string[];
+  rulesInjected: string[];
+  matches: RuleTraceMatch[];
+  misses: RuleTraceMiss[];
+  /** The intent the final matching used, when one was known. */
+  intent?: string;
+  intentSource?: 'previous_turn' | 'classified';
 }
 
 /** #322: the short structured answers a model gives before it writes the reply. */
@@ -566,6 +607,8 @@ export interface AgentDraft {
   executive?: ExecutiveDraftOrigin;
   /** #320: kept with the draft so the dashboard can show what held it. */
   claimGate?: ClaimGateTrace;
+  /** #321: kept with the draft so the dashboard shows which rules the reply was written under. */
+  ruleTrace?: DecisionRuleTrace;
 }
 
 /** #308: why the executive assistant drafts a message to an employee. */
