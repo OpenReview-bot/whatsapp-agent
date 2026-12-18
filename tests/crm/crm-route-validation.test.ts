@@ -6,6 +6,7 @@ import { MemoryStore } from '../../src/domain/memory-store';
 import { createApiServer } from '../../src/server/api';
 import { SSEBroadcaster } from '../../src/server/sse';
 import { WhatsAppSocketClient } from '../../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 // #262: the validation that stands between an owner's automation and a rule that fires on the wrong
 // thing, plus the small routes that had no test at all (overview, export, tag list, key list, the
@@ -22,7 +23,7 @@ function app() {
   const server = createApiServer({
     memoryStore,
     whatsappClient: new WhatsAppSocketClient(),
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
     sse: new SSEBroadcaster()
   });
   return { server, store: memoryStore };

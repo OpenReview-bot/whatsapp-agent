@@ -32,6 +32,7 @@ import type { McpToolContext } from '../src/mcp/tool-registry';
 import { createCapabilities } from '../src/agent/capabilities-api';
 import { MemoryStore } from '../src/domain/memory-store';
 import { GeminiClient } from '../src/ai/gemini-client';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { SendIntentService } from '../src/domain/send-intent-service';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
@@ -631,8 +632,9 @@ describe('#465 radar alert durability and surfaces', () => {
     const memoryStore = new MemoryStore({ dataDir: ':memory:' });
     const gemini = new GeminiClient({ apiKey: 'test-key' });
     gemini.generateContent = async () => ({ text: '{}' });
-    const moderatorAgent = new ModeratorAgent(gemini, memoryStore);
-    const capabilities = createCapabilities(dir, gemini);
+    const provider = llmProviderFromGeminiStub(gemini);
+    const moderatorAgent = new ModeratorAgent(provider, memoryStore);
+    const capabilities = createCapabilities(dir, provider);
     try {
       const store = capabilities.salesPipeline;
       const t0 = Date.now();

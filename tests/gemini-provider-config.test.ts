@@ -67,13 +67,14 @@ describe('GeminiClient credential selection (WA-AUDIT-01, #241)', () => {
   });
 });
 
-describe('composition roots resolve the provider from configuration (WA-AUDIT-01, #241)', () => {
+describe('composition roots resolve the provider from configuration (WA-AUDIT-01, #241, #258)', () => {
   const root = join(import.meta.dir, '..');
   for (const file of ['src/index.ts', 'src/cli.ts', 'src/mcp/cli.ts']) {
-    it(`${file} builds its GeminiClient through createGeminiClient`, () => {
+    it(`${file} builds its LlmProvider through createLlmProvider`, () => {
       const source = readFileSync(join(root, file), 'utf8');
-      expect(source).toContain('createGeminiClient(');
+      expect(source).toContain('createLlmProvider(');
       expect(source).not.toMatch(/new GeminiClient\(/);
+      expect(source).not.toMatch(/new GeminiProvider\(/);
       expect(source).not.toMatch(/GEMINI_PROVIDER:\s*'vertex'/);
       expect(source).not.toMatch(/vertexOnly:\s*true/);
     });

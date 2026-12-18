@@ -1,4 +1,4 @@
-import type { GeminiClient } from '../../../ai/gemini-client';
+import { userTextMessage, type LlmProvider } from '../../../ai/providers/llm-provider';
 import { isRecord } from '../../../domain/sqlite-values';
 import { formatUntrustedEmployeeMessage, neutralizeUntrustedInlineText, sanitizeUntrustedPromptLabel } from '../../../ai/context-tiers';
 
@@ -79,7 +79,7 @@ function parseReplyJson(raw: string): ClassifiedEmployeeReply | null {
 }
 
 export async function classifyEmployeeReply(
-  geminiClient: Pick<GeminiClient, 'generateContent'>,
+  provider: LlmProvider,
   input: {
     employeeLabel: string;
     taskSummary: string;
@@ -112,7 +112,7 @@ export async function classifyEmployeeReply(
   ].join('\n');
 
   try {
-    const res = await geminiClient.generateContent([{ role: 'user', parts: [{ text: prompt }] }], { temperature: 0.1 });
+    const res = await provider.generate([userTextMessage(prompt)], { temperature: 0.1 });
     return parseReplyJson(res.text) ?? { ...FALLBACK };
   } catch {
     return { ...FALLBACK };

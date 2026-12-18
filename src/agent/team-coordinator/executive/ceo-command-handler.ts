@@ -1,4 +1,4 @@
-import type { GeminiClient } from '../../../ai/gemini-client';
+import { userTextMessage, type LlmProvider } from '../../../ai/providers/llm-provider';
 import type { ModeratorAgent } from '../../../ai/moderator-agent';
 import type { MemoryStore } from '../../../domain/memory-store';
 import type { ChatMessage } from '../../../domain/types';
@@ -24,7 +24,7 @@ import {
 export interface CeoCommandHandlerDeps {
   store: CeoExecutiveSettingsStore;
   memoryStore: Pick<MemoryStore, 'getMessages' | 'saveDraft' | 'getDraftOutcome' | 'getChat' | 'saveChat'>;
-  geminiClient: Pick<GeminiClient, 'generateContent'>;
+  provider: LlmProvider;
   /** #254: logicalId names the message, so a retry of the same reply is not sent twice. */
   sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
   sendDirectVoiceMessage?: (chatId: string, text: string, logicalId: string) => Promise<void>;
@@ -414,8 +414,8 @@ export class CeoCommandHandler {
 
     let parsed: ParsedCeoCommand | null = null;
     try {
-      const response = await this.deps.geminiClient.generateContent(
-        [{ role: 'user', parts: [{ text: prompt }] }],
+      const response = await this.deps.provider.generate(
+        [userTextMessage(prompt)],
         { temperature: 0.1 }
       );
       parsed = parseJsonResponse(response.text);
@@ -446,8 +446,8 @@ export class CeoCommandHandler {
         `Latest CEO message: ${message.text}`,
       ].join('\n');
       try {
-        const statusResponse = await this.deps.geminiClient.generateContent(
-          [{ role: 'user', parts: [{ text: statusPrompt }] }],
+        const statusResponse = await this.deps.provider.generate(
+          [userTextMessage(statusPrompt)],
           { temperature: 0.1 }
         );
         const statusAnswer = parseStatusAnswer(statusResponse.text);
@@ -712,7 +712,7 @@ export class CeoCommandHandler {
     const { agreedTime, recentLines, ceoInformed } = facts;
     const settings = this.deps.store.getSettings();
     if (settings.executionMode !== 'direct') return;
-    const reply = await composeEmployeeFollowUp(this.deps.geminiClient, {
+    const reply = await composeEmployeeFollowUp(this.deps.provider, {
       identity: this.identity(),
       employeeName: thread.employeeName,
       taskSummary: thread.taskSummary,
@@ -753,7 +753,7 @@ export class CeoCommandHandler {
     const recentLines = this.recentLines(thread);
     const classified: ClassifiedEmployeeReply = acknowledgement
       ? { intent: 'general_update', etaMinutesFromNow: null, blockerReason: null, peerNameOrRole: null, ceoSummary: null }
-      : await classifyEmployeeReply(this.deps.geminiClient, {
+      : await classifyEmployeeReply(this.deps.provider, {
         employeeLabel: label,
         taskSummary: thread.taskSummary,
         messageText: replyText,

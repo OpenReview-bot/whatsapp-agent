@@ -8,6 +8,7 @@ import {
 } from '../src/ai/conversation-dynamics';
 import { MessageSplitter } from '../src/domain/message-splitter';
 import type { ChatMessage } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 describe('Aggressive Behavioral & Adversarial Humanism Suite', () => {
   let memory: MemoryStore;
@@ -185,12 +186,12 @@ describe('Aggressive Behavioral & Adversarial Humanism Suite', () => {
   describe('5. End-to-End ModeratorAgent Behavioral Invariants', () => {
     it('blocks hostile contact before calling Gemini when dignity is violated', async () => {
       let geminiCalled = false;
-      const mockGemini: ConstructorParameters<typeof ModeratorAgent>[0] = {
+      const mockGemini: ConstructorParameters<typeof ModeratorAgent>[0] = llmProviderFromGeminiStub({
         generateContent: async () => {
           geminiCalled = true;
           return { text: '{}' };
         },
-      };
+      });
 
       const agent = new ModeratorAgent(mockGemini, memory);
       const hostileChat = 'hostile_contact@s.whatsapp.net';
@@ -222,7 +223,7 @@ describe('Aggressive Behavioral & Adversarial Humanism Suite', () => {
       let capturedSystemInstruction = '';
       let capturedPrompt = '';
 
-      const mockGemini: ConstructorParameters<typeof ModeratorAgent>[0] = {
+      const mockGemini: ConstructorParameters<typeof ModeratorAgent>[0] = llmProviderFromGeminiStub({
         generateContent: async (contents, options) => {
           capturedPrompt = contents[0]?.parts?.[0]?.text ?? '';
           capturedSystemInstruction = options?.systemInstruction ?? '';
@@ -235,7 +236,7 @@ describe('Aggressive Behavioral & Adversarial Humanism Suite', () => {
             }),
           };
         },
-      };
+      });
 
       const agent = new ModeratorAgent(mockGemini, memory);
       const incoming: ChatMessage = {

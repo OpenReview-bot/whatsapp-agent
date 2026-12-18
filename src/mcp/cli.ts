@@ -6,7 +6,7 @@ let dataDirectoryUse: { release(): void } | undefined;
 
 async function createStandaloneRuntime() {
   // Keep datastore/provider modules out of the attached client's startup path.
-  const { createGeminiClient } = await import('../ai/provider-config');
+  const { createLlmProvider } = await import('../ai/provider-config');
   const { ModeratorAgent } = await import('../ai/moderator-agent');
   const { MemoryStore } = await import('../domain/memory-store');
   const { resolveDataDir, resolveDataPath } = await import('../domain/data-dir');
@@ -23,10 +23,10 @@ async function createStandaloneRuntime() {
   dataDirectoryUse = DataDirectoryUse.share(dataDir);
   process.once('exit', () => dataDirectoryUse?.release());
   const memoryStore = new MemoryStore({ dataDir });
-  const geminiClient = createGeminiClient(process.env);
-  const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore, { requirePersonaSetup: true });
+  const llmProvider = createLlmProvider(process.env);
+  const moderatorAgent = new ModeratorAgent(llmProvider, memoryStore, { requirePersonaSetup: true });
   // One unified model: whatever the owner picks in Settings answers customers, the team and the CEO.
-  geminiClient.setUnifiedModel(() => moderatorAgent.getPersona().model);
+  llmProvider.setUnifiedModel(() => moderatorAgent.getPersona().model);
 
   // MCP_WHATSAPP_CHANNEL=none runs read-only tools without opening a WhatsApp socket.
   // The default starts a managed socket from the saved session: do not run it while

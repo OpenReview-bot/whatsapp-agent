@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { CeoExecutiveSettingsStore } from '../../src/agent/team-coordinator/executive/ceo-settings';
 import { CeoCommandHandler } from '../../src/agent/team-coordinator/executive/ceo-command-handler';
 import type { AgentDraft, ChatMessage, ChatSummary, ContactDossier } from '../../src/domain/types';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 function makeMemoryDouble() {
   const chats = new Map<string, ChatSummary>();
@@ -29,7 +30,7 @@ describe('CEO Executive Command Handler', () => {
     const handler = new CeoCommandHandler({
       store,
       memoryStore: memory,
-      geminiClient: {
+      provider: llmProviderFromGeminiStub({
         generateContent: async () => ({
           text: JSON.stringify({
             isExecutiveCommand: true,
@@ -38,7 +39,7 @@ describe('CEO Executive Command Handler', () => {
             messageToSend: 'Hi Qaswara',
           }),
         }),
-      },
+      }),
       sendDirectMessage: async () => { sentCount++; },
       publishSse: () => {},
     });
@@ -72,7 +73,7 @@ describe('CEO Executive Command Handler', () => {
     const handler = new CeoCommandHandler({
       store,
       memoryStore: memory,
-      geminiClient: {
+      provider: llmProviderFromGeminiStub({
         generateContent: async () => ({
           text: JSON.stringify({
             isExecutiveCommand: true,
@@ -82,7 +83,7 @@ describe('CEO Executive Command Handler', () => {
             taskSummary: 'تجربة أداة متابعة الموظفين مع قسورة',
           }),
         }),
-      },
+      }),
       sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
       publishSse: (event) => { sseEvents.push(event); },
     });
@@ -122,7 +123,7 @@ describe('CEO Executive Command Handler', () => {
     const handler = new CeoCommandHandler({
       store,
       memoryStore: memory,
-      geminiClient: {
+      provider: llmProviderFromGeminiStub({
         generateContent: async () => ({
           text: JSON.stringify({
             isExecutiveCommand: true,
@@ -132,7 +133,7 @@ describe('CEO Executive Command Handler', () => {
             sendAsVoiceNote: true,
           }),
         }),
-      },
+      }),
       sendDirectMessage: async () => { throw new Error('Should use voice'); },
       sendDirectVoiceMessage: async (chatId, text) => { voiceSent.push({ chatId, text }); },
       publishSse: () => {},
@@ -188,7 +189,7 @@ describe('CEO Executive Command Handler', () => {
     const handler = new CeoCommandHandler({
       store,
       memoryStore: memory,
-      geminiClient: {
+      provider: llmProviderFromGeminiStub({
         generateContent: async (contents) => {
           const part = contents[0]?.parts?.[0];
           capturedPrompt = part && 'text' in part && typeof part.text === 'string' ? part.text : '';
@@ -200,7 +201,7 @@ describe('CEO Executive Command Handler', () => {
             }),
           };
         },
-      },
+      }),
       sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
       publishSse: () => {},
     });
@@ -245,13 +246,13 @@ describe('CEO names a roster member in another script', () => {
     const handler = new CeoCommandHandler({
       store,
       memoryStore: memory,
-      geminiClient: {
+      provider: llmProviderFromGeminiStub({
         generateContent: async (contents) => {
           prompt = JSON.stringify(contents);
           // The model writes the name as the CEO did; only the roster id ties it to "mamdouh".
           return { text: JSON.stringify({ isExecutiveCommand: true, employeeName: 'ممدوح', rosterMemberId: member.id, messageToSend: 'أهلاً يا ممدوح، وصلنا لإيه في بريزنتيشن الحسن؟' }) };
         },
-      },
+      }),
       sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
       publishSse: () => {},
     });
@@ -300,12 +301,12 @@ describe('#307 grounded status answers', () => {
       store,
       memoryStore: memory,
       now: () => NOW,
-      geminiClient: {
+      provider: llmProviderFromGeminiStub({
         generateContent: async (contents) => {
           prompt = JSON.stringify(contents);
           return { text: JSON.stringify({ isExecutiveCommand: false, isStatusInquiry: true, statusAnswer: modelAnswer }) };
         },
-      },
+      }),
       sendDirectMessage: async () => {},
       publishSse: () => {},
     });

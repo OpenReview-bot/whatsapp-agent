@@ -10,6 +10,7 @@ import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { SSEBroadcaster } from '../src/server/sse';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 describe('Workspace Reset & Cleaner Endpoints', () => {
   const suiteDataDir = testDataDir('ws-reset-suite');
@@ -37,7 +38,7 @@ describe('Workspace Reset & Cleaner Endpoints', () => {
     });
     spyOn(mockClient, 'start').mockResolvedValue();
 
-    const mockAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memory);
+    const mockAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memory);
 
     const broadcastEvents: Array<{ type: string; data?: unknown }> = [];
     const sse = new SSEBroadcaster();

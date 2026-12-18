@@ -5,6 +5,7 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #442: DNS rebinding vs the main listener. A rebound browser origin sends the
 // attacker's domain in Host (and Origin) over a loopback connection; the main
@@ -48,7 +49,7 @@ function createApp(options: { dashboardToken?: string; onDisconnect?: () => void
   return createApiServer({
     memoryStore,
     whatsappClient,
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
     sse: new SSEBroadcaster(),
     dashboardToken: options.dashboardToken,
   });

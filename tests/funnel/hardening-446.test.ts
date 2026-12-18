@@ -7,10 +7,10 @@ import type { FunnelMethodConfig, FunnelTarget } from '../../src/funnel/types';
 import { createApiServer } from '../../src/server/api';
 import { MemoryStore } from '../../src/domain/memory-store';
 import { ModeratorAgent } from '../../src/ai/moderator-agent';
-import { GeminiClient } from '../../src/ai/gemini-client';
 import { WhatsAppSocketClient } from '../../src/transport/whatsapp-socket';
 import { SSEBroadcaster } from '../../src/server/sse';
 import { testDataDir } from '../helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const PUBLIC_IP = '93.184.216.34';
 const publicLookup = async () => [PUBLIC_IP];
@@ -269,8 +269,7 @@ describe('#446 key validation', () => {
 
 function setupApi(withDashboardToken = true, observeUrl?: (url: string) => void) {
   const memory = new MemoryStore({ dataDir: testDataDir('funnel-446') });
-  const mockGemini = new GeminiClient({ apiKey: 'test-key' });
-  mockGemini.generateContent = async () => ({ text: '{}' });
+  const mockGemini = llmProviderFromGeminiStub(async () => ({ text: '{}' }));
   const agent = new ModeratorAgent(mockGemini, memory);
   const mockClient = new WhatsAppSocketClient();
   mockClient.getState = () => ({ state: 'connected', updatedAt: Date.now() });

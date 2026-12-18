@@ -1,106 +1,29 @@
-import { functionCallTurn, type ChatContent, type GeminiClient, type GeminiGenerateOptions } from '../ai/gemini-client';
-import { executeWithModelFallback, resolveModelChain } from '../ai/model-fallback';
+import {
+  toolCallTurn,
+  type LlmContentPart,
+  type LlmGenerateOptions,
+  type LlmMessage,
+  type LlmProvider,
+  type LlmToolDeclaration,
+} from '../ai/providers/llm-provider';
+import { executeWithModelFallback } from '../ai/model-fallback';
 import { evaluateMcpToolPermission } from '../domain/permission-engine';
 import type { AgentMode } from '../domain/types';
 import type { DiscoveredMcpTool, McpClientManager, McpToolCallResult } from './client-manager';
 import { isRecord } from './records';
 
-export interface GeminiFunctionDeclaration {
-  name: string;
-  description: string;
-  parameters?: Record<string, unknown>;
-}
-
-const UNSUPPORTED_SCHEMA_KEYS = new Set([
-  '$schema',
-  '$id',
-  '$ref',
-  '$defs',
-  'definitions',
-  'additionalProperties',
-  'propertyNames',
-  'patternProperties',
-  'unevaluatedProperties',
-  'contentEncoding',
-  'contentMediaType',
-  'default',
-  'examples',
-  'title',
-  'readOnly',
-  'writeOnly',
-  'deprecated'
-]);
-
 /**
- * Recursively sanitizes a JSON Schema node into a Gemini FunctionDeclaration-compatible schema.
+ * Converts discovered MCP tools into neutral tool declarations. Schema
+ * rewriting is the provider's job (`sanitizeToolParameters`); providers
+ * without schema restrictions receive the MCP schema unchanged.
  */
-export function sanitizeSchemaForGemini(input: unknown): Record<string, unknown> {
-  if (!isRecord(input)) {
-    return { type: 'object', properties: {} };
-  }
-
-  // Unwrap simple anyOf / oneOf union types (e.g. nullable fields)
-  const variants: unknown = Array.isArray(input.anyOf) ? input.anyOf : input.oneOf;
-  if (Array.isArray(variants)) {
-    const nonNull = variants.find(
-      (v: unknown) => isRecord(v) && v.type !== 'null'
-    );
-    if (nonNull) {
-      const sanitized = sanitizeSchemaForGemini(nonNull);
-      if (typeof input.description === 'string' && !sanitized.description) {
-        sanitized.description = input.description;
-      }
-      return sanitized;
-    }
-  }
-
-  const out: Record<string, unknown> = {};
-
-  for (const [key, value] of Object.entries(input)) {
-    if (UNSUPPORTED_SCHEMA_KEYS.has(key)) continue;
-
-    if (key === 'type' && Array.isArray(value)) {
-      const primary = value.find((t) => t !== 'null');
-      out.type = typeof primary === 'string' ? primary : 'string';
-      if (value.includes('null')) out.nullable = true;
-      continue;
-    }
-
-    if (key === 'properties' && isRecord(value)) {
-      const props: Record<string, unknown> = {};
-      for (const [propName, propSchema] of Object.entries(value)) {
-        props[propName] = sanitizeSchemaForGemini(propSchema);
-      }
-      out.properties = props;
-      continue;
-    }
-
-    if (key === 'items' && value && typeof value === 'object') {
-      out.items = sanitizeSchemaForGemini(value);
-      continue;
-    }
-
-    out[key] = value;
-  }
-
-  if (!out.type) {
-    out.type = out.properties ? 'object' : 'string';
-  }
-  if (out.type === 'object' && !out.properties) {
-    out.properties = {};
-  }
-
-  return out;
-}
-
-/**
- * Converts discovered MCP tools into Gemini FunctionDeclaration objects.
- */
-export function toGeminiFunctionDeclarations(tools: DiscoveredMcpTool[]): GeminiFunctionDeclaration[] {
+export function toLlmToolDeclarations(provider: LlmProvider, tools: DiscoveredMcpTool[]): LlmToolDeclaration[] {
   return tools.map((tool) => ({
     name: tool.namespacedName,
     description: tool.description.slice(0, 1024),
-    parameters: sanitizeSchemaForGemini(tool.inputSchema)
+    parameters: provider.sanitizeToolParameters
+      ? provider.sanitizeToolParameters(tool.inputSchema)
+      : isRecord(tool.inputSchema) ? tool.inputSchema : { type: 'object', properties: {} },
   }));
 }
 
@@ -125,7 +48,7 @@ export interface PendingMcpToolApproval {
   reason: string;
 }
 
-export interface GeminiToolLoopResult {
+export interface LlmToolLoopResult {
   status: 'completed' | 'approval_required' | 'blocked_human';
   text: string;
   activeModel: string;
@@ -134,13 +57,13 @@ export interface GeminiToolLoopResult {
   pendingApproval?: PendingMcpToolApproval;
 }
 
-export interface GeminiToolLoopOptions {
-  gemini: Pick<GeminiClient, 'generateContent'>;
+export interface LlmToolLoopOptions {
+  provider: LlmProvider;
   mcpManager: Pick<McpClientManager, 'callTool'>;
   tools: DiscoveredMcpTool[];
-  contents: ChatContent[];
+  messages: LlmMessage[];
   agentMode: AgentMode;
-  generateOptions?: Omit<GeminiGenerateOptions, 'functionDeclarations' | 'googleSearch'>;
+  generateOptions?: Omit<LlmGenerateOptions, 'tools' | 'groundedSearch'>;
   preferredModel?: string;
   fallbackModels?: string[];
   maxIterations?: number;
@@ -172,22 +95,22 @@ const FINAL_FORMAT_CORRECTION =
   'That answer was not in the required format. Reply again with only the JSON object described in the instructions above.';
 
 /**
- * Executes a multi-step Gemini function-calling loop against external MCP tools,
+ * Executes a multi-step provider tool-calling loop against external MCP tools,
  * enforcing permission boundaries and bounded hop counts.
  */
-export async function executeGeminiToolLoop(options: GeminiToolLoopOptions): Promise<GeminiToolLoopResult> {
+export async function executeLlmToolLoop(options: LlmToolLoopOptions): Promise<LlmToolLoopResult> {
   const maxIterations = Math.max(1, options.maxIterations ?? DEFAULT_MAX_TOOL_HOPS);
   const toolMap = new Map(options.tools.map((t) => [t.namespacedName, t]));
-  const functionDeclarations = toGeminiFunctionDeclarations(options.tools);
-  const conversation: ChatContent[] = options.contents.map((c) => ({
-    role: c.role,
-    parts: [...c.parts]
+  const toolDeclarations = toLlmToolDeclarations(options.provider, options.tools);
+  const conversation: LlmMessage[] = options.messages.map((m) => ({
+    role: m.role,
+    parts: [...m.parts]
   }));
 
-  const preferred = options.preferredModel || options.generateOptions?.model || 'gemini-4-argon';
+  const preferred = options.preferredModel || options.generateOptions?.model || options.provider.models.defaultModel;
   const modelChain = options.fallbackModels?.length
     ? options.fallbackModels
-    : resolveModelChain(preferred, process.env.GEMINI_FALLBACK_MODELS);
+    : options.provider.fallbackChainFor(preferred, options.provider.models.envFallbackModels);
 
   const toolTrace: ToolLoopTraceEntry[] = [];
   let activeModel = preferred;
@@ -198,31 +121,31 @@ export async function executeGeminiToolLoop(options: GeminiToolLoopOptions): Pro
     const fallbackRes = await executeWithModelFallback(
       modelChain,
       (model) =>
-        options.gemini.generateContent(conversation, {
+        options.provider.generate(conversation, {
           ...options.generateOptions,
           model,
-          functionDeclarations
+          tools: toolDeclarations
         }),
-      { preferredModel: preferred, provider: 'gemini', lane: 'interactive' }
+      { preferredModel: preferred, provider: options.provider.id, lane: 'interactive' }
     );
     activeModel = fallbackRes.activeModel;
     const response = fallbackRes.result;
-    const calls = response.functionCalls ?? [];
+    const calls = response.toolCalls ?? [];
 
     if (calls.length === 0) {
       if (!options.acceptFinalText || options.acceptFinalText(response.text)) {
         return { status: 'completed', text: response.text, activeModel, iterations, toolTrace };
       }
       conversation.push(
-        { role: 'model', parts: [{ text: response.text }] },
-        { role: 'user', parts: [{ text: FINAL_FORMAT_CORRECTION }] }
+        { role: 'assistant', parts: [{ type: 'text', text: response.text }] },
+        { role: 'user', parts: [{ type: 'text', text: FINAL_FORMAT_CORRECTION }] }
       );
       break;
     }
 
-    conversation.push(functionCallTurn(calls));
+    conversation.push(toolCallTurn(calls));
 
-    const responseParts: Array<{ functionResponse: { name: string; response: unknown } }> = [];
+    const responseParts: LlmContentPart[] = [];
 
     for (const fc of calls) {
       const tool = toolMap.get(fc.name);
@@ -238,10 +161,9 @@ export async function executeGeminiToolLoop(options: GeminiToolLoopOptions): Pro
           error: 'Unknown external tool'
         });
         responseParts.push({
-          functionResponse: {
-            name: fc.name,
-            response: { error: `Unknown tool '${fc.name}'` }
-          }
+          type: 'toolResult',
+          name: fc.name,
+          result: { error: `Unknown tool '${fc.name}'` }
         });
         continue;
       }
@@ -292,14 +214,13 @@ export async function executeGeminiToolLoop(options: GeminiToolLoopOptions): Pro
 
         if (options.dryRun) {
           responseParts.push({
-            functionResponse: {
-              name: tool.namespacedName,
-              response: {
-                dryRun: true,
-                wouldRequireApproval: true,
-                tool: tool.namespacedName,
-                args: fc.args ?? {}
-              }
+            type: 'toolResult',
+            name: tool.namespacedName,
+            result: {
+              dryRun: true,
+              wouldRequireApproval: true,
+              tool: tool.namespacedName,
+              args: fc.args ?? {}
             }
           });
           continue;
@@ -345,24 +266,23 @@ export async function executeGeminiToolLoop(options: GeminiToolLoopOptions): Pro
       const toolTier = tool.tier ?? (toolTrust === 'official' ? 2 : 5);
 
       responseParts.push({
-        functionResponse: {
-          name: tool.namespacedName,
-          response: callResult.ok
-            ? {
-                content: callResult.content,
-                tool: tool.namespacedName,
-                server: tool.serverName,
-                tier: toolTier,
-                trust: toolTrust
-              }
-            : {
-                error: callResult.error ?? 'Tool execution failed',
-                tool: tool.namespacedName,
-                server: tool.serverName,
-                tier: toolTier,
-                trust: toolTrust
-              }
-        }
+        type: 'toolResult',
+        name: tool.namespacedName,
+        result: callResult.ok
+          ? {
+              content: callResult.content,
+              tool: tool.namespacedName,
+              server: tool.serverName,
+              tier: toolTier,
+              trust: toolTrust
+            }
+          : {
+              error: callResult.error ?? 'Tool execution failed',
+              tool: tool.namespacedName,
+              server: tool.serverName,
+              tier: toolTier,
+              trust: toolTrust
+            }
       });
     }
 
@@ -376,12 +296,12 @@ export async function executeGeminiToolLoop(options: GeminiToolLoopOptions): Pro
   const finalRes = await executeWithModelFallback(
     modelChain,
     (model) =>
-      options.gemini.generateContent(conversation, {
+      options.provider.generate(conversation, {
         ...options.generateOptions,
         model,
         ...(options.acceptFinalText ? { responseMimeType: 'application/json' } : {})
       }),
-    { preferredModel: preferred, provider: 'gemini', lane: 'interactive' }
+    { preferredModel: preferred, provider: options.provider.id, lane: 'interactive' }
   );
 
   return {

@@ -6,6 +6,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { AiUsageLedger } from '../src/ai/usage-ledger';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { ChatMessage } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const stores: MemoryStore[] = [];
 afterEach(() => {
@@ -40,7 +41,7 @@ describe('ModeratorAgent control-plane guards', () => {
     runBrake.recordOutcome({ runId: 'f1', at: 1_000, outcome: 'provider_refusal' });
     runBrake.recordOutcome({ runId: 'f2', at: 2_000, outcome: 'provider_refusal' });
 
-    const agent = new ModeratorAgent(gemini, memory, {
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub(gemini), memory, {
       brandId: 'default',
       runBrake,
       now: () => 5_000,
@@ -79,7 +80,7 @@ describe('ModeratorAgent control-plane guards', () => {
     });
     const usageLedger = new AiUsageLedger();
 
-    const agent = new ModeratorAgent(gemini, memory, {
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub(gemini), memory, {
       brandId: 'default',
       budgetPolicies,
       usageLedger,

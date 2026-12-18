@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
-import { GeminiClient } from '../src/ai/gemini-client';
 import { MemoryStore } from '../src/domain/memory-store';
 import { extractCommercialClaims } from '../src/domain/commercial-claims';
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #335: the register check runs on the finished reply, after formatting and the disclosure line and
 // before the reply is split. It reports by default, applies the safe edits only when the owner asks,
@@ -17,9 +17,7 @@ const claims = (text: string) => extractCommercialClaims(text).map((claim) => cl
 
 function makeAgent(reply: string, registerCheck?: 'off' | 'report' | 'fix') {
   const memory = new MemoryStore({ dataDir: testDataDir('memory-register') });
-  const client = new GeminiClient({ apiKey: 'test-key' });
-  let seenPrompt = '';
-  client.generateContent = async (contents: unknown) => {
+  const client = llmProviderFromGeminiStub(async (contents: unknown) => {
     seenPrompt = JSON.stringify(contents);
     return {
       text: JSON.stringify({
@@ -30,7 +28,9 @@ function makeAgent(reply: string, registerCheck?: 'off' | 'report' | 'fix') {
         confidence: 0.95
       })
     };
-  };
+  });;
+  let seenPrompt = '';
+  
   const agent = new ModeratorAgent(client, memory);
   if (registerCheck) agent.updatePersona({ registerCheck });
   const incoming: ChatMessage = {

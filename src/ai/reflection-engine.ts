@@ -2,10 +2,10 @@ import { isRecord } from './response-validation';
 import { isPoisonedMemoryCandidate } from '../domain/prompt-injection-guard';
 import { escapeUntrustedTagBreakout, formatUntrustedTaggedBlock, neutralizeUntrustedInlineText, sanitizeUntrustedPromptLabel } from './context-tiers';
 
-import type { GeminiClient } from './gemini-client';
+import { userTextMessage, type LlmProvider } from './providers/llm-provider';
 import { isProtectedRule, type CompactionProposal, type DualMemoryManager, type FailureLogEntry } from '../domain/learning-memory';
 import type { ChatMessage } from '../domain/types';
-import { executeWithModelFallback, resolveModelChain } from './model-fallback';
+import { executeWithModelFallback } from './model-fallback';
 import type { RsiCycleOrchestrator } from './rsi-loop';
 import {
   extractConversationalFeedback,
@@ -84,20 +84,20 @@ function isBoundedString(value: unknown, max: number): value is string {
 }
 
 export class ReflectionEngine {
-  private gemini: GeminiClient;
+  private provider: LlmProvider;
   private memoryManager: DualMemoryManager;
   private model: string;
   private rsiOrchestrator?: RsiCycleOrchestrator;
   private brandId: string;
 
   constructor(
-    gemini: GeminiClient,
+    provider: LlmProvider,
     memoryManager: DualMemoryManager,
     options: { model?: string; rsiOrchestrator?: RsiCycleOrchestrator; brandId?: string } = {}
   ) {
-    this.gemini = gemini;
+    this.provider = provider;
     this.memoryManager = memoryManager;
-    this.model = options.model || process.env.GEMINI_REFLECTION_MODEL || 'gemini-4-argon';
+    this.model = options.model || provider.models.purposes.reflection;
     this.rsiOrchestrator = options.rsiOrchestrator;
     this.brandId = options.brandId ?? 'default';
   }
@@ -182,20 +182,19 @@ Analyze this data and return your evaluation strictly in the following JSON stru
   ]
 }`;
 
-    const chain = resolveModelChain(this.model, 'gemini-3.1-pro', 'gemini-3.8-flash');
+    const chain = this.provider.fallbackChainFor(this.model, this.provider.models.purposes.reflectionFallback, this.provider.models.bypassModel);
     const { result: response } = await executeWithModelFallback(chain, async (targetModel) => {
-      return this.gemini.generateContent(
-        [{ role: 'user', parts: [{ text: prompt }] }],
+      return this.provider.generate(
+        [userTextMessage(prompt)],
         {
           model: targetModel,
           systemInstruction: REFLECTION_SYSTEM_INSTRUCTION,
           temperature: 0.2,
-          thinkingConfig: targetModel.includes('argon') ? { thinkingLevel: 'HIGH' } : undefined,
+          thinking: targetModel.includes(this.provider.models.roles.balancedWorkhorse) ? { level: 'HIGH' } : undefined,
           responseMimeType: 'application/json'
         }
       );
-    
-    }, { provider: 'gemini', lane: 'background' });
+    }, { provider: this.provider.id, lane: 'background' });
 
     let parsed: unknown;
     try {
@@ -390,12 +389,12 @@ Return JSON:
 }`;
 
     try {
-      const response = await this.gemini.generateContent(
-        [{ role: 'user', parts: [{ text: prompt }] }],
+      const response = await this.provider.generate(
+        [userTextMessage(prompt)],
         {
           model: this.model,
           temperature: 0.1,
-          thinkingConfig: { thinkingLevel: 'HIGH' },
+          thinking: { level: 'HIGH' },
           responseMimeType: 'application/json'
         }
       );

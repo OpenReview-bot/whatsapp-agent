@@ -11,6 +11,7 @@ import { DualMemoryManager } from '../src/domain/learning-memory';
 import { ReflectionEngine } from '../src/ai/reflection-engine';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { MemoryStore } from '../src/domain/memory-store';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 describe('DataHub-inspired AgentExecutionContext', () => {
   it('propagates context across async boundaries and fails closed outside scope', async () => {
@@ -222,7 +223,7 @@ describe('DataHub-inspired StatefulCheckpointStore & ReflectionWorker Adaptive L
 
     let evalCalls = 0;
     const memoryManager = new DualMemoryManager({ brandId: 'brand-1' });
-    const reflectionEngine = new ReflectionEngine(new GeminiClient(), memoryManager);
+    const reflectionEngine = new ReflectionEngine(llmProviderFromGeminiStub(new GeminiClient()), memoryManager);
     reflectionEngine.evaluateThread = async () => {
       evalCalls += 1;
       return {

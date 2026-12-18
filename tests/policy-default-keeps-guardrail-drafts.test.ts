@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { PolicyConfig } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // A saved policy whose default action is "reply" must not undo a draft the moderator's own
 // guardrails chose for an intent no rule covers.
@@ -18,11 +18,11 @@ afterEach(() => {
 async function runTurn(replyText: string, action = 'reply', defaultAction: PolicyConfig['defaultAction'] = 'reply', options: { mode?: 'autopilot' | 'copilot'; confidence?: number } = {}) {
   const memory = new MemoryStore({ dbPath: ':memory:' });
   memories.push(memory);
-  const gemini: Pick<GeminiClient, 'generateContent'> = {
+  const gemini = llmProviderFromGeminiStub({
     generateContent: async () => ({
       text: JSON.stringify({ action, intent: 'other', replyText, reasoning: 'answer', confidence: options.confidence ?? 0.95 }),
     }),
-  };
+  });
   const moderator = new ModeratorAgent(gemini, memory, {
     policy: { ...REPLY_BY_DEFAULT, defaultAction },
     persona: { disclosure: { mode: 'first_message', text: DISCLOSURE_TEXT, identityQuestion: 'answer_honestly' } },

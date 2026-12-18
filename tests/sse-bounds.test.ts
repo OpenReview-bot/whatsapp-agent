@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import { SSEBroadcaster, type SSEMessage } from '../src/server/sse';
-import { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 import { createApiServer } from '../src/server/api';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 describe('WA-019 SSE bounds', () => {
   it('rejects subscribers beyond maxClients and frees capacity on unsubscribe', () => {
@@ -80,8 +80,7 @@ describe('WA-019 SSE bounds', () => {
   it('returns 503 from /api/events when the broadcaster is at capacity', async () => {
     const sse = new SSEBroadcaster({ maxClients: 1 });
     const memoryStore = new MemoryStore({ dataDir: ':memory:' });
-    const gemini = new GeminiClient({ apiKey: 'test-key' });
-    gemini.generateContent = async () => { throw new Error('Unexpected Gemini call'); };
+    const gemini = llmProviderFromGeminiStub(async () => { throw new Error('Unexpected Gemini call'); });
     const app = createApiServer({
       memoryStore,
       moderatorAgent: new ModeratorAgent(gemini, memoryStore),

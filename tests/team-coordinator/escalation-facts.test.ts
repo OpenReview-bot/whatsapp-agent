@@ -4,6 +4,7 @@ import { CeoCommandHandler } from '../../src/agent/team-coordinator/executive/ce
 import { CHECK_IN_WINDOW_MINUTES, FollowUpAutopilot, MAX_PRIVATE_CHECK_INS, NUDGE_RETRY_BACKOFF_MINUTES } from '../../src/agent/team-coordinator/executive/followup-autopilot';
 import { EXECUTIVE_LOCALES, executiveMessages } from '../../src/agent/team-coordinator/executive/message-templates';
 import type { ChatMessage } from '../../src/domain/types';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 // #303: what the CEO hears comes from the thread record, and a missed commitment gets a private check-in first.
 const EMPLOYEE = '201000000001@s.whatsapp.net';
@@ -63,7 +64,7 @@ async function reply(f: ReturnType<typeof setup>, at: number, classified: Record
   const handler = new CeoCommandHandler({
     store: f.store,
     memoryStore: { getMessages: () => [], saveDraft: () => {}, getDraftOutcome: () => 'waiting' as const, getChat: () => undefined, saveChat: () => {} },
-    geminiClient: { generateContent: async () => ({ text: JSON.stringify(classified) }) },
+    provider: llmProviderFromGeminiStub({ generateContent: async () => ({ text: JSON.stringify(classified) }) }),
     sendDirectMessage: async () => {},
     publishSse: () => {},
   });

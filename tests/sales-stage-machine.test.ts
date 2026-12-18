@@ -25,6 +25,7 @@ import { isRecord } from '../src/mcp/records';
 import { Hono } from 'hono';
 import { registerSalesRoutes } from '../src/sales/sales-routes';
 import type { ChatMessage } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const STAGES: SalesStage[] = ['discovery', 'value_framing', 'objection_handling', 'closing', 'post_sale', 'lost'];
 
@@ -242,7 +243,7 @@ describe('#460 model and tool surfaces', () => {
     const pipeline = new SalesPipelineStore({ dbPath: ':memory:' });
     pipeline.saveConfig('default', { enabled: true });
     const agent = new SalesAgent({
-      model: {
+      model: llmProviderFromGeminiStub({
         generateContent: async () => ({
           text: JSON.stringify({
             replyText: 'تمام، نبدأ على طول؟',
@@ -256,7 +257,7 @@ describe('#460 model and tool surfaces', () => {
             qualification: { budget: '5k EGP', need: 'automation', authority: 'owner', timeline: 'this week', forged: 'x' }
           })
         })
-      },
+      }),
       catalog,
       pipeline
     });
@@ -280,7 +281,7 @@ describe('#460 model and tool surfaces', () => {
     const pipeline = new SalesPipelineStore({ dbPath: ':memory:' });
     pipeline.saveConfig('default', { enabled: true });
     const agent = new SalesAgent({
-      model: {
+      model: llmProviderFromGeminiStub({
         generateContent: async () => ({
           text: JSON.stringify({
             replyText: 'أهلاً بك!',
@@ -292,7 +293,7 @@ describe('#460 model and tool surfaces', () => {
             qualification: { budget: '5k EGP', need: 'automation', authority: 'owner', timeline: 'this week' }
           })
         })
-      },
+      }),
       catalog,
       pipeline
     });

@@ -7,6 +7,7 @@ import { MemoryStore } from '../../src/domain/memory-store';
 import { isRecord } from '../../src/domain/sqlite-values';
 import { createApiServer } from '../../src/server/api';
 import { SSEBroadcaster } from '../../src/server/sse';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const id = () => crypto.randomUUID();
 const token = ['digest', 'fixture', 'owner', 'auth', id()].join('-');
@@ -58,7 +59,7 @@ function fixture({ dashboardToken = token, enabled = true } = {}) {
   const app = createApiServer({
     dashboardToken,
     memoryStore,
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'synthetic-model-inert' }), memoryStore),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'synthetic-model-inert' })), memoryStore),
     sse: new SSEBroadcaster(),
     teamCoordinatorDigest: enabled ? {
       database: db,

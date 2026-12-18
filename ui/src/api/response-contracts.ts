@@ -118,6 +118,19 @@ const transportHealth = fields({
   })),
 });
 
+// #258: active LLM provider facts; supportedModels drives the Settings model picker.
+const llmProvider = fields({
+  id: string,
+  capabilities: fields({
+    toolCalling: boolean,
+    jsonSchema: boolean,
+    multimodal: boolean,
+    groundedSearch: boolean,
+    thinking: boolean,
+  }),
+  supportedModels: array(fields({ id: string, name: string })),
+});
+
 const pairingStatus = fields({
   state: connectionState,
   qrDataUrl: optionalString,
@@ -128,6 +141,7 @@ const pairingStatus = fields({
   updatedAt: number,
   transportHealth: optional(transportHealth),
   metaPhoneHealth: optional(metaPhoneHealth),
+  llmProvider: optional(llmProvider),
 });
 const disabledStatus = fields({
   state: oneOf('disabled'),
@@ -136,6 +150,7 @@ const disabledStatus = fields({
   reason: string,
   transportHealth: optional(transportHealth),
   metaPhoneHealth: optional(metaPhoneHealth),
+  llmProvider: optional(llmProvider),
 });
 
 export function systemStatus(value: unknown): value is ReturnTypeFromStatus {

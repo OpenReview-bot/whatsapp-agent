@@ -7,6 +7,7 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const stores: MemoryStore[] = [];
 
@@ -20,7 +21,7 @@ function createTestDeps(options: { onDisconnect?: () => void } = {}) {
       onDisconnect();
     };
   }
-  const moderatorAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore);
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore);
   const sse = new SSEBroadcaster();
   return { memoryStore, whatsappClient, moderatorAgent, sse };
 }
@@ -174,7 +175,7 @@ test('persona settings survive recreation of the moderator', async () => {
   const app = createApiServer(deps);
   const res = await app.request('/api/persona',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({persona:{name:'Support assistant',language:'en',minConfidence:0.95,rules:['Confirm stock before promising']}})});
   expect(res.status).toBe(200);
-  const recreated = new ModeratorAgent(new GeminiClient({apiKey:'test-key'}),deps.memoryStore);
+  const recreated = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({apiKey:'test-key'})),deps.memoryStore);
   expect(recreated.getPersona()).toMatchObject({name:'Support assistant',language:'en',minConfidence:0.95,rules:['Confirm stock before promising']});
 });
 

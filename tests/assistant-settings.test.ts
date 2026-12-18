@@ -6,13 +6,14 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 import { selectVoiceProfile } from '../src/ai/voice-synthesizer';
 import type { ChatMessage, VoiceProfile } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 test('settings persist across database close and reopen and are brand scoped',()=>{
   const profile: VoiceProfile = {id:'persisted',name:'Egyptian',voice:'Kore',model:'gemini-3.8-flash-tts',style:'warm',enabled:true};
   const dir=mkdtempSync(join(tmpdir(),'assistant-settings-'));
   try {
     const first=new MemoryStore({dataDir:dir});
-    const model={generateContent:async()=>({text:''})};
+    const model=llmProviderFromGeminiStub({generateContent:async()=>({text:''})});
     try {
       const agent=new ModeratorAgent(model,first,{brandId:'alpha'});
       agent.updateSettings({persona:{name:'Alpha',language:'en',rules:['Confirm stock'],voiceProfiles:[profile]},policy:{minConfidence:0.87}});
@@ -33,10 +34,10 @@ test('configured confidence, response language and delay reach the runtime',asyn
   const memory=new MemoryStore({dataDir:':memory:'});
   let prompt='';
   try {
-    const agent=new ModeratorAgent({generateContent:async(_contents,options)=>{
+    const agent=new ModeratorAgent(llmProviderFromGeminiStub({generateContent:async(_contents,options)=>{
       prompt=options?.systemInstruction??'';
       return {text:JSON.stringify({action:'reply',intent:'greeting',replyText:'Hello',reasoning:'Greeting',confidence:0.85})};
-    }},memory);
+    }}),memory);
     agent.updatePersona({language:'en-GB',minConfidence:0.95,minTypingDelayMs:123,maxTypingDelayMs:123});
     const message:ChatMessage={id:'m',chatId:'settings-test@s.whatsapp.net',sender:'settings-test',text:'Hello there',timestamp:Date.now(),isFromMe:false,type:'text'};
     const result=await agent.processInboundMessage(message,{dryRun:true});
@@ -49,7 +50,7 @@ test('configured confidence, response language and delay reach the runtime',asyn
 test('voice profiles are validated and persist in the scoped persona', () => {
   const memory = new MemoryStore({dataDir:':memory:'});
   try {
-    const agent = new ModeratorAgent({generateContent:async()=>({text:''})},memory);
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub({generateContent:async()=>({text:''})}),memory);
     const profile = {id:'friendly',name:'Friendly Egyptian',voice:'Kore',model:'gemini-3.8-flash-tts',style:'warm, relaxed',enabled:true};
     agent.updateSettings({persona:{voiceProfiles:[profile]}});
     expect(agent.getPersona()).toMatchObject({voiceProfiles:[profile]});
@@ -62,7 +63,7 @@ test('voice profiles are validated and persist in the scoped persona', () => {
 test('voice rotation is stable by contact, ignores disabled voices and retains the legacy default', () => {
   const memory = new MemoryStore({dataDir:':memory:'});
   try {
-    const agent = new ModeratorAgent({generateContent:async()=>({text:''})},memory);
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub({generateContent:async()=>({text:''})}),memory);
     const base = agent.getPersona();
     const a: VoiceProfile = {id:'a',name:'A',voice:'Kore',model:'gemini-3.8-flash-tts',style:'warm',enabled:true};
     const b: VoiceProfile = {...a,id:'b',name:'B',voice:'Puck'};

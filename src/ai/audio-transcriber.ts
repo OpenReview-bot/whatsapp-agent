@@ -1,10 +1,10 @@
-import type { GeminiClient } from './gemini-client';
+import type { LlmProvider } from './providers/llm-provider';
 
 export class AudioTranscriber {
-  constructor(private gemini: GeminiClient) {}
+  constructor(private provider: LlmProvider) {}
 
   /**
-   * Transcribes a WhatsApp audio message buffer using Gemini multimodal inference
+   * Transcribes a WhatsApp audio message buffer using provider multimodal inference
    */
   async transcribeAudio(audioBuffer: Buffer | Uint8Array, mimeType = 'audio/ogg; codecs=opus'): Promise<{
     transcription: string;
@@ -23,46 +23,25 @@ export class AudioTranscriber {
   "language": "اللهجة أو اللغة المكتشفة"
 }`;
 
-    const primaryModel = process.env.GEMINI_TRANSCRIBE_MODEL || 'gemini-3.8-flash';
+    const primaryModel = this.provider.models.purposes.transcription;
+    const transcribe = (model: string) => this.provider.generate([
+      {
+        role: 'user',
+        parts: [
+          { type: 'media', mimeType, data: base64Audio },
+          { type: 'text', text: prompt }
+        ]
+      }
+    ], {
+      model,
+      responseMimeType: 'application/json'
+    });
     let response;
     try {
-      response = await this.gemini.generateContent([
-        {
-          role: 'user',
-          parts: [
-            {
-              inlineData: {
-                mimeType,
-                data: base64Audio
-              }
-            },
-            { text: prompt }
-          ]
-        }
-      ], {
-        model: primaryModel,
-        responseMimeType: 'application/json'
-      });
+      response = await transcribe(primaryModel);
     } catch {
-      // Graceful fallback to gemini-3.8-flash or gemini-3.1-flash-lite
-      const fallbackModel = primaryModel === 'gemini-3.8-flash' ? 'gemini-3.1-flash-lite' : 'gemini-3.8-flash';
-      response = await this.gemini.generateContent([
-        {
-          role: 'user',
-          parts: [
-            {
-              inlineData: {
-                mimeType,
-                data: base64Audio
-              }
-            },
-            { text: prompt }
-          ]
-        }
-      ], {
-        model: fallbackModel,
-        responseMimeType: 'application/json'
-      });
+      // Graceful fallback to the provider's transcription fallback model.
+      response = await transcribe(this.provider.models.purposes.transcriptionFallback);
     }
 
     try {

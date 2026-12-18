@@ -12,6 +12,7 @@ import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const TEST_DIR = testDataDir('learning');
 
@@ -209,7 +210,7 @@ describe('Continuous Learning & Self-Correction Engine', () => {
         };
       });
 
-      const engine = new ReflectionEngine(mockGeminiClient, memoryManager, {
+      const engine = new ReflectionEngine(llmProviderFromGeminiStub(mockGeminiClient), memoryManager, {
         model: 'gemini-4-argon'
       });
 
@@ -271,7 +272,7 @@ describe('Continuous Learning & Self-Correction Engine', () => {
       });
 
       let reflectionTriggered = false;
-      const mockEngine = new ReflectionEngine(new GeminiClient({ apiKey: 'test-key' }), memoryManager);
+      const mockEngine = new ReflectionEngine(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryManager);
       spyOn(mockEngine, 'evaluateThread').mockImplementation(async () => {
         reflectionTriggered = true;
         return {
@@ -344,7 +345,7 @@ describe('Continuous Learning & Self-Correction Engine', () => {
         };
       });
 
-      const moderator = new ModeratorAgent(mockGemini, memoryStore, {
+      const moderator = new ModeratorAgent(llmProviderFromGeminiStub(mockGemini), memoryStore, {
         dualMemoryManager: memoryManager
       });
 
@@ -376,11 +377,11 @@ describe('Continuous Learning & Self-Correction Engine', () => {
       const mockGemini = new GeminiClient({ apiKey: 'test-key' });
       spyOn(mockGemini, 'generateContent').mockImplementation(async () => ({ text: JSON.stringify({ action: 'reply' }) }));
 
-      const moderatorAgent = new ModeratorAgent(mockGemini, memoryStore, {
+      const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(mockGemini), memoryStore, {
         dualMemoryManager: memoryManager
       });
 
-      const mockEngine = new ReflectionEngine(mockGemini, memoryManager);
+      const mockEngine = new ReflectionEngine(llmProviderFromGeminiStub(mockGemini), memoryManager);
       spyOn(mockEngine, 'evaluateThread').mockImplementation(async () => ({
           selfCorrectionsDetected: 0,
           rulesAdded: 0,
@@ -443,9 +444,9 @@ describe('Continuous Learning & Self-Correction Engine', () => {
       });
 
       const mockGemini = new GeminiClient({ apiKey: 'test-key' });
-      const moderatorAgent = new ModeratorAgent(mockGemini, memoryStore);
+      const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(mockGemini), memoryStore);
       const reflectionWorker = new ReflectionWorker({
-        memoryStore, memoryManager, reflectionEngine: new ReflectionEngine(mockGemini, memoryManager)
+        memoryStore, memoryManager, reflectionEngine: new ReflectionEngine(llmProviderFromGeminiStub(mockGemini), memoryManager)
       });
 
       const mockSocket = new WhatsAppSocketClient();

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Hono } from 'hono';
@@ -58,7 +59,7 @@ describe('capability contract negotiation (#208)', () => {
 
   it('answers the capability route for a legacy caller, refuses a wrong version, and survives a partial install', async () => {
     const fullDir = testDataDir('capabilities-full');
-    const full = createCapabilities(fullDir, { generateContent: async () => ({text: '{}'}) });
+    const full = createCapabilities(fullDir, llmProviderFromGeminiStub({ generateContent: async () => ({text: '{}'}) }));
     try {
       const { request } = app(full);
       const legacy = await request('/api/agent/capabilities');

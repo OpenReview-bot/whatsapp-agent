@@ -1,4 +1,4 @@
-import { resolveGeminiProviderConfig } from './ai/provider-config';
+import { resolveGeminiProviderConfig, resolveLlmProviderConfig } from './ai/provider-config';
 import { resolveRetentionPolicy } from './persistence/retention-policy';
 import { formatMessagingLimit, metaNextActionText, type MetaPhoneHealth } from './transport/meta-error';
 import { MetaCloudTransportError } from './transport/meta-cloud-api';
@@ -198,6 +198,14 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
   }
 
   if (!options.preflightOnly) {
+    // #258: name the active LLM provider; an unknown LLM_PROVIDER fails with
+    // the runtime resolver's teaching error instead of passing silently.
+    try {
+      const llmProvider = resolveLlmProviderConfig(probes.env);
+      add({ id: 'llm-provider', section: 'live', level: 'pass', label: `LLM provider: ${llmProvider.providerId}` });
+    } catch (err) {
+      add({ id: 'llm-provider', section: 'live', level: 'fail', label: 'LLM provider configuration is invalid', detail: printable(err instanceof Error ? err.message : String(err)) });
+    }
     // WA-AUDIT-01: an explicit GEMINI_PROVIDER is validated with the runtime's own resolver.
     let providerError = '';
     if (probes.env.GEMINI_PROVIDER?.trim()) {

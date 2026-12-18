@@ -9,6 +9,7 @@ import { MemoryStore } from '../../src/domain/memory-store';
 import { isRecord } from '../../src/domain/sqlite-values';
 import { createApiServer } from '../../src/server/api';
 import { SSEBroadcaster } from '../../src/server/sse';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const id = () => crypto.randomUUID();
 const NOW = Date.now() - 60_000;
@@ -76,7 +77,7 @@ function fixture(enabled = true, dashboardToken = token, futureAssignedAt?: numb
       }
     } : undefined,
     memoryStore,
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'fixture-no-model-call' }), memoryStore),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'fixture-no-model-call' })), memoryStore),
     sse: new SSEBroadcaster(),
   });
   const query = '?projectId=' + allowedProject;

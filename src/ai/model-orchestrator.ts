@@ -1,7 +1,7 @@
 /**
  * Model Orchestrator
  *
- * Lightweight, zero-overhead orchestrator that decides which Gemini model
+ * Lightweight, zero-overhead orchestrator that decides which provider model
  * should handle each incoming message based on modality, complexity, risk,
  * tool availability, and persona defaults.
  *
@@ -11,8 +11,23 @@
  */
 
 import type { ChatMessage, ModelRoutingTrace } from '../domain/types';
-import { resolveModelChain } from './model-fallback';
-import { isGemini4Model, type GeminiModelName, type RoutingDecision } from './model-router';
+import type { RoutingDecision } from './model-router';
+import type { LlmProvider } from './providers/llm-provider';
+import { geminiThinkingLevelFor, resolveGeminiModelChain, resolveGeminiProviderModels } from './providers/gemini-models';
+
+/**
+ * #258: model selection resolves through the active provider's bundle (roles,
+ * thinking levels, fallback chains) instead of Gemini model names. The
+ * default selection is Gemini's, so existing callers and tests see identical
+ * decisions; the moderator passes its provider.
+ */
+export type OrchestratorModels = Pick<LlmProvider, 'models' | 'thinkingLevelFor' | 'fallbackChainFor'>;
+
+export const GEMINI_ORCHESTRATOR_MODELS: OrchestratorModels = {
+  models: resolveGeminiProviderModels(process.env),
+  thinkingLevelFor: geminiThinkingLevelFor,
+  fallbackChainFor: (preferredModel, ...extraFallbacks) => resolveGeminiModelChain(preferredModel, ...extraFallbacks),
+};
 
 export type OrchestratorRole =
   | 'fast_responder'
@@ -32,7 +47,7 @@ export interface OrchestrationInput {
 }
 
 export interface OrchestrationDecision {
-  selectedModel: GeminiModelName;
+  selectedModel: string;
   tier: OrchestratorTier;
   role: OrchestratorRole;
   thinkingLevel?: 'LOW' | 'MEDIUM' | 'HIGH';
@@ -57,12 +72,8 @@ function normalizeInvisibleChars(text: string): string {
   return text.replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, '').trim();
 }
 
-function mapThinkingLevel(model: string, tier: OrchestratorTier): 'LOW' | 'MEDIUM' | 'HIGH' | undefined {
-  if (!isGemini4Model(model)) return undefined;
-  if (model === 'gemini-4-neon' || model === 'gemini-4-flash') return undefined;
-  if (tier === 'complex' || model === 'gemini-4-carbon') return 'HIGH';
-  if (tier === 'trivial' || model === 'gemini-4-hydrogen') return 'LOW';
-  return 'MEDIUM';
+function mapThinkingLevel(selection: OrchestratorModels, model: string, tier: OrchestratorTier): 'LOW' | 'MEDIUM' | 'HIGH' | undefined {
+  return selection.thinkingLevelFor(model, tier);
 }
 
 function stripRoutingSuffix(reason: string): string {
@@ -79,21 +90,22 @@ function stripRoutingSuffix(reason: string): string {
  * thinking level), but the model is always the one the owner chose in Settings: one unified
  * model answers customers, the team and the CEO alike.
  */
-export function orchestrateModel(input: OrchestrationInput): OrchestrationDecision {
-  const personaModel = input.personaModel?.trim() || 'gemini-4-argon';
-  const routed = classifyTurn(input, personaModel);
+export function orchestrateModel(input: OrchestrationInput, selection: OrchestratorModels = GEMINI_ORCHESTRATOR_MODELS): OrchestrationDecision {
+  const personaModel = input.personaModel?.trim() || selection.models.defaultModel;
+  const routed = classifyTurn(input, personaModel, selection);
   if (routed.selectedModel === personaModel) return routed;
   return {
     ...routed,
     selectedModel: personaModel,
-    thinkingLevel: mapThinkingLevel(personaModel, routed.tier),
-    fallbackChain: resolveModelChain(personaModel, process.env.GEMINI_FALLBACK_MODELS),
+    thinkingLevel: mapThinkingLevel(selection, personaModel, routed.tier),
+    fallbackChain: selection.fallbackChainFor(personaModel, selection.models.envFallbackModels),
     // The signal that classified the turn stays; the model it would once have picked does not.
     reason: `${stripRoutingSuffix(routed.reason)}; answered by the Settings model ${personaModel}`,
   };
 }
 
-function classifyTurn(input: OrchestrationInput, personaModel: string): OrchestrationDecision {
+function classifyTurn(input: OrchestrationInput, personaModel: string, selection: OrchestratorModels): OrchestrationDecision {
+  const roles = selection.models.roles;
   const start = performance.now();
 
   // 1. Honor explicit external Jev decision when active (not bypassed)
@@ -107,8 +119,8 @@ function classifyTurn(input: OrchestrationInput, personaModel: string): Orchestr
       selectedModel: selected,
       tier,
       role,
-      thinkingLevel: mapThinkingLevel(selected, tier),
-      fallbackChain: resolveModelChain(selected, process.env.GEMINI_FALLBACK_MODELS, personaModel),
+      thinkingLevel: mapThinkingLevel(selection, selected, tier),
+      fallbackChain: selection.fallbackChainFor(selected, selection.models.envFallbackModels, personaModel),
       confidence: input.jevDecision.confidence,
       latencyMs: input.jevDecision.routerLatencyMs,
       reason: input.jevDecision.reason,
@@ -127,14 +139,14 @@ function classifyTurn(input: OrchestrationInput, personaModel: string): Orchestr
     msgType === 'document' ||
     (msgType === 'audio' && !input.message.transcription)
   ) {
-    const selected: GeminiModelName = msgType === 'document' && text.length > 300 ? 'gemini-4-argon' : 'gemini-4-neon';
-    const tier: OrchestratorTier = selected === 'gemini-4-argon' ? 'complex' : 'standard';
+    const selected: string = msgType === 'document' && text.length > 300 ? roles.balancedWorkhorse : roles.multimodalSpecialist;
+    const tier: OrchestratorTier = selected === roles.balancedWorkhorse ? 'complex' : 'standard';
     return {
       selectedModel: selected,
       tier,
       role: 'multimodal_specialist',
-      thinkingLevel: mapThinkingLevel(selected, tier),
-      fallbackChain: resolveModelChain(selected, process.env.GEMINI_FALLBACK_MODELS, personaModel),
+      thinkingLevel: mapThinkingLevel(selection, selected, tier),
+      fallbackChain: selection.fallbackChainFor(selected, selection.models.envFallbackModels, personaModel),
       confidence: 0.92,
       latencyMs: Math.round(performance.now() - start),
       reason: `Multimodal ${msgType} payload routed to ${selected}`,
@@ -142,18 +154,18 @@ function classifyTurn(input: OrchestrationInput, personaModel: string): Orchestr
     };
   }
 
-  // 3. High-stakes, dispute, financial, or complex multi-step reasoning -> Carbon / Argon
+  // 3. High-stakes, dispute, financial, or complex multi-step reasoning -> deep reasoner role
   if (HIGH_STAKES_PATTERN.test(text)) {
-    const selected: GeminiModelName = 'gemini-4-carbon';
+    const selected: string = roles.deepReasoner;
     return {
       selectedModel: selected,
       tier: 'complex',
       role: 'deep_reasoner',
       thinkingLevel: 'HIGH',
-      fallbackChain: resolveModelChain(selected, process.env.GEMINI_FALLBACK_MODELS, personaModel),
+      fallbackChain: selection.fallbackChainFor(selected, selection.models.envFallbackModels, personaModel),
       confidence: 0.91,
       latencyMs: Math.round(performance.now() - start),
-      reason: 'High-stakes or dispute signals detected; escalated to gemini-4-carbon',
+      reason: `High-stakes or dispute signals detected; escalated to ${selected}`,
       source: 'orchestrator'
     };
   }
@@ -163,13 +175,13 @@ function classifyTurn(input: OrchestrationInput, personaModel: string): Orchestr
     (input.hasExternalTools && ANALYTICAL_TOOL_PATTERN.test(text)) ||
     (historyLen > 15 && /[?؟]/.test(text) && text.length > 80)
   ) {
-    const selected: GeminiModelName = personaModel === 'gemini-4-carbon' ? 'gemini-4-carbon' : 'gemini-4-argon';
+    const selected: string = personaModel === roles.deepReasoner ? roles.deepReasoner : roles.balancedWorkhorse;
     return {
       selectedModel: selected,
       tier: 'complex',
       role: 'deep_reasoner',
-      thinkingLevel: mapThinkingLevel(selected, 'complex'),
-      fallbackChain: resolveModelChain(selected, process.env.GEMINI_FALLBACK_MODELS, personaModel),
+      thinkingLevel: mapThinkingLevel(selection, selected, 'complex'),
+      fallbackChain: selection.fallbackChainFor(selected, selection.models.envFallbackModels, personaModel),
       confidence: 0.86,
       latencyMs: Math.round(performance.now() - start),
       reason: `Complex/tool-heavy turn routed to ${selected}`,
@@ -177,30 +189,30 @@ function classifyTurn(input: OrchestrationInput, personaModel: string): Orchestr
     };
   }
 
-  // 4. Trivial greetings, acknowledgements, and short reactions -> Hydrogen (fast responder)
+  // 4. Trivial greetings, acknowledgements, and short reactions -> fast responder role
   if (!input.hasExternalTools && text.length > 0 && text.length <= 48 && TRIVIAL_PATTERN.test(text)) {
-    const selected: GeminiModelName = 'gemini-4-hydrogen';
+    const selected: string = roles.fastResponder;
     return {
       selectedModel: selected,
       tier: 'trivial',
       role: 'fast_responder',
       thinkingLevel: 'LOW',
-      fallbackChain: resolveModelChain(selected, process.env.GEMINI_FALLBACK_MODELS, personaModel),
+      fallbackChain: selection.fallbackChainFor(selected, selection.models.envFallbackModels, personaModel),
       confidence: 0.94,
       latencyMs: Math.round(performance.now() - start),
-      reason: 'Short greeting or acknowledgement fast-pathed to gemini-4-hydrogen',
+      reason: `Short greeting or acknowledgement fast-pathed to ${selected}`,
       source: 'orchestrator'
     };
   }
 
-  // 5. Standard turn -> configured persona model (defaulting to gemini-4-argon)
-  const selected: GeminiModelName = personaModel;
+  // 5. Standard turn -> configured persona model (the provider default when unset)
+  const selected: string = personaModel;
   return {
     selectedModel: selected,
     tier: 'standard',
     role: 'balanced_workhorse',
-    thinkingLevel: mapThinkingLevel(selected, 'standard'),
-    fallbackChain: resolveModelChain(selected, process.env.GEMINI_FALLBACK_MODELS),
+    thinkingLevel: mapThinkingLevel(selection, selected, 'standard'),
+    fallbackChain: selection.fallbackChainFor(selected, selection.models.envFallbackModels),
     confidence: 0.85,
     latencyMs: Math.round(performance.now() - start),
     reason: `Standard conversational turn routed to ${selected}`,

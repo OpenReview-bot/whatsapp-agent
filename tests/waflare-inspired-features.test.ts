@@ -17,6 +17,7 @@ import { auditKeyTransparency, parseKeyTransparencyRoot } from '../src/security/
 import { AiTrafficRadar, classifyAiTraffic } from '../src/server/ai-traffic-radar';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const failingFetch: typeof fetch = async () => {
   throw new Error('network unreachable');
@@ -36,11 +37,11 @@ function createTestStore(): MemoryStore {
 
 function createTestModerator(store: MemoryStore): ModeratorAgent {
   return new ModeratorAgent(
-    {
+    llmProviderFromGeminiStub({
       generateContent: async () => {
         throw new Error('Unexpected Gemini call in test');
       },
-    },
+    }),
     store,
   );
 }

@@ -6,6 +6,7 @@ import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { McpClientManager } from '../src/mcp/client-manager';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #200 review: approving a draft that carries a side-effecting tool call must run that tool once, even
 // when the approval is sent twice at the same moment (a double click, or a retry of a slow request).
@@ -51,7 +52,7 @@ describe('a draft approval runs its tool once', () => {
 
     const app = createApiServer({
       memoryStore,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore, {}),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore, {}),
       sse: new SSEBroadcaster(),
       mcpClientManager,
       whatsappClient

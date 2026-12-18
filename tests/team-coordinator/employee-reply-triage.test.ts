@@ -12,6 +12,7 @@ import { FollowUpAutopilot } from '../../src/agent/team-coordinator/executive/fo
 import { zonedSlot } from '../../src/domain/zoned-time';
 import type { ChatMessage, ChatSummary } from '../../src/domain/types';
 import { registerCeoExecutiveSettingsRoutes } from '../../src/server/team-coordinator-executive-routes';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 // #306: an employee reply reaches the CEO only when it matters, and never as the employee's own words
 // under the default policy. Every reply keeps a routing outcome and its reason.
@@ -39,14 +40,14 @@ function fixture(classification: unknown = { intent: 'general_update' }, options
       getChat: (chatId: string) => chats.get(chatId),
       saveChat: (chat: ChatSummary) => { chats.set(chat.id, chat); },
     },
-    geminiClient: {
+    provider: llmProviderFromGeminiStub({
       generateContent: async (contents) => {
         const part = contents[0]?.parts?.[0];
         prompts.push(part && 'text' in part && typeof part.text === 'string' ? part.text : '');
         if (options.failModel) throw new Error('model unavailable');
         return { text: JSON.stringify(classification) };
       },
-    },
+    }),
     sendDirectMessage: async (chatId, text) => {
       if (sendsFail) throw new Error('socket closed');
       sent.push({ chatId, text });
@@ -438,7 +439,7 @@ function followUpFixture(executionMode: 'direct' | 'approval', classification: u
       getChat: (chatId: string) => (chatId === CEO ? CEO_CHAT : undefined),
       saveChat: () => {},
     },
-    geminiClient: {
+    provider: llmProviderFromGeminiStub({
       generateContent: async (contents) => {
         const part = contents[0]?.parts?.[0];
         const prompt = part && 'text' in part && typeof part.text === 'string' ? part.text : '';
@@ -448,7 +449,7 @@ function followUpFixture(executionMode: 'direct' | 'approval', classification: u
         }
         return { text: JSON.stringify(classification) };
       },
-    },
+    }),
     sendDirectMessage: async (chatId, text, logicalId) => { sent.push({ chatId, text, logicalId }); },
     publishSse: () => {},
     assistantName: () => 'يحيى',

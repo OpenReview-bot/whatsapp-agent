@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { verifyGitHubWebhookSignature } from '../src/server/github-webhook';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function signPayload(body: string, sec: string): string {
   const hmac = crypto.createHmac('sha256', sec);
@@ -50,7 +51,7 @@ describe('OpenReview GitHub Webhook & HMAC Verification', () => {
       delete process.env.GITHUB_APP_WEBHOOK_SECRET;
       const app = createApiServer({
         memoryStore,
-        moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+        moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
         sse: new SSEBroadcaster()
       });
 

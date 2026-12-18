@@ -22,6 +22,7 @@ import { SSEBroadcaster } from '../../src/server/sse';
 import { ModeratorAgent } from '../../src/ai/moderator-agent';
 import { WhatsAppSocketClient } from '../../src/transport/whatsapp-socket';
 import { ReflectionWorker } from '../../src/agent/reflection-worker';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 // #308: the owner's edits to executive drafts (commands to staff, nudges) teach the executive
 // assistant how the owner writes to the team. They never reach the customer-reply learning of the
@@ -50,12 +51,12 @@ async function commandDraft(f: ReturnType<typeof stores>, prompts: string[] = []
   const handler = new CeoCommandHandler({
     store: f.store,
     memoryStore: f.memoryStore,
-    geminiClient: {
+    provider: llmProviderFromGeminiStub({
       generateContent: async (contents) => {
         prompts.push(JSON.stringify(contents));
         return { text: JSON.stringify({ isExecutiveCommand: true, targetPhone: '+201000000002', employeeName: 'Sara', messageToSend: 'Hi Sara, where is the deck?', taskSummary: 'Q1 deck' }) };
       },
-    },
+    }),
     sendDirectMessage: async () => {},
     publishSse: () => {},
   });
@@ -275,7 +276,7 @@ function reflectionSpy(memoryStore: MemoryStore) {
   const gemini = new GeminiClient({ apiKey: 'test-key' });
   spyOn(gemini, 'generateContent').mockResolvedValue({ text: '{}' });
   const memoryManager = new DualMemoryManager({ storageDir: dir, persistSqlite: false });
-  const worker = new ReflectionWorker({ memoryStore, memoryManager, reflectionEngine: new ReflectionEngine(gemini, memoryManager) });
+  const worker = new ReflectionWorker({ memoryStore, memoryManager, reflectionEngine: new ReflectionEngine(llmProviderFromGeminiStub(gemini), memoryManager) });
   const feedback: unknown[] = [];
   spyOn(worker, 'recordModerationFeedback').mockImplementation((event) => { feedback.push(event); });
   return { worker, feedback };
@@ -288,7 +289,7 @@ function apiFor(f: ReturnType<typeof stores>, worker: ReflectionWorker) {
   return createApiServer({
     memoryStore: f.memoryStore,
     whatsappClient: socket,
-    moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, f.memoryStore),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), f.memoryStore),
     sse: new SSEBroadcaster(),
     reflectionWorker: worker,
     ceoSettings: f.store,
@@ -329,7 +330,7 @@ describe('the MCP approve tool (#308)', () => {
     const server = createWhatsAppMcpServer({
       memoryStore: f.memoryStore,
       whatsappClient: socket,
-      moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, f.memoryStore),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), f.memoryStore),
       ceoSettings: f.store,
     });
     const client = new Client({ name: 'mcp-308', version: '1.0.0' });

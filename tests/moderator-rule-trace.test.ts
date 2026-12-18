@@ -3,19 +3,19 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
-import { GeminiClient } from '../src/ai/gemini-client';
+import type { GeminiClient } from '../src/ai/gemini-client';
 import { MemoryStore } from '../src/domain/memory-store';
 import { DualMemoryManager } from '../src/domain/learning-memory';
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
+import type { LlmProvider } from '../src/ai/providers/llm-provider';
 
 // #321: the decision records which rules the turn was matched against and which were injected, and a
 // workbook that only has always-on rules still produces the prompt it produced before.
 
-function makeGeminiStub(fn: GeminiClient['generateContent']): GeminiClient {
-  const client = new GeminiClient({ apiKey: 'test-key' });
-  client.generateContent = fn;
-  return client;
+function makeGeminiStub(fn: GeminiClient['generateContent']): LlmProvider {
+  return llmProviderFromGeminiStub(fn);
 }
 
 describe('rule trace on the decision (#321)', () => {

@@ -29,8 +29,8 @@ import { registerOperationalHarnessTools } from './agent/harness-tools';
 import { registerContextHarnessTools } from './agent/context-harness-tools';
 import type { FollowUpTrigger } from './agent/follow-ups';
 import { AudioTranscriber } from './ai/audio-transcriber';
-import type { GeminiClient } from './ai/gemini-client';
-import { createGeminiClient, resolveGeminiProviderConfig } from './ai/provider-config';
+import type { LlmProvider } from './ai/providers/llm-provider';
+import { createLlmProvider, resolveGeminiProviderConfig } from './ai/provider-config';
 import { ModeratorAgent } from './ai/moderator-agent';
 import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
@@ -115,7 +115,7 @@ export async function createFableWhatsAppAgent(options: {
   maxAutopilotRepliesPerConversation?: number;
   /** #294: apply the customer-state trajectory floor in the sales turn path. Off by default. */
   salesCustomerStateFloor?: boolean;
-  capabilityModel?: Pick<GeminiClient,'generateContent'>;
+  capabilityModel?: LlmProvider;
   transport?: 'baileys' | 'meta-cloud';
   /** WA-023: explicit runtime profile. Defaults to FULL (current behavior). */
   runtimeProfile?: string;
@@ -183,9 +183,12 @@ export async function createFableWhatsAppAgent(options: {
     }
   };
   const diagnostics = new DiagnosticsCore();
-  // WA-AUDIT-01: one resolver decides the credential (GEMINI_PROVIDER) for server, CLI and MCP.
+  // WA-AUDIT-01/#258: one factory decides the LLM provider (LLM_PROVIDER) and
+  // its credential (GEMINI_PROVIDER) for server, CLI and MCP. An unknown
+  // LLM_PROVIDER fails closed here, before any store opens for traffic.
   const modelProvider = resolveGeminiProviderConfig(process.env);
-  const geminiClient = createGeminiClient(process.env);
+  const llmProvider = createLlmProvider(process.env);
+  logEvent('info', 'llm_provider_selected', { provider: llmProvider.id });
   const recipientDirectory = transportMode === 'meta-cloud'
     ? new ContactIdentityDirectory({
       dbPath: dataFilePath('contactIdentity', dataDir)
@@ -218,7 +221,7 @@ export async function createFableWhatsAppAgent(options: {
   pruneAttribution();
   const attributionTimer = attributionStore ? setInterval(pruneAttribution, 6 * 60 * 60_000) : undefined;
   attributionTimer?.unref();
-  const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient, {
+  const capabilities = createCapabilities(dataDir, options.capabilityModel ?? llmProvider, {
     resolveFollowUpContact,
     directoryContactId,
     // #294: off unless the owner turns it on; the reading is recomputed from stored messages.
@@ -255,7 +258,7 @@ export async function createFableWhatsAppAgent(options: {
     : undefined;
   conversionSyncTimer?.unref();
 
-  const audioTranscriber = new AudioTranscriber(geminiClient);
+  const audioTranscriber = new AudioTranscriber(llmProvider);
   const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex', provider: modelProvider.provider, apiKey: process.env.GEMINI_API_KEY}) : undefined;
   const rateLimiter = new HumanRateLimiter();
 
@@ -306,7 +309,7 @@ export async function createFableWhatsAppAgent(options: {
   let reflectionEngine: ReflectionEngine | undefined;
   let reflectionWorker: ReflectionWorker | undefined;
   if (runtimeProfile.reflectionEnabled) {
-    reflectionEngine = new ReflectionEngine(geminiClient, dualMemoryManager, {
+    reflectionEngine = new ReflectionEngine(llmProvider, dualMemoryManager, {
       rsiOrchestrator,
       brandId: learningBrandId
     });
@@ -324,7 +327,7 @@ export async function createFableWhatsAppAgent(options: {
   const mcpClientManager = new McpClientManager({ brandId: learningBrandId });
   await mcpClientManager.initialize();
 
-  const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore, {
+  const moderatorAgent = new ModeratorAgent(llmProvider, memoryStore, {
     requirePersonaSetup: true,
     dualMemoryManager,
     worldModel: jepaWorldModel,
@@ -338,7 +341,7 @@ export async function createFableWhatsAppAgent(options: {
   capabilities.salesAgent?.setGroundingSettingsProvider(() => moderatorAgent.getPersona());
 
   // One unified model: whatever the owner picks in Settings answers customers, the team and the CEO.
-  geminiClient.setUnifiedModel(() => moderatorAgent.getPersona().model);
+  llmProvider.setUnifiedModel(() => moderatorAgent.getPersona().model);
 
   const inboundPlanner = createInboundPlanner({
     planner: capabilities.planner,
@@ -368,7 +371,7 @@ export async function createFableWhatsAppAgent(options: {
   const conflictMediator = new ConflictMediator({
     store: ceoSettings,
     memoryStore,
-    geminiClient,
+    provider: llmProvider,
     sendDirectMessage: sendExecutiveText,
     publishSse: (event, data) => sse.broadcast(event, data),
   });
@@ -404,7 +407,7 @@ export async function createFableWhatsAppAgent(options: {
   const ceoCommand = new CeoCommandHandler({
     store: ceoSettings,
     memoryStore,
-    geminiClient,
+    provider: llmProvider,
     sendDirectMessage: sendExecutiveText,
     sendDirectVoiceMessage: executiveSenders.sendVoice,
     publishSse: (event, data) => sse.broadcast(event, data),
@@ -1634,7 +1637,7 @@ export async function createFableWhatsAppAgent(options: {
     store: broadcastStore,
     memoryStore,
     composer: new BroadcastComposer({
-      gemini: geminiClient,
+      provider: llmProvider,
       brandName: moderatorAgent.getPersona().name,
       brandContext: async (goal) => {
         const result = await capabilities.knowledge.retrieve({brandId: brandId || 'default', question: goal, limit: 5});
@@ -1756,8 +1759,13 @@ export async function createFableWhatsAppAgent(options: {
     sse,
     audioTranscriber,
     voiceSynthesizer,
-    voiceDesignPlanner: brief => planVoiceDesign(geminiClient,brief),
-    fablePatchPlanner: (brief, current) => planFablePatch(geminiClient, brief, current),
+    voiceDesignPlanner: brief => planVoiceDesign(llmProvider,brief),
+    fablePatchPlanner: (brief, current) => planFablePatch(llmProvider, brief, current),
+    llmProvider: {
+      id: llmProvider.id,
+      capabilities: { ...llmProvider.capabilities },
+      supportedModels: llmProvider.models.catalog.map((m) => ({ id: m.id, name: m.name })),
+    },
     funnelEngine,
     dashboardToken,
     bindHost: options.bindHost ?? process.env.HOST,

@@ -1,4 +1,4 @@
-import type { GeminiClient } from './gemini-client';
+import { userTextMessage, type LlmProvider } from './providers/llm-provider';
 import { isRecord } from './response-validation';
 import { scrubCredentials } from '../domain/credential-scrubber';
 import { POLICY_RULE_INTENTS } from '../domain/moderator-intents';
@@ -9,15 +9,8 @@ import {
   type FablePatchDocument,
 } from '../domain/fable-patch';
 
-const ALLOWED_MODELS = [
-  'gemini-4-argon',
-  'gemini-4-neon',
-  'gemini-3.8-flash-lite',
-  'gemini-3.8-flash',
-];
-
 export async function planFablePatch(
-  client: Pick<GeminiClient, 'generateContent'>,
+  provider: LlmProvider,
   brief: string,
   currentConfig?: FablePatchConfig,
 ): Promise<FablePatchDocument> {
@@ -26,10 +19,10 @@ export async function planFablePatch(
     ...(currentConfig ? { currentConfig: scrubPatchConfig(currentConfig) } : {}),
   };
 
-  const response = await client.generateContent(
-    [{ role: 'user', parts: [{ text: JSON.stringify(payload) }] }],
+  const response = await provider.generate(
+    [userTextMessage(JSON.stringify(payload))],
     {
-      model: 'gemini-4-argon',
+      model: provider.models.purposes.fablePatch,
       responseMimeType: 'application/json',
       responseSchema: {
         type: 'OBJECT',
@@ -49,7 +42,7 @@ export async function planFablePatch(
                   tone: { type: 'STRING' },
                   systemPrompt: { type: 'STRING' },
                   rules: { type: 'ARRAY', items: { type: 'STRING' } },
-                  model: { type: 'STRING', enum: ALLOWED_MODELS },
+                  model: { type: 'STRING', enum: [...provider.models.patchModels] },
                   temperature: { type: 'NUMBER' },
                   minConfidence: { type: 'NUMBER' },
                   simulateTypingDelay: { type: 'BOOLEAN' },

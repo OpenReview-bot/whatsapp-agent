@@ -10,6 +10,7 @@ import { SSEBroadcaster } from '../../src/server/sse';
 import { MemoryStore } from '../../src/domain/memory-store';
 import { SendIntentService } from '../../src/domain/send-intent-service';
 import { createTeamDeliveryVerifier, queueTeamText, teamApprovalDigest, type TeamTextInput } from '../../src/agent/team-coordinator/delivery';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const temporary: string[] = [];
 const stores = new Set<MemoryStore>();
@@ -132,9 +133,9 @@ test('uncertain team work is never dispatched again or converted into a UI retry
   expect(await next.dispatchDue()).toEqual([]);
   const app = createApiServer({
     memoryStore: restored, sendIntents: next, sse: new SSEBroadcaster(),
-    moderatorAgent: new ModeratorAgent({
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({
       generateContent: async () => { throw new Error('No model calls in delivery tests'); },
-    }, restored),
+    }), restored),
   });
   const retry = (intentId: string) => app.request(`/api/send-intents/${intentId}/retry`, {
     method: 'POST', headers: { 'content-type': 'application/json' },

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { CeoExecutiveSettingsStore } from '../../src/agent/team-coordinator/executive/ceo-settings';
 import { ConflictMediator, PEER_ASK_WINDOW_MINUTES } from '../../src/agent/team-coordinator/executive/conflict-mediator';
 import type { AgentDraft } from '../../src/domain/types';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 // #295: when the colleague has not been heard, the next step is one neutral private question to
 // them, not an escalation that guesses their side.
@@ -52,7 +53,7 @@ function fixture(options: { peerThread?: { state: 'blocked' | 'pending'; waiting
       saveDraft: (draft: AgentDraft) => { drafts.push(draft); },
       getDraft: (id: string) => drafts.find((draft) => draft.id === id),
     },
-    geminiClient: { generateContent: async () => ({ text: options.reply ?? escalateWithBrief }) },
+    provider: llmProviderFromGeminiStub({ generateContent: async () => ({ text: options.reply ?? escalateWithBrief }) }),
     sendDirectMessage: async (chatId, text, logicalId) => { sent.push({ chatId, text, logicalId }); },
     publishSse: () => {},
     now: () => clock,

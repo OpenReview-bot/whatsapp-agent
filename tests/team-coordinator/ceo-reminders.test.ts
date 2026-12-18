@@ -5,6 +5,7 @@ import { FollowUpAutopilot } from '../../src/agent/team-coordinator/executive/fo
 import { MAX_REMINDER_ATTEMPTS } from '../../src/agent/team-coordinator/executive/ceo-reminders';
 import { zonedLocalToEpoch } from '../../src/domain/zoned-time';
 import type { ChatMessage, ChatSummary } from '../../src/domain/types';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const CEO = '201092677269@s.whatsapp.net';
 // Saturday 2026-12-12 21:30 in Cairo (UTC+2).
@@ -34,7 +35,7 @@ function setup(modelReply: Record<string, unknown>) {
   const memory = memoryDouble();
   const handler = new CeoCommandHandler({
     store, memoryStore: memory, now: () => NOW,
-    geminiClient: { generateContent: async (contents) => { prompts.push(JSON.stringify(contents)); return { text: JSON.stringify(modelReply) }; } },
+    provider: llmProviderFromGeminiStub({ generateContent: async (contents) => { prompts.push(JSON.stringify(contents)); return { text: JSON.stringify(modelReply) }; } }),
     sendDirectMessage: async (chatId, text, logicalId) => { sent.push({ chatId, text, logicalId }); },
     publishSse: () => undefined,
   });
@@ -87,7 +88,7 @@ describe('CEO reminders', () => {
     const reminder = store.reminders.add({ ceoChatId: CEO, topic: 'العميل', message: 'm', dueAt: NOW + 3_600_000, sourceMessageId: 's1' }, NOW);
     const cancelling = new CeoCommandHandler({
       store, memoryStore: memoryDouble(), now: () => NOW,
-      geminiClient: { generateContent: async () => ({ text: JSON.stringify({ isExecutiveCommand: false, isReminder: true, cancelReminderId: reminder.id, reminderAck: 'لغيته' }) }) },
+      provider: llmProviderFromGeminiStub({ generateContent: async () => ({ text: JSON.stringify({ isExecutiveCommand: false, isReminder: true, cancelReminderId: reminder.id, reminderAck: 'لغيته' }) }) }),
       sendDirectMessage: async () => undefined, publishSse: () => undefined,
     });
     expect((await cancelling.tryHandle(ceoMessage('m3', 'انسى موضوع العميل')))?.decision.replyText).toBe('لغيته');

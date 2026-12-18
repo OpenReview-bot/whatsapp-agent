@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { AgentTurnCoordinator } from '../src/agent/turn-coordinator';
-import type { GeminiClient } from '../src/ai/gemini-client';
 import { SalesCatalogStore } from '../src/sales/catalog-store';
 import { SalesPipelineStore } from '../src/sales/pipeline-store';
 import { SalesAgent } from '../src/sales/sales-agent';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #318: a sales reply goes out only when every price and discount in it matches the computed offer.
 const stores: Array<{ close(): void }> = [];
@@ -17,7 +17,7 @@ async function turn(reply: string, customerText = 'عايز الباقة الذ�
   stores.push(catalog, pipeline);
   pipeline.saveConfig('default', { enabled: true, maxDiscountPct: 10 });
   catalog.upsertItem('default', { sku: 'PKG-GOLD', name: 'Gold package', category: 'packages', priceCents: 500000, currency: 'EGP', stockCount: 5, benefits: [] });
-  const model: Pick<GeminiClient, 'generateContent'> = { generateContent: async () => ({ text: reply }) };
+  const model = llmProviderFromGeminiStub({ generateContent: async () => ({ text: reply }) });
   const agent = new SalesAgent({ model, catalog, pipeline });
   return agent.handleTurn({
     brandId: 'default',

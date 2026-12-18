@@ -5,6 +5,7 @@ import { MemoryStore } from '../../src/domain/memory-store';
 import { createApiServer } from '../../src/server/api';
 import { SSEBroadcaster } from '../../src/server/sse';
 import { WhatsAppSocketClient } from '../../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 // #262: the public v1 API and the CRM webhook routes were untested. These assert the contract a
 // caller depends on: which scope each route needs, what it refuses, and what it returns.
@@ -20,7 +21,7 @@ function app() {
   const server = createApiServer({
     memoryStore,
     whatsappClient: new WhatsAppSocketClient(),
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
     sse: new SSEBroadcaster()
   });
   return { server, store: memoryStore };

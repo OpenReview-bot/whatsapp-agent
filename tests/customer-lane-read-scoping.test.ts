@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { userTextMessage } from '../src/ai/providers/llm-provider';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
-import { GeminiClient } from '../src/ai/gemini-client';
+import type { GeminiClient } from '../src/ai/gemini-client';
 import { MemoryStore } from '../src/domain/memory-store';
 import { evaluateMcpToolPermission } from '../src/domain/permission-engine';
 import { ActionJournal, ToolRegistry } from '../src/agent/tools';
@@ -12,20 +13,20 @@ import { registerOfferLabTools, registerOperationalHarnessTools } from '../src/a
 import { createCapabilities } from '../src/agent/capabilities-api';
 import { registerRufloHarnessTools } from '../src/agent/ruflo-harness-tools';
 import { BoundedPlanner } from '../src/agent/bounded-planner';
-import { executeGeminiToolLoop } from '../src/mcp/gemini-tool-adapter';
+import { executeLlmToolLoop } from '../src/mcp/llm-tool-adapter';
 import type { DiscoveredMcpTool } from '../src/mcp/client-manager';
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
+import type { LlmProvider } from '../src/ai/providers/llm-provider';
 
 const ATTACKER = '201111111111@s.whatsapp.net';
 const VICTIM = '201222222222@s.whatsapp.net';
 const VICTIM_NAME = 'Victim Vera';
 const VICTIM_FACT = 'Victim Vera paid a secret deposit yesterday';
 
-function makeGeminiStub(fn: GeminiClient['generateContent']): GeminiClient {
-  const client = new GeminiClient({ apiKey: 'test-key' });
-  client.generateContent = fn;
-  return client;
+function makeGeminiStub(fn: GeminiClient['generateContent']): LlmProvider {
+  return llmProviderFromGeminiStub(fn);
 }
 
 async function expectRejects(promise: Promise<unknown>, pattern: RegExp): Promise<void> {
@@ -117,7 +118,7 @@ function registerCatalogSearch(registry: ToolRegistry): void {
   });
 }
 
-function makePlannerModel(): GeminiClient {
+function makePlannerModel(): LlmProvider {
   let calls = 0;
   return makeGeminiStub(async (_contents, options) => {
     calls += 1;
@@ -408,8 +409,8 @@ describe('#439 customer-lane read scoping', () => {
           ? { text: '', functionCalls: [{ name: 'erp__lookup', args }] }
           : { text: 'done' }
       ));
-      const result = await executeGeminiToolLoop({
-        gemini,
+      const result = await executeLlmToolLoop({
+        provider: gemini,
         mcpManager: {
           callTool: async (name) => {
             calls.push(name);
@@ -417,7 +418,7 @@ describe('#439 customer-lane read scoping', () => {
           },
         },
         tools: [tool],
-        contents: [{ role: 'user', parts: [{ text: 'look it up' }] }],
+        messages: [userTextMessage('look it up')],
         agentMode: 'autopilot',
         customerChatId: ATTACKER,
       });

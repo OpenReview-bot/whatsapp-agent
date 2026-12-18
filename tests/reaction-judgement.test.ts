@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { isPersonaPatch } from '../src/domain/assistant-settings';
 import { MemoryStore } from '../src/domain/memory-store';
 import { selectReaction, type ReactionProposal } from '../src/domain/reaction-guard';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #329 (owner decision): the model proposes a reaction with a judgement of fit; the code sends it
 // only when the model is sure, the emoji is allowed and the message gives no reason against it.
@@ -165,7 +165,7 @@ afterEach(() => {
 async function turn(text: string, modelOutput: Record<string, unknown>, persona: Record<string, unknown> = {}) {
   const memory = new MemoryStore({ dbPath: ':memory:' });
   stores.push(memory);
-  const gemini: Pick<GeminiClient, 'generateContent'> = { generateContent: async () => ({ text: JSON.stringify(modelOutput) }) };
+  const gemini = llmProviderFromGeminiStub({ generateContent: async () => ({ text: JSON.stringify(modelOutput) }) });
   const agent = new ModeratorAgent(gemini, memory, { brandId: 'default', persona });
   const message = {
     id: 'm-329', chatId: '201000000329@s.whatsapp.net', sender: '201000000329@s.whatsapp.net',

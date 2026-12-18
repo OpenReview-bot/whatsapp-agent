@@ -12,7 +12,8 @@ import type { AiUsageLedger } from './usage-ledger';
 import { planReplyBubbles } from '../domain/reply-pacing';
 import type { MemoryStore } from '../domain/memory-store';
 import type { AgentDecision, AgentDraft, AgentMode, AutonomyAction, ChatMessage, ModeratorPersona, PolicyConfig } from '../domain/types';
-import type { GeminiClient } from './gemini-client';
+import { userTextMessage, type LlmProvider } from './providers/llm-provider';
+import { GEMINI_DEFAULT_MODEL } from './providers/gemini-models';
 import { formatWhatsAppMessage } from '../domain/whatsapp-formatter';
 import { buildCustomerStyleProfile } from './customer-style-profile';
 import { checkBudget, describeTurnBudget, planTurnBudget } from './turn-budget';
@@ -29,8 +30,8 @@ import type { DualMemoryManager } from '../domain/learning-memory';
 import { ContextFoldEngine } from '../domain/context-fold-engine';
 import { buildFoldContext } from '../domain/context-fold-prompt';
 import { crushMessageForPrompt } from '../domain/content-cached-retrieval';
-import { createGeminiFoldSummarizer } from './fold-summarizer';
-import { routeTurnModel, type RoutingDecision, type JevRouteRequest } from './model-router';
+import { createLlmFoldSummarizer } from './fold-summarizer';
+import { routeTurnModel, routerModelsFor, type RoutingDecision, type JevRouteRequest } from './model-router';
 import { FastDecisionRunner, type FastDecisionRunnerOptions } from './fast-decision/runner';
 import { incumbentSentimentHandoff } from './fast-decision/tasks';
 import type { JepaWorldModel } from './jepa-world-model';
@@ -41,7 +42,7 @@ import { compileHumanRealismLayer } from './human-realism';
 import { detectClosingTurn, ownAcknowledgement, planAcknowledgement } from './closing-turn';
 import { claimsToBeHuman, compileDisclosureRules, disclosureText, isIdentityQuestion, resolveDisclosurePolicy, withDisclosure } from './disclosure-policy';
 import type { DiscoveredMcpTool, McpClientManager } from '../mcp/client-manager';
-import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
+import { executeLlmToolLoop } from '../mcp/llm-tool-adapter';
 import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
@@ -103,7 +104,7 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
     'الترحيب الودود في بداية المحادثات',
     'التحدث باختصار ووضوح كإنسان طبيعي'
   ],
-  model: process.env.GEMINI_MODEL || 'gemini-4-argon',
+  model: process.env.LLM_MODEL || process.env.GEMINI_MODEL || GEMINI_DEFAULT_MODEL,
   temperature: 0.7,
   minConfidence: 0.8,
   simulateTypingDelay: true,
@@ -219,7 +220,7 @@ export class ModeratorAgent {
   private personaConfigured: boolean;
 
   constructor(
-    private gemini: Pick<GeminiClient, 'generateContent'>,
+    private provider: LlmProvider,
     private memoryStore: MemoryStore,
     options: {
       persona?: Partial<ModeratorPersona>;
@@ -253,7 +254,7 @@ export class ModeratorAgent {
     this.persona = { ...DEFAULT_MODERATOR_PERSONA, ...options.persona, ...config?.persona };
     this.policy = { ...DEFAULT_POLICY_CONFIG, ...options.policy, ...config?.policy };
     this.dualMemoryManager = options.dualMemoryManager;
-    this.router = options.router ?? routeTurnModel;
+    this.router = options.router ?? ((input) => routeTurnModel(input, routerModelsFor(provider)));
     this.fastDecisions = new FastDecisionRunner({
       ...options.fastDecision,
       store: options.fastDecision?.store ??
@@ -276,7 +277,8 @@ export class ModeratorAgent {
       process.env.CONTEXT_FOLD_ENABLED === 'false' ? undefined :
         new ContextFoldEngine({
           memoryStore,
-          summarizer: createGeminiFoldSummarizer(gemini, () => this.persona.model)
+          summarizer: createLlmFoldSummarizer(provider, () => this.persona.model),
+          contextProfiles: provider.models.contextProfiles
         })
     );
   }
@@ -870,7 +872,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       historyLength: history.length,
       personaModel: this.persona.model,
       hasExternalTools: externalTools.length > 0,
-    });
+    }, this.provider);
     const recentContext = history.slice(-3).map((m) => m.text || m.transcription || '').filter(Boolean);
     const routeRun = await this.fastDecisions.runModelRoute({
       text: inboundText,
@@ -889,7 +891,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
           personaModel: this.persona.model,
           hasExternalTools: externalTools.length > 0,
           jevDecision
-        })
+        }, this.provider)
       : incumbentOrchestration;
 
     const routing: RoutingDecision =
@@ -948,8 +950,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     try {
       const preferredModel = orchestration.selectedModel;
       const fallbackModels = orchestration.fallbackChain;
-      const thinkingConfig = orchestration.thinkingLevel
-        ? { thinkingLevel: orchestration.thinkingLevel }
+      const thinking = orchestration.thinkingLevel
+        ? { level: orchestration.thinkingLevel }
         : undefined;
 
       if (externalTools.length > 0 && (this.mcpClientManager || this.toolRegistry)) {
@@ -957,8 +959,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         const mcp = this.mcpClientManager;
         const resolvedBrandId = this.brandId ?? 'default';
         let toolCallSeq = 0;
-        const loopResult = await executeGeminiToolLoop({
-          gemini: this.gemini,
+        const loopResult = await executeLlmToolLoop({
+          provider: this.provider,
           mcpManager: {
             callTool: async (namespacedName, args, callerCtx) => {
               if (registry && harnessToolNames.has(namespacedName)) {
@@ -1007,12 +1009,12 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
             }
           },
           tools: externalTools,
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          messages: [userTextMessage(prompt)],
           agentMode,
           generateOptions: {
             temperature: this.persona.temperature,
             systemInstruction,
-            ...(thinkingConfig ? { thinkingConfig } : {})
+            ...(thinking ? { thinking } : {})
           },
           preferredModel,
           fallbackModels,
@@ -1101,17 +1103,17 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       } else {
         const generate = (text: string) => executeWithModelFallback(
           fallbackModels,
-          (model) => this.gemini.generateContent(
-            [{ role: 'user', parts: [{ text }] }],
+          (model) => this.provider.generate(
+            [userTextMessage(text)],
             {
               model,
               temperature: this.persona.temperature,
               systemInstruction,
               responseMimeType: 'application/json',
-              ...(thinkingConfig ? { thinkingConfig } : {})
+              ...(thinking ? { thinking } : {})
             }
           ),
-          { preferredModel, provider: 'gemini', lane: 'interactive' }
+          { preferredModel, provider: this.provider.id, lane: 'interactive' }
         );
         let parsed = parseModeratorDecision((await generate(prompt)).result.text);
 

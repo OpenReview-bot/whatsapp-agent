@@ -4,6 +4,7 @@ import { CeoCommandHandler } from '../../src/agent/team-coordinator/executive/ce
 import { TeamConsensusEngine } from '../../src/agent/team-coordinator/executive/team-consensus-engine';
 import type { ChatMessage } from '../../src/domain/types';
 import type { TaskClaimRecord } from '../../src/agent/task-switch-engine';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const CEO = '201000000009@s.whatsapp.net';
 const NOUR = '201000000001@s.whatsapp.net';
@@ -24,7 +25,7 @@ async function waitsRecordedByHandler(waits: Array<{ chatId: string; peer: strin
     const handler = new CeoCommandHandler({
       store,
       memoryStore: { getMessages: () => [], saveDraft: () => {}, getDraftOutcome: () => 'waiting', getChat: () => undefined, saveChat: () => {} },
-      geminiClient: { generateContent: async () => ({ text: JSON.stringify({ intent: 'waiting_on_peer', peerNameOrRole: peer }) }) },
+      provider: llmProviderFromGeminiStub({ generateContent: async () => ({ text: JSON.stringify({ intent: 'waiting_on_peer', peerNameOrRole: peer }) }) }),
       sendDirectMessage: async () => {},
       publishSse: () => {},
     });

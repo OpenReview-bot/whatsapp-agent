@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { commercialClaimGate } from '../src/domain/commercial-claims';
 import { MemoryStore } from '../src/domain/memory-store';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #320: the gate's verdict has to be legible. Before this, a held reply carried only a sentence
 // inside `reasoning`, so the dashboard could not show what was read or which claim held it.
@@ -16,11 +16,11 @@ afterEach(() => {
 async function runTurn(replyText: string, inbound = 'عايز أعرف تفاصيل الباقة', persona: { claimGate?: 'enforce' | 'warn_only' } = {}) {
   const memory = new MemoryStore({ dbPath: ':memory:' });
   memories.push(memory);
-  const gemini: Pick<GeminiClient, 'generateContent'> = {
+  const gemini = llmProviderFromGeminiStub({
     generateContent: async () => ({
       text: JSON.stringify({ action: 'reply', intent: 'general_faq', replyText, reasoning: 'answer', confidence: 0.95 }),
     }),
-  };
+  });
   const moderator = new ModeratorAgent(gemini, memory, { persona });
   const message = { id: `m-${crypto.randomUUID()}`, chatId: CHAT, sender: CHAT, text: inbound, timestamp: Date.now(), isFromMe: false, isGroup: false, type: 'text' as const };
   memory.addMessage(message);

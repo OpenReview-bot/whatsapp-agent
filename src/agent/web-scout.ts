@@ -1,8 +1,8 @@
-import type {ChatContent,GeminiGenerateOptions} from '../ai/gemini-client';
+import {LlmCapabilityError,userTextMessage,type LlmProvider} from '../ai/providers/llm-provider';
 import {classifyFreshness,clockTruth,createEvidenceReceipt,type EvidenceReceipt,type FreshnessClass} from '../ai/temporal-guard';
 import {escapeUntrustedTagBreakout} from '../ai/context-tiers';
 
-type GroundedModel = {generateContent(contents:ChatContent[],options:GeminiGenerateOptions):Promise<{text:string;groundingMetadata?:{groundingChunks?:Array<{web?:{uri?:string;title?:string}}>}}>};
+type GroundedModel = LlmProvider;
 export interface WebSource {url:string;title:string;publisher:string;observedAt:number;publishedAt?:number;}
 export interface ScoutResult {status:'grounded'|'insufficient_evidence';answer:string;sources:WebSource[];freshnessClass?:FreshnessClass;observedAtIso?:string;receipts?:EvidenceReceipt[];}
 const PUBLIC_VOLATILE = /(?:آخر|احدث|اليوم|حالي(?:ا|ً)|دلوقتي|الجديد|current|latest|recent|today|202[5-9]|الأخبار|اخبار|قرار جديد|تحديث)/i;
@@ -38,17 +38,20 @@ export class WebScout {
       'Freshness: '+input.freshnessNeed+' (classified: '+classification.freshnessClass+')',
       'Question: '+escapeUntrustedTagBreakout(input.question)
     ].filter(Boolean).join('\n');
-    const answer=await this.model.generateContent([{role:'user',parts:[{text:prompt}]}],{
-      model:'gemini-3.8-flash',googleSearch:true,temperature:0.1,maxOutputTokens:1200
+    // #258: grounded search is a provider capability; without it the scout
+    // refuses instead of answering ungrounded.
+    if(!this.model.capabilities.groundedSearch)throw new LlmCapabilityError(this.model.id,'groundedSearch');
+    const answer=await this.model.generate([userTextMessage(prompt)],{
+      model:this.model.models.purposes.groundedSearch,groundedSearch:true,temperature:0.1,maxOutputTokens:1200
     });
     const sources:WebSource[]=[];
     const seen=new Set<string>();
-    for(const chunk of answer.groundingMetadata?.groundingChunks??[]){
-      const link=chunk.web?.uri ? safePublicUrl(chunk.web.uri) : null;
+    for(const citation of answer.grounding?.citations??[]){
+      const link=citation.uri ? safePublicUrl(citation.uri) : null;
       if(!link || seen.has(link))continue;
       seen.add(link);
       const url=new URL(link);
-      sources.push({url:link,title:(chunk.web?.title??url.hostname).slice(0,250),publisher:url.hostname,observedAt:this.clock()});
+      sources.push({url:link,title:(citation.title??url.hostname).slice(0,250),publisher:url.hostname,observedAt:this.clock()});
       if(sources.length>=maxSources)break;
     }
     if(sources.length===0)return {status:'insufficient_evidence',answer:'ما قدرتش أتحقق من مصدر عام موثوق حاليًا؛ محتاج أراجع مصدر رسمي قبل ما أأكد المعلومة.',sources:[],freshnessClass:classification.freshnessClass,observedAtIso:clock.observedAt};

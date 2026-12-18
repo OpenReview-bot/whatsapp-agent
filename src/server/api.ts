@@ -278,6 +278,8 @@ export interface ApiDependencies {
   decisionQueues?: DecisionQueueStore;
   safeguardAudits?: ToolSafeguardAuditLedger;
   secretProposals?: SecretProposalStore;
+  /** #258: active LLM provider facts for the status surface. */
+  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[] };
   trafficRadar?: AiTrafficRadar;
   capabilities?: CapabilityEngine;
   salesPipeline?: SalesPipelineStore;
@@ -954,6 +956,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
         metaCloudConfigured: deps.transportMode === 'meta-cloud',
         reason: 'Baileys transport is not enabled in this runtime profile',
         transportHealth,
+        ...(deps.llmProvider ? { llmProvider: deps.llmProvider } : {}),
         ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
       });
     }
@@ -967,6 +970,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       inboundArchive: deps.memoryStore.getWebhookArchive().summary(Date.now()),
       inboundJobs: { failed: deps.memoryStore.getInboundJobLedger().failedCount() },
       transportHealth,
+      ...(deps.llmProvider ? { llmProvider: deps.llmProvider } : {}),
       ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
     });
   });
