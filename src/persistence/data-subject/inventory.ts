@@ -252,6 +252,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   ceo_reply_routing: team('how team replies were routed to the owner'),
   followup_dispositions: team('why a scheduled follow-up was sent, held or dropped'),
   ceo_reminders: team('reminders the owner asked the assistant to bring up'),
+  ceo_priorities: team('the owner’s priorities that the digest ranks work by'),
   executive_draft_edits: team('the owner’s edits to messages for team members'),
   executive_preference_settings: team('the owner’s preferences'),
   executive_preferences: team('the owner’s preferences'),
