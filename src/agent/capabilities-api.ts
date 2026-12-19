@@ -33,6 +33,7 @@ import type { SalesFollowUpContactResolver } from '../sales/follow-up-routing';
 import { registerOfferLabTools } from './harness-tools';
 import { registerRufloHarnessTools } from './ruflo-harness-tools';
 import { TaskSwitchEngine } from './task-switch-engine';
+import { TeamConsensusEngine } from './team-coordinator/executive/team-consensus-engine';
 import { dataFilePath, existingDataFilePath, type DataFileId } from '../persistence/sqlite/data-files';
 
 const validBrand=(id:string)=>/^[A-Za-z0-9_-]{1,64}$/.test(id);
@@ -104,7 +105,10 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  },5*60_000);
  catalogSyncTimer.unref();
  registerOfferLabTools(registry,'default');
- registerRufloHarnessTools(registry,'default',{taskEngine});
+ // #296: the harness consensus tools share the autopilot's store; CEO notices recorded here
+ // stay pending until the autopilot flush delivers them through the executive send path.
+ const consensusEngine=new TeamConsensusEngine({dbPath:path('teamConsensus')});
+ registerRufloHarnessTools(registry,'default',{taskEngine,consensusEngine});
  const registerSheet=(brandId:string,sheetId:string,gid?:string)=>{
   const provider=new GoogleSheetsInventory({sheetId,gid});
   registry.register(brandId,{name:'inventory.lookup',kind:'read',customerLane:'public_catalog',scope:'inventory:read',

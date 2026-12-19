@@ -9,8 +9,38 @@ import { migrateOwnedDatabase } from '../../../persistence/sqlite/migrations';
 import { openDatabase } from '../../../persistence/sqlite/datastore';
 import { dataFilePath } from '../../../persistence/sqlite/data-files';
 import { summarizeConsensus } from './consensus-summary';
+import { buildConsensusBrief, renderConsensusNotice, type ConsensusNoticeKind } from './consensus-brief';
+import { parseMediationBrief, type MediationBrief } from './mediation-brief';
+import { mapConsensusDeadline, mapConsensusDissent, mapConsensusEscalated, type CatalogEmission } from '../../../domain/event-catalog';
+import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
 
-export type ProposalStatus = 'open' | 'consensus_reached' | 'escalated_to_ceo';
+export type ProposalStatus = 'open' | 'consensus_reached' | 'consensus_reached_with_dissent' | 'escalated_to_ceo' | 'parked';
+
+export type DeadlineStage = 'none' | 'reminded' | 'escalated' | 'parked';
+
+/** #296: one CEO notice, delivered through the executive send path with a stable logical ID. */
+export interface ConsensusCeoNotice {
+  kind: ConsensusNoticeKind;
+  proposalId: string;
+  text: string;
+  logicalId: string;
+}
+
+export interface TeamConsensusEngineDeps {
+  dbPath?: string;
+  /** Delivers a CEO notice; a rejection leaves the notice pending for the next flush (never a silent drop). */
+  notifyCeo?: (notice: ConsensusCeoNotice) => Promise<void>;
+  emitCatalog?: (emission: CatalogEmission) => void;
+  /** Optional model summarizer; its output must pass the #295 brief validator or the deterministic brief stands. */
+  summarizeBrief?: (input: { topic: string; brief: MediationBrief }) => Promise<unknown>;
+  now?: () => number;
+  /** How long an escalated proposal waits for the CEO before it parks safely. Defaults to 24h. */
+  parkAfterMs?: number;
+}
+
+const DEFAULT_PARK_AFTER_MS = 24 * 3_600_000;
+const REMINDER_LEAD_CAP_MS = 3_600_000;
+const REMINDER_LEAD_FLOOR_MS = 5 * 60_000;
 
 export interface ConsensusOption {
   key: string;
@@ -28,6 +58,15 @@ export interface ConsensusProposal {
   winningOption: string | null;
   createdAt: number;
   updatedAt: number;
+  /** #296: open proposals past this instant escalate with a brief instead of expiring silently. */
+  deadlineAt: number | null;
+  /** Weight against the winner as a share of cast weight, persisted at settle time. */
+  dissentRatio: number | null;
+  /** The heaviest dissenter's stated blocker when the win is `consensus_reached_with_dissent`. */
+  dissentBlocker: string | null;
+  /** The mediation brief built from vote reasons at escalation or dissent. */
+  brief: MediationBrief | null;
+  deadlineStage: DeadlineStage;
 }
 
 export interface ConsensusVote {
@@ -58,6 +97,13 @@ interface ProposalRow {
   winning_option: string | null;
   created_at: number;
   updated_at: number;
+  deadline_at: number | null;
+  dissent_ratio: number | null;
+  dissent_blocker: string | null;
+  brief_json: string | null;
+  deadline_stage: DeadlineStage;
+  escalated_at: number | null;
+  notice_pending: ConsensusNoticeKind | null;
 }
 
 interface CastVoteInput {
@@ -73,6 +119,11 @@ interface CastVoteResult {
   tally: Record<string, number>;
   totalWeight: number;
   dissent: { ratio: number; weak: boolean };
+  /** True when a CEO notice was recorded and awaits delivery via flushCeoNotices. */
+  ceoNoticePending: boolean;
+  /** The brief/blocker text stays on the proposal record; the outcome carries only these flags. */
+  hasBrief: boolean;
+  hasDissentBlocker: boolean;
 }
 
 interface VoteRow {
@@ -123,6 +174,15 @@ function parseWeights(raw: string): Record<string, number> {
   }
 }
 
+function parseBrief(raw: string | null): MediationBrief | null {
+  if (!raw) return null;
+  try {
+    return parseMediationBrief(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
 function toProposal(row: ProposalRow): ConsensusProposal {
   return {
     id: row.id,
@@ -135,6 +195,32 @@ function toProposal(row: ProposalRow): ConsensusProposal {
     winningOption: row.winning_option,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    deadlineAt: row.deadline_at ?? null,
+    dissentRatio: row.dissent_ratio ?? null,
+    dissentBlocker: row.dissent_blocker ?? null,
+    brief: parseBrief(row.brief_json ?? null),
+    deadlineStage: row.deadline_stage ?? 'none',
+  };
+}
+
+/**
+ * The shape tool surfaces (MCP, harness) may return: tallies and flags only. Vote reasons, the
+ * brief built from them, and the blocker text stay inside the CEO notice (the #522/#535 boundary).
+ */
+export function publicConsensusProposal(proposal: ConsensusProposal): Record<string, unknown> {
+  const { brief, dissentBlocker, ...rest } = proposal;
+  return { ...rest, hasBrief: brief !== null, hasDissentBlocker: dissentBlocker !== null };
+}
+
+export function publicCastVoteResult(result: CastVoteResult): Record<string, unknown> {
+  return {
+    proposal: publicConsensusProposal(result.proposal),
+    tally: result.tally,
+    totalWeight: result.totalWeight,
+    dissent: result.dissent,
+    ceoNoticePending: result.ceoNoticePending,
+    hasBrief: result.hasBrief,
+    hasDissentBlocker: result.hasDissentBlocker,
   };
 }
 
@@ -144,8 +230,11 @@ function toProposal(row: ProposalRow): ConsensusProposal {
  */
 export class TeamConsensusEngine {
   private readonly db: Database;
+  private readonly deps: TeamConsensusEngineDeps;
 
-  constructor({ dbPath = dataFilePath('teamConsensus') }: { dbPath?: string } = {}) {
+  constructor(deps: TeamConsensusEngineDeps = {}) {
+    this.deps = deps;
+    const dbPath = deps.dbPath ?? dataFilePath('teamConsensus');
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
@@ -176,7 +265,21 @@ export class TeamConsensusEngine {
           PRIMARY KEY (proposal_id, voter_chat_id)
         )
       `);
+    } }, { version: 2, name: 'consensus_escalation', up: (db) => {
+      // #296: deadline ladder, persisted dissent, the mediation brief, and exactly-once CEO notice state.
+      db.run('ALTER TABLE team_consensus_proposals ADD COLUMN deadline_at INTEGER');
+      db.run('ALTER TABLE team_consensus_proposals ADD COLUMN dissent_ratio REAL');
+      db.run('ALTER TABLE team_consensus_proposals ADD COLUMN dissent_blocker TEXT');
+      db.run('ALTER TABLE team_consensus_proposals ADD COLUMN brief_json TEXT');
+      db.run("ALTER TABLE team_consensus_proposals ADD COLUMN deadline_stage TEXT NOT NULL DEFAULT 'none'");
+      db.run('ALTER TABLE team_consensus_proposals ADD COLUMN escalated_at INTEGER');
+      db.run('ALTER TABLE team_consensus_proposals ADD COLUMN notice_pending TEXT');
+      db.run('ALTER TABLE team_consensus_proposals ADD COLUMN notice_delivered_at INTEGER');
     } }]);
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
   }
 
   close(): void {
@@ -189,6 +292,8 @@ export class TeamConsensusEngine {
     eligibleVoters: string[];
     weights?: Record<string, number>;
     quorumRatio?: number;
+    /** #296: epoch ms after which an open proposal escalates with a brief instead of expiring silently. */
+    deadlineAt?: number | null;
     now?: number;
   }): ConsensusProposal {
     if (!input.topic.trim() || input.options.length < 2 || input.eligibleVoters.length === 0) {
@@ -211,14 +316,18 @@ export class TeamConsensusEngine {
     if (input.quorumRatio !== undefined && !Number.isFinite(input.quorumRatio)) {
       throw new Error('Proposal requires a finite quorum ratio');
     }
+    if (input.deadlineAt !== undefined && input.deadlineAt !== null &&
+        (!Number.isFinite(input.deadlineAt) || input.deadlineAt <= 0)) {
+      throw new Error('Proposal deadline must be a positive epoch-ms instant');
+    }
     const id = `prop-${randomUUID().slice(0, 8)}`;
-    const now = input.now ?? Date.now();
+    const now = input.now ?? this.now();
     const quorumRatio = Math.max(0.5, Math.min(1, input.quorumRatio ?? 0.6));
 
     this.db.query(`
       INSERT INTO team_consensus_proposals (
-        id, topic, options_json, voters_json, weights_json, quorum_ratio, status, winning_option, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'open', NULL, ?, ?)
+        id, topic, options_json, voters_json, weights_json, quorum_ratio, status, winning_option, created_at, updated_at, deadline_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'open', NULL, ?, ?, ?)
     `).run(
       id,
       input.topic.trim(),
@@ -227,7 +336,8 @@ export class TeamConsensusEngine {
       JSON.stringify(weights),
       quorumRatio,
       now,
-      now
+      now,
+      input.deadlineAt ?? null
     );
 
     const created = this.getProposal(id);
@@ -275,14 +385,15 @@ export class TeamConsensusEngine {
       throw new Error(`Invalid option key: ${input.optionKey}`);
     }
 
-    const now = input.now ?? Date.now();
+    const now = input.now ?? this.now();
     const weight = Object.hasOwn(proposal.weights, input.voterChatId) ? proposal.weights[input.voterChatId] ?? 1 : 1;
     const reason = input.reason?.trim() || null;
     const before = this.listVotes(input.proposalId);
     const existing = before.find((vote) => vote.voterChatId === input.voterChatId);
     const unchanged = existing?.optionKey === input.optionKey && (existing.reason || null) === reason;
     const settled = proposal.status !== 'open';
-    if (!unchanged && (proposal.status === 'escalated_to_ceo' || (settled && existing))) {
+    const frozen = proposal.status === 'escalated_to_ceo' || proposal.status === 'parked';
+    if (!unchanged && (frozen || (settled && existing))) {
       throw new Error('Cannot revise a settled vote');
     }
     if (!unchanged) {
@@ -303,23 +414,199 @@ export class TeamConsensusEngine {
     });
     const { tally, totalPossibleWeight, winner } = summary;
 
-    if (!settled && winner !== null) {
-      this.db.query('UPDATE team_consensus_proposals SET status = ?, winning_option = ?, updated_at = ? WHERE id = ?')
-        .run('consensus_reached', winner, now, input.proposalId);
-    } else if (!settled && votes.length >= proposal.eligibleVoters.length) {
-      this.db.query('UPDATE team_consensus_proposals SET status = ?, updated_at = ? WHERE id = ?')
-        .run('escalated_to_ceo', now, input.proposalId);
+    if (!unchanged && !settled && winner !== null) {
+      this.settleWithWinner(proposal, votes, summary, winner, now);
+    } else if (!unchanged && !settled && votes.length >= proposal.eligibleVoters.length) {
+      this.escalate(proposal, votes, summary, now, 'escalation');
+    } else if (!unchanged && settled && winner !== null && !frozen) {
+      // A late ballot can turn a plain win into a named dissent; it never un-settles the winner.
+      this.settleWithWinner(proposal, votes, summary, winner, now);
     }
 
     const updated = this.getProposal(input.proposalId);
     if (!updated) throw new Error(`Proposal disappeared: ${input.proposalId}`);
     return {
-      proposal: updated,
+      // The vote outcome never carries objection text: the brief and blocker live on the
+      // proposal record for the CEO notice, not in a result tool callers serialize (#522/#535).
+      proposal: { ...updated, brief: null, dissentBlocker: null },
       tally,
       totalWeight: totalPossibleWeight,
       // #296: additive, so a caller can tell a thin win from a unanimous one without re-counting.
       dissent: { ratio: summary.dissentRatio, weak: summary.weakConsensus },
+      ceoNoticePending: this.noticePending(input.proposalId) !== null,
+      hasBrief: updated.brief !== null,
+      hasDissentBlocker: updated.dissentBlocker !== null,
     };
+  }
+
+  private noticePending(proposalId: string): ConsensusNoticeKind | null {
+    const row = this.db.query<{ notice_pending: ConsensusNoticeKind | null }, [string]>(
+      'SELECT notice_pending FROM team_consensus_proposals WHERE id = ? LIMIT 1'
+    ).get(proposalId);
+    return row?.notice_pending ?? null;
+  }
+
+  private settleWithWinner(
+    proposal: ConsensusProposal,
+    votes: ConsensusVote[],
+    summary: ReturnType<typeof summarizeConsensus>,
+    winner: string,
+    now: number,
+  ): void {
+    const withDissent = summary.hasBlockerDissent;
+    const status: ProposalStatus = withDissent ? 'consensus_reached_with_dissent' : 'consensus_reached';
+    const enteringDissent = withDissent && proposal.status !== 'consensus_reached_with_dissent';
+    const brief = withDissent
+      ? buildConsensusBrief({
+          topic: proposal.topic, options: proposal.options, votes,
+          eligibleVoters: proposal.eligibleVoters, winner,
+          quorumRatio: proposal.quorumRatio, deadlineAt: proposal.deadlineAt,
+        })
+      : proposal.brief;
+    // A late ballot that only adds weak dissent must not refresh the decision time (#522/#535);
+    // entering the named dissent state is a new decision event and does.
+    const decisionAt = proposal.status === 'open' || enteringDissent ? now : proposal.updatedAt;
+    this.db.query(`
+      UPDATE team_consensus_proposals
+      SET status = ?, winning_option = ?, dissent_ratio = ?, dissent_blocker = ?, brief_json = ?,
+          notice_pending = CASE WHEN ? THEN 'dissent' ELSE notice_pending END, updated_at = ?
+      WHERE id = ?
+    `).run(
+      status, winner, summary.dissentRatio, summary.dissentBlocker,
+      brief ? JSON.stringify(brief) : null, enteringDissent ? 1 : 0, decisionAt, proposal.id,
+    );
+    if (enteringDissent) {
+      this.deps.emitCatalog?.(mapConsensusDissent({
+        proposalId: proposal.id, winningOption: winner, dissentRatio: summary.dissentRatio,
+      }));
+    }
+  }
+
+  private escalate(
+    proposal: ConsensusProposal,
+    votes: ConsensusVote[],
+    summary: ReturnType<typeof summarizeConsensus>,
+    now: number,
+    kind: 'escalation' | 'deadline_escalation',
+  ): void {
+    const brief = buildConsensusBrief({
+      topic: proposal.topic, options: proposal.options, votes,
+      eligibleVoters: proposal.eligibleVoters, winner: null,
+      quorumRatio: proposal.quorumRatio, deadlineAt: proposal.deadlineAt,
+    });
+    this.db.query(`
+      UPDATE team_consensus_proposals
+      SET status = 'escalated_to_ceo', dissent_ratio = ?, brief_json = ?, escalated_at = ?,
+          deadline_stage = CASE WHEN deadline_at IS NOT NULL THEN 'escalated' ELSE deadline_stage END,
+          notice_pending = ?, updated_at = ?
+      WHERE id = ?
+    `).run(summary.dissentRatio, JSON.stringify(brief), now, kind, now, proposal.id);
+    this.deps.emitCatalog?.(mapConsensusEscalated({
+      proposalId: proposal.id,
+      votesCast: votes.length,
+      eligibleVoters: proposal.eligibleVoters.length,
+      dissentRatio: summary.dissentRatio,
+      cause: kind === 'deadline_escalation' ? 'deadline' : 'no_quorum',
+    }));
+    if (kind === 'deadline_escalation' && proposal.deadlineAt !== null) {
+      this.deps.emitCatalog?.(mapConsensusDeadline({
+        proposalId: proposal.id, stage: 'escalated', deadlineAt: proposal.deadlineAt,
+      }));
+    }
+  }
+
+  /**
+   * Delivers every recorded CEO notice exactly once: the pending flag clears only after the
+   * executive send path confirms delivery, so a crash or a failed send retries on the next flush
+   * instead of dropping the escalation silently. Returns how many notices were delivered.
+   */
+  async flushCeoNotices(): Promise<number> {
+    if (!this.deps.notifyCeo) return 0;
+    const rows = this.db.query<ProposalRow, []>(
+      'SELECT * FROM team_consensus_proposals WHERE notice_pending IS NOT NULL ORDER BY updated_at ASC'
+    ).all();
+    let delivered = 0;
+    for (const row of rows) {
+      const kind = row.notice_pending;
+      if (!kind) continue;
+      const proposal = toProposal(row);
+      let brief = proposal.brief;
+      if (brief && this.deps.summarizeBrief && (kind === 'escalation' || kind === 'deadline_escalation' || kind === 'dissent')) {
+        const enriched = parseMediationBrief(await this.deps.summarizeBrief({ topic: proposal.topic, brief }).catch(() => null));
+        if (enriched) {
+          brief = enriched;
+          this.db.query('UPDATE team_consensus_proposals SET brief_json = ? WHERE id = ?')
+            .run(JSON.stringify(enriched), proposal.id);
+        }
+      }
+      const winningLabel = proposal.options.find((option) => option.key === proposal.winningOption)?.label ?? null;
+      const text = renderConsensusNotice({
+        kind,
+        topic: proposal.topic,
+        brief,
+        winningLabel,
+        dissentRatio: proposal.dissentRatio ?? undefined,
+        dissentBlocker: proposal.dissentBlocker,
+        deadlineAt: proposal.deadlineAt,
+      });
+      try {
+        await this.deps.notifyCeo({ kind, proposalId: proposal.id, text, logicalId: `consensus:${kind}:${proposal.id}` });
+      } catch (err) {
+        logEvent('warn', 'consensus_ceo_notice_failed', { proposalId: proposal.id, kind, error: describeErrorDetail(err) });
+        continue;
+      }
+      this.db.query('UPDATE team_consensus_proposals SET notice_pending = NULL, notice_delivered_at = ? WHERE id = ? AND notice_pending = ?')
+        .run(this.now(), proposal.id, kind);
+      delivered += 1;
+    }
+    return delivered;
+  }
+
+  /**
+   * #296 AC3: the deadline ladder. An open proposal is reminded once inside its final window,
+   * escalates once at the deadline with a brief (never a silent expiry), and parks safely when
+   * the CEO has not decided within the park window after escalation. Each rung fires once; the
+   * stage column is the memory. Returns how many proposals moved at each rung.
+   */
+  async sweepDeadlines(nowMs: number = this.now()): Promise<{ reminded: number; escalated: number; parked: number }> {
+    const counts = { reminded: 0, escalated: 0, parked: 0 };
+    const parkAfterMs = this.deps.parkAfterMs ?? DEFAULT_PARK_AFTER_MS;
+    const rows = this.db.query<ProposalRow, []>(
+      "SELECT * FROM team_consensus_proposals WHERE status IN ('open', 'escalated_to_ceo') ORDER BY created_at ASC"
+    ).all();
+    for (const row of rows) {
+      const proposal = toProposal(row);
+      if (proposal.status === 'open' && proposal.deadlineAt !== null) {
+        const windowMs = Math.max(0, proposal.deadlineAt - proposal.createdAt);
+        const reminderAt = proposal.deadlineAt - Math.min(REMINDER_LEAD_CAP_MS, Math.max(REMINDER_LEAD_FLOOR_MS, windowMs / 4));
+        if (nowMs >= proposal.deadlineAt) {
+          const votes = this.listVotes(proposal.id);
+          const summary = summarizeConsensus({
+            votes, eligibleVoters: proposal.eligibleVoters, weights: proposal.weights, quorumRatio: proposal.quorumRatio,
+          });
+          this.db.transaction(() => this.escalate(proposal, votes, summary, nowMs, 'deadline_escalation')).immediate();
+          counts.escalated += 1;
+        } else if (proposal.deadlineStage === 'none' && nowMs >= reminderAt) {
+          this.db.query("UPDATE team_consensus_proposals SET deadline_stage = 'reminded', notice_pending = 'deadline_reminder', updated_at = ? WHERE id = ?")
+            .run(nowMs, proposal.id);
+          this.deps.emitCatalog?.(mapConsensusDeadline({
+            proposalId: proposal.id, stage: 'reminded', deadlineAt: proposal.deadlineAt,
+          }));
+          counts.reminded += 1;
+        }
+      } else if (proposal.status === 'escalated_to_ceo' && row.escalated_at !== null && nowMs >= row.escalated_at + parkAfterMs) {
+        this.db.query("UPDATE team_consensus_proposals SET status = 'parked', deadline_stage = 'parked', notice_pending = 'parked', updated_at = ? WHERE id = ?")
+          .run(nowMs, proposal.id);
+        if (proposal.deadlineAt !== null) {
+          this.deps.emitCatalog?.(mapConsensusDeadline({
+            proposalId: proposal.id, stage: 'parked', deadlineAt: proposal.deadlineAt,
+          }));
+        }
+        counts.parked += 1;
+      }
+    }
+    await this.flushCeoNotices();
+    return counts;
   }
 
   /**
