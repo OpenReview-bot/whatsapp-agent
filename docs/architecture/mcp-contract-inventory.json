@@ -7,8 +7,13 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
+<<<<<<< HEAD
       "count": 142,
       "toolListJsonBytes": 66401,
+=======
+      "count": 140,
+      "toolListJsonBytes": 62672,
+>>>>>>> fbcffad1 (feat(settings): reply-delay range and presence controls at every boundary (#508))
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -258,8 +263,13 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
+<<<<<<< HEAD
       "count": 143,
       "toolListJsonBytes": 67205,
+=======
+      "count": 141,
+      "toolListJsonBytes": 63305,
+>>>>>>> fbcffad1 (feat(settings): reply-delay range and presence controls at every boundary (#508))
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -414,8 +424,13 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
+<<<<<<< HEAD
       "count": 143,
       "toolListJsonBytes": 67205,
+=======
+      "count": 141,
+      "toolListJsonBytes": 63305,
+>>>>>>> fbcffad1 (feat(settings): reply-delay range and presence controls at every boundary (#508))
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -568,8 +583,13 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
+<<<<<<< HEAD
       "count": 142,
       "toolListJsonBytes": 66401,
+=======
+      "count": 140,
+      "toolListJsonBytes": 62672,
+>>>>>>> fbcffad1 (feat(settings): reply-delay range and presence controls at every boundary (#508))
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -721,8 +741,13 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
+<<<<<<< HEAD
       "count": 142,
       "toolListJsonBytes": 66401,
+=======
+      "count": 140,
+      "toolListJsonBytes": 62672,
+>>>>>>> fbcffad1 (feat(settings): reply-delay range and presence controls at every boundary (#508))
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -6970,7 +6995,11 @@
       },
       "schema": {
         "name": "whatsapp_update_persona_settings",
+<<<<<<< HEAD
         "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, linkPreviews: boolean (attach SSRF-guarded link previews to outbound text; on unless false), policy.defaultAction, policy.minConfidence, policy.rules).",
+=======
+        "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, replyDelayMinSeconds/replyDelayMaxSeconds: 0-600s owner range for the randomized wait before replying (0/0 disables; distinct from typing simulation), presenceAwareTurnTaking: boolean (hold replies while the customer types, bounded), presenceMode: always_online|online_when_replying, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, policy.defaultAction, policy.minConfidence, policy.rules).",
+>>>>>>> fbcffad1 (feat(settings): reply-delay range and presence controls at every boundary (#508))
         "inputSchema": {
           "type": "object",
           "properties": {

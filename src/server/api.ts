@@ -3,7 +3,7 @@ import { registerOwnerPromptRoutes, type OwnerPromptReport } from '../prompts/ro
 import { registerOwnerAgendaRoutes, type OwnerAgenda } from '../agenda/owner-agenda';
 import { secureHeaders } from 'hono/secure-headers';
 import { createHash } from 'node:crypto';
-import { decodeAssistantSettings, isVoiceProfile } from '../domain/assistant-settings';
+import { decodeAssistantSettings, isVoiceProfile, replyDelayRangeError } from '../domain/assistant-settings';
 import { CALL_STATUSES } from '../domain/call-log-store';
 import { unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -2210,6 +2210,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
     const current = deps.moderatorAgent.getPersona();
     if ((updates.persona?.minTypingDelayMs ?? current.minTypingDelayMs) > (updates.persona?.maxTypingDelayMs ?? current.maxTypingDelayMs)) return c.json({error:'Minimum response delay exceeds maximum'},400);
+    const replyDelayError = replyDelayRangeError(
+      updates.persona?.replyDelayMinSeconds ?? current.replyDelayMinSeconds ?? 0,
+      updates.persona?.replyDelayMaxSeconds ?? current.replyDelayMaxSeconds ?? 0
+    );
+    if (replyDelayError) return c.json({error: replyDelayError},400);
     deps.moderatorAgent.updateSettings(updates);
     return c.json({
       success: true,

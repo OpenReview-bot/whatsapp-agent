@@ -1,4 +1,4 @@
-import { decodeAssistantSettings } from '../../domain/assistant-settings';
+import { decodeAssistantSettings, replyDelayRangeError } from '../../domain/assistant-settings';
 import { RECYCLE_WINDOW_MS } from '../../transport/mute-signal';
 import type { ChatMessage } from '../../domain/types';
 import {
@@ -24,8 +24,7 @@ export const settingsTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_update_persona_settings',
-    description: 'Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, linkPreviews: boolean (attach SSRF-guarded link previews to outbound text; on unless false), policy.defaultAction, policy.minConfidence, policy.rules).',
-    readOnly: false,
+    description: 'Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, replyDelayMinSeconds/replyDelayMaxSeconds: 0-600s owner range for the randomized wait before replying (0/0 disables; distinct from typing simulation), presenceAwareTurnTaking: boolean (hold replies while the customer types, bounded), presenceMode: always_online|online_when_replying, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, linkPreviews: boolean (attach SSRF-guarded link previews to outbound text; on unless false), policy.defaultAction, policy.minConfidence, policy.rules).',    readOnly: false,
     annotations: { readOnlyHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
@@ -52,6 +51,11 @@ export const settingsTools: McpToolDefinition[] = [
       if (minDelay > maxDelay) {
         throw new Error('Minimum response delay exceeds maximum');
       }
+      const replyDelayError = replyDelayRangeError(
+        updates.persona?.replyDelayMinSeconds ?? current.replyDelayMinSeconds ?? 0,
+        updates.persona?.replyDelayMaxSeconds ?? current.replyDelayMaxSeconds ?? 0
+      );
+      if (replyDelayError) throw new Error(replyDelayError);
       ctx.moderatorAgent.updateSettings(updates);
       return {
         success: true,

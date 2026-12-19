@@ -548,7 +548,22 @@ export interface ModeratorPersona {
   callFallbackCooldownMinutes?: number;
   /** #503: attach SSRF-guarded link previews to outbound text; on unless the owner turns it off. */
   linkPreviews?: boolean;
+  /**
+   * #508: owner-set randomized reply delay. Each turn samples its wait
+   * uniformly inside [min, max] seconds, counted from the burst close with
+   * model time included. 0/0 (the default) keeps today's timing. This is
+   * the wait before replying, distinct from the per-bubble typing
+   * simulation (minTypingDelayMs/maxTypingDelayMs).
+   */
+  replyDelayMinSeconds?: number;
+  replyDelayMaxSeconds?: number;
+  /** #496: hold composition while the customer is typing, within hard caps; on by default. */
+  presenceAwareTurnTaking?: boolean;
+  /** #331: appear online always, or only while a reply is being sent (Baileys only). */
+  presenceMode?: PresenceMode;
 }
+
+export type PresenceMode = 'always_online' | 'online_when_replying';
 
 export type RegisterCheckMode = 'off' | 'report' | 'fix';
 /** #335: what a finished reply reads like, found by code and never by a model. */
