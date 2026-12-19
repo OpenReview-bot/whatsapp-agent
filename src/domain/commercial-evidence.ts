@@ -1,4 +1,4 @@
-import type { ClaimEvidence } from './commercial-claims';
+import { extractCommercialClaims, extractCommitments, type ClaimEvidence, type FactEvidence } from './commercial-claims';
 import { isRecord } from './sqlite-values';
 
 export const CATALOG_EVIDENCE_TOOL = 'sales.catalog_search';
@@ -66,4 +66,76 @@ export function evidenceFromToolResults(results: readonly TurnToolResult[], now 
     labels.push(`${CATALOG_EVIDENCE_TOOL}: ${sku} ${price.value} ${price.currency}`);
   }
   return { evidence: { amounts, percents: [], commitments: [], bySku, requireSku: true }, labels };
+}
+
+/** One BrandBrain document version offered as gate evidence, typed and versioned by its store. */
+export interface BrandFactInput {
+  sourceId: string;
+  versionId: string;
+  authority: 'official' | 'working' | 'external';
+  /** True only while this version is the source's current version; a superseded version is stale. */
+  current: boolean;
+  retired?: boolean;
+  lastChecked: number;
+  text: string;
+}
+
+const FACT_SKU = /\bSKU[-_][A-Za-z0-9_-]{1,80}\b/;
+const MAX_FACT_TEXT = 4000;
+const MAX_FACTS = 12;
+
+/**
+ * #320: prices, discounts and promises an approved BrandBrain document states join the gate's
+ * evidence set. Only official, current, unretired versions count: a stale (superseded),
+ * retired, working or external fact backs nothing, and a fact whose check time is in the
+ * future is not trusted either. Two current official facts stating different amounts for the
+ * same SKU withhold both, the way conflicting catalog rows do.
+ */
+export function evidenceFromBrandFacts(facts: readonly BrandFactInput[], now = Date.now()): TurnClaimEvidence {
+  const accepted: FactEvidence[] = [];
+  const labels: string[] = [];
+  for (const fact of facts.slice(0, MAX_FACTS)) {
+    const sourceId = fact.sourceId.trim();
+    const versionId = fact.versionId.trim();
+    if (!sourceId || !versionId || fact.authority !== 'official' || !fact.current || fact.retired === true) continue;
+    if (!Number.isSafeInteger(fact.lastChecked) || fact.lastChecked <= 0 || fact.lastChecked > now) continue;
+    const text = fact.text.slice(0, MAX_FACT_TEXT);
+    if (!text.trim()) continue;
+    const claims = extractCommercialClaims(text);
+    const sku = FACT_SKU.exec(text)?.[0].toUpperCase();
+    const amounts: FactEvidence['amounts'] = [];
+    const percents: number[] = [];
+    for (const claim of claims) {
+      if (claim.kind === 'percent') percents.push(claim.value);
+      else amounts.push(claim.currency ? { value: claim.value, currency: claim.currency } : { value: claim.value });
+    }
+    accepted.push({
+      source: `brandbrain:${sourceId}@${versionId}`,
+      ...(sku ? { sku } : {}),
+      amounts,
+      percents,
+      commitments: extractCommitments(text).map((promise) => promise.commitment),
+    });
+  }
+  // Conflicting amounts for one SKU across current official facts: neither backs a claim.
+  const bySkuAmounts = new Map<string, Set<string>>();
+  for (const fact of accepted) {
+    if (!fact.sku) continue;
+    const seen = bySkuAmounts.get(fact.sku) ?? new Set<string>();
+    for (const amount of fact.amounts) seen.add(`${amount.value}|${amount.currency ?? ''}`);
+    bySkuAmounts.set(fact.sku, seen);
+  }
+  const conflicted = new Set([...bySkuAmounts].filter(([, values]) => values.size > 1).map(([sku]) => sku));
+  const settled: FactEvidence[] = [];
+  for (const fact of accepted) {
+    settled.push(fact.sku && conflicted.has(fact.sku)
+      ? { source: fact.source, sku: fact.sku, amounts: [], percents: fact.percents, commitments: fact.commitments }
+      : fact);
+  }
+  for (const fact of settled) {
+    for (const amount of fact.amounts) labels.push(`${fact.source.replace('brandbrain:', 'brandbrain ')}: ${amount.value}${amount.currency ? ` ${amount.currency}` : ''}`);
+    for (const percent of fact.percents) labels.push(`${fact.source.replace('brandbrain:', 'brandbrain ')}: ${percent}%`);
+    for (const commitment of fact.commitments) labels.push(`${fact.source.replace('brandbrain:', 'brandbrain ')}: ${commitment} allowed`);
+  }
+  return { evidence: { amounts: [], percents: [], facts: settled }, labels };
 }

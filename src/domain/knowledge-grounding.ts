@@ -3,7 +3,28 @@ import { formatUntrustedCustomerMessage } from '../ai/context-tiers';
 import type { AgentDecision, ModeratorPersona } from './types';
 
 export type CustomerGroundingSettings = Pick<ModeratorPersona, 'consultBeforeReply' | 'knowledgeMode' | 'customerKnowledgeSources'>;
-export type CustomerGroundingStore = Pick<BrandKnowledgeStore, 'readCustomerKnowledge'>;
+export type CustomerGroundingStore = Pick<BrandKnowledgeStore, 'readCustomerKnowledge' | 'readCustomerFactEvidence'>;
+
+/**
+ * #320: the official facts the claim gate may use this turn. The owner's pinned
+ * `customerKnowledgeSources` are the approval, so the facts follow the pins whether or not
+ * the prompt consults them; an unreadable store yields no facts and the gate fails closed.
+ */
+export function customerFactEvidence(
+  knowledge: CustomerGroundingStore | undefined,
+  settings: CustomerGroundingSettings,
+  brandId: string,
+  question: string,
+): ReturnType<CustomerGroundingStore['readCustomerFactEvidence']>['facts'] {
+  if (!settings.customerKnowledgeSources?.length) return [];
+  try {
+    return knowledge?.readCustomerFactEvidence({
+      brandId, question, sourceVersions: settings.customerKnowledgeSources,
+    }).facts ?? [];
+  } catch {
+    return [];
+  }
+}
 
 export function consultCustomerGrounding(
   knowledge: CustomerGroundingStore | undefined,

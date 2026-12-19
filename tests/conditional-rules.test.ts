@@ -328,8 +328,8 @@ describe('allowedValues on rules (#321 remainder)', () => {
       '[when: شحن][values: 60 EGP] الشحن المعتمد'
     ]);
     const evidence = evidenceFromRules(rules, selectRules(rules, { text: 'السعر كام؟' }));
-    expect(evidence.amounts).toEqual([{ value: 500, currency: 'EGP' }]);
-    expect(evidence.percents).toEqual([10]);
+    expect(evidence.amounts).toEqual([{ value: 500, currency: 'EGP', source: 'owner-rule:wb-1' }]);
+    expect(evidence.percents).toEqual([{ value: 10, source: 'owner-rule:wb-1' }]);
     expect(evidence.labels).toEqual(['rule wb-1: 500 EGP', 'rule wb-1: 10%']);
   });
 });

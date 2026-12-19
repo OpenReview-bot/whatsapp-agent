@@ -310,6 +310,8 @@ export interface RuleTraceMatch {
   template?: boolean;
   /** Owner-approved values this rule carried into the claim gate's evidence set. */
   allowedValues?: Array<{ kind: 'amount'; value: number; currency?: string } | { kind: 'percent'; value: number }>;
+  /** Promise kinds this rule allowed the reply to make (#320 scoped commitment sources). */
+  commitments?: Array<'free' | 'guarantee' | 'refund' | 'same_day'>;
   /** True when the rule matched only after the reply was written, so the reply was held. */
   late?: boolean;
 }
@@ -423,6 +425,22 @@ export interface AutomationStandDownTrace {
 }
 
 /**
+ * #320: one claim's verdict, so the dashboard shows not only what held a reply but what backed
+ * each claim that passed: the catalog row, the composed bundle, the official BrandBrain fact
+ * (source and version), or the owner rule that approved it.
+ */
+export interface ClaimEvidenceRecord {
+  claim: string;
+  kind: 'amount' | 'percent' | 'commitment' | 'words';
+  /** Amounts in major units; percents as 0 to 100. Absent for promises and prices in words. */
+  value?: number;
+  currency?: string;
+  verdict: 'verified' | 'unverified';
+  /** What backed the claim: `catalog:<SKU>`, `bundle:<SKU>+<SKU>`, `brandbrain:<source>@<version>`, `owner-rule:<id>`. */
+  source?: string;
+}
+
+/**
  * #320: what the code check read out of a reply before it was sent. `claims` is every price,
  * percentage and promise found; `unverified` is the subset the turn's evidence does not hold;
  * `evidence` names what was allowed to back a claim, so the owner can see why one passed.
@@ -431,6 +449,8 @@ export interface ClaimGateTrace {
   claims: string[];
   unverified: string[];
   evidence: string[];
+  /** Per-claim fact/value/verdict records; absent on traces written before they existed. */
+  records?: ClaimEvidenceRecord[];
 }
 
 /** #333: what kind of closing message the customer sent. */

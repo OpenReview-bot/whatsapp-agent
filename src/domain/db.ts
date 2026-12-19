@@ -331,7 +331,26 @@ function decodeClaimGate(value: unknown): ClaimGateTrace | undefined {
   const claims = stringList(value.claims);
   const unverified = stringList(value.unverified);
   const evidence = stringList(value.evidence);
-  return claims && unverified && evidence ? { claims, unverified, evidence } : undefined;
+  if (!claims || !unverified || !evidence) return undefined;
+  // #320: per-claim records read back strictly; a malformed record drops the records, never
+  // the whole trace, so an older stored gate still renders its claims and evidence.
+  const records: NonNullable<ClaimGateTrace['records']> = [];
+  if (Array.isArray(value.records)) {
+    for (const entry of value.records.slice(0, 64)) {
+      if (!isRecord(entry) || typeof entry.claim !== 'string') { records.length = 0; break; }
+      if (entry.kind !== 'amount' && entry.kind !== 'percent' && entry.kind !== 'commitment' && entry.kind !== 'words') { records.length = 0; break; }
+      if (entry.verdict !== 'verified' && entry.verdict !== 'unverified') { records.length = 0; break; }
+      records.push({
+        claim: entry.claim,
+        kind: entry.kind,
+        ...(typeof entry.value === 'number' && Number.isFinite(entry.value) ? { value: entry.value } : {}),
+        ...(typeof entry.currency === 'string' ? { currency: entry.currency } : {}),
+        verdict: entry.verdict,
+        ...(typeof entry.source === 'string' ? { source: entry.source } : {}),
+      });
+    }
+  }
+  return { claims, unverified, evidence, ...(records.length > 0 ? { records } : {}) };
 }
 
 /** #321: a stored rule trace, read back strictly; anything malformed reads as no trace. */
@@ -352,6 +371,12 @@ export function decodeRuleTrace(value: unknown): DecisionRuleTrace | undefined {
         else if (item.kind === 'amount') allowedValues.push({ kind: 'amount', value: item.value, ...(typeof item.currency === 'string' ? { currency: item.currency } : {}) });
       }
     }
+    const commitments: NonNullable<DecisionRuleTrace['matches'][number]['commitments']> = [];
+    if (Array.isArray(entry.commitments)) {
+      for (const item of entry.commitments.slice(0, 4)) {
+        if (item === 'free' || item === 'guarantee' || item === 'refund' || item === 'same_day') commitments.push(item);
+      }
+    }
     matches.push({
       ruleId: entry.ruleId,
       via: entry.via,
@@ -360,6 +385,7 @@ export function decodeRuleTrace(value: unknown): DecisionRuleTrace | undefined {
       action: entry.action,
       ...(entry.template === true ? { template: true } : {}),
       ...(allowedValues.length > 0 ? { allowedValues } : {}),
+      ...(commitments.length > 0 ? { commitments } : {}),
       ...(entry.late === true ? { late: true } : {})
     });
   }

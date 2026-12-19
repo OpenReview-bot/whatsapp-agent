@@ -13,6 +13,8 @@ export interface CommercialClaim {
   currency?: string;
   /** The words in the reply that state the claim, for the owner to see. */
   text: string;
+  /** Where the claim starts in the reply, so it can be scoped to the SKU it is stated about. */
+  index: number;
 }
 
 export interface SkuEvidence {
@@ -39,8 +41,44 @@ export interface ClaimEvidence {
    * SKU-scoped catalog facts, so SKU scoping never empties them; a claim they back exactly
    * (amount and currency, or percent) does not wait for the owner.
    */
-  ownerAmounts?: Array<{ value: number; currency?: string }>;
-  ownerPercents?: number[];
+  ownerAmounts?: Array<{ value: number; currency?: string; source?: string }>;
+  ownerPercents?: Array<number | { value: number; source?: string }>;
+  /**
+   * #320: official BrandBrain facts the owner pinned for customer use, each already checked
+   * current and official by its builder. A fact amount backs a claim only exactly, and a
+   * currency-less fact amount backs only a currency-less claim; a fact naming a SKU backs
+   * only claims stated about that SKU.
+   */
+  facts?: FactEvidence[];
+  /**
+   * #320: the turn's computed multi-item offer. Its total backs a claim only when the lines
+   * compose atomically (they sum to the subtotal, and the discount yields the total) and the
+   * reply's named SKUs cover every line.
+   */
+  bundle?: BundleEvidence;
+  /** #320: promises backed by a named source: an official fact or an owner rule that fired. */
+  commitmentSources?: Array<{ commitment: Commitment; source: string }>;
+}
+
+/** One approved official fact's commercial content, labelled with its source and version. */
+export interface FactEvidence {
+  /** `brandbrain:<sourceId>@<versionId>` */
+  source: string;
+  /** The SKU the fact is about, when it names one; scoped facts back only that SKU's claims. */
+  sku?: string;
+  amounts: Array<{ value: number; currency?: string }>;
+  percents: number[];
+  commitments: Commitment[];
+}
+
+/** A computed bundle offer: documented lines, their subtotal, and the discounted total. */
+export interface BundleEvidence {
+  skus: string[];
+  currency: string;
+  lines: Array<{ sku: string; value: number }>;
+  subtotal?: number;
+  total: number;
+  discountPct?: number;
 }
 
 const NUMBER = /(\d{1,3}(?:[,٬]\d{3})+|\d+)(?:[.٫](\d+))?/g;
@@ -112,33 +150,33 @@ export function extractCommercialClaims(text: string): CommercialClaim[] {
 
     const percent = PERCENT_AFTER.exec(normalized.slice(end));
     if (percent) {
-      claims.push({ kind: 'percent', value, text: text.slice(start, end + percent[0].length).trim() });
+      claims.push({ kind: 'percent', value, text: text.slice(start, end + percent[0].length).trim(), index: start });
       continue;
     }
     const currency = currencyAfter(normalized.slice(end));
     if (currency) {
-      claims.push({ kind: 'amount', value, currency: currency.code, text: text.slice(start, end + currency.length).trim() });
+      claims.push({ kind: 'amount', value, currency: currency.code, text: text.slice(start, end + currency.length).trim(), index: start });
       continue;
     }
     const pounds = POUNDS_AFTER.exec(normalized.slice(end));
     if (pounds) {
-      claims.push({ kind: 'amount', value, text: text.slice(start, end + pounds[0].length).trim() });
+      claims.push({ kind: 'amount', value, text: text.slice(start, end + pounds[0].length).trim(), index: start });
       continue;
     }
     const currencyBefore = CURRENCY_BEFORE.exec(before);
     if (currencyBefore?.[1]) {
       claims.push({
         kind: 'amount', value, currency: currencyCode(currencyBefore[1]),
-        text: text.slice(start - currencyBefore[0].length, end).trim(),
+        text: text.slice(start - currencyBefore[0].length, end).trim(), index: start,
       });
       continue;
     }
     if (DISCOUNT_WORD_BEFORE.test(before) && value <= 100) {
-      claims.push({ kind: 'percent', value, text: text.slice(start, end).trim() });
+      claims.push({ kind: 'percent', value, text: text.slice(start, end).trim(), index: start });
       continue;
     }
     if (OFF_AFTER.test(normalized.slice(end)) || (PRICE_WORD_BEFORE.test(before) && !UNIT_AFTER.test(normalized.slice(end)))) {
-      claims.push({ kind: 'amount', value, text: text.slice(start, end).trim() });
+      claims.push({ kind: 'amount', value, text: text.slice(start, end).trim(), index: start });
     }
   }
   return claims;
@@ -218,34 +256,86 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/**
- * When a reply names one or more SKUs and SKU-scoped evidence is present, restrict amount and
- * percent matching to only the named SKU(s) so another product's price cannot back the reply.
- */
-function scopeEvidenceForReply(replyText: string, evidence: ClaimEvidence): ClaimEvidence {
-  const bySku = evidence.bySku;
-  if (!bySku) return evidence;
-  const knownSkus = Object.keys(bySku);
-  if (knownSkus.length === 0) return evidence.requireSku ? { amounts: [], percents: [] } : evidence;
+interface SkuMention {
+  sku: string;
+  start: number;
+  end: number;
+}
 
-  const mentioned = new Set<string>();
+/** Every SKU the reply names, with positions: catalog SKUs the turn knows and SKU-shaped tokens. */
+function skuMentions(replyText: string, knownSkus: string[]): SkuMention[] {
+  const mentions: SkuMention[] = [];
   for (const match of replyText.matchAll(SKU_TOKEN)) {
-    mentioned.add(match[0].toUpperCase());
+    mentions.push({ sku: match[0].toUpperCase(), start: match.index, end: match.index + match[0].length });
   }
   for (const sku of knownSkus) {
-    if (mentioned.has(sku)) continue;
-    const pattern = new RegExp(`(?<![A-Za-z0-9_-])${escapeRegex(sku)}(?![A-Za-z0-9_-])`, 'i');
-    if (pattern.test(replyText)) mentioned.add(sku);
+    const pattern = new RegExp(`(?<![A-Za-z0-9_-])${escapeRegex(sku)}(?![A-Za-z0-9_-])`, 'gi');
+    for (const match of replyText.matchAll(pattern)) {
+      if (!mentions.some((mention) => mention.start === match.index)) {
+        mentions.push({ sku, start: match.index, end: match.index + match[0].length });
+      }
+    }
   }
-  if (mentioned.size === 0 && !evidence.requireSku && knownSkus.length === 1) return evidence;
-  if (mentioned.size !== 1) return { amounts: [], percents: [], commitments: evidence.commitments };
-  const [sku] = mentioned;
-  const scoped = sku && Object.hasOwn(bySku, sku) ? bySku[sku] : undefined;
-  // Untyped numbers in minor/major units or an ambiguous currency never meet the moderated quote.
-  const ambiguousCurrency = evidence.requireSku && extractCommercialClaims(replyText)
-    .some((claim) => claim.kind === 'amount' && !claim.currency);
-  const amounts = ambiguousCurrency ? [] : scoped?.amounts ?? [];
-  return { amounts, percents: scoped?.percents ?? [], commitments: evidence.commitments };
+  return mentions.toSorted((a, b) => a.start - b.start);
+}
+
+const SENTENCE_BREAK = /[.!?؟;\n،]/;
+
+/**
+ * The SKU a claim is stated about: the last SKU named before it in the same sentence, or the
+ * first named after it in the same sentence ("5000 EGP for SKU-GOLD"). A claim with no SKU in
+ * its sentence is unscoped, so a price stated about one product never backs another's.
+ */
+function claimScope(replyText: string, claim: CommercialClaim, mentions: SkuMention[]): string | undefined {
+  let scoped: string | undefined;
+  for (const mention of mentions) {
+    if (mention.end > claim.index) break;
+    if (!SENTENCE_BREAK.test(replyText.slice(mention.end, claim.index))) scoped = mention.sku;
+  }
+  if (scoped) return scoped;
+  const claimEnd = claim.index + claim.text.length;
+  for (const mention of mentions) {
+    if (mention.start < claimEnd) continue;
+    if (!SENTENCE_BREAK.test(replyText.slice(claimEnd, mention.start))) return mention.sku;
+    break;
+  }
+  return undefined;
+}
+
+/** Candidate bundle totals: one documented amount per named SKU, all in one currency. */
+function composedTotals(skus: string[], bySku: Record<string, SkuEvidence>): Array<{ value: number; currency: string }> {
+  const currencies = new Set(skus.flatMap((sku) => (bySku[sku]?.amounts ?? []).map((amount) => amount.currency.toUpperCase())));
+  const totals: Array<{ value: number; currency: string }> = [];
+  for (const currency of currencies) {
+    const choices = skus.map((sku) => (bySku[sku]?.amounts ?? []).filter((amount) => amount.currency.toUpperCase() === currency));
+    if (choices.some((options) => options.length === 0)) continue;
+    if (choices.reduce((count, options) => count * options.length, 1) > 128) continue;
+    let sums = [0];
+    for (const options of choices) sums = sums.flatMap((sum) => options.map((option) => sum + option.value));
+    for (const value of sums) totals.push({ value, currency });
+  }
+  return totals;
+}
+
+/**
+ * The turn's computed offer, checked before it may back anything: every line names a bundle
+ * SKU, the lines sum to the subtotal, and the discount yields the total to the cent. A bundle
+ * that does not compose atomically backs nothing.
+ */
+function soundBundle(bundle: BundleEvidence | undefined, bySku: Record<string, SkuEvidence> | undefined): BundleEvidence | undefined {
+  if (!bundle || bundle.skus.length === 0 || bundle.lines.length !== bundle.skus.length) return undefined;
+  const skus = bundle.skus.map((sku) => sku.trim().toUpperCase());
+  if (new Set(skus).size !== skus.length) return undefined;
+  const lines = bundle.lines.map((line) => ({ sku: line.sku.trim().toUpperCase(), value: line.value }));
+  if (lines.some((line) => !skus.includes(line.sku) || !Number.isFinite(line.value) || line.value < 0)) return undefined;
+  if (bySku && lines.some((line) => !(bySku[line.sku]?.amounts ?? []).some(
+    (amount) => sameAmount(amount.value, line.value) && amount.currency.toUpperCase() === bundle.currency.toUpperCase()))) return undefined;
+  const subtotal = lines.reduce((sum, line) => sum + line.value, 0);
+  if (bundle.subtotal !== undefined && !sameAmount(bundle.subtotal, subtotal)) return undefined;
+  const discount = bundle.discountPct ?? 0;
+  if (discount < 0 || discount > 100) return undefined;
+  if (!sameAmount(bundle.total, Math.round(subtotal * (1 - discount / 100) * 100) / 100)) return undefined;
+  return { ...bundle, skus, lines, subtotal };
 }
 
 /**
@@ -260,36 +350,158 @@ export function commercialClaimGate(replyText: string, evidence?: ClaimEvidence)
   const inWords = amounts.some((claim) => claim.kind === 'amount') ? undefined : CURRENCY_WORD.exec(replyText)?.[0].trim();
   const promises = extractCommitments(replyText);
   const claims = [...amounts.map((claim) => claim.text), ...(inWords ? [inWords] : []), ...promises.map((promise) => promise.text)];
-  if (claims.length === 0) return { claims: [], unverified: [], evidence: [] };
-  const scopedEvidence = evidence ? scopeEvidenceForReply(replyText, evidence) : undefined;
-  // A promise is backed only by an official fact or an owner rule that allows that kind of promise this
-  // turn; every other promise, and every price with no evidence, waits for the owner.
-  const allowed = new Set(scopedEvidence?.commitments ?? []);
-  const heldPromises = promises.filter((promise) => !allowed.has(promise.commitment)).map((promise) => promise.text);
+  if (claims.length === 0) return { claims: [], unverified: [], evidence: [], records: [] };
+  if (!evidence) {
+    return {
+      claims, unverified: claims, evidence: [],
+      records: [
+        ...amounts.map((claim) => ({
+          claim: claim.text, kind: claim.kind, value: claim.value,
+          ...(claim.currency ? { currency: claim.currency } : {}), verdict: 'unverified' as const,
+        })),
+        ...(inWords ? [{ claim: inWords, kind: 'words' as const, verdict: 'unverified' as const }] : []),
+        ...promises.map((promise) => ({ claim: promise.text, kind: 'commitment' as const, verdict: 'unverified' as const })),
+      ],
+    };
+  }
+
+  const bySku = evidence.bySku;
+  const knownSkus = bySku ? Object.keys(bySku) : [];
+  const mentions = skuMentions(replyText, knownSkus);
+  const mentionedKnown = [...new Set(mentions.map((mention) => mention.sku).filter((sku) => knownSkus.includes(sku)))];
+  const bundle = soundBundle(evidence.bundle, bySku);
+  // A bundle backs a total only when the reply names every line, or names none (the turn's own
+  // offer stated as a total); naming some lines and stating the whole total is a partial bundle.
+  const bundleCovered = bundle !== undefined &&
+    (mentionedKnown.length === 0 || bundle.skus.every((sku) => mentionedKnown.includes(sku)));
+  const bundleSource = bundle ? `bundle:${[...bundle.skus].toSorted().join('+')}` : undefined;
+  const composed = mentionedKnown.length >= 2 && bySku ? composedTotals(mentionedKnown, bySku) : [];
+  const composedSource = `bundle:${[...mentionedKnown].toSorted().join('+')}`;
+
+  const catalogSource = (claim: CommercialClaim): string | undefined => {
+    // Untyped numbers in minor/major units or an ambiguous currency never meet the moderated quote.
+    if (evidence.requireSku && claim.kind === 'amount' && !claim.currency) return undefined;
+    const matches = (scopedAmounts: Array<{ value: number; currency: string }>, scopedPercents: number[]): boolean => claim.kind === 'percent'
+      ? scopedPercents.includes(claim.value)
+      : scopedAmounts.some((amount) => sameAmount(amount.value, claim.value) &&
+          (!claim.currency || claim.currency === amount.currency.toUpperCase()));
+    if (!bySku) return matches(evidence.amounts, evidence.percents) ? 'catalog' : undefined;
+    const scope = claimScope(replyText, claim, mentions);
+    if (scope) {
+      const scoped = Object.hasOwn(bySku, scope) ? bySku[scope] : undefined;
+      return scoped && matches(scoped.amounts, scoped.percents) ? `catalog:${scope}` : undefined;
+    }
+    if (mentionedKnown.length === 1) {
+      const [sku] = mentionedKnown;
+      const scoped = sku ? bySku[sku] : undefined;
+      return scoped && matches(scoped.amounts, scoped.percents) ? `catalog:${sku}` : undefined;
+    }
+    if (mentionedKnown.length === 0 && !evidence.requireSku && knownSkus.length === 1) {
+      const [sku] = knownSkus;
+      const scoped = sku ? bySku[sku] : undefined;
+      return scoped && matches(scoped.amounts, scoped.percents) ? `catalog:${sku}` : undefined;
+    }
+    return undefined;
+  };
+
+  const bundleBacking = (claim: CommercialClaim): string | undefined => {
+    if (claim.kind === 'percent') {
+      return bundle && bundleCovered && bundle.discountPct !== undefined && bundle.discountPct === claim.value
+        ? bundleSource : undefined;
+    }
+    if (evidence.requireSku && !claim.currency) return undefined;
+    if (bundle && bundleCovered) {
+      const currencyMatches = !claim.currency || claim.currency === bundle.currency.toUpperCase();
+      if (currencyMatches && (sameAmount(claim.value, bundle.total) || sameAmount(claim.value, bundle.subtotal ?? -1))) {
+        return bundleSource;
+      }
+    }
+    return composed.some((total) => sameAmount(total.value, claim.value) &&
+      (!claim.currency || claim.currency === total.currency)) ? composedSource : undefined;
+  };
+
+  const factBacking = (claim: CommercialClaim): string | undefined => {
+    const scope = claimScope(replyText, claim, mentions);
+    for (const fact of evidence.facts ?? []) {
+      if (fact.sku && scope !== fact.sku) continue;
+      const backed = claim.kind === 'percent'
+        ? fact.percents.includes(claim.value)
+        : fact.amounts.some((amount) => sameAmount(amount.value, claim.value) &&
+            (amount.currency
+              ? !claim.currency || claim.currency === amount.currency.toUpperCase()
+              : !claim.currency));
+      if (backed) return fact.source;
+    }
+    return undefined;
+  };
+
   // #321: a value the owner approved in a rule that fired backs the claim it names exactly, beside
   // (never instead of) the turn's catalog evidence; anything else still waits.
-  const ownerEvidence: ClaimEvidence = {
-    amounts: (evidence?.ownerAmounts ?? []).map((amount) => ({ value: amount.value, currency: amount.currency ?? '' })),
-    percents: evidence?.ownerPercents ?? []
+  const ownerBacking = (claim: CommercialClaim): string | undefined => {
+    if (claim.kind === 'percent') {
+      for (const entry of evidence.ownerPercents ?? []) {
+        const value = typeof entry === 'number' ? entry : entry.value;
+        if (value === claim.value) return (typeof entry === 'number' ? undefined : entry.source) ?? 'owner-approved';
+      }
+      return undefined;
+    }
+    const match = (evidence.ownerAmounts ?? []).find((amount) => sameAmount(amount.value, claim.value) &&
+      (!amount.currency || !claim.currency || claim.currency === amount.currency.toUpperCase()));
+    return match ? match.source ?? 'owner-approved' : undefined;
   };
-  const backedByOwner = (claim: CommercialClaim): boolean => claim.kind === 'percent'
-    ? ownerEvidence.percents.includes(claim.value)
-    : ownerEvidence.amounts.some((amount) => sameAmount(amount.value, claim.value) &&
-        (!amount.currency || !claim.currency || claim.currency === amount.currency.toUpperCase()));
-  const unverified = scopedEvidence
-    ? [...verifyCommercialClaims(amounts, scopedEvidence).filter((claim) => !backedByOwner(claim)).map((claim) => claim.text), ...(inWords ? [inWords] : []), ...heldPromises]
-    : claims;
-  return {
-    claims,
-    unverified,
-    evidence: scopedEvidence
-      ? [
-          ...scopedEvidence.amounts.map((amount) => `${amount.value} ${amount.currency}`),
-          ...scopedEvidence.percents.map((percent) => `${percent}%`),
-          ...ownerEvidence.amounts.map((amount) => `owner-approved: ${amount.value}${amount.currency ? ` ${amount.currency}` : ''}`),
-          ...ownerEvidence.percents.map((percent) => `owner-approved: ${percent}%`),
-          ...[...allowed].map((commitment) => `${commitment} allowed`)
-        ]
-      : [],
-  };
+
+  // A promise is backed only by an official fact or an owner rule that allows that kind of promise
+  // this turn; every other promise, and every price with no evidence, waits for the owner.
+  const commitmentBacking = new Map<Commitment, string>();
+  for (const commitment of evidence.commitments ?? []) commitmentBacking.set(commitment, 'official-fact');
+  for (const fact of evidence.facts ?? []) {
+    for (const commitment of fact.commitments) if (!commitmentBacking.has(commitment)) commitmentBacking.set(commitment, fact.source);
+  }
+  for (const entry of evidence.commitmentSources ?? []) commitmentBacking.set(entry.commitment, entry.source);
+
+  const records: NonNullable<ClaimGateTrace['records']> = [];
+  const unverified: string[] = [];
+  for (const claim of amounts) {
+    const source = catalogSource(claim) ?? bundleBacking(claim) ?? factBacking(claim) ?? ownerBacking(claim);
+    records.push({
+      claim: claim.text, kind: claim.kind, value: claim.value,
+      ...(claim.currency ? { currency: claim.currency } : {}),
+      verdict: source ? 'verified' : 'unverified', ...(source ? { source } : {}),
+    });
+    if (!source) unverified.push(claim.text);
+  }
+  if (inWords) {
+    records.push({ claim: inWords, kind: 'words', verdict: 'unverified' });
+    unverified.push(inWords);
+  }
+  for (const promise of promises) {
+    const source = commitmentBacking.get(promise.commitment);
+    records.push({
+      claim: promise.text, kind: 'commitment',
+      verdict: source ? 'verified' : 'unverified', ...(source ? { source } : {}),
+    });
+    if (!source) unverified.push(promise.text);
+  }
+
+  const scopedSkus = mentionedKnown.length > 0 ? mentionedKnown : knownSkus.length === 1 && !evidence.requireSku ? knownSkus : [];
+  const evidenceLabels: string[] = [];
+  if (bySku) {
+    for (const sku of scopedSkus) {
+      for (const amount of bySku[sku]?.amounts ?? []) evidenceLabels.push(`${amount.value} ${amount.currency}`);
+      for (const percent of bySku[sku]?.percents ?? []) evidenceLabels.push(`${percent}%`);
+    }
+  } else {
+    for (const amount of evidence.amounts) evidenceLabels.push(`${amount.value} ${amount.currency}`);
+    for (const percent of evidence.percents) evidenceLabels.push(`${percent}%`);
+  }
+  if (bundle && bundleCovered) evidenceLabels.push(`${bundleSource}: ${bundle.total} ${bundle.currency}`);
+  for (const total of composed) evidenceLabels.push(`${composedSource}: ${total.value} ${total.currency}`);
+  for (const fact of evidence.facts ?? []) {
+    for (const amount of fact.amounts) evidenceLabels.push(`${fact.source}: ${amount.value}${amount.currency ? ` ${amount.currency}` : ''}`);
+    for (const percent of fact.percents) evidenceLabels.push(`${fact.source}: ${percent}%`);
+  }
+  for (const amount of evidence.ownerAmounts ?? []) evidenceLabels.push(`owner-approved: ${amount.value}${amount.currency ? ` ${amount.currency}` : ''}`);
+  for (const entry of evidence.ownerPercents ?? []) evidenceLabels.push(`owner-approved: ${typeof entry === 'number' ? entry : entry.value}%`);
+  for (const commitment of commitmentBacking.keys()) evidenceLabels.push(`${commitment} allowed`);
+  return { claims, unverified, records, evidence: evidenceLabels };
 }

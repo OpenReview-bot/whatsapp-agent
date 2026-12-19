@@ -45,6 +45,28 @@ export interface ConditionalRule {
   template?: string;
   /** Values this rule approves for the claim gate when it fires (#320 evidence). */
   allowedValues?: RuleAllowedValue[];
+  /** Promise kinds this rule allows the reply to make when it fires (#320 commitment sources). */
+  commitments?: RuleCommitment[];
+}
+
+/** A promise kind an owner rule may allow: free, a guarantee, a refund, or same-day delivery. */
+export type RuleCommitment = 'free' | 'guarantee' | 'refund' | 'same_day';
+
+const COMMITMENT_WORDS: Record<string, RuleCommitment> = {
+  free: 'free', 'مجاني': 'free', 'مجانا': 'free', 'مجاناً': 'free',
+  guarantee: 'guarantee', warranty: 'guarantee', 'ضمان': 'guarantee',
+  refund: 'refund', 'استرجاع': 'refund', 'استرداد': 'refund',
+  same_day: 'same_day', 'same-day': 'same_day', 'نفس اليوم': 'same_day',
+};
+
+/** The promise kinds an `[allows:]` list names, or undefined when none can be read. */
+function parseCommitmentList(text: string): RuleCommitment[] | undefined {
+  const commitments: RuleCommitment[] = [];
+  for (const raw of text.split(',').slice(0, MAX_LIST)) {
+    const commitment = COMMITMENT_WORDS[raw.trim().toLowerCase()];
+    if (commitment && !commitments.includes(commitment)) commitments.push(commitment);
+  }
+  return commitments.length > 0 ? commitments : undefined;
 }
 
 export interface TurnFacts {
@@ -121,7 +143,15 @@ export function parseConditionalRule(value: unknown): ConditionalRule | undefine
   if (!usable) return undefined;
   const template = shortText(value.template);
   const allowedValues = parseAllowedValues(value.allowedValues);
-  return { id, action, condition, ...(template ? { template } : {}), ...(allowedValues ? { allowedValues } : {}) };
+  const commitments = Array.isArray(value.commitments)
+    ? parseCommitmentList(value.commitments.filter((entry): entry is string => typeof entry === 'string').join(','))
+    : undefined;
+  return {
+    id, action, condition,
+    ...(template ? { template } : {}),
+    ...(allowedValues ? { allowedValues } : {}),
+    ...(commitments ? { commitments } : {}),
+  };
 }
 
 const MAX_AMOUNT = 1_000_000_000;
@@ -269,10 +299,11 @@ const MAX_MARKER_TOKENS = 12;
  * with one repeated regular expression: a rule is owner text, and a pattern that scans a bracketed
  * prefix in a loop is the kind of thing that backtracks badly on input nobody sanitised.
  */
-function splitMarkers(text: string): { when?: string; values?: string; template: boolean; action: string } {
+function splitMarkers(text: string): { when?: string; values?: string; allows?: string; template: boolean; action: string } {
   let rest = text;
   let when: string | undefined;
   let values: string | undefined;
+  let allows: string | undefined;
   let template = false;
   for (;;) {
     if (!rest.startsWith('[')) break;
@@ -280,11 +311,13 @@ function splitMarkers(text: string): { when?: string; values?: string; template:
     if (close < 0) break;
     const body = rest.slice(1, close).trim();
     const lower = body.toLowerCase();
-    if (lower.startsWith('when') || lower.startsWith('values')) {
-      const afterName = body.slice(lower.startsWith('when') ? 4 : 6).trim();
+    if (lower.startsWith('when') || lower.startsWith('values') || lower.startsWith('allows')) {
+      const nameLength = lower.startsWith('when') ? 4 : 6;
+      const afterName = body.slice(nameLength).trim();
       if (!afterName.startsWith(':')) break;
       if (lower.startsWith('when')) when = afterName.slice(1).trim();
-      else values = afterName.slice(1).trim();
+      else if (lower.startsWith('values')) values = afterName.slice(1).trim();
+      else allows = afterName.slice(1).trim();
     } else if (lower === 'template') {
       template = true;
     } else {
@@ -292,7 +325,7 @@ function splitMarkers(text: string): { when?: string; values?: string; template:
     }
     rest = rest.slice(close + 1).trim();
   }
-  return { when, values, template, action: rest };
+  return { when, values, allows, template, action: rest };
 }
 
 /** The slots an owner-written template fills, in the order they appear. */
@@ -307,11 +340,12 @@ export function templateSlots(text: string): string[] {
 
 /** The rule a stored line describes, keeping its text verbatim when it carries no usable marker. */
 export function parseRuleText(text: string, id: string): ConditionalRule {
-  const { when, values, template, action } = splitMarkers(text);
+  const { when, values, allows, template, action } = splitMarkers(text);
   // Nothing the owner wrote can be read as a marker, or the marker left no wording: the line stays the
   // rule it was before, always on, so a typo can only make a rule apply more often.
-  if ((when === undefined && values === undefined && !template) || !action) return { id, action: text, condition: { always: true } };
+  if ((when === undefined && values === undefined && allows === undefined && !template) || !action) return { id, action: text, condition: { always: true } };
   const allowedValues = values === undefined ? undefined : parseAllowedValueList(values);
+  const commitments = allows === undefined ? undefined : parseCommitmentList(allows);
   const keywords: string[] = [];
   const intents: string[] = [];
   let always = when === undefined;
@@ -338,7 +372,11 @@ export function parseRuleText(text: string, id: string): ConditionalRule {
   };
   // #321: a rule marked [template] carries owner-written wording. The reply fills its slots instead of
   // writing freely about that moment, so the words the owner approved are the words that go out.
-  const base: ConditionalRule = { id, action, condition, ...(allowedValues ? { allowedValues } : {}) };
+  const base: ConditionalRule = {
+    id, action, condition,
+    ...(allowedValues ? { allowedValues } : {}),
+    ...(commitments ? { commitments } : {}),
+  };
   return template ? { ...base, template: action } : base;
 }
 
@@ -365,7 +403,10 @@ export function formatRuleBlock(rules: readonly ConditionalRule[], selection: Ru
     const values = rule.allowedValues?.length
       ? ` (قيم معتمدة من صاحب الحساب: ${rule.allowedValues.map(formatAllowedValue).join('، ')})`
       : '';
-    return `${index + 1}. ${withIds ? `(${rule.id}) ` : ''}${rule.action}${values}`;
+    const promises = rule.commitments?.length
+      ? ` (وعود مسموحة من صاحب الحساب: ${rule.commitments.join('، ')})`
+      : '';
+    return `${index + 1}. ${withIds ? `(${rule.id}) ` : ''}${rule.action}${values}${promises}`;
   });
   return `🛡️ [Enforced Execution Rules]:\n${lines.join('\n')}`;
 }
@@ -405,6 +446,7 @@ function traceMatch(rule: ConditionalRule, match: RuleMatch, late: boolean): Rul
     action: rule.action.slice(0, 200),
     ...(rule.template ? { template: true } : {}),
     ...(rule.allowedValues?.length ? { allowedValues: rule.allowedValues } : {}),
+    ...(rule.commitments?.length ? { commitments: rule.commitments } : {}),
     ...(late ? { late: true } : {})
   };
 }
@@ -465,18 +507,28 @@ export function decisionRuleTrace(
 export function evidenceFromRules(
   rules: readonly ConditionalRule[],
   selection: RuleSelection
-): { amounts: Array<{ value: number; currency?: string }>; percents: number[]; labels: string[] } {
-  const amounts: Array<{ value: number; currency?: string }> = [];
-  const percents: number[] = [];
+): {
+  amounts: Array<{ value: number; currency?: string; source: string }>;
+  percents: Array<{ value: number; source: string }>;
+  commitments: Array<{ commitment: RuleCommitment; source: string }>;
+  labels: string[];
+} {
+  const amounts: Array<{ value: number; currency?: string; source: string }> = [];
+  const percents: Array<{ value: number; source: string }> = [];
+  const commitments: Array<{ commitment: RuleCommitment; source: string }> = [];
   const labels: string[] = [];
   for (const rule of injectedRules(rules, selection)) {
     for (const value of rule.allowedValues ?? []) {
-      if (value.kind === 'percent') percents.push(value.value);
-      else amounts.push(value.currency ? { value: value.value, currency: value.currency } : { value: value.value });
+      if (value.kind === 'percent') percents.push({ value: value.value, source: `owner-rule:${rule.id}` });
+      else amounts.push({ value: value.value, ...(value.currency ? { currency: value.currency } : {}), source: `owner-rule:${rule.id}` });
       labels.push(`rule ${rule.id}: ${formatAllowedValue(value)}`);
     }
+    for (const commitment of rule.commitments ?? []) {
+      commitments.push({ commitment, source: `owner-rule:${rule.id}` });
+      labels.push(`rule ${rule.id}: ${commitment} allowed`);
+    }
   }
-  return { amounts, percents, labels };
+  return { amounts, percents, commitments, labels };
 }
 
 /**
@@ -485,23 +537,28 @@ export function evidenceFromRules(
  * write time instead of silently leaving every claim held.
  */
 export function ruleTextValuesIssue(text: string): string | undefined {
-  const { values } = splitMarkers(text);
-  if (values === undefined) return undefined;
-  return parseAllowedValueList(values)
-    ? undefined
-    : 'The [values:] marker has no readable approved value; write amounts like 500 EGP or percents like 10%.';
+  const { values, allows } = splitMarkers(text);
+  if (values !== undefined && !parseAllowedValueList(values)) {
+    return 'The [values:] marker has no readable approved value; write amounts like 500 EGP or percents like 10%.';
+  }
+  if (allows !== undefined && !parseCommitmentList(allows)) {
+    return 'The [allows:] marker names no readable promise; write free, guarantee, refund or same_day.';
+  }
+  return undefined;
 }
 
 /** What an owner surface shows back after a rule is saved: the condition and values as understood. */
 export function parsedRulePreview(text: string): {
   condition: RuleCondition;
   allowedValues?: RuleAllowedValue[];
+  commitments?: RuleCommitment[];
   template?: boolean;
 } {
   const parsed = parseRuleText(text, 'preview');
   return {
     condition: parsed.condition,
     ...(parsed.allowedValues ? { allowedValues: parsed.allowedValues } : {}),
+    ...(parsed.commitments ? { commitments: parsed.commitments } : {}),
     ...(parsed.template ? { template: true } : {})
   };
 }
