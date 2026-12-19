@@ -16,6 +16,7 @@ import { CeoExecutiveSettingsStore } from './agent/team-coordinator/executive/ce
 import { CeoCommandHandler, retireDelegatedLeadDossiers } from './agent/team-coordinator/executive/ceo-command-handler';
 import { ConflictMediator } from './agent/team-coordinator/executive/conflict-mediator';
 import { FollowUpAutopilot } from './agent/team-coordinator/executive/followup-autopilot';
+import { TeamConsensusEngine } from './agent/team-coordinator/executive/team-consensus-engine';
 import { RadarAlertEngine } from './sales/radar-alerts';
 import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
 import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
@@ -416,9 +417,21 @@ export async function createFableWhatsAppAgent(options: {
     deliverCeoAlert: sendExecutiveText,
     emitCatalog: (emission) => emitCatalog(emission, 'crm')
   });
+  // #296: consensus escalations reach the CEO through the executive sender; without a CEO
+  // phone the notice stays pending in the proposal row instead of dropping silently.
+  const consensusEngine = new TeamConsensusEngine({
+    dbPath: dataFilePath('teamConsensus', dataDir),
+    notifyCeo: async (notice) => {
+      const { ceoPhone } = ceoSettings.getSettings();
+      if (!ceoPhone) throw new Error('CEO phone is not configured');
+      await sendExecutiveText(`${ceoPhone}@s.whatsapp.net`, notice.text, notice.logicalId);
+    },
+    emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+  });
   const followUpAutopilot = new FollowUpAutopilot({
     store: ceoSettings,
     memoryStore,
+    consensusDeadlines: { sweep: (nowMs) => consensusEngine.sweepDeadlines(nowMs) },
     sendDirectMessage: sendExecutiveText,
     publishSse: (event, data) => sse.broadcast(event, data),
     resumeMediations: () => conflictMediator.resumeDueWaits(),

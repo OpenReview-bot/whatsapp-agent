@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 142,
-      "toolListJsonBytes": 66401,
+      "toolListJsonBytes": 66834,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -259,7 +259,7 @@
         "funnelEngine"
       ],
       "count": 143,
-      "toolListJsonBytes": 67205,
+      "toolListJsonBytes": 67638,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -415,7 +415,7 @@
         "funnelEngine"
       ],
       "count": 143,
-      "toolListJsonBytes": 67205,
+      "toolListJsonBytes": 67638,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -569,7 +569,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 142,
-      "toolListJsonBytes": 66401,
+      "toolListJsonBytes": 66834,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -722,7 +722,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 142,
-      "toolListJsonBytes": 66401,
+      "toolListJsonBytes": 66834,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -2249,7 +2249,10 @@
                   "presence.updated",
                   "call.received",
                   "deal.at_risk",
-                  "deal.risk_resolved"
+                  "deal.risk_resolved",
+                  "team.consensus_escalated",
+                  "team.consensus_dissent",
+                  "team.consensus_deadline"
                 ]
               },
               "description": "Subscribed catalog event names (see whatsapp_list_webhooks catalog for descriptions and payload fields)"
@@ -6572,7 +6575,7 @@
       },
       "schema": {
         "name": "whatsapp_team_consensus",
-        "description": "Manage team consensus proposals, cast weighted votes, recommend assignees, or detect circular deadlocks.",
+        "description": "Manage team consensus proposals (with optional deadline escalation and named dissent), cast weighted votes, read proposal status, sweep deadlines, recommend assignees, or detect circular deadlocks. Vote reasons and brief text are never returned.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -6581,6 +6584,8 @@
               "enum": [
                 "propose",
                 "vote",
+                "status",
+                "sweep_deadlines",
                 "detect_deadlocks",
                 "recommend_assignee"
               ]
@@ -6601,6 +6606,9 @@
               }
             },
             "quorumRatio": {
+              "type": "number"
+            },
+            "deadlineAt": {
               "type": "number"
             },
             "proposalId": {
@@ -6683,7 +6691,10 @@
                 "presence.updated",
                 "call.received",
                 "deal.at_risk",
-                "deal.risk_resolved"
+                "deal.risk_resolved",
+                "team.consensus_escalated",
+                "team.consensus_dissent",
+                "team.consensus_deadline"
               ],
               "description": "Optional catalog event to sample"
             }
@@ -7295,7 +7306,10 @@
                   "presence.updated",
                   "call.received",
                   "deal.at_risk",
-                  "deal.risk_resolved"
+                  "deal.risk_resolved",
+                  "team.consensus_escalated",
+                  "team.consensus_dissent",
+                  "team.consensus_deadline"
                 ]
               },
               "description": "New subscribed catalog event names"
