@@ -189,7 +189,7 @@ export function ModeratorDrawer({
   };
 
   const performDraftAction = async (draft: AgentDraft, action: 'approve' | 'voice' | 'reject') => {
-    if (draftLock.current || draft.status !== 'pending' || (action !== 'reject' && (!draft.toolCall && !(editingDraftId === draft.id ? editText : draft.proposedReply).trim()))) return;
+    if (draftLock.current || draft.status !== 'pending' || (action !== 'reject' && (!draft.toolCall && !draft.shareSelection && !(editingDraftId === draft.id ? editText : draft.proposedReply).trim()))) return;
     draftLock.current = true;
     setWorkingDraftId(draft.id);
     setError('');
@@ -275,6 +275,13 @@ export function ModeratorDrawer({
                   </div>
                 )}
                 {draft.toolCall && <div className="wa-tool-approval-note"><strong>{tr('يتضمن تنفيذ أداة', 'Includes a tool action')}</strong><code dir="ltr">{draft.toolCall.namespacedName}</code></div>}
+                {draft.shareSelection && (
+                  <div className="wa-tool-approval-note">
+                    <strong>{draft.shareSelection.kind === 'location' ? tr('بيبعت موقع مظبط', 'Sends a configured location') : tr('بيبعت بطاقة تواصل مظبطة', 'Sends a configured contact card')}</strong>
+                    <code dir="ltr">{draft.shareSelection.sourceId}</code>
+                    <span>{tr('البيانات بتتقرأ من الإعدادات وقت الإرسال.', 'The payload is read from settings at send time.')}</span>
+                  </div>
+                )}
                 {draft.claimGate && draft.claimGate.unverified.length > 0 && (
                   <div className="wa-tool-approval-note">
                     <strong>{tr('ادعاء تجاري غير مؤكد', 'Unverified commercial claim')}</strong>
@@ -283,7 +290,7 @@ export function ModeratorDrawer({
                 )}
                 {draft.ruleTrace && <RuleTraceNote trace={draft.ruleTrace} tr={tr} />}
                 <div className="wa-draft-actions">
-                  <button type="button" className="wa-draft-approve" disabled={Boolean(workingDraftId) || (!draft.toolCall && !(editingDraftId === draft.id ? editText : draft.proposedReply).trim())}
+                  <button type="button" className="wa-draft-approve" disabled={Boolean(workingDraftId) || (!draft.toolCall && !draft.shareSelection && !(editingDraftId === draft.id ? editText : draft.proposedReply).trim())}
                     onClick={() => void performDraftAction(draft, 'approve')}>
                     <Check size={16} aria-hidden="true" />{workingDraftId === draft.id ? tr('جارٍ التنفيذ…', 'Working…') : tr('اعتماد وإرسال', 'Approve & send')}
                   </button>
@@ -296,7 +303,7 @@ export function ModeratorDrawer({
                     {editingDraftId === draft.id ? <X size={14} aria-hidden="true" /> : <Edit3 size={14} aria-hidden="true" />}
                     {editingDraftId === draft.id ? tr('إلغاء', 'Cancel') : tr('تعديل', 'Edit')}
                   </button>
-                  <button type="button" disabled={Boolean(workingDraftId) || (!draft.toolCall && !(editingDraftId === draft.id ? editText : draft.proposedReply).trim())} onClick={() => void performDraftAction(draft, 'voice')}>
+                  <button type="button" disabled={Boolean(workingDraftId) || Boolean(draft.shareSelection) || (!draft.toolCall && !(editingDraftId === draft.id ? editText : draft.proposedReply).trim())} onClick={() => void performDraftAction(draft, 'voice')}>
                     <Mic size={14} aria-hidden="true" />{tr('إرسال صوتي', 'Send as voice')}
                   </button>
                   <button type="button" className="wa-draft-reject" disabled={Boolean(workingDraftId)} onClick={() => void performDraftAction(draft, 'reject')}>

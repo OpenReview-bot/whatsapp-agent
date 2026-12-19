@@ -136,6 +136,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_list_funnel_methods': { tier: 'read' },
   'whatsapp_list_meta_templates': { tier: 'read' },
   'whatsapp_list_quick_replies': { tier: 'read' },
+  'whatsapp_list_shareable_sources': { tier: 'read' },
   'whatsapp_list_sales_catalog': { tier: 'read' },
   'whatsapp_list_sales_orders': { tier: 'read' },
   'whatsapp_list_tags': { tier: 'read' },
@@ -174,6 +175,8 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_send_file': { tier: 'exfil' },
   'whatsapp_send_interactive': { tier: 'exfil' },
   'whatsapp_send_location': { tier: 'exfil' },
+  'whatsapp_send_shareable_contact': { tier: 'exfil' },
+  'whatsapp_send_shareable_location': { tier: 'exfil' },
   'whatsapp_send_message': { tier: 'exfil' },
   'whatsapp_send_poll': { tier: 'exfil' },
   'whatsapp_send_reaction': { tier: 'mutate' },
@@ -288,7 +291,9 @@ const SEND_TOOLS = new Set([
   'whatsapp_send_location',
   'whatsapp_send_contact',
   'whatsapp_send_file',
-  'whatsapp_send_voice_note'
+  'whatsapp_send_voice_note',
+  'whatsapp_send_shareable_location',
+  'whatsapp_send_shareable_contact'
 ]);
 
 function sendPayloadText(args: Record<string, unknown>): string {
@@ -316,6 +321,7 @@ function sendPayloadText(args: Record<string, unknown>): string {
   }
   if (typeof args.caption === 'string') parts.push(args.caption);
   if (typeof args.mediaRef === 'string') parts.push(args.mediaRef);
+  if (typeof args.sourceId === 'string') parts.push(args.sourceId);
   if (typeof args.name === 'string') parts.push(args.name);
   if (typeof args.address === 'string') parts.push(args.address);
   if (typeof args.displayName === 'string') parts.push(args.displayName);

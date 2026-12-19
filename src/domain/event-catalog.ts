@@ -248,6 +248,19 @@ export const EVENT_CATALOG = [
     sample: { chatId: '201001234567@s.whatsapp.net', intentId: 'intent-sample', messageId: 'wamid.sample', phoneCount: 1, emailCount: 1, hasOrganization: true, state: 'accepted' },
   },
   {
+    name: 'share.sent', version: 1, sources: ['baileys', 'meta-cloud'],
+    description: 'An owner-configured location or contact card was sent by id. Metadata only: the configured source id and kind — coordinates and card fields are never event data.',
+    fields: [
+      chat,
+      { name: 'intentId', type: 'string', required: true },
+      { name: 'messageId', type: 'string' },
+      { name: 'kind', type: 'string', values: ['location', 'contact'] },
+      { name: 'sourceId', type: 'string' },
+      { name: 'state', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', intentId: 'intent-sample', messageId: 'wamid.sample', kind: 'location', sourceId: 'cairo-main', state: 'accepted' },
+  },
+  {
     name: 'interactive.selection_matched', version: 1, sources: ['meta-cloud'],
     description: 'A customer tap matched a live interactive prompt and became deterministic intent.',
     fields: [
@@ -727,6 +740,25 @@ export function mapContactSent(input: {
       ...(input.messageId ? { messageId: input.messageId } : {}),
       phoneCount: input.phoneCount, emailCount: input.emailCount,
       hasOrganization: input.hasOrganization, state: input.state,
+    },
+  };
+}
+
+/** #622: source attribution for a share send; the payload itself never rides the catalog. */
+export function mapShareSent(input: {
+  chatId: string;
+  intentId: string;
+  messageId?: string;
+  kind: 'location' | 'contact';
+  sourceId: string;
+  state: string;
+}): CatalogEmission {
+  return {
+    event: 'share.sent',
+    data: {
+      chatId: input.chatId, intentId: input.intentId,
+      ...(input.messageId ? { messageId: input.messageId } : {}),
+      kind: input.kind, sourceId: input.sourceId, state: input.state,
     },
   };
 }

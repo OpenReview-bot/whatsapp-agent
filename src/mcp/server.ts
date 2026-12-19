@@ -9,6 +9,7 @@ import { validateInteractivePayload } from '../domain/interactive-message';
 import {
   renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLocationPayload,
 } from '../domain/location-contact-message';
+import { parseShareSelection, resolveSharePayload, shareSourceMetadata } from '../domain/shareable-sources';
 import { UserMemoryManager } from '../domain/user-memory';
 import { buildTemporalEnvelope, clockTruth } from '../ai/temporal-guard';
 import { isRecord, isStringRecord } from './records';
@@ -106,7 +107,7 @@ const READ_ONLY_TOOLS = new Set([
   'whatsapp_get_chat_folds', 'whatsapp_decompress_fold', 'whatsapp_get_status',
   'whatsapp_get_context_status', 'whatsapp_get_current_time', 'whatsapp_check_temporal_freshness',
   'whatsapp_get_crm_overview', 'whatsapp_get_conversation_metrics', 'whatsapp_get_conversation_lifecycle',
-  'whatsapp_list_quick_replies', 'whatsapp_list_tags', 'whatsapp_list_automations',
+  'whatsapp_list_quick_replies', 'whatsapp_list_tags', 'whatsapp_list_automations', 'whatsapp_list_shareable_sources',
   'whatsapp_audit_key_transparency', 'whatsapp_check_reply_window', 'whatsapp_get_usage_summary', 'whatsapp_query_sql_readonly'
 ]);
 
@@ -676,6 +677,42 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               mutationId: { type: 'string', description: 'Stable mutation ID for safe retries of this send action' }
             },
             required: ['chatId', 'displayName', 'phones']
+          }
+        },
+        {
+          name: 'whatsapp_list_shareable_sources',
+          description: 'List the owner-configured business locations and contact cards that may be shared with customers (ids and labels only; coordinates and phone numbers are never returned).',
+          inputSchema: {
+            type: 'object',
+            properties: {}
+          }
+        },
+        {
+          name: 'whatsapp_send_shareable_location',
+          description: 'Send an owner-configured business location by source id (from whatsapp_list_shareable_sources) through the send ledger. Coordinates come from settings, never from the caller.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              sourceId: { type: 'string', description: 'Configured location source id' },
+              replyToMessageId: { type: 'string', description: 'Optional ID of the message to quote/reply to' },
+              mutationId: { type: 'string', description: 'Stable mutation ID for safe retries of this send action' }
+            },
+            required: ['chatId', 'sourceId']
+          }
+        },
+        {
+          name: 'whatsapp_send_shareable_contact',
+          description: 'Send an owner-configured contact card by source id (from whatsapp_list_shareable_sources) through the send ledger. Card fields come from settings, never from the caller.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              sourceId: { type: 'string', description: 'Configured contact card source id' },
+              replyToMessageId: { type: 'string', description: 'Optional ID of the message to quote/reply to' },
+              mutationId: { type: 'string', description: 'Stable mutation ID for safe retries of this send action' }
+            },
+            required: ['chatId', 'sourceId']
           }
         },
         {
@@ -1397,6 +1434,91 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
             text: JSON.stringify({
               intentId: result.intent.id,
               state: result.intent.state,
+              messageId: result.intent.nativeMessageId ?? null,
+              needsReconciliation: result.intent.state === 'uncertain'
+            })
+          }]
+        };
+      }
+
+      case 'whatsapp_list_shareable_sources': {
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({ sources: shareSourceMetadata(deps.moderatorAgent.getPersona()) })
+          }]
+        };
+      }
+
+      case 'whatsapp_send_shareable_location': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const selection = parseShareSelection({ kind: 'location', sourceId: args?.sourceId });
+        if (!selection || Object.keys(args ?? {}).some((key) => !['chatId', 'sourceId', 'replyToMessageId', 'mutationId'].includes(key))) {
+          throw new Error('Only a configured source id is accepted; coordinates come from settings');
+        }
+        const payload = resolveSharePayload(deps.moderatorAgent.getPersona(), selection);
+        if (!payload || !('location' in payload)) throw new Error(`Share source ${selection.sourceId} is not configured`);
+        const replyToMessageId = optionalString(args?.replyToMessageId, 'replyToMessageId') || undefined;
+        const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const result = await getDelivery().sendLocation({
+          sourceKind: 'mcp',
+          sourceId: `${chatId}:mcp:share:${selection.sourceId}:${mutationId}`,
+          sourceRevision: 1,
+          actionKind: 'location',
+          chatId,
+          text: renderLocationSummary(payload.location),
+          location: payload.location,
+          replyToMessageId,
+          policyRevision: 1
+        });
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              intentId: result.intent.id,
+              state: result.intent.state,
+              sourceId: selection.sourceId,
+              messageId: result.intent.nativeMessageId ?? null,
+              needsReconciliation: result.intent.state === 'uncertain'
+            })
+          }]
+        };
+      }
+
+      case 'whatsapp_send_shareable_contact': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const selection = parseShareSelection({ kind: 'contact', sourceId: args?.sourceId });
+        if (!selection || Object.keys(args ?? {}).some((key) => !['chatId', 'sourceId', 'replyToMessageId', 'mutationId'].includes(key))) {
+          throw new Error('Only a configured source id is accepted; card fields come from settings');
+        }
+        const payload = resolveSharePayload(deps.moderatorAgent.getPersona(), selection);
+        if (!payload || !('contact' in payload)) throw new Error(`Share source ${selection.sourceId} is not configured`);
+        const replyToMessageId = optionalString(args?.replyToMessageId, 'replyToMessageId') || undefined;
+        const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const result = await getDelivery().sendContact({
+          sourceKind: 'mcp',
+          sourceId: `${chatId}:mcp:share:${selection.sourceId}:${mutationId}`,
+          sourceRevision: 1,
+          actionKind: 'contact',
+          chatId,
+          text: renderContactSummary(payload.contact),
+          contact: payload.contact,
+          replyToMessageId,
+          policyRevision: 1
+        });
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              intentId: result.intent.id,
+              state: result.intent.state,
+              sourceId: selection.sourceId,
               messageId: result.intent.nativeMessageId ?? null,
               needsReconciliation: result.intent.state === 'uncertain'
             })

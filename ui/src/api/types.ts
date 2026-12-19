@@ -63,6 +63,8 @@ export interface ChatMessage {
   location?: LocationPayload;
   /** #498: outbound contact card this message carried. */
   contact?: ContactCardPayload;
+  /** #622: every card an inbound contacts-array carried; `contact` is the first. */
+  sharedContacts?: ContactCardPayload[];
   interactiveSelection?: InteractiveSelection;
   nativeChoice?: NativeChoiceReceipt;
   /** #321: on an outbound reply, the rule trace of the turn that produced it. */
@@ -215,6 +217,8 @@ export interface AgentDraft {
   proposedReply: string;
   sendAsVoiceNote?: boolean;
   interactive?: InteractivePayload;
+  /** #622: configured location/card this draft sends on approval, by id. */
+  shareSelection?: { kind: 'location' | 'contact'; sourceId: string };
   reasoning: string;
   confidence: number;
   status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';
@@ -462,6 +466,40 @@ export interface ModeratorPersona {
   callFallbackText?: string;
   callFallbackCooldownMinutes?: number;
   linkPreviews?: boolean;
+  /** #622: owner-configured business locations the moderator may send, by id only. */
+  businessLocations?: BusinessLocationSource[];
+  /** #622: owner-configured shareable contact cards the moderator may send, by id only. */
+  shareableContactCards?: ShareableContactCardSource[];
+}
+
+/** #622: one owner-configured business location. */
+export interface BusinessLocationSource {
+  id: string;
+  label: string;
+  enabled: boolean;
+  location: LocationPayload;
+}
+
+export type ShareableCardField = 'name' | 'phone' | 'organization' | 'title' | 'email' | 'url' | 'address';
+
+/** #622: one owner-configured shareable contact card. */
+export interface ShareableContactCardSource {
+  id: string;
+  label: string;
+  enabled: boolean;
+  card: ContactCardPayload;
+  sourceContactId?: string;
+  sharedFields?: ShareableCardField[];
+}
+
+/** #622: one row of the share send audit. */
+export interface ShareAuditEntry {
+  intentId: string;
+  kind: 'location' | 'contact';
+  sourceId: string;
+  chatId: string;
+  state: string;
+  createdAt: number;
 }
 
 export interface DisclosurePolicy {

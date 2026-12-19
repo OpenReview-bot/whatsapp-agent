@@ -3,7 +3,8 @@ import {
   renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLocationPayload,
   type ContactCardPayload, type LocationPayload,
 } from './location-contact-message';
-import { mapContactSent, mapInteractivePromptSent, mapLocationSent, mapMediaMessageSent, mapMessageSent, type CatalogSource } from './event-catalog';
+import { mapContactSent, mapInteractivePromptSent, mapLocationSent, mapMediaMessageSent, mapMessageSent, mapShareSent, type CatalogSource } from './event-catalog';
+import type { ShareSelection } from './shareable-sources';
 import type { MediaDescriptor, PreparedMediaSend } from '../media/media-store';
 import { oggOpusDurationSeconds } from '../media/ogg-opus';
 import { decodeImageBase64, decodeStickerBase64, sniffImageMime } from '../agent/media-bounds';
@@ -242,6 +243,8 @@ export class SendIntentService {
     verifyTemplateEligibility?: (intent: SendIntent, now: number) => Promise<VerifiedTemplateAuthorization>;
     verifyTeamDelivery?: TeamDeliveryVerifier;
     recipientDirectory?: Pick<ContactIdentityDirectory, 'bindRecipient' | 'revalidateRecipient'>;
+    /** #622: reads a configured share payload from settings by selection id. */
+    resolveSharePayload?: (selection: ShareSelection) => { location: LocationPayload } | { contact: ContactCardPayload } | undefined;
     brandId?: string;
     maxAttempts?: number;
     retryBaseMs?: number;
@@ -552,6 +555,23 @@ export class SendIntentService {
         base.event, { ...mediaEmission.data, ...base.data }, { source: this.options.catalogSource ?? 'baileys' });
     } catch (err) {
       logEvent('warn', 'catalog_event_emit_failed', { event: 'message.sent', error: describeError(err) });
+    }
+  }
+
+  private emitShareSent(accepted: SendIntent): void {
+    try {
+      const marker = accepted.sourceId.indexOf(':share:');
+      const sourceId = accepted.sourceId.slice(marker + ':share:'.length).split(':')[0] ?? '';
+      const emission = mapShareSent({
+        chatId: accepted.chatId, intentId: accepted.id, messageId: accepted.nativeMessageId,
+        kind: accepted.actionKind === 'contact' ? 'contact' : 'location',
+        sourceId, state: accepted.state,
+      });
+      this.options.memoryStore.getCrmStore().enqueueWebhookEvent(
+        emission.event, emission.data, { source: this.options.locationContactSource ?? 'baileys' },
+      );
+    } catch (err) {
+      logEvent('warn', 'catalog_event_emit_failed', { event: 'share.sent', error: describeError(err) });
     }
   }
 
@@ -1074,6 +1094,10 @@ export class SendIntentService {
       } else if (accepted.actionKind === 'contact' && accepted.contact) {
         this.emitLocationContactSent(accepted);
       }
+      // #622: a share send also names the configured source it came from.
+      if ((accepted.actionKind === 'location' || accepted.actionKind === 'contact') && accepted.sourceId.includes(':share:')) {
+        this.emitShareSent(accepted);
+      }
       if (accepted.sourceKind === 'draft') this.options.memoryStore.updateDraftStatus(draftIdOf(accepted.sourceId), 'sent');
       if (accepted.actionKind === 'reaction' && accepted.replyToMessageId) {
         this.options.memoryStore.addReaction(accepted.chatId, accepted.replyToMessageId, accepted.text);
@@ -1224,6 +1248,12 @@ export class SendIntentService {
     }
     if (draft.status !== 'pending') {
       // Historical approvals are read-only acknowledgements, even if aliases changed.
+      if (draft.shareSelection) {
+        const existing = this.options.memoryStore.getSendLedger().getBySource({
+          sourceKind: 'draft', sourceId: draftId, sourceRevision: 1, actionKind: draft.shareSelection.kind,
+        });
+        return { created: false, result: existing ? this.result(existing) : undefined };
+      }
       const existing = this.options.memoryStore.getSendLedger().approveDraft(
         draftId, text?.trim() || draft.proposedReply, policyRevision, Date.now(),
         asVoice ? 'voice' : 'text'
@@ -1239,6 +1269,41 @@ export class SendIntentService {
       brandId: this.options.brandId ?? '',
       jid: draft.chatId
     });
+    // #622: a share draft sends its configured source by id; the payload is
+    // re-read from settings now, so a removed/disabled source refuses the
+    // approval and the draft stays pending for the owner to reject or fix.
+    if (draft.shareSelection) {
+      const payload = this.options.resolveSharePayload?.(draft.shareSelection);
+      if (!payload) throw new Error(`Configured share source ${draft.shareSelection.sourceId} is unavailable`);
+      if (draft.shareSelection.kind === 'location' && !this.options.sendLocation) {
+        throw new Error('Location delivery requires a transport that sends locations');
+      }
+      if (draft.shareSelection.kind === 'contact' && !this.options.sendContact) {
+        throw new Error('Contact delivery requires a transport that sends contact cards');
+      }
+      const summaryText = 'location' in payload ? renderLocationSummary(payload.location) : renderContactSummary(payload.contact);
+      const accompanying = (text?.trim() || draft.proposedReply).trim();
+      const claim = this.options.memoryStore.getSendLedger().approveShareDraft(draftId, {
+        actionKind: draft.shareSelection.kind,
+        ...payload,
+        summaryText,
+        accompanyingText: accompanying && accompanying !== summaryText ? accompanying : undefined,
+      }, policyRevision, Date.now(), recipientBinding);
+      if (!claim.intent) return { created: false };
+      if (!claim.created) return { created: false, result: this.result(claim.intent) };
+      const intents = claim.intents ?? [claim.intent];
+      for (const intent of intents) this.observeCreated(intent);
+      let shareResult: SendResult | undefined;
+      for (const intent of intents) {
+        shareResult = await this.dispatch(intent.id);
+        if (!SENT_RESULT_STATES.has(shareResult.intent.state)) break;
+      }
+      if (!shareResult) return { created: false };
+      if (SENT_RESULT_STATES.has(shareResult.intent.state)) {
+        this.options.memoryStore.updateDraftStatus(draftId, 'sent');
+      }
+      return { created: true, result: shareResult };
+    }
     const replyText = text?.trim() || draft.proposedReply;
     const requiredBriefing = draft.executive?.requiredBriefing;
     if (requiredBriefing !== undefined &&

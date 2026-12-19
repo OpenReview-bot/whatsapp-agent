@@ -42,7 +42,7 @@ describe('upgrade from a 1.7.0 data directory (#248)', () => {
     const status = collectSchemaStatus(dataDir);
     expect(status.filter((file) => file.error)).toEqual([]);
     expect(status.filter((file) => file.stores.length === 0).map((file) => file.file)).toEqual([]);
-    expect(status.find((file) => file.file === 'fable_whatsapp.db')?.stores).toContainEqual({ store: 'memory.core', version: 11 });
+    expect(status.find((file) => file.file === 'fable_whatsapp.db')?.stores).toContainEqual({ store: 'memory.core', version: 12 });
     const db = new Database(join(dataDir, 'fable_whatsapp.db'), { readonly: true });
     expect(db.query("SELECT text FROM messages WHERE id = 'fixture-message-1'").get()).toEqual({ text: 'fixture message from 1.7.0' });
     db.close();
@@ -83,11 +83,13 @@ describe('upgrade from a 1.7.0 data directory (#248)', () => {
       .toContainEqual({ store: 'memory.core', version: 3 });
     await start(dataDir);
     expect(collectSchemaStatus(dataDir).find((file) => file.file === 'fable_whatsapp.db')?.stores)
-      .toContainEqual({ store: 'memory.core', version: 11 });
+      .toContainEqual({ store: 'memory.core', version: 12 });
     const upgraded = new Database(filename, { readonly: true });
     try {
-      expect(upgraded.query("SELECT name FROM pragma_table_info('drafts') WHERE name IN ('claim_gate','expires_at','hold') ORDER BY name").all())
-        .toEqual([{ name: 'claim_gate' }, { name: 'expires_at' }, { name: 'hold' }]);
+      expect(upgraded.query("SELECT name FROM pragma_table_info('drafts') WHERE name IN ('claim_gate','expires_at','hold','share_selection') ORDER BY name").all())
+        .toEqual([{ name: 'claim_gate' }, { name: 'expires_at' }, { name: 'hold' }, { name: 'share_selection' }]);
+      expect(upgraded.query("SELECT name FROM pragma_table_info('messages') WHERE name IN ('contact_json','location_json') ORDER BY name").all())
+        .toEqual([{ name: 'contact_json' }, { name: 'location_json' }]);
       expect(upgraded.query("SELECT conversation_status, first_inbound_at, first_response_at FROM chats WHERE id = (SELECT chat_id FROM messages WHERE id = 'fixture-message-1')").get())
         .toEqual({ conversation_status: 'open', first_inbound_at: null, first_response_at: null });
       expect(upgraded.query("SELECT text FROM messages WHERE id = 'fixture-legacy-send'").get()).toEqual({ text: 'legacy campaign' });

@@ -1,5 +1,6 @@
 import type { InteractivePayload, InteractiveSelection, NativeChoiceReceipt } from './interactive-message';
 import type { ContactCardPayload, LocationPayload } from './location-contact-message';
+import type { BusinessLocationSource, ShareSelection, ShareableContactCardSource } from './shareable-sources';
 import type { CustomerTurnState } from './customer-state';
 import type { ChatListSort } from './chat-list-query';
 
@@ -117,6 +118,8 @@ export interface ChatMessage {
   location?: LocationPayload;
   /** #498: outbound contact card this message carried. */
   contact?: ContactCardPayload;
+  /** #622: every card an inbound contacts-array carried; `contact` is the first. */
+  sharedContacts?: ContactCardPayload[];
   /** #321: on an outbound reply, the rule trace of the turn that produced it. */
   ruleTrace?: DecisionRuleTrace;
   /** #418: inbound tap resolution, when the customer answered a prompt by tapping. */
@@ -369,6 +372,8 @@ export interface AgentDecision {
   promptStamp?: PromptStamp;
   /** #418: the matched tap this turn answers, when the customer tapped a choice. */
   interactiveSelection?: InteractiveSelection;
+  /** #622: owner-configured location/card this turn sends, selected by id only. */
+  shareSelection?: ShareSelection;
   /** #415: set when a deterministic automation already replied this turn and the moderator stood down. */
   automationStandDown?: AutomationStandDownTrace;
   /** #320: the commercial claims a reply states and which of them nothing in the turn backs up. */
@@ -628,6 +633,10 @@ export interface ModeratorPersona {
   callFallbackCooldownMinutes?: number;
   /** #503: attach SSRF-guarded link previews to outbound text; on unless the owner turns it off. */
   linkPreviews?: boolean;
+  /** #622: owner-configured business locations the moderator may send, by id only. */
+  businessLocations?: BusinessLocationSource[];
+  /** #622: owner-configured shareable contact cards the moderator may send, by id only. */
+  shareableContactCards?: ShareableContactCardSource[];
 }
 
 export type RegisterCheckMode = 'off' | 'report' | 'fix';
@@ -689,6 +698,8 @@ export interface AgentDraft {
   sendAsVoiceNote?: boolean;
   /** #418: interactive prompt held with the draft; approval sends it as choices, not plain text. */
   interactive?: InteractivePayload;
+  /** #622: configured location/card held with the draft; approval sends it by id. */
+  shareSelection?: ShareSelection;
   reasoning: string;
   confidence: number;
   status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';

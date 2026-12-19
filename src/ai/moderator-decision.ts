@@ -1,5 +1,6 @@
 import type { AutonomyAction, ContactStage, GroupIntervention } from '../domain/types';
 import { validateInteractivePayload, type InteractivePayload } from '../domain/interactive-message';
+import { parseShareSelection, type ShareSelection } from '../domain/shareable-sources';
 import { isPoisonedMemoryCandidate } from '../domain/prompt-injection-guard';
 import { isModeratorIntent } from '../domain/moderator-intents';
 import type { ReactionProposal } from '../domain/reaction-guard';
@@ -30,6 +31,8 @@ export interface ModeratorOutput {
   groupIntervention?: GroupIntervention;
   /** #418: reply buttons/list offered with the reply; validated against Meta's caps. */
   interactive?: InteractivePayload;
+  /** #622: configured location/card chosen by id; payload fields can never ride here. */
+  shareSelection?: ShareSelection;
   /** #322: the checks the model stated before writing the reply, when it stated any code can read. */
   checks?: DecisionChecks;
   /** #294: what this turn says about where the conversation is going; absent when it does not parse. */
@@ -128,6 +131,13 @@ export function parseModeratorDecision(raw: string): ParsedModeratorOutput {
     if (!validated.ok) return { ok: false, error: 'invalid_interactive' };
     interactive = validated.value;
   }
+  // #622: a share selection is an id and nothing else; a model that tries to
+  // supply coordinates or card fields fails the whole decision closed.
+  let shareSelection: ShareSelection | undefined;
+  if (value.shareSelection !== undefined && value.shareSelection !== null) {
+    shareSelection = parseShareSelection(value.shareSelection);
+    if (!shareSelection) return { ok: false, error: 'invalid_share_selection' };
+  }
   return {
     ok: true,
     value: {
@@ -143,6 +153,7 @@ export function parseModeratorDecision(raw: string): ParsedModeratorOutput {
       contactStage: isStage(value.contactStage) ? value.contactStage : undefined,
       groupIntervention: groupInterventionOf(value.groupIntervention),
       ...(interactive ? { interactive } : {}),
+      ...(shareSelection ? { shareSelection } : {}),
       checks: parseDecisionChecks(value.checks),
       // #294: the turn is stamped with its own time by the caller; an unreadable reading is dropped,
       // never guessed, because the floor it sets can hold a real reply.

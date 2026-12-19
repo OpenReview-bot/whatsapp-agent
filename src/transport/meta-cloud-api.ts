@@ -6,6 +6,7 @@ import {
   buildMetaContactsMessage, buildMetaLocationMessage, validateContactCardPayload, validateLocationPayload,
   type ContactCardPayload, type LocationPayload,
 } from '../domain/location-contact-message';
+import { parseMetaShareable } from '../domain/shareable-sources';
 import { isMetaTemplateName } from '../domain/meta-template-name';
 import { canonicalizePhoneDigits } from '../crm/phone';
 import { checkOutboundUrl } from '../security/ssrf-guard';
@@ -121,6 +122,11 @@ export type MetaCloudWebhookEvent =
   // #504 final: a customer reaction (empty emoji = reaction removed).
   | { kind: 'inbound_reaction'; chatId: string; nativeMessageId: string; timestampMs: number;
     targetMessageId: string; emoji: string }
+  // #622: inbound location pins and contact cards, typed by the shared
+  // validators; an invalid payload stays a shareable event without one.
+  | { kind: 'inbound_shareable'; chatId: string; nativeMessageId: string; timestampMs: number;
+    location?: LocationPayload; contacts?: ContactCardPayload[];
+    replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string; attribution?: CtwaAttribution }
   // WA-024: structurally valid content the transport does not support is surfaced
   // explicitly instead of being silently dropped.
   | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string }
@@ -442,6 +448,7 @@ function parseMessage(rawMessage: unknown, events: MetaCloudWebhookEvent[], drop
   const attribution = ctwa ? { attribution: ctwa } : {};
   const tap = messageType === 'interactive' && quoted.quotedMessageId
     ? parseMetaInteractiveTap(message) : null;
+  const shareable = parseMetaShareable(messageType, message);
   const messageChatId = `${canonicalizePhoneDigits(messageFrom) ?? messageFrom}@s.whatsapp.net`;
   const reactionBody = messageType === 'reaction' ? record(message.reaction) : null;
   if (reactionBody && typeof reactionBody.message_id === 'string' && META_MESSAGE_ID.test(reactionBody.message_id)
@@ -450,6 +457,14 @@ function parseMessage(rawMessage: unknown, events: MetaCloudWebhookEvent[], drop
       kind: 'inbound_reaction', chatId: messageChatId,
       nativeMessageId: messageId, timestampMs,
       targetMessageId: reactionBody.message_id, emoji: reactionBody.emoji,
+    });
+  } else   if (shareable) {
+    events.push({
+      kind: 'inbound_shareable', chatId: messageChatId,
+      nativeMessageId: messageId, timestampMs,
+      ...(shareable.kind === 'location' && shareable.location ? { location: shareable.location } : {}),
+      ...(shareable.kind === 'contact' ? { contacts: shareable.contacts } : {}),
+      ...(replyContext ? { replyContext } : {}), ...quoted, ...attribution
     });
   } else if (tap && quoted.quotedMessageId) {
     events.push({

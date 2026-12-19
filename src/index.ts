@@ -26,7 +26,7 @@ import { ProactiveCoordinator } from './agent/proactive-coordinator';
 import { BroadcastComposer } from './agent/broadcast-composer';
 import { BroadcastOrchestrator } from './agent/broadcast-orchestrator';
 import { registerBroadcastTools } from './agent/broadcast-tools';
-import { registerOperationalHarnessTools } from './agent/harness-tools';
+import { registerOperationalHarnessTools, registerShareableSourceTools } from './agent/harness-tools';
 import { registerContextHarnessTools } from './agent/context-harness-tools';
 import type { FollowUpTrigger } from './agent/follow-ups';
 import { AudioTranscriber } from './ai/audio-transcriber';
@@ -53,6 +53,7 @@ import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
 import { validateInteractivePayload } from './domain/interactive-message';
 import { renderContactSummary, renderLocationSummary } from './domain/location-contact-message';
+import { resolveSharePayload, shareSourceMetadata } from './domain/shareable-sources';
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
@@ -665,7 +666,8 @@ export async function createFableWhatsAppAgent(options: {
           }
 
           // #333: an acknowledgement can be a reaction with no text; it is delivered on its own.
-          if (result.shouldSendImmediately && (result.decision.replyText || result.decision.suggestedReaction)) {
+          // #622: a share selection delivers its configured payload even with no text.
+          if (result.shouldSendImmediately && (result.decision.replyText || result.decision.suggestedReaction || result.decision.shareSelection)) {
             await rateLimiter.enqueue(fusedMsg.chatId, async () => {
               const capHold = coordinator.checkAutopilotReplyCap(fusedMsg);
               if (capHold) {
@@ -711,6 +713,47 @@ export async function createFableWhatsAppAgent(options: {
               // #333: an acknowledgement whose reaction could not be delivered is answered in a few words.
               const replyText = result.decision.replyText
                 ?? (reactionNotSent ? result.decision.acknowledgement?.fallbackText ?? '' : '');
+
+              // #622: the configured payload is read from settings now and
+              // sent through the ledger with every guard the text path gets;
+              // the accompanying text follows as a normal bubble below.
+              if (result.decision.shareSelection) {
+                const selection = result.decision.shareSelection;
+                const payload = resolveSharePayload(moderatorAgent.getPersona(), selection);
+                if (!payload) {
+                  logEvent('warn', 'share_source_unavailable_at_delivery', { kind: selection.kind, sourceId: selection.sourceId });
+                } else if ('location' in payload) {
+                  const shareResult = await sendIntents.sendLocation({
+                    sourceKind: 'autopilot',
+                    sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:share:${selection.sourceId}`,
+                    sourceRevision: 1,
+                    actionKind: 'location',
+                    chatId: fusedMsg.chatId,
+                    text: renderLocationSummary(payload.location),
+                    location: payload.location,
+                    replyToMessageId: fusedMsg.id,
+                    policyRevision: moderatorAgent.getPolicy().version
+                  });
+                  if (!['accepted', 'delivered', 'read'].includes(shareResult.intent.state)) {
+                    logEvent('warn', 'share_delivery_pending', { kind: selection.kind, state: shareResult.intent.state });
+                  }
+                } else {
+                  const shareResult = await sendIntents.sendContact({
+                    sourceKind: 'autopilot',
+                    sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:share:${selection.sourceId}`,
+                    sourceRevision: 1,
+                    actionKind: 'contact',
+                    chatId: fusedMsg.chatId,
+                    text: renderContactSummary(payload.contact),
+                    contact: payload.contact,
+                    replyToMessageId: fusedMsg.id,
+                    policyRevision: moderatorAgent.getPolicy().version
+                  });
+                  if (!['accepted', 'delivered', 'read'].includes(shareResult.intent.state)) {
+                    logEvent('warn', 'share_delivery_pending', { kind: selection.kind, state: shareResult.intent.state });
+                  }
+                }
+              }
               if (!replyText) {
                 sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
                 return;
@@ -1493,6 +1536,39 @@ export async function createFableWhatsAppAgent(options: {
       });
       return;
     }
+    if (event.kind === 'inbound_shareable') {
+      // #622: pins and cards join the pipeline as typed messages with the
+      // outbound summary text; the payload rides beside it for the cockpit.
+      recordAttribution(event);
+      const firstCard = event.contacts?.[0];
+      await handleInboundMessage({
+        id: event.nativeMessageId,
+        chatId: event.chatId,
+        sender: event.chatId,
+        text: event.location
+          ? renderLocationSummary(event.location)
+          : firstCard
+            ? renderContactSummary(firstCard)
+            : event.contacts ? '👤 [بطاقة تواصل]' : '📍 [موقع]',
+        timestamp: event.timestampMs,
+        isFromMe: false,
+        type: event.contacts ? 'contact' : 'location',
+        ...(event.location ? { location: event.location } : {}),
+        ...(firstCard ? { contact: firstCard } : {}),
+        ...(event.contacts && event.contacts.length > 1 ? { sharedContacts: event.contacts } : {}),
+        ...(event.quotedMessageId ? { replyToId: event.quotedMessageId } : {})
+      }, {
+        historical: false,
+        replyContext: event.replyContext ?? 'standalone',
+        provenance: brandId ? {
+          provider: 'meta-cloud',
+          providerMessageId: event.nativeMessageId,
+          transportAccountId: metaConfig.phoneNumberId,
+          brandId
+        } : undefined
+      });
+      return;
+    }
     if (event.kind === 'inbound_text') {
       recordAttribution(event);
       await handleInboundMessage({
@@ -1714,6 +1790,8 @@ export async function createFableWhatsAppAgent(options: {
     memoryStore,
     diagnostics,
     cancelOnNewMessage: () => moderatorAgent.getPersona().cancelOnNewMessage,
+    // #622: share draft approvals re-read the configured payload from settings.
+    resolveSharePayload: (selection) => resolveSharePayload(moderatorAgent.getPersona(), selection),
     brandId: recipientDirectory ? brandId : undefined,
     recipientDirectory,
     interactiveTransport: metaClient && recipientDirectory && brandId ? {
@@ -2099,6 +2177,28 @@ export async function createFableWhatsAppAgent(options: {
       });
       if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
         throw new Error(`Contact send did not complete: ${result.intent.state}`);
+      }
+      return result;
+    },
+  });
+  // #622: moderator share tools select configured sources by id only.
+  registerShareableSourceTools(capabilities.registry, brandId || 'default', {
+    listSources: () => shareSourceMetadata(moderatorAgent.getPersona()),
+    sendShare: async (chatId, selection) => {
+      const payload = resolveSharePayload(moderatorAgent.getPersona(), selection);
+      if (!payload) throw new Error(`Configured share source ${selection.sourceId} is unavailable`);
+      const sourceId = `${chatId}:harness:share:${selection.sourceId}:${crypto.randomUUID()}`;
+      const result = 'location' in payload
+        ? await sendIntents.sendLocation({
+          sourceKind: 'mcp', sourceId, sourceRevision: 1, actionKind: 'location', chatId,
+          text: renderLocationSummary(payload.location), location: payload.location, policyRevision: 1,
+        })
+        : await sendIntents.sendContact({
+          sourceKind: 'mcp', sourceId, sourceRevision: 1, actionKind: 'contact', chatId,
+          text: renderContactSummary(payload.contact), contact: payload.contact, policyRevision: 1,
+        });
+      if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
+        throw new Error(`Share send did not complete: ${result.intent.state}`);
       }
       return result;
     },
