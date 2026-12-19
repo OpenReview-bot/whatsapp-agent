@@ -35,9 +35,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(24);
+    expect(SQLITE_TABLES).toHaveLength(30);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(24);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(30);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -49,7 +49,7 @@ describe('PostgreSQL migration contract', () => {
 
   test('requires explicit brand ownership for legacy chat tables', () => {
     expect(SQLITE_TABLES.filter(t => t.addLegacyBrand).map(t => t.table).toSorted())
-      .toEqual(['call_log', 'chats', 'contact_dossiers', 'conversation_lifecycle_events', 'drafts', 'messages', 'rule_traces', 'webhook_archive', 'webhook_archive_contacts']);
+      .toEqual(['call_log', 'chats', 'contact_dossiers', 'conversation_lifecycle_events', 'drafts', 'messages', 'outbound_accounts', 'outbound_events', 'outbound_inbound_replies', 'outbound_pause', 'outbound_refusals', 'outbound_signals', 'rule_traces', 'webhook_archive', 'webhook_archive_contacts']);
     fixture(root => {
       expect(() => inspectSqliteSources({ dataDir: root, legacyBrand: '' })).toThrow(/brand/i);
     });
@@ -364,7 +364,7 @@ class FakePg {
   }
 }
 
-test('offline import verifies all 24 tables and records a single successful fingerprint', async () => {
+test('offline import verifies all 30 tables and records a single successful fingerprint', async () => {
   await asyncFixture(async root => {
     const db = new Database(join(root, 'agent-quality.sqlite'));
     db.run('CREATE TABLE agent_evaluations(brand_id TEXT,scenario_id TEXT,intent TEXT,resolved INTEGER,supported INTEGER,missing_source TEXT,question_hash TEXT,created_at INTEGER)');
@@ -468,6 +468,99 @@ test('a pre-#500 source without a call log imports as empty, but a recorded vers
     preCall.close();
     const manifest = inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' });
     expect(manifest.tables.find(t => t.table === 'call_log')?.count).toBe(0);
+  });
+});
+
+test('offline import carries the outbound budget so windows and pause survive cutover (#257)', async () => {
+  await asyncFixture(async root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    store.saveChat({ id: '123@s.whatsapp.net', name: 'Lead', unreadCount: 0, isGroup: false, agentMode: 'autopilot' });
+    const budget = store.getOutboundBudgetStore();
+    budget.recordDispatch({ accountKey: 'baileys:default', intentKey: 'intent-pg-1', chatId: '123@s.whatsapp.net', sendClass: 'initiated', now: 1760000000000 });
+    budget.setPause('baileys:default', 'opt_out_spike', 'auto', 1760000060000);
+    store.close();
+    // Same historical-fixture trimming as the call-log test: the importer
+    // accounts only for its contracted tables.
+    const historical = new Database(join(data, 'fable_whatsapp.db'));
+    historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+    historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+    for (const name of [
+      'send_intent_events', 'send_attempts', 'send_intents',
+      'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+      'learning_states', 'learning_reflections',
+      'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+      'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+      'meta_templates', 'meta_template_sync_state',
+      'memory_graph_versions', 'memory_exclusive_relations',
+      'memory_relationships', 'memory_entities', 'enterprise_memories',
+      'kg_edges', 'kg_entities', 'entity_aspects',
+      'predictive_scores', 'chat_pre_resolved_context',
+      'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+      'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+      'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+      'memory_embeddings',
+      'fast_decision_observations', 'fast_decision_task_states'
+    ]) {
+      historical.run(`DROP TABLE IF EXISTS ${name}`);
+    }
+    historical.close();
+    const pg = new FakePg();
+    const result = await importSqliteToPostgres({ dataDir: data, legacyBrand: 'shop-1', apply: true, client: pg });
+    expect(result.applied).toBe(true);
+    const events = pg.tables.get('outbound_events') ?? [];
+    expect(events).toHaveLength(1);
+    expect(events[0]?.intent_key).toBe('intent-pg-1');
+    expect(events[0]?.brand_id).toBe('shop-1');
+    const pauses = pg.tables.get('outbound_pause') ?? [];
+    expect(pauses).toHaveLength(1);
+    expect(pauses[0]?.reason).toBe('opt_out_spike');
+    const accounts = pg.tables.get('outbound_accounts') ?? [];
+    expect(accounts[0]?.first_seen_at).toBe(1760000000000);
+  });
+});
+
+test('a pre-#257 source without outbound tables imports as empty, but a recorded version without the tables fails (#257)', () => {
+  fixture(root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    store.close();
+    const historical = new Database(join(data, 'fable_whatsapp.db'));
+    historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+    historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+    for (const name of [
+      'send_intent_events', 'send_attempts', 'send_intents',
+      'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+      'learning_states', 'learning_reflections',
+      'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+      'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+      'meta_templates', 'meta_template_sync_state',
+      'memory_graph_versions', 'memory_exclusive_relations',
+      'memory_relationships', 'memory_entities', 'enterprise_memories',
+      'kg_edges', 'kg_entities', 'entity_aspects',
+      'predictive_scores', 'chat_pre_resolved_context',
+      'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+      'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+      'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+      'memory_embeddings',
+      'fast_decision_observations', 'fast_decision_task_states'
+    ]) {
+      historical.run(`DROP TABLE IF EXISTS ${name}`);
+    }
+    // Damage: the outbound-budget version is recorded but its tables are gone.
+    for (const name of ['outbound_accounts', 'outbound_events', 'outbound_signals', 'outbound_inbound_replies', 'outbound_pause', 'outbound_refusals']) {
+      historical.run(`DROP TABLE ${name}`);
+    }
+    historical.close();
+    expect(() => inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' })).toThrow(/Missing expected SQLite table/);
+    // A genuine pre-#257 source has neither the tables nor the version record.
+    const preBudget = new Database(join(data, 'fable_whatsapp.db'));
+    preBudget.run("DELETE FROM schema_migrations WHERE store = 'memory.outbound_budget'");
+    preBudget.close();
+    const manifest = inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' });
+    expect(manifest.tables.find(t => t.table === 'outbound_events')?.count).toBe(0);
   });
 });
 

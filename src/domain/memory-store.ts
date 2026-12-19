@@ -509,6 +509,10 @@ export class MemoryStore {
     return this.sqlite.getSendLedger();
   }
 
+  getOutboundBudgetStore() {
+    return this.sqlite.getOutboundBudgetStore();
+  }
+
   getWebhookArchive() {
     return this.sqlite.getWebhookArchive();
   }

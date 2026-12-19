@@ -45,6 +45,7 @@ import type { PacingRecord, SendIntentInput } from './domain/send-ledger';
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
+import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from './domain/outbound-budget';
 import { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
@@ -57,7 +58,7 @@ import { planVoiceDesign } from './ai/voice-design-planner';
 import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import {
-  mapBaileysPairingState, mapBaileysReceipt, mapInteractiveSelection, mapMetaStatusEvent, mapMetaTemplateEvent,
+  mapBaileysPairingState, mapBaileysReceipt, mapInteractiveSelection, mapMetaStatusEvent, mapMetaTemplateEvent, mapOutboundBudgetEvent,
   type CatalogEmission, type CatalogSource,
 } from './domain/event-catalog';
 import { CallHandler } from './agent/call-handler';
@@ -386,6 +387,9 @@ export async function createFableWhatsAppAgent(options: {
     sendIntents?: SendIntentService;
     broadcastOrchestrator?: BroadcastOrchestrator;
     callHandler?: CallHandler;
+    // #257: assigned once the send service is composed; transport/inbound
+    // closures above that point read it lazily.
+    outboundGate?: OutboundGate;
   } = {};
 
   const ceoSettings = new CeoExecutiveSettingsStore(dataDir);
@@ -1051,6 +1055,8 @@ export async function createFableWhatsAppAgent(options: {
       // #492: live inbound traffic reaches catalog subscribers; history
       // syncs and replays never re-fire integrator events.
       if (!msg.isFromMe && delivery?.historical !== true && delivery?.replayed !== true) {
+        // #257: live inbound replies feed the low-reply-rate auto-pause rule.
+        deferredServices.outboundGate?.recordInboundReply(msg.chatId, msg.timestamp);
         const catalogSource: CatalogSource = transportMode === 'meta-cloud' ? 'meta-cloud' : 'baileys';
         emitCatalog({
           event: 'message.received',
@@ -1194,7 +1200,16 @@ export async function createFableWhatsAppAgent(options: {
         emitCatalog(emission, 'baileys');
       }
       if (state.state === 'connected') {
+        // #257: pairing/first connection anchors the warm-up age.
+        memoryStore.getOutboundBudgetStore().noteAccountSeen(BAILEYS_ACCOUNT_KEY, Date.now());
         void sendIntents?.dispatchDue().catch((error) => logEvent('warn', 'delivery_resume_failed', { error: describeError(error) }));
+      }
+      // #257: unexpected disconnects and terminal transport failures feed
+      // the auto-pause rules; a deliberate owner disconnect is not a signal.
+      if (state.state === 'disconnected') {
+        deferredServices.outboundGate?.recordSignal({ accountKey: BAILEYS_ACCOUNT_KEY, kind: 'disconnect' });
+      } else if (state.state === 'failed') {
+        deferredServices.outboundGate?.recordSignal({ accountKey: BAILEYS_ACCOUNT_KEY, kind: 'restriction' });
       }
     },
     onMessageStatus: ({ chatId, messageId, status, receipt }) => {
@@ -1607,9 +1622,21 @@ export async function createFableWhatsAppAgent(options: {
     };
   };
 
+  // #257: one outbound budget gate shared by the send-intent layer and
+  // broadcasts. Eligibility reads prior inbound history from the store;
+  // template consent counts as opt-in at the intent itself.
+  const outboundGate = new OutboundGate({
+    store: memoryStore.getOutboundBudgetStore(),
+    policy: () => outboundPolicyFromPersona(moderatorAgent.getPersona()),
+    hasPriorInbound: (chatId) => memoryStore.getMessages(chatId, 100).some((message) => !message.isFromMe),
+    emitCatalog: (event, data) => emitCatalog(mapOutboundBudgetEvent(event, data), 'baileys'),
+  });
+  deferredServices.outboundGate = outboundGate;
+
   const sendIntents = new SendIntentService({
     memoryStore,
     diagnostics,
+    outboundGate,
     cancelOnNewMessage: () => moderatorAgent.getPersona().cancelOnNewMessage,
     customerTyping,
     brandId: recipientDirectory ? brandId : undefined,
@@ -1835,6 +1862,7 @@ export async function createFableWhatsAppAgent(options: {
     voiceSynthesizer,
     voiceName: (chatId) => selectVoiceProfile(moderatorAgent.getPersona(), chatId),
     defaultTransport: transportMode,
+    outboundGate,
     publish: (event, data) => sse.broadcast(event, data),
   });
   deferredServices.broadcastOrchestrator = broadcastOrchestrator;

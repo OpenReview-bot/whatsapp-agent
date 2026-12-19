@@ -561,7 +561,24 @@ export interface ModeratorPersona {
   presenceAwareTurnTaking?: boolean;
   /** #331: appear online always, or only while a reply is being sent (Baileys only). */
   presenceMode?: PresenceMode;
-}
+  /** #257: account-level outbound budget gate for Baileys numbers; off until the owner enables it. */
+  outboundGateEnabled?: boolean;
+  /** #257: initiated-send budgets per rolling minute/hour/day for the paired number. */
+  outboundPerMinute?: number;
+  outboundPerHour?: number;
+  outboundPerDay?: number;
+  /** #257: newly paired numbers ramp from the start percent of the budget over this many days. */
+  outboundWarmupEnabled?: boolean;
+  outboundWarmupDays?: number;
+  outboundWarmupStartPercent?: number;
+  /** #257: when false (default), initiated sends need prior inbound history or explicit opt-in. */
+  outboundAllowColdOutreach?: boolean;
+  /** #257: pause proactive sends automatically on opt-out spikes, disconnects and low reply rates. */
+  outboundAutoPauseEnabled?: boolean;
+  outboundOptOutSpikeThreshold?: number;
+  outboundDisconnectThreshold?: number;
+  outboundLowReplyMinSample?: number;
+  outboundLowReplyRatePercent?: number;}
 
 export type PresenceMode = 'always_online' | 'online_when_replying';
 

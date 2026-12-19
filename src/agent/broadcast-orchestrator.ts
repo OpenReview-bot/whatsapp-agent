@@ -44,6 +44,7 @@ import { MetaCloudNotSentError, MetaCloudTransportError, type MetaCloudApi, type
 import { metaRetryDecision } from '../transport/meta-error';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import { commercialClaimGate } from '../domain/commercial-claims';
+import { BAILEYS_ACCOUNT_KEY, type OutboundGate } from '../domain/outbound-budget';
 import type { BroadcastComposer } from './broadcast-composer';
 
 const OPT_OUT_PATTERN = /\b(stop|unsubscribe|opt[\s-]?out)\b|(?:إلغاء\s*الاشتراك|توقف|لا\s*ترسل|ما\s*ترسلش|وقف\s*الرسايل|مش\s*مهتم|مش\s*عايز\s*رسايل)/i;
@@ -82,7 +83,8 @@ export interface BroadcastOrchestratorDeps {
   sleep?: (ms: number) => Promise<void>;
   /** #503: link-preview resolution for Meta broadcast text (Baileys broadcasts resolve in the socket). */
   resolveLinkPreview?: (text: string) => Promise<LinkPreviewOutcome>;
-  /** SSRF guard seams for broadcast media URLs (tests); production uses pinned DNS-validated fetch. */
+  /** #257: account-level outbound budget gate for Baileys campaigns; absent keeps dispatch unchanged. */
+  outboundGate?: OutboundGate;  /** SSRF guard seams for broadcast media URLs (tests); production uses pinned DNS-validated fetch. */
   mediaFetchImpl?: typeof fetch;
   mediaLookupImpl?: DnsLookup;
   mediaAllowPrivate?: boolean;
@@ -507,6 +509,34 @@ export class BroadcastOrchestrator {
         }
       }
 
+      // #257: Baileys campaign sends count against the number's outbound
+      // budget. A budget/pause hold pauses the campaign with recipients
+      // intact (resuming dispatch continues where it stopped); a cold
+      // eligibility refusal skips the recipient with the reason recorded.
+      if (this.deps.outboundGate && this.resolveTransport(latestCampaign.transport) === 'baileys') {
+        const admission = this.deps.outboundGate.admit({
+          accountKey: BAILEYS_ACCOUNT_KEY,
+          intentKey: `broadcast:${recipient.id}`,
+          chatId: recipient.chatId,
+          sendClass: 'initiated',
+          now: this.now(),
+        });
+        if (admission.decision === 'hold') {
+          logEvent('warn', 'broadcast_outbound_gate_paused', { campaignId, reason: admission.reason });
+          this.deps.store.updateCampaignStatus(campaignId, 'paused');
+          this.publishCampaign(campaignId);
+          return;
+        }
+        if (admission.decision === 'refuse') {
+          const skipped = this.deps.store.updateRecipientDelivery(recipient.id, {
+            status: 'skipped',
+            error: 'Outbound budget gate: contact has no prior inbound history or opt-in (cold outreach is off).',
+          });
+          if (skipped) this.deps.publish?.('broadcast_recipient_updated', skipped);
+          continue;
+        }
+      }
+
       if (!this.deps.store.claimRecipient(recipient.id)) continue;
       let sent: { messageId: string; transportUsed: 'baileys' | 'meta-cloud' } | null = null;
       try {
@@ -551,6 +581,16 @@ export class BroadcastOrchestrator {
       }
 
       if (sent) {
+        // #257: count the accepted campaign send against the number budget.
+        if (this.deps.outboundGate && sent.transportUsed === 'baileys') {
+          this.deps.outboundGate.recordDispatch({
+            accountKey: BAILEYS_ACCOUNT_KEY,
+            intentKey: `broadcast:${recipient.id}`,
+            chatId: recipient.chatId,
+            sendClass: 'initiated',
+            now: this.now(),
+          });
+        }
         // Transport accepted the message: delivery is confirmed from here on.
         // Persist the confirmed state first, then run local bookkeeping in its own
         // guard so a history/notification failure can never downgrade it.
@@ -919,9 +959,13 @@ export class BroadcastOrchestrator {
     const now = this.now();
     if (OPT_OUT_PATTERN.test(text)) {
       this.deps.store.markOptOut(chatId, 'inbound_opt_out', now);
+      // #257: opt-outs feed the auto-pause spike rule.
+      this.deps.outboundGate?.recordSignal({ accountKey: BAILEYS_ACCOUNT_KEY, kind: 'opt_out', chatId, now });
       return;
     }
 
+    // #257: replies feed the low-reply-rate auto-pause rule.
+    this.deps.outboundGate?.recordInboundReply(chatId, now);
     const active = this.deps.store.findActiveRecipientsForChat(chatId);
     for (const recipient of active) {
       const updated = this.deps.store.updateRecipientDelivery(recipient.id, {

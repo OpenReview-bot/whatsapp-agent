@@ -240,6 +240,39 @@ export const EVENT_CATALOG = [
     ],
     sample: { chatId: '201001234567@s.whatsapp.net', stage: 'closing', severityScore: 1.1, reason: 'risk_cleared' },
   },
+  {
+    name: 'budget.exhausted', version: 1, sources: ['baileys'],
+    description: 'An agent-initiated send was held because the number exhausted its outbound budget for a rolling window; it resumes when the window refills. Metadata only: window, usage, budget and refill time.',
+    fields: [
+      { name: 'accountKey', type: 'string', required: true },
+      { name: 'window', type: 'string', required: true, values: ['minute', 'hour', 'day'] },
+      { name: 'used', type: 'number' },
+      { name: 'budget', type: 'number' },
+      { name: 'retryAt', type: 'number' },
+    ],
+    sample: { accountKey: 'baileys:default', window: 'day', used: 1000, budget: 1000, retryAt: 1700086400000 },
+  },
+  {
+    name: 'outbound.paused', version: 1, sources: ['baileys'],
+    description: 'Proactive (agent-initiated) sends on the number paused, manually or automatically on a ban-risk signal. Customer replies keep flowing; the owner resumes explicitly.',
+    fields: [
+      { name: 'accountKey', type: 'string', required: true },
+      { name: 'reason', type: 'string', required: true, values: ['manual', 'opt_out_spike', 'disconnect_spike', 'restriction', 'low_reply_rate'] },
+      { name: 'pausedBy', type: 'string' },
+      { name: 'pausedAt', type: 'number' },
+    ],
+    sample: { accountKey: 'baileys:default', reason: 'opt_out_spike', pausedBy: 'auto', pausedAt: 1700000000000 },
+  },
+  {
+    name: 'outbound.resumed', version: 1, sources: ['baileys'],
+    description: 'A paused number resumed proactive sends; held initiated sends dispatch again.',
+    fields: [
+      { name: 'accountKey', type: 'string', required: true },
+      { name: 'resumedBy', type: 'string' },
+      { name: 'resumedAt', type: 'number' },
+    ],
+    sample: { accountKey: 'baileys:default', resumedBy: 'owner', resumedAt: 1700003600000 },
+  },
 ] as const satisfies readonly CatalogEntry[];
 
 export type CatalogEventName = (typeof EVENT_CATALOG)[number]['name'];
@@ -566,6 +599,14 @@ export function mapRadarAlertResolved(input: RadarAlertResolvedLike): CatalogEmi
       reason: input.reason,
     },
   };
+}
+
+/** #257: outbound-budget lifecycle events carry account metadata only — never message text or phone numbers. */
+export function mapOutboundBudgetEvent(
+  event: 'budget.exhausted' | 'outbound.paused' | 'outbound.resumed',
+  data: Record<string, unknown>,
+): CatalogEmission {
+  return { event, data: { ...data } };
 }
 
 /** Template events carry name/status/quality only — never provider bodies or tokens. */

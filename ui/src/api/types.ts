@@ -438,6 +438,45 @@ export interface ModeratorPersona {
   presenceAwareTurnTaking?: boolean;
   /** #331: appear online always, or only while replying. */
   presenceMode?: 'always_online' | 'online_when_replying';
+  /** #257: account-level outbound budget gate for the Baileys number. */
+  outboundGateEnabled?: boolean;
+  outboundPerMinute?: number;
+  outboundPerHour?: number;
+  outboundPerDay?: number;
+  outboundWarmupEnabled?: boolean;
+  outboundWarmupDays?: number;
+  outboundWarmupStartPercent?: number;
+  outboundAllowColdOutreach?: boolean;
+  outboundAutoPauseEnabled?: boolean;
+  outboundOptOutSpikeThreshold?: number;
+  outboundDisconnectThreshold?: number;
+  outboundLowReplyMinSample?: number;
+  outboundLowReplyRatePercent?: number;
+}
+
+/** #257: number-health read model from GET /api/outbound/health. */
+export interface OutboundHealth {
+  accountKey: string;
+  enabled: boolean;
+  metaTierManagedExternally: boolean;
+  paused: boolean;
+  pauseReason?: 'manual' | 'opt_out_spike' | 'disconnect_spike' | 'restriction' | 'low_reply_rate';
+  pausedAt?: number;
+  accountAgeDays: number;
+  warmupDay: number;
+  warmupFraction: number;
+  effectivePerMinute: number;
+  effectivePerHour: number;
+  effectivePerDay: number;
+  usedMinute: number;
+  usedHour: number;
+  usedDay: number;
+  repliesDay: number;
+  remainingMinute: number;
+  remainingHour: number;
+  remainingDay: number;
+  lastRefusal?: { reason: string; window?: 'minute' | 'hour' | 'day'; at: number };
+  heldCount: number;
 }
 
 export interface DisclosurePolicy {

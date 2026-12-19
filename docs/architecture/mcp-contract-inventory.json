@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 142,
-      "toolListJsonBytes": 66685,
+      "count": 145,
+      "toolListJsonBytes": 68460,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -67,6 +67,7 @@
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
+        "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
@@ -108,6 +109,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
@@ -118,6 +120,7 @@
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
@@ -160,8 +163,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 70,
-      "toolListJsonBytes": 27644,
+      "count": 71,
+      "toolListJsonBytes": 28045,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -188,6 +191,7 @@
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
+        "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
@@ -258,8 +262,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 143,
-      "toolListJsonBytes": 67489,
+      "count": 146,
+      "toolListJsonBytes": 69264,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -319,6 +323,7 @@
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
+        "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
@@ -360,6 +365,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
@@ -370,6 +376,7 @@
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
@@ -414,8 +421,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 143,
-      "toolListJsonBytes": 67489,
+      "count": 146,
+      "toolListJsonBytes": 69264,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -475,6 +482,7 @@
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
+        "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
@@ -516,6 +524,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
@@ -526,6 +535,7 @@
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
@@ -568,8 +578,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 142,
-      "toolListJsonBytes": 66685,
+      "count": 145,
+      "toolListJsonBytes": 68460,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -628,6 +638,7 @@
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
+        "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
@@ -669,6 +680,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
@@ -679,6 +691,7 @@
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
@@ -721,8 +734,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 142,
-      "toolListJsonBytes": 66685,
+      "count": 145,
+      "toolListJsonBytes": 68460,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -781,6 +794,7 @@
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
+        "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
@@ -822,6 +836,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
@@ -832,6 +847,7 @@
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
@@ -2249,7 +2265,10 @@
                   "presence.updated",
                   "call.received",
                   "deal.at_risk",
-                  "deal.risk_resolved"
+                  "deal.risk_resolved",
+                  "budget.exhausted",
+                  "outbound.paused",
+                  "outbound.resumed"
                 ]
               },
               "description": "Subscribed catalog event names (see whatsapp_list_webhooks catalog for descriptions and payload fields)"
@@ -3456,6 +3475,35 @@
         "standalone-managed",
         "standalone-none",
         "g04-scoped-reader",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_outbound_health",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_outbound_health",
+        "description": "Get the number-health read model for the paired Baileys number: outbound budget remaining per minute/hour/day, warm-up day and effective budgets, pause state, last refusal and held-send count. Meta numbers are governed by Meta messaging tiers, not this budget.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
         "full-baileys",
         "full-meta-cloud",
         "core-minimal-baileys",
@@ -5098,6 +5146,35 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_pause_outbound",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_pause_outbound",
+        "description": "Pause agent-initiated (proactive) sends on the Baileys number. Customer replies keep flowing; held initiated sends resume when outbound is resumed. Returns the updated number health.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_plan_catalog_feed",
       "source": {
         "path": "src/mcp/tools/sales.ts",
@@ -5527,6 +5604,37 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_resume_outbound",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "getDelivery"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_resume_outbound",
+        "description": "Resume agent-initiated sends on the Baileys number after a manual or automatic pause, and dispatch held sends that are due. Returns the updated number health.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -6683,7 +6791,10 @@
                 "presence.updated",
                 "call.received",
                 "deal.at_risk",
-                "deal.risk_resolved"
+                "deal.risk_resolved",
+                "budget.exhausted",
+                "outbound.paused",
+                "outbound.resumed"
               ],
               "description": "Optional catalog event to sample"
             }
@@ -6970,7 +7081,7 @@
       },
       "schema": {
         "name": "whatsapp_update_persona_settings",
-        "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, replyDelayMinSeconds/replyDelayMaxSeconds: 0-600s owner range for the randomized wait before replying (0/0 disables; distinct from typing simulation), presenceAwareTurnTaking: boolean (hold replies while the customer types, bounded), presenceMode: always_online|online_when_replying, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, linkPreviews: boolean (attach SSRF-guarded link previews to outbound text; on unless false), policy.defaultAction, policy.minConfidence, policy.rules).",
+        "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, replyDelayMinSeconds/replyDelayMaxSeconds: 0-600s owner range for the randomized wait before replying (0/0 disables; distinct from typing simulation), presenceAwareTurnTaking: boolean (hold replies while the customer types, bounded), presenceMode: always_online|online_when_replying, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, linkPreviews: boolean (attach SSRF-guarded link previews to outbound text; on unless false), outboundGateEnabled: boolean (account-level outbound budget gate for the Baileys number), outboundPerMinute/outboundPerHour/outboundPerDay: initiated-send budgets per rolling window, outboundWarmupEnabled/outboundWarmupDays (1-90)/outboundWarmupStartPercent (0-100): new-number warm-up ramp, outboundAllowColdOutreach: boolean (false requires prior inbound or opt-in for initiated sends), outboundAutoPauseEnabled: boolean, outboundOptOutSpikeThreshold, outboundDisconnectThreshold, outboundLowReplyMinSample, outboundLowReplyRatePercent (0-100), policy.defaultAction, policy.minConfidence, policy.rules).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -7295,7 +7406,10 @@
                   "presence.updated",
                   "call.received",
                   "deal.at_risk",
-                  "deal.risk_resolved"
+                  "deal.risk_resolved",
+                  "budget.exhausted",
+                  "outbound.paused",
+                  "outbound.resumed"
                 ]
               },
               "description": "New subscribed catalog event names"
@@ -7468,6 +7582,7 @@
       "whatsapp_get_learning_state",
       "whatsapp_get_memory_graph",
       "whatsapp_get_messages",
+      "whatsapp_get_outbound_health",
       "whatsapp_get_persona_settings",
       "whatsapp_get_pipeline_intelligence",
       "whatsapp_get_predictive_scores",
@@ -7509,6 +7624,7 @@
       "whatsapp_memory_history",
       "whatsapp_memory_search_federated",
       "whatsapp_memory_smart_search",
+      "whatsapp_pause_outbound",
       "whatsapp_plan_catalog_feed",
       "whatsapp_plan_retrieval",
       "whatsapp_preview_broadcast_audience",
@@ -7519,6 +7635,7 @@
       "whatsapp_render_quick_reply",
       "whatsapp_reset_funnel_circuit_breaker",
       "whatsapp_reset_workspace",
+      "whatsapp_resume_outbound",
       "whatsapp_resume_webhook",
       "whatsapp_retrieve_brand_knowledge",
       "whatsapp_retry_send_intent",
@@ -7581,11 +7698,13 @@
       "whatsapp_manage_contact_tags",
       "whatsapp_manage_memory",
       "whatsapp_memory_consolidate",
+      "whatsapp_pause_outbound",
       "whatsapp_plan_catalog_feed",
       "whatsapp_recompute_predictive_scores",
       "whatsapp_redrive_webhook_delivery",
       "whatsapp_reject_draft",
       "whatsapp_reset_funnel_circuit_breaker",
+      "whatsapp_resume_outbound",
       "whatsapp_resume_webhook",
       "whatsapp_retry_send_intent",
       "whatsapp_run_agent_plan",

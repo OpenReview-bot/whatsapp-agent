@@ -1,4 +1,5 @@
 import { decodeAssistantSettings, replyDelayRangeError } from '../../domain/assistant-settings';
+import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from '../../domain/outbound-budget';
 import { RECYCLE_WINDOW_MS } from '../../transport/mute-signal';
 import type { ChatMessage } from '../../domain/types';
 import {
@@ -10,7 +11,48 @@ import {
   requiredString,
 } from '../tool-registry';
 
+/** #257: the live gate when the delivery service carries one, else a store-backed view of the same durable state. */
+const outboundGateFor = (ctx: Parameters<McpToolDefinition['handler']>[1]): OutboundGate =>
+  ctx.getDelivery().outboundGateRef() ?? new OutboundGate({
+    store: ctx.memoryStore.getOutboundBudgetStore(),
+    policy: () => outboundPolicyFromPersona(ctx.moderatorAgent.getPersona()),
+    hasPriorInbound: (chatId) => ctx.memoryStore.getMessages(chatId, 100).some((message) => !message.isFromMe),
+  });
+
 export const settingsTools: McpToolDefinition[] = [
+  {
+    name: 'whatsapp_get_outbound_health',
+    description: 'Get the number-health read model for the paired Baileys number: outbound budget remaining per minute/hour/day, warm-up day and effective budgets, pause state, last refusal and held-send count. Meta numbers are governed by Meta messaging tiers, not this budget.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => ({ outbound: outboundGateFor(ctx).health(BAILEYS_ACCOUNT_KEY) }),
+  },
+  {
+    name: 'whatsapp_pause_outbound',
+    description: 'Pause agent-initiated (proactive) sends on the Baileys number. Customer replies keep flowing; held initiated sends resume when outbound is resumed. Returns the updated number health.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, idempotentHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const gate = outboundGateFor(ctx);
+      gate.pause(BAILEYS_ACCOUNT_KEY, 'manual', 'owner');
+      return { outbound: gate.health(BAILEYS_ACCOUNT_KEY) };
+    },
+  },
+  {
+    name: 'whatsapp_resume_outbound',
+    description: 'Resume agent-initiated sends on the Baileys number after a manual or automatic pause, and dispatch held sends that are due. Returns the updated number health.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, idempotentHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const gate = outboundGateFor(ctx);
+      gate.resume(BAILEYS_ACCOUNT_KEY, 'owner');
+      await ctx.getDelivery().dispatchDue();
+      return { outbound: gate.health(BAILEYS_ACCOUNT_KEY) };
+    },
+  },
   {
     name: 'whatsapp_get_persona_settings',
     description: 'Get full AI persona, model, system prompt, rules, voice profiles, typing delays, and autonomy policy settings.',
@@ -24,7 +66,7 @@ export const settingsTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_update_persona_settings',
-    description: 'Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, replyDelayMinSeconds/replyDelayMaxSeconds: 0-600s owner range for the randomized wait before replying (0/0 disables; distinct from typing simulation), presenceAwareTurnTaking: boolean (hold replies while the customer types, bounded), presenceMode: always_online|online_when_replying, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, linkPreviews: boolean (attach SSRF-guarded link previews to outbound text; on unless false), policy.defaultAction, policy.minConfidence, policy.rules).',    readOnly: false,
+    description: 'Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, replyDelayMinSeconds/replyDelayMaxSeconds: 0-600s owner range for the randomized wait before replying (0/0 disables; distinct from typing simulation), presenceAwareTurnTaking: boolean (hold replies while the customer types, bounded), presenceMode: always_online|online_when_replying, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, linkPreviews: boolean (attach SSRF-guarded link previews to outbound text; on unless false), outboundGateEnabled: boolean (account-level outbound budget gate for the Baileys number), outboundPerMinute/outboundPerHour/outboundPerDay: initiated-send budgets per rolling window, outboundWarmupEnabled/outboundWarmupDays (1-90)/outboundWarmupStartPercent (0-100): new-number warm-up ramp, outboundAllowColdOutreach: boolean (false requires prior inbound or opt-in for initiated sends), outboundAutoPauseEnabled: boolean, outboundOptOutSpikeThreshold, outboundDisconnectThreshold, outboundLowReplyMinSample, outboundLowReplyRatePercent (0-100), policy.defaultAction, policy.minConfidence, policy.rules).',    readOnly: false,
     annotations: { readOnlyHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
