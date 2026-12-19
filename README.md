@@ -321,7 +321,7 @@ Each delivery body is `{ event, timestamp, version: 1, occurredAt, source, data 
 | `interactive.selection_rejected` | Meta Cloud               | `chatId`, `messageId?`, `selectedId`, `status` (`unknown_selection`/`stale_prompt`/`expired_prompt`/`no_prompt`), `promptMessageId?`, `promptIntentId?`      |
 | `presence.updated`               | Baileys                  | `chatId`, `presence`, `lastSeenAt?` (emitter lands with #508/#496)                                                                                           |
 | `call.received`                  | Baileys                  | `chatId`, `callId`, `isVideo?`, `status?` (emitter lands with #500)                                                                                          |
-| `contact.verification_updated`   | Baileys, CRM             | `chatId`, `status` (`on_whatsapp`/`not_on_whatsapp`), `previousStatus?`, `source`, `lidJid?`, `checkedAt?`, `expiresAt?`                                   |
+| `contact.verification_updated`   | Baileys, CRM             | `chatId`, `status` (`on_whatsapp`/`not_on_whatsapp`), `previousStatus?`, `source`, `lidJid?`, `checkedAt?`, `expiresAt?`                                     |
 
 Manage endpoints in the CRM hub (Integrations tab), via `POST/PATCH /api/crm/webhooks`, or with the `whatsapp_*_webhook*` MCP tools. `POST /api/crm/webhooks/:id/test` with `{ "event": "<catalog name>" }` sends a catalog sample in the real envelope shape; with no body it keeps the legacy `webhook.test` probe. Message edit/delete events are tracked separately in #495; Kafka/RabbitMQ/SQS/NATS/Pusher sinks are deliberately out of scope — webhook + SSE covers the integrator need without the ops burden.
 
