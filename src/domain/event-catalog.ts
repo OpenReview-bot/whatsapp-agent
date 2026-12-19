@@ -14,8 +14,9 @@
  * `data.<field>` on the signed webhook body keep working unchanged.
  *
  * Boundary: internal-only SSE events (`draft_updated`, `agent_thought`, …)
- * stay internal; parity applies to catalog events only. `message.edited` /
- * `message.deleted` belong to #495 and are deliberately not defined here.
+ * stay internal; parity applies to catalog events only. `message.edited`
+ * carries the corrected text only; `message.deleted` carries no text at
+ * all, so retracted content never reaches integrators (#495).
  * `presence.updated` and `call.received` are defined with schemas so the
  * sibling lanes (#508/#496, #500) wire their emitters against a stable
  * contract after this catalog merges.
@@ -135,6 +136,28 @@ export const EVENT_CATALOG = [
       { name: 'error', type: 'object' },
     ],
     sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'wamid.sample', status: 'delivered' },
+  },
+  {
+    name: 'message.edited', version: 1, sources: ['baileys'],
+    description: 'A sender edited a message; text is the corrected text (the superseded text is never emitted).',
+    fields: [
+      chat, messageIdField,
+      { name: 'text', type: 'string', required: true },
+      { name: 'editedAt', type: 'number', required: true },
+      { name: 'editCount', type: 'number' },
+      { name: 'sender', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'msg-sample', text: 'Corrected text', editedAt: 1700000000000, editCount: 1 },
+  },
+  {
+    name: 'message.deleted', version: 1, sources: ['baileys'],
+    description: 'A sender deleted a message for everyone; the retracted content is never emitted.',
+    fields: [
+      chat, messageIdField,
+      { name: 'deletedAt', type: 'number', required: true },
+      { name: 'sender', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'msg-sample', deletedAt: 1700000000000 },
   },
   {
     name: 'template.status_changed', version: 1, sources: ['meta-cloud'],
@@ -424,6 +447,35 @@ export function mapBaileysReceipt(input: {
     return { event: 'message.status_changed', data: { chatId: input.chatId, messageId: input.messageId, status: 'sent' } };
   }
   return { event: 'message.receipt_updated', data: { chatId: input.chatId, messageId: input.messageId, receipt: input.receipt } };
+}
+
+// --- Edit/delete mappers (#495) -------------------------------------------
+
+/** An edit emits the corrected text only; the superseded text stays in the local audit trail. */
+export function mapMessageEdited(input: {
+  chatId: string; messageId: string; text: string; editedAt: number; editCount?: number; sender?: string;
+}): CatalogEmission {
+  return {
+    event: 'message.edited',
+    data: {
+      chatId: input.chatId, messageId: input.messageId, text: input.text, editedAt: input.editedAt,
+      ...(input.editCount !== undefined ? { editCount: input.editCount } : {}),
+      ...(input.sender ? { sender: input.sender } : {}),
+    },
+  };
+}
+
+/** A delete emits ids and timing only — never the retracted content. */
+export function mapMessageDeleted(input: {
+  chatId: string; messageId: string; deletedAt: number; sender?: string;
+}): CatalogEmission {
+  return {
+    event: 'message.deleted',
+    data: {
+      chatId: input.chatId, messageId: input.messageId, deletedAt: input.deletedAt,
+      ...(input.sender ? { sender: input.sender } : {}),
+    },
+  };
 }
 
 // --- Interactive mappers (#418/#431 lifecycle) ---------------------------

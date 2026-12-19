@@ -55,7 +55,7 @@ import { planVoiceDesign } from './ai/voice-design-planner';
 import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import {
-  mapBaileysPairingState, mapBaileysReceipt, mapInteractiveSelection, mapMetaStatusEvent, mapMetaTemplateEvent,
+  mapBaileysPairingState, mapBaileysReceipt, mapInteractiveSelection, mapMessageDeleted, mapMessageEdited, mapMetaStatusEvent, mapMetaTemplateEvent,
   type CatalogEmission, type CatalogSource,
 } from './domain/event-catalog';
 import { CallHandler } from './agent/call-handler';
@@ -812,7 +812,9 @@ export async function createFableWhatsAppAgent(options: {
         const result = await coordinator.processInboundMessage(fusedMsg, {
           automation: automationSignal,
           automationReplied: shouldStandDown(automationSignal),
-          burstSize: burst.messages.length
+          burstSize: burst.messages.length,
+          // #495: the coordinator refreshes every burst member's focal text.
+          burstMessageIds: burst.messages.map((message) => message.id)
         }, deliverDecision);
 
         // WA-005: the turn's durable jobs are done once the decision executed.
@@ -849,6 +851,74 @@ export async function createFableWhatsAppAgent(options: {
   // #451: durable transport liveness facts feeding the mute watchdog and
   // truthful readiness. Historical sync is not a live confirmation.
   const transportHealth = memoryStore.getTransportHealthStore();
+
+  /**
+   * #495: everything a sender edit/delete sets in motion after the store
+   * applied it — SSE + catalog emission, draft expiry, queued-send
+   * supersede, and (edits only, and only when a reply was produced from
+   * the stale text) a replan turn against the corrected text. A delete
+   * never replans. Historical corrections repair stored truth quietly:
+   * no catalog event, no replan.
+   */
+  const correctionSideEffects = (input: {
+    kind: 'edit' | 'delete'; chatId: string; messageId: string;
+    message: ChatMessage; historical: boolean; sender?: string;
+  }): void => {
+    const { kind, chatId, messageId, message, historical } = input;
+    if (kind === 'edit') {
+      sse.broadcast('message_edited', {
+        chatId, messageId, text: message.text, editedAt: message.editedAt, editCount: message.editCount,
+      });
+      if (!historical) {
+        emitCatalog(mapMessageEdited({
+          chatId, messageId, text: message.text, editedAt: message.editedAt ?? Date.now(),
+          editCount: message.editCount, sender: input.sender,
+        }), 'baileys');
+      }
+    } else {
+      sse.broadcast('message_deleted', { chatId, messageId, deletedAt: message.deletedAt });
+      if (!historical) {
+        emitCatalog(mapMessageDeleted({
+          chatId, messageId, deletedAt: message.deletedAt ?? Date.now(), sender: input.sender,
+        }), 'baileys');
+      }
+    }
+    sse.broadcast('chat_updated', { chatId });
+    if (historical) return;
+
+    const expiredDrafts = memoryStore.expireDraftsForAnsweredMessage(chatId, messageId);
+    for (const draftId of expiredDrafts) sse.broadcast('draft_updated', { draftId, status: 'expired' });
+    const quotingIds = memoryStore.getMessages(chatId, 50)
+      .filter((candidate) => candidate.replyToId === messageId)
+      .map((candidate) => candidate.id);
+    const superseded = deferredServices.sendIntents?.supersedeForAnsweredMessage(
+      chatId, [messageId, ...quotingIds],
+      kind === 'edit' ? 'answered_message_edited' : 'answered_message_deleted',
+    ) ?? [];
+    if (expiredDrafts.length > 0 || superseded.length > 0) {
+      logEvent('info', 'message_correction_replan', {
+        chat: hashChatId(chatId), kind, drafts: expiredDrafts.length, sends: superseded.length,
+      });
+    }
+    if (kind !== 'edit') return;
+    // Replan only the turns whose produced work the edit invalidated:
+    // drafts that expired and sends that were superseded name them.
+    const staleAnsweredIds = new Set<string>();
+    for (const draftId of expiredDrafts) {
+      const incoming = memoryStore.getDraft(draftId)?.incomingMessageId;
+      if (incoming) staleAnsweredIds.add(incoming);
+    }
+    for (const intent of superseded) staleAnsweredIds.add(intent.replyToMessageId ?? messageId);
+    const ledger = memoryStore.getInboundJobLedger();
+    for (const staleId of staleAnsweredIds) {
+      const corrected = memoryStore.getMessage(chatId, staleId);
+      if (!corrected || corrected.deletedAt !== undefined || corrected.isFromMe) continue;
+      const reopened = ledger.reopenForReplan(InboundJobLedger.jobIdFor(chatId, staleId), corrected);
+      if (!reopened?.reopened) continue;
+      const claimed = ledger.claim(reopened.job.id, inboundOwner);
+      if (claimed) burstAccumulator.push(claimed.payload);
+    }
+  };
 
   const handleInboundMessage = async (
     msg: ChatMessage, delivery?: { historical: boolean; replayed?: boolean; provenance?: MetaInboundProvenance; replyContext?: MetaReplyContext }
@@ -970,6 +1040,16 @@ export async function createFableWhatsAppAgent(options: {
           for (const draftId of expired) sse.broadcast('draft_updated', { draftId, status: 'expired' });
         }
       }
+    }
+    // #495: an edit/delete that arrived before this original applied on
+    // save; emit its events now. The fresh job's turn refreshes the focal
+    // text from the store, so no separate replan is needed here.
+    if (persisted.correction) {
+      correctionSideEffects({
+        kind: persisted.correction.kind, chatId: msg.chatId, messageId: msg.id,
+        message: persisted.correction.message,
+        historical: delivery?.historical === true || delivery?.replayed === true,
+      });
     }
     // The reopen and webhook are committed; notify the live cockpit.
     if (persisted.reopened) {
@@ -1102,6 +1182,43 @@ export async function createFableWhatsAppAgent(options: {
       memoryStore.addReaction(chatId, messageId, emoji);
       sse.broadcast('message_reaction', { chatId, messageId, emoji });
       sse.broadcast('chat_updated', { chatId });
+    },
+    // #495: sender edits correct stored history and replan stale replies.
+    onMessageEdit: (event, metadata) => {
+      const historical = metadata?.historical === true;
+      const result = memoryStore.applyMessageEdit(event.chatId, event.messageId, {
+        text: event.text, editedAt: event.editedAt, actor: event.sender, fromMe: event.fromMe,
+      });
+      if (result.applied && result.message) {
+        correctionSideEffects({
+          kind: 'edit', chatId: event.chatId, messageId: event.messageId,
+          message: result.message, historical, sender: event.sender,
+        });
+        return;
+      }
+      // A history-only original: materialize the corrected message so the
+      // stored history is complete (the buffered edit applies on save).
+      if (result.buffered && historical && event.fallbackMessage) {
+        const saved = memoryStore.saveInboundMessageWithJob(event.fallbackMessage, {
+          createJob: false, trackLifecycle: false,
+        });
+        if (saved.message && saved.isNew) {
+          sse.broadcast('new_message', saved.message);
+          sse.broadcast('chat_updated', { chatId: event.chatId });
+        }
+      }
+    },
+    // #495: sender deletes tombstone the message and withdraw stale work.
+    onMessageDelete: (event, metadata) => {
+      const result = memoryStore.applyMessageDelete(event.chatId, event.messageId, {
+        deletedAt: event.deletedAt, actor: event.sender, fromMe: event.fromMe,
+      });
+      if (result.applied && result.message) {
+        correctionSideEffects({
+          kind: 'delete', chatId: event.chatId, messageId: event.messageId,
+          message: result.message, historical: metadata?.historical === true, sender: event.sender,
+        });
+      }
     },
     onCall: (event) => {
       void deferredServices.callHandler?.handle(event);

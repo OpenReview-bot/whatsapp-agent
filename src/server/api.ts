@@ -1939,6 +1939,18 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
     try {
       const approved = await getDelivery().approveDraft(draftId, replyText, 1, asVoice);
+      // #495: the answered message was edited or deleted after this draft
+      // was written; approval fails closed and the draft is expired.
+      if (approved.fenced) {
+        deps.sse.broadcast('draft_updated', { draftId, status: 'expired' });
+        logEvent('info', 'draft_approve_fenced', { draft: draftId, reason: approved.fenced });
+        return c.json({
+          error: approved.fenced === 'answered_message_deleted'
+            ? 'The message this draft answers was deleted'
+            : 'The message this draft answers was edited; review the corrected text',
+          code: approved.fenced, draftId,
+        }, 410);
+      }
       if (!approved.result) return c.json({ error: 'Draft already processed' }, 409);
       if (approved.created) {
         // #308: an executive draft teaches the executive assistant, a customer draft the reply learning.

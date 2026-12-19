@@ -26,7 +26,9 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'conversation_lifecycle_events',
     ['id','chat_id','kind','from_status','to_status','assignee','actor','created_at'], ['id'], true),
   table('main', 'messages',
-    ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status'], ['id'], true),
+    ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status','edited_at','edit_count','deleted_at'], ['id'], true),
+  table('main', 'message_edits',
+    ['id','chat_id','message_id','kind','previous_text','new_text','actor','edited_at','created_at'], ['id'], true),
   table('main', 'contact_dossiers',
     ['chat_id','name','phone','stage','facts_json','commitments_json','preferred_tone','notes','updated_at'], ['chat_id'], true),
   table('main', 'drafts',
@@ -129,7 +131,8 @@ function numericSafe(value: unknown): unknown {
 const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   chats: ['unread_count','last_timestamp','is_group','status_changed_at','resolved_at','reopened_at','reopen_count','lifecycle_version','first_inbound_at','first_response_at','first_human_response_at'],
   conversation_lifecycle_events: ['created_at'],
-  messages: ['timestamp','is_from_me'],
+  messages: ['timestamp','is_from_me','edited_at','edit_count','deleted_at'],
+  message_edits: ['edited_at','created_at'],
   contact_dossiers: ['updated_at'],
   drafts: ['confidence','created_at'],
   rule_traces: ['created_at'],
@@ -186,6 +189,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'conversation_lifecycle_events' && existing.size === 0 && isPreLifecycleSource(db)) return;
   if (spec.table === 'call_log' && existing.size === 0 && isPreCallLogSource(db)) return;
   if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
+  if (spec.table === 'message_edits' && existing.size === 0 && isPreEditDeleteSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -236,6 +240,16 @@ function isPreRuleTraceSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 7;
 }
+function isPreEditDeleteSource(db: Database): boolean {
+  // A source the #495 app never opened records memory.core below version 9
+  // (or has no version record at all); version 9 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 9;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -256,6 +270,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'conversation_lifecycle_events' && !found.has(expected) && isPreLifecycleSource(db)) continue;
     if (expected === 'call_log' && !found.has(expected) && isPreCallLogSource(db)) continue;
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
+    if (expected === 'message_edits' && !found.has(expected) && isPreEditDeleteSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

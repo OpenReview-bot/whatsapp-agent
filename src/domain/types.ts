@@ -22,6 +22,10 @@ export interface QuotedMessageInfo {
   senderName?: string;
   text: string;
   type?: string;
+  /** #495: the quoted message was edited; `text` is the corrected text. */
+  edited?: boolean;
+  /** #495: the quoted message was deleted; `text` carries no content. */
+  deleted?: boolean;
 }
 
 /** Historical epoch or milestone summary. Every folded source retains exact raw-message lineage. */
@@ -81,6 +85,12 @@ export interface ChatMessage {
   quotesMe?: boolean;
   reactions?: string[];
   status?: 'pending' | 'sent' | 'delivered' | 'read';
+  /** #495: when the sender last edited this message; `text` holds the corrected text. */
+  editedAt?: number;
+  /** #495: how many edits were applied to this message. */
+  editCount?: number;
+  /** #495: when the sender deleted this message; a tombstone carries no text. */
+  deletedAt?: number;
   sendIntentId?: string;
   deliveryState?: 'queued' | 'attempting' | 'uncertain' | 'failed';
   lastAttemptAt?: number;

@@ -282,6 +282,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
   }
 
   const visibleMessages = messages.filter((message) =>
+    message.deletedAt !== undefined ||
     (Boolean(message.text?.trim()) && message.text !== '[رسالة]') ||
     ['audio', 'image', 'video', 'document'].includes(message.type)
   );
@@ -447,12 +448,16 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
             <p className="wa-thread-empty-message">{tr('لسه مفيش رسائل في المحادثة دي', 'No messages in this conversation yet')}</p>
           ) : visibleMessages.map((message, index) => {
             const quotedFallback = message.replyToId ? messages.find((item) => item.id === message.replyToId) : undefined;
-            const quoted = message.quotedMessage || (quotedFallback ? {
+            const quoted = quotedFallback ? {
               id: quotedFallback.id,
               sender: quotedFallback.sender,
               senderName: quotedFallback.isFromMe ? tr('أنت', 'You') : (quotedFallback.senderName || tr('جهة الاتصال', 'Contact')),
-              text: quotedFallback.text || quotedFallback.transcription || '[' + quotedFallback.type + ']'
-            } : undefined);
+              text: quotedFallback.deletedAt !== undefined
+                ? tr('رسالة محذوفة', 'Deleted message')
+                : (quotedFallback.text || quotedFallback.transcription || '[' + quotedFallback.type + ']'),
+              edited: quotedFallback.editedAt !== undefined,
+              deleted: quotedFallback.deletedAt !== undefined
+            } : message.quotedMessage;
             const { sendIntentId } = message;
             const isOutbound = message.isFromMe;
             const day = localDateKey(message.timestamp);
@@ -481,13 +486,16 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                   {quoted && (
                     <button type="button" className="wa-quoted-message" onClick={() => scrollToMessage(quoted.id)} title={tr('الانتقال للرسالة الأصلية', 'Jump to quoted message')}>
                       <strong>{quoted.senderName || tr('رسالة سابقة', 'Earlier message')}</strong>
-                      <span>{quoted.text}</span>
+                      <span>{quoted.deleted ? tr('رسالة محذوفة', 'Deleted message') : quoted.text}{quoted.edited && !quoted.deleted ? ' · ' + tr('معدّلة', 'edited') : ''}</span>
                     </button>
+                  )}
+                  {message.deletedAt !== undefined && (
+                    <p className="wa-deleted-message" role="note">{tr('تم حذف هذه الرسالة', 'This message was deleted')}</p>
                   )}
                   {message.nativeChoice && !isOutbound && message.replyToId && (
                     <small className="wa-native-choice-label">{tr('اختيار من رسالة واتساب', 'WhatsApp choice selected')}</small>
                   )}
-                  {message.type === 'audio' && (
+                  {message.deletedAt === undefined && message.type === 'audio' && (
                     <div className="wa-audio-note">
                       <span className="wa-audio-icon"><Mic size={17} /></span>
                       <div>
@@ -496,8 +504,8 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                       </div>
                     </div>
                   )}
-                  {message.type === 'image' && message.mediaUrl && <img className="wa-media-image" src={message.mediaUrl} alt={tr('صورة مرفقة', 'Attached image')} loading="lazy" />}
-                  {message.type === 'video' && message.mediaUrl && <>
+                  {message.deletedAt === undefined && message.type === 'image' && message.mediaUrl && <img className="wa-media-image" src={message.mediaUrl} alt={tr('صورة مرفقة', 'Attached image')} loading="lazy" />}
+                  {message.deletedAt === undefined && message.type === 'video' && message.mediaUrl && <>
                     <video className="wa-media-image" src={message.mediaUrl} controls preload="metadata" aria-label={tr('فيديو مرفق', 'Attached video')}>
                       <track kind="captions" srcLang={language} label={tr('الترجمة النصية غير متوفرة', 'Captions unavailable')} src="data:text/vtt;charset=utf-8,WEBVTT%0A%0A" />
                     </video>
@@ -505,9 +513,9 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                       {tr('فتح الفيديو المرفق', 'Open attached video')}
                     </a>
                   </>}
-                  {message.type === 'document' && <div className="wa-document-note"><FileText size={20} /><span>{tr('مستند مرفق', 'Attached document')}</span></div>}
-                  {(message.type==='image'||message.type==='video')&&!message.mediaUrl&&<div className="wa-media-placeholder">{message.type==='image'?<Image size={24}/>:<Video size={24}/>}<div><strong>{message.type==='image'?tr('صورة','Image'):tr('فيديو','Video')}</strong><small>{tr('المعاينة غير متاحة','Preview unavailable')}</small></div></div>}
-                  {message.type !== 'audio' && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.interactive ? message.interactive.body : message.text)}</p>}
+                  {message.deletedAt === undefined && message.type === 'document' && <div className="wa-document-note"><FileText size={20} /><span>{tr('مستند مرفق', 'Attached document')}</span></div>}
+                  {message.deletedAt === undefined && (message.type==='image'||message.type==='video')&&!message.mediaUrl&&<div className="wa-media-placeholder">{message.type==='image'?<Image size={24}/>:<Video size={24}/>}<div><strong>{message.type==='image'?tr('صورة','Image'):tr('فيديو','Video')}</strong><small>{tr('المعاينة غير متاحة','Preview unavailable')}</small></div></div>}
+                  {message.deletedAt === undefined && message.type !== 'audio' && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.interactive ? message.interactive.body : message.text)}</p>}
                   {message.interactive && (
                     <div className="wa-interactive-choices" aria-label={tr('الاختيارات المعروضة', 'Offered choices')}>
                       {message.interactive.kind === 'buttons'
@@ -555,6 +563,9 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                   )}
                   {isOutbound && message.ruleTrace && <RuleTraceNote trace={message.ruleTrace} tr={tr} />}
                   <div className="wa-message-meta">
+                    {message.editedAt !== undefined && message.deletedAt === undefined && (
+                      <span className="wa-edited-marker">{tr('معدّلة', 'edited')}</span>
+                    )}
                     <time dir="auto">{messageTime(message.timestamp, language)}</time>
                     {isOutbound && (message.status === 'pending'
                       ? <Clock3 size={13} aria-label={tr('قيد الإرسال', 'Pending')} />
@@ -566,18 +577,18 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                             ? <CheckCheck size={15} className="is-read" aria-label={tr('تمت القراءة', 'Read')} />
                             : null)}
                   </div>
-                  {Boolean(message.reactions?.length) && (
+                  {message.deletedAt === undefined && Boolean(message.reactions?.length) && (
                     <div className="wa-message-reactions">
                       {Array.from(new Set(message.reactions), (emoji) => <span key={emoji}>{emoji}</span>)}
                     </div>
                   )}
                 </div>
-                <div className="wa-message-actions" aria-label={tr('إجراءات الرسالة', 'Message actions')}>
+                {message.deletedAt === undefined && <div className="wa-message-actions" aria-label={tr('إجراءات الرسالة', 'Message actions')}>
                   {reactionsEnabled && ['👍', '❤️', '🙏'].map((emoji) => (
                     <button key={emoji} type="button" onClick={() => void onSendReaction(message.id, emoji).catch(() => setError(tr('تعذّر إرسال التفاعل', 'Could not send reaction')))} aria-label={tr('التفاعل ', 'React ') + emoji}>{emoji}</button>
                   ))}
                   <button type="button" onClick={() => { setReplyingTo(message); composerInputRef.current?.focus(); }} aria-label={tr('الرد على الرسالة', 'Reply to message')} title={tr('الرد', 'Reply')}><Reply size={15} /></button>
-                </div>
+                </div>}
               </article>
               </Fragment>
             );

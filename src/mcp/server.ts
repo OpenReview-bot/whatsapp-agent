@@ -1204,6 +1204,11 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
           }
         }
         const approved = await getDelivery().approveDraft(draftId, editedText);
+        // #495: approval fails closed when the answered message was
+        // edited or deleted after the draft was written.
+        if (approved.fenced) {
+          throw new Error(`Draft ${draftId} expired: the message it answers was ${approved.fenced === 'answered_message_deleted' ? 'deleted' : 'edited'} after the draft was written`);
+        }
         if (!approved.result) throw new Error(`Draft ${draftId} not found or already processed`);
         // #308: an edit to an executive draft teaches the executive assistant; customer drafts are
         // learned from the dashboard as before.

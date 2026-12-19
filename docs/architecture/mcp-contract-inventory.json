@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 142,
-      "toolListJsonBytes": 66401,
+      "toolListJsonBytes": 66506,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -259,7 +259,7 @@
         "funnelEngine"
       ],
       "count": 143,
-      "toolListJsonBytes": 67205,
+      "toolListJsonBytes": 67310,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -415,7 +415,7 @@
         "funnelEngine"
       ],
       "count": 143,
-      "toolListJsonBytes": 67205,
+      "toolListJsonBytes": 67310,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -569,7 +569,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 142,
-      "toolListJsonBytes": 66401,
+      "toolListJsonBytes": 66506,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -722,7 +722,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 142,
-      "toolListJsonBytes": 66401,
+      "toolListJsonBytes": 66506,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -2242,6 +2242,8 @@
                   "connection.qr_updated",
                   "message.receipt_updated",
                   "message.status_changed",
+                  "message.edited",
+                  "message.deleted",
                   "template.status_changed",
                   "interactive.prompt_sent",
                   "interactive.selection_matched",
@@ -6676,6 +6678,8 @@
                 "connection.qr_updated",
                 "message.receipt_updated",
                 "message.status_changed",
+                "message.edited",
+                "message.deleted",
                 "template.status_changed",
                 "interactive.prompt_sent",
                 "interactive.selection_matched",
@@ -7288,6 +7292,8 @@
                   "connection.qr_updated",
                   "message.receipt_updated",
                   "message.status_changed",
+                  "message.edited",
+                  "message.deleted",
                   "template.status_changed",
                   "interactive.prompt_sent",
                   "interactive.selection_matched",
