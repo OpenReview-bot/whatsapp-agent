@@ -49,6 +49,9 @@ import {
 import type { ChatMessage } from '../domain/types';
 import { ChatwootBridge } from '../integrations/chatwoot/chatwoot-bridge';
 import { chatwootEnvConfig } from '../integrations/chatwoot/chatwoot-types';
+import { prepareMediaForSend, resolveMediaRoots } from '../media/media-store';
+import { sharedAudioPrep } from '../media/audio-prep';
+import { selectVoiceProfile } from '../ai/voice-synthesizer';
 
 const requiredString = (value: unknown, field: string): string => {
   if (typeof value !== 'string') throw new Error(field + ' must be a string');
@@ -178,6 +181,54 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
     // rate limits, dedupe and receipts.
     sendLocation: deps.whatsappClient.sendLocation?.bind(deps.whatsappClient),
     sendContact: deps.whatsappClient.sendContact?.bind(deps.whatsappClient),
+    // #584: media sends ride the same ledger in the standalone MCP runtime.
+    prepareMedia: (media) => prepareMediaForSend(media, resolveMediaRoots(deps.dataDir)),
+    prepareVoice: deps.voiceSynthesizer
+      ? async (text, chatId) => {
+          const synth = deps.voiceSynthesizer;
+          if (!synth) throw new Error('Voice synthesizer unavailable');
+          const opus = await synth.synthesizeVoice(text, selectVoiceProfile(deps.moderatorAgent.getPersona(), chatId));
+          const enriched = await sharedAudioPrep.enrichOpus(opus, false);
+          return { bytes: enriched.bytes, seconds: enriched.seconds, durationSeconds: enriched.durationSeconds, waveform: enriched.waveform, waveformPresent: enriched.waveformPresent };
+        }
+      : undefined,
+    sendVoice: deps.whatsappClient.sendVoiceNote
+      ? (chatId, audio, options) => {
+          const sendVoiceNote = deps.whatsappClient.sendVoiceNote;
+          if (!sendVoiceNote) throw new Error('Voice transport unavailable');
+          return sendVoiceNote.call(deps.whatsappClient, chatId, audio, {
+            replyToMessageId: options?.replyToMessageId, seconds: options?.seconds, waveform: options?.waveform
+          });
+        }
+      : undefined,
+    sendDocument: deps.whatsappClient.sendRichMedia
+      ? (chatId, prepared, options) => {
+          const sendRichMedia = deps.whatsappClient.sendRichMedia;
+          if (!sendRichMedia) throw new Error('Media transport unavailable');
+          return sendRichMedia.call(deps.whatsappClient, chatId, {
+            kind: 'document', buffer: prepared.bytes, fileName: prepared.fileName,
+            mimetype: prepared.mimetype, caption: options?.caption
+          }, { replyToMessageId: options?.replyToMessageId });
+        }
+      : undefined,
+    sendAudioFile: deps.whatsappClient.sendRichMedia
+      ? (chatId, prepared, options) => {
+          const sendRichMedia = deps.whatsappClient.sendRichMedia;
+          if (!sendRichMedia) throw new Error('Media transport unavailable');
+          return sendRichMedia.call(deps.whatsappClient, chatId, {
+            kind: 'audio', buffer: prepared.bytes, mimetype: prepared.mimetype
+          }, { replyToMessageId: options?.replyToMessageId });
+        }
+      : undefined,
+    sendImage: deps.whatsappClient.sendRichMedia
+      ? (chatId, bytes, options) => {
+          const sendRichMedia = deps.whatsappClient.sendRichMedia;
+          if (!sendRichMedia) throw new Error('Media transport unavailable');
+          return sendRichMedia.call(deps.whatsappClient, chatId, {
+            kind: 'image', buffer: bytes, caption: options?.caption, mimetype: options?.mimetype
+          }, { replyToMessageId: options?.replyToMessageId });
+        }
+      : undefined
   });
   // #246: tools get the connection only; every send goes through getDelivery and the ledger.
   const connection = deps.whatsappClient;

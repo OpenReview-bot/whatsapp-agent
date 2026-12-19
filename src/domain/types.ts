@@ -83,6 +83,15 @@ export interface ChatMessage {
   /** #504: inbound media descriptor captured with the bytes (bridge staging). */
   mediaMimeType?: string;
   mediaFileName?: string;
+  /** #584: media metadata only — bytes never ride the message record. */
+  mediaKind?: 'voice' | 'audio' | 'image' | 'document';
+  mediaMimetype?: string;
+  mediaSizeBytes?: number;
+  /** Voice-note duration in seconds (parsed outbound, declared inbound). */
+  durationSeconds?: number;
+  waveformPresent?: boolean;
+  /** Inbound PTT waveform buckets (0..100) when the transport surfaced them. */
+  waveform?: number[];
   transcription?: string;
   replyToId?: string;
   quotedMessage?: QuotedMessageInfo;

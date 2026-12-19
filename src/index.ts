@@ -46,6 +46,8 @@ import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
 import { ChatwootBridge } from './integrations/chatwoot/chatwoot-bridge';
 import { chatwootEnvConfig } from './integrations/chatwoot/chatwoot-types';
+import { prepareMediaForSend, resolveMediaRoots } from './media/media-store';
+import { sharedAudioPrep } from './media/audio-prep';
 import { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
@@ -1748,17 +1750,31 @@ export async function createFableWhatsAppAgent(options: {
     sendSticker: transportMode === 'baileys' && whatsappClient
       ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
       : undefined,
-    // Send the exact inspected bytes; Meta image delivery is not enabled here.
+    // Send the exact inspected bytes. Catalog URL images stay Baileys-only;
+    // #584 media-ref images upload by media ID on Meta.
     prepareImage: transportMode === 'baileys' && whatsappClient ? (mediaUrl) => fetchGuardedImage(mediaUrl) : undefined,
-    sendImage: transportMode === 'baileys' && whatsappClient
+    sendImage: metaClient
+      ? (chatId, bytes, sendOptions) => {
+          if (sendOptions?.mediaUrl) throw new Error('Catalog URL image delivery requires Baileys transport');
+          return metaClient.sendMediaByUpload({
+            to: chatId, kind: 'image', bytes, mimeType: sendOptions?.mimetype ?? 'image/jpeg',
+            caption: sendOptions?.caption, replyToMessageId: sendOptions?.replyToMessageId,
+            lastInboundAtMs: lastInboundAtMs(chatId)
+          });
+        }
+      : transportMode === 'baileys' && whatsappClient
       ? (chatId, bytes, sendOptions) => whatsappClient.sendRichMedia(chatId, {
         kind: 'image', buffer: bytes, caption: sendOptions?.caption, mimetype: sendOptions?.mimetype
       }, { replyToMessageId: sendOptions?.replyToMessageId })
       : undefined,
     prepareVoice: voiceSynthesizer && voiceTransportReady
-      ? (text, chatId) => voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(moderatorAgent.getPersona(), chatId))
+      ? async (text, chatId) => {
+          const opus = await voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(moderatorAgent.getPersona(), chatId));
+          const enriched = await sharedAudioPrep.enrichOpus(opus, false);
+          return { bytes: enriched.bytes, seconds: enriched.seconds, durationSeconds: enriched.durationSeconds, waveform: enriched.waveform, waveformPresent: enriched.waveformPresent };
+        }
       : undefined,
-    sendVoice: voiceSynthesizer && voiceTransportReady
+    sendVoice: voiceTransportReady
       ? (chatId, audio, sendOptions) => {
         // #259: Meta Cloud uploads the synthesized OGG/Opus and sends it by media ID.
         if (metaClient) {
@@ -1767,9 +1783,40 @@ export async function createFableWhatsAppAgent(options: {
           });
         }
         if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
-        return whatsappClient.sendVoiceNote(chatId, audio, { replyToMessageId: sendOptions?.replyToMessageId });
+        return whatsappClient.sendVoiceNote(chatId, audio, {
+          replyToMessageId: sendOptions?.replyToMessageId, seconds: sendOptions?.seconds, waveform: sendOptions?.waveform
+        });
       }
       : undefined,
+    // #584: allowlisted file/voice media sends on both transports.
+    catalogSource: metaClient ? 'meta-cloud' : 'baileys',
+    prepareMedia: (media) => prepareMediaForSend(media, resolveMediaRoots(dataDir)),
+    sendDocument: (chatId, prepared, sendOptions) => {
+      if (metaClient) {
+        return metaClient.sendMediaByUpload({
+          to: chatId, kind: 'document', bytes: prepared.bytes, mimeType: prepared.mimetype,
+          fileName: prepared.fileName, caption: sendOptions?.caption,
+          replyToMessageId: sendOptions?.replyToMessageId, lastInboundAtMs: lastInboundAtMs(chatId)
+        });
+      }
+      if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
+      return whatsappClient.sendRichMedia(chatId, {
+        kind: 'document', buffer: prepared.bytes, fileName: prepared.fileName,
+        mimetype: prepared.mimetype, caption: sendOptions?.caption
+      }, { replyToMessageId: sendOptions?.replyToMessageId });
+    },
+    sendAudioFile: (chatId, prepared, sendOptions) => {
+      if (metaClient) {
+        return metaClient.sendMediaByUpload({
+          to: chatId, kind: 'audio', bytes: prepared.bytes, mimeType: prepared.mimetype,
+          replyToMessageId: sendOptions?.replyToMessageId, lastInboundAtMs: lastInboundAtMs(chatId)
+        });
+      }
+      if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
+      return whatsappClient.sendRichMedia(chatId, {
+        kind: 'audio', buffer: prepared.bytes, mimetype: prepared.mimetype
+      }, { replyToMessageId: sendOptions?.replyToMessageId });
+    },
     publish: (event, data) => sse.broadcast(event, data)
   });
   deferredServices.sendIntents = sendIntents;

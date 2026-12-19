@@ -11,7 +11,9 @@ import { join } from 'node:path';
 import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
-import { MEDIA_LIMITS, sniffImageMime, sharedMediaLimiter, decodeStickerBase64, readRequestBodyTextWithCap, MediaTooLargeError, fetchGuardedImage } from '../agent/media-bounds';
+import { MEDIA_LIMITS, sniffImageMime, sharedMediaLimiter, decodeStickerBase64, readRequestBodyTextWithCap, readRequestBodyBytesWithCap, MediaTooLargeError, fetchGuardedImage } from '../agent/media-bounds';
+import { admitMedia, mediaOutboxDir, MediaRefusalError, prepareMediaForSend, resolveMediaRoots, writeOutboxFile, type MediaDescriptor } from '../media/media-store';
+import { sharedAudioPrep } from '../media/audio-prep';
 import { buildSpawnEnv } from '../spawn-env';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ModeratorAgent } from '../ai/moderator-agent';
@@ -394,15 +396,38 @@ export function createApiServer(deps: ApiDependencies): Hono {
         }
       : undefined,
     prepareVoice: deps.voiceSynthesizer
-      ? (text, chatId) => {
+      ? async (text, chatId) => {
           if (!deps.voiceSynthesizer) throw new Error('Voice synthesizer unavailable');
-          return deps.voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(deps.moderatorAgent.getPersona(), chatId));
+          const opus = await deps.voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(deps.moderatorAgent.getPersona(), chatId));
+          const enriched = await sharedAudioPrep.enrichOpus(opus, false);
+          return { bytes: enriched.bytes, seconds: enriched.seconds, durationSeconds: enriched.durationSeconds, waveform: enriched.waveform, waveformPresent: enriched.waveformPresent };
         }
       : undefined,
-    sendVoice: deps.voiceSynthesizer && deps.whatsappClient
+    sendVoice: deps.whatsappClient
       ? (chatId, audio, options) => {
           if (!deps.whatsappClient) throw new Error('WhatsApp client unavailable');
-          return deps.whatsappClient.sendVoiceNote(chatId, audio, { replyToMessageId: options?.replyToMessageId });
+          return deps.whatsappClient.sendVoiceNote(chatId, audio, {
+            replyToMessageId: options?.replyToMessageId, seconds: options?.seconds, waveform: options?.waveform
+          });
+        }
+      : undefined,
+    // #584: file/voice media sends through the same ledger as text.
+    prepareMedia: (media) => prepareMediaForSend(media, resolveMediaRoots(getWorkspaceDataDir())),
+    sendDocument: deps.whatsappClient && deps.transportMode !== 'meta-cloud'
+      ? (chatId, prepared, options) => {
+          if (!deps.whatsappClient) throw new Error('WhatsApp client unavailable');
+          return deps.whatsappClient.sendRichMedia(chatId, {
+            kind: 'document', buffer: prepared.bytes, fileName: prepared.fileName,
+            mimetype: prepared.mimetype, caption: options?.caption
+          }, { replyToMessageId: options?.replyToMessageId });
+        }
+      : undefined,
+    sendAudioFile: deps.whatsappClient && deps.transportMode !== 'meta-cloud'
+      ? (chatId, prepared, options) => {
+          if (!deps.whatsappClient) throw new Error('WhatsApp client unavailable');
+          return deps.whatsappClient.sendRichMedia(chatId, {
+            kind: 'audio', buffer: prepared.bytes, mimetype: prepared.mimetype
+          }, { replyToMessageId: options?.replyToMessageId });
         }
       : undefined,
     publish: (event, data) => deps.sse.broadcast(event, data)
@@ -1669,14 +1694,31 @@ export function createApiServer(deps: ApiDependencies): Hono {
   // Owner-sent voice note in the assistant's configured voice, through the same send ledger,
   // rate limits and audit trail as the agent's own voice replies.
   app.post('/api/chats/:chatId/voice', async (c) => {
-    if (!deps.voiceSynthesizer || !deps.whatsappClient) return c.json({ error: 'Voice notes are not available in this runtime' }, 503);
+    if (!deps.whatsappClient && !deps.sendIntents) return c.json({ error: 'Voice notes are not available in this runtime' }, 503);
     let chatId = c.req.param('chatId');
-    if (deps.whatsappClient.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
     const body: unknown = await c.req.json().catch(() => null);
-    if (!isRecord(body) || typeof body.text !== 'string' || !body.text.trim() || body.text.length > 2000) {
-      return c.json({ error: 'Text (up to 2000 characters) is required' }, 400);
+    // #584: text (synthesized) XOR mediaRef (allowlisted audio → PTT).
+    const mediaRef = isRecord(body) && typeof body.mediaRef === 'string' && body.mediaRef.trim() ? body.mediaRef : undefined;
+    const textValue = isRecord(body) && typeof body.text === 'string' ? body.text : undefined;
+    const hasText = textValue !== undefined && textValue.trim().length > 0;
+    if (!isRecord(body) || (mediaRef === undefined) === !hasText ||
+        (textValue !== undefined && textValue.length > 2000)) {
+      return c.json({ error: 'Provide exactly one of text (up to 2000 characters) or mediaRef' }, 400);
     }
-    const voiceText = body.text;
+    if (!mediaRef && !deps.voiceSynthesizer && !deps.sendIntents) {
+      return c.json({ error: 'Voice synthesis is not available in this runtime' }, 503);
+    }
+    const voiceText = hasText && textValue !== undefined ? textValue : '';
+    let voiceMedia: MediaDescriptor | undefined;
+    if (mediaRef) {
+      try {
+        voiceMedia = await admitMedia(mediaRef, resolveMediaRoots(getWorkspaceDataDir()), { forVoice: true });
+      } catch (error) {
+        if (error instanceof MediaRefusalError) return c.json({ error: error.message, code: error.code }, 400);
+        throw error;
+      }
+    }
     const replyToMessageId = typeof body.replyToMessageId === 'string' ? body.replyToMessageId : undefined;
     const keyInfo = normalizeIdempotencyKey(
       typeof body.clientMutationId === 'string' && body.clientMutationId.trim()
@@ -1687,13 +1729,14 @@ export function createApiServer(deps: ApiDependencies): Hono {
       scope: `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/voice`,
       key: keyInfo.key,
       invalidKey: keyInfo.invalid,
-      identity: { chatId, text: voiceText, replyToMessageId },
+      identity: { chatId, text: voiceText, mediaRef: voiceMedia?.ref, replyToMessageId },
       chatId,
       route: 'POST /api/chats/:chatId/voice',
     }, async () => {
       try {
         const result = await getDelivery().sendVoice({
           sourceKind: 'ui', sourceId: keyInfo.key ?? crypto.randomUUID(), sourceRevision: 1, actionKind: 'voice', chatId, text: voiceText,
+          ...(voiceMedia ? { media: voiceMedia } : {}),
           replyToMessageId,
           policyRevision: 1,
         });
@@ -1704,6 +1747,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
           intentId: result.intent.id,
           state: result.intent.state,
           message: result.message,
+          ...(result.media ? { media: result.media } : {}),
           ...(result.metaError ? { metaError: result.metaError, error: result.metaError.summary } : {})
         };
         return { status: success ? 200 : 202, body: payload };
@@ -1716,6 +1760,91 @@ export function createApiServer(deps: ApiDependencies): Hono {
       }
     });
     return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  // #584: owner-sent file (document/image/audio) from the allowlisted media
+  // store, through the same send ledger, rate limits and audit trail.
+  app.post('/api/chats/:chatId/media', async (c) => {
+    if (!deps.whatsappClient && !deps.sendIntents) return c.json({ error: 'Media sends are not available in this runtime' }, 503);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || typeof body.mediaRef !== 'string' || !body.mediaRef.trim()) {
+      return c.json({ error: 'mediaRef is required' }, 400);
+    }
+    const caption = typeof body.caption === 'string' ? body.caption : '';
+    if (caption.length > 1024) return c.json({ error: 'Caption must be at most 1024 characters' }, 400);
+    const replyToMessageId = typeof body.replyToMessageId === 'string' ? body.replyToMessageId : undefined;
+    let media: MediaDescriptor;
+    try {
+      media = await admitMedia(body.mediaRef, resolveMediaRoots(getWorkspaceDataDir()));
+    } catch (error) {
+      if (error instanceof MediaRefusalError) return c.json({ error: error.message, code: error.code }, 400);
+      throw error;
+    }
+    const keyInfo = normalizeIdempotencyKey(
+      typeof body.clientMutationId === 'string' && body.clientMutationId.trim()
+        ? body.clientMutationId
+        : c.req.header('Idempotency-Key'),
+    );
+    const outcome = await runIdempotent(idempotency, {
+      scope: `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/media`,
+      key: keyInfo.key,
+      invalidKey: keyInfo.invalid,
+      identity: { chatId, mediaRef: media.ref, sha256: media.sha256, caption, replyToMessageId },
+      chatId,
+      route: 'POST /api/chats/:chatId/media',
+    }, async () => {
+      try {
+        const result = await getDelivery().sendDocument({
+          sourceKind: 'ui', sourceId: keyInfo.key ?? crypto.randomUUID(), sourceRevision: 1,
+          actionKind: 'document', chatId, text: caption, media, replyToMessageId, policyRevision: 1,
+        });
+        const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
+        supersedeHeldDraftsAfterHumanSend(chatId, result.intent.state, result.intent.createdAt);
+        return {
+          status: success ? 200 : 202,
+          body: {
+            success, intentId: result.intent.id, state: result.intent.state, message: result.message,
+            ...(result.media ? { media: result.media } : {}),
+            ...(result.metaError ? { metaError: result.metaError, error: result.metaError.summary } : {}),
+          },
+        };
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (error instanceof Error && error.name === 'SendIntentConflictError') {
+          return { status: 409, body: { error: msg, code: 'idempotency_conflict' }, store: false };
+        }
+        return { status: 500, body: { error: msg } };
+      }
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  // #584: bounded upload into the media outbox; the returned mediaRef is
+  // what MCP/REST sends reference. Bytes are capped during transfer and the
+  // content must sniff as a supported type before anything is stored.
+  app.post('/api/media/outbox', async (c) => {
+    const outbox = mediaOutboxDir(getWorkspaceDataDir());
+    if (!outbox) return c.json({ error: 'Media outbox is not available in this runtime' }, 503);
+    const name = c.req.query('name') ?? '';
+    const cap = 100 * 1024 * 1024;
+    if (Number(c.req.header('content-length') ?? 0) > cap) return c.json({ error: 'Upload too large' }, 413);
+    let bytes: Buffer;
+    try {
+      bytes = await readRequestBodyBytesWithCap(c.req.raw, cap);
+    } catch (error) {
+      return c.json({ error: 'Upload too large' }, error instanceof MediaTooLargeError ? 413 : 400);
+    }
+    try {
+      const descriptor = await writeOutboxFile(outbox, name, bytes);
+      return c.json({ mediaRef: descriptor.ref, kind: descriptor.kind, mimetype: descriptor.mimetype, sizeBytes: descriptor.sizeBytes }, 201);
+    } catch (error) {
+      if (error instanceof MediaRefusalError) {
+        return c.json({ error: error.message, code: error.code }, error.code === 'too_large' ? 413 : 400);
+      }
+      throw error;
+    }
   });
 
   app.post('/api/chats/:chatId/stickers', async (c) => {

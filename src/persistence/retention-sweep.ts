@@ -288,12 +288,13 @@ const sendIntentsSweep: TableSweepDef = {
         skippedRows++;
         continue;
       }
-      const reclaimed = payload.text !== '' || payload.stickerBase64 !== undefined || payload.template !== undefined || payload.mediaUrl !== undefined || payload.imageBase64 !== undefined || payload.interactive !== undefined || payload.location !== undefined || payload.contact !== undefined;
+      const reclaimed = payload.text !== '' || payload.stickerBase64 !== undefined || payload.template !== undefined || payload.mediaUrl !== undefined || payload.imageBase64 !== undefined || payload.media !== undefined || payload.interactive !== undefined || payload.location !== undefined || payload.contact !== undefined;
       payload.text = '';
       delete payload.stickerBase64;
       delete payload.template;
       delete payload.mediaUrl;
       delete payload.imageBase64;
+      delete payload.media;
       delete payload.interactive;
       // #498: coordinates and contact-card details empty with the rest of the payload.
       delete payload.location;

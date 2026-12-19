@@ -83,6 +83,29 @@ export async function readRequestBodyTextWithCap(req: Request, capBytes: number)
   }
 }
 
+/** #584: byte-body variant of the capped reader for bounded media uploads. */
+export async function readRequestBodyBytesWithCap(req: Request, capBytes: number): Promise<Buffer> {
+  if (!req.body) return Buffer.alloc(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > capBytes) throw new MediaTooLargeError(capBytes);
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    if (total > capBytes) {
+      try { await reader.cancel(); } catch { /* best effort */ }
+    }
+    reader.releaseLock();
+  }
+}
+
 /** Magic-byte image sniffing; never trust a declared mimetype or file extension. */
 export function sniffImageMime(buf: Buffer): 'png' | 'jpeg' | 'gif' | 'webp' | null {
   if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'png';

@@ -1425,6 +1425,14 @@ export class WhatsAppSocketClient {
         logEvent('warn', 'whatsapp_media_capture_failed', { kind: type });
       }
     };
+    // #584: inbound media metadata (duration/waveform/mimetype/size) surfaces
+    // on the message record instead of being dropped at the transport edge.
+    let mediaKind: ChatMessage['mediaKind'] = undefined;
+    let mediaMimetype: string | undefined = undefined;
+    let mediaFileName: string | undefined = undefined;
+    let mediaSizeBytes: number | undefined = undefined;
+    let durationSeconds: number | undefined = undefined;
+    let waveform: number[] | undefined = undefined;
 
     if (message.conversation) {
       text = message.conversation;
@@ -1434,7 +1442,16 @@ export class WhatsAppSocketClient {
       type = 'text';
     } else if (message.audioMessage) {
       type = 'audio';
+      mediaKind = message.audioMessage.ptt ? 'voice' : 'audio';
+      mediaMimetype = message.audioMessage.mimetype || undefined;
+      const declaredSeconds = message.audioMessage.seconds ?? 0;
+      durationSeconds = Number.isFinite(declaredSeconds) && declaredSeconds > 0 ? declaredSeconds : undefined;
+      const declaredWaveform = message.audioMessage.waveform;
+      waveform = declaredWaveform && declaredWaveform.length > 0
+        ? [...declaredWaveform].slice(0, 128).map((value) => Math.min(100, Math.max(0, Math.round(value || 0))))
+        : undefined;
       const fileLength = Number(message.audioMessage.fileLength ?? 0);
+      mediaSizeBytes = Number.isFinite(fileLength) && fileLength > 0 ? fileLength : undefined;
       const MAX_AUDIO_BYTES = 16 * 1024 * 1024; // 16 MB limit to prevent low-spec VPS OOM
       if (fileLength > MAX_AUDIO_BYTES) {
         logEvent('warn', 'whatsapp_audio_too_large', { declaredBytes: fileLength, capBytes: MAX_AUDIO_BYTES });
@@ -1466,14 +1483,28 @@ export class WhatsAppSocketClient {
       }
     } else if (message.imageMessage) {
       type = 'image';
+      mediaKind = 'image';
+      mediaMimetype = message.imageMessage.mimetype || undefined;
+      const imageBytes = Number(message.imageMessage.fileLength ?? 0);
+      mediaSizeBytes = Number.isFinite(imageBytes) && imageBytes > 0 ? imageBytes : undefined;
       text = message.imageMessage.caption ? `📷 ${message.imageMessage.caption}` : '📷 [صورة]';
       await captureMedia(message.imageMessage.mimetype || 'image/jpeg', 'image');
     } else if (message.videoMessage) {
       type = 'video';
+      mediaMimetype = message.videoMessage.mimetype || undefined;
+      const videoBytes = Number(message.videoMessage.fileLength ?? 0);
+      mediaSizeBytes = Number.isFinite(videoBytes) && videoBytes > 0 ? videoBytes : undefined;
+      const videoSeconds = message.videoMessage.seconds ?? 0;
+      durationSeconds = Number.isFinite(videoSeconds) && videoSeconds > 0 ? videoSeconds : undefined;
       text = message.videoMessage.caption ? `🎥 ${message.videoMessage.caption}` : '🎥 [فيديو]';
       await captureMedia(message.videoMessage.mimetype || 'video/mp4', 'video');
     } else if (message.documentMessage) {
       type = 'document';
+      mediaKind = 'document';
+      mediaMimetype = message.documentMessage.mimetype || undefined;
+      mediaFileName = message.documentMessage.fileName || undefined;
+      const documentBytes = Number(message.documentMessage.fileLength ?? 0);
+      mediaSizeBytes = Number.isFinite(documentBytes) && documentBytes > 0 ? documentBytes : undefined;
       text = message.documentMessage.caption
         ? `📄 ${message.documentMessage.caption}`
         : `📄 [ملف: ${message.documentMessage.fileName || 'مستند'}]`;
@@ -1552,8 +1583,15 @@ export class WhatsAppSocketClient {
       type,
       transcription,
       mediaBuffer: audioBuffer ?? capturedMedia?.bytes,
-      ...(capturedMedia ? { mediaMimeType: capturedMedia.mimeType, mediaFileName: capturedMedia.fileName } : {}),
-      ...(audioBuffer ? { mediaMimeType: message.audioMessage?.mimetype || 'audio/ogg; codecs=opus', mediaFileName: 'voice-note.ogg' } : {}),
+      mediaKind,
+      mediaMimetype,
+      mediaFileName: mediaFileName ?? capturedMedia?.fileName ?? (audioBuffer ? 'voice-note.ogg' : undefined),
+      mediaSizeBytes,
+      durationSeconds,
+      waveformPresent: waveform !== undefined ? true : type === 'audio' ? false : undefined,
+      waveform,
+      ...(capturedMedia ? { mediaMimeType: capturedMedia.mimeType } : {}),
+      ...(audioBuffer ? { mediaMimeType: message.audioMessage?.mimetype || 'audio/ogg; codecs=opus' } : {}),
       replyToId: replyToId || undefined,
       quotedMessage,
       ...(mentionsMe ? { mentionsMe } : {}),
@@ -1700,7 +1738,7 @@ export class WhatsAppSocketClient {
   async sendVoiceNote(
     chatId: string,
     audioBuffer: Buffer | Uint8Array,
-    options: { replyToMessageId?: string; simulatedRecordingDurationMs?: number } = {}
+    options: { replyToMessageId?: string; simulatedRecordingDurationMs?: number; seconds?: number; waveform?: Uint8Array } = {}
   ): Promise<{ messageId: string }> {
     const generationAtEntry = this.socketGeneration;
     const socketAtEntry = this.assertCurrentSocket(this.sock, generationAtEntry);
@@ -1739,12 +1777,21 @@ export class WhatsAppSocketClient {
 
     const buf = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
 
+    // #584: real duration + waveform ride the PTT content. Baileys' media
+    // preparation honors a supplied waveform/seconds verbatim (it only
+    // computes its own when they are undefined), on 7.1.x and 7.2.4 alike.
+    const seconds = options.seconds !== undefined && Number.isFinite(options.seconds)
+      ? Math.min(300, Math.max(1, Math.round(options.seconds))) : undefined;
+    const waveform = options.waveform && options.waveform.length === 64
+      ? Buffer.from(options.waveform) : undefined;
     const sent = await socketAtEntry.sendMessage(
       targetJid,
       {
         audio: buf,
         mimetype: 'audio/ogg; codecs=opus',
-        ptt: true
+        ptt: true,
+        ...(seconds !== undefined ? { seconds } : {}),
+        ...(waveform ? { waveform } : {})
       },
       quoted ? { quoted } : undefined
     );
@@ -1884,6 +1931,7 @@ export class WhatsAppSocketClient {
     media:
       | { kind: 'image'; buffer: Buffer | Uint8Array; caption?: string; mimetype?: string }
       | { kind: 'video'; buffer: Buffer | Uint8Array; caption?: string; mimetype?: string }
+      | { kind: 'audio'; buffer: Buffer | Uint8Array; mimetype: string; seconds?: number }
       | { kind: 'document'; buffer: Buffer | Uint8Array; fileName: string; mimetype: string; caption?: string },
     options: { replyToMessageId?: string; simulatedDelayMs?: number } = {}
   ): Promise<{ messageId: string }> {
@@ -1923,6 +1971,8 @@ export class WhatsAppSocketClient {
         ? { image: buf, ...(media.mimetype ? { mimetype: media.mimetype } : {}), ...(media.caption ? { caption: media.caption } : {}) }
         : media.kind === 'video'
         ? { video: buf, ...(media.mimetype ? { mimetype: media.mimetype } : {}), ...(media.caption ? { caption: media.caption } : {}) }
+        : media.kind === 'audio'
+        ? { audio: buf, mimetype: media.mimetype, ptt: false, ...(media.seconds !== undefined ? { seconds: media.seconds } : {}) }
         : { document: buf, fileName: media.fileName, mimetype: media.mimetype, ...(media.caption ? { caption: media.caption } : {}) };
 
     const sent = await socketAtEntry.sendMessage(

@@ -53,8 +53,17 @@ export const EVENT_CATALOG = [
   },
   {
     name: 'message.sent', version: 1, sources: ['crm', 'baileys', 'meta-cloud'],
-    description: 'An outbound message was dispatched through the send ledger.',
-    fields: [chat, { name: 'text', type: 'string' }, { name: 'status', type: 'string' }, { name: 'messageId', type: 'string' }, { name: 'sourceKind', type: 'string' }, { name: 'sourceId', type: 'string' }, { name: 'actionKind', type: 'string' }, { name: 'mediaUrl', type: 'string' }],
+    description: 'An outbound message was dispatched through the send ledger. Media sends carry metadata only, never bytes.',
+    fields: [
+      chat, { name: 'text', type: 'string' }, { name: 'status', type: 'string' }, { name: 'messageId', type: 'string' },
+      { name: 'sourceKind', type: 'string' }, { name: 'sourceId', type: 'string' }, { name: 'actionKind', type: 'string' }, { name: 'mediaUrl', type: 'string' },
+      // #584: metadata-only media fields for voice/file sends.
+      { name: 'mediaKind', type: 'string', values: ['voice', 'audio', 'image', 'document'] },
+      { name: 'mimetype', type: 'string' },
+      { name: 'sizeBytes', type: 'number' },
+      { name: 'durationSeconds', type: 'number' },
+      { name: 'waveformPresent', type: 'boolean' },
+    ],
     sample: { chatId: '201001234567@s.whatsapp.net', text: 'Thanks for reaching out', status: 'sent' },
   },
   {
@@ -570,6 +579,33 @@ export function mapMessageDeleted(input: {
     data: {
       chatId: input.chatId, messageId: input.messageId, deletedAt: input.deletedAt,
       ...(input.sender ? { sender: input.sender } : {}),
+    },
+  };
+}
+
+// --- Media mappers (#584 voice/file sends) --------------------------------
+
+/** Accepted media send → message.sent with metadata-only media fields. */
+export function mapMediaMessageSent(input: {
+  chatId: string;
+  messageId?: string;
+  mediaKind: 'voice' | 'audio' | 'image' | 'document';
+  mimetype: string;
+  sizeBytes: number;
+  durationSeconds?: number;
+  waveformPresent: boolean;
+}): CatalogEmission {
+  return {
+    event: 'message.sent',
+    data: {
+      chatId: input.chatId,
+      status: 'sent',
+      ...(input.messageId ? { messageId: input.messageId } : {}),
+      mediaKind: input.mediaKind,
+      mimetype: input.mimetype,
+      sizeBytes: input.sizeBytes,
+      ...(input.durationSeconds !== undefined ? { durationSeconds: input.durationSeconds } : {}),
+      waveformPresent: input.waveformPresent,
     },
   };
 }
