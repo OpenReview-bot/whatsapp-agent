@@ -1,4 +1,4 @@
-import { consultCustomerGrounding, type CustomerGroundingStore } from '../domain/knowledge-grounding';
+import { consultCustomerGrounding, customerFactEvidence, type CustomerGroundingStore } from '../domain/knowledge-grounding';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT, decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
 import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBlock, injectedRules, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
@@ -46,7 +46,7 @@ import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
 import { commercialClaimGate, extractCommercialClaims } from '../domain/commercial-claims';
-import { evidenceFromToolResults, isOfficialHarnessTool, type TurnToolResult } from '../domain/commercial-evidence';
+import { evidenceFromBrandFacts, evidenceFromToolResults, isOfficialHarnessTool, type TurnToolResult } from '../domain/commercial-evidence';
 import type { ProactiveIntelligenceStore } from '../agent/proactive-intelligence-store';
 import { classifyCommitmentParty, inferCommitmentDueAt } from '../agent/proactive-detectors';
 import { deriveConversationGoalState, evaluatePreDecisionWorldGate, formatGoalStatePrompt } from './proactive-intelligence';
@@ -1443,17 +1443,29 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     // approved in the rules that fired into this turn's prompt (#321); nothing else backs a claim.
     const turnEvidence = evidenceFromToolResults(turnToolResults, turnNowMs);
     const ruleEvidence = evidenceFromRules(turnRules, ruleSelection);
+    // #320: the owner's pinned official BrandBrain facts join the evidence set, retrieved on the
+    // customer's words and the reply's own claims; unpinned, superseded or unreadable facts
+    // contribute nothing, so the gate fails closed on them.
+    const factEvidence = parsedDecision.replyText
+      ? evidenceFromBrandFacts(
+          customerFactEvidence(this.knowledge, this.persona, this.brandId ?? 'default',
+            `${inboundText}\n${parsedDecision.replyText}`),
+          turnNowMs,
+        )
+      : { evidence: { amounts: [], percents: [] }, labels: [] };
     const claimGate = parsedDecision.replyText
       ? commercialClaimGate(parsedDecision.replyText, {
           ...turnEvidence.evidence,
+          facts: factEvidence.evidence.facts,
           ownerAmounts: ruleEvidence.amounts,
-          ownerPercents: ruleEvidence.percents
+          ownerPercents: ruleEvidence.percents,
+          commitmentSources: ruleEvidence.commitments
         })
       : undefined;
     const unbacked = claimGate?.unverified ?? [];
     if (claimGate && claimGate.claims.length > 0 && finalAction !== 'human' && finalAction !== 'ignore') {
       // #320: the record travels with the decision and the draft, so the dashboard shows what held it.
-      parsedDecision.claimGate = { ...claimGate, evidence: [...turnEvidence.labels, ...ruleEvidence.labels] };
+      parsedDecision.claimGate = { ...claimGate, evidence: [...turnEvidence.labels, ...factEvidence.labels, ...ruleEvidence.labels] };
       if (unbacked.length > 0) {
         // FL-062: unverified commercial claims are always held in drafts for owner review,
         // even if warn_only is configured in persona settings.

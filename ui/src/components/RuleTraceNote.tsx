@@ -49,6 +49,13 @@ export function RuleTraceNote({ trace, tr }: { trace: DecisionRuleTrace; tr: Tra
               ))}
             </span>
           )}
+          {match.commitments && match.commitments.length > 0 && (
+            <span className="wa-rule-trace-values">
+              {match.commitments.map((commitment) => (
+                <span key={commitment} className="wa-rule-trace-value">{tr(`وعد مسموح: ${commitment}`, `promise allowed: ${commitment}`)}</span>
+              ))}
+            </span>
+          )}
         </div>
       ))}
       {trace.misses.length > 0 && (

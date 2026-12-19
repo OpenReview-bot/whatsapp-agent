@@ -1,6 +1,7 @@
 import { isRecord } from '../mcp/records';
 import type { GeminiClient } from '../ai/gemini-client';
-import { consultCustomerGrounding, type CustomerGroundingSettings, type CustomerGroundingStore } from '../domain/knowledge-grounding';
+import { consultCustomerGrounding, customerFactEvidence, type CustomerGroundingSettings, type CustomerGroundingStore } from '../domain/knowledge-grounding';
+import { evidenceFromBrandFacts } from '../domain/commercial-evidence';
 import type { FollowUpStore } from '../agent/follow-ups';
 import type { AgentDecision, AgentMode, ChatMessage, ContactStage, MediaAttachment } from '../domain/types';
 import type { SalesCatalogStore } from './catalog-store';
@@ -125,7 +126,6 @@ function offerEvidence(items: CatalogItem[], offer?: BundleOfferCalculation, now
   const offerQuotable = offer && offer.outOfStockSkus.length === 0 &&
     offer.skus.every((sku) => quotable.some((item) => item.sku === sku));
   if (offer && offerQuotable) {
-    // Bundle totals do not describe any one item. Until the claim identifies a bundle, hold them.
     if (offer.skus.length === 1 && !offer.requiresApproval) {
       const key = offer.skus[0]?.trim().toUpperCase();
       const bucket = key ? bySku[key] : undefined;
@@ -137,7 +137,22 @@ function offerEvidence(items: CatalogItem[], offer?: BundleOfferCalculation, now
       }
     }
   }
-  return { amounts, percents: Object.values(bySku).flatMap((entry) => entry.percents), bySku };
+  // #320: a multi-item offer backs its total only as an atomic composition of its documented
+  // lines. The gate re-checks the arithmetic, so a total the lines do not compose holds.
+  const bundle = offer && offerQuotable && offer.skus.length > 1 && !offer.requiresApproval
+    ? {
+        skus: offer.skus.map((sku) => sku.trim().toUpperCase()),
+        currency: offer.currency,
+        lines: offer.skus.map((sku) => ({
+          sku: sku.trim().toUpperCase(),
+          value: (quotable.find((item) => item.sku === sku)?.priceCents ?? 0) / 100,
+        })),
+        subtotal: offer.subtotalCents / 100,
+        total: offer.finalTotalCents / 100,
+        ...(offer.appliedDiscountPct > 0 ? { discountPct: offer.appliedDiscountPct } : {}),
+      }
+    : undefined;
+  return { amounts, percents: Object.values(bySku).flatMap((entry) => entry.percents), bySku, ...(bundle ? { bundle } : {}) };
 }
 
 /** #464: cover photos + the first owner-approved voice presentation for the recommended items. */
@@ -406,7 +421,11 @@ export class SalesAgent {
     const offerItems = (offer?.skus ?? []).map((sku) => this.deps.catalog.getItem(brandId, sku))
       .filter((item): item is CatalogItem => item !== undefined);
     const evidence = offerEvidence([...catalogItems, ...offerItems], offer);
-    const claimGate = commercialClaimGate(replyText, evidence);
+    // #320: the same pinned official facts the moderator path uses back sales claims too.
+    const factEvidence = evidenceFromBrandFacts(
+      customerFactEvidence(this.deps.knowledge, this.groundingSettings?.() ?? {}, brandId, `${text}\n${replyText}`),
+    );
+    const claimGate = commercialClaimGate(replyText, { ...evidence, facts: factEvidence.evidence.facts });
     const proposedStage = parsed?.nextStage ?? analysis.recommendedStage;
     // #465: the agent proposes a loss with a taxonomy reason; only the owner
     // confirms it. A proposed loss holds the reply for copilot review and

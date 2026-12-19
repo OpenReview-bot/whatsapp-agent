@@ -29,7 +29,7 @@ export const learningTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_add_learning_rule',
-    description: 'Add a permanent enforced rule to the AI learning workbook. A rule may carry markers: [when: keyword, intent=name] for when it applies, [values: 500 EGP, 10%] for owner-approved amounts/percents the claim gate accepts, and [template] for approved wording.',
+    description: 'Add a permanent enforced rule to the AI learning workbook. A rule may carry markers: [when: keyword, intent=name] for when it applies, [values: 500 EGP, 10%] for owner-approved amounts/percents the claim gate accepts, [allows: free, refund] for promises (free, guarantee, refund, same_day) the claim gate accepts, and [template] for approved wording.',
     readOnly: false,
     annotations: { readOnlyHint: false },
     inputSchema: {

@@ -228,6 +228,17 @@ export interface ClaimGateTrace {
   claims: string[];
   unverified: string[];
   evidence: string[];
+  records?: ClaimEvidenceRecord[];
+}
+
+/** #320: one claim's verdict and what backed it, rendered beside the reply or draft. */
+export interface ClaimEvidenceRecord {
+  claim: string;
+  kind: 'amount' | 'percent' | 'commitment' | 'words';
+  value?: number;
+  currency?: string;
+  verdict: 'verified' | 'unverified';
+  source?: string;
 }
 
 /** #321: one rule that fired for a turn, with the condition that fired it. */
@@ -239,6 +250,7 @@ export interface RuleTraceMatch {
   action: string;
   template?: boolean;
   allowedValues?: Array<{ kind: 'amount'; value: number; currency?: string } | { kind: 'percent'; value: number }>;
+  commitments?: Array<'free' | 'guarantee' | 'refund' | 'same_day'>;
   late?: boolean;
 }
 
