@@ -275,11 +275,15 @@ function assertSourceTables(db: Database, filename: string): void {
   }
   // An import receipt must account for every durable source table, even a
   // newly introduced one that has zero rows. Only SQLite bookkeeping, the schema
-  // version record and the rebuildable knowledge FTS5 virtual table/shadow tables are exempt.
+  // version record and the rebuildable FTS5 virtual tables/shadow tables are
+  // exempt: knowledge_fts (#578: message_search_fts too — the Postgres side
+  // rebuilds its vector from messages in migration 009).
   const unknown = [...found].filter(name =>
     !known.has(name) && !name.startsWith('sqlite_') && name !== 'schema_migrations' &&
     !(filename === DATA_FILES.knowledge.file &&
-      (name === 'knowledge_fts' || name.startsWith('knowledge_fts_')))
+      (name === 'knowledge_fts' || name.startsWith('knowledge_fts_'))) &&
+    !(filename === DATA_FILES.main.file &&
+      (name === 'message_search_fts' || name.startsWith('message_search_fts_')))
   );
   if (unknown.length) {
     throw new Error(`Unaccounted SQLite tables in ${filename}: ${unknown.toSorted().join(', ')}; extend the PostgreSQL schema and importer before migration`);

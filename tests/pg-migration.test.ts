@@ -549,7 +549,7 @@ test('a pre-#495 source without the audit table imports as empty, but version 8 
     ]) {
       historical.run(`DROP TABLE IF EXISTS ${name}`);
     }
-    // Damage: memory.core version 8 is recorded but its audit table is gone.
+    // Damage: memory.core version 9+ is recorded but its audit table is gone.
     historical.run('DROP TABLE message_edits');
     historical.close();
     expect(() => inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' })).toThrow(/Missing expected SQLite table/);

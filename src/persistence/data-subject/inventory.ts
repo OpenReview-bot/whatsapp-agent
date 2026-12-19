@@ -89,6 +89,10 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   agenda_owner_schedules: none('Owner-configured service availability; no customer identifiers'),
   chats: { kind: 'contact', columns: [...cols('id'), phone('phone_number')] },
   messages: { kind: 'contact', columns: cols('chat_id', 'sender') },
+  // #578: the FTS5 index over message text. Rows carry chat_id so erasure can
+  // address them by contact; the messages delete trigger removes a row with
+  // its message on every other deletion path.
+  message_search_fts: { kind: 'contact', columns: cols('chat_id') },
   drafts: { kind: 'contact', columns: cols('chat_id') },
   // #321: per-turn rule traces name the chat whose reply they explain.
   rule_traces: { kind: 'contact', columns: cols('chat_id') },
@@ -290,10 +294,15 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
 const TEAM_COORDINATOR_PREFIX = 'tc_';
 /** SQLite keeps the search index over brand knowledge in shadow tables named after it. */
 const KNOWLEDGE_INDEX_PREFIX = 'knowledge_fts_';
+/** SQLite keeps the #578 message search index in shadow tables named after it. */
+const MESSAGE_INDEX_PREFIX = 'message_search_fts_';
 
 /** The entry for a table, or undefined for a table this build does not know. */
 export function inventoryEntry(table: string): TableEntry | undefined {
   if (table.startsWith(TEAM_COORDINATOR_PREFIX)) return team('Team Coordinator workspace data');
   if (table.startsWith(KNOWLEDGE_INDEX_PREFIX)) return none('the search index over brand knowledge');
+  // FTS5 segments are rewritten by the index itself when rows go; they hold no
+  // addressable contact rows of their own, so erasure targets the index table.
+  if (table.startsWith(MESSAGE_INDEX_PREFIX)) return none('FTS5 segments of the message search index; rows are erased with the index table');
   return CONTACT_DATA_INVENTORY[table];
 }
