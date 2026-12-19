@@ -33,6 +33,17 @@
  * (`origin`, `chatId`, `messageId`) at transport, and both layers derive
  * the origin from the same `isFromMe`/`from` facts, so they never disagree.
  *
+ * Correction state (#495/#627 fields on `ChatMessage`) renders in both
+ * formats: an edited message carries `edited`/`editedAt`/`editCount` with
+ * the corrected text (compact: an `[edited edits=n]` token ahead of the
+ * framed body), and a deleted message is a tombstone — text, transcription,
+ * and media affordance withheld by the renderer itself, so deleted content
+ * cannot leak through structured, compact, search, or fold reads even from
+ * a legacy row that still carries it. As-of reads (`whatsapp_get_messages`
+ * with `asOf`) render the state #627's reconstruction returns for that
+ * cutoff — original wording before an edit, present before a deletion,
+ * tombstone after — flagged `historical`.
+ *
  * Sender resolution is a deterministic fallback chain — dossier/CRM name,
  * direct-chat name, participant push name, canonical phone, raw JID — with
  * the winning level recorded as `nameSource` so agents can judge
@@ -71,6 +82,29 @@ export interface MessageProvenance {
   chatId?: string;
   messageId?: string;
   derived?: boolean;
+  /** #583: the sender edited this message after sending; `text` is the corrected wording. */
+  edited?: true;
+  /** #583: the sender deleted this message; the record is a tombstone with no content. */
+  deleted?: true;
+}
+
+/**
+ * #583/#495: correction state of one message in the boolean vocabulary the
+ * cross-chat search hits (#578/#629) also emit, so every MCP read surface
+ * describes edits/deletes identically. `historical` marks an as-of read.
+ */
+export interface MessageCorrectionState {
+  edited: boolean;
+  deleted: boolean;
+  historical: boolean;
+}
+
+export function messageCorrectionState(message: ChatMessage, historical = false): MessageCorrectionState {
+  return {
+    edited: message.editedAt !== undefined || (message.editCount ?? 0) > 0,
+    deleted: message.deletedAt !== undefined,
+    historical
+  };
 }
 
 export interface MediaAffordance {
@@ -97,6 +131,13 @@ export interface RenderedMessage {
   transcription?: string;
   media?: MediaAffordance;
   quotedMessageId?: string;
+  /** #583: present when the sender edited the message; `text` holds the corrected wording. */
+  edited?: true;
+  editedAt?: string;
+  editCount?: number;
+  /** #583: present when the sender deleted the message; text/transcription/media are withheld. */
+  deleted?: true;
+  deletedAt?: string;
   historical?: true;
   /** Present only on the structured token-budget truncation marker record. */
   truncated?: true;
@@ -170,6 +211,10 @@ export function resolveSender(message: ChatMessage, lookup: SenderLookup = {}): 
 
 export function renderMessageStructured(message: ChatMessage, options: RenderOptions = {}): RenderedMessage {
   const sender = resolveSender(message, options.lookup);
+  const correction = messageCorrectionState(message, options.historical === true);
+  // #583: a deleted message is a tombstone. The renderer withholds text,
+  // transcription, and the media affordance even if a legacy row still
+  // carries them, so deleted content cannot leak through any MCP read.
   const rendered: RenderedMessage = {
     id: message.id,
     messageId: message.id,
@@ -178,18 +223,29 @@ export function renderMessageStructured(message: ChatMessage, options: RenderOpt
     senderName: sender.senderName,
     nameSource: sender.nameSource,
     isFromMe: message.isFromMe,
-    text: message.text,
+    text: correction.deleted ? '' : message.text,
     type: message.type,
     timestamp: new Date(message.timestamp).toISOString(),
     provenance: { origin: sender.origin }
   };
   if (sender.senderJid !== message.chatId) rendered.senderJid = sender.senderJid;
-  if (message.transcription !== undefined) rendered.transcription = message.transcription;
-  if (message.type !== 'text') {
+  if (!correction.deleted && message.transcription !== undefined) rendered.transcription = message.transcription;
+  if (!correction.deleted && message.type !== 'text') {
     rendered.media = { kind: message.type, messageId: message.id, chatId: message.chatId };
   }
   const quotedMessageId = message.replyToId ?? message.quotedMessage?.id;
   if (quotedMessageId) rendered.quotedMessageId = quotedMessageId;
+  if (correction.edited) {
+    rendered.edited = true;
+    rendered.provenance.edited = true;
+    if (message.editedAt !== undefined) rendered.editedAt = new Date(message.editedAt).toISOString();
+    if (message.editCount !== undefined && message.editCount > 0) rendered.editCount = message.editCount;
+  }
+  if (correction.deleted) {
+    rendered.deleted = true;
+    rendered.provenance.deleted = true;
+    if (message.deletedAt !== undefined) rendered.deletedAt = new Date(message.deletedAt).toISOString();
+  }
   if (options.historical) rendered.historical = true;
   return rendered;
 }
@@ -247,12 +303,26 @@ function truncateInline(text: string, maxChars: number): string {
 
 function compactLine(message: ChatMessage, options: RenderOptions, maxBodyChars: number): string {
   const sender = resolveSender(message, options.lookup);
+  const correction = messageCorrectionState(message, options.historical === true);
+  // Correction markers are system-generated tokens ahead of the body, so
+  // body truncation under a token budget can never drop them, and a deleted
+  // message renders as a bare tombstone: no text, no frame, no affordance.
   const tokens: string[] = [];
-  if (message.type !== 'text') tokens.push(`[${message.type} id=${message.id}]`);
+  if (correction.deleted) {
+    tokens.push('[deleted]');
+  } else {
+    if (message.type !== 'text') tokens.push(`[${message.type} id=${message.id}]`);
+    if (correction.edited) {
+      tokens.push(message.editCount !== undefined && message.editCount > 0 ? `[edited edits=${message.editCount}]` : '[edited]');
+    }
+  }
   const quotedMessageId = message.replyToId ?? message.quotedMessage?.id;
   if (quotedMessageId) tokens.push(`[quote id=${quotedMessageId}]`);
   const tokenText = tokens.length > 0 ? ` ${tokens.join(' ')}` : '';
 
+  if (correction.deleted) {
+    return `[${compactTime(message.timestamp)}] ${sender.senderName}·${sender.origin}${tokenText}`;
+  }
   let body: string;
   if (sender.origin === 'owner') {
     body = truncateInline(message.text.replace(/\s*\n\s*/g, ' ⏎ '), maxBodyChars);
