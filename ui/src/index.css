@@ -195,6 +195,8 @@ button, input, textarea { -webkit-tap-highlight-color: transparent; }
 .wa-message-text { text-align: start; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.85; unicode-bidi: plaintext; }
 .wa-message-meta { display: flex; align-items: center; justify-content: flex-end; gap: 5px; margin-top: 6px; color: var(--fy-readable-muted); font-size: 11px; direction: ltr; font-variant-numeric: tabular-nums; }
 .wa-message-meta .is-read { color: var(--brand-primary); }
+.wa-edited-marker { font-size: 11px; color: var(--fy-readable-muted); }
+.wa-deleted-message { margin: 0; font-size: 12px; font-style: italic; color: var(--fy-readable-muted); }
 .wa-delivery-status { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; padding: 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--fy-soft); color: var(--fy-text); font-size: 12px; }
 .wa-delivery-status.is-uncertain, .wa-delivery-status.is-failed { border-color: var(--fy-warning-border); background: var(--wa-warn); color: var(--wa-warn-text); }
 .wa-delivery-status svg { flex: none; margin-top: 1px; }

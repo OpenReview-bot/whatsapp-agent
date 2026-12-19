@@ -47,9 +47,9 @@ describe('#492 transport event catalog', () => {
       'connection.state_changed', 'connection.qr_updated', 'message.receipt_updated',
       'message.status_changed', 'template.status_changed', 'presence.updated', 'call.received',
     ]) expect(isCatalogEvent(added)).toBe(true);
-    // #495 owns edit/delete; the catalog must not define dead events for them.
-    expect(isCatalogEvent('message.edited')).toBe(false);
-    expect(isCatalogEvent('message.deleted')).toBe(false);
+    // #495 landed edit/delete awareness with live Baileys emitters.
+    expect(isCatalogEvent('message.edited')).toBe(true);
+    expect(isCatalogEvent('message.deleted')).toBe(true);
   });
 
   test('every catalog event has version, description, sources, schema and a valid sample', () => {

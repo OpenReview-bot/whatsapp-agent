@@ -696,8 +696,30 @@ export class SendLedger {
     return row ? this.rowToIntent(row) : undefined;
   }
 
-  supersedePreparing(id: string, attemptId: string, now = Date.now()): SendIntent | undefined {
-    return this.transitionAttempt(id, attemptId, 'superseded', 'pre_send_failed', 'superseded_by_newer_inbound', now);
+  supersedePreparing(id: string, attemptId: string, now = Date.now(), reason = 'superseded_by_newer_inbound'): SendIntent | undefined {
+    return this.transitionAttempt(id, attemptId, 'superseded', 'pre_send_failed', reason, now);
+  }
+
+  /**
+   * #495: withdraw every queued intent whose answered message was edited
+   * or deleted. An intent answers its replyToMessageId, or its batch's
+   * first bubble's. Only queued intents can be withdrawn — nothing
+   * already on the wire is ever claimed to have been stopped.
+   */
+  supersedeQueuedForAnsweredMessage(chatId: string, messageIds: readonly string[], reason: string, now = Date.now()): SendIntent[] {
+    const answered = new Set(messageIds);
+    const rows = this.db.prepare(
+      "SELECT * FROM send_intents WHERE chat_id=? AND state='queued' ORDER BY created_at ASC, batch_ordinal ASC"
+    ).all(chatId);
+    const superseded: SendIntent[] = [];
+    for (const row of rows) {
+      const intent = this.rowToIntent(row);
+      const answeredId = intent.replyToMessageId ?? this.batchFirst(intent.id)?.replyToMessageId;
+      if (!answeredId || !answered.has(answeredId)) continue;
+      const stopped = this.supersede(intent.id, reason, now);
+      if (stopped) superseded.push(stopped);
+    }
+    return superseded;
   }
 
   /** WA-015: the batch part that must finish before this one may dispatch. */

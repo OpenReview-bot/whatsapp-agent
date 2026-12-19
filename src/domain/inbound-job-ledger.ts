@@ -414,6 +414,36 @@ export class InboundJobLedger {
     });
   }
 
+  /**
+   * #495: replan after a sender edit invalidated the reply a finished job
+   * produced. A completed or failed job re-enters pending carrying the
+   * corrected payload, so a fresh turn answers the corrected text. A
+   * pending or claimed job is never reopened under its owner — its turn
+   * refreshes the focal text from the store instead — but its stored
+   * payload is still refreshed for recovery replays.
+   */
+  reopenForReplan(id: string, payload: ChatMessage, now = Date.now()): { job: InboundJob; reopened: boolean } | undefined {
+    return this.atomic(() => {
+      const job = this.getJob(id);
+      if (!job) return undefined;
+      const payloadJson = JSON.stringify({ ...payload, provenance: job.provenance });
+      if (job.state === 'pending' || job.state === 'claimed') {
+        this.db.prepare('UPDATE inbound_jobs SET payload_json=?, updated_at=? WHERE id=?').run(payloadJson, now, id);
+        const refreshed = this.getJob(id);
+        return refreshed ? { job: refreshed, reopened: false } : undefined;
+      }
+      const changed = this.db.prepare(`
+        UPDATE inbound_jobs SET state='pending', payload_json=?, attempt_count=0, next_attempt_at=0,
+        lease_expires_at=NULL, lease_owner=NULL, last_error=NULL, updated_at=?
+        WHERE id=? AND state IN ('completed','failed')
+      `).run(payloadJson, now, id);
+      if (changed.changes !== 1) return undefined;
+      this.event(id, job.state, 'pending', 'replan_requested', now);
+      const reopened = this.getJob(id);
+      return reopened ? { job: reopened, reopened: true } : undefined;
+    });
+  }
+
   /** Operator requeue: a failed job re-enters pending with a fresh attempt budget. */
   requeue(id: string, now = Date.now()): InboundJob | undefined {
     return this.atomic(() => {

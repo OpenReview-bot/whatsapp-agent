@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 140,
-      "toolListJsonBytes": 62388,
+      "toolListJsonBytes": 62493,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -256,7 +256,7 @@
         "funnelEngine"
       ],
       "count": 141,
-      "toolListJsonBytes": 63021,
+      "toolListJsonBytes": 63126,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -410,7 +410,7 @@
         "funnelEngine"
       ],
       "count": 141,
-      "toolListJsonBytes": 63021,
+      "toolListJsonBytes": 63126,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -562,7 +562,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 140,
-      "toolListJsonBytes": 62388,
+      "toolListJsonBytes": 62493,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -713,7 +713,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 140,
-      "toolListJsonBytes": 62388,
+      "toolListJsonBytes": 62493,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -2157,6 +2157,8 @@
                   "connection.qr_updated",
                   "message.receipt_updated",
                   "message.status_changed",
+                  "message.edited",
+                  "message.deleted",
                   "template.status_changed",
                   "interactive.prompt_sent",
                   "interactive.selection_matched",
@@ -6429,6 +6431,8 @@
                 "connection.qr_updated",
                 "message.receipt_updated",
                 "message.status_changed",
+                "message.edited",
+                "message.deleted",
                 "template.status_changed",
                 "interactive.prompt_sent",
                 "interactive.selection_matched",
@@ -7037,6 +7041,8 @@
                   "connection.qr_updated",
                   "message.receipt_updated",
                   "message.status_changed",
+                  "message.edited",
+                  "message.deleted",
                   "template.status_changed",
                   "interactive.prompt_sent",
                   "interactive.selection_matched",

@@ -66,6 +66,32 @@ export interface TransportLiveness {
   lastReceiptAt: number | null;
 }
 
+/** #495: a sender edited a message; `text` is the corrected text. */
+export interface WhatsAppMessageEditEvent {
+  chatId: string;
+  messageId: string;
+  text: string;
+  editedAt: number;
+  fromMe: boolean;
+  /** Canonical sender (group participant when present); the store verifies authorship. */
+  sender: string;
+  /**
+   * The corrected message in full, for materializing a history-only
+   * original the store has never seen. Live edits of known messages
+   * ignore it.
+   */
+  fallbackMessage?: ChatMessage;
+}
+
+/** #495: a sender deleted a message for everyone. Carries no retracted content. */
+export interface WhatsAppMessageDeleteEvent {
+  chatId: string;
+  messageId: string;
+  deletedAt: number;
+  fromMe: boolean;
+  sender: string;
+}
+
 export interface WhatsAppMessageStatusEvent {
   chatId: string;
   messageId: string;
@@ -158,6 +184,10 @@ export type WhatsAppSocketOptions = {
   onTeamProviderMessage?: (event: TeamProviderMessage) => void;
   onReaction?: (reaction: WhatsAppReactionEvent) => void;
   onMessageStatus?: (event: WhatsAppMessageStatusEvent) => void;
+  /** #495: sender edits (MESSAGE_EDIT) with corrected text. */
+  onMessageEdit?: (event: WhatsAppMessageEditEvent, metadata?: { historical: boolean }) => void;
+  /** #495: sender deletes (REVOKE); the event carries no retracted content. */
+  onMessageDelete?: (event: WhatsAppMessageDeleteEvent, metadata?: { historical: boolean }) => void;
   /** #500: normalized inbound call events with canonical chat ids. */
   onCall?: (event: NormalizedCallEvent) => void;
   /**
@@ -282,6 +312,8 @@ export class WhatsAppSocketClient {
   private onReactionCallback?: (reaction: WhatsAppReactionEvent) => void;
   private onDroppedMessageCallback?: WhatsAppSocketOptions['onDroppedMessage'];
   private onMessageStatusCallback?: (event: WhatsAppMessageStatusEvent) => void;
+  private onMessageEditCallback?: WhatsAppSocketOptions['onMessageEdit'];
+  private onMessageDeleteCallback?: WhatsAppSocketOptions['onMessageDelete'];
   private onCallCallback?: (event: NormalizedCallEvent) => void;
   // WA-016: every insertion path into these caches enforces the bound (FIFO eviction).
   private static readonly MAX_RAW_MESSAGES = 500;
@@ -397,6 +429,8 @@ export class WhatsAppSocketClient {
     this.onReactionCallback = options.onReaction;
     this.onDroppedMessageCallback = options.onDroppedMessage;
     this.onMessageStatusCallback = options.onMessageStatus;
+    this.onMessageEditCallback = options.onMessageEdit;
+    this.onMessageDeleteCallback = options.onMessageDelete;
     this.onCallCallback = options.onCall;
     this.loadSocket = options.socketFactory
       ? prepareSocket(options.authStateFactory ?? useMultiFileAuthState, options.socketFactory)
@@ -906,7 +940,23 @@ export class WhatsAppSocketClient {
       sock.ev.on('messages.update', (updates) => {
         if (generation !== this.socketGeneration) return;
         for (const { key, update } of updates) {
-          if (!key.id || !key.remoteJid || key.fromMe === false) continue;
+          if (!key.id || !key.remoteJid) continue;
+          // #495: Baileys surfaces REVOKE as an update with a null message
+          // and the REVOKE stub, and MESSAGE_EDIT as an editedMessage
+          // payload. Both apply to inbound messages too, so they are read
+          // before the own-message status filter below.
+          if (update.messageStubType === proto.WebMessageInfo.StubType.REVOKE) {
+            void this.publishMessageDelete(key, update.key ?? key, generation)
+              .catch((error: unknown) => logEvent('warn', 'whatsapp_message_delete_failed', { error: describeErrorDetail(error) }));
+            continue;
+          }
+          const editedContent = update.message?.editedMessage?.message;
+          if (editedContent) {
+            void this.publishMessageEdit(key, editedContent, update.messageTimestamp, generation)
+              .catch((error: unknown) => logEvent('warn', 'whatsapp_message_edit_failed', { error: describeErrorDetail(error) }));
+            continue;
+          }
+          if (key.fromMe === false) continue;
           const status = mapWhatsAppMessageStatus(update.status);
           if (status) publishStatus(key.remoteJid, key.id, status, mapWhatsAppReceiptKind(update.status));
         }
@@ -966,14 +1016,16 @@ export class WhatsAppSocketClient {
           // Ignore status broadcasts
           if (raw.key?.remoteJid === 'status@broadcast') continue;
 
-          // Cache raw message for replying/quoting (bounded, composite identity)
-          if (raw.key?.id && raw.key.remoteJid && raw.message) {
+          // Cache raw message for replying/quoting (bounded, composite identity).
+          // #495: correction payloads never enter the quote cache in wrapper
+          // form; handleUpsertCorrection refreshes a cached original instead.
+          if (raw.key?.id && raw.key.remoteJid && raw.message && !this.isCorrectionPayload(raw.message)) {
             this.boundedCacheSet(this.rawMessages, this.quoteKey(raw.key.remoteJid, raw.key.id), raw, WhatsAppSocketClient.MAX_RAW_MESSAGES);
           }
 
           try {
             if (await this.interceptTeamCommand(raw,type,sock,generation)) continue;
-            const outcome = await this.parseIncomingMessageDetailed(raw);
+            const outcome = await this.parseIncomingMessageDetailed(raw, type !== 'notify');
             if (generation !== this.socketGeneration || this.sock !== sock) continue;
             if (outcome.message && !outcome.dropReason) {
               this.onMessageCallback?.(outcome.message, { historical: type !== "notify" });
@@ -1000,12 +1052,12 @@ export class WhatsAppSocketClient {
             continue;
           }
 
-          if (raw.key?.id && raw.key.remoteJid && raw.message) {
+          if (raw.key?.id && raw.key.remoteJid && raw.message && !this.isCorrectionPayload(raw.message)) {
             this.boundedCacheSet(this.rawMessages, this.quoteKey(raw.key.remoteJid, raw.key.id), raw, WhatsAppSocketClient.MAX_RAW_MESSAGES);
           }
 
           try {
-            const outcome = await this.parseIncomingMessageDetailed(raw);
+            const outcome = await this.parseIncomingMessageDetailed(raw, true);
             if (outcome.message && !outcome.dropReason) {
               this.onMessageCallback?.(outcome.message, { historical: true });
             } else if (outcome.dropReason) {
@@ -1108,6 +1160,126 @@ export class WhatsAppSocketClient {
     return msg;
   }
 
+  private isCorrectionPayload(message: proto.IMessage): boolean {
+    if (message.editedMessage) return true;
+    const type = message.protocolMessage?.type;
+    return type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT ||
+      type === proto.Message.ProtocolMessage.Type.REVOKE;
+  }
+
+  /** #495: the corrected text of an edited message, in the same rendering parse uses. */
+  private readEditedText(content: proto.IMessage): string | undefined {
+    const message = this.unwrapMessage(content);
+    if (!message) return undefined;
+    if (message.conversation) return message.conversation;
+    if (message.extendedTextMessage?.text) return message.extendedTextMessage.text;
+    if (message.imageMessage) return message.imageMessage.caption ? `📷 ${message.imageMessage.caption}` : '📷 [صورة]';
+    if (message.videoMessage) return message.videoMessage.caption ? `🎥 ${message.videoMessage.caption}` : '🎥 [فيديو]';
+    if (message.documentMessage) {
+      return message.documentMessage.caption
+        ? `📄 ${message.documentMessage.caption}`
+        : `📄 [ملف: ${message.documentMessage.fileName || 'مستند'}]`;
+    }
+    return undefined;
+  }
+
+  private async correctionSender(key: WAMessage['key'], chatId: string): Promise<string> {
+    if (key.fromMe) return this.sock?.user?.id || 'me';
+    return key.participant ? this.canonicalizeJid(key.participant, key.participantAlt) : chatId;
+  }
+
+  private async publishMessageEdit(
+    key: WAMessage['key'], editedContent: proto.IMessage,
+    messageTimestamp: WAMessage['messageTimestamp'], generation: number,
+  ): Promise<void> {
+    if (!key.id || !key.remoteJid) return;
+    const text = this.readEditedText(editedContent);
+    if (text === undefined) {
+      logEvent('warn', 'whatsapp_message_edit_unreadable', { chat: hashChatId(key.remoteJid) });
+      return;
+    }
+    const chatId = await this.canonicalizeJid(key.remoteJid, key.remoteJidAlt);
+    const sender = await this.correctionSender(key, chatId);
+    if (generation !== this.socketGeneration) return;
+    const editedAt = Number(messageTimestamp || Math.floor(Date.now() / 1000)) * 1000;
+    this.refreshCachedRaw(key.remoteJid, key.id, editedContent);
+    this.onMessageEditCallback?.({
+      chatId, messageId: key.id, text, editedAt, fromMe: Boolean(key.fromMe), sender,
+    }, { historical: false });
+  }
+
+  private async publishMessageDelete(
+    key: WAMessage['key'], actorKey: WAMessage['key'], generation: number,
+  ): Promise<void> {
+    if (!key.id || !key.remoteJid) return;
+    const chatId = await this.canonicalizeJid(key.remoteJid, key.remoteJidAlt);
+    const sender = await this.correctionSender(actorKey, chatId);
+    if (generation !== this.socketGeneration) return;
+    this.onMessageDeleteCallback?.({
+      chatId, messageId: key.id, deletedAt: Date.now(),
+      fromMe: Boolean(actorKey.fromMe ?? key.fromMe), sender,
+    }, { historical: false });
+  }
+
+  /** #495: a cached original quoted later must show its corrected content. */
+  private refreshCachedRaw(remoteJid: string, messageId: string, editedContent: proto.IMessage): void {
+    const cacheKey = this.quoteKey(remoteJid, messageId);
+    const cached = this.rawMessages.get(cacheKey);
+    if (cached) this.boundedCacheSet(this.rawMessages, cacheKey, { ...cached, message: editedContent }, WhatsAppSocketClient.MAX_RAW_MESSAGES);
+  }
+
+  /**
+   * #495: detect an edit/delete carried by an upsert or history payload
+   * (editedMessage wrapper or raw MESSAGE_EDIT/REVOKE protocolMessage)
+   * before the protocol filter discards it. Returns true when handled.
+   */
+  private async handleUpsertCorrection(raw: WAMessage, chatId: string, historical: boolean): Promise<boolean> {
+    const rawMessage = raw.message;
+    const key = raw.key;
+    if (!rawMessage || !key?.id || !key.remoteJid) return false;
+    const sender = await this.correctionSender(key, chatId);
+    const rawTimestamp = Number(raw.messageTimestamp || Math.floor(Date.now() / 1000)) * 1000;
+
+    const emitEdit = async (messageId: string, content: proto.IMessage, editedAt: number): Promise<boolean> => {
+      const text = this.readEditedText(content);
+      if (text === undefined) return true;
+      const fallback = await this.parseIncomingMessageDetailed(
+        { ...raw, key: { ...key, id: messageId }, message: content }, historical, true,
+      );
+      this.refreshCachedRaw(key.remoteJid ?? '', messageId, content);
+      this.onMessageEditCallback?.({
+        chatId, messageId, text, editedAt, fromMe: Boolean(key.fromMe), sender,
+        ...(fallback.message ? { fallbackMessage: { ...fallback.message, editedAt, editCount: 1 } } : {}),
+      }, { historical });
+      return true;
+    };
+
+    const editedWrapper = rawMessage.editedMessage?.message;
+    if (editedWrapper) {
+      const protocol = editedWrapper.protocolMessage;
+      // A protocolMessage carrying editedMessage content is a MESSAGE_EDIT
+      // even when an archived/replayed payload lost its numeric type.
+      if (protocol?.editedMessage) {
+        const editedAt = protocol.timestampMs ? Number(protocol.timestampMs) : rawTimestamp;
+        return emitEdit(protocol.key?.id || key.id, protocol.editedMessage, editedAt);
+      }
+      return emitEdit(key.id, editedWrapper, rawTimestamp);
+    }
+    const protocol = rawMessage.protocolMessage;
+    if (protocol?.editedMessage) {
+      const editedAt = protocol.timestampMs ? Number(protocol.timestampMs) : rawTimestamp;
+      return emitEdit(protocol.key?.id || key.id, protocol.editedMessage, editedAt);
+    }
+    if (protocol?.type === proto.Message.ProtocolMessage.Type.REVOKE && protocol.key?.id) {
+      this.onMessageDeleteCallback?.({
+        chatId, messageId: protocol.key.id, deletedAt: rawTimestamp,
+        fromMe: Boolean(key.fromMe), sender,
+      }, { historical });
+      return true;
+    }
+    return false;
+  }
+
   /** Report a normalization drop for archiving; protocol/reaction traffic never reaches here. */
   private reportDrop(raw: WAMessage, historical: boolean, reason?: string): void {
     if (!this.onDroppedMessageCallback) return;
@@ -1154,7 +1326,7 @@ export class WhatsAppSocketClient {
       messageStubType: readStubType(parsed.messageStubType),
     };
     try {
-      return await this.parseIncomingMessageDetailed(raw);
+      return await this.parseIncomingMessageDetailed(raw, true);
     } catch {
       return { dropReason: 'parse_exception' };
     }
@@ -1164,7 +1336,7 @@ export class WhatsAppSocketClient {
    * Parses a raw Baileys message into clean ChatMessage, reporting the
    * normalization drop reason when it cannot be delivered.
    */
-  private async parseIncomingMessageDetailed(raw: WAMessage): Promise<BaileysParseOutcome> {
+  private async parseIncomingMessageDetailed(raw: WAMessage, historical = false, skipCorrection = false): Promise<BaileysParseOutcome> {
     const key = raw.key;
     if (!key?.remoteJid) return { dropReason: 'missing_remote_jid' };
 
@@ -1173,6 +1345,11 @@ export class WhatsAppSocketClient {
     if (!rawMessage) {
       return { dropReason: raw.messageStubType ? 'message_stub' : 'missing_message_body' };
     }
+
+    // #495: an edit/delete payload corrects an earlier message; it never
+    // becomes a new bubble. Checked before unwrapping, which would
+    // otherwise erase the edit signal.
+    if (!skipCorrection && await this.handleUpsertCorrection(raw, chatId, historical)) return {};
 
     const message = this.unwrapMessage(rawMessage);
     if (!message) return { dropReason: 'missing_message_body' };
