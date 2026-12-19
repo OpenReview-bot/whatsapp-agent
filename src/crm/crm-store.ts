@@ -193,6 +193,16 @@ export class CrmStore {
    */
   onCatalogEvent: ((envelope: CatalogEnvelope) => void) | undefined;
 
+  /**
+   * #504 durable catalog sink: invoked synchronously inside the enqueue
+   * transaction, on the same connection, so a sink that writes its own
+   * outbox rows (the Chatwoot mirror) commits atomically with the webhook
+   * rows — process death between emission and a microtask can no longer
+   * lose the event. Sinks must be total (bounded, non-throwing writes);
+   * a throwing sink is logged and never rolls back delivery bookkeeping.
+   */
+  onCatalogEventDurable: ((envelope: CatalogEnvelope) => void) | undefined;
+
   constructor(
     private readonly db: Database,
     private readonly brandId = 'default',
@@ -994,6 +1004,13 @@ export class CrmStore {
     );
     const logs: WebhookDeliveryLog[] = [];
     const tx = this.db.transaction(() => {
+      if (envelope && this.onCatalogEventDurable) {
+        try {
+          this.onCatalogEventDurable(envelope);
+        } catch (error) {
+          logEvent('warn', 'catalog_durable_sink_failed', { event, error: error instanceof Error ? error.message : 'unknown' });
+        }
+      }
       for (const r of rows) {
         const id = String(r.id);
         if (endpointId && id !== endpointId) continue;

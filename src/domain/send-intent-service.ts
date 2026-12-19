@@ -1,5 +1,5 @@
 import { interactiveChoices, renderInteractiveFallbackText, renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
-import { mapInteractivePromptSent } from './event-catalog';
+import { mapInteractivePromptSent, mapMessageSent, type CatalogSource } from './event-catalog';
 import { decodeStickerBase64 } from '../agent/media-bounds';
 import { randomUUID } from 'node:crypto';
 import type { TeamDeliveryVerifier } from '../agent/team-coordinator/delivery';
@@ -290,6 +290,35 @@ export class SendIntentService {
       this.options.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source });
     } catch (err) {
       logEvent('warn', 'catalog_event_emit_failed', { event: 'interactive.prompt_sent', error: describeError(err) });
+    }
+  }
+
+  /**
+   * #504: every accepted customer-facing dispatch is one `message.sent`
+   * catalog emission at the outbox choke point — UI, autopilot, draft,
+   * MCP, and bridge sends alike. Team sends stay internal (they are not
+   * customer traffic), and reactions/stickers carry no message body for
+   * integrators to mirror. Emission failure never un-accepts a send.
+   */
+  private emitMessageSent(accepted: SendIntent): void {
+    if (accepted.sourceKind === 'team') return;
+    if (accepted.actionKind !== 'text' && accepted.actionKind !== 'voice'
+      && accepted.actionKind !== 'image' && accepted.actionKind !== 'interactive') return;
+    try {
+      const source: CatalogSource = accepted.actionKind === 'interactive' && accepted.interactive
+        ? 'meta-cloud'
+        : accepted.interactiveFallback ? 'baileys' : 'crm';
+      const emission = mapMessageSent({
+        chatId: accepted.chatId,
+        text: accepted.text,
+        status: accepted.state,
+        messageId: accepted.nativeMessageId,
+        sourceKind: accepted.sourceKind,
+        sourceId: accepted.sourceId,
+      });
+      this.options.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source });
+    } catch (err) {
+      logEvent('warn', 'catalog_event_emit_failed', { event: 'message.sent', error: describeError(err) });
     }
   }
 
@@ -607,6 +636,7 @@ export class SendIntentService {
       } else if (accepted.interactiveFallback) {
         this.emitPromptSent(accepted, 'numbered', accepted.interactiveFallback.kind, accepted.interactiveFallback.choiceCount, 'baileys');
       }
+      this.emitMessageSent(accepted);
       if (accepted.sourceKind === 'draft') this.options.memoryStore.updateDraftStatus(draftIdOf(accepted.sourceId), 'sent');
       if (accepted.actionKind === 'reaction' && accepted.replyToMessageId) {
         this.options.memoryStore.addReaction(accepted.chatId, accepted.replyToMessageId, accepted.text);

@@ -959,7 +959,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         actionKind: 'interactive',
         policyRevision: 1,
       });
-      void crmStore.dispatchWebhookEvent('message.sent', { chatId: normalized.chatId, text: validated.value.body, status: result.intent.state });
+      // #504: `message.sent` is emitted once by SendIntentService at acceptance.
       return c.json({ data: result }, 200);
     }
     if (!normalized || !text) {
@@ -991,7 +991,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
           actionKind: 'text',
           policyRevision: 1,
         });
-        void crmStore.dispatchWebhookEvent('message.sent', { chatId: normalized.chatId, text, status: result.intent.state });
+        // #504: `message.sent` is emitted once by SendIntentService at acceptance.
         const variantHeld = phoneVariantChatIds(normalized.phone ?? normalized.chatId)
           .slice(1)
           .find((variantChatId) => memoryStore.getDossier(variantChatId) || memoryStore.getChat(variantChatId));
