@@ -12,7 +12,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { normalizePhoneToChatId } from '../crm/csv';
 import { isRecord } from '../mcp/records';
 import { describeError, logEvent } from '../observability/safe-log';
-import { ErasedStoreOrderError, type SalesOrdersStore, type StoreOrderInput } from './orders-store';
+import { ErasedStoreOrderError, ID_ONLY_IGNORE_REASON, type SalesOrdersStore, type StoreOrderInput } from './orders-store';
 import type { SalesPipelineStore } from './pipeline-store';
 import { parseFeedPriceToCents } from './catalog-feed';
 import { capturedPaymentTime } from './payment-evidence';
@@ -49,6 +49,8 @@ export interface ParsedStoreEvent {
   kind: StoreEventKind;
   order?: StoreOrderInput;
   ignoreReason?: string;
+  /** Resource id for ignored deliveries that still name an order (id-only feeds). */
+  externalId?: string;
 }
 
 export interface StoreAdapter {
@@ -134,7 +136,7 @@ const nuvemshopAdapter: StoreAdapter = {
     if (!orderRaw) {
       // Nuvemshop's default delivery is id-only; the order body needs a
       // store API fetch with credentials this connection does not hold.
-      return { eventId, eventType, kind: 'ignore', ignoreReason: 'id-only delivery: fetching the order requires store API credentials' };
+      return { eventId, eventType, kind: 'ignore', ignoreReason: ID_ONLY_IGNORE_REASON, externalId: resourceId };
     }
     const statusHint = eventType.split('/').pop();
     const order = parseGenericOrder(
@@ -195,7 +197,23 @@ export function intakeStoreWebhook(
 
   const adapter = getStoreAdapter(provider);
   const parsed = adapter.parseEvent(payload);
-  if (parsed.kind !== 'order' || !parsed.order) return { status: 200 };
+  if (parsed.kind !== 'order' || !parsed.order) {
+    // An ignored delivery that names an order (id-only feeds) is logged so
+    // the dashboard can show the credentials gap instead of a silent 200.
+    if (parsed.externalId) {
+      const { duplicate, id } = deps.orders.recordWebhookEvent({
+        brandId: input.brandId,
+        provider,
+        eventId: parsed.eventId,
+        eventType: parsed.eventType,
+        externalId: parsed.externalId,
+        payloadJson: JSON.stringify({ id: parsed.externalId, ignored: parsed.ignoreReason ?? 'ignored' }),
+      });
+      if (id) deps.orders.markEventProcessed(id, 'ignored', parsed.ignoreReason);
+      return { status: 200, duplicate, eventId: parsed.eventId };
+    }
+    return { status: 200 };
+  }
   const { order } = parsed;
   const paymentAt = capturedPaymentTime(provider, payload, Date.now());
   const matched = order.phone ? normalizePhoneToChatId(order.phone) : null;

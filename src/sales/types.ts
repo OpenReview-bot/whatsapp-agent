@@ -184,6 +184,8 @@ export interface CatalogSyncRun {
   dryRun: boolean;
   summary: FeedPlan['summary'];
   heldSwings: string[];
+  /** Bounded rejection evidence (first 50 rows) so the health panel can name failed items. */
+  rejections?: FeedRowRejection[];
   error?: string;
 }
 
@@ -242,6 +244,40 @@ export interface StoreConnection {
   provider: string;
   enabled: boolean;
   createdAt: number;
+}
+
+/** One store webhook delivery as the owner sees it: metadata only, never the payload. */
+export interface StoreEventSummary {
+  id: string;
+  provider: string;
+  eventId: string;
+  eventType: string;
+  status: 'pending' | 'processed' | 'ignored' | 'failed';
+  /** Failure or ignore reason (e.g. an id-only delivery awaiting store API credentials). */
+  error?: string;
+  receivedAt: number;
+  processedAt?: number;
+}
+
+export interface StoreEventCounts {
+  byStatus: Record<'pending' | 'processed' | 'ignored' | 'failed', number>;
+  /** Ignored id-only deliveries that need store API credentials to become orders. */
+  idOnlyIgnored: number;
+  lastEventAt?: number;
+}
+
+export interface OrderTimelineEntry {
+  kind: 'order_created' | 'payment_confirmed' | 'store_event' | 'order_updated';
+  at: number;
+  /** Store event type for store_event entries. */
+  eventType?: string;
+  status?: string;
+  error?: string;
+}
+
+export interface OrderTimeline {
+  order: SalesOrder;
+  entries: OrderTimelineEntry[];
 }
 
 export interface BundleOfferCalculation {

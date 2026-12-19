@@ -136,7 +136,9 @@ export function registerSalesRoutes(
     const brandId = c.req.param('brandId');
     if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
     const q = c.req.query('q');
-    const items = q ? deps.catalog.searchItems(brandId, q, 50) : deps.catalog.listItems(brandId, 100);
+    const limitParam = Number(c.req.query('limit'));
+    const limit = Number.isSafeInteger(limitParam) && limitParam > 0 ? Math.min(limitParam, 500) : 100;
+    const items = q ? deps.catalog.searchItems(brandId, q, 50) : deps.catalog.listItems(brandId, limit);
     return c.json({ items });
   });
 
@@ -747,6 +749,37 @@ export function registerSalesRoutes(
       if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
       if (!orders.deleteStoreConnection(brandId, provider)) return c.json({ error: 'Store connection not found' }, 404);
       return c.json({ deleted: true, provider });
+    });
+
+    // #464 dashboard: delivery log + retry, metadata only (payloads stay in the store).
+    app.get('/api/brands/:brandId/sales/store/events', (c) => {
+      const brandId = c.req.param('brandId');
+      if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
+      return c.json({
+        events: orders.listStoreEvents(brandId, { provider: c.req.query('provider') || undefined, limit: 50 }),
+        summary: orders.storeEventSummary(brandId)
+      });
+    });
+
+    app.post('/api/brands/:brandId/sales/store/events/:eventId/retry', (c) => {
+      const { brandId, eventId } = c.req.param();
+      if (!validBrand(brandId) || !eventId) return c.json({ error: 'Invalid brand or event' }, 400);
+      if (!orders.getStoreEvent(brandId, eventId)) return c.json({ error: 'Store event not found' }, 404);
+      if (!orders.retryStoreEvent(brandId, eventId)) {
+        return c.json({ error: 'Only a failed store event can be retried', retried: false }, 409);
+      }
+      void processPendingStoreEvents({ orders, pipeline: deps.pipeline }).catch((err) => {
+        logEvent('warn', 'store_webhook_drain_failed', { error: describeError(err) });
+      });
+      return c.json({ retried: true, eventId });
+    });
+
+    app.get('/api/brands/:brandId/sales/orders/:orderId/timeline', (c) => {
+      const { brandId, orderId } = c.req.param();
+      if (!validBrand(brandId) || !orderId) return c.json({ error: 'Invalid brand or order' }, 400);
+      const timeline = orders.orderTimeline(brandId, orderId);
+      if (!timeline) return c.json({ error: 'Order not found' }, 404);
+      return c.json(timeline);
     });
 
     app.get('/api/brands/:brandId/sales/orders', (c) => {

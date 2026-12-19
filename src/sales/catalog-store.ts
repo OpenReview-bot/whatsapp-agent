@@ -205,7 +205,26 @@ interface RawSyncRunRow {
   dry_run: number;
   summary_json: string;
   held_swings_json: string;
+  rejections_json: string | null;
   error: string | null;
+}
+
+/** Rejection evidence kept per sync run; the full plan stays available via a fresh dry-run. */
+export const MAX_SYNC_RUN_REJECTIONS = 50;
+
+function safeParseRejections(raw: string | null): CatalogSyncRun['rejections'] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(isRecord).slice(0, MAX_SYNC_RUN_REJECTIONS).map((entry) => ({
+      rowIndex: Number(entry.rowIndex) || 0,
+      externalId: typeof entry.externalId === 'string' ? entry.externalId : undefined,
+      reason: typeof entry.reason === 'string' ? entry.reason : 'rejected',
+    }));
+  } catch {
+    return [];
+  }
 }
 
 function mapSyncRun(row: RawSyncRunRow): CatalogSyncRun {
@@ -234,6 +253,7 @@ function mapSyncRun(row: RawSyncRunRow): CatalogSyncRun {
     dryRun: row.dry_run === 1,
     summary,
     heldSwings: safeParseStringArray(row.held_swings_json),
+    rejections: safeParseRejections(row.rejections_json),
     error: row.error ?? undefined
   };
 }
@@ -309,6 +329,10 @@ export class SalesCatalogStore {
           )
         `);
         db.run('CREATE INDEX IF NOT EXISTS idx_catalog_sync_runs_source ON catalog_sync_runs(brand_id, source_id, started_at DESC)');
+      } },
+      // #464 dashboard: persist bounded rejection reasons so sync health can name failed items.
+      { version: 3, name: 'sync-run-rejections', up: (db) => {
+        addColumnIfMissing(db, 'catalog_sync_runs', 'rejections_json', "rejections_json TEXT NOT NULL DEFAULT '[]'");
       } },
     ]);
   }
@@ -597,11 +621,12 @@ export class SalesCatalogStore {
   recordSyncRun(run: Omit<CatalogSyncRun, 'id'>): CatalogSyncRun {
     const id = `sync_${randomUUID()}`;
     this.db.query(
-      `INSERT INTO catalog_sync_runs (id, brand_id, source_id, started_at, finished_at, status, dry_run, summary_json, held_swings_json, error)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO catalog_sync_runs (id, brand_id, source_id, started_at, finished_at, status, dry_run, summary_json, held_swings_json, rejections_json, error)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id, run.brandId, run.sourceId, run.startedAt, run.finishedAt ?? null, run.status,
-      run.dryRun ? 1 : 0, JSON.stringify(run.summary), JSON.stringify(run.heldSwings), run.error ?? null
+      run.dryRun ? 1 : 0, JSON.stringify(run.summary), JSON.stringify(run.heldSwings),
+      JSON.stringify((run.rejections ?? []).slice(0, MAX_SYNC_RUN_REJECTIONS)), run.error ?? null
     );
     this.db.query('UPDATE catalog_feed_sources SET last_sync_at=?, last_sync_status=?, updated_at=? WHERE brand_id=? AND id=?')
       .run(run.finishedAt ?? run.startedAt, run.status, Date.now(), run.brandId, run.sourceId);
