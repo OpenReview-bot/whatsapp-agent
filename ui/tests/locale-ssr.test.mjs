@@ -247,10 +247,15 @@ await test('Models & providers is directly accessible with existing controls', (
     assert.match(html, /Voice notes/);
     assert.match(html, /Jev fast decisions/);
     assert.equal((html.match(/class="wa-ps-section-body"/g)||[]).length,6);
+<<<<<<< HEAD
     assert.match(html, /Number health &amp; outbound budget|Number health & outbound budget/);
     assert.match(html, /Enable outbound budget/);
+=======
+>>>>>>> 4f4e3ebb (feat(domain): onWhatsApp verification cache and send gate (#493))
     assert.match(html, /Incoming calls/);
     assert.match(html, /Auto-reject calls/);
+    assert.match(html, /WhatsApp number verification/);
+    assert.match(html, /Verify before sending/);
     assert.match(html, /<details class="wa-ai-voice-disclosure">/);
     assert.match(html, /Let AI design the voiceprint/);
     assert.match(html, /Design voice prompt/);

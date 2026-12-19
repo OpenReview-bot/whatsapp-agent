@@ -641,10 +641,16 @@ export interface ModeratorPersona {
   outboundOptOutSpikeThreshold?: number;
   outboundDisconnectThreshold?: number;
   outboundLowReplyMinSample?: number;
-  outboundLowReplyRatePercent?: number;}
+  outboundLowReplyRatePercent?: number;
+  /** #493: verify numbers are on WhatsApp before first send / broadcast / import; on by default, fail-safe on check errors. */
+  whatsappVerificationEnabled?: boolean;
+  /** #493: days a positive verification verdict stays fresh (1-365). */
+  whatsappVerificationPositiveTtlDays?: number;
+  /** #493: days a negative verification verdict stays fresh (1-90); shorter, numbers register later. */
+  whatsappVerificationNegativeTtlDays?: number;
+}
 
 export type PresenceMode = 'always_online' | 'online_when_replying';
-
 export type RegisterCheckMode = 'off' | 'report' | 'fix';
 /** #335: what a finished reply reads like, found by code and never by a model. */
 export type RegisterFindingKind = 'unrequested_list' | 'heading' | 'punctuation' | 'stock_phrase' | 'regreeting';

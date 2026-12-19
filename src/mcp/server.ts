@@ -5,6 +5,7 @@ import {
   ListToolsRequestSchema
 } from '@modelcontextprotocol/sdk/types.js';
 import { SendIntentService } from '../domain/send-intent-service';
+import { createWhatsAppVerificationService } from '../domain/whatsapp-verification';
 import { validateInteractivePayload } from '../domain/interactive-message';
 import { UserMemoryManager } from '../domain/user-memory';
 import { buildTemporalEnvelope, clockTruth } from '../ai/temporal-guard';
@@ -20,7 +21,6 @@ import { executeApprovedHarnessTool } from '../agent/approved-tool-execution';
 import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
 import { ChatListCursorError, parseChatListSort } from '../domain/chat-list-query';
 import { CONTACT_STAGES } from '../domain/types';
-import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import {
   classifyMcpTool,
   consumeApproval,
@@ -45,6 +45,7 @@ import {
 } from './message-rendering';
 import type { ChatMessage } from '../domain/types';
 
+import { describeError, describeErrorDetail, logEvent } from '../observability/safe-log';
 const requiredString = (value: unknown, field: string): string => {
   if (typeof value !== 'string') throw new Error(field + ' must be a string');
   return value;
@@ -151,6 +152,24 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   let delivery = deps.sendIntents;
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,
+    // #493: the standalone MCP delivery gates first sends on the same
+    // verification cache; the probe exists only when the transport
+    // exposes onWhatsApp (Baileys), else checks report unsupported.
+    verification: createWhatsAppVerificationService({
+      store: deps.memoryStore.getWhatsAppVerificationStore(),
+      ...(deps.whatsappClient.verifyOnWhatsApp
+        ? { probe: { verifyBatch: (digits: readonly string[]) => deps.whatsappClient.verifyOnWhatsApp?.(digits) ?? Promise.reject(new Error('onWhatsApp verification is not supported by this transport')) } }
+        : {}),
+      getPersona: () => deps.moderatorAgent.getPersona(),
+      hasInboundHistory: (chatId) => deps.memoryStore.hasInboundMessage(chatId),
+      emitCatalog: (emission) => {
+        try {
+          deps.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source: 'baileys' });
+        } catch (err) {
+          logEvent('warn', 'catalog_event_emit_failed', { event: emission.event, error: describeError(err) });
+        }
+      },
+    }),
     sendText: (chatId, text, options) => deps.whatsappClient.sendMessage(chatId, text, options),
     sendReaction: (chatId, messageId, emoji) => deps.whatsappClient.sendReaction(chatId, messageId, emoji)
   });

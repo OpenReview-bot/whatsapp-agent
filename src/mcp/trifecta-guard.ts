@@ -114,6 +114,12 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_get_sales_config': { tier: 'read' },
   'whatsapp_get_sales_pipeline': { tier: 'read' },
   'whatsapp_get_status': { tier: 'read' },
+  'whatsapp_get_verification_stats': { tier: 'read' },
+  'whatsapp_get_contact_verification': { tier: 'read' },
+  'whatsapp_list_verification_records': { tier: 'read' },
+  // A live recheck probes the transport and writes the verdict cache; after
+  // untrusted reads it holds for owner approval like other mutations.
+  'whatsapp_recheck_whatsapp_number': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_get_usage_summary': { tier: 'read' },
   'whatsapp_get_webhook_deliveries': { tier: 'read' },
   'whatsapp_get_workspace_stats': { tier: 'read' },

@@ -1,5 +1,6 @@
 import { consultCustomerGrounding, type CustomerGroundingStore } from '../domain/knowledge-grounding';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT, decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
+import { VERIFICATION_DEFAULT_NEGATIVE_TTL_DAYS, VERIFICATION_DEFAULT_POSITIVE_TTL_DAYS } from '../domain/whatsapp-verification';
 import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBlock, injectedRules, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
@@ -144,8 +145,12 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
   outboundOptOutSpikeThreshold: 5,
   outboundDisconnectThreshold: 4,
   outboundLowReplyMinSample: 20,
-  outboundLowReplyRatePercent: 10};
-
+  outboundLowReplyRatePercent: 10,
+  // #493: verification is fail-safe (only a proven not-on-WhatsApp blocks), so it defaults on.
+  whatsappVerificationEnabled: true,
+  whatsappVerificationPositiveTtlDays: VERIFICATION_DEFAULT_POSITIVE_TTL_DAYS,
+  whatsappVerificationNegativeTtlDays: VERIFICATION_DEFAULT_NEGATIVE_TTL_DAYS
+};
 /** #317: an intent with no rule is held as a draft on new installs; saved policies keep their own default. */
 export const DEFAULT_POLICY_CONFIG: PolicyConfig = {
   version: 1,

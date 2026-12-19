@@ -24,6 +24,8 @@ import { isValidReaction } from '../domain/send-ledger';
 import { renderInteractiveSummary, validateInteractivePayload } from '../domain/interactive-message';
 import { SendIntentService } from '../domain/send-intent-service';
 import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from '../domain/outbound-budget';
+import { createWhatsAppVerificationService, type WhatsAppVerificationService } from '../domain/whatsapp-verification';
+import { registerVerificationRoutes } from './verification-routes';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatListFilter, ChatMessage } from '../domain/types';
 import { parsedRulePreview, ruleTextValuesIssue } from '../domain/conditional-rules';
@@ -253,6 +255,8 @@ export interface ApiDependencies {
   rsiOrchestrator?: RsiCycleOrchestrator;
   jepaWorldModel?: JepaWorldModel;
   sendIntents?: SendIntentService;
+  /** #493: shared onWhatsApp verification service; built from the store + transport when absent. */
+  verification?: WhatsAppVerificationService;
   diagnostics?: DiagnosticsCore;
   transportMode?: 'baileys' | 'meta-cloud';
   webhookReplay?: WebhookReplayService;
@@ -353,12 +357,34 @@ export function createApiServer(deps: ApiDependencies): Hono {
     for (const draftId of expired) deps.sse.broadcast('draft_updated', { draftId, status: 'expired' });
   };
 
+  // #493: one verification service for the gate, broadcast preflight,
+  // import preflight, and the operator routes. The runtime passes its
+  // instance; embedded/test use builds one from the store and (on
+  // Baileys) the socket probe. Meta Cloud gets no probe: unsupported,
+  // honestly reported.
+  const verificationProbeClient = deps.transportMode !== 'meta-cloud' ? deps.whatsappClient : undefined;
+  const verification = deps.verification ?? deps.sendIntents?.verificationRef() ?? createWhatsAppVerificationService({
+    store: deps.memoryStore.getWhatsAppVerificationStore(),
+    ...(verificationProbeClient
+      ? { probe: { verifyBatch: (digits: readonly string[]) => verificationProbeClient.verifyOnWhatsApp(digits) } }
+      : {}),
+    getPersona: () => deps.moderatorAgent.getPersona(),
+    hasInboundHistory: (chatId) => deps.memoryStore.hasInboundMessage(chatId),
+    emitCatalog: (emission) => {
+      try {
+        deps.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source: 'baileys' });
+      } catch (err) {
+        logEvent('warn', 'catalog_event_emit_failed', { event: emission.event, error: describeErrorDetail(err) });
+      }
+    },
+  });
   let delivery = deps.sendIntents;
   const interactiveDelivery = () =>
     deps.transportMode === 'meta-cloud' && delivery?.interactiveAvailable ? delivery : undefined;
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,
     diagnostics: deps.diagnostics,
+    verification,
     sendText: (chatId, text, options) => {
       if (!deps.whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
       return deps.whatsappClient.sendMessage(chatId, text, options);
@@ -1005,6 +1031,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
       // #257: number health (budget remaining, warm-up day, pause state)
       // rides the dashboard status the owner already watches.
       outbound: outboundGateFor().health(BAILEYS_ACCOUNT_KEY),
+      // #493: verification cache health where the owner already looks.
+      verification: verification.stats(),
       ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
     });
   });
@@ -2948,6 +2976,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       store: broadcastStore,
       memoryStore: deps.memoryStore,
       composer: new BroadcastComposer(),
+      verification,
       whatsappClient: deps.whatsappClient,
       templateStore: deps.memoryStore.getMetaTemplateStore(),
       voiceSynthesizer: deps.voiceSynthesizer,
@@ -2969,8 +2998,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
       getDelivery,
       idempotency,
       ownerScope,
+      verification,
     });
   }
+
+  // #493: operator surface for onWhatsApp verification (stats, verdicts, recheck).
+  registerVerificationRoutes(app, { verification });
 
   const usageLedger = deps.usageLedger ?? new AiUsageLedger();
   const trafficRadar = deps.trafficRadar ?? new AiTrafficRadar();

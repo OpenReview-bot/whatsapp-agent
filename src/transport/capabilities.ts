@@ -15,8 +15,8 @@ export type TransportFeature =
   | 'interactive'
   | 'call-handling'
   | 'message-edit-awareness'
-  | 'outbound-budget';
-
+  | 'outbound-budget'
+  | 'whatsapp-verification';
 export interface TransportFeatureRow {
   feature: TransportFeature;
   supported: boolean;
@@ -35,7 +35,8 @@ const BAILEYS_FEATURES: TransportFeatureRow[] = [
   { feature: 'interactive', supported: false, reason: 'Native owner reply prompts require Meta Cloud; Baileys sends numbered text' },
   { feature: 'call-handling', supported: true, reason: 'Baileys call events with rejectCall for auto-reject and the call log' },
   { feature: 'message-edit-awareness', supported: true, reason: 'Baileys MESSAGE_EDIT and REVOKE protocol events correct stored history and replan replies' },
-  { feature: 'outbound-budget', supported: true, reason: 'Per-number initiated-send budgets with warm-up, eligibility and auto-pause guard the Baileys number against ban risk' }
+  { feature: 'outbound-budget', supported: true, reason: 'Per-number initiated-send budgets with warm-up, eligibility and auto-pause guard the Baileys number against ban risk' },
+  { feature: 'whatsapp-verification', supported: true, reason: 'Baileys onWhatsApp registration check with positive/negative TTL cache before first send' }
 ];
 
 const META_CLOUD_FEATURES: TransportFeatureRow[] = [
@@ -50,7 +51,8 @@ const META_CLOUD_FEATURES: TransportFeatureRow[] = [
   { feature: 'interactive', supported: true, reason: 'Owner reply buttons and lists for bound direct chats in the 24-hour service window' },
   { feature: 'call-handling', supported: false, reason: 'Meta Cloud integration receives no inbound voice-call webhook and has no call reject control' },
   { feature: 'message-edit-awareness', supported: false, reason: 'Meta Cloud API delivers no edit or delete webhooks for customer messages, so corrections cannot be observed' },
-  { feature: 'outbound-budget', supported: false, reason: 'Meta messaging tiers govern Meta numbers; the Baileys outbound budget records Meta sends but never gates them' }
+  { feature: 'outbound-budget', supported: false, reason: 'Meta messaging tiers govern Meta numbers; the Baileys outbound budget records Meta sends but never gates them' },
+  { feature: 'whatsapp-verification', supported: false, reason: 'Cloud API validates recipients server-side at send time and offers no pre-send registration lookup; no verdict is faked' }
 ];
 
 export type TransportKind = 'baileys' | 'meta-cloud';

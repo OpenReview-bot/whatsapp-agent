@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 11;
+const VERSION = 12;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -26,6 +26,7 @@ const CHAT_LIST_DISCOVERY_SQL = readFileSync(new URL('./migrations/009_chat_list
 
 const MESSAGE_EDIT_DELETE_SQL = readFileSync(new URL('./migrations/009_message_edit_delete.sql', import.meta.url), 'utf8');
 const OUTBOUND_BUDGET_SQL = readFileSync(new URL('./migrations/011_outbound_budget.sql', import.meta.url), 'utf8');
+const WHATSAPP_VERIFICATION_SQL = readFileSync(new URL('./migrations/012_whatsapp_verification.sql', import.meta.url), 'utf8');
 
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
   // The versioned DDL deliberately has no procedural blocks or embedded semicolons.
@@ -49,6 +50,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(MESSAGE_EDIT_DELETE_SQL),
     ...getMigrationStatements(CHAT_LIST_DISCOVERY_SQL),
     ...getMigrationStatements(OUTBOUND_BUDGET_SQL),
+    ...getMigrationStatements(WHATSAPP_VERIFICATION_SQL),
   ];
 }
 
@@ -137,6 +139,12 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(11)) {
       for (const stmt of getMigrationStatements(OUTBOUND_BUDGET_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [11, Date.now()]);
+      applied = true;
+    }
+    // Version 12 adds the onWhatsApp verification cache (issue #493).
+    if (!versions.includes(12)) {
+      for (const stmt of getMigrationStatements(WHATSAPP_VERIFICATION_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [12, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

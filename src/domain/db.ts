@@ -24,6 +24,7 @@ import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
 import { CallLogStore } from './call-log-store';
+import { WhatsAppVerificationStore } from './whatsapp-verification-store';
 import { scrubCredentials } from './learning-memory';
 import { validateReadOnlySql } from './sql-guardrail';
 import {
@@ -506,6 +507,7 @@ export class SqliteStore {
   private idempotencyReceipts: IdempotencyReceiptStore;
   private callLogStore: CallLogStore;
   private outboundBudgetStore: OutboundBudgetStore;
+  private whatsappVerificationStore: WhatsAppVerificationStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
   /** #495: edits/deletes that arrived before their original message (bounded like pendingStatuses). */
   private pendingCorrections = new Map<string, PendingCorrection>();
@@ -540,6 +542,7 @@ export class SqliteStore {
       this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
       this.callLogStore = new CallLogStore(this.db);
       this.outboundBudgetStore = new OutboundBudgetStore(this.db);
+      this.whatsappVerificationStore = new WhatsAppVerificationStore(this.db);
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
       this.db.close();
@@ -2206,6 +2209,19 @@ export class SqliteStore {
   /** #500: durable inbound call log. */
   getCallLogStore(): CallLogStore {
     return this.callLogStore;
+  }
+
+  /** #493: durable onWhatsApp verification cache. */
+  getWhatsAppVerificationStore(): WhatsAppVerificationStore {
+    return this.whatsappVerificationStore;
+  }
+
+  /** #493: whether this chat ever produced a stored inbound message (registration proof). */
+  hasInboundMessage(chatId: string): boolean {
+    const row = this.db.prepare(
+      'SELECT 1 AS found FROM messages WHERE chat_id = ? AND is_from_me = 0 LIMIT 1',
+    ).get(chatId);
+    return row !== null;
   }
 
   /**
