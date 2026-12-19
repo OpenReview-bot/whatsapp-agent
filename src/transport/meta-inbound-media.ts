@@ -15,6 +15,8 @@ export interface MetaInboundMediaDeps {
   limiter?: MediaLimiter;
   /** A webhook retry for a message that is already stored skips the download. */
   alreadyStored?: boolean;
+  /** #504: download image/video/document bytes too (Chatwoot mirror staging). */
+  captureMedia?: boolean;
 }
 
 export interface MetaInboundMediaEvent {
@@ -52,6 +54,26 @@ export async function metaInboundMediaMessage(
   };
   const label = labelFor(event.media);
   if (event.media.kind !== 'audio') {
+    // #504: with capture on, non-audio media downloads under the shared
+    // budget and byte cap; any failure keeps the caption-only message.
+    if (deps.captureMedia && !deps.alreadyStored) {
+      const fetchMedia = async (): Promise<ChatMessage> => {
+        try {
+          const downloaded = await deps.download(event.media.mediaId, MEDIA_LIMITS.maxAudioBytes);
+          if (downloaded.bytes.length === 0) return { ...base, ...label };
+          return {
+            ...base, ...label,
+            mediaBuffer: downloaded.bytes,
+            mediaMimeType: event.media.mimeType ?? downloaded.mimeType ?? 'application/octet-stream',
+            mediaFileName: event.media.fileName ?? event.media.kind,
+          };
+        } catch {
+          return { ...base, ...label };
+        }
+      };
+      const message = deps.limiter ? await deps.limiter.run(fetchMedia).catch(() => ({ ...base, ...label })) : await fetchMedia();
+      return { message };
+    }
     return { message: { ...base, ...label } };
   }
   if (deps.alreadyStored) {
@@ -72,7 +94,7 @@ export async function metaInboundMediaMessage(
     const mimeType = event.media.mimeType ?? downloaded.mimeType ?? DEFAULT_AUDIO_MIME;
     if (!deps.transcriber || downloaded.bytes.length === 0) {
       return {
-        message: { ...base, type: 'audio', text: VOICE_LABEL, mediaBuffer: downloaded.bytes },
+        message: { ...base, type: 'audio', text: VOICE_LABEL, mediaBuffer: downloaded.bytes, mediaMimeType: mimeType, mediaFileName: 'voice-note.ogg' },
         audio: 'not_transcribed'
       };
     }
@@ -82,13 +104,14 @@ export async function metaInboundMediaMessage(
       return {
         message: {
           ...base, type: 'audio', text, mediaBuffer: downloaded.bytes,
+          mediaMimeType: mimeType, mediaFileName: 'voice-note.ogg',
           ...(transcription ? { transcription } : {})
         },
         audio: transcription ? 'transcribed' : 'not_transcribed'
       };
     } catch {
       return {
-        message: { ...base, type: 'audio', text: VOICE_LABEL, mediaBuffer: downloaded.bytes },
+        message: { ...base, type: 'audio', text: VOICE_LABEL, mediaBuffer: downloaded.bytes, mediaMimeType: mimeType, mediaFileName: 'voice-note.ogg' },
         audio: 'not_transcribed'
       };
     }

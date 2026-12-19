@@ -239,7 +239,7 @@ function decodeLifecycleEvent(value: unknown): ConversationLifecycleEvent {
     fromStatus: parseConversationStatus(row.from_status),
     toStatus: parseConversationStatus(row.to_status),
     assignee: optionalText(row, 'assignee'),
-    actor: actor === 'owner' || actor === 'inbound' || actor === 'agent' ? actor : 'system',
+    actor: actor === 'owner' || actor === 'inbound' || actor === 'agent' || actor === 'helpdesk' ? actor : 'system',
     createdAt: numberColumn(row, 'created_at')
   };
 }

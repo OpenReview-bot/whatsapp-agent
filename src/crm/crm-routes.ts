@@ -164,6 +164,15 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         { source: deps.labelSource, crmStore, knownChats },
         dryRun ? { dryRun: true } : {}
       );
+      // #504: reconciled tag changes reach catalog subscribers like every
+      // other tag write, so label sync (Chatwoot) sees them.
+      if (!dryRun) {
+        for (const chatId of result.associatedChatIds) {
+          void crmStore.dispatchWebhookEvent('contact.tagged', {
+            chatId, tags: crmStore.getContactTags(chatId).map((t) => t.name),
+          });
+        }
+      }
       return c.json(result);
     } catch (error) {
       if (error instanceof LabelSourceUnavailableError) return c.json({ error: error.message }, 503);
@@ -457,8 +466,16 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     if (!Array.isArray(body?.tags) || !body.tags.every((t: unknown) => typeof t === 'string')) {
       return c.json({ error: 'tags must be an array of strings' }, 400);
     }
+    const before = crmStore.getContactTags(chatId).map((t) => t.name);
     const tags = crmStore.setContactTags(chatId, body.tags);
-    void crmStore.dispatchWebhookEvent('contact.tagged', { chatId, tags: tags.map((t) => t.name) });
+    const after = tags.map((t) => t.name);
+    void crmStore.dispatchWebhookEvent('contact.tagged', { chatId, tags: after });
+    // #504: removals inside a set-replace are untagged events, so label
+    // sync consumers can shrink the remote set.
+    const removed = before.filter((name) => !after.includes(name));
+    if (removed.length > 0) {
+      void crmStore.dispatchWebhookEvent('contact.untagged', { chatId, tag: removed[0], tags: after });
+    }
     return c.json({ tags });
   });
 
@@ -486,8 +503,13 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
 
   app.delete('/api/crm/contacts/:chatId/tags/:tagId', (c) => {
     const chatId = decodeURIComponent(c.req.param('chatId'));
+    const tag = crmStore.getContactTags(chatId).find((t) => t.id === c.req.param('tagId'));
     const removed = crmStore.removeTagFromContact(chatId, c.req.param('tagId'));
     if (!removed) return c.json({ error: 'Contact tag not found' }, 404);
+    // #504: tag removal reaches catalog subscribers (label sync shrinks).
+    void crmStore.dispatchWebhookEvent('contact.untagged', {
+      chatId, tag: tag?.name, tags: crmStore.getContactTags(chatId).map((t) => t.name),
+    });
     return c.json({ removed: true });
   });
 

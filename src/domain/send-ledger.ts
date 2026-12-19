@@ -1,4 +1,4 @@
-import { decodeStickerBase64 } from '../agent/media-bounds';
+import { decodeImageBase64, decodeStickerBase64 } from '../agent/media-bounds';
 import { isRecord } from './sqlite-values';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
@@ -66,6 +66,8 @@ export interface SendIntentInput {
   stickerBase64?: string;
   /** #464: public https image URL for 'image' intents; text carries the caption. */
   mediaUrl?: string;
+  /** #504: pre-fetched image bytes (canonical base64) for 'image' intents; mutually exclusive with mediaUrl. */
+  imageBase64?: string;
   replyToMessageId?: string;
   /** Internal admission boundary for an automated reply batch. Not supplied by API handlers. */
   answeredIngress?: number;
@@ -244,6 +246,8 @@ const payloadHash = (input: SendIntentInput): string => {
   }
   if (input.actionKind === 'sticker') parts.push(input.stickerBase64);
   if (input.actionKind === 'image') parts.push(input.mediaUrl ?? null);
+  // #504: bytes-carrying image intents hash their content digest; URL intents keep the historical hash shape.
+  if (input.actionKind === 'image' && input.imageBase64) parts.push(createHash('sha256').update(input.imageBase64).digest('hex'));
   if (input.actionKind === 'interactive') {
     const validated = validateInteractivePayload(input.interactive);
     parts.push(validated.ok ? validated.value : null, input.transportAccountId ?? null);
@@ -405,7 +409,7 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds } = data;
+    const { text, stickerBase64, mediaUrl, imageBase64, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds } = data;
     // #459: the prompt stamp is audit metadata; a malformed one invalidates the payload
     // rather than silently dropping the audit trail.
     const promptStampInvalid =
@@ -437,7 +441,11 @@ export class SendLedger {
         (stickerBase64 !== undefined && typeof stickerBase64 !== 'string') ||
         stickerInvalid || invalidInteractive ||
         reactionInvalid ||
-        (actionKind === 'image' ? (payloadRedactedAt === undefined ? !isValidImageMediaUrl(mediaUrl) : mediaUrl !== undefined) : mediaUrl !== undefined) ||
+        (actionKind === 'image'
+          ? (payloadRedactedAt === undefined
+            ? !((isValidImageMediaUrl(mediaUrl) && imageBase64 === undefined) || (mediaUrl === undefined && decodeImageBase64(imageBase64) !== null))
+            : mediaUrl !== undefined || imageBase64 !== undefined)
+          : mediaUrl !== undefined || imageBase64 !== undefined) ||
         (answeredIngress !== undefined && (sourceKind !== 'autopilot' || actionKind !== 'text' ||
           typeof answeredIngress !== 'number' || !Number.isSafeInteger(answeredIngress) || answeredIngress < 1)) ||
         (replyToMessageId !== undefined && typeof replyToMessageId !== 'string') ||
@@ -461,6 +469,7 @@ export class SendLedger {
       actionKind,
       chatId: readText(row, 'chat_id'),
       text, stickerBase64, mediaUrl: typeof mediaUrl === 'string' ? mediaUrl : undefined,
+      imageBase64: typeof imageBase64 === 'string' ? imageBase64 : undefined,
       replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility,
       ...(validatedInteractive?.ok && typeof transportAccountId === 'string'
         ? { interactive: validatedInteractive.value, transportAccountId } : {}),
@@ -601,7 +610,10 @@ export class SendLedger {
     if (input.actionKind === 'sticker' ? (input.sourceKind !== 'ui' || !decodeStickerBase64(input.stickerBase64)) : input.stickerBase64 !== undefined) {
       throw new Error('Invalid sticker intent payload');
     }
-    if (input.actionKind === 'image' ? !isValidImageMediaUrl(input.mediaUrl) : input.mediaUrl !== undefined) {
+    if (input.actionKind === 'image'
+      ? !((isValidImageMediaUrl(input.mediaUrl) && input.imageBase64 === undefined)
+        || (input.mediaUrl === undefined && decodeImageBase64(input.imageBase64) !== null))
+      : input.mediaUrl !== undefined || input.imageBase64 !== undefined) {
       throw new Error('Invalid image intent payload');
     }
     if (input.recipientBinding && (input.recipientBinding.jid !== input.chatId ||
@@ -641,7 +653,7 @@ export class SendLedger {
       id, input.sourceKind, input.sourceId, input.sourceRevision, input.parentIntentId ?? null, input.actionKind,
       input.chatId, payloadHash(input),
       JSON.stringify({
-        text: input.text, stickerBase64: input.stickerBase64, mediaUrl: input.mediaUrl, replyToMessageId: input.replyToMessageId,
+        text: input.text, stickerBase64: input.stickerBase64, mediaUrl: input.mediaUrl, imageBase64: input.imageBase64, replyToMessageId: input.replyToMessageId,
         simulatedDelayMs: input.simulatedDelayMs,
         answeredIngress: input.answeredIngress,
         recipientBinding: input.recipientBinding,

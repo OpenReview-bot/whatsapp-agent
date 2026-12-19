@@ -469,7 +469,8 @@ export interface GuardedSenderRequest {
   isIpLiteral: boolean;
   method: string;
   headers: Record<string, string>;
-  body?: string;
+  /** #504: binary bodies (multipart uploads) ride the same pinned sender. */
+  body?: string | Uint8Array;
   signal: AbortSignal;
 }
 
@@ -501,7 +502,7 @@ function pinnedAttempt(req: GuardedSenderRequest, address: string): Promise<Guar
   const isHttps = parsed.protocol === 'https:';
   const port = parsed.port ? Number(parsed.port) : isHttps ? 443 : 80;
   const headers: Record<string, string> = { ...req.headers, Host: parsed.host };
-  if (req.body !== undefined) headers['Content-Length'] = String(Buffer.byteLength(req.body));
+  if (req.body !== undefined) headers['Content-Length'] = String(typeof req.body === 'string' ? Buffer.byteLength(req.body) : req.body.byteLength);
 
   return new Promise<GuardedSenderResponse>((resolve, reject) => {
     const requestFn = isHttps ? httpsRequest : httpRequest;
@@ -589,7 +590,9 @@ export function fetchSender(fetchImpl: typeof fetch): GuardedSender {
     const res = await fetchImpl(req.url, {
       method: req.method,
       headers: req.headers,
-      body: req.body,
+      // Uint8Array<ArrayBufferLike> is not a BodyInit in the lib types; a
+      // fresh copy is Uint8Array<ArrayBuffer>, which is.
+      body: req.body instanceof Uint8Array ? Uint8Array.from(req.body) : req.body,
       redirect: 'manual',
       signal: req.signal,
     });
@@ -684,7 +687,7 @@ async function awaitWithAbort<T>(pending: Promise<T>, signal: AbortSignal): Prom
  */
 export async function guardedFetch(
   rawUrl: string,
-  init: { method?: string; headers?: Record<string, string>; body?: string } = {},
+  init: { method?: string; headers?: Record<string, string>; body?: string | Uint8Array } = {},
   options: GuardedFetchOptions,
 ): Promise<GuardedFetchResult> {
   const method = (init.method ?? 'GET').toUpperCase();

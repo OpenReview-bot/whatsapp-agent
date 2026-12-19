@@ -48,13 +48,13 @@ export const EVENT_CATALOG = [
   {
     name: 'message.received', version: 1, sources: ['baileys', 'meta-cloud'],
     description: 'A live inbound customer message was persisted.',
-    fields: [chat, { ...messageIdField, required: false }, { name: 'text', type: 'string' }, { name: 'messageType', type: 'string' }, { name: 'timestamp', type: 'number' }],
+    fields: [chat, { ...messageIdField, required: false }, { name: 'text', type: 'string' }, { name: 'messageType', type: 'string' }, { name: 'timestamp', type: 'number' }, { name: 'mediaKind', type: 'string' }, { name: 'mediaMimeType', type: 'string' }, { name: 'mediaFileName', type: 'string' }],
     sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'wamid.sample', text: 'Hello', messageType: 'text', timestamp: 1700000000000 },
   },
   {
     name: 'message.sent', version: 1, sources: ['crm', 'baileys', 'meta-cloud'],
     description: 'An outbound message was dispatched through the send ledger.',
-    fields: [chat, { name: 'text', type: 'string' }, { name: 'status', type: 'string' }, { name: 'messageId', type: 'string' }, { name: 'sourceKind', type: 'string' }, { name: 'sourceId', type: 'string' }],
+    fields: [chat, { name: 'text', type: 'string' }, { name: 'status', type: 'string' }, { name: 'messageId', type: 'string' }, { name: 'sourceKind', type: 'string' }, { name: 'sourceId', type: 'string' }, { name: 'actionKind', type: 'string' }, { name: 'mediaUrl', type: 'string' }],
     sample: { chatId: '201001234567@s.whatsapp.net', text: 'Thanks for reaching out', status: 'sent' },
   },
   {
@@ -74,6 +74,14 @@ export const EVENT_CATALOG = [
     description: 'A tag was applied to a contact.',
     fields: [chat, { name: 'tag', type: 'string' }, { name: 'tags', type: 'array' }],
     sample: { chatId: '201001234567@s.whatsapp.net', tag: 'vip' },
+  },
+  {
+    // #504: tag removal is a first-class event so label sync (Chatwoot) can
+    // shrink the remote set; `tags` carries the full set after removal.
+    name: 'contact.untagged', version: 1, sources: ['crm'],
+    description: 'A tag was removed from a contact.',
+    fields: [chat, { name: 'tag', type: 'string' }, { name: 'tags', type: 'array' }],
+    sample: { chatId: '201001234567@s.whatsapp.net', tag: 'vip', tags: [] },
   },
   {
     name: 'automation.triggered', version: 1, sources: ['crm'],
@@ -444,6 +452,9 @@ export function mapMessageSent(input: {
   messageId?: string;
   sourceKind: string;
   sourceId: string;
+  /** #504 depth: media descriptor so mirrors can fetch the same image. */
+  actionKind?: string;
+  mediaUrl?: string;
 }): CatalogEmission {
   return {
     event: 'message.sent',
@@ -451,6 +462,8 @@ export function mapMessageSent(input: {
       chatId: input.chatId, text: input.text, status: input.status,
       ...(input.messageId ? { messageId: input.messageId } : {}),
       sourceKind: input.sourceKind, sourceId: input.sourceId,
+      ...(input.actionKind ? { actionKind: input.actionKind } : {}),
+      ...(input.mediaUrl ? { mediaUrl: input.mediaUrl } : {}),
     },
   };
 }

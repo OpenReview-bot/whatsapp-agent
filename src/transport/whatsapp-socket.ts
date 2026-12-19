@@ -211,6 +211,12 @@ export type WhatsAppSocketOptions = {
    * transfer. Production default preserves Baileys downloadMediaMessage behavior. */
   mediaDownloader?: (message: WAMessage) => Promise<Readable>;
   /**
+   * #504: when true, image/video/document bytes are downloaded (bounded)
+   * and attached to the ChatMessage for the Chatwoot mirror staging.
+   * Absent/false preserves caption-only parsing — no extra downloads.
+   */
+  mediaCaptureEnabled?: () => boolean;
+  /**
    * #494: resolved egress proxy for socket + media egress. `invalid`
    * refuses every start (fail-closed: never a silent direct fallback);
    * `none`/absent preserves direct egress.
@@ -421,6 +427,7 @@ export class WhatsAppSocketClient {
   private readonly versionProvider: () => Promise<{ version: [number, number, number] }>;
   private readonly reconnectDelays: { baseMs: number; maxMs: number };
   private readonly mediaDownloader: (message: WAMessage) => Promise<Readable>;
+  private readonly mediaCaptureEnabled?: () => boolean;
   // #494: one agent for the client's life — reconnects and watchdog
   // recycles reuse it, so proxied egress cannot lapse between generations.
   private readonly resolveLinkPreview?: (text: string) => Promise<LinkPreviewOutcome>;
@@ -431,6 +438,7 @@ export class WhatsAppSocketClient {
   constructor(options: WhatsAppSocketOptions = {}) {
     this.sessionDir = options.sessionDir ?? resolveDataPath(DATA_DIRECTORIES.session.dir);
     this.audioTranscriber = options.audioTranscriber;
+    this.mediaCaptureEnabled = options.mediaCaptureEnabled;
     this.onStateChange = options.onStateChange;
     this.onMessageCallback = options.onMessage;
     this.onTeamProviderMessage = options.onTeamProviderMessage;
@@ -1399,6 +1407,20 @@ export class WhatsAppSocketClient {
     let text = '';
     let transcription: string | undefined = undefined;
     let audioBuffer: Buffer | undefined = undefined;
+    // #504: non-audio media bytes, captured only when a consumer (the
+    // Chatwoot mirror) asked for them; bounded like audio (WA-017).
+    let capturedMedia: { bytes: Buffer; mimeType: string; fileName: string } | undefined;
+    const captureMedia = async (mimeType: string, fileName: string): Promise<void> => {
+      if (!this.sock || this.mediaCaptureEnabled?.() !== true) return;
+      try {
+        const stream = await this.mediaDownloader(raw);
+        const bytes = await readStreamWithCap(stream, 16 * 1024 * 1024);
+        if (bytes.length > 0) capturedMedia = { bytes, mimeType, fileName };
+      } catch {
+        // The message still persists caption-only; the mirror notes the gap.
+        logEvent('warn', 'whatsapp_media_capture_failed', { kind: type });
+      }
+    };
 
     if (message.conversation) {
       text = message.conversation;
@@ -1441,14 +1463,17 @@ export class WhatsAppSocketClient {
     } else if (message.imageMessage) {
       type = 'image';
       text = message.imageMessage.caption ? `📷 ${message.imageMessage.caption}` : '📷 [صورة]';
+      await captureMedia(message.imageMessage.mimetype || 'image/jpeg', 'image');
     } else if (message.videoMessage) {
       type = 'video';
       text = message.videoMessage.caption ? `🎥 ${message.videoMessage.caption}` : '🎥 [فيديو]';
+      await captureMedia(message.videoMessage.mimetype || 'video/mp4', 'video');
     } else if (message.documentMessage) {
       type = 'document';
       text = message.documentMessage.caption
         ? `📄 ${message.documentMessage.caption}`
         : `📄 [ملف: ${message.documentMessage.fileName || 'مستند'}]`;
+      await captureMedia(message.documentMessage.mimetype || 'application/octet-stream', message.documentMessage.fileName || 'document');
     }
 
     // Do NOT generate phantom bubbles for empty / unsupported messages
@@ -1522,7 +1547,9 @@ export class WhatsAppSocketClient {
       isFromMe,
       type,
       transcription,
-      mediaBuffer: audioBuffer,
+      mediaBuffer: audioBuffer ?? capturedMedia?.bytes,
+      ...(capturedMedia ? { mediaMimeType: capturedMedia.mimeType, mediaFileName: capturedMedia.fileName } : {}),
+      ...(audioBuffer ? { mediaMimeType: message.audioMessage?.mimetype || 'audio/ogg; codecs=opus', mediaFileName: 'voice-note.ogg' } : {}),
       replyToId: replyToId || undefined,
       quotedMessage,
       ...(mentionsMe ? { mentionsMe } : {}),

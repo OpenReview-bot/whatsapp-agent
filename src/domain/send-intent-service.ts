@@ -1,6 +1,6 @@
 import { interactiveChoices, renderInteractiveFallbackText, renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
 import { mapInteractivePromptSent, mapMessageSent, type CatalogSource } from './event-catalog';
-import { decodeStickerBase64 } from '../agent/media-bounds';
+import { decodeImageBase64, decodeStickerBase64, sniffImageMime } from '../agent/media-bounds';
 import { randomUUID } from 'node:crypto';
 import type { TeamDeliveryVerifier } from '../agent/team-coordinator/delivery';
 import type { MemoryStore } from './memory-store';
@@ -185,7 +185,10 @@ export class SendIntentService {
   }
 
   async sendImage(input: SendIntentInput): Promise<SendResult> {
-    if (input.actionKind !== 'image' || input.sourceKind === 'team' || !this.options.prepareImage || !this.options.sendImage) {
+    // #504: bytes-carrying intents (imageBase64) skip the URL fetch entirely;
+    // URL intents still require the guarded prepareImage fetch.
+    const bytesCarried = input.imageBase64 !== undefined && decodeImageBase64(input.imageBase64) !== null;
+    if (input.actionKind !== 'image' || input.sourceKind === 'team' || !this.options.sendImage || (!bytesCarried && !this.options.prepareImage)) {
       throw new Error('Image delivery requires an image intent and a transport that sends images');
     }
     this.requireAutopilotMode(input);
@@ -325,6 +328,8 @@ export class SendIntentService {
         messageId: accepted.nativeMessageId,
         sourceKind: accepted.sourceKind,
         sourceId: accepted.sourceId,
+        actionKind: accepted.actionKind,
+        ...(accepted.actionKind === 'image' && accepted.mediaUrl ? { mediaUrl: accepted.mediaUrl } : {}),
       });
       this.options.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source });
     } catch (err) {
@@ -602,10 +607,21 @@ export class SendIntentService {
         });
       } else if (intent.actionKind === 'image') {
         // The guarded fetch finishes before the WhatsApp call starts, like voice synthesis.
-        if (!this.options.prepareImage || !this.options.sendImage || !intent.mediaUrl) {
+        // #504: a bytes-carrying intent decodes its validated payload instead of fetching.
+        if (!this.options.sendImage) {
           throw new Error('Image adapter is not configured');
         }
-        const prepared = await this.options.prepareImage(intent.mediaUrl, intent.chatId);
+        const carried = intent.imageBase64 !== undefined ? decodeImageBase64(intent.imageBase64) : null;
+        if (intent.imageBase64 !== undefined && !carried) throw new Error('Image payload failed validation');
+        let prepared: PreparedImage;
+        if (carried) {
+          prepared = { bytes: carried, mimetype: `image/${sniffImageMime(carried) ?? 'png'}` };
+        } else {
+          const prepare = this.options.prepareImage;
+          const mediaUrl = intent.mediaUrl;
+          if (!prepare || !mediaUrl) throw new Error('Image adapter is not configured');
+          prepared = await prepare(mediaUrl, intent.chatId);
+        }
         const destination = this.destinationFor(intent);
         if (!this.fenceNetworkStart(intent.id, attempt.id)) {
           return this.result(this.requireIntent(intent.id));
@@ -914,6 +930,7 @@ export class SendIntentService {
       text: original.text,
       stickerBase64: original.stickerBase64,
       mediaUrl: original.mediaUrl,
+      imageBase64: original.imageBase64,
       replyToMessageId: original.replyToMessageId,
       policyRevision: original.policyRevision,
       recipientBinding: original.recipientBinding
