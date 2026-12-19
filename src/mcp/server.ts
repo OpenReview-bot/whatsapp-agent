@@ -6,6 +6,9 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { SendIntentService } from '../domain/send-intent-service';
 import { validateInteractivePayload } from '../domain/interactive-message';
+import {
+  renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLocationPayload,
+} from '../domain/location-contact-message';
 import { UserMemoryManager } from '../domain/user-memory';
 import { buildTemporalEnvelope, clockTruth } from '../ai/temporal-guard';
 import { isRecord, isStringRecord } from './records';
@@ -169,7 +172,12 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,
     sendText: (chatId, text, options) => deps.whatsappClient.sendMessage(chatId, text, options),
-    sendReaction: (chatId, messageId, emoji) => deps.whatsappClient.sendReaction(chatId, messageId, emoji)
+    sendReaction: (chatId, messageId, emoji) => deps.whatsappClient.sendReaction(chatId, messageId, emoji),
+    // #498: standalone MCP delivery sends location/contact through the
+    // Baileys socket when the transport exposes them; the ledger still owns
+    // rate limits, dedupe and receipts.
+    sendLocation: deps.whatsappClient.sendLocation?.bind(deps.whatsappClient),
+    sendContact: deps.whatsappClient.sendContact?.bind(deps.whatsappClient),
   });
   // #246: tools get the connection only; every send goes through getDelivery and the ledger.
   const connection = deps.whatsappClient;
@@ -568,6 +576,55 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               }
             },
             required: ['chatId', 'interactive']
+          }
+        },
+        {
+          name: 'whatsapp_send_location',
+          description: 'Send a native WhatsApp location pin (latitude -90..90, longitude -180..180, optional name/address) through the send ledger. Works on Baileys and Meta Cloud (Meta requires the 24-hour service window).',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              latitude: { type: 'number', description: 'Latitude between -90 and 90' },
+              longitude: { type: 'number', description: 'Longitude between -180 and 180' },
+              name: { type: 'string', description: 'Optional place name (max 100 chars)' },
+              address: { type: 'string', description: 'Optional street address (max 300 chars)' },
+              replyToMessageId: { type: 'string', description: 'Optional ID of the message to quote/reply to' },
+              mutationId: { type: 'string', description: 'Stable mutation ID for safe retries of this send action' }
+            },
+            required: ['chatId', 'latitude', 'longitude']
+          }
+        },
+        {
+          name: 'whatsapp_send_contact',
+          description: 'Send a native WhatsApp contact card through the send ledger. Only the fields given are exposed on the card; phone numbers are normalized to canonical international form. Works on Baileys and Meta Cloud (Meta requires the 24-hour service window).',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              displayName: { type: 'string', description: 'Formatted name shown on the card (max 100 chars)' },
+              firstName: { type: 'string' },
+              lastName: { type: 'string' },
+              organization: { type: 'string' },
+              title: { type: 'string' },
+              phones: {
+                type: 'array',
+                description: '1-5 phone numbers; each {phone, type?} with type CELL, WORK, HOME, MAIN or OTHER',
+                items: {
+                  type: 'object',
+                  properties: {
+                    phone: { type: 'string' },
+                    type: { type: 'string', enum: ['CELL', 'WORK', 'HOME', 'MAIN', 'OTHER'] }
+                  },
+                  required: ['phone']
+                }
+              },
+              emails: { type: 'array', items: { type: 'string' }, description: 'Up to 3 email addresses' },
+              url: { type: 'string', description: 'Optional https URL without credentials' },
+              replyToMessageId: { type: 'string', description: 'Optional ID of the message to quote/reply to' },
+              mutationId: { type: 'string', description: 'Stable mutation ID for safe retries of this send action' }
+            },
+            required: ['chatId', 'displayName', 'phones']
           }
         },
         {
@@ -1214,6 +1271,82 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               state: result.intent.state,
               messageId: result.intent.nativeMessageId ?? null,
               deliveryMode: result.interactiveDelivery ?? null,
+              needsReconciliation: result.intent.state === 'uncertain'
+            })
+          }]
+        };
+      }
+
+      case 'whatsapp_send_location': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const validated = validateLocationPayload({
+          latitude: args?.latitude, longitude: args?.longitude, name: args?.name, address: args?.address,
+        });
+        if (!validated.ok) {
+          throw new Error(`Invalid location payload: ${validated.errors.map((e) => `${e.field}: ${e.message}`).join('; ')}`);
+        }
+        const replyToMessageId = optionalString(args?.replyToMessageId, 'replyToMessageId') || undefined;
+        const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const result = await getDelivery().sendLocation({
+          sourceKind: 'mcp',
+          sourceId: mutationId,
+          sourceRevision: 1,
+          actionKind: 'location',
+          chatId,
+          text: renderLocationSummary(validated.value),
+          location: validated.value,
+          replyToMessageId,
+          policyRevision: 1
+        });
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              intentId: result.intent.id,
+              state: result.intent.state,
+              messageId: result.intent.nativeMessageId ?? null,
+              needsReconciliation: result.intent.state === 'uncertain'
+            })
+          }]
+        };
+      }
+
+      case 'whatsapp_send_contact': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const validated = validateContactCardPayload({
+          displayName: args?.displayName, firstName: args?.firstName, lastName: args?.lastName,
+          organization: args?.organization, title: args?.title, phones: args?.phones,
+          emails: args?.emails, url: args?.url, address: args?.address,
+        });
+        if (!validated.ok) {
+          throw new Error(`Invalid contact card payload: ${validated.errors.map((e) => `${e.field}: ${e.message}`).join('; ')}`);
+        }
+        const replyToMessageId = optionalString(args?.replyToMessageId, 'replyToMessageId') || undefined;
+        const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const result = await getDelivery().sendContact({
+          sourceKind: 'mcp',
+          sourceId: mutationId,
+          sourceRevision: 1,
+          actionKind: 'contact',
+          chatId,
+          text: renderContactSummary(validated.value),
+          contact: validated.value,
+          replyToMessageId,
+          policyRevision: 1
+        });
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              intentId: result.intent.id,
+              state: result.intent.state,
+              messageId: result.intent.nativeMessageId ?? null,
               needsReconciliation: result.intent.state === 'uncertain'
             })
           }]

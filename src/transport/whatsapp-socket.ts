@@ -24,6 +24,10 @@ import { isRecord } from '../domain/sqlite-values';
 import { isPairedCreds } from './paired-creds';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
+import {
+  buildBaileysContactsContent, buildBaileysLocationContent,
+  type ContactCardPayload, type LocationPayload,
+} from '../domain/location-contact-message';
 import { resolveDataPath } from '../domain/data-dir';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
@@ -1803,6 +1807,67 @@ export class WhatsAppSocketClient {
       quoted ? { quoted } : undefined
     );
 
+    const messageId = sent?.key?.id;
+    if (!messageId) {
+      throw missingMessageIdError();
+    }
+    if (sent.message) this.boundedCacheSet(this.rawMessages, this.quoteKey(targetJid, messageId), sent, WhatsAppSocketClient.MAX_RAW_MESSAGES);
+    return { messageId };
+  }
+
+  /**
+   * #498: sends a native WhatsApp location message (static pin, not live).
+   */
+  async sendLocation(
+    chatId: string,
+    payload: LocationPayload,
+    options: { replyToMessageId?: string } = {}
+  ): Promise<{ messageId: string }> {
+    const socket = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    const targetJid = this.transportJids.get(chatId) || chatId;
+    let quoted: WAMessage | undefined = undefined;
+    if (options.replyToMessageId) {
+      const cached = this.rawMessages.get(this.quoteKey(targetJid, options.replyToMessageId));
+      if (cached && cached.message) {
+        quoted = cached;
+      }
+    }
+    const sent = await socket.sendMessage(
+      targetJid,
+      buildBaileysLocationContent(payload),
+      quoted ? { quoted } : undefined
+    );
+    const messageId = sent?.key?.id;
+    if (!messageId) {
+      throw missingMessageIdError();
+    }
+    if (sent.message) this.boundedCacheSet(this.rawMessages, this.quoteKey(targetJid, messageId), sent, WhatsAppSocketClient.MAX_RAW_MESSAGES);
+    return { messageId };
+  }
+
+  /**
+   * #498: sends a native WhatsApp contact card (vCard built from the
+   * validated, owner-selected fields only).
+   */
+  async sendContact(
+    chatId: string,
+    payload: ContactCardPayload,
+    options: { replyToMessageId?: string } = {}
+  ): Promise<{ messageId: string }> {
+    const socket = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    const targetJid = this.transportJids.get(chatId) || chatId;
+    let quoted: WAMessage | undefined = undefined;
+    if (options.replyToMessageId) {
+      const cached = this.rawMessages.get(this.quoteKey(targetJid, options.replyToMessageId));
+      if (cached && cached.message) {
+        quoted = cached;
+      }
+    }
+    const sent = await socket.sendMessage(
+      targetJid,
+      buildBaileysContactsContent(payload),
+      quoted ? { quoted } : undefined
+    );
     const messageId = sent?.key?.id;
     if (!messageId) {
       throw missingMessageIdError();

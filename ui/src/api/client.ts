@@ -1,4 +1,8 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
+import {
+  validateContactCardPayload, validateLocationPayload,
+  type ContactCardPayload, type LocationPayload,
+} from '../../../src/domain/location-contact-message';
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
 import type { CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
@@ -729,6 +733,32 @@ export const api = {
       body: JSON.stringify({ payload: validated.value })
     });
     return handleResponse(res, 'Failed to send interactive prompt', responseContracts.sendInteractive);
+  },
+
+  /** #498: sends a native location pin through the owner route. */
+  async sendLocation(chatId: string, payload: LocationPayload, mutationId: string) {
+    const validated = validateLocationPayload(payload);
+    if (!validated.ok || !mutationId.trim()) throw new ApiError('Invalid location payload', 400);
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/location`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': mutationId },
+      redirect: 'error',
+      body: JSON.stringify({ location: validated.value })
+    });
+    return handleResponse(res, 'Failed to send location', responseContracts.sendLocationContact);
+  },
+
+  /** #498: sends a native contact card through the owner route. */
+  async sendContact(chatId: string, payload: ContactCardPayload, mutationId: string) {
+    const validated = validateContactCardPayload(payload);
+    if (!validated.ok || !mutationId.trim()) throw new ApiError('Invalid contact card payload', 400);
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/contact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': mutationId },
+      redirect: 'error',
+      body: JSON.stringify({ contact: validated.value })
+    });
+    return handleResponse(res, 'Failed to send contact card', responseContracts.sendLocationContact);
   },
 
   /** #418: sends reply buttons/a list; deliveryMode says native choices vs numbered-text fallback. */

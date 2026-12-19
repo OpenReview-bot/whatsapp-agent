@@ -50,6 +50,7 @@ import { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
 import { validateInteractivePayload } from './domain/interactive-message';
+import { renderContactSummary, renderLocationSummary } from './domain/location-contact-message';
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
@@ -533,6 +534,42 @@ export async function createFableWhatsAppAgent(options: {
                   chatId: targetChatId,
                   text: payload.body,
                   interactive: payload,
+                  policyRevision: moderatorAgent.getPolicy().version
+                });
+                sse.broadcast('chat_updated', { chatId: targetChatId });
+              });
+            },
+            sendLocation: async (targetChatId, payload) => {
+              const sendIntents = deferredServices.sendIntents;
+              if (!sendIntents) return;
+              const replyIdx = ++autoReplyIndex;
+              await rateLimiter.enqueue(targetChatId, async () => {
+                await sendIntents.sendLocation({
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:automation-location:${replyIdx}`,
+                  sourceRevision: 1,
+                  actionKind: 'location',
+                  chatId: targetChatId,
+                  text: renderLocationSummary(payload),
+                  location: payload,
+                  policyRevision: moderatorAgent.getPolicy().version
+                });
+                sse.broadcast('chat_updated', { chatId: targetChatId });
+              });
+            },
+            sendContact: async (targetChatId, payload) => {
+              const sendIntents = deferredServices.sendIntents;
+              if (!sendIntents) return;
+              const replyIdx = ++autoReplyIndex;
+              await rateLimiter.enqueue(targetChatId, async () => {
+                await sendIntents.sendContact({
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:automation-contact:${replyIdx}`,
+                  sourceRevision: 1,
+                  actionKind: 'contact',
+                  chatId: targetChatId,
+                  text: renderContactSummary(payload),
+                  contact: payload,
                   policyRevision: moderatorAgent.getPolicy().version
                 });
                 sse.broadcast('chat_updated', { chatId: targetChatId });
@@ -1691,6 +1728,23 @@ export async function createFableWhatsAppAgent(options: {
     },
     prepareLinkPreview: (text) => linkPreviewResolver.resolve(text),
     sendReaction: sendChatReaction,
+    // #498: location/contact ride both transports; Meta enforces its 24-hour
+    // service window inside the transport, Baileys sends natively.
+    locationContactSource: metaClient ? 'meta-cloud' : 'baileys',
+    sendLocation: (chatId, payload, sendOptions) => {
+      if (!metaClient) {
+        if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
+        return whatsappClient.sendLocation(chatId, payload, sendOptions);
+      }
+      return metaClient.sendLocation({ to: chatId, payload, replyToMessageId: sendOptions?.replyToMessageId, lastInboundAtMs: lastInboundAtMs(chatId) });
+    },
+    sendContact: (chatId, payload, sendOptions) => {
+      if (!metaClient) {
+        if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
+        return whatsappClient.sendContact(chatId, payload, sendOptions);
+      }
+      return metaClient.sendContacts({ to: chatId, payload, replyToMessageId: sendOptions?.replyToMessageId, lastInboundAtMs: lastInboundAtMs(chatId) });
+    },
     sendSticker: transportMode === 'baileys' && whatsappClient
       ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
       : undefined,
@@ -1913,6 +1967,27 @@ export async function createFableWhatsAppAgent(options: {
     sendSticker: transportMode === 'baileys' && whatsappClient
       ? (chatId, bytes) => whatsappClient.sendSticker(chatId, bytes)
       : undefined,
+    // #498: harness location/contact sends go through the send ledger (FL-064).
+    sendLocation: async (chatId, payload) => {
+      const result = await sendIntents.sendLocation({
+        sourceKind: 'mcp', sourceId: `harness-location:${crypto.randomUUID()}`, sourceRevision: 1,
+        actionKind: 'location', chatId, text: renderLocationSummary(payload), location: payload, policyRevision: 1,
+      });
+      if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
+        throw new Error(`Location send did not complete: ${result.intent.state}`);
+      }
+      return result;
+    },
+    sendContact: async (chatId, payload) => {
+      const result = await sendIntents.sendContact({
+        sourceKind: 'mcp', sourceId: `harness-contact:${crypto.randomUUID()}`, sourceRevision: 1,
+        actionKind: 'contact', chatId, text: renderContactSummary(payload), contact: payload, policyRevision: 1,
+      });
+      if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
+        throw new Error(`Contact send did not complete: ${result.intent.state}`);
+      }
+      return result;
+    },
   });
   registerContextHarnessTools(capabilities.registry, brandId || 'default', {
     memoryStore,

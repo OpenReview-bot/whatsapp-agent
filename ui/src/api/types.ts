@@ -1,4 +1,5 @@
 import type { NativeChoiceReceipt } from '../../../src/domain/interactive-message';
+import type { ContactCardPayload, LocationPayload } from '../../../src/domain/location-contact-message';
 
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
 /** #292: when the assistant may speak in a group; absent on groups stored before the rule existed. */
@@ -42,7 +43,7 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isFromMe: boolean;
-  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
+  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call' | 'location' | 'contact';
   mediaUrl?: string;
   transcription?: string;
   replyToId?: string;
@@ -58,6 +59,10 @@ export interface ChatMessage {
   lastAttemptAt?: number;
   nativeMessageId?: string;
   interactive?: InteractivePayload;
+  /** #498: outbound location this message carried. */
+  location?: LocationPayload;
+  /** #498: outbound contact card this message carried. */
+  contact?: ContactCardPayload;
   interactiveSelection?: InteractiveSelection;
   nativeChoice?: NativeChoiceReceipt;
   /** #321: on an outbound reply, the rule trace of the turn that produced it. */

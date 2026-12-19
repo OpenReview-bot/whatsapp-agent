@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { ContactStage } from '../domain/types';
 import { validateInteractivePayload } from '../domain/interactive-message';
+import { validateContactCardPayload, validateLocationPayload } from '../domain/location-contact-message';
 import { extractApiKeyPrefix, generateScopedApiKey, isApiScope, verifyApiKeyHash } from './api-keys';
 import {
   classifyWebhookFailure,
@@ -105,6 +106,12 @@ function decodeActions(raw: string | null | undefined): AutomationAction[] {
       // A stored prompt that no longer validates is dropped, never sent as-is.
       const validated = validateInteractivePayload(item.interactive);
       if (validated.ok) out.push({ type: 'send_interactive', interactive: validated.value });
+    } else if (item.type === 'send_location') {
+      const validated = validateLocationPayload(item.location);
+      if (validated.ok) out.push({ type: 'send_location', location: validated.value });
+    } else if (item.type === 'send_contact') {
+      const validated = validateContactCardPayload(item.contact);
+      if (validated.ok) out.push({ type: 'send_contact', contact: validated.value });
     } else if (item.type === 'add_tag' && typeof item.tagName === 'string') {
       out.push({ type: 'add_tag', tagName: item.tagName });
     } else if (item.type === 'set_stage') {

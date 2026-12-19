@@ -50,10 +50,24 @@ function sanitizeCallingCode(raw: string | undefined): string | undefined {
   return digits;
 }
 
+/**
+ * The phone machinery is isomorphic: the dashboard imports these validators
+ * in the browser, where `process` does not exist. Read the env override
+ * through globalThis so the same module runs unchanged on both sides.
+ */
+function defaultCallingCodeFromEnv(): string | undefined {
+  const proc: unknown = Reflect.get(globalThis, 'process');
+  if (typeof proc !== 'object' || proc === null) return undefined;
+  const env: unknown = Reflect.get(proc, 'env');
+  if (typeof env !== 'object' || env === null) return undefined;
+  const raw: unknown = Reflect.get(env, 'WHATSAPP_DEFAULT_CALLING_CODE');
+  return typeof raw === 'string' ? raw : undefined;
+}
+
 export function resolveDefaultCallingCode(options?: PhoneNormalizeOptions): string {
   return (
     sanitizeCallingCode(options?.defaultCallingCode) ??
-    sanitizeCallingCode(process.env.WHATSAPP_DEFAULT_CALLING_CODE) ??
+    sanitizeCallingCode(defaultCallingCodeFromEnv()) ??
     FALLBACK_CALLING_CODE
   );
 }

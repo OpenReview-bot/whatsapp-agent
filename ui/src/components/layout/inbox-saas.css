@@ -212,6 +212,61 @@
 }
 .saas-shell .wa-interactive-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .saas-shell .wa-interactive-composer p { margin-block: 8px 0; color: var(--fy-readable-muted); }
+.saas-shell .wa-location-contact-composer {
+  background: var(--card);
+  border-block-start: 1px solid var(--border);
+  padding: 0 clamp(12px, 2vw, 24px) 8px;
+}
+.saas-shell .wa-location-contact-composer summary {
+  cursor: pointer;
+  min-block-size: 44px;
+  padding-block: 12px;
+}
+.saas-shell .wa-location-contact-composer form {
+  max-block-size: min(36vh, 288px);
+  overflow: auto;
+}
+.saas-shell .wa-location-contact-composer fieldset,
+.saas-shell .wa-location-contact-phone {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.saas-shell .wa-location-contact-composer fieldset {
+  margin: 0;
+  padding: 8px 4px;
+  border: 0;
+}
+.saas-shell .wa-location-contact-composer legend { font-size: 14px; }
+.saas-shell .wa-location-contact-composer input,
+.saas-shell .wa-location-contact-composer select,
+.saas-shell .wa-location-contact-actions button {
+  min-block-size: 44px;
+  min-inline-size: 0;
+  padding: 8px 12px;
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--fy-field-border);
+  border-radius: 8px;
+}
+.saas-shell .wa-location-contact-composer :focus-visible {
+  outline: 2px solid var(--fy-700);
+  outline-offset: 1px;
+}
+.saas-shell .wa-location-contact-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.saas-shell .wa-location-contact-composer p { margin-block: 8px 0; color: var(--fy-readable-muted); }
+.saas-shell .wa-location-note,
+.saas-shell .wa-contact-note {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.saas-shell .wa-location-note > div,
+.saas-shell .wa-contact-note > div {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
 .saas-shell .wa-composer-row {
   max-inline-size: 912px;
   margin-inline: auto;

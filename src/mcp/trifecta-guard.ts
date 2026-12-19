@@ -170,7 +170,9 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_search_chat_memory': { tier: 'read' },
   'whatsapp_search_enterprise_memory': { tier: 'read' },
   'whatsapp_search_learning_harness': { tier: 'read' },
+  'whatsapp_send_contact': { tier: 'exfil' },
   'whatsapp_send_interactive': { tier: 'exfil' },
+  'whatsapp_send_location': { tier: 'exfil' },
   'whatsapp_send_message': { tier: 'exfil' },
   'whatsapp_send_poll': { tier: 'exfil' },
   'whatsapp_send_reaction': { tier: 'mutate' },
@@ -280,7 +282,9 @@ const SEND_TOOLS = new Set([
   'whatsapp_send_message',
   'whatsapp_send_interactive',
   'whatsapp_chat_initiate',
-  'whatsapp_send_poll'
+  'whatsapp_send_poll',
+  'whatsapp_send_location',
+  'whatsapp_send_contact'
 ]);
 
 function sendPayloadText(args: Record<string, unknown>): string {
@@ -305,6 +309,18 @@ function sendPayloadText(args: Record<string, unknown>): string {
   if (typeof args.question === 'string') parts.push(args.question);
   if (Array.isArray(args.options)) {
     for (const option of args.options) if (typeof option === 'string') parts.push(option);
+  }
+  if (typeof args.name === 'string') parts.push(args.name);
+  if (typeof args.address === 'string') parts.push(args.address);
+  if (typeof args.displayName === 'string') parts.push(args.displayName);
+  if (typeof args.org === 'string') parts.push(args.org);
+  if (Array.isArray(args.phones)) {
+    for (const entry of args.phones) {
+      if (isRecord(entry) && typeof entry.phone === 'string') parts.push(entry.phone);
+    }
+  }
+  if (Array.isArray(args.emails)) {
+    for (const entry of args.emails) if (typeof entry === 'string') parts.push(entry);
   }
   return parts.join('\n');
 }
