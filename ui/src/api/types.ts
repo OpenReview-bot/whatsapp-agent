@@ -424,6 +424,13 @@ export interface ModeratorPersona {
   callAutoReject?: boolean;
   callFallbackText?: string;
   callFallbackCooldownMinutes?: number;
+  /** #508: randomized wait before replying, sampled inside [min, max] seconds; 0/0 disables. */
+  replyDelayMinSeconds?: number;
+  replyDelayMaxSeconds?: number;
+  /** #496: hold replies while the customer types (bounded). */
+  presenceAwareTurnTaking?: boolean;
+  /** #331: appear online always, or only while replying. */
+  presenceMode?: 'always_online' | 'online_when_replying';
 }
 
 export interface DisclosurePolicy {
