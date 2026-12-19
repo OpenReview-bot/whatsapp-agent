@@ -1,5 +1,6 @@
 import { interactiveChoices, renderInteractiveFallbackText, renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
 import { mapInteractivePromptSent } from './event-catalog';
+import { commercialClaimGate, type ClaimEvidence } from './commercial-claims';
 import { decodeStickerBase64 } from '../agent/media-bounds';
 import { randomUUID } from 'node:crypto';
 import type { TeamDeliveryVerifier } from '../agent/team-coordinator/delivery';
@@ -32,6 +33,36 @@ export interface SendResult {
   message?: ChatMessage;
   metaError?: MetaErrorExplanation;
   interactiveDelivery?: 'interactive' | 'text_fallback';
+  /** #499: contacts the status branch resolved at network time (accepted status sends). */
+  statusAudienceCount?: number;
+}
+
+/** #499: fresh segment resolution for a status dispatch, at network time. */
+export type StatusAudienceResolution =
+  | { ok: true; jids: string[] }
+  | { ok: false; reason: string };
+
+/** #499: everything the transport needs for one status post. */
+export interface StatusSendRequest {
+  postId: string;
+  kind: 'text' | 'image' | 'video';
+  text: string;
+  media?: PreparedImage;
+  backgroundColor?: string;
+  font?: number;
+  statusJidList: string[];
+}
+
+/**
+ * #499: the outbound-budget seam (#608). Status posts classify as
+ * initiated sends on the Baileys account; until #608 merges the dep is
+ * absent and the branch is a no-op, after it the runtime wires its
+ * check/record here.
+ */
+export interface StatusBudgetRequest {
+  classification: 'initiated';
+  accountId: string;
+  postId: string;
 }
 
 type SendText = (
@@ -136,6 +167,19 @@ export class SendIntentService {
     };
     sendTemplate?: (input: MetaTemplateTransportRequest) => Promise<{ messageId: string }>;
     verifyTemplateEligibility?: (intent: SendIntent, now: number) => Promise<VerifiedTemplateAuthorization>;
+    /**
+     * #499: status dispatch wiring. Absent on Meta Cloud (no Status
+     * endpoint), which makes every status intent fail terminally and
+     * honestly instead of pretending to post.
+     */
+    statusDispatch?: {
+      resolveAudience: (postId: string) => StatusAudienceResolution;
+      prepareMedia?: (mediaUrl: string, kind: 'image' | 'video') => Promise<PreparedImage>;
+      send: (request: StatusSendRequest) => Promise<{ messageId: string }>;
+      checkBudget?: (request: StatusBudgetRequest) => { ok: true } | { ok: false; reason: string };
+      recordBudget?: (request: StatusBudgetRequest) => void;
+      claimEvidence?: () => ClaimEvidence | undefined;
+    };
     verifyTeamDelivery?: TeamDeliveryVerifier;
     recipientDirectory?: Pick<ContactIdentityDirectory, 'bindRecipient' | 'revalidateRecipient'>;
     brandId?: string;
@@ -271,6 +315,27 @@ export class SendIntentService {
       transportAccountId: transport.accountId, policyRevision: 1
     }));
     if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
+  /**
+   * #499: one status post through the ledger. No recipient capture: a
+   * status addresses status@broadcast and its audience resolves fresh
+   * inside dispatch, so there is no single recipient to bind. The
+   * onIntentCreated hook lets the caller record dispatch start against
+   * the durable intent before any network call.
+   */
+  async sendStatus(
+    input: SendIntentInput,
+    onIntentCreated?: (intent: SendIntent) => void,
+  ): Promise<SendResult> {
+    if (input.actionKind !== 'status' || (input.sourceKind !== 'ui' && input.sourceKind !== 'mcp')) {
+      throw new Error('Status delivery requires a ui/mcp status intent');
+    }
+    const ledger = this.options.memoryStore.getSendLedger();
+    const { intent, created } = ledger.createIntentWithStatus(input);
+    if (created) this.observeCreated(intent);
+    onIntentCreated?.(intent);
     return this.dispatch(intent.id);
   }
 
@@ -499,6 +564,7 @@ export class SendIntentService {
     const { intent, attempt } = claimed;
     this.notify(intent);
     let whatsappCallMayHaveStarted = false;
+    let statusAudienceCount: number | undefined;
     try {
       // Voice synthesis is deliberately finished before a WhatsApp network attempt starts.
       let sent: { messageId: string };
@@ -575,6 +641,62 @@ export class SendIntentService {
           template: intent.template,
           eligibility: { optedInAtMs: policy.optedInAtMs, approvedTemplate: true }
         });
+      } else if (intent.actionKind === 'status') {
+        // #499: audience, claim gate, and budget all resolve fresh at
+        // network time, before the fence. Every refusal here is terminal
+        // and pre-network: nothing was sent, and retrying the same post
+        // revision against the same segment/claims/budget cannot pass.
+        const statusDispatch = this.options.statusDispatch;
+        if (!statusDispatch || !intent.status) {
+          const failed = ledger.failAttempt(intent.id, attempt.id, 'status_adapter_unavailable');
+          if (failed) this.notify(failed);
+          return this.result(failed ?? this.requireIntent(intent.id));
+        }
+        const audience = statusDispatch.resolveAudience(intent.sourceId);
+        if (!audience.ok) {
+          const failed = ledger.failAttempt(intent.id, attempt.id, audience.reason);
+          if (failed) this.notify(failed);
+          return this.result(failed ?? this.requireIntent(intent.id));
+        }
+        const gate = commercialClaimGate(intent.text, statusDispatch.claimEvidence?.());
+        if (gate.unverified.length > 0) {
+          const failed = ledger.failAttempt(intent.id, attempt.id, 'commercial_claim_unverified');
+          if (failed) this.notify(failed);
+          return this.result(failed ?? this.requireIntent(intent.id));
+        }
+        const budgetRequest: StatusBudgetRequest = {
+          classification: 'initiated', accountId: 'baileys:default', postId: intent.sourceId,
+        };
+        const budget = statusDispatch.checkBudget?.(budgetRequest);
+        if (budget && !budget.ok) {
+          const failed = ledger.failAttempt(intent.id, attempt.id, budget.reason);
+          if (failed) this.notify(failed);
+          return this.result(failed ?? this.requireIntent(intent.id));
+        }
+        // Media bytes are fetched under the SSRF guard before the fence,
+        // like image sends; a fetch failure is a bounded pre-send retry.
+        let media: PreparedImage | undefined;
+        if (intent.status.kind !== 'text') {
+          if (!statusDispatch.prepareMedia || !intent.status.mediaUrl) {
+            throw new Error('Status media adapter is not configured');
+          }
+          media = await statusDispatch.prepareMedia(intent.status.mediaUrl, intent.status.kind);
+        }
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) {
+          return this.result(this.requireIntent(intent.id));
+        }
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        sent = await statusDispatch.send({
+          postId: intent.sourceId,
+          kind: intent.status.kind,
+          text: intent.text,
+          ...(media ? { media } : {}),
+          ...(intent.status.backgroundColor !== undefined ? { backgroundColor: intent.status.backgroundColor } : {}),
+          ...(intent.status.font !== undefined ? { font: intent.status.font } : {}),
+          statusJidList: audience.jids,
+        });
+        statusAudienceCount = audience.jids.length;
       } else {
         const inboundId = intent.sourceKind === 'autopilot' && intent.batchId
           ? ledger.batchFirst(intent.id)?.replyToMessageId : undefined;
@@ -612,8 +734,17 @@ export class SendIntentService {
         this.options.memoryStore.addReaction(accepted.chatId, accepted.replyToMessageId, accepted.text);
         this.options.publish?.('message_reaction', { chatId: accepted.chatId, messageId: accepted.replyToMessageId, emoji: accepted.text });
       }
+      if (accepted.actionKind === 'status') {
+        // #608 seam: only a post that actually landed counts against the budget.
+        this.options.statusDispatch?.recordBudget?.({
+          classification: 'initiated', accountId: 'baileys:default', postId: accepted.sourceId,
+        });
+      }
       this.notify(accepted);
-      return this.result(accepted);
+      return {
+        ...this.result(accepted),
+        ...(statusAudienceCount !== undefined ? { statusAudienceCount } : {}),
+      };
     } catch (error) {
       // Only a failure before the WhatsApp call, or an explicit transport error that
       // proves nothing was sent (no socket, or a Meta media upload that failed before
@@ -789,6 +920,9 @@ export class SendIntentService {
       throw new Error('Only uncertain intents can be retried explicitly');
     }
     if (original.actionKind === 'template') throw new Error('Ambiguous template intent cannot be manually replayed');
+    // #499: an uncertain status post reposts through StatusService as a new
+    // post revision, so the post row and its intent never diverge.
+    if (original.actionKind === 'status') throw new Error('Ambiguous status intent reposts through the status service');
     if (!mutationId.trim()) throw new Error('Retry mutation ID required');
     const request: SendIntentInput = {
       sourceKind: 'ui',

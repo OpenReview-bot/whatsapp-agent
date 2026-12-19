@@ -75,6 +75,8 @@ import { UserMemoryManager } from '../domain/user-memory';
 import { handleGitHubWebhook } from './github-webhook';
 import { cleanWorkspaceData } from './workspace-cleaner';
 import { registerBroadcastRoutes } from './broadcast-routes';
+import { registerStatusRoutes } from './status-routes';
+import type { StatusService } from '../agent/status-service';
 import { registerOwnerIdentityReview, type OwnerIdentityReview } from './owner-identity-review';
 import { registerCrmRoutes } from '../crm/crm-routes';
 import { IDEMPOTENCY_RESERVATION_MS, IDEMPOTENCY_TTL_MS, normalizeIdempotencyKey } from '../domain/idempotency-receipts';
@@ -271,6 +273,7 @@ export interface ApiDependencies {
   dataDir?: string;
   mcpClientManager?: McpClientManager;
   broadcastOrchestrator?: BroadcastOrchestrator;
+  statusService?: StatusService;
   ceoSettings?: CeoExecutiveSettingsStore;
   usageLedger?: AiUsageLedger;
   runBrake?: AutonomousRunBrake;
@@ -2829,6 +2832,10 @@ export function createApiServer(deps: ApiDependencies): Hono {
     registerBroadcastRoutes(app, { store: broadcastStore, orchestrator: broadcastOrchestrator });
   }
 
+  if (deps.statusService) {
+    registerStatusRoutes(app, { service: deps.statusService });
+  }
+
   const crmStore = typeof deps.memoryStore?.getCrmStore === 'function'
     ? deps.memoryStore.getCrmStore()
     : undefined;
@@ -2898,6 +2905,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     rsiOrchestrator: deps.rsiOrchestrator,
     jepaWorldModel: deps.jepaWorldModel,
     broadcastOrchestrator: deps.broadcastOrchestrator,
+    statusService: deps.statusService,
     ceoSettings: deps.ceoSettings,
     capabilities: deps.capabilities,
     diagnostics: deps.diagnostics,

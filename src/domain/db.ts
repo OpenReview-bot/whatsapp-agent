@@ -19,6 +19,7 @@ import { ExperienceEvolutionLedger } from './experience-ledger';
 import { MetadataChangeLogBus } from '../agent/mcl-pipeline';
 import { InboundJobLedger, type InboundJob, type InboundMessageOptions } from './inbound-job-ledger';
 import { BroadcastStore } from './broadcast-store';
+import { StatusStore } from './status-store';
 import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
@@ -432,6 +433,7 @@ export class SqliteStore {
   private aspectMemory: AspectMemoryStore;
   private experienceLedger: ExperienceEvolutionLedger;
   private broadcastStore: BroadcastStore;
+  private statusStore: StatusStore;
   private metaTemplateStore: MetaTemplateStore;
   private crmStore: CrmStore;
   private fastDecisionStore: FastDecisionStore;
@@ -463,6 +465,7 @@ export class SqliteStore {
       this.aspectMemory = new AspectMemoryStore(this.db, { mclBus: this.mclBus });
       this.experienceLedger = new ExperienceEvolutionLedger(this.db);
       this.broadcastStore = new BroadcastStore(this.db, options.brandId);
+      this.statusStore = new StatusStore(this.db);
       this.metaTemplateStore = new MetaTemplateStore(this.db);
       this.crmStore = new CrmStore(this.db, options.brandId);
       this.fastDecisionStore = new FastDecisionStore(this.db);
@@ -1653,6 +1656,11 @@ export class SqliteStore {
 
   getBroadcastStore(): BroadcastStore {
     return this.broadcastStore;
+  }
+
+  /** #499: durable WhatsApp Status posts. */
+  getStatusStore(): StatusStore {
+    return this.statusStore;
   }
 
   getMetaTemplateStore(): MetaTemplateStore {

@@ -28,8 +28,34 @@ export interface PersistedSendSummary {
   states: Record<SendIntentState, number>;
   oldestUncertainAgeMs: number;
 }
-export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive';
-const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive'];
+export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive' | 'status';
+const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive', 'status'];
+
+/** #499: the one chat a status intent may address. */
+export const STATUS_BROADCAST_JID = 'status@broadcast';
+
+export interface SendStatusPayload {
+  kind: 'text' | 'image' | 'video';
+  /** Public https media URL for image/video posts; text carries the caption. */
+  mediaUrl?: string;
+  /** Text-status presentation (Baileys): #RRGGBB background and font 0-5. */
+  backgroundColor?: string;
+  font?: number;
+}
+
+export function isValidStatusPayload(value: unknown): value is SendStatusPayload {
+  if (!isRecord(value)) return false;
+  if (value.kind !== 'text' && value.kind !== 'image' && value.kind !== 'video') return false;
+  if (value.kind === 'text') {
+    if (value.mediaUrl !== undefined) return false;
+    if (value.backgroundColor !== undefined &&
+        (typeof value.backgroundColor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(value.backgroundColor))) return false;
+    if (value.font !== undefined &&
+        (typeof value.font !== 'number' || !Number.isInteger(value.font) || value.font < 0 || value.font > 5)) return false;
+    return true;
+  }
+  return isValidImageMediaUrl(value.mediaUrl) && value.backgroundColor === undefined && value.font === undefined;
+}
 const isSendActionKind = (value: unknown): value is SendActionKind => SEND_ACTION_KINDS.some((kind) => kind === value);
 
 /** #329: a reaction carries one emoji (no spaces, Meta's 32-unit limit) and the message it reacts to. */
@@ -74,6 +100,8 @@ export interface SendIntentInput {
   expiresAt?: number;
   recipientBinding?: RecipientBinding;
   interactive?: InteractivePayload;
+  /** #499: status post shape for 'status' intents (chatId status@broadcast). */
+  status?: SendStatusPayload;
   /**
    * #492: marks a text intent that carries a numbered interactive prompt
    * (Baileys fallback), so prompt lifecycle events survive retries/restarts.
@@ -217,6 +245,7 @@ const payloadHash = (input: SendIntentInput): string => {
   }
   if (input.actionKind === 'sticker') parts.push(input.stickerBase64);
   if (input.actionKind === 'image') parts.push(input.mediaUrl ?? null);
+  if (input.actionKind === 'status') parts.push(input.status ?? null);
   if (input.actionKind === 'interactive') {
     const validated = validateInteractivePayload(input.interactive);
     parts.push(validated.ok ? validated.value : null, input.transportAccountId ?? null);
@@ -378,7 +407,7 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId } = data;
+    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, status } = data;
     // #452: a retention-emptied terminal intent keeps its row, hash and state
     // but loses text/sticker/template content. The marker is the only thing
     // that relaxes payload validation, and only in the emptying direction:
@@ -400,10 +429,21 @@ export class SendLedger {
       : stickerBase64 !== undefined;
     const reactionInvalid = actionKind === 'reaction' && payloadRedactedAt === undefined
       && (typeof text !== 'string' || !isValidReaction(text, typeof replyToMessageId === 'string' ? replyToMessageId : undefined));
+    // #499: a status intent addresses status@broadcast only, carries a valid
+    // status payload, and never a recipient binding (the audience resolves
+    // fresh at dispatch; there is no single recipient to bind).
+    const chatIdValue = row.chat_id;
+    const statusInvalid = actionKind === 'status'
+      ? chatIdValue !== STATUS_BROADCAST_JID || recipientBinding !== undefined ||
+        (payloadRedactedAt === undefined
+          ? !isValidStatusPayload(status) ||
+            (status.kind === 'text' && (typeof text !== 'string' || !text.trim()))
+          : status !== undefined)
+      : status !== undefined;
     if (typeof text !== 'string' ||
         (stickerBase64 !== undefined && typeof stickerBase64 !== 'string') ||
         stickerInvalid || invalidInteractive ||
-        reactionInvalid ||
+        reactionInvalid || statusInvalid ||
         (actionKind === 'image' ? (payloadRedactedAt === undefined ? !isValidImageMediaUrl(mediaUrl) : mediaUrl !== undefined) : mediaUrl !== undefined) ||
         (answeredIngress !== undefined && (sourceKind !== 'autopilot' || actionKind !== 'text' ||
           typeof answeredIngress !== 'number' || !Number.isSafeInteger(answeredIngress) || answeredIngress < 1)) ||
@@ -431,6 +471,7 @@ export class SendLedger {
       ...(validatedInteractive?.ok && typeof transportAccountId === 'string'
         ? { interactive: validatedInteractive.value, transportAccountId } : {}),
       ...(isInteractiveFallback(interactiveFallback) ? { interactiveFallback } : {}),
+      ...(isValidStatusPayload(status) ? { status } : {}),
       ...(typeof answeredIngress === 'number' ? { answeredIngress } : {}),
       ...(isTeamSendProvenance(team) ? { team } : {}),
       policyRevision: readNumber(row, 'policy_revision'),
@@ -553,10 +594,18 @@ export class SendLedger {
       if (existing.payloadHash !== payloadHash(input)) throw new SendIntentConflictError();
       return existing;
     }
-    const validJid = /^[0-9A-Za-z._:-]+@(s\.whatsapp\.net|g\.us|lid)$/.test(input.chatId);
-    // An image caption may be empty; every other kind still needs its text.
-    if (!input.sourceId.trim() || (input.actionKind !== 'template' && input.actionKind !== 'image' && !input.text.trim()) || !validJid) {
+    const validJid = /^[0-9A-Za-z._:-]+@(s\.whatsapp\.net|g\.us|lid)$/.test(input.chatId)
+      || input.chatId === STATUS_BROADCAST_JID;
+    // An image caption may be empty; a status caption may too (media posts).
+    const textOptional = input.actionKind === 'template' || input.actionKind === 'image'
+      || (input.actionKind === 'status' && input.status?.kind !== 'text');
+    if (!input.sourceId.trim() || (!textOptional && !input.text.trim()) || !validJid) {
       throw new Error('Invalid send intent identity, recipient, or text');
+    }
+    if (input.actionKind === 'status'
+      ? input.chatId !== STATUS_BROADCAST_JID || !isValidStatusPayload(input.status) || input.recipientBinding !== undefined
+      : input.status !== undefined || input.chatId === STATUS_BROADCAST_JID) {
+      throw new Error('Invalid status intent payload');
     }
     if (!isSendActionKind(input.actionKind)) throw new Error('Unsupported send action');
     if (input.actionKind === 'reaction' && !isValidReaction(input.text, input.replyToMessageId)) {
@@ -610,6 +659,7 @@ export class SendLedger {
         answeredIngress: input.answeredIngress,
         recipientBinding: input.recipientBinding,
         ...(interactiveResult?.ok ? { interactive: interactiveResult.value, transportAccountId: input.transportAccountId } : {}),
+        ...(input.actionKind === 'status' ? { status: input.status } : {}),
         ...(input.interactiveFallback ? { interactiveFallback: input.interactiveFallback } : {}),
         template: input.template,
         templateEligibility: input.templateEligibility,

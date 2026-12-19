@@ -25,6 +25,7 @@ import { ProactiveCoordinator } from './agent/proactive-coordinator';
 import { BroadcastComposer } from './agent/broadcast-composer';
 import { BroadcastOrchestrator } from './agent/broadcast-orchestrator';
 import { registerBroadcastTools } from './agent/broadcast-tools';
+import { registerStatusTools } from './agent/status-tools';
 import { registerOperationalHarnessTools } from './agent/harness-tools';
 import { registerContextHarnessTools } from './agent/context-harness-tools';
 import type { FollowUpTrigger } from './agent/follow-ups';
@@ -67,7 +68,9 @@ import { MuteWatchdog } from './transport/mute-watchdog';
 import { isWhatsAppServiceChat } from './transport/service-chats';
 import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent, type MetaCloudDeliverySource } from './transport/meta-cloud-api';
 import { metaInboundMediaMessage } from './transport/meta-inbound-media';
-import { fetchGuardedImage, sharedMediaLimiter } from './agent/media-bounds';
+import { fetchGuardedImage, fetchGuardedStatusVideo, sharedMediaLimiter } from './agent/media-bounds';
+import { StatusService } from './agent/status-service';
+import { supportsFeature, transportCapabilities } from './transport/capabilities';
 import { registerMetaCloudWebhookRoutes } from './server/meta-cloud-routes';
 import { ContactIdentityDirectory } from './identity/contact-directory';
 import { createDefaultFunnelEngine } from './funnel/default-engine';
@@ -355,6 +358,7 @@ export async function createFableWhatsAppAgent(options: {
     sendIntents?: SendIntentService;
     broadcastOrchestrator?: BroadcastOrchestrator;
     callHandler?: CallHandler;
+    statusService?: StatusService;
   } = {};
 
   const ceoSettings = new CeoExecutiveSettingsStore(dataDir);
@@ -1059,6 +1063,10 @@ export async function createFableWhatsAppAgent(options: {
     onCall: (event) => {
       void deferredServices.callHandler?.handle(event);
     },
+    // #499: per-viewer receipts on our own Status posts.
+    onStatusReceipt: (event) => {
+      deferredServices.statusService?.onStatusReceipt(event);
+    },
     onTeamProviderMessage: event => {
       try {
         participantAuthorization?.accept(event);
@@ -1455,6 +1463,25 @@ export async function createFableWhatsAppAgent(options: {
       }
     } : undefined,
     sendTemplate: metaClient ? (request) => metaClient.sendTemplate(request) : undefined,
+    // #499: Baileys-only status dispatch; absent on Meta Cloud so status
+    // intents fail terminally with the honest adapter reason. The budget
+    // seam (#608) stays unwired until that PR merges and registers its
+    // check/record here.
+    statusDispatch: transportMode === 'baileys' && whatsappClient ? {
+      resolveAudience: (postId) => deferredServices.statusService?.resolveAudience(postId)
+        ?? { ok: false, reason: 'status_service_unavailable' },
+      prepareMedia: (mediaUrl, kind) => kind === 'image'
+        ? fetchGuardedImage(mediaUrl)
+        : fetchGuardedStatusVideo(mediaUrl),
+      send: (request) => whatsappClient.sendStatusPost({
+        kind: request.kind,
+        text: request.text,
+        ...(request.media ? { media: { bytes: request.media.bytes, mimetype: request.media.mimetype } } : {}),
+        ...(request.backgroundColor !== undefined ? { backgroundColor: request.backgroundColor } : {}),
+        ...(request.font !== undefined ? { font: request.font } : {}),
+        statusJidList: request.statusJidList,
+      }),
+    } : undefined,
     verifyTemplateEligibility: metaClient && options.proactiveEligibility
       ? verifyProactiveTemplateAuthorization
       : undefined,
@@ -1513,6 +1540,29 @@ export async function createFableWhatsAppAgent(options: {
     publish: (event, data) => sse.broadcast(event, data)
   });
   deferredServices.sendIntents = sendIntents;
+
+  // #499: WhatsApp Status posting. Constructed on every transport so the
+  // API/MCP surfaces answer honestly; creation is refused where the
+  // capability row says unsupported (Meta Cloud has no Status endpoint).
+  const statusService = new StatusService({
+    store: memoryStore.getStatusStore(),
+    broadcastStore: memoryStore.getBroadcastStore(),
+    ledger: memoryStore.getSendLedger(),
+    delivery: sendIntents,
+    deleteStatus: transportMode === 'baileys' && whatsappClient
+      ? (nativeMessageId) => whatsappClient.deleteStatusPost(nativeMessageId)
+      : undefined,
+    statusSupported: () => supportsFeature(transportCapabilities(transportMode), 'status-posting')
+      && Boolean(whatsappClient),
+    emitCatalog: (emission) => emitCatalog(emission, 'baileys'),
+    publish: (event, data) => sse.broadcast(event, data),
+    policyRevision: () => moderatorAgent.getPolicy().version,
+  });
+  deferredServices.statusService = statusService;
+  const statusTickTimer = setInterval(() => {
+    void statusService.tick().catch((err) => logEvent('warn', 'status_tick_failed', { error: describeError(err) }));
+  }, 30_000);
+  statusTickTimer.unref();
 
   // #500: call handling composes the call log, the send ledger, and the
   // transport's reject. Baileys-only: Meta Cloud exposes no call events
@@ -1654,6 +1704,7 @@ export async function createFableWhatsAppAgent(options: {
     store: broadcastStore,
     orchestrator: broadcastOrchestrator,
   });
+  registerStatusTools(capabilities.registry, brandId || 'default', { service: statusService });
   const broadcastFollowUpTimer = setInterval(() => {
     void broadcastOrchestrator?.tickFollowUps().catch((err) => logEvent('warn', 'broadcast_followup_tick_failed', { error: describeError(err) }));
   }, 60_000);
@@ -1789,6 +1840,7 @@ export async function createFableWhatsAppAgent(options: {
     funnelDisabled: !runtimeProfile.funnelEnabled,
     mcpClientManager,
     broadcastOrchestrator,
+    statusService,
     ceoSettings,
     capabilities,
     ...options.teamCoordinatorHost
@@ -1873,6 +1925,7 @@ export async function createFableWhatsAppAgent(options: {
     clearInterval(inboundRecoveryTimer);
     clearInterval(heldDraftExpiryTimer);
     clearInterval(broadcastFollowUpTimer);
+    clearInterval(statusTickTimer);
     retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();
     proactiveCoordinator.stop();
@@ -1914,6 +1967,7 @@ export async function createFableWhatsAppAgent(options: {
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
     clearInterval(heldDraftExpiryTimer);
     clearInterval(broadcastFollowUpTimer);
+    clearInterval(statusTickTimer);
     retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();
     proactiveCoordinator.stop();

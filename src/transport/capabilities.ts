@@ -13,7 +13,8 @@ export type TransportFeature =
   | 'inbound-media'
   | 'group-messaging'
   | 'interactive'
-  | 'call-handling';
+  | 'call-handling'
+  | 'status-posting';
 
 export interface TransportFeatureRow {
   feature: TransportFeature;
@@ -31,7 +32,8 @@ const BAILEYS_FEATURES: TransportFeatureRow[] = [
   { feature: 'inbound-media', supported: true, reason: 'Baileys parses and downloads media messages' },
   { feature: 'group-messaging', supported: true, reason: 'Baileys group addressing' },
   { feature: 'interactive', supported: false, reason: 'Native owner reply prompts require Meta Cloud; Baileys sends numbered text' },
-  { feature: 'call-handling', supported: true, reason: 'Baileys call events with rejectCall for auto-reject and the call log' }
+  { feature: 'call-handling', supported: true, reason: 'Baileys call events with rejectCall for auto-reject and the call log' },
+  { feature: 'status-posting', supported: true, reason: 'Baileys status@broadcast posts with a statusJidList audience and per-viewer receipts' }
 ];
 
 const META_CLOUD_FEATURES: TransportFeatureRow[] = [
@@ -44,7 +46,8 @@ const META_CLOUD_FEATURES: TransportFeatureRow[] = [
   { feature: 'inbound-media', supported: true, reason: 'voice notes are downloaded by media ID and transcribed; image, video and document arrive with their caption, as on Baileys' },
   { feature: 'group-messaging', supported: false, reason: 'Meta transport addresses verified direct phone numbers only' },
   { feature: 'interactive', supported: true, reason: 'Owner reply buttons and lists for bound direct chats in the 24-hour service window' },
-  { feature: 'call-handling', supported: false, reason: 'Meta Cloud integration receives no inbound voice-call webhook and has no call reject control' }
+  { feature: 'call-handling', supported: false, reason: 'Meta Cloud integration receives no inbound voice-call webhook and has no call reject control' },
+  { feature: 'status-posting', supported: false, reason: 'the Meta Cloud API has no Status endpoint; WhatsApp Status posting is Baileys-only' }
 ];
 
 export type TransportKind = 'baileys' | 'meta-cloud';
