@@ -35,9 +35,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(25);
+    expect(SQLITE_TABLES).toHaveLength(31);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(25);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(31);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -364,7 +364,7 @@ class FakePg {
   }
 }
 
-test('offline import verifies all 24 tables and records a single successful fingerprint', async () => {
+test('offline import verifies all 30 tables and records a single successful fingerprint', async () => {
   await asyncFixture(async root => {
     const db = new Database(join(root, 'agent-quality.sqlite'));
     db.run('CREATE TABLE agent_evaluations(brand_id TEXT,scenario_id TEXT,intent TEXT,resolved INTEGER,supported INTEGER,missing_source TEXT,question_hash TEXT,created_at INTEGER)');
@@ -427,6 +427,61 @@ test('offline import carries the call log so call history survives cutover (#500
     expect(calls[0]?.call_id).toBe('call-pg-1');
     expect(calls[0]?.status).toBe('timeout');
     expect(calls[0]?.brand_id).toBe('shop-1');
+  });
+});
+
+test('offline import carries Chatwoot bridge state so mirror mappings survive cutover (#504)', async () => {
+  await asyncFixture(async root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    store.saveChat({ id: '123@s.whatsapp.net', name: 'Customer', unreadCount: 0, isGroup: false, agentMode: 'autopilot' });
+    const bridge = store.getChatwootStore();
+    bridge.saveSettings({ enabled: true, baseUrl: 'https://chatwoot.example.test', accountId: 1, inboxId: 2 }, 1760000000000);
+    bridge.upsertMapping('123@s.whatsapp.net', { contactId: 41, conversationId: 77, lastStatus: 'open' }, 1760000000000);
+    bridge.recordMessageMapping('wa-1', 9001, '123@s.whatsapp.net', 'mirror', 1760000000000);
+    bridge.enqueueOutbox({
+      idempotencyKey: 'chatwoot:incoming:123@s.whatsapp.net:wa-2', event: 'message.received',
+      chatId: '123@s.whatsapp.net', payload: { kind: 'incoming', text: 'pending mirror' },
+    }, 1760000000000);
+    store.close();
+    // Same historical-fixture trimming as the read-only inspection test: the
+    // importer accounts only for its contracted tables.
+    const historical = new Database(join(data, 'fable_whatsapp.db'));
+    historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+    historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+    for (const name of [
+      'send_intent_events', 'send_attempts', 'send_intents',
+      'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+      'learning_states', 'learning_reflections',
+      'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+      'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+      'meta_templates', 'meta_template_sync_state',
+      'memory_graph_versions', 'memory_exclusive_relations',
+      'memory_relationships', 'memory_entities', 'enterprise_memories',
+      'kg_edges', 'kg_entities', 'entity_aspects',
+      'predictive_scores', 'chat_pre_resolved_context',
+      'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+      'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+      'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+      'memory_embeddings',
+      'fast_decision_observations', 'fast_decision_task_states'
+    ]) {
+      historical.run(`DROP TABLE IF EXISTS ${name}`);
+    }
+    historical.close();
+    const pg = new FakePg();
+    const result = await importSqliteToPostgres({ dataDir: data, legacyBrand: 'shop-1', apply: true, client: pg });
+    expect(result.applied).toBe(true);
+    const mappings = pg.tables.get('chatwoot_mappings') ?? [];
+    expect(mappings).toHaveLength(1);
+    expect(mappings[0]?.conversation_id).toBe(77);
+    const outbox = pg.tables.get('chatwoot_outbox') ?? [];
+    expect(outbox).toHaveLength(1);
+    expect(outbox[0]?.idempotency_key).toBe('chatwoot:incoming:123@s.whatsapp.net:wa-2');
+    const messageMap = pg.tables.get('chatwoot_message_map') ?? [];
+    expect(messageMap).toHaveLength(1);
+    expect(messageMap[0]?.chatwoot_message_id).toBe(9001);
   });
 });
 

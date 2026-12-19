@@ -44,6 +44,8 @@ import {
   type SenderLookup
 } from './message-rendering';
 import type { ChatMessage } from '../domain/types';
+import { ChatwootBridge } from '../integrations/chatwoot/chatwoot-bridge';
+import { chatwootEnvConfig } from '../integrations/chatwoot/chatwoot-types';
 
 const requiredString = (value: unknown, field: string): string => {
   if (typeof value !== 'string') throw new Error(field + ' must be a string');
@@ -148,6 +150,21 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   const trifecta = deps.trifectaState ?? createTrifectaState();
   const permitsTool = (name: string) => (!deps.readOnly || isReadOnlyTool(name)) &&
     (!deps.allowedTools || deps.allowedTools.has(name));
+  // #504: catalog emissions from this process (MCP sends, CRM tools) must
+  // reach the Chatwoot mirror outbox too; the main runtime owns draining.
+  if (!deps.memoryStore.getCrmStore().onCatalogEventDurable) {
+    const env = chatwootEnvConfig();
+    const bridge = new ChatwootBridge({
+      store: deps.memoryStore.getChatwootStore(),
+      apiToken: env.apiToken,
+      webhookSecret: env.webhookSecret,
+      contactName: (chatId) => deps.memoryStore.getDossier(chatId)?.name,
+      getDelivery: () => undefined,
+      setChatMode: () => undefined,
+      expireHeldDrafts: () => [],
+    });
+    deps.memoryStore.getCrmStore().onCatalogEventDurable = (envelope) => bridge.enqueueCatalogEvent(envelope);
+  }
   let delivery = deps.sendIntents;
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,

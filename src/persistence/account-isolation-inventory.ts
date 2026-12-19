@@ -150,6 +150,16 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     negativeTest: null,
   },
   {
+    id: 'chatwoot-bridge',
+    category: 'store',
+    ownerPaths: ['src/integrations/chatwoot/chatwoot-store.ts'],
+    scopeKey: 'brand_id on settings, bridge state, chat/conversation mappings, message map, outbox, and inbound deliveries; Chatwoot account_id/inbox_id are stored per brand and every query is brand-filtered.',
+    migrationRisk: 'medium',
+    migrationNote: 'Rows are brand-complete, but the bridge runtime serves one configured Chatwoot account/inbox per brand; reply-back sends and staged payloads must bind to the owning WhatsApp account before multiplexing.',
+    proof: 'partial',
+    negativeTest: null,
+  },
+  {
     id: 'sales',
     category: 'store',
     ownerPaths: ['src/sales/catalog-store.ts', 'src/sales/orders-store.ts', 'src/sales/pipeline-store.ts', 'src/sales/proposal-store.ts', 'src/sales/predictive-scorer.ts', 'src/sales/store-webhooks.ts'],

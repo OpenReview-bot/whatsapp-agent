@@ -38,6 +38,8 @@ export type SSEEventType =
   | 'crm_webhook_alert'
   | 'crm_webhook_alert_resolved'
   | 'automation_standdown'
+  // #504: a Chatwoot mirror delivery dead-lettered; the cockpit refreshes bridge health.
+  | 'chatwoot_mirror_dead'
   // #500: call status transitions are internal cockpit events; the
   // catalog carries call.received (dotted) for integrators.
   | 'call_updated'

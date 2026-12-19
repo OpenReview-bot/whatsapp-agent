@@ -578,6 +578,10 @@ export class MemoryStore {
     return this.sqlite.getCrmStore();
   }
 
+  getChatwootStore() {
+    return this.sqlite.getChatwootStore();
+  }
+
   getIdempotencyReceipts() {
     return this.sqlite.getIdempotencyReceipts();
   }
