@@ -23,7 +23,8 @@ import { SessionOwnership } from './session-ownership';
 import { isRecord } from '../domain/sqlite-values';
 import { isPairedCreds } from './paired-creds';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
-import type { ChatMessage, PairingState } from '../domain/types';
+import type { ChatMessage, PairingState, PresenceMode } from '../domain/types';
+import type { ContactPresence } from '../domain/presence-tracker';
 import { resolveDataPath } from '../domain/data-dir';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
@@ -39,6 +40,14 @@ import {
 } from './egress-proxy';
 
 const VALID_PINO_LEVELS = new Set(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']);
+
+/** #496: one contact's presence in one chat, normalized to the canonical chat id. */
+export interface WhatsAppPresenceEvent {
+  chatId: string;
+  presence: ContactPresence;
+  /** Baileys reports last-seen in seconds; normalized to epoch milliseconds. */
+  lastSeenAt?: number;
+}
 
 export interface TeamProviderMessage {
   readonly accountJid: string;
@@ -155,6 +164,8 @@ export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpd
   readMessages?: (keys: Array<{ remoteJid: string; id: string; fromMe?: boolean }>) => Promise<void>;
   /** #500: optional like readMessages; rejectCall fails honestly when a port leaves it out. */
   rejectCall?: (callId: string, callFrom: string) => Promise<void>;
+  /** #496: optional like readMessages; presence updates need a subscription per chat. */
+  presenceSubscribe?: (jid: string) => Promise<void>;
   ev: Pick<WASocket['ev'], 'on' | 'removeAllListeners'>;
   authState: { creds: Pick<AuthenticationState['creds'], 'registered'> };
   user?: Pick<NonNullable<WASocket['user']>, 'id' | 'lid' | 'name'>;
@@ -192,6 +203,10 @@ export type WhatsAppSocketOptions = {
   onMessageDelete?: (event: WhatsAppMessageDeleteEvent, metadata?: { historical: boolean }) => void;
   /** #500: normalized inbound call events with canonical chat ids. */
   onCall?: (event: NormalizedCallEvent) => void;
+  /** #496: normalized contact presence with canonical chat ids. */
+  onPresence?: (event: WhatsAppPresenceEvent) => void;
+  /** #331: read live at connect and send time so settings changes apply without a restart. */
+  presenceMode?: () => PresenceMode;
   /**
    * Normalization drops that used to vanish silently (undecryptable/stub
    * bodies, unresolved LIDs, unsupported types, parse exceptions). The
@@ -322,6 +337,11 @@ export class WhatsAppSocketClient {
   private onMessageEditCallback?: WhatsAppSocketOptions['onMessageEdit'];
   private onMessageDeleteCallback?: WhatsAppSocketOptions['onMessageDelete'];
   private onCallCallback?: (event: NormalizedCallEvent) => void;
+  private onPresenceCallback?: (event: WhatsAppPresenceEvent) => void;
+  private presenceModeProvider?: () => PresenceMode;
+  /** #496: chats this socket generation already subscribed to presence for. */
+  private presenceSubscribed = new Set<string>();
+  private presenceSubscribedGeneration = -1;
   // WA-016: every insertion path into these caches enforces the bound (FIFO eviction).
   private static readonly MAX_RAW_MESSAGES = 500;
   private static readonly MAX_TRANSPORT_JIDS = 1000;
@@ -439,6 +459,8 @@ export class WhatsAppSocketClient {
     this.onMessageStatusCallback = options.onMessageStatus;
     this.onMessageEditCallback = options.onMessageEdit;
     this.onMessageDeleteCallback = options.onMessageDelete;
+    this.onPresenceCallback = options.onPresence;
+    this.presenceModeProvider = options.presenceMode;
     this.onCallCallback = options.onCall;
     this.loadSocket = options.socketFactory
       ? prepareSocket(options.authStateFactory ?? useMultiFileAuthState, options.socketFactory)
@@ -779,7 +801,9 @@ export class WhatsAppSocketClient {
           printQRInTerminal: false,
           browser: Browsers.ubuntu('Chrome'),
           syncFullHistory: false,
-          markOnlineOnConnect: true,
+          // #331: online_when_replying connects invisibly and only appears
+          // around sends; always_online keeps the historical behavior.
+          markOnlineOnConnect: this.presenceModeProvider?.() !== 'online_when_replying',
           connectTimeoutMs: 60_000,
           defaultQueryTimeoutMs: 60_000,
           // #494: the same agent serves the ws upgrade (agent) and media
@@ -1006,6 +1030,36 @@ export class WhatsAppSocketClient {
         }
       });
 
+      // #496: contact presence. Outbound presence was always sent; inbound
+      // was never subscribed, so the agent composed over customers mid-typing.
+      // Each participant's state is normalized to the canonical chat id and
+      // handed to the turn-taking tracker; our own presence is not news.
+      sock.ev.on('presence.update', async ({ id, presences }) => {
+        if (generation !== this.socketGeneration) return;
+        if (!id || !isRecord(presences)) return;
+        try {
+          const chatId = await this.canonicalizeJid(id);
+          if (generation !== this.socketGeneration || this.sock !== sock) return;
+          const ownJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : undefined;
+          for (const [participant, data] of Object.entries(presences)) {
+            if (!isRecord(data)) continue;
+            if (ownJid && jidNormalizedUser(participant) === ownJid) continue;
+            const presence = data.lastKnownPresence;
+            if (presence !== 'available' && presence !== 'unavailable' && presence !== 'composing' &&
+                presence !== 'recording' && presence !== 'paused') continue;
+            const lastSeen = data.lastSeen;
+            this.onPresenceCallback?.({
+              chatId,
+              presence,
+              ...(typeof lastSeen === 'number' && Number.isFinite(lastSeen) && lastSeen > 0
+                ? { lastSeenAt: Math.floor(lastSeen) * 1000 } : {})
+            });
+          }
+        } catch (error) {
+          logEvent('warn', 'whatsapp_presence_event_failed', { error: describeErrorDetail(error) });
+        }
+      });
+
       // Handle incoming & synced messages (both real-time 'notify' and background 'append')
       sock.ev.on('messages.upsert', async ({ messages, type }) => {
         if (generation !== this.socketGeneration) return;
@@ -1038,6 +1092,11 @@ export class WhatsAppSocketClient {
             if (generation !== this.socketGeneration || this.sock !== sock) continue;
             if (outcome.message && !outcome.dropReason) {
               this.onMessageCallback?.(outcome.message, { historical: type !== "notify" });
+              // #496: presence only flows for subscribed chats; a live inbound
+              // message is the moment turn taking starts to matter.
+              if (type === 'notify' && raw.key?.remoteJid) {
+                void this.subscribePresence(sock, generation, raw.key.remoteJid);
+              }
             } else if (outcome.dropReason) {
               // Unresolved-LID messages are held for replay instead of being
               // delivered under a fragmented identity.
@@ -1572,6 +1631,37 @@ export class WhatsAppSocketClient {
     await socketAtEntry.rejectCall(callId, callFrom);
   }
 
+  /**
+   * #496: subscribe to a chat's presence once per socket generation.
+   * Subscriptions do not survive reconnects, so the set resets with the
+   * generation; failures are logged and never block message handling.
+   */
+  private async subscribePresence(sock: WhatsAppSocketPort, generation: number, jid: string): Promise<void> {
+    if (!sock.presenceSubscribe) return;
+    if (this.presenceSubscribedGeneration !== generation) {
+      this.presenceSubscribedGeneration = generation;
+      this.presenceSubscribed.clear();
+    }
+    if (this.presenceSubscribed.has(jid) || this.presenceSubscribed.size >= 1000) return;
+    this.presenceSubscribed.add(jid);
+    try {
+      await sock.presenceSubscribe(jid);
+    } catch (err) {
+      this.presenceSubscribed.delete(jid);
+      logEvent('warn', 'whatsapp_presence_subscribe_failed', { chat: hashChatId(jid), error: describeErrorDetail(err) });
+    }
+  }
+
+  /** #331: appear online around a send only when the owner chose online_when_replying. */
+  private async sendAvailability(sock: WhatsAppSocketPort, targetJid: string, available: boolean): Promise<void> {
+    if (this.presenceModeProvider?.() !== 'online_when_replying') return;
+    try {
+      await sock.sendPresenceUpdate(available ? 'available' : 'unavailable', targetJid);
+    } catch (err) {
+      logEvent('warn', 'whatsapp_presence_failed', { presence: available ? 'available' : 'unavailable', error: describeErrorDetail(err) });
+    }
+  }
+
   async markRead(chatId: string, messageId: string): Promise<boolean> {
     const generationAtEntry = this.socketGeneration;
     const socketAtEntry = this.sock;
@@ -1614,6 +1704,7 @@ export class WhatsAppSocketClient {
           .catch(() => null)
         : Promise.resolve(null);
 
+    await this.sendAvailability(socketAtEntry, targetJid, true);
     // Emit composing presence indicator
     try {
       await socketAtEntry.sendPresenceUpdate('composing', targetJid);
@@ -1633,6 +1724,7 @@ export class WhatsAppSocketClient {
     } catch (err) {
       logEvent('warn', 'whatsapp_presence_failed', { presence: 'paused', error: describeErrorDetail(err) });
     }
+    await this.sendAvailability(socketAtEntry, targetJid, false);
 
     // Safely resolve quoted message: only pass if raw message is cached with authentic proto.IMessage
     let quoted: WAMessage | undefined = undefined;
@@ -1676,6 +1768,7 @@ export class WhatsAppSocketClient {
 
     const targetJid = this.transportJids.get(chatId) || chatId;
 
+    await this.sendAvailability(socketAtEntry, targetJid, true);
     // Emit recording audio presence indicator
     try {
       await socketAtEntry.sendPresenceUpdate('recording', targetJid);
@@ -1696,6 +1789,7 @@ export class WhatsAppSocketClient {
     } catch (err) {
       logEvent('warn', 'whatsapp_presence_failed', { presence: 'paused', error: describeErrorDetail(err) });
     }
+    await this.sendAvailability(socketAtEntry, targetJid, false);
 
     // Safely resolve quoted message if available
     let quoted: WAMessage | undefined = undefined;

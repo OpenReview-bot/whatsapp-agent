@@ -219,7 +219,7 @@ export const EVENT_CATALOG = [
   },
   {
     name: 'presence.updated', version: 1, sources: ['baileys'],
-    description: 'A contact presence changed (emitter wired by #508/#496 after this catalog merges).',
+    description: 'A contact presence changed; emitted on transitions by the Baileys presence listener (#496).',
     fields: [
       chat,
       { name: 'presence', type: 'string', required: true, values: ['available', 'unavailable', 'composing', 'recording', 'paused'] },
