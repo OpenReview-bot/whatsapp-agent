@@ -1,5 +1,7 @@
 import { interactiveChoices, renderInteractiveFallbackText, renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
-import { mapInteractivePromptSent } from './event-catalog';
+import { mapInteractivePromptSent, mapMediaMessageSent } from './event-catalog';
+import type { MediaDescriptor, PreparedMediaSend } from '../media/media-store';
+import { oggOpusDurationSeconds } from '../media/ogg-opus';
 import { decodeStickerBase64 } from '../agent/media-bounds';
 import { randomUUID } from 'node:crypto';
 import type { TeamDeliveryVerifier } from '../agent/team-coordinator/delivery';
@@ -33,6 +35,17 @@ export interface SendResult {
   message?: ChatMessage;
   metaError?: MetaErrorExplanation;
   interactiveDelivery?: 'interactive' | 'text_fallback';
+  /** #584: metadata of the media this send carried, when it carried any. */
+  media?: SentMediaMetadata;
+}
+
+export interface SentMediaMetadata {
+  mediaKind: 'voice' | 'audio' | 'image' | 'document';
+  mimetype: string;
+  fileName?: string;
+  sizeBytes: number;
+  durationSeconds?: number;
+  waveformPresent: boolean;
 }
 
 type SendText = (
@@ -53,7 +66,22 @@ type SendReaction = (chatId: string, targetMessageId: string, emoji: string) => 
 type SendVoice = (
   chatId: string,
   preparedAudio: Buffer | Uint8Array,
-  options?: { replyToMessageId?: string }
+  options?: { replyToMessageId?: string; seconds?: number; waveform?: Uint8Array }
+) => Promise<{ messageId: string }>;
+
+/** #584: a voice preparation carrying real duration/waveform metadata. */
+export interface PreparedVoice {
+  bytes: Buffer | Uint8Array;
+  seconds?: number;
+  durationSeconds?: number;
+  waveform?: Uint8Array;
+  waveformPresent?: boolean;
+}
+
+type SendMediaFile = (
+  chatId: string,
+  prepared: PreparedMediaSend,
+  options?: { caption?: string; replyToMessageId?: string }
 ) => Promise<{ messageId: string }>;
 
 /** #464: product photo delivery — bytes are prepared (guarded fetch) before any WhatsApp call. */
@@ -113,9 +141,25 @@ export function outboundLimitsFromEnv(env: Record<string, string | undefined> = 
 }
 
 function normalizedOutboundText(intent: SendIntent): string | undefined {
+  // #584: media sends fingerprint on the admitted content hash (+ caption),
+  // so an automated loop re-sending the same file is suppressed like text.
+  if (intent.media) return `media:${intent.media.sha256}:${intent.text.trim().toLowerCase()}`;
   if (intent.actionKind !== 'text' && intent.actionKind !== 'voice') return undefined;
   const text = intent.text.trim().toLowerCase();
   return text || undefined;
+}
+
+function normalizePreparedVoice(prepared: Buffer | Uint8Array | PreparedVoice): Required<Pick<PreparedVoice, 'bytes' | 'waveformPresent'>> & PreparedVoice {
+  if (prepared instanceof Uint8Array) {
+    const durationSeconds = oggOpusDurationSeconds(prepared);
+    return {
+      bytes: prepared,
+      durationSeconds,
+      seconds: durationSeconds === undefined ? undefined : Math.min(300, Math.max(1, Math.round(durationSeconds))),
+      waveformPresent: false,
+    };
+  }
+  return { ...prepared, waveformPresent: prepared.waveformPresent ?? prepared.waveform !== undefined };
 }
 
 export class SendIntentService {
@@ -134,10 +178,16 @@ export class SendIntentService {
     prepareText?: (intent: SendIntent, inboundId: string) => Promise<void>;
     /** #503: bounded preview resolution; any failure degrades to a plain text send. */
     prepareLinkPreview?: (text: string) => Promise<LinkPreviewOutcome>;
-    prepareVoice?: (text: string, chatId: string) => Promise<Buffer | Uint8Array>;
+    prepareVoice?: (text: string, chatId: string) => Promise<Buffer | Uint8Array | PreparedVoice>;
     sendVoice?: SendVoice;
     prepareImage?: (mediaUrl: string, chatId: string) => Promise<PreparedImage>;
     sendImage?: SendImage;
+    /** #584: re-resolves + hash-proves an admitted media descriptor before the network. */
+    prepareMedia?: (media: MediaDescriptor, chatId: string) => Promise<PreparedMediaSend>;
+    sendDocument?: SendMediaFile;
+    sendAudioFile?: SendMediaFile;
+    /** Catalog source for media emissions; defaults to the Baileys lane. */
+    catalogSource?: 'baileys' | 'meta-cloud';
     sendSticker?: SendVoice;
     sendReaction?: SendReaction;
     interactiveTransport?: {
@@ -187,6 +237,17 @@ export class SendIntentService {
   async sendImage(input: SendIntentInput): Promise<SendResult> {
     if (input.actionKind !== 'image' || input.sourceKind === 'team' || !this.options.prepareImage || !this.options.sendImage) {
       throw new Error('Image delivery requires an image intent and a transport that sends images');
+    }
+    this.requireAutopilotMode(input);
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient(input));
+    if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
+  /** #584: file sends (document/image/audio by allowlisted ref) through the same ledger guards. */
+  async sendDocument(input: SendIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'document' || input.sourceKind === 'team' || !input.media || !this.options.prepareMedia) {
+      throw new Error('File delivery requires a document intent with admitted media and a media preparer');
     }
     this.requireAutopilotMode(input);
     const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient(input));
@@ -300,6 +361,24 @@ export class SendIntentService {
       this.options.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source });
     } catch (err) {
       logEvent('warn', 'catalog_event_emit_failed', { event: 'interactive.prompt_sent', error: describeError(err) });
+    }
+  }
+
+  private emitMediaSent(accepted: SendIntent, media: SentMediaMetadata): void {
+    try {
+      const emission = mapMediaMessageSent({
+        chatId: accepted.chatId,
+        messageId: accepted.nativeMessageId,
+        mediaKind: media.mediaKind,
+        mimetype: media.mimetype,
+        sizeBytes: media.sizeBytes,
+        durationSeconds: media.durationSeconds,
+        waveformPresent: media.waveformPresent,
+      });
+      this.options.memoryStore.getCrmStore().enqueueWebhookEvent(
+        emission.event, emission.data, { source: this.options.catalogSource ?? 'baileys' });
+    } catch (err) {
+      logEvent('warn', 'catalog_event_emit_failed', { event: 'message.sent', error: describeError(err) });
     }
   }
 
@@ -554,23 +633,84 @@ export class SendIntentService {
     const { intent, attempt } = claimed;
     this.notify(intent);
     let whatsappCallMayHaveStarted = false;
+    let sentMedia: SentMediaMetadata | undefined;
     try {
       // Voice synthesis is deliberately finished before a WhatsApp network attempt starts.
       let sent: { messageId: string };
       if (intent.actionKind === 'voice') {
-        if (!this.options.prepareVoice || !this.options.sendVoice) {
+        if (!this.options.sendVoice) {
           throw new Error('Voice adapter is not configured');
         }
-        const audio = await this.options.prepareVoice(intent.text, intent.chatId);
+        // #584: media-backed voice notes prepare (resolve, hash-proof,
+        // transcode, duration/waveform) pre-network, like synthesis.
+        let preparedVoice: PreparedVoice;
+        if (intent.media) {
+          if (!this.options.prepareMedia) throw new Error('Media preparer is not configured');
+          const prepared = await this.options.prepareMedia(intent.media, intent.chatId);
+          preparedVoice = {
+            bytes: prepared.bytes, seconds: prepared.seconds,
+            durationSeconds: prepared.durationSeconds, waveform: prepared.waveform,
+            waveformPresent: prepared.waveformPresent,
+          };
+          sentMedia = {
+            mediaKind: 'voice', mimetype: prepared.mimetype, fileName: prepared.fileName,
+            sizeBytes: prepared.sizeBytes, durationSeconds: prepared.durationSeconds,
+            waveformPresent: prepared.waveformPresent,
+          };
+        } else {
+          if (!this.options.prepareVoice) throw new Error('Voice adapter is not configured');
+          preparedVoice = normalizePreparedVoice(await this.options.prepareVoice(intent.text, intent.chatId));
+          sentMedia = {
+            mediaKind: 'voice', mimetype: 'audio/ogg; codecs=opus',
+            sizeBytes: preparedVoice.bytes.byteLength, durationSeconds: preparedVoice.durationSeconds,
+            waveformPresent: preparedVoice.waveformPresent ?? false,
+          };
+        }
         const destination = this.destinationFor(intent);
         if (!this.fenceNetworkStart(intent.id, attempt.id)) {
           return this.result(this.requireIntent(intent.id));
         }
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
-        sent = await this.options.sendVoice(destination, audio, {
-          replyToMessageId: intent.replyToMessageId
+        sent = await this.options.sendVoice(destination, preparedVoice.bytes, {
+          replyToMessageId: intent.replyToMessageId,
+          seconds: preparedVoice.seconds,
+          waveform: preparedVoice.waveform
         });
+      } else if (intent.actionKind === 'document') {
+        // #584: file bytes are resolved + hash-proved before the WhatsApp call starts.
+        if (!this.options.prepareMedia || !intent.media) {
+          throw new Error('Media preparer is not configured');
+        }
+        const prepared = await this.options.prepareMedia(intent.media, intent.chatId);
+        const destination = this.destinationFor(intent);
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) {
+          return this.result(this.requireIntent(intent.id));
+        }
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        const caption = intent.text || undefined;
+        if (prepared.kind === 'image') {
+          if (!this.options.sendImage) throw new Error('Image adapter is not configured');
+          sent = await this.options.sendImage(destination, prepared.bytes, {
+            caption, mimetype: prepared.mimetype, replyToMessageId: intent.replyToMessageId
+          });
+        } else if (prepared.kind === 'audio') {
+          if (!this.options.sendAudioFile) throw new Error('Audio file adapter is not configured');
+          sent = await this.options.sendAudioFile(destination, prepared, {
+            caption, replyToMessageId: intent.replyToMessageId
+          });
+        } else {
+          if (!this.options.sendDocument) throw new Error('Document adapter is not configured');
+          sent = await this.options.sendDocument(destination, prepared, {
+            caption, replyToMessageId: intent.replyToMessageId
+          });
+        }
+        sentMedia = {
+          mediaKind: prepared.kind, mimetype: prepared.mimetype, fileName: prepared.fileName,
+          sizeBytes: prepared.sizeBytes, durationSeconds: prepared.durationSeconds,
+          waveformPresent: prepared.waveformPresent,
+        };
       } else if (intent.actionKind === 'image') {
         // The guarded fetch finishes before the WhatsApp call starts, like voice synthesis.
         if (!this.options.prepareImage || !this.options.sendImage || !intent.mediaUrl) {
@@ -671,13 +811,15 @@ export class SendIntentService {
       } else if (accepted.interactiveFallback) {
         this.emitPromptSent(accepted, 'numbered', accepted.interactiveFallback.kind, accepted.interactiveFallback.choiceCount, 'baileys');
       }
+      // #584: accepted media sends emit message.sent with metadata-only fields.
+      if (sentMedia) this.emitMediaSent(accepted, sentMedia);
       if (accepted.sourceKind === 'draft') this.options.memoryStore.updateDraftStatus(draftIdOf(accepted.sourceId), 'sent');
       if (accepted.actionKind === 'reaction' && accepted.replyToMessageId) {
         this.options.memoryStore.addReaction(accepted.chatId, accepted.replyToMessageId, accepted.text);
         this.options.publish?.('message_reaction', { chatId: accepted.chatId, messageId: accepted.replyToMessageId, emoji: accepted.text });
       }
       this.notify(accepted);
-      return this.result(accepted);
+      return this.result(accepted, sentMedia);
     } catch (error) {
       // Only a failure before the WhatsApp call, or an explicit transport error that
       // proves nothing was sent (no socket, or a Meta media upload that failed before
@@ -884,6 +1026,7 @@ export class SendIntentService {
       text: original.text,
       stickerBase64: original.stickerBase64,
       mediaUrl: original.mediaUrl,
+      media: original.media,
       replyToMessageId: original.replyToMessageId,
       policyRevision: original.policyRevision,
       recipientBinding: original.recipientBinding
@@ -913,24 +1056,39 @@ export class SendIntentService {
     return intent;
   }
 
-  private result(intent: SendIntent): SendResult {
-    if (!intent.nativeMessageId || intent.sourceKind === 'team' || intent.actionKind === 'reaction') return { intent };
+  private result(intent: SendIntent, sentMedia?: SentMediaMetadata): SendResult {
+    if (!intent.nativeMessageId || intent.sourceKind === 'team' || intent.actionKind === 'reaction') {
+      return { intent, ...(sentMedia ? { media: sentMedia } : {}) };
+    }
     let message = this.options.memoryStore.getMessage(intent.chatId, intent.nativeMessageId);
     if (!message) {
+      const mediaKind = sentMedia?.mediaKind ?? intent.media?.kind;
       message = this.options.memoryStore.addMessage({
         id: intent.nativeMessageId,
         chatId: intent.chatId,
         sender: 'me',
         text: intent.actionKind === 'voice'
-          ? `🎵 [رسالة صوتية صادرة: ${intent.text}]`
-          : intent.actionKind === 'template'
-            ? `[Meta template: ${intent.template?.name ?? 'approved'}]`
-            : intent.interactive ? renderInteractiveSummary(intent.interactive) : intent.text,
-        transcription: intent.actionKind === 'voice' ? intent.text : undefined,
+          ? intent.media
+            ? (intent.text ? `🎵 [رسالة صوتية صادرة: ${intent.text}]` : '🎵 [رسالة صوتية صادرة]')
+            : `🎵 [رسالة صوتية صادرة: ${intent.text}]`
+          : intent.actionKind === 'document'
+            ? (intent.text || `📄 [ملف: ${intent.media?.fileName ?? 'مستند'}]`)
+            : intent.actionKind === 'template'
+              ? `[Meta template: ${intent.template?.name ?? 'approved'}]`
+              : intent.interactive ? renderInteractiveSummary(intent.interactive) : intent.text,
+        transcription: intent.actionKind === 'voice' && !intent.media ? intent.text : undefined,
         mediaUrl: intent.actionKind === 'image' ? intent.mediaUrl : undefined,
+        mediaKind: intent.actionKind === 'voice' ? 'voice' : mediaKind,
+        mediaMimetype: sentMedia?.mimetype ?? intent.media?.mimetype,
+        mediaFileName: sentMedia?.fileName ?? intent.media?.fileName,
+        mediaSizeBytes: sentMedia?.sizeBytes ?? intent.media?.sizeBytes,
+        durationSeconds: sentMedia?.durationSeconds,
+        waveformPresent: sentMedia?.waveformPresent,
         timestamp: intent.updatedAt,
         isFromMe: true,
-        type: intent.actionKind === 'voice' ? 'audio' : intent.actionKind === 'image' ? 'image' : 'text',
+        type: intent.actionKind === 'voice' || mediaKind === 'audio' ? 'audio'
+          : intent.actionKind === 'image' || mediaKind === 'image' ? 'image'
+            : intent.actionKind === 'document' ? 'document' : 'text',
         replyToId: intent.replyToMessageId,
         status: intent.state === 'read' ? 'read' : intent.state === 'delivered' ? 'delivered' : 'sent'
       });
@@ -945,12 +1103,20 @@ export class SendIntentService {
     }
     const deliveredIntent = caughtUp ?? intent;
     this.recordDeliveredResponse(deliveredIntent, message);
-    return { intent: deliveredIntent, message };
+    const media = sentMedia ?? (message.mediaKind ? {
+      mediaKind: message.mediaKind,
+      mimetype: message.mediaMimetype ?? '',
+      fileName: message.mediaFileName,
+      sizeBytes: message.mediaSizeBytes ?? 0,
+      durationSeconds: message.durationSeconds,
+      waveformPresent: message.waveformPresent ?? false,
+    } : undefined);
+    return { intent: deliveredIntent, message, ...(media ? { media } : {}) };
   }
 
   private recordDeliveredResponse(intent: SendIntent, message: ChatMessage | undefined): void {
     if ((intent.state !== 'delivered' && intent.state !== 'read') ||
-        (intent.actionKind !== 'text' && intent.actionKind !== 'voice') ||
+        (intent.actionKind !== 'text' && intent.actionKind !== 'voice' && intent.actionKind !== 'document') ||
         intent.sourceKind === 'team' || !message?.isFromMe) return;
     try {
       const kind = intent.sourceKind === 'ui' || intent.sourceKind === 'draft' ? 'human' : 'agent';

@@ -79,6 +79,16 @@ export interface ChatMessage {
   type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
   mediaUrl?: string;
   mediaBuffer?: Buffer | Uint8Array;
+  /** #584: media metadata only — bytes never ride the message record. */
+  mediaKind?: 'voice' | 'audio' | 'image' | 'document';
+  mediaMimetype?: string;
+  mediaFileName?: string;
+  mediaSizeBytes?: number;
+  /** Voice-note duration in seconds (parsed outbound, declared inbound). */
+  durationSeconds?: number;
+  waveformPresent?: boolean;
+  /** Inbound PTT waveform buckets (0..100) when the transport surfaced them. */
+  waveform?: number[];
   transcription?: string;
   replyToId?: string;
   quotedMessage?: QuotedMessageInfo;

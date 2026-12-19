@@ -170,9 +170,11 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_search_chat_memory': { tier: 'read' },
   'whatsapp_search_enterprise_memory': { tier: 'read' },
   'whatsapp_search_learning_harness': { tier: 'read' },
+  'whatsapp_send_file': { tier: 'exfil' },
   'whatsapp_send_interactive': { tier: 'exfil' },
   'whatsapp_send_message': { tier: 'exfil' },
   'whatsapp_send_poll': { tier: 'exfil' },
+  'whatsapp_send_voice_note': { tier: 'exfil' },
   'whatsapp_send_reaction': { tier: 'mutate' },
   'whatsapp_set_chat_mode': { tier: 'mutate' },
   'whatsapp_set_chat_style': { tier: 'mutate' },
@@ -280,12 +282,15 @@ const SEND_TOOLS = new Set([
   'whatsapp_send_message',
   'whatsapp_send_interactive',
   'whatsapp_chat_initiate',
-  'whatsapp_send_poll'
+  'whatsapp_send_poll',
+  'whatsapp_send_file',
+  'whatsapp_send_voice_note'
 ]);
 
 function sendPayloadText(args: Record<string, unknown>): string {
   const parts: string[] = [];
   if (typeof args.text === 'string') parts.push(args.text);
+  if (typeof args.caption === 'string') parts.push(args.caption);
   if (isRecord(args.interactive)) {
     if (typeof args.interactive.body === 'string') parts.push(args.interactive.body);
     if (Array.isArray(args.interactive.buttons)) {

@@ -9,6 +9,7 @@ import { isTeamSendProvenance, isTeamTextInput, teamApprovalDigest,
   type TeamDeliveryVerifier, type TeamSendProvenance } from '../agent/team-coordinator/delivery';
 import { resolveInteractiveTap, validateInteractivePayload, type InteractivePayload, type InteractiveSelection, type InteractiveTap } from './interactive-message';
 import { checkOutboundUrl } from '../security/ssrf-guard';
+import { isValidMediaDescriptor, type MediaDescriptor } from '../media/media-store';
 
 /** #464: an image intent carries one public https URL; the bytes are fetched under the SSRF guard at dispatch. */
 export function isValidImageMediaUrl(value: unknown): value is string {
@@ -28,8 +29,8 @@ export interface PersistedSendSummary {
   states: Record<SendIntentState, number>;
   oldestUncertainAgeMs: number;
 }
-export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive';
-const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive'];
+export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive' | 'document';
+const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive', 'document'];
 const isSendActionKind = (value: unknown): value is SendActionKind => SEND_ACTION_KINDS.some((kind) => kind === value);
 
 /** #329: a reaction carries one emoji (no spaces, Meta's 32-unit limit) and the message it reacts to. */
@@ -66,6 +67,12 @@ export interface SendIntentInput {
   stickerBase64?: string;
   /** #464: public https image URL for 'image' intents; text carries the caption. */
   mediaUrl?: string;
+  /**
+   * #584: allowlisted media descriptor for 'document' intents and for
+   * media-backed 'voice' intents (kind 'voice'); text carries the caption
+   * or, for synthesized voice, the spoken text.
+   */
+  media?: MediaDescriptor;
   replyToMessageId?: string;
   /** Internal admission boundary for an automated reply batch. Not supplied by API handlers. */
   answeredIngress?: number;
@@ -244,6 +251,7 @@ const payloadHash = (input: SendIntentInput): string => {
   }
   if (input.actionKind === 'sticker') parts.push(input.stickerBase64);
   if (input.actionKind === 'image') parts.push(input.mediaUrl ?? null);
+  if (input.media) parts.push(input.media);
   if (input.actionKind === 'interactive') {
     const validated = validateInteractivePayload(input.interactive);
     parts.push(validated.ok ? validated.value : null, input.transportAccountId ?? null);
@@ -302,6 +310,14 @@ function isInteractiveFallback(value: unknown): value is { kind: 'buttons' | 'li
 function isTemplate(value: unknown): value is SendTemplatePayload {
   return isRecord(value) && typeof value.name === 'string' && typeof value.languageCode === 'string' &&
     (value.components === undefined || (Array.isArray(value.components) && value.components.every(isTemplateComponent)));
+}
+
+/** #584: media rides 'document' intents (file kinds) and media-backed 'voice' intents only. */
+function mediaPayloadInvalid(actionKind: SendActionKind, media: unknown, redacted: boolean): boolean {
+  if (redacted) return media !== undefined;
+  if (actionKind === 'document') return !isValidMediaDescriptor(media) || media.kind === 'voice';
+  if (actionKind === 'voice') return media !== undefined && (!isValidMediaDescriptor(media) || media.kind !== 'voice');
+  return media !== undefined;
 }
 
 function isTemplateEligibility(value: unknown): value is SendTemplateEligibility {
@@ -405,7 +421,7 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds } = data;
+    const { text, stickerBase64, mediaUrl, media, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds } = data;
     // #459: the prompt stamp is audit metadata; a malformed one invalidates the payload
     // rather than silently dropping the audit trail.
     const promptStampInvalid =
@@ -435,6 +451,7 @@ export class SendLedger {
       && (typeof text !== 'string' || !isValidReaction(text, typeof replyToMessageId === 'string' ? replyToMessageId : undefined));
     if (typeof text !== 'string' ||
         (stickerBase64 !== undefined && typeof stickerBase64 !== 'string') ||
+        mediaPayloadInvalid(actionKind, media, payloadRedactedAt !== undefined) ||
         stickerInvalid || invalidInteractive ||
         reactionInvalid ||
         (actionKind === 'image' ? (payloadRedactedAt === undefined ? !isValidImageMediaUrl(mediaUrl) : mediaUrl !== undefined) : mediaUrl !== undefined) ||
@@ -461,6 +478,7 @@ export class SendLedger {
       actionKind,
       chatId: readText(row, 'chat_id'),
       text, stickerBase64, mediaUrl: typeof mediaUrl === 'string' ? mediaUrl : undefined,
+      ...(isValidMediaDescriptor(media) ? { media } : {}),
       replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility,
       ...(validatedInteractive?.ok && typeof transportAccountId === 'string'
         ? { interactive: validatedInteractive.value, transportAccountId } : {}),
@@ -590,9 +608,14 @@ export class SendLedger {
       return existing;
     }
     const validJid = /^[0-9A-Za-z._:-]+@(s\.whatsapp\.net|g\.us|lid)$/.test(input.chatId);
-    // An image caption may be empty; every other kind still needs its text.
-    if (!input.sourceId.trim() || (input.actionKind !== 'template' && input.actionKind !== 'image' && !input.text.trim()) || !validJid) {
+    // Captions may be empty (image, document, media-backed voice); every other kind needs its text.
+    const textOptional = input.actionKind === 'template' || input.actionKind === 'image' ||
+      input.actionKind === 'document' || (input.actionKind === 'voice' && input.media !== undefined);
+    if (!input.sourceId.trim() || (!textOptional && !input.text.trim()) || !validJid) {
       throw new Error('Invalid send intent identity, recipient, or text');
+    }
+    if (mediaPayloadInvalid(input.actionKind, input.media, false)) {
+      throw new Error('Invalid media intent payload');
     }
     if (!isSendActionKind(input.actionKind)) throw new Error('Unsupported send action');
     if (input.actionKind === 'reaction' && !isValidReaction(input.text, input.replyToMessageId)) {
@@ -641,7 +664,7 @@ export class SendLedger {
       id, input.sourceKind, input.sourceId, input.sourceRevision, input.parentIntentId ?? null, input.actionKind,
       input.chatId, payloadHash(input),
       JSON.stringify({
-        text: input.text, stickerBase64: input.stickerBase64, mediaUrl: input.mediaUrl, replyToMessageId: input.replyToMessageId,
+        text: input.text, stickerBase64: input.stickerBase64, mediaUrl: input.mediaUrl, media: input.media, replyToMessageId: input.replyToMessageId,
         simulatedDelayMs: input.simulatedDelayMs,
         answeredIngress: input.answeredIngress,
         recipientBinding: input.recipientBinding,
