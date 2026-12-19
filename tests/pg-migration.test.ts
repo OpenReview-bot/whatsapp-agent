@@ -35,9 +35,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(24);
+    expect(SQLITE_TABLES).toHaveLength(25);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(24);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(25);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -49,7 +49,7 @@ describe('PostgreSQL migration contract', () => {
 
   test('requires explicit brand ownership for legacy chat tables', () => {
     expect(SQLITE_TABLES.filter(t => t.addLegacyBrand).map(t => t.table).toSorted())
-      .toEqual(['call_log', 'chats', 'contact_dossiers', 'conversation_lifecycle_events', 'drafts', 'messages', 'rule_traces', 'webhook_archive', 'webhook_archive_contacts']);
+      .toEqual(['call_log', 'chats', 'contact_dossiers', 'conversation_lifecycle_events', 'crm_label_links', 'drafts', 'messages', 'rule_traces', 'webhook_archive', 'webhook_archive_contacts']);
     fixture(root => {
       expect(() => inspectSqliteSources({ dataDir: root, legacyBrand: '' })).toThrow(/brand/i);
     });
@@ -468,6 +468,90 @@ test('a pre-#500 source without a call log imports as empty, but a recorded vers
     preCall.close();
     const manifest = inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' });
     expect(manifest.tables.find(t => t.table === 'call_log')?.count).toBe(0);
+  });
+});
+
+test('offline import carries label links so label identity survives cutover (#502)', async () => {
+  await asyncFixture(async root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    store.close();
+    const historical = new Database(join(data, 'fable_whatsapp.db'));
+    historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+    historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+    for (const name of [
+      'send_intent_events', 'send_attempts', 'send_intents',
+      'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+      'learning_states', 'learning_reflections',
+      'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+      'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+      'meta_templates', 'meta_template_sync_state',
+      'memory_graph_versions', 'memory_exclusive_relations',
+      'memory_relationships', 'memory_entities', 'enterprise_memories',
+      'kg_edges', 'kg_entities', 'entity_aspects',
+      'predictive_scores', 'chat_pre_resolved_context',
+      'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+      'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+      'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+      'memory_embeddings',
+      'fast_decision_observations', 'fast_decision_task_states'
+    ]) {
+      historical.run(`DROP TABLE IF EXISTS ${name}`);
+    }
+    historical.run(
+      "INSERT INTO crm_label_links(brand_id, label_id, tag_id, label_name, tag_name, updated_at) VALUES('shop-1', '7', 'tag-vip', 'VIP', 'VIP', 1700000000000)",
+    );
+    historical.close();
+    const pg = new FakePg();
+    const result = await importSqliteToPostgres({ dataDir: data, legacyBrand: 'shop-1', apply: true, client: pg });
+    expect(result.applied).toBe(true);
+    const links = pg.tables.get('crm_label_links') ?? [];
+    expect(links).toHaveLength(1);
+    expect(links[0]?.label_id).toBe('7');
+    expect(links[0]?.tag_name).toBe('VIP');
+    expect(links[0]?.brand_id).toBe('shop-1');
+  });
+});
+
+test('a pre-#502 source without label links imports as empty, but crm v4 without the table fails (#502)', () => {
+  fixture(root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    store.close();
+    const historical = new Database(join(data, 'fable_whatsapp.db'));
+    historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+    historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+    for (const name of [
+      'send_intent_events', 'send_attempts', 'send_intents',
+      'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+      'learning_states', 'learning_reflections',
+      'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+      'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+      'meta_templates', 'meta_template_sync_state',
+      'memory_graph_versions', 'memory_exclusive_relations',
+      'memory_relationships', 'memory_entities', 'enterprise_memories',
+      'kg_edges', 'kg_entities', 'entity_aspects',
+      'predictive_scores', 'chat_pre_resolved_context',
+      'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+      'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+      'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+      'memory_embeddings',
+      'fast_decision_observations', 'fast_decision_task_states'
+    ]) {
+      historical.run(`DROP TABLE IF EXISTS ${name}`);
+    }
+    // Damage: crm v4 is recorded but its label-links table is gone.
+    historical.run('DROP TABLE crm_label_links');
+    historical.close();
+    expect(() => inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' })).toThrow(/Missing expected SQLite table/);
+    // A genuine pre-#502 source records crm below version 4.
+    const preLabel = new Database(join(data, 'fable_whatsapp.db'));
+    preLabel.run("DELETE FROM schema_migrations WHERE store = 'crm' AND version >= 4");
+    preLabel.close();
+    const manifest = inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' });
+    expect(manifest.tables.find(t => t.table === 'crm_label_links')?.count).toBe(0);
   });
 });
 

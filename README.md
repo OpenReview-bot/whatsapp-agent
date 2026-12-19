@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 141 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 144 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
@@ -137,7 +137,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 143 tools (`whatsapp_funnel_scatter_gather` is registered as the 144th when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -212,6 +212,9 @@ The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_update_contact_stage` | `chatId: string`, `stage: string` | Update a CRM contact pipeline stage (lead, qualified, proposal, negotiation, won, lost, customer, vip, archived). |
 | `whatsapp_create_tag` | `name: string`, `color?: string` | Create a CRM tag (or return existing tag with same name). |
 | `whatsapp_delete_tag` | `tagId: string` | Delete a CRM tag by ID. |
+| `whatsapp_rename_tag` | `tagId: string`, `name: string` | Rename a CRM tag by ID; the rename propagates to the linked WhatsApp label when label sync is available. |
+| `whatsapp_label_sync_status` | *(none)* | Report WhatsApp label ↔ CRM tag sync status: support, hydration, linked labels with member counts, last reconcile summary, and recent conflicts. |
+| `whatsapp_reconcile_labels` | `dryRun?: boolean`, `direction?: string` | Reconcile WhatsApp labels with CRM tags (two-way by default; `pull` or `push` for one direction). `dryRun` previews the plan without writing. |
 | `whatsapp_update_quick_reply` | `id: string`, `shortcut?: string`, `title?: string`, `body?: string`, `category?: string` | Update an existing CRM quick-reply template. |
 | `whatsapp_delete_quick_reply` | `id: string` | Delete a CRM quick-reply template by ID. |
 | `whatsapp_render_quick_reply` | `id: string`, `chatId?: string`, `variables?: object` | Render a CRM quick-reply template with contact/custom variables without sending it. |

@@ -36,7 +36,10 @@ export type SSEEventType =
   | 'automation_standdown'
   // #500: call status transitions are internal cockpit events; the
   // catalog carries call.received (dotted) for integrators.
-  | 'call_updated';
+  | 'call_updated'
+  // #502: label sync state for the cockpit; label.* catalog events carry
+  // the integrator-facing changes.
+  | 'label_sync';
 
 export interface SSEMessage {
   event: SSEEventType;

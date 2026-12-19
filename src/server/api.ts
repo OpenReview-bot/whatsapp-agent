@@ -77,6 +77,7 @@ import { cleanWorkspaceData } from './workspace-cleaner';
 import { registerBroadcastRoutes } from './broadcast-routes';
 import { registerOwnerIdentityReview, type OwnerIdentityReview } from './owner-identity-review';
 import { registerCrmRoutes } from '../crm/crm-routes';
+import type { LabelSyncService } from '../crm/label-sync-service';
 import { IDEMPOTENCY_RESERVATION_MS, IDEMPOTENCY_TTL_MS, normalizeIdempotencyKey } from '../domain/idempotency-receipts';
 import { respondIdempotent, runIdempotent } from './idempotency';
 import { BroadcastComposer } from '../agent/broadcast-composer';
@@ -199,6 +200,8 @@ export interface ApiDependencies {
   registerRuntimeReadMcp?: (handler: RuntimeReadMcpHandler) => void;
   memoryStore: MemoryStore;
   whatsappClient?: WhatsAppSocketClient;
+  /** #502: two-way WhatsApp label ↔ CRM tag sync (Baileys runtimes only). */
+  labelSync?: LabelSyncService;
   /** WA-023: explicit profile state for capability reporting and disabled responses. */
   runtimeProfile?: string;
   capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;
@@ -2840,6 +2843,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       getDelivery,
       idempotency,
       ownerScope,
+      labelSync: deps.labelSync,
     });
   }
 
@@ -2903,6 +2907,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     diagnostics: deps.diagnostics,
     sse: deps.sse,
     transportMode: deps.transportMode,
+    labelSync: deps.labelSync,
     runtimeProfile: deps.runtimeProfile,
     capabilityMatrix: deps.capabilityMatrix,
     dataDir: getWorkspaceDataDir(),

@@ -8,6 +8,9 @@ import {
   isCatalogEvent,
   mapBaileysPairingState,
   mapBaileysReceipt,
+  mapLabelAssociationChanged,
+  mapLabelCreated,
+  mapLabelUpdated,
   mapMetaStatusEvent,
   mapMetaTemplateEvent,
   validateCatalogData,
@@ -344,6 +347,38 @@ describe('#492 transport event catalog', () => {
     expect(validateCatalogData('presence.updated', { chatId: '1', presence: 'bogus' }).ok).toBe(false);
     expect(validateCatalogData('call.received', { chatId: '1', callId: 'c1', isVideo: false }).ok).toBe(true);
     expect(validateCatalogData('call.received', { chatId: '1' }).ok).toBe(false);
+  });
+
+  test('#502: label events validate and map from sync changes', () => {
+    expect(isCatalogEvent('label.created')).toBe(true);
+    expect(isCatalogEvent('label.updated')).toBe(true);
+    expect(isCatalogEvent('label.association_changed')).toBe(true);
+    expect(validateCatalogData('label.created', { labelId: '7', name: 'VIP' }).ok).toBe(true);
+    expect(validateCatalogData('label.created', { name: 'VIP' }).ok).toBe(false);
+    expect(validateCatalogData('label.updated', { labelId: '7', change: 'renamed', name: 'Gold' }).ok).toBe(true);
+    expect(validateCatalogData('label.updated', { labelId: '7', change: 'exploded' }).ok).toBe(false);
+    expect(validateCatalogData('label.association_changed', { chatId: '1', labelId: '7', change: 'added' }).ok).toBe(true);
+    expect(validateCatalogData('label.association_changed', { labelId: '7', change: 'added' }).ok).toBe(false);
+
+    expect(mapLabelCreated({ labelId: '7', name: 'VIP', tagId: 't1' })).toEqual({
+      event: 'label.created',
+      data: { labelId: '7', name: 'VIP', tagId: 't1' },
+    });
+    expect(mapLabelUpdated({ labelId: '7', name: 'Gold', previousName: 'VIP', change: 'renamed' })).toEqual({
+      event: 'label.updated',
+      data: { labelId: '7', name: 'Gold', previousName: 'VIP', change: 'renamed' },
+    });
+    expect(mapLabelAssociationChanged({ chatId: '1@s.whatsapp.net', labelId: '7', change: 'removed' })).toEqual({
+      event: 'label.association_changed',
+      data: { chatId: '1@s.whatsapp.net', labelId: '7', change: 'removed' },
+    });
+    for (const emission of [
+      mapLabelCreated({ labelId: '7', name: 'VIP' }),
+      mapLabelUpdated({ labelId: '7', change: 'deleted' }),
+      mapLabelAssociationChanged({ chatId: '1', labelId: '7', change: 'added' }),
+    ]) {
+      expect(validateCatalogData(emission.event, emission.data).ok).toBe(true);
+    }
   });
 
   test('API rejects unknown event names, serves the catalog, and tests with a catalog sample', async () => {

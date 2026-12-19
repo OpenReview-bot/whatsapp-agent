@@ -19,6 +19,7 @@ import type { DiagnosticsCore } from '../observability/diagnostics-core';
 import type { AiTrafficRadar } from '../server/ai-traffic-radar';
 import type { SSEBroadcaster } from '../server/sse';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
+import type { LabelSyncService } from '../crm/label-sync-service';
 import type { McpClientManager } from './client-manager';
 import { isRecord } from './records';
 
@@ -53,6 +54,8 @@ export interface McpToolContext {
   diagnostics?: DiagnosticsCore;
   sse?: Pick<SSEBroadcaster, 'broadcast'>;
   transportMode?: 'baileys' | 'meta-cloud';
+  /** #502: two-way label/tag sync; absent on transports with no label surface. */
+  labelSync?: Pick<LabelSyncService, 'reconcile' | 'status'>;
   runtimeProfile?: string;
   capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;
   dataDir?: string;

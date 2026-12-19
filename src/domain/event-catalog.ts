@@ -216,6 +216,40 @@ export const EVENT_CATALOG = [
     sample: { chatId: '201001234567@s.whatsapp.net', callId: 'call-sample', isVideo: false },
   },
   {
+    name: 'label.created', version: 1, sources: ['baileys', 'crm'],
+    description: 'A WhatsApp label appeared (created on the phone, or pushed from a CRM tag) and entered the label/tag sync.',
+    fields: [
+      { name: 'labelId', type: 'string', required: true },
+      { name: 'name', type: 'string', required: true },
+      { name: 'tagId', type: 'string' },
+    ],
+    sample: { labelId: '7', name: 'VIP', tagId: 'tag-sample' },
+  },
+  {
+    name: 'label.updated', version: 1, sources: ['baileys', 'crm'],
+    description: 'A WhatsApp label was renamed, recolored, deleted, or restored; CRM wins rename conflicts, reported in the sync status.',
+    fields: [
+      { name: 'labelId', type: 'string', required: true },
+      { name: 'name', type: 'string' },
+      { name: 'previousName', type: 'string' },
+      { name: 'change', type: 'string', required: true, values: ['renamed', 'recolored', 'deleted'] },
+      { name: 'tagId', type: 'string' },
+    ],
+    sample: { labelId: '7', name: 'Gold', previousName: 'VIP', change: 'renamed', tagId: 'tag-sample' },
+  },
+  {
+    name: 'label.association_changed', version: 1, sources: ['baileys', 'crm'],
+    description: 'A chat gained or lost a WhatsApp label; the matching CRM tag follows (explicit removals propagate, bulk reconcile only unions).',
+    fields: [
+      chat,
+      { name: 'labelId', type: 'string', required: true },
+      { name: 'name', type: 'string' },
+      { name: 'change', type: 'string', required: true, values: ['added', 'removed'] },
+      { name: 'tagId', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', labelId: '7', name: 'VIP', change: 'added', tagId: 'tag-sample' },
+  },
+  {
     name: 'deal.at_risk', version: 1, sources: ['crm'],
     description: 'A sales deal crossed the owner radar-alert threshold and an executive alert was raised, reminded or escalated. Metadata only: stage, severity band, score and risk codes — never customer text.',
     fields: [
@@ -519,6 +553,53 @@ export interface MetaTemplateLike {
   providerTemplateId?: string;
   qualityScore?: string;
   previousQualityScore?: string;
+}
+
+// --- Label mappers (#502) -------------------------------------------------
+
+export function mapLabelCreated(input: { labelId: string; name: string; tagId?: string }): CatalogEmission {
+  return {
+    event: 'label.created',
+    data: { labelId: input.labelId, name: input.name, ...(input.tagId ? { tagId: input.tagId } : {}) },
+  };
+}
+
+export function mapLabelUpdated(input: {
+  labelId: string;
+  name?: string;
+  previousName?: string;
+  change: 'renamed' | 'recolored' | 'deleted';
+  tagId?: string;
+}): CatalogEmission {
+  return {
+    event: 'label.updated',
+    data: {
+      labelId: input.labelId,
+      ...(input.name ? { name: input.name } : {}),
+      ...(input.previousName ? { previousName: input.previousName } : {}),
+      change: input.change,
+      ...(input.tagId ? { tagId: input.tagId } : {}),
+    },
+  };
+}
+
+export function mapLabelAssociationChanged(input: {
+  chatId: string;
+  labelId: string;
+  name?: string;
+  change: 'added' | 'removed';
+  tagId?: string;
+}): CatalogEmission {
+  return {
+    event: 'label.association_changed',
+    data: {
+      chatId: input.chatId,
+      labelId: input.labelId,
+      ...(input.name ? { name: input.name } : {}),
+      change: input.change,
+      ...(input.tagId ? { tagId: input.tagId } : {}),
+    },
+  };
 }
 
 // --- Radar alert mappers (#465 remainder) --------------------------------

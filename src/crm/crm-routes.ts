@@ -89,7 +89,9 @@ export function isValidAction(action: unknown): action is AutomationAction {
   }
 }
 
-import { LabelSourceUnavailableError, reconcileLabels, type LabelSource } from './label-reconcile';
+import { LabelSourceUnavailableError } from './label-reconcile';
+import type { LabelSyncDirection, LabelSyncService } from './label-sync-service';
+import { TagRenameError } from './crm-store';
 
 export interface CrmRoutesDeps {
   crmStore: CrmStore;
@@ -100,8 +102,12 @@ export interface CrmRoutesDeps {
   idempotency: IdempotencyReceiptStore;
   /** Owner-session segment of the dashboard receipt scope (session epoch or 'owner'). */
   ownerScope: (c: Context) => string;
-  /** #502: where WhatsApp labels come from. Absent in a runtime with no label reader yet. */
-  labelSource?: LabelSource;
+  /**
+   * #502: the two-way label/tag sync. Absent on transports with no label
+   * surface (Meta Cloud): the label routes then answer honestly unsupported
+   * instead of pretending a sync ran.
+   */
+  labelSync?: LabelSyncService;
 }
 
 function mergeErrorResponse(c: Context, err: unknown) {
@@ -125,20 +131,48 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     crmStore.onCatalogEvent = (envelope) => sse.broadcast(envelope.event, envelope);
   }
 
-  // #502: reconcile WhatsApp labels into CRM tags. Owner-triggered rather than automatic,
-  // because it writes tags; a dry run reports what it would do and writes nothing.
+  // #502: two-way label/tag sync. Reconcile is owner-triggered here (the
+  // service also runs it on connect and periodically); a dry run reports
+  // what both directions would do and writes nothing. Conflicts ride along
+  // in the response and the status endpoint so the owner sees every
+  // divergence the policy refused to guess at.
+  app.get('/api/crm/labels/status', (c) => {
+    if (!deps.labelSync) {
+      return c.json({
+        supported: false,
+        transport: 'meta-cloud',
+        hydrated: false,
+        labels: [],
+        unlinkedTags: crmStore.listTags().length,
+        recentConflicts: [],
+        reason: 'Meta Cloud API exposes no WhatsApp label endpoints; CRM tags stay local to the CRM',
+      });
+    }
+    return c.json(deps.labelSync.status());
+  });
+
   app.post('/api/crm/labels/reconcile', async (c) => {
+    if (!deps.labelSync) {
+      return c.json({
+        supported: false,
+        error: 'WhatsApp labels are not supported by this transport; CRM tags stay local to the CRM',
+      }, 503);
+    }
     const raw: unknown = await c.req.json().catch(() => ({}));
     const dryRun = isRecord(raw) && raw.dryRun === true;
-    const knownChats = new Set(memoryStore.listDossiers().map((dossier) => dossier.chatId));
+    const rawDirection = isRecord(raw) ? raw.direction : undefined;
+    const direction: LabelSyncDirection | undefined =
+      rawDirection === undefined ? 'two-way'
+        : rawDirection === 'two-way' || rawDirection === 'pull' || rawDirection === 'push' ? rawDirection
+          : undefined;
+    if (!direction) return c.json({ error: 'direction must be two-way, pull, or push' }, 400);
     try {
-      const result = await reconcileLabels(
-        { source: deps.labelSource, crmStore, knownChats },
-        dryRun ? { dryRun: true } : {}
-      );
-      return c.json(result);
+      const result = await deps.labelSync.reconcile({ dryRun, direction });
+      return c.json({ supported: true, ...result });
     } catch (error) {
-      if (error instanceof LabelSourceUnavailableError) return c.json({ error: error.message }, 503);
+      if (error instanceof LabelSourceUnavailableError) {
+        return c.json({ supported: true, hydrated: false, error: error.message }, 503);
+      }
       throw error;
     }
   });
@@ -410,6 +444,23 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       route: 'POST /api/crm/tags',
     }, async () => ({ status: 201, body: { tag: crmStore.findOrCreateTag(name, color) } }));
     return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  // #502: rename a tag in place; the store's mutation hook propagates the
+  // new name to the linked WhatsApp label (CRM wins on rename).
+  app.patch('/api/crm/tags/:id', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const name = typeof body?.name === 'string' ? body.name : '';
+    try {
+      const result = crmStore.renameTag(c.req.param('id'), name);
+      return c.json({ tag: result.tag, previousName: result.previousName });
+    } catch (error) {
+      if (error instanceof TagRenameError) {
+        const status = error.code === 'not_found' ? 404 : error.code === 'conflict' ? 409 : 400;
+        return c.json({ error: error.message, code: error.code }, status);
+      }
+      throw error;
+    }
   });
 
   app.delete('/api/crm/tags/:id', (c) => {

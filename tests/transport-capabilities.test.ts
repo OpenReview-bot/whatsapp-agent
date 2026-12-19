@@ -65,6 +65,16 @@ describe('WA-024 transport capability contract', () => {
     expect(supportsFeature(baileys, 'interactive')).toBe(false);
   });
 
+  test('#502: labels are a Baileys capability and honestly unsupported on Meta Cloud', () => {
+    expect(supportsFeature(transportCapabilities('baileys'), 'labels')).toBe(true);
+    const metaLabels = transportCapabilities('meta-cloud').find((row) => row.feature === 'labels');
+    expect(metaLabels?.supported).toBe(false);
+    expect(metaLabels?.reason).toMatch(/no WhatsApp label endpoints/);
+    const profile = resolveRuntimeProfile('FULL');
+    expect(capabilityMatrix(profile, 'baileys').find((r) => r.capability === 'feature:labels')?.enabled).toBe(true);
+    expect(capabilityMatrix(profile, 'meta-cloud').find((r) => r.capability === 'feature:labels')?.enabled).toBe(false);
+  });
+
   test('capability matrix surfaces transport feature rows with reasons', () => {
     const profile = resolveRuntimeProfile('FULL');
     const rows = capabilityMatrix(profile, 'meta-cloud');

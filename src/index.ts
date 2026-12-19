@@ -62,6 +62,8 @@ import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT } fr
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { assertTrustedProxyRequiresToken } from './server/host-pinning';
 import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
+import { BaileysLabelRegistry } from './transport/label-events';
+import { LabelSyncService } from './crm/label-sync-service';
 import { describeEgressProxy, resolveEgressProxyConfig } from './transport/egress-proxy';
 import { MuteWatchdog } from './transport/mute-watchdog';
 import { isWhatsAppServiceChat } from './transport/service-chats';
@@ -351,10 +353,12 @@ export async function createFableWhatsAppAgent(options: {
   });
 
   let whatsappClient: WhatsAppSocketClient | undefined;
+  let labelSync: LabelSyncService | undefined;
   const deferredServices: {
     sendIntents?: SendIntentService;
     broadcastOrchestrator?: BroadcastOrchestrator;
     callHandler?: CallHandler;
+    labelSync?: LabelSyncService;
   } = {};
 
   const ceoSettings = new CeoExecutiveSettingsStore(dataDir);
@@ -1013,6 +1017,9 @@ export async function createFableWhatsAppAgent(options: {
     }
     let lastCatalogConnectionKey = '';
     let lastCatalogPairingCredential = '';
+    // #502: the registry exists before the socket so no label event can land
+    // before the sync service is composed; the service adopts it below.
+    const labelRegistry = new BaileysLabelRegistry();
     const socketOptions: Omit<WhatsAppSocketOptions,'socketFactory'|'authStateFactory'> = {
     sessionDir: join(dataDir, DATA_DIRECTORIES.session.dir),
     audioTranscriber,
@@ -1038,6 +1045,8 @@ export async function createFableWhatsAppAgent(options: {
       }
       if (state.state === 'connected') {
         void sendIntents?.dispatchDue().catch((error) => logEvent('warn', 'delivery_resume_failed', { error: describeError(error) }));
+        // #502: labels have synced through app-state; run the initial pass.
+        deferredServices.labelSync?.notifyConnected();
       }
     },
     onMessageStatus: ({ chatId, messageId, status, receipt }) => {
@@ -1058,6 +1067,12 @@ export async function createFableWhatsAppAgent(options: {
     },
     onCall: (event) => {
       void deferredServices.callHandler?.handle(event);
+    },
+    onLabelEvent: (event) => {
+      // #502: before the service is composed the registry still records the
+      // event, so the initial reconcile plans against everything the phone sent.
+      if (deferredServices.labelSync) void deferredServices.labelSync.handleLabelEvent(event);
+      else labelRegistry.apply(event);
     },
     onTeamProviderMessage: event => {
       try {
@@ -1094,6 +1109,27 @@ export async function createFableWhatsAppAgent(options: {
     }
     };
     whatsappClient = new WhatsAppSocketClient(options.baileys ? {...socketOptions,...options.baileys} : socketOptions);
+    // #502: two-way label/tag sync. The writer rides the socket client's
+    // label methods (honest errors when a port lacks them); every CRM tag
+    // write reaches the phone through the store's mutation hook.
+    const labelWriterClient = whatsappClient;
+    const labelSyncService = new LabelSyncService({
+      registry: labelRegistry,
+      writer: {
+        upsertLabel: (label) => labelWriterClient.upsertWhatsAppLabel(label),
+        addChatLabel: (chatId, labelId) => labelWriterClient.addChatLabel(chatId, labelId),
+        removeChatLabel: (chatId, labelId) => labelWriterClient.removeChatLabel(chatId, labelId),
+      },
+      crmStore: memoryStore.getCrmStore(),
+      knownChats: () => new Set(memoryStore.listDossiers().map((dossier) => dossier.chatId)),
+      emitCatalog,
+      publishSse: (event, data) => sse.broadcast(event, data),
+      transport: 'baileys',
+    });
+    labelSync = labelSyncService;
+    deferredServices.labelSync = labelSyncService;
+    memoryStore.getCrmStore().onTagMutation = (mutation) => { void labelSyncService.handleTagMutation(mutation); };
+    labelSyncService.startPeriodic(6 * 60 * 60_000);
     // The CEO and the team can write from a LID chat that carries no phone number; let the
     // transport match those chats to the numbers saved in Settings and the Team tab.
     whatsappClient.setKnownPhonesProvider(() => [
@@ -1749,6 +1785,7 @@ export async function createFableWhatsAppAgent(options: {
     registerRuntimeReadMcp: options.registerRuntimeReadMcp,
     memoryStore,
     whatsappClient,
+    labelSync,
     moderatorAgent,
     sendIntents,
     diagnostics,

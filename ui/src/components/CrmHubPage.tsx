@@ -1,15 +1,26 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowLeft, Clipboard, Download, KeyRound, Plus, RefreshCw, Search, Tag, Trash2, Upload, Webhook, Workflow, Zap } from 'lucide-react';
-import { crmApi, type ContactStage, type WebhookDeliveryDto } from '../api/crm';
+import { ArrowLeft, ArrowLeftRight, Clipboard, Download, KeyRound, Plus, RefreshCw, Search, Tag, Trash2, Upload, Webhook, Workflow, Zap } from 'lucide-react';
+import { crmApi, type ContactStage, type LabelSyncReconcileDto, type WebhookDeliveryDto } from '../api/crm';
 import { useLocale } from '../locale-context';
 import { IdentityReviewPanel } from './IdentityReviewPanel';
 import { confirmDialog, confirmThen } from './confirm';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { buildAutomationAction, STAGES, type ActionType } from './crm-helpers';
 
-type CrmTab = 'contacts' | 'quickReplies' | 'automations' | 'developer';
+type CrmTab = 'contacts' | 'labels' | 'quickReplies' | 'automations' | 'developer';
 const isCrmTab = (value: string): value is CrmTab =>
-  value === 'contacts' || value === 'quickReplies' || value === 'automations' || value === 'developer';
+  value === 'contacts' || value === 'labels' || value === 'quickReplies' || value === 'automations' || value === 'developer';
+
+/** #502: sync conflict codes in owner language; the detail carries the name/chat involved. */
+const LABEL_CONFLICT_LABELS: Record<string, { ar: string; en: string }> = {
+  duplicate_label_name: { ar: 'يوجد ملصقان بنفس الاسم على الهاتف', en: 'Two phone labels share one name' },
+  ambiguous_crm_tag: { ar: 'يوجد وسمان بنفس الاسم في CRM', en: 'Two CRM tags share one name' },
+  rename_conflict_crm_wins: { ar: 'أُعيدت التسمية في الجهتين — اعتمد اسم CRM', en: 'Renamed on both sides — the CRM name won' },
+  unknown_contact: { ar: 'محادثة غير معروفة في CRM', en: 'Chat unknown to the CRM' },
+  unknown_label_membership: { ar: 'عضوية لملصق غير معروف', en: 'Membership for an unknown label' },
+  invalid_label: { ar: 'ملصق غير صالح', en: 'Invalid label' },
+  label_deleted_tag_kept: { ar: 'حُذف الملصق من الهاتف وبقي الوسم في CRM', en: 'Label deleted on the phone; the CRM tag was kept' },
+};
 
 const STAGE_LABELS: Record<ContactStage, { ar: string; en: string }> = {
   lead: { ar: 'عميل محتمل', en: 'Lead' },
@@ -41,6 +52,11 @@ const EVENT_DESCRIPTIONS_AR: Record<string, string> = {
   'interactive.selection_rejected': 'لم يطابق اختيار العميل سؤالًا حيًا',
   'presence.updated': 'تغيّر حضور جهة اتصال',
   'call.received': 'مكالمة واردة',
+  'label.created': 'ظهر ملصق واتساب جديد',
+  'label.updated': 'تغيّر ملصق واتساب (إعادة تسمية/لون/حذف)',
+  'label.association_changed': 'أُضيف أو أُزيل ملصق من محادثة',
+  'deal.at_risk': 'صفقة معرّضة للخطر',
+  'deal.risk_resolved': 'زال خطر صفقة',
 };
 const FALLBACK_CATALOG = Object.keys(EVENT_DESCRIPTIONS_AR).map(name => ({ name, description: name }));
 
@@ -120,6 +136,8 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
   const [editingEventsFor, setEditingEventsFor] = useState<string | null>(null);
   const [editedEvents, setEditedEvents] = useState<string[]>([]);
   const [testEventByWebhook, setTestEventByWebhook] = useState<Record<string, string>>({});
+  const [labelRenameInputs, setLabelRenameInputs] = useState<Record<string, string>>({});
+  const [reconcilePreview, setReconcilePreview] = useState<LabelSyncReconcileDto | null>(null);
 
   async function toggleDeliveries(webhookId: string) {
     if (deliveriesOpen === webhookId) {
@@ -150,6 +168,7 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
   const overview = useCrmResource(tab === 'contacts', crmApi.getOverview, revision);
   const quickReplies = useCrmResource(tab === 'quickReplies', crmApi.listQuickReplies, revision);
   const automations = useCrmResource(tab === 'automations', crmApi.listAutomations, revision);
+  const labelStatus = useCrmResource(tab === 'labels', crmApi.getLabelSyncStatus, revision);
   const apiKeys = useCrmResource(tab === 'developer', crmApi.listApiKeys, revision);
   const webhooks = useCrmResource(tab === 'developer', crmApi.listWebhooks, revision);
   const eventCatalog = webhooks.data?.catalog?.length ? webhooks.data.catalog : FALLBACK_CATALOG;
@@ -254,11 +273,12 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
     }, tr('تعذر النسخ. تحقق من إذن الحافظة ثم أعد المحاولة.', 'Copy failed. Check clipboard permission and try again.'), false);
   }
 
-  const loading = tab === 'contacts' ? contacts.loading : tab === 'quickReplies' ? quickReplies.loading : tab === 'automations' ? automations.loading : apiKeys.loading || webhooks.loading;
+  const loading = tab === 'contacts' ? contacts.loading : tab === 'labels' ? labelStatus.loading : tab === 'quickReplies' ? quickReplies.loading : tab === 'automations' ? automations.loading : apiKeys.loading || webhooks.loading;
   const searching = search.trim() !== debouncedSearch;
   const filtered = stageFilter !== 'all' || !!tagFilter || !!search.trim();
   const tabItems = [
     { value: 'contacts', label: tr('جهات الاتصال', 'Contacts & Pipeline'), icon: Tag },
+    { value: 'labels', label: tr('مزامنة الملصقات', 'Label sync'), icon: ArrowLeftRight },
     { value: 'quickReplies', label: tr('الردود السريعة', 'Quick Replies'), icon: Zap },
     { value: 'automations', label: tr('الأتمتة', 'Automations'), icon: Workflow },
     { value: 'developer', label: tr('مفاتيح API والويب هوك', 'API & Webhooks'), icon: KeyRound },
@@ -317,6 +337,40 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
             </div>)}
             <div className="crm-list-footer">{tr(`${contacts.data.contacts.length} نتيجة`, `${contacts.data.contacts.length} results`)}</div>
           </div>}
+        </TabsContent>
+
+        <TabsContent value="labels" className="crm-panel">
+          <div className="crm-section-heading"><div><h2>{tr('مزامنة ملصقات واتساب والوسوم', 'WhatsApp label & tag sync')}</h2><p>{tr('ملصقات الهاتف ووسوم CRM وجهان لنفس التصنيف: عند إعادة التسمية يفوز اسم CRM، والإضافات تتحد ولا تُحذف تلقائيًا.', 'Phone labels and CRM tags are two views of one classification: the CRM name wins renames, and additions union instead of deleting.')}</p></div>{labelStatus.data?.supported && <div className="crm-actions"><button type="button" className="crm-button" disabled={busy || !labelStatus.data.hydrated} onClick={() => void runAction(async () => { setReconcilePreview(await crmApi.reconcileLabels(true)); }, tr('تعذرت المعاينة.', 'Preview failed.'), false)}>{tr('معاينة المزامنة', 'Preview sync')}</button><button type="button" className="crm-button crm-primary" disabled={busy || !labelStatus.data.hydrated} onClick={() => void runAction(async () => { const result = await crmApi.reconcileLabels(false); setReconcilePreview(result); setNotice(tr('اكتملت المزامنة.', 'Sync complete.')); }, tr('تعذرت المزامنة.', 'Sync failed.'))}>{tr('مزامنة الآن', 'Sync now')}</button></div>}</div>
+          <ResourceState {...labelStatus} loadingText={tr('جارٍ تحميل حالة المزامنة…', 'Loading sync status…')} onRetry={refresh}/>
+          {labelStatus.data && !labelStatus.data.supported && <p className="crm-state" role="alert">{tr('ملصقات واتساب غير متاحة على هذا النقل؛ تبقى وسوم CRM محلية.', 'WhatsApp labels are unavailable on this transport; CRM tags stay local.')}</p>}
+          {labelStatus.data?.supported && !labelStatus.data.hydrated && <p className="crm-state">{tr('بانتظار اتصال واتساب: تصل الملصقات مع أول مزامنة بعد الاتصال.', 'Waiting for the WhatsApp connection: labels arrive with the first sync after connecting.')}</p>}
+          {labelStatus.data?.supported && labelStatus.data.hydrated && <>
+            {labelStatus.data.lastReconcile && <output className="crm-state">{tr(
+              `آخر مزامنة: ${labelStatus.data.lastReconcile.tagsCreated} وسوم جديدة · ${labelStatus.data.lastReconcile.labelsCreated} ملصقات جديدة · ${labelStatus.data.lastReconcile.labelsRenamed} إعادة تسمية · ${labelStatus.data.lastReconcile.associationsAdded} ارتباطات · ${labelStatus.data.lastReconcile.conflictCount} تعارضات`,
+              `Last sync: ${labelStatus.data.lastReconcile.tagsCreated} tags created · ${labelStatus.data.lastReconcile.labelsCreated} labels created · ${labelStatus.data.lastReconcile.labelsRenamed} renames · ${labelStatus.data.lastReconcile.associationsAdded} associations · ${labelStatus.data.lastReconcile.conflictCount} conflicts`,
+            )}</output>}
+            {labelStatus.data.lastError && <p className="crm-state crm-error" role="alert">{tr('آخر خطأ مزامنة:', 'Last sync error:')} <bdi>{labelStatus.data.lastError}</bdi></p>}
+            {reconcilePreview && <output className="crm-dry-result">{reconcilePreview.dryRun ? tr('معاينة (بدون كتابة): ', 'Preview (nothing written): ') : tr('نتيجة المزامنة: ', 'Sync result: ')}{tr(
+              `${reconcilePreview.pull?.tagsCreated ?? 0} وسوم ستُنشأ · ${reconcilePreview.push?.labelsCreated ?? 0} ملصقات ستُنشأ · ${reconcilePreview.push?.labelsRenamed ?? 0} إعادة تسمية · ${(reconcilePreview.pull?.associationsAdded ?? 0) + (reconcilePreview.push?.associationsAdded ?? 0)} ارتباطات · ${reconcilePreview.conflicts.length} تعارضات`,
+              `${reconcilePreview.pull?.tagsCreated ?? 0} tags to create · ${reconcilePreview.push?.labelsCreated ?? 0} labels to create · ${reconcilePreview.push?.labelsRenamed ?? 0} renames · ${(reconcilePreview.pull?.associationsAdded ?? 0) + (reconcilePreview.push?.associationsAdded ?? 0)} associations · ${reconcilePreview.conflicts.length} conflicts`,
+            )}</output>}
+            <div className="crm-list">
+              {labelStatus.data.labels.length === 0 ? <p className="crm-state">{tr('لا توجد ملصقات على الهاتف بعد. أنشئ ملصقًا في واتساب أو وسمًا هنا وستتم مزامنته.', 'No phone labels yet. Create a label in WhatsApp or a tag here and it will sync.')}</p> : labelStatus.data.labels.map(label => <div className="crm-record" key={label.labelId}>
+                <div className="crm-record-text">
+                  <strong dir="auto">{label.color && <span className="crm-tag" aria-hidden="true" style={{ background: label.color }} />} {label.name}</strong>
+                  <p>{label.tagName ? <>{tr('الوسم المرتبط:', 'Linked tag:')} <span className="crm-tag" dir="auto">{label.tagName}</span></> : tr('غير مرتبط بوسم بعد', 'Not linked to a tag yet')} · {tr(`${label.memberCount} محادثة`, `${label.memberCount} chats`)}</p>
+                </div>
+                {label.tagId && <form className="crm-tag-form" onSubmit={e => { e.preventDefault(); const value = (labelRenameInputs[label.labelId] ?? '').trim(); const tagId = label.tagId; if (!value || !tagId) return; void runAction(async () => { await crmApi.renameTag(tagId, value); setLabelRenameInputs(prev => ({ ...prev, [label.labelId]: '' })); setNotice(tr('أُعيدت التسمية وستتبعها الملصقات.', 'Renamed; the label will follow.')); }, tr('تعذرت إعادة التسمية.', 'Rename failed.')); }}>
+                  <input aria-label={tr(`إعادة تسمية ${label.name}`, `Rename ${label.name}`)} type="text" value={labelRenameInputs[label.labelId] ?? ''} onChange={e => setLabelRenameInputs(prev => ({ ...prev, [label.labelId]: e.target.value }))} placeholder={tr('اسم جديد', 'New name')} disabled={busy}/>
+                  <button type="submit" className="crm-button" disabled={busy || !(labelRenameInputs[label.labelId] ?? '').trim()}>{tr('إعادة تسمية', 'Rename')}</button>
+                </form>}
+              </div>)}
+            </div>
+            {labelStatus.data.recentConflicts.length > 0 && <div className="crm-list">
+              <div className="crm-list-header"><span>{tr('تعارضات تحتاج انتباهك', 'Conflicts needing your attention')}</span></div>
+              {labelStatus.data.recentConflicts.map(conflict => <div className="crm-record" key={`${conflict.code}-${conflict.at}-${conflict.detail}`}><div className="crm-record-text"><p>{tr(LABEL_CONFLICT_LABELS[conflict.code]?.ar ?? conflict.code, LABEL_CONFLICT_LABELS[conflict.code]?.en ?? conflict.code)}: <bdi>{conflict.detail}</bdi></p></div></div>)}
+            </div>}
+          </>}
         </TabsContent>
 
         <TabsContent value="quickReplies" className="crm-panel">
