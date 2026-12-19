@@ -1,5 +1,5 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
-import type { CompactionDecision, CompactionOutcome, CompactionProposal, FlywheelOverview, FlywheelProposalView, GroupPolicy, VoiceProfile } from './types';
+import type { CompactionDecision, CompactionOutcome, CompactionProposal, FlywheelApplyResult, FlywheelLessonView, FlywheelOverview, FlywheelProposalView, GroupPolicy, VoiceProfile } from './types';
 import type { CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
@@ -999,6 +999,47 @@ export const api = {
     });
     const body = await handleResponse(res, 'Failed to save the proposal review', responseContracts.flywheelReview);
     return body.proposal;
+  },
+
+  /** #458 slice 2: owner approval — applies the proposal behind the evaluation gate. */
+  async applyFlywheelProposal(proposalId: string, input: {
+    editedBullet?: string;
+    reviewByDays?: number;
+    overrideGate?: boolean;
+    overrideReason?: string;
+    acknowledgeConflicts?: boolean;
+  }): Promise<FlywheelApplyResult> {
+    const res = await fetch(`${BASE_URL}/flywheel/proposals/${encodeURIComponent(proposalId)}/apply`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (res.ok) return handleResponse(res, 'Failed to apply the proposal', responseContracts.flywheelApply);
+    // Gate blocks (422) and unacknowledged conflicts (409) are owner
+    // decisions, not transport failures: surface them structured.
+    const body: unknown = await res.json().catch(() => null);
+    if (record(body) && body.error === 'gate_blocked' && responseContracts.flywheelGateBlocked(body)) {
+      return { outcome: 'gate_blocked', gate: body.gate, proposal: body.proposal };
+    }
+    if (record(body) && body.error === 'conflict_unacknowledged' && responseContracts.flywheelConflict(body)) {
+      return { outcome: 'conflict_unacknowledged', detail: body.detail, conflicts: body.conflicts };
+    }
+    const error = record(body) ? body.error : undefined;
+    const detail = record(body) ? body.detail : undefined;
+    throw new ApiError(
+      (typeof detail === 'string' && detail) || (typeof error === 'string' && error) || 'Failed to apply the proposal',
+      res.status,
+    );
+  },
+
+  async revertFlywheelLesson(lessonId: string): Promise<FlywheelLessonView> {
+    const res = await fetch(`${BASE_URL}/flywheel/lessons/${encodeURIComponent(lessonId)}/revert`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const body = await handleResponse(res, 'Failed to revert the lesson', responseContracts.flywheelRevert);
+    return body.lesson;
   },
 
   /** #456: Jev fast-decision operator cards. */

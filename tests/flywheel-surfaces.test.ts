@@ -37,7 +37,7 @@ describe('#458 flywheel surfaces', () => {
     expect(observations).toHaveLength(2);
   });
 
-  test('routes: overview, review queue states, apply disabled with slice-2 reason', async () => {
+  test('routes: overview, review queue states, apply disabled without the apply service wired', async () => {
     const store = new FlywheelStore({ dbPath: ':memory:' });
     store.recordVerdict({
       brandId: 'default', turnId: 't1', chatId: 'c1', dimension: 'grounding', verdict: 'no',
@@ -72,7 +72,7 @@ describe('#458 flywheel surfaces', () => {
     const applyBody: unknown = await apply.json();
     if (!isRecord(applyBody)) throw new Error('apply body shape');
     expect(applyBody.error).toBe('apply_disabled');
-    expect(typeof applyBody.reason === 'string' ? applyBody.reason : '').toContain('slice 2');
+    expect(typeof applyBody.reason === 'string' ? applyBody.reason : '').toContain('not wired');
 
     const review = await app.request(`/api/flywheel/proposals/${proposal.id}/review`, {
       method: 'POST',

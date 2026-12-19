@@ -8,8 +8,14 @@ import { existingDataFilePath } from '../persistence/sqlite/data-files';
 import {
   scrubFlywheelText,
   type FlywheelDimension,
+  type FlywheelLesson,
   type FlywheelProposal,
   type FlywheelVerdict,
+  type LessonAuditAction,
+  type LessonAuditEntry,
+  type LessonFailureStats,
+  type LessonMechanism,
+  type LessonState,
   type ProposalScope,
   type ProposalState,
   type ProposalTargetSurface,
@@ -50,8 +56,101 @@ function checkedSurface(value: string): ProposalTargetSurface {
 }
 
 function checkedState(value: string): ProposalState {
-  if (value === 'proposed' || value === 'reviewed' || value === 'rejected') return value;
+  if (value === 'proposed' || value === 'reviewed' || value === 'rejected' || value === 'applied') return value;
   throw new Error('Invalid persisted proposal state');
+}
+
+function checkedMechanism(value: string): LessonMechanism {
+  if (value === 'prompt_version' || value === 'workbook_rule' || value === 'knowledge_entry') return value;
+  throw new Error('Invalid persisted lesson mechanism');
+}
+
+function checkedLessonState(value: string): LessonState {
+  if (value === 'active' || value === 'reverted' || value === 'superseded') return value;
+  throw new Error('Invalid persisted lesson state');
+}
+
+function checkedAuditAction(value: string): LessonAuditAction {
+  if (
+    value === 'applied' || value === 'reverted' || value === 'superseded' || value === 'gate_blocked'
+    || value === 'gate_overridden' || value === 'regression_flagged' || value === 'review_due' || value === 'manual'
+  ) return value;
+  throw new Error('Invalid persisted lesson audit action');
+}
+
+interface LessonRow {
+  id: string; brand_id: string; proposal_id: string; failure_class: string; scope: string;
+  target_surface: string; mechanism: string; bullet: string; state: string; applied_by: string;
+  applied_at: number; review_by: number; prompt_version_id: string | null; previous_version_id: string | null;
+  workbook_rule: string | null; knowledge_source_id: string | null; baseline_judged: number;
+  baseline_failures: number; gate_json: string; evidence_turn_ids_json: string;
+  regression_suspected_at: number | null; review_due_at: number | null;
+  reverted_at: number | null; reverted_by: string | null;
+}
+
+interface AuditRow {
+  id: string; brand_id: string; proposal_id: string; lesson_id: string | null;
+  action: string; actor: string; detail: string; at: number;
+}
+
+function parseGate(json: string): FlywheelLesson['gate'] {
+  const value: unknown = JSON.parse(json);
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const record = Object.fromEntries(Object.entries(value));
+    const outcome = record.outcome;
+    if (outcome === 'pass' || outcome === 'regression' || outcome === 'inconclusive') {
+      return {
+        outcome,
+        failingCaseIds: Array.isArray(record.failingCaseIds)
+          ? record.failingCaseIds.filter((entry): entry is string => typeof entry === 'string')
+          : [],
+        detail: typeof record.detail === 'string' ? record.detail : '',
+        overridden: record.overridden === true,
+      };
+    }
+  }
+  throw new Error('Invalid persisted lesson gate record');
+}
+
+function lessonFromRow(row: LessonRow): FlywheelLesson {
+  return {
+    id: row.id,
+    brandId: row.brand_id,
+    proposalId: row.proposal_id,
+    failureClass: row.failure_class,
+    scope: checkedScope(row.scope),
+    targetSurface: checkedSurface(row.target_surface),
+    mechanism: checkedMechanism(row.mechanism),
+    bullet: row.bullet,
+    state: checkedLessonState(row.state),
+    appliedBy: row.applied_by,
+    appliedAt: row.applied_at,
+    reviewBy: row.review_by,
+    ...(row.prompt_version_id ? { promptVersionId: row.prompt_version_id } : {}),
+    ...(row.previous_version_id ? { previousVersionId: row.previous_version_id } : {}),
+    ...(row.workbook_rule ? { workbookRule: row.workbook_rule } : {}),
+    ...(row.knowledge_source_id ? { knowledgeSourceId: row.knowledge_source_id } : {}),
+    baseline: { judged: row.baseline_judged, failures: row.baseline_failures },
+    gate: parseGate(row.gate_json),
+    evidenceTurnIds: parseStringArray(row.evidence_turn_ids_json),
+    ...(row.regression_suspected_at !== null ? { regressionSuspectedAt: row.regression_suspected_at } : {}),
+    ...(row.review_due_at !== null ? { reviewDueAt: row.review_due_at } : {}),
+    ...(row.reverted_at !== null ? { revertedAt: row.reverted_at } : {}),
+    ...(row.reverted_by ? { revertedBy: row.reverted_by } : {}),
+  };
+}
+
+function auditFromRow(row: AuditRow): LessonAuditEntry {
+  return {
+    id: row.id,
+    brandId: row.brand_id,
+    proposalId: row.proposal_id,
+    ...(row.lesson_id ? { lessonId: row.lesson_id } : {}),
+    action: checkedAuditAction(row.action),
+    actor: row.actor,
+    detail: row.detail,
+    at: row.at,
+  };
 }
 
 function parseStringArray(json: string): string[] {
@@ -139,6 +238,43 @@ export class FlywheelStore {
           id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, started_at INTEGER NOT NULL,
           judged INTEGER NOT NULL, model_calls INTEGER NOT NULL, failures INTEGER NOT NULL,
           proposals_created INTEGER NOT NULL, budget_exhausted INTEGER NOT NULL)`);
+      },
+    }, {
+      version: 2,
+      name: 'flywheel-apply-lessons',
+      up: (db) => {
+        // #458 slice 2: proposals gain the 'applied' state; SQLite cannot
+        // widen a CHECK in place, so rebuild the table preserving every row.
+        db.run(`CREATE TABLE flywheel_proposals_v2(
+          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, failure_class TEXT NOT NULL,
+          scope TEXT NOT NULL CHECK(scope IN ('brand','agent')),
+          target_surface TEXT NOT NULL, target_ref TEXT, bullet TEXT NOT NULL,
+          expected_effect TEXT NOT NULL, risk TEXT NOT NULL, evidence_turn_ids_json TEXT NOT NULL,
+          state TEXT NOT NULL CHECK(state IN ('proposed','reviewed','rejected','applied')),
+          bullet_hash TEXT NOT NULL, created_at INTEGER NOT NULL, reviewed_at INTEGER, review_note TEXT,
+          UNIQUE(brand_id, bullet_hash))`);
+        db.run(`INSERT INTO flywheel_proposals_v2(id,brand_id,failure_class,scope,target_surface,target_ref,bullet,expected_effect,risk,evidence_turn_ids_json,state,bullet_hash,created_at,reviewed_at,review_note)
+          SELECT id,brand_id,failure_class,scope,target_surface,target_ref,bullet,expected_effect,risk,evidence_turn_ids_json,state,bullet_hash,created_at,reviewed_at,review_note FROM flywheel_proposals`);
+        db.run('DROP TABLE flywheel_proposals');
+        db.run('ALTER TABLE flywheel_proposals_v2 RENAME TO flywheel_proposals');
+        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_proposals_brand ON flywheel_proposals(brand_id, state, created_at)');
+        db.run(`CREATE TABLE IF NOT EXISTS flywheel_lessons(
+          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, proposal_id TEXT NOT NULL,
+          failure_class TEXT NOT NULL, scope TEXT NOT NULL CHECK(scope IN ('brand','agent')),
+          target_surface TEXT NOT NULL,
+          mechanism TEXT NOT NULL CHECK(mechanism IN ('prompt_version','workbook_rule','knowledge_entry')),
+          bullet TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('active','reverted','superseded')),
+          applied_by TEXT NOT NULL, applied_at INTEGER NOT NULL, review_by INTEGER NOT NULL,
+          prompt_version_id TEXT, previous_version_id TEXT, workbook_rule TEXT, knowledge_source_id TEXT,
+          baseline_judged INTEGER NOT NULL DEFAULT 0, baseline_failures INTEGER NOT NULL DEFAULT 0,
+          gate_json TEXT NOT NULL, evidence_turn_ids_json TEXT NOT NULL,
+          regression_suspected_at INTEGER, review_due_at INTEGER, reverted_at INTEGER, reverted_by TEXT)`);
+        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_lessons_brand ON flywheel_lessons(brand_id, state, applied_at)');
+        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_lessons_proposal ON flywheel_lessons(proposal_id)');
+        db.run(`CREATE TABLE IF NOT EXISTS flywheel_lesson_audit(
+          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, proposal_id TEXT NOT NULL, lesson_id TEXT,
+          action TEXT NOT NULL, actor TEXT NOT NULL, detail TEXT NOT NULL, at INTEGER NOT NULL)`);
+        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_audit_proposal ON flywheel_lesson_audit(proposal_id, at)');
       },
     }]);
   }
@@ -228,6 +364,107 @@ export class FlywheelStore {
     this.db.query('UPDATE flywheel_proposals SET state=?, reviewed_at=?, review_note=? WHERE id=?')
       .run(state, now, note ? scrubFlywheelText(note) : null, id);
     return this.getProposal(id);
+  }
+
+  markProposalApplied(id: string, now = Date.now()): FlywheelProposal | undefined {
+    const existing = this.getProposal(id);
+    if (!existing) return undefined;
+    this.db.query('UPDATE flywheel_proposals SET state=?, reviewed_at=COALESCE(reviewed_at,?) WHERE id=?')
+      .run('applied', now, id);
+    return this.getProposal(id);
+  }
+
+  recordLesson(input: Omit<FlywheelLesson, 'id' | 'state'>): FlywheelLesson {
+    const lesson: FlywheelLesson = { ...input, id: randomUUID(), state: 'active' };
+    this.db.query(`INSERT INTO flywheel_lessons(id,brand_id,proposal_id,failure_class,scope,target_surface,mechanism,bullet,state,applied_by,applied_at,review_by,prompt_version_id,previous_version_id,workbook_rule,knowledge_source_id,baseline_judged,baseline_failures,gate_json,evidence_turn_ids_json)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      lesson.id, lesson.brandId, lesson.proposalId, lesson.failureClass, lesson.scope, lesson.targetSurface,
+      lesson.mechanism, lesson.bullet, lesson.state, lesson.appliedBy, lesson.appliedAt, lesson.reviewBy,
+      lesson.promptVersionId ?? null, lesson.previousVersionId ?? null, lesson.workbookRule ?? null,
+      lesson.knowledgeSourceId ?? null, lesson.baseline.judged, lesson.baseline.failures,
+      JSON.stringify(lesson.gate), JSON.stringify(lesson.evidenceTurnIds),
+    );
+    return lesson;
+  }
+
+  getLesson(id: string): FlywheelLesson | undefined {
+    const row = this.db.query<LessonRow, [string]>('SELECT * FROM flywheel_lessons WHERE id=?').get(id);
+    return row ? lessonFromRow(row) : undefined;
+  }
+
+  listLessons(input: { brandId: string; state?: LessonState; limit?: number }): FlywheelLesson[] {
+    const limit = Math.max(1, Math.min(input.limit ?? 100, 500));
+    const rows = input.state
+      ? this.db.query<LessonRow, [string, string, number]>(
+        'SELECT * FROM flywheel_lessons WHERE brand_id=? AND state=? ORDER BY applied_at DESC LIMIT ?',
+      ).all(input.brandId, input.state, limit)
+      : this.db.query<LessonRow, [string, number]>(
+        'SELECT * FROM flywheel_lessons WHERE brand_id=? ORDER BY applied_at DESC LIMIT ?',
+      ).all(input.brandId, limit);
+    return rows.map(lessonFromRow);
+  }
+
+  updateLesson(id: string, patch: {
+    state?: LessonState;
+    regressionSuspectedAt?: number;
+    reviewDueAt?: number;
+    revertedAt?: number;
+    revertedBy?: string;
+  }): FlywheelLesson | undefined {
+    const existing = this.getLesson(id);
+    if (!existing) return undefined;
+    this.db.query(`UPDATE flywheel_lessons SET
+      state=?, regression_suspected_at=?, review_due_at=?, reverted_at=?, reverted_by=? WHERE id=?`).run(
+      patch.state ?? existing.state,
+      patch.regressionSuspectedAt ?? existing.regressionSuspectedAt ?? null,
+      patch.reviewDueAt ?? existing.reviewDueAt ?? null,
+      patch.revertedAt ?? existing.revertedAt ?? null,
+      patch.revertedBy ?? existing.revertedBy ?? null,
+      id,
+    );
+    return this.getLesson(id);
+  }
+
+  recordLessonAudit(input: Omit<LessonAuditEntry, 'id'>): LessonAuditEntry {
+    const entry: LessonAuditEntry = { ...input, id: randomUUID(), detail: scrubFlywheelText(input.detail) };
+    this.db.query(`INSERT INTO flywheel_lesson_audit(id,brand_id,proposal_id,lesson_id,action,actor,detail,at)
+      VALUES(?,?,?,?,?,?,?,?)`).run(
+      entry.id, entry.brandId, entry.proposalId, entry.lessonId ?? null, entry.action, entry.actor, entry.detail, entry.at,
+    );
+    return entry;
+  }
+
+  listLessonAudit(input: { brandId: string; proposalId?: string; lessonId?: string; limit?: number }): LessonAuditEntry[] {
+    const limit = Math.max(1, Math.min(input.limit ?? 200, 1000));
+    if (input.proposalId) {
+      return this.db.query<AuditRow, [string, string, number]>(
+        'SELECT * FROM flywheel_lesson_audit WHERE brand_id=? AND proposal_id=? ORDER BY at ASC LIMIT ?',
+      ).all(input.brandId, input.proposalId, limit).map(auditFromRow);
+    }
+    if (input.lessonId) {
+      return this.db.query<AuditRow, [string, string, number]>(
+        'SELECT * FROM flywheel_lesson_audit WHERE brand_id=? AND lesson_id=? ORDER BY at ASC LIMIT ?',
+      ).all(input.brandId, input.lessonId, limit).map(auditFromRow);
+    }
+    return this.db.query<AuditRow, [string, number]>(
+      'SELECT * FROM flywheel_lesson_audit WHERE brand_id=? ORDER BY at DESC LIMIT ?',
+    ).all(input.brandId, limit).map(auditFromRow);
+  }
+
+  /**
+   * Failure-class stats in a window: failures are 'no' verdicts carrying the
+   * class; judged is every verdict in the class's dimension. The class
+   * prefix before the first dot names the dimension (distiller contract).
+   */
+  failureStats(input: { brandId: string; failureClass: string; since: number; until: number }): LessonFailureStats {
+    const dimension = input.failureClass.split('.')[0] ?? '';
+    const judgedRow = this.db.query<{ total: number }, [string, string, number, number]>(
+      'SELECT COUNT(*) AS total FROM flywheel_verdicts WHERE brand_id=? AND dimension=? AND judged_at>=? AND judged_at<?',
+    ).get(input.brandId, dimension, input.since, input.until);
+    const failuresRow = this.db.query<{ total: number }, [string, string, number, number]>(
+      "SELECT COUNT(*) AS total FROM flywheel_verdicts WHERE brand_id=? AND failure_class=? AND verdict='no' AND judged_at>=? AND judged_at<?",
+    ).get(input.brandId, input.failureClass, input.since, input.until);
+    return { judged: judgedRow?.total ?? 0, failures: failuresRow?.total ?? 0 };
   }
 
   recordRetrievalObservation(input: RetrievalObservation): void {

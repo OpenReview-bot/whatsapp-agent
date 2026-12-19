@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 146 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 148 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
@@ -137,7 +137,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 144 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 146 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -202,7 +202,9 @@ The MCP server exposes 144 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_get_predictive_scores` | `limit?: number` | List predictive lead-buy and churn-risk scores across contacts. |
 | `whatsapp_recompute_predictive_scores` | `queueDrafts?: boolean` | Recompute predictive lead and churn scores for all contacts and optionally queue drafts. |
 | `whatsapp_get_learning_state` | *(none)* | Get continuous learning workbook rules, notebook, compaction status, and recent reflection runs. |
-| `whatsapp_get_flywheel_gaps` | *(none)* | Get the live flywheel Evolution gaps (#458): judged-turn failure classes, knowledge near-misses and empty retrievals, proposal queue states, and judge budget settings. Read-only; proposals never apply themselves. |
+| `whatsapp_get_flywheel_gaps` | *(none)* | Get the live flywheel Evolution gaps (#458): judged-turn failure classes, knowledge near-misses and empty retrievals, proposal queue states, applied lessons with regression/review flags, and judge budget settings. Read-only; proposals apply only through the owner-gated apply tool. |
+| `whatsapp_apply_flywheel_proposal` | `proposalId: string`, `editedBullet?: string`, `reviewByDays?: number`, `overrideGate?: boolean`, `overrideReason?: string`, `acknowledgeConflicts?: boolean` | Apply a flywheel improvement proposal as the owner (#458 slice 2): publishes a new prompt version, adds a workbook rule, or ingests a knowledge entry after the evaluation-fixture gate. Fails closed on gate regression unless overrideGate with a reason; conflicts need acknowledgeConflicts. This is the owner approval action — proposals never apply themselves. |
+| `whatsapp_revert_flywheel_lesson` | `lessonId: string`, `reason?: string` | Revert an applied flywheel lesson (#458 slice 2): prompt pointer moves back (or a minus-section version publishes), the workbook rule is removed, or the knowledge source is retired. Audit-logged. |
 | `whatsapp_add_learning_rule` | `rule: string` | Add a permanent enforced rule to the AI learning workbook. |
 | `whatsapp_trigger_reflection` | `chatId?: string` | Trigger offline learning reflection on a specific chatId or sweep all cold threads. |
 | `whatsapp_compact_learning` | *(none)* | Compact and distill the continuous learning workbook rules. |

@@ -52,8 +52,11 @@ import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
 import { createApiServer, type ApiDependencies } from './server/api';
+import { FlywheelApplyService } from './flywheel/apply';
 import { FlywheelStore } from './flywheel/flywheel-store';
+import { createLabLessonGate } from './flywheel/lesson-gate';
 import { FlywheelWorker, buildJudgeTurns } from './flywheel/worker';
+import { PromptVersionStore } from './prompts/prompt-versions';
 import { createGeminiJudgeModel } from './flywheel/gemini-judge-model';
 import { resolveFlywheelSettings } from './flywheel/types';
 import { planVoiceDesign } from './ai/voice-design-planner';
@@ -334,6 +337,7 @@ export async function createFableWhatsAppAgent(options: {
   // run time, so the provider is a lazy closure over moderatorAgent below.
   let flywheelStore: FlywheelStore | undefined;
   let flywheelWorker: FlywheelWorker | undefined;
+  let flywheelApply: FlywheelApplyService | undefined;
   const moderatorAgentRef: { current?: ModeratorAgent } = {};
   if (runtimeProfile.reflectionEnabled) {
     reflectionEngine = new ReflectionEngine(geminiClient, dualMemoryManager, {
@@ -342,12 +346,29 @@ export async function createFableWhatsAppAgent(options: {
     });
     flywheelStore = new FlywheelStore();
     capabilities.knowledge.setObservationSink((observation) => flywheelStore?.recordRetrievalObservation(observation));
+    // #458 slice 2: owner-gated apply. Prompt lessons publish tenant
+    // versions through the #570 store; the lab gate replays critical
+    // fixtures under the candidate persona before any pointer moves.
+    flywheelApply = new FlywheelApplyService({
+      store: flywheelStore,
+      brandId: learningBrandId,
+      promptVersions: new PromptVersionStore(),
+      workbook: dualMemoryManager,
+      knowledge: capabilities.knowledge,
+      persona: () => {
+        const persona = moderatorAgentRef.current?.getPersona();
+        return { systemPrompt: persona?.systemPrompt ?? '', rules: persona?.rules ?? [] };
+      },
+      gate: createLabLessonGate(),
+      emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+    });
     flywheelWorker = new FlywheelWorker({
       store: flywheelStore,
       brandId: learningBrandId,
       settings: () => resolveFlywheelSettings(moderatorAgentRef.current?.getPersona()),
       model: createGeminiJudgeModel(geminiClient),
       emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+      evaluateLessons: () => flywheelApply?.evaluateLessons(),
     });
     reflectionWorker = new ReflectionWorker({
       memoryStore,
@@ -1998,6 +2019,7 @@ export async function createFableWhatsAppAgent(options: {
       worker: flywheelWorker,
       buildTurns: () => buildJudgeTurns({ memoryStore, customers: capabilities.customers, brandId: learningBrandId }),
       emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+      apply: flywheelApply,
     } : undefined,
     rsiLedger,
     rsiOrchestrator,

@@ -10,6 +10,7 @@ import type { DualMemoryManager } from '../domain/learning-memory';
 import type { MemoryStore } from '../domain/memory-store';
 import type { ReflectionEngine } from '../ai/reflection-engine';
 import type { ReflectionWorker } from '../agent/reflection-worker';
+import type { FlywheelApplyService } from '../flywheel/apply';
 import type { FlywheelStore } from '../flywheel/flywheel-store';
 import type { RsiCycleOrchestrator } from '../ai/rsi-loop';
 import type { RsiLedger } from '../domain/rsi-ledger';
@@ -47,6 +48,8 @@ export interface McpToolContext {
   /** #458: live flywheel judge state for the Evolution gaps read tool. */
   flywheelStore?: FlywheelStore;
   flywheelBrandId?: string;
+  /** #458 slice 2: owner-gated apply service for the flywheel apply/revert tools. */
+  flywheelApply?: FlywheelApplyService;
   reflectionEngine?: ReflectionEngine;
   rsiLedger?: RsiLedger;
   rsiOrchestrator?: RsiCycleOrchestrator;

@@ -1,6 +1,7 @@
 import type { Hono } from 'hono';
 import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
 import { aggregateGaps } from '../flywheel/gaps';
+import { FlywheelApplyError, type FlywheelApplyService } from '../flywheel/apply';
 import type { FlywheelStore } from '../flywheel/flywheel-store';
 import type { FlywheelCatalogEmission, FlywheelWorker } from '../flywheel/worker';
 import { isRecord } from '../domain/sqlite-values';
@@ -9,13 +10,14 @@ import {
   type FlywheelDimension,
   type FlywheelSettings,
   type JudgeTurn,
+  type LessonState,
   type ProposalState,
 } from '../flywheel/types';
 
 const REVIEW_BODY_CAP_BYTES = 8 * 1024;
 
 export const FLYWHEEL_APPLY_DISABLED_REASON =
-  'Apply is slice 2 of #458: proposals stay records until the owner-gated apply path (brand-memory entry or new prompt version) ships. Review or reject them here.';
+  'The apply service is not wired in this runtime profile (prompt versions, workbook, or brand knowledge unavailable). Proposals stay records here; review or reject them.';
 
 export interface FlywheelRouteDeps {
   store: FlywheelStore;
@@ -24,6 +26,8 @@ export interface FlywheelRouteDeps {
   worker?: FlywheelWorker;
   buildTurns?: () => JudgeTurn[];
   emitCatalog?: (emission: FlywheelCatalogEmission) => void;
+  /** #458 slice 2: owner-gated apply service; absent profiles keep apply disabled. */
+  apply?: FlywheelApplyService;
 }
 
 function verdictCounts(store: FlywheelStore, brandId: string) {
@@ -45,6 +49,7 @@ function gapsFor(deps: FlywheelRouteDeps) {
   const verdicts = deps.store.listVerdicts({ brandId: deps.brandId, limit: 1000 });
   const dayStart = new Date();
   dayStart.setHours(0, 0, 0, 0);
+  const now = Date.now();
   return aggregateGaps({
     retrievalObservations: observations,
     verdicts,
@@ -56,13 +61,42 @@ function gapsFor(deps: FlywheelRouteDeps) {
       modelCalls: deps.store.judgeModelCallsSince(deps.brandId, dayStart.getTime()),
       judgedTurns: verdicts.length,
     },
+    lessonStats: deps.store.listLessons({ brandId: deps.brandId }).map((lesson) => ({
+      lessonId: lesson.id,
+      failureClass: lesson.failureClass,
+      state: lesson.state,
+      regressionSuspected: lesson.regressionSuspectedAt !== undefined,
+      reviewDue: lesson.state === 'active' && now > lesson.reviewBy,
+    })),
   });
 }
 
+async function readJsonBody(request: Request): Promise<{ body: Record<string, unknown> } | { error: 'body_too_large' | 'invalid_json' }> {
+  try {
+    const text = await readRequestBodyTextWithCap(request, REVIEW_BODY_CAP_BYTES);
+    const parsed: unknown = text ? JSON.parse(text) : null;
+    return { body: isRecord(parsed) ? parsed : {} };
+  } catch (error) {
+    if (error instanceof MediaTooLargeError) return { error: 'body_too_large' };
+    return { error: 'invalid_json' };
+  }
+}
+
+function applyErrorStatus(error: FlywheelApplyError): 400 | 404 | 409 | 503 {
+  switch (error.code) {
+    case 'not_found':
+    case 'lesson_not_found': return 404;
+    case 'invalid_bullet':
+    case 'override_reason_required': return 400;
+    case 'apply_unavailable': return 503;
+    default: return 409;
+  }
+}
+
 /**
- * #458 slice 1 owner surface: Evolution gaps + proposal review queue.
- * Read-only end to end — the apply route answers 409 with the slice-2
- * reason instead of pretending to apply.
+ * #458 owner surface: Evolution gaps, proposal review queue, and (slice 2)
+ * human-gated apply with lessons + audit. Profiles without the apply
+ * service wired keep apply disabled with an honest reason.
  */
 export function registerFlywheelRoutes(app: Hono, deps: FlywheelRouteDeps): void {
   app.get('/api/flywheel/overview', (c) => {
@@ -72,8 +106,10 @@ export function registerFlywheelRoutes(app: Hono, deps: FlywheelRouteDeps): void
       verdictCounts: { total: counts.total, byDimension: counts.byDimension },
       gaps: gapsFor(deps),
       proposals: deps.store.listProposals({ brandId: deps.brandId }),
-      applyEnabled: false,
-      applyDisabledReason: FLYWHEEL_APPLY_DISABLED_REASON,
+      lessons: deps.store.listLessons({ brandId: deps.brandId }),
+      audit: deps.store.listLessonAudit({ brandId: deps.brandId, limit: 50 }),
+      applyEnabled: deps.apply !== undefined,
+      applyDisabledReason: deps.apply ? '' : FLYWHEEL_APPLY_DISABLED_REASON,
     });
   });
 
@@ -87,10 +123,24 @@ export function registerFlywheelRoutes(app: Hono, deps: FlywheelRouteDeps): void
 
   app.get('/api/flywheel/proposals', (c) => {
     const stateParam = c.req.query('state');
-    const state: ProposalState | undefined = stateParam === 'proposed' || stateParam === 'reviewed' || stateParam === 'rejected'
+    const state: ProposalState | undefined = stateParam === 'proposed' || stateParam === 'reviewed' || stateParam === 'rejected' || stateParam === 'applied'
       ? stateParam
       : undefined;
     return c.json({ proposals: deps.store.listProposals({ brandId: deps.brandId, state }) });
+  });
+
+  app.get('/api/flywheel/lessons', (c) => {
+    const stateParam = c.req.query('state');
+    const state: LessonState | undefined = stateParam === 'active' || stateParam === 'reverted' || stateParam === 'superseded'
+      ? stateParam
+      : undefined;
+    return c.json({ lessons: deps.store.listLessons({ brandId: deps.brandId, state }) });
+  });
+
+  app.get('/api/flywheel/lessons/:id/audit', (c) => {
+    const lesson = deps.store.getLesson(c.req.param('id'));
+    if (!lesson) return c.json({ error: 'not_found' }, 404);
+    return c.json({ audit: deps.store.listLessonAudit({ brandId: deps.brandId, proposalId: lesson.proposalId }) });
   });
 
   app.post('/api/flywheel/proposals/:id/review', async (c) => {
@@ -117,10 +167,55 @@ export function registerFlywheelRoutes(app: Hono, deps: FlywheelRouteDeps): void
     return c.json({ proposal });
   });
 
-  app.post('/api/flywheel/proposals/:id/apply', (c) => {
+  app.post('/api/flywheel/proposals/:id/apply', async (c) => {
     const proposal = deps.store.getProposal(c.req.param('id'));
     if (!proposal) return c.json({ error: 'not_found' }, 404);
-    return c.json({ error: 'apply_disabled', reason: FLYWHEEL_APPLY_DISABLED_REASON, proposal }, 409);
+    if (!deps.apply) {
+      return c.json({ error: 'apply_disabled', reason: FLYWHEEL_APPLY_DISABLED_REASON, proposal }, 409);
+    }
+    const parsed = await readJsonBody(c.req.raw);
+    if ('error' in parsed) return c.json({ error: parsed.error }, parsed.error === 'body_too_large' ? 413 : 400);
+    const body = parsed.body;
+    try {
+      const outcome = await deps.apply.applyProposal(proposal.id, {
+        actor: 'owner',
+        ...(typeof body.editedBullet === 'string' ? { editedBullet: body.editedBullet.slice(0, 2000) } : {}),
+        ...(typeof body.reviewByDays === 'number' ? { reviewByDays: body.reviewByDays } : {}),
+        ...(body.overrideGate === true ? { overrideGate: true } : {}),
+        ...(typeof body.overrideReason === 'string' ? { overrideReason: body.overrideReason.slice(0, 500) } : {}),
+        ...(body.acknowledgeConflicts === true ? { acknowledgeConflicts: true } : {}),
+      });
+      if (outcome.kind === 'gate_blocked') {
+        return c.json({ error: 'gate_blocked', gate: outcome.gate, proposal: outcome.proposal }, 422);
+      }
+      if (outcome.kind === 'manual') {
+        return c.json({ outcome: 'manual', detail: outcome.detail, proposal: outcome.proposal });
+      }
+      return c.json({ outcome: 'applied', lesson: outcome.lesson, proposal: outcome.proposal, conflicts: outcome.conflicts });
+    } catch (error) {
+      if (error instanceof FlywheelApplyError) {
+        return c.json({ error: error.code, detail: error.message, ...(error.conflicts ? { conflicts: error.conflicts } : {}) }, applyErrorStatus(error));
+      }
+      throw error;
+    }
+  });
+
+  app.post('/api/flywheel/lessons/:id/revert', async (c) => {
+    if (!deps.apply) return c.json({ error: 'apply_disabled', reason: FLYWHEEL_APPLY_DISABLED_REASON }, 409);
+    const parsed = await readJsonBody(c.req.raw);
+    if ('error' in parsed) return c.json({ error: parsed.error }, parsed.error === 'body_too_large' ? 413 : 400);
+    try {
+      const lesson = await deps.apply.revertLesson(c.req.param('id'), {
+        actor: 'owner',
+        ...(typeof parsed.body.reason === 'string' ? { reason: parsed.body.reason.slice(0, 500) } : {}),
+      });
+      return c.json({ lesson });
+    } catch (error) {
+      if (error instanceof FlywheelApplyError) {
+        return c.json({ error: error.code, detail: error.message }, applyErrorStatus(error));
+      }
+      throw error;
+    }
   });
 
   app.post('/api/flywheel/run', async (c) => {

@@ -23,7 +23,9 @@ export interface FlywheelRunSummary {
 }
 
 export interface FlywheelCatalogEmission {
-  event: 'flywheel.verdict_recorded' | 'flywheel.proposal_created' | 'flywheel.proposal_reviewed';
+  event:
+    | 'flywheel.verdict_recorded' | 'flywheel.proposal_created' | 'flywheel.proposal_reviewed'
+    | 'flywheel.proposal_applied' | 'flywheel.lesson_reverted' | 'flywheel.lesson_regression_flagged';
   data: Record<string, unknown>;
 }
 
@@ -34,6 +36,12 @@ export interface FlywheelWorkerOptions {
   model?: FlywheelJudgeModel;
   emitCatalog?: (emission: FlywheelCatalogEmission) => void;
   now?: () => number;
+  /**
+   * #458 slice 2: post-apply lesson watch, run after each judging sweep so
+   * fresh verdicts feed the regression check. Isolated: a watch failure
+   * never breaks judging.
+   */
+  evaluateLessons?: () => void;
 }
 
 /** Deterministic per-turn sampling: the same turn always lands on the same side of the rate. */
@@ -68,6 +76,7 @@ export class FlywheelWorker {
   private model?: FlywheelJudgeModel;
   private emitCatalog?: (emission: FlywheelCatalogEmission) => void;
   private now: () => number;
+  private evaluateLessons?: () => void;
 
   constructor(options: FlywheelWorkerOptions) {
     this.store = options.store;
@@ -76,6 +85,7 @@ export class FlywheelWorker {
     this.model = options.model;
     this.emitCatalog = options.emitCatalog;
     this.now = options.now ?? (() => Date.now());
+    this.evaluateLessons = options.evaluateLessons;
   }
 
   async runOnce(turns: JudgeTurn[]): Promise<FlywheelRunSummary> {
@@ -164,6 +174,11 @@ export class FlywheelWorker {
       proposalsCreated: summary.proposalsCreated,
       budgetExhausted: summary.budgetExhausted,
     });
+    try {
+      this.evaluateLessons?.();
+    } catch (error) {
+      logEvent('warn', 'flywheel_lesson_watch_failed', { error: describeError(error) });
+    }
     return summary;
   }
 }

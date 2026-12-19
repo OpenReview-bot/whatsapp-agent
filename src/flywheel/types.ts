@@ -11,7 +11,7 @@ export type FlywheelDimension = 'memory_hygiene' | 'grounding' | 'tone' | 'claim
 export type FlywheelVerdictValue = 'yes' | 'no' | 'unknown';
 export type ProposalScope = 'brand' | 'agent';
 export type ProposalTargetSurface = 'brand_memory' | 'prompt' | 'knowledge' | 'router' | 'tone';
-export type ProposalState = 'proposed' | 'reviewed' | 'rejected';
+export type ProposalState = 'proposed' | 'reviewed' | 'rejected' | 'applied';
 
 export const FLYWHEEL_DIMENSIONS: readonly FlywheelDimension[] = [
   'memory_hygiene',
@@ -74,6 +74,71 @@ export interface FlywheelProposal {
   createdAt: number;
   reviewedAt?: number;
   reviewNote?: string;
+}
+
+/**
+ * #458 slice 2 — human-gated apply. A lesson is a proposal the owner
+ * approved into a live surface. Lessons are versioned and revertible;
+ * nothing here ever activates without an explicit owner approval.
+ */
+export type LessonMechanism = 'prompt_version' | 'workbook_rule' | 'knowledge_entry';
+export type LessonState = 'active' | 'reverted' | 'superseded';
+export type LessonAuditAction =
+  | 'applied' | 'reverted' | 'superseded' | 'gate_blocked' | 'gate_overridden'
+  | 'regression_flagged' | 'review_due' | 'manual';
+
+export interface LessonGateRecord {
+  outcome: 'pass' | 'regression' | 'inconclusive';
+  failingCaseIds: string[];
+  detail: string;
+  overridden: boolean;
+}
+
+export interface LessonFailureStats {
+  judged: number;
+  failures: number;
+}
+
+export interface FlywheelLesson {
+  id: string;
+  brandId: string;
+  proposalId: string;
+  failureClass: string;
+  scope: ProposalScope;
+  targetSurface: ProposalTargetSurface;
+  mechanism: LessonMechanism;
+  bullet: string;
+  state: LessonState;
+  appliedBy: string;
+  appliedAt: number;
+  /** Owner review deadline; passing it surfaces a gap, never an auto-revert. */
+  reviewBy: number;
+  /** Prompt mechanism: the published version and the one it replaced. */
+  promptVersionId?: string;
+  previousVersionId?: string;
+  /** Workbook mechanism: the exact enforced-rule text (revert removes it). */
+  workbookRule?: string;
+  /** Knowledge mechanism: the ingested source (revert retires it). */
+  knowledgeSourceId?: string;
+  /** Failure-class stats in the baseline window before apply. */
+  baseline: LessonFailureStats;
+  gate: LessonGateRecord;
+  evidenceTurnIds: string[];
+  regressionSuspectedAt?: number;
+  reviewDueAt?: number;
+  revertedAt?: number;
+  revertedBy?: string;
+}
+
+export interface LessonAuditEntry {
+  id: string;
+  brandId: string;
+  proposalId: string;
+  lessonId?: string;
+  action: LessonAuditAction;
+  actor: string;
+  detail: string;
+  at: number;
 }
 
 export interface RetrievalObservation {

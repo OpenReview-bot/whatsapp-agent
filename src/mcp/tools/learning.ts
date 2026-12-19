@@ -1,5 +1,6 @@
 import {
   type McpToolDefinition,
+  optionalBoolean,
   optionalNumber,
   optionalString,
   requireService,
@@ -7,13 +8,14 @@ import {
   resolveBrandId,
 } from '../tool-registry';
 import { parsedRulePreview, rulesFromEnforcedRules, ruleTextValuesIssue } from '../../domain/conditional-rules';
+import { FlywheelApplyError } from '../../flywheel/apply';
 import { aggregateGaps } from '../../flywheel/gaps';
 import { resolveFlywheelSettings } from '../../flywheel/types';
 
 export const learningTools: McpToolDefinition[] = [
   {
     name: 'whatsapp_get_flywheel_gaps',
-    description: 'Get the live flywheel Evolution gaps (#458): judged-turn failure classes, knowledge near-misses and empty retrievals, proposal queue states, and judge budget settings. Read-only; proposals never apply themselves.',
+    description: 'Get the live flywheel Evolution gaps (#458): judged-turn failure classes, knowledge near-misses and empty retrievals, proposal queue states, applied lessons with regression/review flags, and judge budget settings. Read-only; proposals apply only through the owner-gated apply tool.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },
@@ -24,6 +26,8 @@ export const learningTools: McpToolDefinition[] = [
       const verdicts = store.listVerdicts({ brandId, limit: 1000 });
       const dayStart = new Date();
       dayStart.setHours(0, 0, 0, 0);
+      const lessons = store.listLessons({ brandId });
+      const now = Date.now();
       return {
         settings: resolveFlywheelSettings(ctx.moderatorAgent.getPersona()),
         gaps: aggregateGaps({
@@ -37,11 +41,87 @@ export const learningTools: McpToolDefinition[] = [
             modelCalls: store.judgeModelCallsSince(brandId, dayStart.getTime()),
             judgedTurns: verdicts.length,
           },
+          lessonStats: lessons.map((lesson) => ({
+            lessonId: lesson.id,
+            failureClass: lesson.failureClass,
+            state: lesson.state,
+            regressionSuspected: lesson.regressionSuspectedAt !== undefined,
+            reviewDue: lesson.state === 'active' && now > lesson.reviewBy,
+          })),
         }),
         proposals: store.listProposals({ brandId }),
+        lessons,
         verdictCount: verdicts.length,
-        applyEnabled: false,
+        applyEnabled: ctx.flywheelApply !== undefined,
       };
+    },
+  },
+  {
+    name: 'whatsapp_apply_flywheel_proposal',
+    description: 'Apply a flywheel improvement proposal as the owner (#458 slice 2): publishes a new prompt version, adds a workbook rule, or ingests a knowledge entry after the evaluation-fixture gate. Fails closed on gate regression unless overrideGate with a reason; conflicts need acknowledgeConflicts. This is the owner approval action — proposals never apply themselves.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        proposalId: { type: 'string', description: 'Flywheel proposal id from whatsapp_get_flywheel_gaps' },
+        editedBullet: { type: 'string', description: 'Optional owner-edited lesson bullet (max 280 chars, no PII)' },
+        reviewByDays: { type: 'number', description: 'Days until the lesson review date (default 30)' },
+        overrideGate: { type: 'boolean', description: 'Override a blocking evaluation gate (requires overrideReason)' },
+        overrideReason: { type: 'string', description: 'Why the gate verdict is being overridden (min 10 chars, audit-logged)' },
+        acknowledgeConflicts: { type: 'boolean', description: 'Acknowledge contradicting/same-class active lessons; same-class lessons are superseded' },
+      },
+      required: ['proposalId'],
+    },
+    handler: async (args, ctx) => {
+      const apply = requireService(ctx.flywheelApply, 'Flywheel apply service');
+      const proposalId = requiredString(args.proposalId, 'proposalId').trim();
+      try {
+        const outcome = await apply.applyProposal(proposalId, {
+          actor: 'owner',
+          ...(optionalString(args.editedBullet, 'editedBullet') ? { editedBullet: optionalString(args.editedBullet, 'editedBullet') } : {}),
+          ...(optionalNumber(args.reviewByDays, 'reviewByDays') !== undefined ? { reviewByDays: optionalNumber(args.reviewByDays, 'reviewByDays') } : {}),
+          ...(optionalBoolean(args.overrideGate, 'overrideGate') ? { overrideGate: true } : {}),
+          ...(optionalString(args.overrideReason, 'overrideReason') ? { overrideReason: optionalString(args.overrideReason, 'overrideReason') } : {}),
+          ...(optionalBoolean(args.acknowledgeConflicts, 'acknowledgeConflicts') ? { acknowledgeConflicts: true } : {}),
+        });
+        if (outcome.kind === 'gate_blocked') return { success: false, outcome: 'gate_blocked', gate: outcome.gate, proposal: outcome.proposal };
+        if (outcome.kind === 'manual') return { success: true, outcome: 'manual', detail: outcome.detail, proposal: outcome.proposal };
+        return { success: true, outcome: 'applied', lesson: outcome.lesson, proposal: outcome.proposal, conflicts: outcome.conflicts };
+      } catch (error) {
+        if (error instanceof FlywheelApplyError) {
+          return { success: false, outcome: error.code, detail: error.message, ...(error.conflicts ? { conflicts: error.conflicts } : {}) };
+        }
+        throw error;
+      }
+    },
+  },
+  {
+    name: 'whatsapp_revert_flywheel_lesson',
+    description: 'Revert an applied flywheel lesson (#458 slice 2): prompt pointer moves back (or a minus-section version publishes), the workbook rule is removed, or the knowledge source is retired. Audit-logged.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        lessonId: { type: 'string', description: 'Applied lesson id from whatsapp_get_flywheel_gaps' },
+        reason: { type: 'string', description: 'Optional revert reason (audit-logged)' },
+      },
+      required: ['lessonId'],
+    },
+    handler: async (args, ctx) => {
+      const apply = requireService(ctx.flywheelApply, 'Flywheel apply service');
+      const lessonId = requiredString(args.lessonId, 'lessonId').trim();
+      try {
+        const lesson = await apply.revertLesson(lessonId, {
+          actor: 'owner',
+          ...(optionalString(args.reason, 'reason') ? { reason: optionalString(args.reason, 'reason') } : {}),
+        });
+        return { success: true, lesson };
+      } catch (error) {
+        if (error instanceof FlywheelApplyError) return { success: false, outcome: error.code, detail: error.message };
+        throw error;
+      }
     },
   },
   {

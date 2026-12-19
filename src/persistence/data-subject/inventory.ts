@@ -253,6 +253,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // agent-flywheel.sqlite (#458)
   flywheel_verdicts: { kind: 'contact', columns: cols('chat_id') },
   flywheel_proposals: none('flywheel proposals cite turn ids as evidence, with no contact fields'),
+  flywheel_proposals_v2: none('transient rebuild table for the #458 slice-2 proposals migration; renamed to flywheel_proposals in the same migration'),
+  flywheel_lessons: none('applied flywheel lessons cite turn ids as evidence, with no contact fields'),
+  flywheel_lesson_audit: none('flywheel lesson audit entries record owner actions, with no contact fields'),
   flywheel_retrieval_observations: none('retrieval score observations, with no contact fields'),
   flywheel_judge_runs: none('flywheel judge run accounting, with no contact fields'),
   brand_sheet_connectors: none('connector settings'),

@@ -2993,6 +2993,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     reflectionEngine: deps.reflectionEngine,
     flywheelStore: deps.flywheel?.store,
     flywheelBrandId: deps.flywheel?.brandId,
+    flywheelApply: deps.flywheel?.apply,
     rsiLedger: deps.rsiLedger,
     rsiOrchestrator: deps.rsiOrchestrator,
     jepaWorldModel: deps.jepaWorldModel,

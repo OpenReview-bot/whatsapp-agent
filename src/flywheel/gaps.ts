@@ -18,6 +18,14 @@ export interface GapSourceDeclaration {
   reason?: string;
 }
 
+export interface LessonGapStat {
+  lessonId: string;
+  failureClass: string;
+  state: string;
+  regressionSuspected: boolean;
+  reviewDue: boolean;
+}
+
 export interface EvolutionGap {
   kind:
     | 'knowledge_near_miss'
@@ -26,6 +34,8 @@ export interface EvolutionGap {
     | 'router_coverage'
     | 'handoff_rate'
     | 'judge_cost'
+    | 'lesson_regression'
+    | 'lesson_review_due'
     | 'source_incomplete';
   count: number;
   /** Share of the relevant population, 0..1; omitted when no population exists. */
@@ -42,6 +52,8 @@ export interface GapsInput {
   routerStats?: { matched: number; noMatch: number; failed: number };
   handoffStats?: { handoffs: number; turns: number };
   costStats?: { modelCalls: number; judgedTurns: number };
+  /** #458 slice 2: applied-lesson watch results (regression / review-due). */
+  lessonStats?: LessonGapStat[];
 }
 
 /** A retrieval with no evidence whose best candidate lands within this band
@@ -99,7 +111,7 @@ export function aggregateGaps(input: GapsInput): EvolutionGap[] {
       count,
       rate: rate(count, input.verdicts.length),
       detail: `${count} judged turns failed ${failureClass}.`,
-      suggestedAction: `Review the ${failureClass} proposal in the Evolution panel; slice 2 applies it only after owner approval.`,
+      suggestedAction: `Review the ${failureClass} proposal in the Evolution panel and approve it there if the lesson is right; nothing applies without your click.`,
       sourceComplete: true,
     });
   }
@@ -139,6 +151,28 @@ export function aggregateGaps(input: GapsInput): EvolutionGap[] {
       suggestedAction: 'Lower the sampling rate or daily judge cap in settings if the cost outweighs the findings.',
       sourceComplete: true,
     });
+  }
+
+  for (const lesson of input.lessonStats ?? []) {
+    if (lesson.state !== 'active') continue;
+    if (lesson.regressionSuspected) {
+      gaps.push({
+        kind: 'lesson_regression',
+        count: 1,
+        detail: `The applied lesson for ${lesson.failureClass} correlates with a worse failure rate than its pre-apply baseline.`,
+        suggestedAction: 'Review the lesson in the Evolution panel and revert it if the regression holds; nothing was auto-reverted.',
+        sourceComplete: true,
+      });
+    }
+    if (lesson.reviewDue) {
+      gaps.push({
+        kind: 'lesson_review_due',
+        count: 1,
+        detail: `The applied lesson for ${lesson.failureClass} passed its owner review date.`,
+        suggestedAction: 'Keep the lesson (it stays active) or revert it from the Evolution panel.',
+        sourceComplete: true,
+      });
+    }
   }
 
   for (const source of input.sources) {
