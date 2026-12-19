@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import { runMigrations } from '../../persistence/sqlite/migrations';
 import { WEBHOOK_CLAIM_LEASE_MS, WEBHOOK_MAX_ATTEMPTS, WEBHOOK_MAX_QUEUE_AGE_MS } from '../../crm/webhook-dispatcher';
-import { DEFAULT_CHATWOOT_SETTINGS, type ChatwootSettings } from './chatwoot-types';
+import { DEFAULT_CHATWOOT_SETTINGS, withChatwootDefaults, type ChatwootSettings, type ChatwootSettingsInput } from './chatwoot-types';
 
 /**
  * #504: durable bridge state on the shared SQLite connection — settings,
@@ -17,8 +17,47 @@ export interface ChatwootMapping {
   contactId?: number;
   conversationId?: number;
   lastStatus?: string;
+  /** #504 depth: last label set both sides agreed on (canonical), and who set it. */
+  labels?: string[];
+  labelsOrigin?: 'whatsapp' | 'chatwoot';
+  /** #504 depth: last synced local assignee (null = unassigned), and who set it. */
+  assigneeLocal?: string | null;
+  assigneeOrigin?: 'whatsapp' | 'chatwoot';
+  /** #504 depth: who produced lastStatus (loop prevention for inbound applies). */
+  statusOrigin?: 'whatsapp' | 'chatwoot';
   createdAt: number;
   updatedAt: number;
+}
+
+/** #504 depth: one auditable sync decision. Detail never carries message content. */
+export interface ChatwootSyncAudit {
+  id: string;
+  chatId: string;
+  kind: 'labels' | 'assignment' | 'status' | 'media';
+  origin: 'whatsapp' | 'chatwoot';
+  detail: string;
+  createdAt: number;
+}
+
+export interface ChatwootStagedMedia {
+  id: string;
+  chatId: string;
+  waMessageId: string;
+  kind: string;
+  mimeType: string;
+  fileName: string;
+  bytes: Uint8Array;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface ChatwootSyncCounts {
+  labelsSynced: number;
+  assignmentsSynced: number;
+  statusSynced: number;
+  mediaMirrored: number;
+  mediaFailed: number;
+  unmappedAssignments: number;
 }
 
 export interface ChatwootMessageMapping {
@@ -53,6 +92,9 @@ export interface ChatwootHealth {
   dead: number;
   delivered: number;
   mappings: number;
+  /** #504 depth: inbound media bytes staged for upload (count + total bytes). */
+  stagedMedia: number;
+  stagedMediaBytes: number;
   lastSyncAt?: number;
   pausedReason?: string;
   lastError?: string;
@@ -80,6 +122,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function syncOrigin(value: string | null): 'whatsapp' | 'chatwoot' | undefined {
+  return value === 'whatsapp' || value === 'chatwoot' ? value : undefined;
+}
+
 function parsePayload(raw: unknown): Record<string, unknown> {
   if (typeof raw !== 'string') return {};
   try {
@@ -91,6 +137,8 @@ function parsePayload(raw: unknown): Record<string, unknown> {
 }
 
 const INBOUND_RETENTION_MS = 30 * 24 * 3_600_000;
+/** Staged inbound media outlives the mirror queue age (24h) by a small margin, then expires. */
+const MEDIA_STAGE_TTL_MS = 25 * 3_600_000;
 
 export class ChatwootStore {
   constructor(
@@ -182,6 +230,57 @@ export class ChatwootStore {
           `);
         },
       },
+      {
+        // #504 depth: sync settings, per-mapping sync state (the loop
+        // prevention ledger for labels/assignment/status), inbound media
+        // staging (bytes live only until the mirror delivers or expires),
+        // and the sync audit trail.
+        version: 2,
+        name: 'chatwoot-depth-sync',
+        up: (database) => {
+          database.run(`
+            ALTER TABLE chatwoot_settings ADD COLUMN default_agent_id INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE chatwoot_settings ADD COLUMN agent_map_json TEXT NOT NULL DEFAULT '{}';
+            ALTER TABLE chatwoot_settings ADD COLUMN media_mirror INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE chatwoot_settings ADD COLUMN labels_sync INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE chatwoot_settings ADD COLUMN assignment_sync INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE chatwoot_settings ADD COLUMN status_sync INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE chatwoot_mappings ADD COLUMN labels_json TEXT;
+            ALTER TABLE chatwoot_mappings ADD COLUMN labels_origin TEXT;
+            ALTER TABLE chatwoot_mappings ADD COLUMN assignee_local TEXT;
+            ALTER TABLE chatwoot_mappings ADD COLUMN assignee_origin TEXT;
+            ALTER TABLE chatwoot_mappings ADD COLUMN status_origin TEXT;
+            CREATE TABLE IF NOT EXISTS chatwoot_media_stage (
+              id TEXT PRIMARY KEY,
+              brand_id TEXT NOT NULL,
+              chat_id TEXT NOT NULL,
+              wa_message_id TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              mime_type TEXT NOT NULL,
+              file_name TEXT NOT NULL,
+              bytes BLOB NOT NULL,
+              byte_size INTEGER NOT NULL,
+              created_at INTEGER NOT NULL,
+              expires_at INTEGER NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_chatwoot_media_stage_message
+              ON chatwoot_media_stage(brand_id, wa_message_id);
+            CREATE INDEX IF NOT EXISTS idx_chatwoot_media_stage_chat
+              ON chatwoot_media_stage(brand_id, chat_id);
+            CREATE TABLE IF NOT EXISTS chatwoot_sync_audit (
+              id TEXT PRIMARY KEY,
+              brand_id TEXT NOT NULL,
+              chat_id TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              origin TEXT NOT NULL,
+              detail TEXT NOT NULL,
+              created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_chatwoot_sync_audit_recent
+              ON chatwoot_sync_audit(brand_id, created_at DESC);
+          `);
+        },
+      },
     ]);
   }
 
@@ -189,23 +288,42 @@ export class ChatwootStore {
 
   getSettings(): ChatwootSettings {
     const row = this.db
-      .query<{ enabled: number; base_url: string; account_id: number; inbox_id: number }, [string]>(
-        'SELECT enabled, base_url, account_id, inbox_id FROM chatwoot_settings WHERE brand_id = ? LIMIT 1',
+      .query<{ enabled: number; base_url: string; account_id: number; inbox_id: number; default_agent_id: number; agent_map_json: string; media_mirror: number; labels_sync: number; assignment_sync: number; status_sync: number }, [string]>(
+        'SELECT enabled, base_url, account_id, inbox_id, default_agent_id, agent_map_json, media_mirror, labels_sync, assignment_sync, status_sync FROM chatwoot_settings WHERE brand_id = ? LIMIT 1',
       )
       .get(this.brandId);
-    if (!row) return { ...DEFAULT_CHATWOOT_SETTINGS };
-    return { enabled: row.enabled === 1, baseUrl: row.base_url, accountId: row.account_id, inboxId: row.inbox_id };
+    if (!row) return { ...DEFAULT_CHATWOOT_SETTINGS, agentMap: {} };
+    let agentMap: Record<string, number> = {};
+    try {
+      const parsed: unknown = JSON.parse(row.agent_map_json);
+      if (isRecord(parsed)) {
+        for (const [key, value] of Object.entries(parsed)) {
+          if (typeof value === 'number' && Number.isInteger(value)) agentMap[key] = value;
+        }
+      }
+    } catch { agentMap = {}; }
+    return {
+      enabled: row.enabled === 1, baseUrl: row.base_url, accountId: row.account_id, inboxId: row.inbox_id,
+      defaultAgentId: row.default_agent_id, agentMap,
+      mediaMirror: row.media_mirror === 1, labelsSync: row.labels_sync === 1,
+      assignmentSync: row.assignment_sync === 1, statusSync: row.status_sync === 1,
+    };
   }
 
-  saveSettings(settings: ChatwootSettings, now = Date.now()): ChatwootSettings {
+  saveSettings(input: ChatwootSettingsInput, now = Date.now()): ChatwootSettings {
+    const settings = withChatwootDefaults(input);
     this.db
       .query(
-        `INSERT INTO chatwoot_settings(brand_id, enabled, base_url, account_id, inbox_id, updated_at)
-         VALUES(?, ?, ?, ?, ?, ?)
+        `INSERT INTO chatwoot_settings(brand_id, enabled, base_url, account_id, inbox_id, default_agent_id, agent_map_json, media_mirror, labels_sync, assignment_sync, status_sync, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(brand_id) DO UPDATE SET enabled = excluded.enabled, base_url = excluded.base_url,
-           account_id = excluded.account_id, inbox_id = excluded.inbox_id, updated_at = excluded.updated_at`,
+           account_id = excluded.account_id, inbox_id = excluded.inbox_id, default_agent_id = excluded.default_agent_id,
+           agent_map_json = excluded.agent_map_json, media_mirror = excluded.media_mirror, labels_sync = excluded.labels_sync,
+           assignment_sync = excluded.assignment_sync, status_sync = excluded.status_sync, updated_at = excluded.updated_at`,
       )
-      .run(this.brandId, settings.enabled ? 1 : 0, settings.baseUrl, settings.accountId, settings.inboxId, now);
+      .run(this.brandId, settings.enabled ? 1 : 0, settings.baseUrl, settings.accountId, settings.inboxId,
+        settings.defaultAgentId, JSON.stringify(settings.agentMap),
+        settings.mediaMirror ? 1 : 0, settings.labelsSync ? 1 : 0, settings.assignmentSync ? 1 : 0, settings.statusSync ? 1 : 0, now);
     // A settings change is the operator fixing the bridge: clear an auth pause.
     this.setPaused(undefined, now);
     return this.getSettings();
@@ -262,16 +380,31 @@ export class ChatwootStore {
 
   getMapping(chatId: string): ChatwootMapping | undefined {
     const row = this.db
-      .query<{ chat_id: string; contact_id: number | null; conversation_id: number | null; last_status: string | null; created_at: number; updated_at: number }, [string, string]>(
-        'SELECT chat_id, contact_id, conversation_id, last_status, created_at, updated_at FROM chatwoot_mappings WHERE brand_id = ? AND chat_id = ? LIMIT 1',
+      .query<{ chat_id: string; contact_id: number | null; conversation_id: number | null; last_status: string | null; labels_json: string | null; labels_origin: string | null; assignee_local: string | null; assignee_origin: string | null; status_origin: string | null; created_at: number; updated_at: number }, [string, string]>(
+        'SELECT chat_id, contact_id, conversation_id, last_status, labels_json, labels_origin, assignee_local, assignee_origin, status_origin, created_at, updated_at FROM chatwoot_mappings WHERE brand_id = ? AND chat_id = ? LIMIT 1',
       )
       .get(this.brandId, chatId);
     if (!row) return undefined;
+    let labels: string[] | undefined;
+    if (row.labels_json) {
+      try {
+        const parsed: unknown = JSON.parse(row.labels_json);
+        if (Array.isArray(parsed)) labels = parsed.filter((item): item is string => typeof item === 'string');
+      } catch { labels = undefined; }
+    }
+    const origin = syncOrigin;
     return {
       chatId: row.chat_id,
       contactId: row.contact_id ?? undefined,
       conversationId: row.conversation_id ?? undefined,
       lastStatus: row.last_status ?? undefined,
+      labels,
+      labelsOrigin: origin(row.labels_origin),
+      // assignee_origin doubles as the "synced at least once" marker: before
+      // any sync, assigneeLocal stays undefined rather than claiming unassigned.
+      assigneeLocal: row.assignee_origin ? (row.assignee_local ?? null) : undefined,
+      assigneeOrigin: origin(row.assignee_origin),
+      statusOrigin: origin(row.status_origin),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -288,20 +421,32 @@ export class ChatwootStore {
 
   upsertMapping(
     chatId: string,
-    patch: { contactId?: number; conversationId?: number; lastStatus?: string },
+    patch: {
+      contactId?: number; conversationId?: number; lastStatus?: string;
+      labels?: string[]; labelsOrigin?: 'whatsapp' | 'chatwoot';
+      assigneeLocal?: string | null; assigneeOrigin?: 'whatsapp' | 'chatwoot';
+      statusOrigin?: 'whatsapp' | 'chatwoot';
+    },
     now = Date.now(),
   ): ChatwootMapping {
     this.db
       .query(
-        `INSERT INTO chatwoot_mappings(brand_id, chat_id, contact_id, conversation_id, last_status, created_at, updated_at)
-         VALUES(?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO chatwoot_mappings(brand_id, chat_id, contact_id, conversation_id, last_status, labels_json, labels_origin, assignee_local, assignee_origin, status_origin, created_at, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(brand_id, chat_id) DO UPDATE SET
            contact_id = COALESCE(excluded.contact_id, chatwoot_mappings.contact_id),
            conversation_id = COALESCE(excluded.conversation_id, chatwoot_mappings.conversation_id),
            last_status = COALESCE(excluded.last_status, chatwoot_mappings.last_status),
+           labels_json = COALESCE(excluded.labels_json, chatwoot_mappings.labels_json),
+           labels_origin = COALESCE(excluded.labels_origin, chatwoot_mappings.labels_origin),
+           assignee_local = CASE WHEN excluded.assignee_origin IS NOT NULL THEN excluded.assignee_local ELSE chatwoot_mappings.assignee_local END,
+           assignee_origin = COALESCE(excluded.assignee_origin, chatwoot_mappings.assignee_origin),
+           status_origin = COALESCE(excluded.status_origin, chatwoot_mappings.status_origin),
            updated_at = excluded.updated_at`,
       )
-      .run(this.brandId, chatId, patch.contactId ?? null, patch.conversationId ?? null, patch.lastStatus ?? null, now, now);
+      .run(this.brandId, chatId, patch.contactId ?? null, patch.conversationId ?? null, patch.lastStatus ?? null,
+        patch.labels ? JSON.stringify(patch.labels) : null, patch.labelsOrigin ?? null,
+        patch.assigneeLocal ?? null, patch.assigneeOrigin ?? null, patch.statusOrigin ?? null, now, now);
     const mapping = this.getMapping(chatId);
     if (!mapping) throw new Error('Chatwoot mapping upsert failed');
     return mapping;
@@ -341,6 +486,92 @@ export class ChatwootStore {
       )
       .get(this.brandId, chatwootMessageId);
     return row ? this.findByWaMessageId(row.wa_message_id) : undefined;
+  }
+
+  // --- Inbound media staging (#504 depth) ---
+
+  /**
+   * Stage inbound media bytes for the mirror drain. Bytes exist only until
+   * the mirror delivers, dead-letters, or the TTL sweep expires them — the
+   * stage is a hand-off buffer, never a media archive.
+   */
+  stageMedia(input: { chatId: string; waMessageId: string; kind: string; mimeType: string; fileName: string; bytes: Uint8Array }, now = Date.now()): boolean {
+    const res = this.db
+      .query(
+        `INSERT INTO chatwoot_media_stage(id, brand_id, chat_id, wa_message_id, kind, mime_type, file_name, bytes, byte_size, created_at, expires_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(brand_id, wa_message_id) DO NOTHING`,
+      )
+      .run(randomUUID(), this.brandId, input.chatId, input.waMessageId, input.kind, input.mimeType,
+        input.fileName.slice(0, 200), input.bytes, input.bytes.byteLength, now, now + MEDIA_STAGE_TTL_MS);
+    return res.changes > 0;
+  }
+
+  getStagedMedia(waMessageId: string): ChatwootStagedMedia | undefined {
+    const row = this.db
+      .query<{ id: string; chat_id: string; wa_message_id: string; kind: string; mime_type: string; file_name: string; bytes: Uint8Array; created_at: number; expires_at: number }, [string, string]>(
+        'SELECT id, chat_id, wa_message_id, kind, mime_type, file_name, bytes, created_at, expires_at FROM chatwoot_media_stage WHERE brand_id = ? AND wa_message_id = ? LIMIT 1',
+      )
+      .get(this.brandId, waMessageId);
+    if (!row) return undefined;
+    return {
+      id: row.id, chatId: row.chat_id, waMessageId: row.wa_message_id, kind: row.kind,
+      mimeType: row.mime_type, fileName: row.file_name, bytes: row.bytes,
+      createdAt: row.created_at, expiresAt: row.expires_at,
+    };
+  }
+
+  deleteStagedMedia(id: string): void {
+    this.db.query('DELETE FROM chatwoot_media_stage WHERE brand_id = ? AND id = ?').run(this.brandId, id);
+  }
+
+  expireStagedMedia(now = Date.now()): number {
+    const res = this.db
+      .query('DELETE FROM chatwoot_media_stage WHERE brand_id = ? AND expires_at <= ?')
+      .run(this.brandId, now);
+    return res.changes;
+  }
+
+  // --- Sync audit (#504 depth) ---
+
+  recordAudit(input: { chatId: string; kind: ChatwootSyncAudit['kind']; origin: 'whatsapp' | 'chatwoot'; detail: string }, now = Date.now()): void {
+    this.db
+      .query(
+        `INSERT INTO chatwoot_sync_audit(id, brand_id, chat_id, kind, origin, detail, created_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(randomUUID(), this.brandId, input.chatId, input.kind, input.origin, input.detail.slice(0, 300), now);
+  }
+
+  listAudit(limit = 50): ChatwootSyncAudit[] {
+    const rows = this.db
+      .query<{ id: string; chat_id: string; kind: string; origin: string; detail: string; created_at: number }, [string, number]>(
+        'SELECT id, chat_id, kind, origin, detail, created_at FROM chatwoot_sync_audit WHERE brand_id = ? ORDER BY created_at DESC, id DESC LIMIT ?',
+      )
+      .all(this.brandId, Math.min(Math.max(1, limit), 200));
+    return rows.map((row) => ({
+      id: row.id, chatId: row.chat_id,
+      kind: row.kind === 'assignment' || row.kind === 'status' || row.kind === 'media' ? row.kind : 'labels',
+      origin: row.origin === 'chatwoot' ? 'chatwoot' : 'whatsapp',
+      detail: row.detail, createdAt: row.created_at,
+    }));
+  }
+
+  syncCounts(): ChatwootSyncCounts {
+    const rows = this.db
+      .query<{ kind: string; detail: string; n: number }, [string]>(
+        'SELECT kind, detail, COUNT(*) AS n FROM chatwoot_sync_audit WHERE brand_id = ? GROUP BY kind, detail',
+      )
+      .all(this.brandId);
+    const counts: ChatwootSyncCounts = { labelsSynced: 0, assignmentsSynced: 0, statusSynced: 0, mediaMirrored: 0, mediaFailed: 0, unmappedAssignments: 0 };
+    for (const row of rows) {
+      if (row.kind === 'labels' && row.detail.startsWith('applied')) counts.labelsSynced += row.n;
+      else if (row.kind === 'assignment' && row.detail.startsWith('applied')) counts.assignmentsSynced += row.n;
+      else if (row.kind === 'assignment' && row.detail.startsWith('unmapped')) counts.unmappedAssignments += row.n;
+      else if (row.kind === 'status' && row.detail.startsWith('applied')) counts.statusSynced += row.n;
+      else if (row.kind === 'media' && row.detail.startsWith('mirrored')) counts.mediaMirrored += row.n;
+      else if (row.kind === 'media' && (row.detail.startsWith('failed') || row.detail.startsWith('unavailable') || row.detail.startsWith('unsupported') || row.detail.startsWith('blocked'))) counts.mediaFailed += row.n;
+    }
+    return counts;
   }
 
   // --- Mirror outbox ---
@@ -465,6 +696,11 @@ export class ChatwootStore {
     const mappings = this.db
       .query<{ n: number }, [string]>('SELECT COUNT(*) AS n FROM chatwoot_mappings WHERE brand_id = ?')
       .get(this.brandId)?.n ?? 0;
+    const staged = this.db
+      .query<{ n: number; bytes: number }, [string]>(
+        'SELECT COUNT(*) AS n, COALESCE(SUM(byte_size), 0) AS bytes FROM chatwoot_media_stage WHERE brand_id = ?',
+      )
+      .get(this.brandId) ?? { n: 0, bytes: 0 };
     const state = this.getState();
     return {
       pending: byState.get('pending') ?? 0,
@@ -472,6 +708,8 @@ export class ChatwootStore {
       dead: byState.get('dead') ?? 0,
       delivered: byState.get('delivered') ?? 0,
       mappings,
+      stagedMedia: staged.n,
+      stagedMediaBytes: staged.bytes,
       lastSyncAt: state.lastSyncAt,
       pausedReason: state.pausedReason,
       lastError: state.lastError,

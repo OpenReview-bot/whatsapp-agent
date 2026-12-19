@@ -477,6 +477,9 @@ export const crmApi = {
       { method: 'POST' },
     ),
 
+  listChatwootAudit: () =>
+    crmJson('/api/integrations/chatwoot/audit', (v): v is { audit: ChatwootAuditDto[] } => hasArrayProp(v, 'audit')),
+
   redriveChatwootDead: () =>
     crmJson(
       '/api/integrations/chatwoot/redrive-dead',
@@ -490,6 +493,13 @@ export interface ChatwootSettingsDto {
   baseUrl: string;
   accountId: number;
   inboxId: number;
+  /** #504 depth: sync configuration. */
+  defaultAgentId: number;
+  agentMap: Record<string, number>;
+  mediaMirror: boolean;
+  labelsSync: boolean;
+  assignmentSync: boolean;
+  statusSync: boolean;
 }
 
 export interface ChatwootHealthDto {
@@ -498,9 +508,29 @@ export interface ChatwootHealthDto {
   dead: number;
   delivered: number;
   mappings: number;
+  stagedMedia: number;
+  stagedMediaBytes: number;
   lastSyncAt?: number;
   pausedReason?: string;
   lastError?: string;
+}
+
+export interface ChatwootSyncDto {
+  labelsSynced: number;
+  assignmentsSynced: number;
+  statusSynced: number;
+  mediaMirrored: number;
+  mediaFailed: number;
+  unmappedAssignments: number;
+}
+
+export interface ChatwootAuditDto {
+  id: string;
+  chatId: string;
+  kind: 'labels' | 'assignment' | 'status' | 'media';
+  origin: 'whatsapp' | 'chatwoot';
+  detail: string;
+  createdAt: number;
 }
 
 export interface ChatwootStatusDto {
@@ -514,6 +544,7 @@ export interface ChatwootStatusDto {
   lastSyncAt?: number;
   settings: ChatwootSettingsDto;
   health: ChatwootHealthDto;
+  sync: ChatwootSyncDto;
 }
 
 export interface ChatwootDeliveryDto {

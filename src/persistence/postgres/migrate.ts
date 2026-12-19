@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 13;
+const VERSION = 14;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -26,6 +26,7 @@ const CHAT_LIST_DISCOVERY_SQL = readFileSync(new URL('./migrations/009_chat_list
 
 const MESSAGE_EDIT_DELETE_SQL = readFileSync(new URL('./migrations/009_message_edit_delete.sql', import.meta.url), 'utf8');
 const CHATWOOT_BRIDGE_SQL = readFileSync(new URL('./migrations/013_chatwoot_bridge.sql', import.meta.url), 'utf8');
+const CHATWOOT_DEPTH_SQL = readFileSync(new URL('./migrations/014_chatwoot_depth.sql', import.meta.url), 'utf8');
 
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
   // The versioned DDL deliberately has no procedural blocks or embedded semicolons.
@@ -49,6 +50,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(MESSAGE_EDIT_DELETE_SQL),
     ...getMigrationStatements(CHAT_LIST_DISCOVERY_SQL),
     ...getMigrationStatements(CHATWOOT_BRIDGE_SQL),
+    ...getMigrationStatements(CHATWOOT_DEPTH_SQL),
   ];
 }
 
@@ -137,6 +139,12 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(13)) {
       for (const stmt of getMigrationStatements(CHATWOOT_BRIDGE_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [13, Date.now()]);
+      applied = true;
+    }
+    // Version 14 adds the Chatwoot depth tables/columns (issue #504).
+    if (!versions.includes(14)) {
+      for (const stmt of getMigrationStatements(CHATWOOT_DEPTH_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [14, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

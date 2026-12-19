@@ -480,7 +480,7 @@ export const responseContracts = {
       id: string, chatId: string,
       kind: oneOf('status_changed', 'reopened', 'assigned', 'unassigned', 'first_inbound', 'first_response', 'first_human_response'),
       fromStatus: optional(oneOf('open', 'pending', 'resolved')), toStatus: optional(oneOf('open', 'pending', 'resolved')),
-      assignee: optionalString, actor: oneOf('owner', 'system', 'inbound', 'agent'), createdAt: number,
+      assignee: optionalString, actor: oneOf('owner', 'system', 'inbound', 'agent', 'helpdesk'), createdAt: number,
     })),
   }),
   chatMessages: fields({ messages: array(chatMessage) }),

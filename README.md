@@ -226,7 +226,7 @@ The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_delete_webhook` | `id: string` | Delete a CRM outbound webhook endpoint by ID. |
 | `whatsapp_get_webhook_deliveries` | `id: string`, `limit?: number` | Inspect recent delivery logs for a CRM webhook endpoint. |
 | `whatsapp_redrive_webhook_delivery` | `deliveryId: string` | Redrive a dead/failed webhook delivery: fresh retry chain under the same delivery id. |
-| `whatsapp_chatwoot_status` | — | Read the Chatwoot bridge status (#504): enabled/configured state, mirror health, pause reason, and last sync. |
+| `whatsapp_chatwoot_status` | — | Read the Chatwoot bridge status (#504): enabled/configured state, mirror health, sync counters (labels/assignments/statuses/media), pause reason, and last sync. |
 | `whatsapp_chatwoot_redrive_dead` | — | Redrive every dead-lettered Chatwoot mirror delivery under its original idempotency key. |
 | `whatsapp_resume_webhook` | `id: string` | Resume a circuit-breaker-paused webhook endpoint with a half-open probe delivery. |
 | `whatsapp_list_api_keys` | *(none)* | List scoped CRM API keys (metadata and prefixes only; never exposes raw secret hashes). |

@@ -70,6 +70,13 @@ export function registerChatwootRoutes(app: Hono, deps: ChatwootRoutesDeps): voi
     return c.json({ delivery });
   });
 
+  // #504 depth: the sync audit trail (labels/assignment/status/media
+  // decisions; details never carry message content).
+  app.get('/api/integrations/chatwoot/audit', (c) => {
+    if (!deps.isOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    return c.json({ audit: store.listAudit(parseLimitParam(c.req.query('limit'), 50)) });
+  });
+
   app.post('/api/integrations/chatwoot/redrive-dead', (c) => {
     if (!deps.isOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
     const redriven = store.redriveAllDead();

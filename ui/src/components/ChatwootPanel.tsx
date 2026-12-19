@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { MessagesSquare, RefreshCw } from 'lucide-react';
-import { crmApi, type ChatwootDeliveryDto, type ChatwootStatusDto } from '../api/crm';
+import { crmApi, type ChatwootAuditDto, type ChatwootDeliveryDto, type ChatwootStatusDto } from '../api/crm';
 import { useLocale } from '../locale-context';
 
 /**
@@ -21,18 +21,33 @@ export function ChatwootPanel() {
   const [baseUrl, setBaseUrl] = useState('');
   const [accountId, setAccountId] = useState('0');
   const [inboxId, setInboxId] = useState('0');
+  const [defaultAgentId, setDefaultAgentId] = useState('0');
+  const [agentMapText, setAgentMapText] = useState('{}');
+  const [mediaMirror, setMediaMirror] = useState(true);
+  const [labelsSync, setLabelsSync] = useState(true);
+  const [assignmentSync, setAssignmentSync] = useState(true);
+  const [statusSync, setStatusSync] = useState(true);
+  const [audit, setAudit] = useState<ChatwootAuditDto[]>([]);
 
   const load = useCallback(() => Promise.all([
     crmApi.chatwootStatus(),
     crmApi.listChatwootDeliveries(),
+    crmApi.listChatwootAudit(),
   ]).then(
-    ([statusResult, deliveriesResult]) => {
+    ([statusResult, deliveriesResult, auditResult]) => {
       setStatus(statusResult.status);
       setDeliveries(deliveriesResult.deliveries);
+      setAudit(auditResult.audit);
       setEnabled(statusResult.status.settings.enabled);
       setBaseUrl(statusResult.status.settings.baseUrl);
       setAccountId(String(statusResult.status.settings.accountId));
       setInboxId(String(statusResult.status.settings.inboxId));
+      setDefaultAgentId(String(statusResult.status.settings.defaultAgentId));
+      setAgentMapText(JSON.stringify(statusResult.status.settings.agentMap, null, 2));
+      setMediaMirror(statusResult.status.settings.mediaMirror);
+      setLabelsSync(statusResult.status.settings.labelsSync);
+      setAssignmentSync(statusResult.status.settings.assignmentSync);
+      setStatusSync(statusResult.status.settings.statusSync);
       setError('');
       return null;
     },
@@ -62,15 +77,32 @@ export function ChatwootPanel() {
   const save = (event: FormEvent) => {
     event.preventDefault();
     void run(async () => {
+      const agentMap: Record<string, number> = {};
+      try {
+        const parsed: unknown = JSON.parse(agentMapText || '{}');
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('agent map');
+        for (const [key, value] of Object.entries(parsed)) {
+          if (typeof value !== 'number') throw new Error('agent map value');
+          agentMap[key] = value;
+        }
+      } catch {
+        throw new Error(tr('خريطة الوكلاء ليست JSON صالحًا.', 'The agent map is not valid JSON.'));
+      }
       const result = await crmApi.saveChatwootSettings({
         enabled,
         baseUrl: baseUrl.trim(),
         accountId: Number(accountId) || 0,
         inboxId: Number(inboxId) || 0,
+        defaultAgentId: Number(defaultAgentId) || 0,
+        agentMap,
+        mediaMirror,
+        labelsSync,
+        assignmentSync,
+        statusSync,
       });
       setStatus(result.status);
       setNotice(tr('حُفظت إعدادات الجسر.', 'Bridge settings saved.'));
-    }, tr('تعذر حفظ الإعدادات. تحقق من الرابط والأرقام.', 'Could not save settings. Check the URL and IDs.'));
+    }, tr('تعذر حفظ الإعدادات. تحقق من الرابط والأرقام وخريطة الوكلاء.', 'Could not save settings. Check the URL, IDs, and agent map.'));
   };
 
   const health = status?.health;
@@ -103,6 +135,11 @@ export function ChatwootPanel() {
           {health && <> {' · '}{tr(`المرآة: ${health.pending} معلّقة · ${health.failed} فاشلة · ${health.dead} ميتة · ${health.delivered} مُسلّمة · ${health.mappings} محادثة مرتبطة`, `Mirror: ${health.pending} pending · ${health.failed} failed · ${health.dead} dead · ${health.delivered} delivered · ${health.mappings} mapped chats`)}</>}
           {status.lastSyncAt && <> {' · '}{tr('آخر مزامنة', 'Last sync')} <bdi>{new Date(status.lastSyncAt).toLocaleTimeString()}</bdi></>}
           {status.lastError && <> {' · '}{tr('آخر خطأ', 'Last error')}: <bdi>{status.lastError}</bdi></>}
+          {status.sync && <> {' · '}{tr(
+            `المزامنة: وسوم ${status.sync.labelsSynced} · تعيينات ${status.sync.assignmentsSynced} · حالات ${status.sync.statusSynced} · وسائط ${status.sync.mediaMirrored} (فشل ${status.sync.mediaFailed}) · تعيينات غير مربوطة ${status.sync.unmappedAssignments}`,
+            `Sync: labels ${status.sync.labelsSynced} · assignments ${status.sync.assignmentsSynced} · statuses ${status.sync.statusSynced} · media ${status.sync.mediaMirrored} (failed ${status.sync.mediaFailed}) · unmapped assignments ${status.sync.unmappedAssignments}`,
+          )}</>}
+          {health && health.stagedMedia > 0 && <> {' · '}{tr(`وسائط مُرحّلة بانتظار الرفع: ${health.stagedMedia}`, `Media staged for upload: ${health.stagedMedia}`)}</>}
         </output>
       )}
 
@@ -125,10 +162,34 @@ export function ChatwootPanel() {
               <span>{tr('تفعيل الجسر', 'Enable bridge')}</span>
               <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
             </label>
+            <label className="crm-field">
+              <span>{tr('رقم وكيل Chatwoot الافتراضي (للمالك)', 'Default Chatwoot agent ID (for owner)')}</span>
+              <input type="number" min={0} dir="ltr" value={defaultAgentId} onChange={(e) => setDefaultAgentId(e.target.value)} />
+            </label>
+            <label className="crm-field">
+              <span>{tr('مرآة الوسائط (مرفقات)', 'Mirror media attachments')}</span>
+              <input type="checkbox" checked={mediaMirror} onChange={(e) => setMediaMirror(e.target.checked)} />
+            </label>
+            <label className="crm-field">
+              <span>{tr('مزامنة الوسوم', 'Sync labels/tags')}</span>
+              <input type="checkbox" checked={labelsSync} onChange={(e) => setLabelsSync(e.target.checked)} />
+            </label>
+            <label className="crm-field">
+              <span>{tr('مزامنة التعيين', 'Sync assignment')}</span>
+              <input type="checkbox" checked={assignmentSync} onChange={(e) => setAssignmentSync(e.target.checked)} />
+            </label>
+            <label className="crm-field">
+              <span>{tr('مزامنة الحالة', 'Sync conversation status')}</span>
+              <input type="checkbox" checked={statusSync} onChange={(e) => setStatusSync(e.target.checked)} />
+            </label>
+            <label className="crm-field">
+              <span>{tr('خريطة الوكلاء (JSON: معرف محلي ← رقم وكيل Chatwoot)', 'Agent map (JSON: local assignee -> Chatwoot agent ID)')}</span>
+              <textarea dir="ltr" rows={3} value={agentMapText} onChange={(e) => setAgentMapText(e.target.value)} placeholder={'{"owner": 42}'} />
+            </label>
           </div>
           <p>
             <small>
-              {tr('رابط الويب هوك للرد العكسي (أضفه في Chatwoot مع حدث message_created وسر التوقيع):', 'Reply-back webhook URL (add it in Chatwoot for message_created with its signing secret):')}{' '}
+              {tr('رابط الويب هوك للرد العكسي (أضفه في Chatwoot مع حدثي message_created وconversation_updated وسر التوقيع):', 'Reply-back webhook URL (add it in Chatwoot for message_created and conversation_updated with its signing secret):')}{' '}
               <code dir="ltr">{webhookUrl}</code>
             </small>
           </p>
@@ -206,6 +267,20 @@ export function ChatwootPanel() {
                   </button>
                 </div>
               )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {status && audit.length > 0 && (
+        <div className="crm-list" aria-label={tr('سجل مزامنة Chatwoot', 'Chatwoot sync audit')}>
+          <h4>{tr('سجل المزامنة', 'Sync audit')}</h4>
+          {audit.slice(0, 10).map((entry) => (
+            <div className="crm-record" key={entry.id}>
+              <div className="crm-record-text">
+                <p><bdi>{entry.kind}</bdi> · <bdi>{entry.origin}</bdi> · <bdi>{entry.detail}</bdi></p>
+                <small><bdi>{new Date(entry.createdAt).toLocaleTimeString()}</bdi></small>
+              </div>
             </div>
           ))}
         </div>

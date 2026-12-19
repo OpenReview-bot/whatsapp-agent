@@ -20,6 +20,12 @@ void test('chatwoot panel exposes settings, test, and sync surfaces with a loadi
   assert.match(english, /Save settings/);
   assert.match(english, /Test connection/);
   assert.match(english, /Sync now/);
+  assert.match(english, /Mirror media attachments/);
+  assert.match(english, /Sync labels\/tags/);
+  assert.match(english, /Sync assignment/);
+  assert.match(english, /Sync conversation status/);
+  assert.match(english, /Default Chatwoot agent ID/);
+  assert.match(english, /Agent map/);
   assert.match(english, /Loading bridge status/);
   assert.match(english, /\/api\/webhooks\/chatwoot/);
   assert.doesNotMatch(english, /CHATWOOT_API_TOKEN=/);

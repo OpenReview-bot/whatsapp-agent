@@ -35,9 +35,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(31);
+    expect(SQLITE_TABLES).toHaveLength(33);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(31);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(33);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -364,7 +364,7 @@ class FakePg {
   }
 }
 
-test('offline import verifies all 30 tables and records a single successful fingerprint', async () => {
+test('offline import verifies all 32 tables and records a single successful fingerprint', async () => {
   await asyncFixture(async root => {
     const db = new Database(join(root, 'agent-quality.sqlite'));
     db.run('CREATE TABLE agent_evaluations(brand_id TEXT,scenario_id TEXT,intent TEXT,resolved INTEGER,supported INTEGER,missing_source TEXT,question_hash TEXT,created_at INTEGER)');
@@ -440,6 +440,13 @@ test('offline import carries Chatwoot bridge state so mirror mappings survive cu
     bridge.saveSettings({ enabled: true, baseUrl: 'https://chatwoot.example.test', accountId: 1, inboxId: 2 }, 1760000000000);
     bridge.upsertMapping('123@s.whatsapp.net', { contactId: 41, conversationId: 77, lastStatus: 'open' }, 1760000000000);
     bridge.recordMessageMapping('wa-1', 9001, '123@s.whatsapp.net', 'mirror', 1760000000000);
+    // #504 depth: staged media + sync audit + sync state ride the cutover.
+    bridge.stageMedia({
+      chatId: '123@s.whatsapp.net', waMessageId: 'wa-2', kind: 'image', mimeType: 'image/png',
+      fileName: 'photo.png', bytes: Buffer.from([137, 80, 78, 71]),
+    }, 1760000000000);
+    bridge.recordAudit({ chatId: '123@s.whatsapp.net', kind: 'labels', origin: 'whatsapp', detail: 'applied:1' }, 1760000000000);
+    bridge.upsertMapping('123@s.whatsapp.net', { labels: ['vip'], labelsOrigin: 'whatsapp', assigneeLocal: 'owner', assigneeOrigin: 'whatsapp' }, 1760000000000);
     bridge.enqueueOutbox({
       idempotencyKey: 'chatwoot:incoming:123@s.whatsapp.net:wa-2', event: 'message.received',
       chatId: '123@s.whatsapp.net', payload: { kind: 'incoming', text: 'pending mirror' },
@@ -482,6 +489,16 @@ test('offline import carries Chatwoot bridge state so mirror mappings survive cu
     const messageMap = pg.tables.get('chatwoot_message_map') ?? [];
     expect(messageMap).toHaveLength(1);
     expect(messageMap[0]?.chatwoot_message_id).toBe(9001);
+    expect(mappings[0]?.labels_json).toBe('["vip"]');
+    expect(mappings[0]?.assignee_local).toBe('owner');
+    const staged = pg.tables.get('chatwoot_media_stage') ?? [];
+    expect(staged).toHaveLength(1);
+    expect(staged[0]?.file_name).toBe('photo.png');
+    const stagedBytes = staged[0]?.bytes;
+    expect(stagedBytes instanceof Uint8Array ? Buffer.from(stagedBytes) : null).toEqual(Buffer.from([137, 80, 78, 71]));
+    const audit = pg.tables.get('chatwoot_sync_audit') ?? [];
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.detail).toBe('applied:1');
   });
 });
 

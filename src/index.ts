@@ -1033,12 +1033,25 @@ export async function createFableWhatsAppAgent(options: {
       // syncs and replays never re-fire integrator events.
       if (!msg.isFromMe && delivery?.historical !== true && delivery?.replayed !== true) {
         const catalogSource: CatalogSource = transportMode === 'meta-cloud' ? 'meta-cloud' : 'baileys';
+        // #504: stage captured media bytes for the Chatwoot mirror before
+        // the catalog emission enqueues its instruction (bytes never ride
+        // the catalog itself — only the descriptor does).
+        const mediaKind = msg.type && msg.type !== 'text' ? msg.type : undefined;
+        if (mediaKind && msg.mediaBuffer && msg.mediaBuffer.byteLength > 0) {
+          chatwootBridge.stageInboundMedia({
+            chatId: msg.chatId, waMessageId: msg.id, kind: mediaKind,
+            mimeType: msg.mediaMimeType ?? 'application/octet-stream',
+            fileName: msg.mediaFileName ?? mediaKind,
+            bytes: msg.mediaBuffer,
+          });
+        }
         emitCatalog({
           event: 'message.received',
           data: {
             chatId: msg.chatId, messageId: msg.id,
             ...(msg.text ? { text: msg.text } : {}),
             messageType: msg.type ?? 'text', timestamp: msg.timestamp,
+            ...(mediaKind ? { mediaKind, mediaMimeType: msg.mediaMimeType, mediaFileName: msg.mediaFileName } : {}),
           },
         }, catalogSource);
         if (wasNewContact) {
@@ -1247,6 +1260,11 @@ export async function createFableWhatsAppAgent(options: {
         });
       }
     },
+    // #504: capture inbound media bytes only while the Chatwoot mirror wants them.
+    mediaCaptureEnabled: () => {
+      const settings = memoryStore.getChatwootStore().getSettings();
+      return settings.enabled && settings.mediaMirror;
+    },
     onMessage: handleInboundMessage,
     onDroppedMessage: ({ reason, raw, historical, messageId }) => {
       const archive = memoryStore.getWebhookArchive();
@@ -1376,7 +1394,12 @@ export async function createFableWhatsAppAgent(options: {
         download: (mediaId, capBytes) => client.downloadMedia(mediaId, capBytes),
         transcriber: audioTranscriber,
         limiter: sharedMediaLimiter,
-        alreadyStored: !!memoryStore.getMessage(event.chatId, event.nativeMessageId)
+        alreadyStored: !!memoryStore.getMessage(event.chatId, event.nativeMessageId),
+        // #504: capture non-audio bytes only while the Chatwoot mirror wants them.
+        captureMedia: (() => {
+          const settings = memoryStore.getChatwootStore().getSettings();
+          return settings.enabled && settings.mediaMirror;
+        })()
       });
       if (audio) {
         logEvent(audio === 'transcribed' || audio === 'skipped_duplicate' ? 'info' : 'warn', 'meta_inbound_audio', {
@@ -1715,6 +1738,25 @@ export async function createFableWhatsAppAgent(options: {
       return expired;
     },
     onMirrorDead: (delivery) => sse.broadcast('chatwoot_mirror_dead', { deliveryId: delivery.id, event: delivery.event }),
+    // #504 depth: labels sync rides CRM tags (which #502/#615 keep aligned
+    // with WhatsApp labels); assignment/status sync rides the #419
+    // lifecycle as the 'helpdesk' actor.
+    getContactTags: (chatId) => memoryStore.getCrmStore().getContactTags(chatId).map((tag) => tag.name),
+    setContactTags: (chatId, names) => {
+      const crmStore = memoryStore.getCrmStore();
+      crmStore.setContactTags(chatId, names);
+      // The catalog event makes the change visible to every integrator;
+      // the bridge recognizes its own sync state and does not echo it.
+      void crmStore.dispatchWebhookEvent('contact.tagged', { chatId, tags: names });
+    },
+    assignConversation: (chatId, assignee, actor) => {
+      const result = memoryStore.assignConversation(chatId, assignee, actor);
+      return result.ok ? { ok: true, changed: result.changed } : { ok: false };
+    },
+    setConversationStatus: (chatId, status, actor) => {
+      const result = memoryStore.setConversationStatus(chatId, status, actor);
+      return result.ok ? { ok: true, changed: result.changed } : { ok: false, reason: result.reason };
+    },
   });
   memoryStore.getCrmStore().onCatalogEventDurable = (envelope) => chatwootBridge.enqueueCatalogEvent(envelope);
 

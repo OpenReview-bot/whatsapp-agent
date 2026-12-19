@@ -525,7 +525,7 @@ export const crmExtendedTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_chatwoot_status',
-    description: 'Read the Chatwoot bridge status (#504): enabled/configured state, mirror health (pending/failed/dead counts), pause reason, and last sync. Secrets are env-only and never returned.',
+    description: 'Read the Chatwoot bridge status (#504): enabled/configured state, mirror health (pending/failed/dead counts), sync counters (labels, assignments, statuses, media mirrored/failed, unmapped assignments), pause reason, and last sync. Secrets are env-only and never returned.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },

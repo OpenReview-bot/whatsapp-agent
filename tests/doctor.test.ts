@@ -50,6 +50,26 @@ describe('doctor', () => {
     expect(b.exitCode).toBe(1);
   });
 
+  it('reports Chatwoot bridge health: disabled passes, dead deliveries warn (#504)', async () => {
+    const disabled = await runDoctor(base({
+      chatwootHealth: () => ({ enabled: false, configured: false, dead: 0, pending: 0, unmappedAssignments: 0 }),
+    }));
+    expect(disabled.checks.find((c) => c.id === 'chatwoot-bridge')?.level).toBe('pass');
+
+    const dead = await runDoctor(base({
+      chatwootHealth: () => ({ enabled: true, configured: true, dead: 2, pending: 1, unmappedAssignments: 1 }),
+    }));
+    const check = dead.checks.find((c) => c.id === 'chatwoot-bridge');
+    expect(check?.level).toBe('warn');
+    expect(check?.label).toContain('2 dead mirror deliveries');
+    expect(check?.detail).toContain('map local assignees');
+
+    const paused = await runDoctor(base({
+      chatwootHealth: () => ({ enabled: true, configured: true, pausedReason: 'auth_failed', dead: 0, pending: 0, unmappedAssignments: 0 }),
+    }));
+    expect(paused.checks.find((c) => c.id === 'chatwoot-bridge')?.label).toContain('paused (auth_failed)');
+  });
+
   it('fails when no WhatsApp session is paired (baileys)', async () => {
     const r = await runDoctor(base({ sessionPaired: () => false }));
     expect(r.exitCode).toBe(1);

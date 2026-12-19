@@ -190,6 +190,10 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   },
   chatwoot_settings: none('owner bridge configuration; no contact identifiers'),
   chatwoot_bridge_state: none('bridge pause and sync bookkeeping; no contact identifiers'),
+  // #504 depth: staged bytes are the contact's own media, so erasure
+  // deletes them with the contact; audit rows name the chat (no content).
+  chatwoot_media_stage: { kind: 'contact', columns: cols('chat_id') },
+  chatwoot_sync_audit: { kind: 'contact', columns: cols('chat_id') },
   // Stored API responses can carry the contact's own words (a sent text, a
   // created dossier), so receipts about a contact export and erase with
   // them; receipts with no chat_id (API keys, webhooks, tags) hold no

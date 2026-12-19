@@ -58,6 +58,16 @@ export interface DoctorProbes {
   } | undefined;
   /** #494: tunnels to the WhatsApp endpoint through the configured egress proxy; only consulted in baileys mode with a valid proxy config. */
   egressProxyProbe?: (config: EgressProxyConfig) => Promise<EgressProxyProbeResult>;
+  /** #504: Chatwoot bridge health; undefined when storage is unavailable. */
+  chatwootHealth?: () => {
+    enabled: boolean;
+    configured: boolean;
+    pausedReason?: string;
+    dead: number;
+    pending: number;
+    unmappedAssignments: number;
+    lastSyncAt?: number;
+  } | undefined;
   /** #417: synced Meta template lifecycle summary; undefined when storage is unavailable. */
   metaTemplateHealth?: () => {
     lastSyncAt?: number;
@@ -346,6 +356,31 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         } else {
           add({ id: 'egress-proxy', section: 'live', level: 'warn', label: `Egress proxy ${endpoint} configured (reachability not probed)` });
         }
+      }
+    }
+
+    // #504: the Chatwoot bridge is operator-run infrastructure; a paused
+    // bridge, dead mirror deliveries, or unmapped assignees are
+    // operator-actionable, while a disabled bridge is a clean pass.
+    if (probes.chatwootHealth) {
+      try {
+        const health = probes.chatwootHealth();
+        if (!health || !health.enabled) {
+          add({ id: 'chatwoot-bridge', section: 'live', level: 'pass', label: 'Chatwoot bridge disabled' });
+        } else if (!health.configured) {
+          add({ id: 'chatwoot-bridge', section: 'live', level: 'warn', label: 'Chatwoot bridge enabled but not fully configured', detail: 'Set the base URL, account, and inbox in the dashboard Chatwoot panel and CHATWOOT_API_TOKEN in the environment.' });
+        } else if (health.pausedReason) {
+          add({ id: 'chatwoot-bridge', section: 'live', level: 'warn', label: `Chatwoot bridge paused (${printable(health.pausedReason)})`, detail: 'Fix the cause (usually the API token), then run the connection test in the dashboard Chatwoot panel to resume mirroring.' });
+        } else if (health.dead > 0 || health.unmappedAssignments > 0) {
+          const parts: string[] = [];
+          if (health.dead > 0) parts.push(`${health.dead} dead mirror deliver${health.dead === 1 ? 'y' : 'ies'}`);
+          if (health.unmappedAssignments > 0) parts.push(`${health.unmappedAssignments} unmapped assignment(s)`);
+          add({ id: 'chatwoot-bridge', section: 'live', level: 'warn', label: `Chatwoot bridge needs attention: ${parts.join(', ')}`, detail: 'Open the dashboard Chatwoot panel: redrive dead deliveries, and map local assignees to Chatwoot agent IDs for assignment sync.' });
+        } else {
+          add({ id: 'chatwoot-bridge', section: 'live', level: 'pass', label: `Chatwoot bridge healthy (${health.pending} mirror deliver${health.pending === 1 ? 'y' : 'ies'} pending)` });
+        }
+      } catch (err) {
+        add({ id: 'chatwoot-bridge', section: 'live', level: 'warn', label: 'Chatwoot bridge health could not be read', detail: printable(err instanceof Error ? err.message : String(err)) });
       }
     }
 

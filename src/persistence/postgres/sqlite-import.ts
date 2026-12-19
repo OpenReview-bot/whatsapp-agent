@@ -86,11 +86,11 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // mappings, pending mirror deliveries, and reply-back dedupe survive
   // the cutover instead of re-mirroring history into duplicate conversations.
   table('main', 'chatwoot_settings',
-    ['brand_id','enabled','base_url','account_id','inbox_id','updated_at'], ['brand_id']),
+    ['brand_id','enabled','base_url','account_id','inbox_id','default_agent_id','agent_map_json','media_mirror','labels_sync','assignment_sync','status_sync','updated_at'], ['brand_id']),
   table('main', 'chatwoot_bridge_state',
     ['brand_id','paused_reason','paused_at','last_error','last_sync_at','bot_sender_id','updated_at'], ['brand_id']),
   table('main', 'chatwoot_mappings',
-    ['brand_id','chat_id','contact_id','conversation_id','last_status','created_at','updated_at'], ['brand_id','chat_id']),
+    ['brand_id','chat_id','contact_id','conversation_id','last_status','labels_json','labels_origin','assignee_local','assignee_origin','status_origin','created_at','updated_at'], ['brand_id','chat_id']),
   table('main', 'chatwoot_message_map',
     ['brand_id','wa_message_id','chatwoot_message_id','chat_id','origin','created_at'], ['brand_id','wa_message_id']),
   table('main', 'chatwoot_outbox',
@@ -98,7 +98,12 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
       'claim_token','claim_until','last_error','enqueued_at','delivered_at','updated_at'], ['id']),
   table('main', 'chatwoot_inbound',
     ['id','brand_id','delivery_key','event','conversation_id','chatwoot_message_id','state','detail','body_json',
-      'received_at','processed_at'], ['id'])
+      'received_at','processed_at'], ['id']),
+  // #504 depth: staged media (transient, TTL-bound) and the sync audit.
+  table('main', 'chatwoot_media_stage',
+    ['id','brand_id','chat_id','wa_message_id','kind','mime_type','file_name','bytes','byte_size','created_at','expires_at'], ['id']),
+  table('main', 'chatwoot_sync_audit',
+    ['id','brand_id','chat_id','kind','origin','detail','created_at'], ['id'])
 ];
 
 export interface ImportManifest {
@@ -134,6 +139,10 @@ function columnNames(spec: TableSpec): string[] {
   return spec.addLegacyBrand ? ['brand_id', ...spec.columns] : [...spec.columns];
 }
 function numericSafe(value: unknown): unknown {
+  // #504: BLOB/BYTEA values (staged media) normalize to base64 so the
+  // SQLite source digest and the PostgreSQL read-back digest compare the
+  // same bytes regardless of the driver's binary representation.
+  if (value instanceof Uint8Array) return Buffer.from(value).toString('base64');
   if (typeof value === 'bigint') {
     const converted = Number(value);
     if (!Number.isSafeInteger(converted)) throw new Error('Unsafe integer in database; aborting import');
@@ -169,12 +178,14 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   transport_health: ['id','state_changed_at','last_inbound_at','last_receipt_at','alert_active_since','alert_episode_started_at'],
   transport_recycle_attempts: ['attempted_at'],
   call_log: ['is_video','is_group','offered_at','updated_at','accepted_at','ended_at','fallback_at'],
-  chatwoot_settings: ['enabled','account_id','inbox_id','updated_at'],
+  chatwoot_settings: ['enabled','account_id','inbox_id','default_agent_id','media_mirror','labels_sync','assignment_sync','status_sync','updated_at'],
   chatwoot_bridge_state: ['paused_at','last_sync_at','bot_sender_id','updated_at'],
   chatwoot_mappings: ['contact_id','conversation_id','created_at','updated_at'],
   chatwoot_message_map: ['chatwoot_message_id','created_at'],
   chatwoot_outbox: ['attempt_count','next_attempt_at','claim_until','enqueued_at','delivered_at','updated_at'],
-  chatwoot_inbound: ['conversation_id','chatwoot_message_id','received_at','processed_at']
+  chatwoot_inbound: ['conversation_id','chatwoot_message_id','received_at','processed_at'],
+  chatwoot_media_stage: ['byte_size','created_at','expires_at'],
+  chatwoot_sync_audit: ['created_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -197,6 +208,15 @@ const LEGACY_CHAT_DEFAULTS: Readonly<Partial<Record<string, string>>> = {
   reopen_count: '0',
   lifecycle_version: '0',
 };
+// #504 depth: a slice-1 (chatwoot v1) source lacks the depth columns; the
+// PG columns are NOT NULL, so the import supplies the same defaults the
+// SQLite migration would have written.
+const CHATWOOT_DEPTH_DEFAULTS: Readonly<Record<string, Readonly<Partial<Record<string, string>>>>> = {
+  chatwoot_settings: {
+    default_agent_id: '0', agent_map_json: "'{}'",
+    media_mirror: '1', labels_sync: '1', assignment_sync: '1', status_sync: '1',
+  },
+};
 function sourceColumns(db: Database, tableName: string): Set<string> {
   return new Set(
     db.query(`PRAGMA table_info(${quoted(tableName)})`).all()
@@ -214,9 +234,10 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
   if (spec.table === 'message_edits' && existing.size === 0 && isPreEditDeleteSource(db)) return;
   if (spec.table.startsWith('chatwoot_') && existing.size === 0 && isPreChatwootSource(db)) return;
+  if ((spec.table === 'chatwoot_media_stage' || spec.table === 'chatwoot_sync_audit') && existing.size === 0 && isPreChatwootDepthSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
-    const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
+    const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : CHATWOOT_DEPTH_DEFAULTS[spec.table]?.[col];
     return `${fallback ?? 'NULL'} AS ${quoted(col)}`;
   }).join(', ');
   const keys = spec.primaryKey.map(quoted).join(', ');
@@ -283,6 +304,16 @@ function isPreChatwootSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'chatwoot'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+function isPreChatwootDepthSource(db: Database): boolean {
+  // A slice-1 source records chatwoot schema version 1; the depth tables
+  // arrive with version 2. Version 2 without the tables is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'chatwoot'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 2;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -305,6 +336,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
     if (expected === 'message_edits' && !found.has(expected) && isPreEditDeleteSource(db)) continue;
     if (expected.startsWith('chatwoot_') && !found.has(expected) && isPreChatwootSource(db)) continue;
+    if ((expected === 'chatwoot_media_stage' || expected === 'chatwoot_sync_audit') && !found.has(expected) && isPreChatwootDepthSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a
@@ -436,7 +468,13 @@ async function writeSource(tx: PgTransaction, spec: TableSpec, dataDir: string, 
       batch.length = 0;
     };
     for (const row of getSourceRows(db, spec)) {
-      batch.push(sourceValues(spec, row, brand));
+      // Digests compare base64 (numericSafe); the INSERT binds real bytes
+      // for BYTEA columns so PostgreSQL stores the media, not its encoding.
+      const values = sourceValues(spec, row, brand).map((value, index) =>
+        spec.table === 'chatwoot_media_stage' && columns[index] === 'bytes' && typeof value === 'string'
+          ? Buffer.from(value, 'base64')
+          : value);
+      batch.push(values);
       if (batch.length === 100) await insertBatch();
     }
     await insertBatch();
