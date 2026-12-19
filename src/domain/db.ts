@@ -880,7 +880,7 @@ export class SqliteStore {
       // the full records (incl. tombstones) live in the meta columns, and
       // every transition lands in dossier_fact_audit (ids/reasons only —
       // never fact text). Mirrors PostgreSQL migration 013.
-      { version: 13, name: 'dossier_fact_provenance', up: (db) => {
+      { version: 14, name: 'dossier_fact_provenance', up: (db) => {
         addColumnIfMissing(db, 'contact_dossiers', 'facts_meta_json', 'facts_meta_json TEXT');
         addColumnIfMissing(db, 'contact_dossiers', 'commitments_meta_json', 'commitments_meta_json TEXT');
         db.run(`

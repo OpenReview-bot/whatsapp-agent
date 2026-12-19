@@ -9,6 +9,7 @@ import {
 } from '../tool-registry';
 import { recordDraftDecision } from '../../agent/team-coordinator/executive/owner-preferences';
 import { contactRetrievalFor } from './contact-retrieval';
+import { DossierReextractionService } from '../../domain/dossier-reextract';
 
 export const chatsExtendedTools: McpToolDefinition[] = [
   {
@@ -134,7 +135,7 @@ export const chatsExtendedTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_update_contact_dossier',
-    description: 'Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments).',
+    description: 'Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments). Dossier responses include factRecords/commitmentRecords with per-fact provenance and stale/retracted state (#625); pass reextract=true to re-run extraction over current stored truth and resolve stale records.',
     readOnly: false,
     annotations: { readOnlyHint: false },
     inputSchema: {
@@ -145,6 +146,7 @@ export const chatsExtendedTools: McpToolDefinition[] = [
         stage: { type: 'string', description: 'Updated stage (lead, qualified, customer, vip, etc.)' },
         addFact: { type: 'string', description: 'Append a single fact to the dossier' },
         addCommitment: { type: 'string', description: 'Append a single commitment to the dossier' },
+        reextract: { type: 'boolean', description: 'Re-run dossier extraction over current stored messages and resolve stale facts (#625)' },
       },
       required: ['chatId'],
     },
@@ -178,6 +180,15 @@ export const chatsExtendedTools: McpToolDefinition[] = [
       }
       if (addFact) ctx.memoryStore.addFactToDossier(chatId, addFact);
       if (addCommitment) ctx.memoryStore.addCommitmentToDossier(chatId, addCommitment);
+      if (optionalBoolean(args.reextract, 'reextract')) {
+        const service = ctx.dossierReextraction ?? new DossierReextractionService({
+          memoryStore: ctx.memoryStore,
+          extract: (input) => ctx.moderatorAgent.extractDossierFacts(input),
+          broadcast: (event, data) => ctx.sse?.broadcast(event, data),
+        });
+        service.requestReextraction(chatId);
+        await service.flush(chatId);
+      }
       const dossier = ctx.memoryStore.getDossier(chatId);
       ctx.sse?.broadcast('dossier_updated', { chatId, dossier });
       return { success: true, dossier };

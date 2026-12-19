@@ -8,6 +8,7 @@ import type { CapabilityEngine } from '../agent/capabilities-api';
 import type { CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
 import type { DualMemoryManager } from '../domain/learning-memory';
 import type { MemoryStore } from '../domain/memory-store';
+import type { DossierReextractionService } from '../domain/dossier-reextract';
 import type { ReflectionEngine } from '../ai/reflection-engine';
 import type { ReflectionWorker } from '../agent/reflection-worker';
 import type { RsiCycleOrchestrator } from '../ai/rsi-loop';
@@ -56,6 +57,8 @@ export interface McpToolContext {
   /** #579: lazy media retrieval behind whatsapp_download_media. */
   mediaRetrieval?: MediaRetrievalService;
   sse?: Pick<SSEBroadcaster, 'broadcast'>;
+  /** #625: shared dossier re-extraction service; tools fall back to a one-shot instance. */
+  dossierReextraction?: Pick<DossierReextractionService, 'requestReextraction' | 'flush'>;
   transportMode?: 'baileys' | 'meta-cloud';
   /** #582: verified identity components for contact retrieval; meta-cloud runtimes only. */
   contactDirectory?: Pick<ContactIdentityDirectory, 'componentAliases' | 'resolve'>;

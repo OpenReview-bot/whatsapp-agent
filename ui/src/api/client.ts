@@ -642,6 +642,15 @@ export const api = {
     return handleResponse(res, 'Failed to add contact fact', responseContracts.updatedDossier);
   },
 
+  async reextractDossier(chatId: string): Promise<{ success: boolean; dossier: ContactDossier }> {
+    const res = await fetch(`${BASE_URL}/contacts/${encodeURIComponent(chatId)}/dossier/reextract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    return handleResponse(res, 'Failed to re-extract dossier', responseContracts.updatedDossier);
+  },
+
   async addCommitment(chatId: string, commitment: string): Promise<{ success: boolean; dossier: ContactDossier }> {
     const res = await fetch(`${BASE_URL}/contacts/${encodeURIComponent(chatId)}/dossier/commitments`, {
       method: 'POST',

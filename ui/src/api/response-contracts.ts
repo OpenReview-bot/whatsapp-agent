@@ -283,10 +283,22 @@ const agentDraft = fields({
   modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall), claimGate: optional(claimGateTrace), ruleTrace: optional(ruleTrace),
   interactive: optional(interactivePayload),
 });
+const dossierFactRecord = fields({
+  id: string, text: string, sourceMessageIds: strings,
+  provenance: oneOf('extraction', 'operator', 'unknown'),
+  status: oneOf('active', 'stale', 'retracted', 'superseded'),
+  createdAt: number, updatedAt: number,
+  staleSince: optionalNumber, retractedAt: optionalNumber,
+  retractReason: optional(oneOf('source_edited', 'source_deleted', 'support_vanished', 'operator')),
+  supersededById: optionalString,
+});
 const dossier = fields({
   chatId: string, name: string, phone: optionalString,
   stage: optional(oneOf('lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived')),
-  facts: strings, commitments: strings, preferredTone: optionalString, notes: optionalString, updatedAt: number,
+  facts: strings, commitments: strings,
+  factRecords: optional(array(dossierFactRecord)),
+  commitmentRecords: optional(array(dossierFactRecord)),
+  preferredTone: optionalString, notes: optionalString, updatedAt: number,
 });
 
 const persona = fields({

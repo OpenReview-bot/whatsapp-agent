@@ -338,6 +338,21 @@ export interface DecisionRuleTrace {
   intentSource?: 'previous_turn' | 'classified';
 }
 
+/** #625: one dossier fact/commitment with provenance and correction lifecycle. */
+export interface DossierFactRecord {
+  id: string;
+  text: string;
+  sourceMessageIds: string[];
+  provenance: 'extraction' | 'operator' | 'unknown';
+  status: 'active' | 'stale' | 'retracted' | 'superseded';
+  createdAt: number;
+  updatedAt: number;
+  staleSince?: number;
+  retractedAt?: number;
+  retractReason?: 'source_edited' | 'source_deleted' | 'support_vanished' | 'operator';
+  supersededById?: string;
+}
+
 export interface ContactDossier {
   chatId: string;
   name: string;
@@ -345,6 +360,8 @@ export interface ContactDossier {
   stage?: 'lead' | 'qualified' | 'negotiation' | 'customer' | 'vip' | 'archived';
   facts: string[];
   commitments: string[];
+  factRecords?: DossierFactRecord[];
+  commitmentRecords?: DossierFactRecord[];
   preferredTone?: string;
   notes?: string;
   updatedAt: number;

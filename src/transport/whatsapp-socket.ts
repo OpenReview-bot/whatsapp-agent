@@ -1291,57 +1291,6 @@ export class WhatsAppSocketClient {
     return canonical;
   }
 
-  /** #495/#625: corrected-text rendering mirroring the normal parse path. */
-  private editedTextOf(message: proto.IMessage): string {
-    if (message.conversation) return message.conversation;
-    if (message.extendedTextMessage?.text) return message.extendedTextMessage.text;
-    if (message.imageMessage) return message.imageMessage.caption ? `📷 ${message.imageMessage.caption}` : '📷 [صورة]';
-    if (message.videoMessage) return message.videoMessage.caption ? `🎥 ${message.videoMessage.caption}` : '🎥 [فيديو]';
-    if (message.documentMessage) {
-      return message.documentMessage.caption
-        ? `📄 ${message.documentMessage.caption}`
-        : `📄 [ملف: ${message.documentMessage.fileName || 'مستند'}]`;
-    }
-    return '';
-  }
-
-  private async correctionSender(key: WAMessage['key'], chatId: string): Promise<string> {
-    if (key.fromMe) return this.sock?.user?.id || 'me';
-    return key.participant ? this.canonicalizeJid(key.participant, key.participantAlt) : chatId;
-  }
-
-  private async publishMessageEdit(
-    key: WAMessage['key'], edited: proto.IMessage,
-    timestamp: unknown, generation: number, historical = false,
-  ): Promise<void> {
-    if (!key.id || !key.remoteJid || !this.onMessageEditCallback) return;
-    const text = this.editedTextOf(edited);
-    if (!text) return;
-    const chatId = await this.canonicalizeJid(key.remoteJid, key.remoteJidAlt);
-    if (generation !== this.socketGeneration) return;
-    const sender = await this.correctionSender(key, chatId);
-    const editedSeconds = Number(timestamp);
-    const editedAt = Number.isFinite(editedSeconds) && editedSeconds > 0 ? editedSeconds * 1000 : Date.now();
-    this.onMessageEditCallback({
-      chatId, messageId: key.id, text, editedAt, fromMe: Boolean(key.fromMe), sender,
-    }, { historical });
-  }
-
-  private async publishMessageDelete(
-    key: WAMessage['key'], timestamp: unknown,
-    generation: number, historical = false,
-  ): Promise<void> {
-    if (!key.id || !key.remoteJid || !this.onMessageDeleteCallback) return;
-    const chatId = await this.canonicalizeJid(key.remoteJid, key.remoteJidAlt);
-    if (generation !== this.socketGeneration) return;
-    const sender = await this.correctionSender(key, chatId);
-    const deletedSeconds = Number(timestamp);
-    const deletedAt = Number.isFinite(deletedSeconds) && deletedSeconds > 0 ? deletedSeconds * 1000 : Date.now();
-    this.onMessageDeleteCallback({
-      chatId, messageId: key.id, deletedAt, fromMe: Boolean(key.fromMe), sender,
-    }, { historical });
-  }
-
   /**
    * Recursively unwraps nested message containers (ephemeral, viewOnce, edited, etc.)
    */
@@ -1567,19 +1516,6 @@ export class WhatsAppSocketClient {
           fromMe: Boolean(key.fromMe)
         });
       }
-      return {};
-    }
-
-    // #495/#625: corrections arriving on the upsert path — the editedMessage
-    // wrapper and raw MESSAGE_EDIT/REVOKE protocol payloads — are correction
-    // events, not new bubbles and not protocol noise. Emit and stop.
-    const correctionProtocol = rawMessage.editedMessage?.message?.protocolMessage ?? message.protocolMessage;
-    if (correctionProtocol?.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT && correctionProtocol.editedMessage) {
-      await this.publishMessageEdit(key, correctionProtocol.editedMessage, raw.messageTimestamp, this.socketGeneration, historical);
-      return {};
-    }
-    if (correctionProtocol?.type === proto.Message.ProtocolMessage.Type.REVOKE) {
-      await this.publishMessageDelete(key, raw.messageTimestamp, this.socketGeneration, historical);
       return {};
     }
 

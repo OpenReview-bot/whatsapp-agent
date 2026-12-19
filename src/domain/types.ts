@@ -114,12 +114,6 @@ export interface ChatMessage {
   interactiveSelection?: InteractiveSelection;
   /** Advisory receipt from a matched native choice; it grants no action. */
   nativeChoice?: NativeChoiceReceipt;
-  /** #495 (#627): when the sender last edited this message; absent if never edited. */
-  editedAt?: number;
-  /** #495 (#627): number of applied edits. */
-  editCount?: number;
-  /** #495 (#627): when the sender deleted this message for everyone; text is then a tombstone. */
-  deletedAt?: number;
 }
 
 export interface ChatSummary {

@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 13;
+const VERSION = 14;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -29,6 +29,7 @@ const SENDER_INDEX_SQL = readFileSync(new URL('./migrations/012_sender_index.sql
 const MESSAGE_EDIT_DELETE_SQL = readFileSync(new URL('./migrations/009_message_edit_delete.sql', import.meta.url), 'utf8');
 const MESSAGE_SEARCH_SQL = readFileSync(new URL('./migrations/011_message_search.sql', import.meta.url), 'utf8');
 const MEDIA_DESCRIPTORS_SQL = readFileSync(new URL('./migrations/013_media_descriptors.sql', import.meta.url), 'utf8');
+const DOSSIER_PROVENANCE_SQL = readFileSync(new URL('./migrations/014_dossier_fact_provenance.sql', import.meta.url), 'utf8');
 
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
   // The versioned DDL deliberately has no procedural blocks or embedded semicolons.
@@ -54,6 +55,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(MESSAGE_SEARCH_SQL),
     ...getMigrationStatements(SENDER_INDEX_SQL),
     ...getMigrationStatements(MEDIA_DESCRIPTORS_SQL),
+    ...getMigrationStatements(DOSSIER_PROVENANCE_SQL),
   ];
 }
 
@@ -154,6 +156,12 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(13)) {
       for (const stmt of getMigrationStatements(MEDIA_DESCRIPTORS_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [13, Date.now()]);
+      applied = true;
+    }
+    // Version 14 adds dossier fact provenance (issue #625).
+    if (!versions.includes(14)) {
+      for (const stmt of getMigrationStatements(DOSSIER_PROVENANCE_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [14, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

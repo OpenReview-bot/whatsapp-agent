@@ -27,6 +27,7 @@ import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import { selectVoiceProfile, VoiceCreationError, type VoiceSynthesizer } from '../ai/voice-synthesizer';
 import type { MemoryStore } from '../domain/memory-store';
+import type { DossierReextractionService } from '../domain/dossier-reextract';
 import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
 import { isValidReaction } from '../domain/send-ledger';
@@ -222,6 +223,8 @@ export interface ApiDependencies {
   capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;
   funnelDisabled?: boolean;
   moderatorAgent: ModeratorAgent;
+  /** #625: dossier re-extraction service for the operator re-extract route. */
+  dossierReextraction?: Pick<DossierReextractionService, 'requestReextraction' | 'flush'>;
   sse: SSEBroadcaster;
   audioTranscriber?: AudioTranscriber;
   voiceSynthesizer?: VoiceSynthesizer;
@@ -2576,6 +2579,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
       chatId,
       updatedAt: Date.now()
     };
+    // #625: an operator-supplied fact/commitment list replaces the records;
+    // dropping them lets the store reconcile (kept provenance survives,
+    // removed texts retract as operator edits, new texts become operator records).
+    if (Array.isArray(body.facts)) delete updated.factRecords;
+    if (Array.isArray(body.commitments)) delete updated.commitmentRecords;
     deps.memoryStore.saveDossier(updated);
     deps.sse.broadcast('dossier_updated', { chatId, dossier: updated });
     return c.json({ success: true, dossier: updated });
@@ -2631,6 +2639,23 @@ export function createApiServer(deps: ApiDependencies): Hono {
       return { status: 200, body: { success: true, dossier: updated } };
     });
     return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  app.post('/api/contacts/:chatId/dossier/reextract', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    if (!deps.dossierReextraction) {
+      return c.json({ error: 'Dossier re-extraction is not wired in this runtime' }, 503);
+    }
+    // Operator-triggered re-extraction over current stored truth (#625):
+    // stale records resolve to reactivated/superseded/retracted.
+    deps.dossierReextraction.requestReextraction(chatId);
+    await deps.dossierReextraction.flush(chatId);
+    const dossier = deps.memoryStore.getDossier(chatId);
+    deps.sse.broadcast('dossier_updated', { chatId, dossier });
+    return c.json({ success: true, dossier });
   });
 
   // Keep preview requests outside live conversations and customer history.

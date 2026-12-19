@@ -30,7 +30,9 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'message_edits',
     ['id','chat_id','message_id','kind','previous_text','new_text','actor','edited_at','created_at'], ['id'], true),
   table('main', 'contact_dossiers',
-    ['chat_id','name','phone','stage','facts_json','commitments_json','preferred_tone','notes','updated_at'], ['chat_id'], true),
+    ['chat_id','name','phone','stage','facts_json','commitments_json','facts_meta_json','commitments_meta_json','preferred_tone','notes','updated_at'], ['chat_id'], true),
+  table('main', 'dossier_fact_audit',
+    ['id','chat_id','record_id','kind','action','detail_json','created_at'], ['id'], true),
   table('main', 'drafts',
     ['id','chat_id','incoming_message_id','incoming_text','proposed_reply','reasoning','confidence','status','created_at'], ['id'], true),
   table('main', 'contact_memories',
@@ -141,6 +143,7 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   messages: ['timestamp','is_from_me','edited_at','edit_count','deleted_at'],
   message_edits: ['edited_at','created_at'],
   contact_dossiers: ['updated_at'],
+  dossier_fact_audit: ['created_at'],
   drafts: ['confidence','created_at'],
   rule_traces: ['created_at'],
   media_descriptors: ['size_bytes','width','height','duration_seconds','view_once','cached_bytes','last_access_at','created_at','updated_at'],
@@ -199,6 +202,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
   if (spec.table === 'message_edits' && existing.size === 0 && isPreEditDeleteSource(db)) return;
   if (spec.table === 'media_descriptors' && existing.size === 0 && isPreMediaDescriptorSource(db)) return;
+  if (spec.table === 'dossier_fact_audit' && existing.size === 0 && isPreDossierProvenanceSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -269,6 +273,16 @@ function isPreMediaDescriptorSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 12;
 }
+function isPreDossierProvenanceSource(db: Database): boolean {
+  // A source the #625 app never opened records memory.core below version 13
+  // (or has no version record at all); version 13 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 13;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -291,6 +305,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
     if (expected === 'message_edits' && !found.has(expected) && isPreEditDeleteSource(db)) continue;
     if (expected === 'media_descriptors' && !found.has(expected) && isPreMediaDescriptorSource(db)) continue;
+    if (expected === 'dossier_fact_audit' && !found.has(expected) && isPreDossierProvenanceSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a
