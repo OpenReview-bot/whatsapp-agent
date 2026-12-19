@@ -23,6 +23,8 @@ import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
 import { CallLogStore } from './call-log-store';
+import { PollStore } from './poll-store';
+import { toPollSnapshot, validatePollPayload } from './poll-message';
 import { scrubCredentials } from './learning-memory';
 import { validateReadOnlySql } from './sql-guardrail';
 import type {
@@ -268,7 +270,7 @@ function decodeMessage(value: unknown): ChatMessage {
     text: textColumn(row, 'text'),
     timestamp: numberColumn(row, 'timestamp'),
     isFromMe: Boolean(numberColumn(row, 'is_from_me')),
-    type: row.type === null ? 'text' : enumColumn(row, 'type', 'text', 'audio', 'image', 'video', 'document', 'other', 'call'),
+    type: row.type === null ? 'text' : enumColumn(row, 'type', 'text', 'audio', 'image', 'video', 'document', 'other', 'call', 'poll'),
     replyToId: optionalText(row, 'reply_to_id'),
     quotedMessage: isQuotedMessage(quote) ? quote : undefined,
     reactions: stringArray(parseJson(optionalText(row, 'reactions_json'))),
@@ -313,7 +315,11 @@ function decodeDraft(value: unknown): AgentDraft {
     toolCall: isPendingToolCall(toolCall) ? toolCall : undefined,
     executive: decodeExecutiveOrigin(parseJson(optionalText(row, 'executive'))),
     claimGate: decodeClaimGate(parseJson(optionalText(row, 'claim_gate'))),
-    ruleTrace: decodeRuleTrace(parseJson(optionalText(row, 'rule_trace')))
+    ruleTrace: decodeRuleTrace(parseJson(optionalText(row, 'rule_trace'))),
+    poll: (() => {
+      const validated = validatePollPayload(parseJson(optionalText(row, 'poll_json')));
+      return validated.ok ? validated.value : undefined;
+    })()
   };
 }
 
@@ -437,6 +443,7 @@ export class SqliteStore {
   private fastDecisionStore: FastDecisionStore;
   private idempotencyReceipts: IdempotencyReceiptStore;
   private callLogStore: CallLogStore;
+  private pollStore: PollStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
 
   constructor(options: SqliteStoreOptions = {}) {
@@ -468,6 +475,7 @@ export class SqliteStore {
       this.fastDecisionStore = new FastDecisionStore(this.db);
       this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
       this.callLogStore = new CallLogStore(this.db);
+      this.pollStore = new PollStore(this.db);
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
       this.db.close();
@@ -554,6 +562,10 @@ export class SqliteStore {
         `);
         db.run(`CREATE INDEX IF NOT EXISTS idx_rule_traces_chat ON rule_traces(chat_id, created_at DESC);`);
       } },
+      // #497: a held poll draft keeps its poll; approval sends the poll, not its question as text.
+      { version: 8, name: 'draft_poll', up: (db) => {
+        addColumnIfMissing(db, 'drafts', 'poll_json', 'poll_json TEXT');
+      } },
     ]);
   }
 
@@ -627,6 +639,7 @@ export class SqliteStore {
     addColumnIfMissing(this.db, 'drafts', 'tool_call', 'tool_call TEXT');
     addColumnIfMissing(this.db, 'drafts', 'claim_gate', 'claim_gate TEXT');
     addColumnIfMissing(this.db, 'drafts', 'rule_trace', 'rule_trace TEXT');
+    addColumnIfMissing(this.db, 'drafts', 'poll_json', 'poll_json TEXT');
     this.db.run(`
       CREATE TABLE IF NOT EXISTS rule_traces (
         inbound_message_id TEXT PRIMARY KEY,
@@ -1150,12 +1163,19 @@ export class SqliteStore {
       : this.db.query(
           'SELECT * FROM messages WHERE chat_id = ? ORDER BY timestamp DESC LIMIT ?;'
         ).all(chatId, limit);
-    return rows.toReversed().map(decodeMessage);
+    return rows.toReversed().map(decodeMessage).map((message) => this.withPollSnapshot(message));
+  }
+
+  /** #497: a poll message renders its live tally from the poll store, never a stale copy. */
+  private withPollSnapshot(message: ChatMessage): ChatMessage {
+    if (message.type !== 'poll') return message;
+    const results = this.pollStore.getResults(message.chatId, message.id);
+    return results ? { ...message, poll: toPollSnapshot(results) } : message;
   }
 
   getMessage(chatId: string, messageId: string): ChatMessage | undefined {
     const row = this.db.query('SELECT * FROM messages WHERE chat_id = ? AND id = ?;').get(chatId, messageId);
-    return row === null ? undefined : decodeMessage(row);
+    return row === null ? undefined : this.withPollSnapshot(decodeMessage(row));
   }
 
   addReaction(chatId: string, messageId: string, emoji: string) {
@@ -1323,8 +1343,8 @@ export class SqliteStore {
   // --- Drafts ---
   saveDraft(draft: AgentDraft) {
     const stmt = this.db.prepare(`
-      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate, rule_trace)
-      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate, $rule_trace)
+      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate, rule_trace, poll_json)
+      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate, $rule_trace, $poll_json)
       ON CONFLICT(id) DO UPDATE SET
         proposed_reply = excluded.proposed_reply,
         status = excluded.status,
@@ -1332,7 +1352,8 @@ export class SqliteStore {
         expires_at = excluded.expires_at,
         hold = excluded.hold,
         claim_gate = excluded.claim_gate,
-        rule_trace = excluded.rule_trace;
+        rule_trace = excluded.rule_trace,
+        poll_json = excluded.poll_json;
     `);
 
     stmt.run({
@@ -1350,7 +1371,8 @@ export class SqliteStore {
       $expires_at: draft.expiresAt ?? null,
       $hold: draft.hold ? JSON.stringify(draft.hold) : null,
       $claim_gate: draft.claimGate ? JSON.stringify(draft.claimGate) : null,
-      $rule_trace: draft.ruleTrace ? JSON.stringify(draft.ruleTrace) : null
+      $rule_trace: draft.ruleTrace ? JSON.stringify(draft.ruleTrace) : null,
+      $poll_json: draft.poll ? JSON.stringify(draft.poll) : null
     });
   }
 
@@ -1675,6 +1697,11 @@ export class SqliteStore {
   /** #500: durable inbound call log. */
   getCallLogStore(): CallLogStore {
     return this.callLogStore;
+  }
+
+  /** #497: durable native polls (definitions, secrets, votes). */
+  getPollStore(): PollStore {
+    return this.pollStore;
   }
 
   /**

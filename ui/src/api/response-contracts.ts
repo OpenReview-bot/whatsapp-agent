@@ -1,5 +1,6 @@
 import type { InteractivePayload } from './types';
 import { isNativeChoiceReceipt } from '../../../src/domain/interactive-message';
+import { isPollPayload, isPollSnapshot } from '../../../src/domain/poll-message';
 
 export type ResponseContract<T> = (value: unknown) => value is T;
 
@@ -180,14 +181,14 @@ const ruleTrace = fields({
 });
 const chatMessage = fields({
   id: string, chatId: string, sender: string, senderName: optionalString, text: string,
-  timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call'),
+  timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call', 'poll'),
   mediaUrl: optionalString, transcription: optionalString, replyToId: optionalString,
   quotedMessage: optional(quotedMessage), reactions: optional(strings),
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')), sendIntentId: optionalString,
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
   lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
   interactive: optional(interactivePayload), interactiveSelection: optional(interactiveSelection),
-  nativeChoice: optional(isNativeChoiceReceipt), ruleTrace: optional(ruleTrace),
+  nativeChoice: optional(isNativeChoiceReceipt), poll: optional(isPollSnapshot), ruleTrace: optional(ruleTrace),
 });
 
 const chatSummary = fields({
@@ -220,6 +221,7 @@ const claimGateTrace = fields({ claims: strings, unverified: strings, evidence: 
 const agentDecision = fields({
   action: oneOf('reply', 'draft', 'ignore', 'human', 'act'), intent: string, replyText: optionalString,
   reasoning: string, confidence: number, simulatedDelayMs: number, suggestedReaction: optionalString,
+  poll: optional(isPollPayload),
   modelRouting: optional(modelRouting), automationStandDown: optional(automationStandDown), claimGate: optional(claimGateTrace), ruleTrace: optional(ruleTrace),
 });
 const pendingToolCall = fields({
@@ -232,7 +234,7 @@ const agentDraft = fields({
   status: oneOf('pending', 'approved', 'rejected', 'sent', 'expired'), createdAt: number,
   expiresAt: optionalNumber, hold: optional(draftHold),
   modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall), claimGate: optional(claimGateTrace), ruleTrace: optional(ruleTrace),
-  interactive: optional(interactivePayload),
+  interactive: optional(interactivePayload), poll: optional(isPollPayload),
 });
 const dossier = fields({
   chatId: string, name: string, phone: optionalString,
@@ -385,6 +387,30 @@ const sendInteractive: ResponseContract<ContractOutput<typeof interactiveSendSha
   && value.intentId.trim().length > 0
   && value.success === ['accepted', 'delivered', 'read'].includes(value.state)
   && value.needsReconciliation === (value.state === 'uncertain');
+
+// #497: native poll results carry voter JIDs for the owner surfaces; the
+// message snapshot (chatMessage.poll) stays tally-only.
+const pollOptionTally = fields({ index: number, name: string, votes: number, voters: strings });
+const pollResults = fields({
+  pollMessageId: string, chatId: string, question: string, options: array(pollOptionTally),
+  selectableCount: number, state: oneOf('open', 'closed', 'expired'), totalVoters: number,
+  createdAt: number, expiresAt: optionalNumber, closedAt: optionalNumber,
+  undecryptableVotes: number, invalidVotes: number,
+});
+const pollSendShape = fields({
+  success: boolean,
+  state: oneOf('queued', 'attempting', 'accepted', 'delivered', 'read', 'uncertain', 'failed', 'superseded'),
+  intentId: string,
+  message: optional(chatMessage),
+  pollMessageId: optionalString,
+  needsReconciliation: boolean,
+});
+const sendPoll: ResponseContract<ContractOutput<typeof pollSendShape>> = (
+  value,
+): value is ContractOutput<typeof pollSendShape> => pollSendShape(value)
+  && value.intentId.trim().length > 0
+  && value.success === ['accepted', 'delivered', 'read'].includes(value.state)
+  && value.needsReconciliation === (value.state === 'uncertain');
 export const responseContracts = {
   fastDecisions: fields({ tasks: array(fastDecisionCard) }),
   fastDecisionState: fields({ task: fastDecisionCard }),
@@ -429,6 +455,10 @@ export const responseContracts = {
   }),
   chatMessages: fields({ messages: array(chatMessage) }),
   sendInteractive,
+  sendPoll,
+  pollResults: fields({ poll: pollResults }),
+  polls: fields({ polls: array(pollResults) }),
+  closePoll: fields({ poll: pollResults, alreadyClosed: boolean }),
   sendMessage: fields({ success: boolean, message: optional(chatMessage), state: string, intentId: string }),
   sendIntent: fields({ success: boolean, state: string, intentId: string }),
   success: fields({ success: boolean }),

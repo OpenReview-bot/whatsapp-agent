@@ -15,6 +15,7 @@ import { applyContactMerge, ContactMergeError, findDuplicateGroups, planContactM
 import { canonicalizePhoneDigits, normalizePhoneToChatId, phoneSearchMatches, phoneVariantChatIds, samePhoneIdentity } from './phone';
 import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord } from './types';
 import { validateInteractivePayload } from '../domain/interactive-message';
+import { validatePollPayload } from '../domain/poll-message';
 import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from './webhook-dispatcher';
 import { catalogSampleData, isCatalogEvent, publicEventCatalog } from '../domain/event-catalog';
 
@@ -53,17 +54,36 @@ export function isValidTrigger(trigger: unknown): trigger is AutomationTrigger {
       return trigger.selectionIds === undefined ||
         (Array.isArray(trigger.selectionIds) && trigger.selectionIds.length <= 32 &&
           trigger.selectionIds.every((id) => typeof id === 'string' && id.trim().length > 0 && id.length <= 256));
+    case 'poll_vote':
+      return isValidOptionIndexes(trigger.optionIndexes) &&
+        (trigger.minVotes === undefined ||
+          (typeof trigger.minVotes === 'number' && Number.isSafeInteger(trigger.minVotes) &&
+            trigger.minVotes >= 1 && trigger.minVotes <= 100_000));
+    case 'poll_closed':
+      return isValidOptionIndexes(trigger.optionIndexes);
     default:
       return false;
   }
 }
 
+function isValidOptionIndexes(value: unknown): boolean {
+  return value === undefined ||
+    (Array.isArray(value) && value.length <= 12 &&
+      value.every((index) => typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 && index <= 11));
+}
+
 /** #418: stored interactive actions carry the normalized payload, never the raw request shape. */
 export function normalizeAutomationActions(actions: AutomationAction[]): AutomationAction[] {
   return actions.map((action) => {
-    if (action.type !== 'send_interactive') return action;
-    const validated = validateInteractivePayload(action.interactive);
-    return validated.ok ? { type: 'send_interactive', interactive: validated.value } : action;
+    if (action.type === 'send_interactive') {
+      const validated = validateInteractivePayload(action.interactive);
+      return validated.ok ? { type: 'send_interactive', interactive: validated.value } : action;
+    }
+    if (action.type === 'send_poll') {
+      const validated = validatePollPayload(action.poll);
+      return validated.ok ? { type: 'send_poll', poll: validated.value } : action;
+    }
+    return action;
   });
 }
 
@@ -76,6 +96,8 @@ export function isValidAction(action: unknown): action is AutomationAction {
       return typeof action.quickReplyId === 'string' && action.quickReplyId.trim().length > 0;
     case 'send_interactive':
       return validateInteractivePayload(action.interactive).ok;
+    case 'send_poll':
+      return validatePollPayload(action.poll).ok;
     case 'add_tag':
       return typeof action.tagName === 'string' && action.tagName.trim().length > 0;
     case 'set_stage':
@@ -924,6 +946,15 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     return c.json({ data: memoryStore.getMessages(chatId, limit) });
   });
 
+  app.get('/api/v1/conversations/:chatId/polls/:pollMessageId', (c) => {
+    const auth = authenticateV1(c, 'messages:read');
+    if (!auth.ok) return auth.res;
+    const chatId = decodeURIComponent(c.req.param('chatId'));
+    const results = memoryStore.getPollStore().getResults(chatId, c.req.param('pollMessageId'));
+    if (!results) return c.json({ error: { code: 'not_found', message: 'Poll not found' } }, 404);
+    return c.json({ data: results });
+  });
+
   app.post('/api/v1/messages', async (c) => {
     const auth = authenticateV1(c, 'messages:send');
     if (!auth.ok) return auth.res;
@@ -935,6 +966,43 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     const text = typeof body?.text === 'string' ? body.text.trim() : '';
     const normalized = normalizePhoneToChatId(to);
     const idempotencyKey = c.req.header('idempotency-key')?.trim() || crypto.randomUUID();
+    // #497: a native poll is an alternative to text, never both at once.
+    // Group JIDs pass through (polls are a group surface); direct chats
+    // normalize like every other v1 send.
+    if (body?.poll !== undefined) {
+      const pollChatId = to.endsWith('@g.us') ? to : normalized?.chatId;
+      if (!pollChatId || text) {
+        return c.json({ error: { code: 'bad_request', message: 'Send either text or poll, with a valid to/chatId' } }, 400);
+      }
+      const validated = validatePollPayload(body.poll);
+      if (!validated.ok) {
+        return c.json({
+          error: {
+            code: 'bad_request', message: 'Invalid poll payload',
+            details: validated.errors.map((e) => `${e.field}: ${e.message}`)
+          }
+        }, 400);
+      }
+      try {
+        const result = await deps.getDelivery().sendPoll({
+          chatId: pollChatId,
+          text: validated.value.question,
+          poll: validated.value,
+          sourceKind: 'mcp',
+          sourceId: `api_v1:${idempotencyKey}`,
+          sourceRevision: 1,
+          actionKind: 'poll',
+          policyRevision: 1,
+        });
+        void crmStore.dispatchWebhookEvent('message.sent', { chatId: pollChatId, text: validated.value.question, status: result.intent.state });
+        return c.json({ data: result }, 200);
+      } catch (error) {
+        if (error instanceof Error && error.name === 'PollUnavailableError') {
+          return c.json({ error: { code: 'unavailable', message: error.message } }, 503);
+        }
+        throw error;
+      }
+    }
     // #418: an interactive prompt is an alternative to text, never both at once.
     if (body?.interactive !== undefined) {
       if (!normalized || text) {

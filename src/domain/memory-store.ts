@@ -509,6 +509,11 @@ export class MemoryStore {
     return this.sqlite.getSendLedger();
   }
 
+  /** #497: durable native polls (definitions, secrets, votes). */
+  getPollStore() {
+    return this.sqlite.getPollStore();
+  }
+
   getWebhookArchive() {
     return this.sqlite.getWebhookArchive();
   }

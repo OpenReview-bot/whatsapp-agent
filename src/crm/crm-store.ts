@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { ContactStage } from '../domain/types';
 import { validateInteractivePayload } from '../domain/interactive-message';
+import { validatePollPayload } from '../domain/poll-message';
 import { extractApiKeyPrefix, generateScopedApiKey, isApiScope, verifyApiKeyHash } from './api-keys';
 import {
   classifyWebhookFailure,
@@ -87,6 +88,24 @@ function decodeTrigger(raw: string | null | undefined): AutomationTrigger {
       : undefined;
     return { type: 'interactive_selection', ...(selectionIds?.length ? { selectionIds } : {}) };
   }
+  if (parsed.type === 'poll_vote' || parsed.type === 'poll_closed') {
+    // #497: option indexes are bounded by the poll caps (max 12 options).
+    const optionIndexes = Array.isArray(parsed.optionIndexes)
+      ? [...new Set(parsed.optionIndexes.filter((index): index is number =>
+          typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < 12))]
+      : undefined;
+    if (parsed.type === 'poll_closed') {
+      return { type: 'poll_closed', ...(optionIndexes?.length ? { optionIndexes } : {}) };
+    }
+    const minVotes = typeof parsed.minVotes === 'number' && Number.isInteger(parsed.minVotes) && parsed.minVotes >= 1
+      ? parsed.minVotes
+      : undefined;
+    return {
+      type: 'poll_vote',
+      ...(optionIndexes?.length ? { optionIndexes } : {}),
+      ...(minVotes !== undefined ? { minVotes } : {}),
+    };
+  }
   return { type: 'new_contact' };
 }
 
@@ -104,6 +123,10 @@ function decodeActions(raw: string | null | undefined): AutomationAction[] {
       // A stored prompt that no longer validates is dropped, never sent as-is.
       const validated = validateInteractivePayload(item.interactive);
       if (validated.ok) out.push({ type: 'send_interactive', interactive: validated.value });
+    } else if (item.type === 'send_poll') {
+      // #497: a stored poll that no longer validates is dropped, never sent as-is.
+      const validated = validatePollPayload(item.poll);
+      if (validated.ok) out.push({ type: 'send_poll', poll: validated.value });
     } else if (item.type === 'add_tag' && typeof item.tagName === 'string') {
       out.push({ type: 'add_tag', tagName: item.tagName });
     } else if (item.type === 'set_stage') {

@@ -1,4 +1,7 @@
 import type { NativeChoiceReceipt } from '../../../src/domain/interactive-message';
+import type { PollPayload, PollResults, PollSnapshot } from '../../../src/domain/poll-message';
+
+export type { PollPayload, PollResults, PollSnapshot };
 
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
 /** #292: when the assistant may speak in a group; absent on groups stored before the rule existed. */
@@ -38,7 +41,7 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isFromMe: boolean;
-  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
+  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call' | 'poll';
   mediaUrl?: string;
   transcription?: string;
   replyToId?: string;
@@ -52,6 +55,8 @@ export interface ChatMessage {
   interactive?: InteractivePayload;
   interactiveSelection?: InteractiveSelection;
   nativeChoice?: NativeChoiceReceipt;
+  /** #497: live native-poll snapshot rendered as tally rows in the thread. */
+  poll?: PollSnapshot;
   /** #321: on an outbound reply, the rule trace of the turn that produced it. */
   ruleTrace?: DecisionRuleTrace;
 }
@@ -160,6 +165,8 @@ export interface AgentDecision {
   confidence: number;
   simulatedDelayMs: number;
   suggestedReaction?: string;
+  /** #497: native poll offered with this decision, when the model proposed one. */
+  poll?: PollPayload;
   modelRouting?: ModelRoutingTrace;
   automationStandDown?: AutomationStandDownTrace;
   claimGate?: ClaimGateTrace;
@@ -184,6 +191,8 @@ export interface AgentDraft {
   proposedReply: string;
   sendAsVoiceNote?: boolean;
   interactive?: InteractivePayload;
+  /** #497: native poll carried by this draft; approval sends it as a poll. */
+  poll?: PollPayload;
   reasoning: string;
   confidence: number;
   status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';

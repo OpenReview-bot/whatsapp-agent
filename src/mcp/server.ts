@@ -6,6 +6,8 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { SendIntentService } from '../domain/send-intent-service';
 import { validateInteractivePayload } from '../domain/interactive-message';
+import { validatePollPayload } from '../domain/poll-message';
+import { mapPollClosed } from '../domain/event-catalog';
 import { UserMemoryManager } from '../domain/user-memory';
 import { buildTemporalEnvelope, clockTruth } from '../ai/temporal-guard';
 import { isRecord, isStringRecord } from './records';
@@ -37,7 +39,8 @@ const READ_ONLY_TOOLS = new Set([
   'whatsapp_get_context_status', 'whatsapp_get_current_time', 'whatsapp_check_temporal_freshness',
   'whatsapp_get_crm_overview', 'whatsapp_get_conversation_metrics', 'whatsapp_get_conversation_lifecycle',
   'whatsapp_list_quick_replies', 'whatsapp_list_tags', 'whatsapp_list_automations',
-  'whatsapp_audit_key_transparency', 'whatsapp_check_reply_window', 'whatsapp_get_usage_summary', 'whatsapp_query_sql_readonly'
+  'whatsapp_audit_key_transparency', 'whatsapp_check_reply_window', 'whatsapp_get_usage_summary', 'whatsapp_query_sql_readonly',
+  'whatsapp_get_poll_results'
 ]);
 
 export type WhatsAppMcpServerDeps = Omit<McpToolContext, 'getDelivery' | 'whatsappClient'> & {
@@ -60,7 +63,14 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,
     sendText: (chatId, text, options) => deps.whatsappClient.sendMessage(chatId, text, options),
-    sendReaction: (chatId, messageId, emoji) => deps.whatsappClient.sendReaction(chatId, messageId, emoji)
+    sendReaction: (chatId, messageId, emoji) => deps.whatsappClient.sendReaction(chatId, messageId, emoji),
+    // #497: fallback delivery wires native polls when the transport offers them.
+    pollTransport: deps.whatsappClient.sendPoll
+      ? {
+          send: (chatId, payload) => deps.whatsappClient.sendPoll?.(chatId, payload)
+            ?? Promise.reject(new Error('Poll transport unavailable'))
+        }
+      : undefined
   });
   // #246: tools get the connection only; every send goes through getDelivery and the ledger.
   const connection = deps.whatsappClient;
@@ -359,6 +369,75 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               }
             },
             required: ['chatId', 'interactive']
+          }
+        },
+        {
+          name: 'whatsapp_send_poll',
+          description: 'Send a native WhatsApp poll (Baileys transport; Meta Cloud has no poll message type). Votes are decrypted and aggregated durably; read them with whatsapp_get_poll_results. Applied votes emit poll.voted and can fire poll_vote automations.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: {
+                type: 'string',
+                description: 'WhatsApp Chat JID (direct phone or group @g.us)'
+              },
+              poll: {
+                type: 'object',
+                description: 'Poll: {question (≤255 chars), options (2-12 unique strings ≤100 chars), selectableCount? (1..options, default 1), durationMs? (60000..2592000000)}',
+                properties: {
+                  question: { type: 'string' },
+                  options: { type: 'array', items: { type: 'string' } },
+                  selectableCount: { type: 'number' },
+                  durationMs: { type: 'number' }
+                },
+                required: ['question', 'options']
+              },
+              replyToMessageId: {
+                type: 'string',
+                description: 'Optional ID of the message to quote/reply to'
+              },
+              mutationId: {
+                type: 'string',
+                description: 'Stable mutation ID for safe retries of this send action'
+              }
+            },
+            required: ['chatId', 'poll']
+          }
+        },
+        {
+          name: 'whatsapp_get_poll_results',
+          description: 'Read a poll\'s live results: per-option tallies with voters, total voters, lifecycle state (open/closed/expired), and undecryptable/invalid vote counts.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: {
+                type: 'string',
+                description: 'WhatsApp Chat JID the poll was sent to'
+              },
+              pollMessageId: {
+                type: 'string',
+                description: 'Native message ID of the poll creation message'
+              }
+            },
+            required: ['chatId', 'pollMessageId']
+          }
+        },
+        {
+          name: 'whatsapp_close_poll',
+          description: 'Close a poll now: the tally freezes, poll.closed fires, and later votes are never counted.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: {
+                type: 'string',
+                description: 'WhatsApp Chat JID the poll was sent to'
+              },
+              pollMessageId: {
+                type: 'string',
+                description: 'Native message ID of the poll creation message'
+              }
+            },
+            required: ['chatId', 'pollMessageId']
           }
         },
         {
@@ -975,6 +1054,91 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               deliveryMode: result.interactiveDelivery ?? null,
               needsReconciliation: result.intent.state === 'uncertain'
             })
+          }]
+        };
+      }
+
+      case 'whatsapp_send_poll': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const validated = validatePollPayload(args?.poll);
+        if (!validated.ok) {
+          throw new Error(`Invalid poll payload: ${validated.errors.map((e) => `${e.field}: ${e.message}`).join('; ')}`);
+        }
+        const replyToMessageId = optionalString(args?.replyToMessageId, 'replyToMessageId') || undefined;
+        const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const result = await getDelivery().sendPoll({
+          sourceKind: 'mcp',
+          sourceId: mutationId,
+          sourceRevision: 1,
+          actionKind: 'poll',
+          chatId,
+          text: validated.value.question,
+          poll: validated.value,
+          replyToMessageId,
+          policyRevision: 1
+        });
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              intentId: result.intent.id,
+              state: result.intent.state,
+              pollMessageId: result.intent.nativeMessageId ?? null,
+              deliveryMode: result.pollDelivery?.deliveryMode ?? null,
+              needsReconciliation: result.intent.state === 'uncertain'
+            })
+          }]
+        };
+      }
+
+      case 'whatsapp_get_poll_results': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const pollMessageId = requiredString(args?.pollMessageId, 'pollMessageId');
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const results = deps.memoryStore.getPollStore().getResults(chatId, pollMessageId);
+        if (!results) throw new Error('Poll not found');
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify(results, null, 2)
+          }]
+        };
+      }
+
+      case 'whatsapp_close_poll': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const pollMessageId = requiredString(args?.pollMessageId, 'pollMessageId');
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const pollStore = deps.memoryStore.getPollStore();
+        const existing = pollStore.getResults(chatId, pollMessageId);
+        if (!existing) throw new Error('Poll not found');
+        const closed = pollStore.closePoll(chatId, pollMessageId, Date.now(), 'owner');
+        const results = closed ?? existing;
+        if (closed) {
+          deps.sse?.broadcast('poll_updated', { chatId, pollMessageId, results: closed });
+          try {
+            const emission = mapPollClosed({
+              chatId, pollMessageId, reason: 'owner',
+              totalVoters: closed.totalVoters,
+              tallies: closed.options.map((option) => ({ index: option.index, votes: option.votes })),
+              closedAt: closed.closedAt,
+            });
+            deps.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source: 'baileys' });
+          } catch {
+            // The close persisted; a catalog emit failure must not un-close it.
+          }
+        }
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({ poll: results, alreadyClosed: !closed }, null, 2)
           }]
         };
       }

@@ -35,9 +35,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(24);
+    expect(SQLITE_TABLES).toHaveLength(26);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(24);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(26);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -49,7 +49,7 @@ describe('PostgreSQL migration contract', () => {
 
   test('requires explicit brand ownership for legacy chat tables', () => {
     expect(SQLITE_TABLES.filter(t => t.addLegacyBrand).map(t => t.table).toSorted())
-      .toEqual(['call_log', 'chats', 'contact_dossiers', 'conversation_lifecycle_events', 'drafts', 'messages', 'rule_traces', 'webhook_archive', 'webhook_archive_contacts']);
+      .toEqual(['call_log', 'chats', 'contact_dossiers', 'conversation_lifecycle_events', 'drafts', 'messages', 'poll_votes', 'polls', 'rule_traces', 'webhook_archive', 'webhook_archive_contacts']);
     fixture(root => {
       expect(() => inspectSqliteSources({ dataDir: root, legacyBrand: '' })).toThrow(/brand/i);
     });
@@ -364,7 +364,7 @@ class FakePg {
   }
 }
 
-test('offline import verifies all 24 tables and records a single successful fingerprint', async () => {
+test('offline import verifies all 26 tables and records a single successful fingerprint', async () => {
   await asyncFixture(async root => {
     const db = new Database(join(root, 'agent-quality.sqlite'));
     db.run('CREATE TABLE agent_evaluations(brand_id TEXT,scenario_id TEXT,intent TEXT,resolved INTEGER,supported INTEGER,missing_source TEXT,question_hash TEXT,created_at INTEGER)');
@@ -468,6 +468,112 @@ test('a pre-#500 source without a call log imports as empty, but a recorded vers
     preCall.close();
     const manifest = inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' });
     expect(manifest.tables.find(t => t.table === 'call_log')?.count).toBe(0);
+  });
+});
+
+
+test('offline import carries native polls, votes and poll drafts so tallies survive cutover (#497)', async () => {
+  await asyncFixture(async root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    store.saveChat({ id: '123@s.whatsapp.net', name: 'Voter', unreadCount: 0, isGroup: false, agentMode: 'autopilot' });
+    const pollStore = store.getPollStore();
+    pollStore.registerPoll({
+      chatId: '123@s.whatsapp.net', pollMessageId: 'poll-pg-1', creatorJid: '123@s.whatsapp.net',
+      payload: { question: 'Which size?', options: ['S', 'M'], selectableCount: 1 },
+      messageSecret: new Uint8Array(32).fill(7), source: 'outbound', createdAt: 1760000000000,
+    });
+    pollStore.recordVote({
+      chatId: '123@s.whatsapp.net', pollMessageId: 'poll-pg-1', voterJid: '456@s.whatsapp.net',
+      selectedIndexes: [1], votedAtMs: 1760000001000, nowMs: 1760000001000,
+    });
+    store.saveDraft({
+      id: 'draft-pg-1', chatId: '123@s.whatsapp.net', incomingMessageId: 'in-pg-1', incomingText: 'sizes?',
+      proposedReply: 'Which size?', reasoning: 'poll draft', confidence: 0.9, status: 'pending',
+      createdAt: 1760000002000, poll: { question: 'Which size?', options: ['S', 'M'], selectableCount: 1 },
+    });
+    store.close();
+    const historical = new Database(join(data, 'fable_whatsapp.db'));
+    historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+    historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+    for (const name of [
+      'send_intent_events', 'send_attempts', 'send_intents',
+      'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+      'learning_states', 'learning_reflections',
+      'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+      'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+      'meta_templates', 'meta_template_sync_state',
+      'memory_graph_versions', 'memory_exclusive_relations',
+      'memory_relationships', 'memory_entities', 'enterprise_memories',
+      'kg_edges', 'kg_entities', 'entity_aspects',
+      'predictive_scores', 'chat_pre_resolved_context',
+      'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+      'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+      'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+      'memory_embeddings',
+      'fast_decision_observations', 'fast_decision_task_states'
+    ]) {
+      historical.run(`DROP TABLE IF EXISTS ${name}`);
+    }
+    historical.close();
+    const pg = new FakePg();
+    const result = await importSqliteToPostgres({ dataDir: data, legacyBrand: 'shop-1', apply: true, client: pg });
+    expect(result.applied).toBe(true);
+    const polls = pg.tables.get('polls') ?? [];
+    expect(polls).toHaveLength(1);
+    expect(polls[0]?.poll_message_id).toBe('poll-pg-1');
+    expect(polls[0]?.brand_id).toBe('shop-1');
+    expect(polls[0]?.message_secret_b64).toBe(Buffer.from(new Uint8Array(32).fill(7)).toString('base64'));
+    const votes = pg.tables.get('poll_votes') ?? [];
+    expect(votes).toHaveLength(1);
+    expect(votes[0]?.voter_jid).toBe('456@s.whatsapp.net');
+    expect(votes[0]?.selected_json).toBe('[1]');
+    const drafts = pg.tables.get('drafts') ?? [];
+    expect(drafts[0]?.poll_json).toContain('Which size?');
+  });
+});
+
+test('a pre-#497 source without poll tables imports as empty, but a recorded version without the tables fails (#497)', () => {
+  fixture(root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    store.close();
+    const historical = new Database(join(data, 'fable_whatsapp.db'));
+    historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+    historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+    for (const name of [
+      'send_intent_events', 'send_attempts', 'send_intents',
+      'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+      'learning_states', 'learning_reflections',
+      'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+      'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+      'meta_templates', 'meta_template_sync_state',
+      'memory_graph_versions', 'memory_exclusive_relations',
+      'memory_relationships', 'memory_entities', 'enterprise_memories',
+      'kg_edges', 'kg_entities', 'entity_aspects',
+      'predictive_scores', 'chat_pre_resolved_context',
+      'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+      'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+      'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+      'memory_embeddings',
+      'fast_decision_observations', 'fast_decision_task_states'
+    ]) {
+      historical.run(`DROP TABLE IF EXISTS ${name}`);
+    }
+    // Damage: the memory.polls version is recorded but its tables are gone.
+    historical.run('DROP TABLE poll_votes');
+    historical.run('DROP TABLE polls');
+    historical.close();
+    expect(() => inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' })).toThrow(/Missing expected SQLite table/);
+    // A genuine pre-#497 source has neither the tables nor the version record.
+    const prePoll = new Database(join(data, 'fable_whatsapp.db'));
+    prePoll.run("DELETE FROM schema_migrations WHERE store = 'memory.polls'");
+    prePoll.close();
+    const manifest = inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' });
+    expect(manifest.tables.find(t => t.table === 'polls')?.count).toBe(0);
+    expect(manifest.tables.find(t => t.table === 'poll_votes')?.count).toBe(0);
   });
 });
 

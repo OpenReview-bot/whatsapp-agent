@@ -36,7 +36,10 @@ export type SSEEventType =
   | 'automation_standdown'
   // #500: call status transitions are internal cockpit events; the
   // catalog carries call.received (dotted) for integrators.
-  | 'call_updated';
+  | 'call_updated'
+  // #497: live poll tallies for the cockpit; the catalog carries
+  // poll.voted/poll.closed (dotted) for integrators.
+  | 'poll_updated';
 
 export interface SSEMessage {
   event: SSEEventType;

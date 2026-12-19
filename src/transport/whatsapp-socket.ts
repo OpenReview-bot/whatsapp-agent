@@ -7,6 +7,7 @@ import {
   useMultiFileAuthState,
   Browsers,
   WAMessageStatus,
+  decryptPollVote,
   jidNormalizedUser,
   type AuthenticationState,
   type WASocket,
@@ -22,6 +23,8 @@ import { isRecord } from '../domain/sqlite-values';
 import { isPairedCreds } from './paired-creds';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
+import { renderPollSummary, validatePollPayload, type PollPayload } from '../domain/poll-message';
+import { randomBytes } from 'node:crypto';
 import { resolveDataPath } from '../domain/data-dir';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
@@ -55,6 +58,25 @@ export interface WhatsAppReactionEvent {
   messageId: string;
   emoji: string;
   fromMe: boolean;
+}
+
+/** #497: one decrypted poll vote as Baileys delivered it (option-name hashes, not indexes). */
+export interface WhatsAppPollVoteEvent {
+  chatId: string;
+  pollMessageId: string;
+  voterJid: string;
+  selectedHashes: Uint8Array[];
+  votedAtMs: number;
+}
+
+/** #497: an inbound (or echoed) poll creation, with its decryption secret when present. */
+export interface WhatsAppPollMessageEvent {
+  chatId: string;
+  pollMessageId: string;
+  creatorJid: string;
+  payload: PollPayload;
+  messageSecret?: Uint8Array;
+  timestampMs: number;
 }
 
 /** #451: transport liveness facts consumed by mute detection and readiness. */
@@ -158,6 +180,18 @@ export type WhatsAppSocketOptions = {
   onTeamProviderMessage?: (event: TeamProviderMessage) => void;
   onReaction?: (reaction: WhatsAppReactionEvent) => void;
   onMessageStatus?: (event: WhatsAppMessageStatusEvent) => void;
+  /** #497: decrypted poll votes (Baileys messages.update or the socket's own fallback decryption). */
+  onPollVote?: (event: WhatsAppPollVoteEvent) => void;
+  /** #497: a vote arrived but could not be decrypted; counted, never tallied. */
+  onPollVoteUndecryptable?: (event: { chatId: string; pollMessageId: string }) => void;
+  /** #497: inbound poll creations, so the caller can register them durably before the message lands. */
+  onPollMessage?: (event: WhatsAppPollMessageEvent) => void;
+  /**
+   * #497: durable poll decryption context (creator + secret) backing both
+   * Baileys' getMessage lookup and the socket's fallback vote decryption.
+   */
+  pollDecryptionContext?: (chatId: string, pollMessageId: string) =>
+    Promise<{ creatorJid: string; secret: Uint8Array } | null>;
   /** #500: normalized inbound call events with canonical chat ids. */
   onCall?: (event: NormalizedCallEvent) => void;
   /**
@@ -197,7 +231,9 @@ export interface BaileysParseOutcome {
   dropReason?: string;
 }
 
-const STRIPPED_RAW_KEYS = new Set(['jpegThumbnail', 'mediaKey']);
+// #497: messageSecret is a poll/event decryption key; like mediaKey it must
+// never reach the on-disk inbound archive.
+const STRIPPED_RAW_KEYS = new Set(['jpegThumbnail', 'mediaKey', 'messageSecret']);
 
 /**
  * JSON-safe copy of a raw WAMessage for the inbound archive: media bytes
@@ -283,6 +319,10 @@ export class WhatsAppSocketClient {
   private onDroppedMessageCallback?: WhatsAppSocketOptions['onDroppedMessage'];
   private onMessageStatusCallback?: (event: WhatsAppMessageStatusEvent) => void;
   private onCallCallback?: (event: NormalizedCallEvent) => void;
+  private onPollVoteCallback?: (event: WhatsAppPollVoteEvent) => void;
+  private onPollVoteUndecryptableCallback?: (event: { chatId: string; pollMessageId: string }) => void;
+  private onPollMessageCallback?: (event: WhatsAppPollMessageEvent) => void;
+  private pollDecryptionContext?: WhatsAppSocketOptions['pollDecryptionContext'];
   // WA-016: every insertion path into these caches enforces the bound (FIFO eviction).
   private static readonly MAX_RAW_MESSAGES = 500;
   private static readonly MAX_TRANSPORT_JIDS = 1000;
@@ -398,6 +438,10 @@ export class WhatsAppSocketClient {
     this.onDroppedMessageCallback = options.onDroppedMessage;
     this.onMessageStatusCallback = options.onMessageStatus;
     this.onCallCallback = options.onCall;
+    this.onPollVoteCallback = options.onPollVote;
+    this.onPollVoteUndecryptableCallback = options.onPollVoteUndecryptable;
+    this.onPollMessageCallback = options.onPollMessage;
+    this.pollDecryptionContext = options.pollDecryptionContext;
     this.loadSocket = options.socketFactory
       ? prepareSocket(options.authStateFactory ?? useMultiFileAuthState, options.socketFactory)
       : prepareSocket(options.authStateFactory ?? useMultiFileAuthState, makeWASocket);
@@ -742,7 +786,24 @@ export class WhatsAppSocketClient {
           // #494: the same agent serves the ws upgrade (agent) and media
           // upload/download (fetchAgent), so no Baileys egress path can
           // bypass the configured proxy.
-          ...(this.egressProxyAgent ? { agent: this.egressProxyAgent, fetchAgent: this.egressProxyAgent } : {})
+          ...(this.egressProxyAgent ? { agent: this.egressProxyAgent, fetchAgent: this.egressProxyAgent } : {}),
+          // #497: Baileys decrypts poll votes on receive only when getMessage
+          // can return the poll creation message (its messageSecret). Serve
+          // the raw cache first, then the durable poll store, so votes keep
+          // decrypting after restarts and cache evictions.
+          getMessage: async (key) => {
+            if (!key?.id || !key.remoteJid) return undefined;
+            const cached = this.rawMessages.get(this.quoteKey(key.remoteJid, key.id));
+            if (cached?.message) return cached.message;
+            if (!this.pollDecryptionContext) return undefined;
+            try {
+              const chatId = await this.canonicalizeJid(key.remoteJid, key.remoteJidAlt);
+              const context = await this.pollDecryptionContext(chatId, key.id);
+              return context ? { messageContextInfo: { messageSecret: context.secret } } : undefined;
+            } catch {
+              return undefined;
+            }
+          }
         });
       } catch (error) {
         this.uncertainTeardown = true;
@@ -906,7 +967,43 @@ export class WhatsAppSocketClient {
       sock.ev.on('messages.update', (updates) => {
         if (generation !== this.socketGeneration) return;
         for (const { key, update } of updates) {
-          if (!key.id || !key.remoteJid || key.fromMe === false) continue;
+          if (!key.id || !key.remoteJid) continue;
+          // #497: Baileys decrypts poll votes on receive and reports them
+          // here, keyed by the poll creation message. Votes on polls we did
+          // not create (fromMe false) count too, so this runs before the
+          // receipt filter below.
+          if (update.pollUpdates?.length) {
+            const pollMessageId = key.id;
+            const remoteJid = key.remoteJid;
+            const pollUpdates = update.pollUpdates;
+            void (async () => {
+              try {
+                const chatId = await this.canonicalizeJid(remoteJid, key.remoteJidAlt);
+                if (generation !== this.socketGeneration || this.sock !== sock) return;
+                for (const pollUpdate of pollUpdates) {
+                  const voteKey = pollUpdate.pollUpdateMessageKey;
+                  const selected = pollUpdate.vote?.selectedOptions ?? [];
+                  const voterRaw = voteKey?.participant
+                    ?? (voteKey?.fromMe ? (sock.user?.id ?? chatId) : (voteKey?.remoteJid ?? chatId));
+                  const voteKeyRecord = isRecord(voteKey) ? voteKey : undefined;
+                  const participantAlt = typeof voteKeyRecord?.participantAlt === 'string' ? voteKeyRecord.participantAlt : undefined;
+                  const remoteJidAlt = typeof voteKeyRecord?.remoteJidAlt === 'string' ? voteKeyRecord.remoteJidAlt : undefined;
+                  const voterJid = await this.canonicalizeJid(voterRaw, participantAlt ?? remoteJidAlt);
+                  if (generation !== this.socketGeneration || this.sock !== sock) return;
+                  this.onPollVoteCallback?.({
+                    chatId,
+                    pollMessageId,
+                    voterJid,
+                    selectedHashes: selected.map((hash) => new Uint8Array(hash)),
+                    votedAtMs: Number(pollUpdate.senderTimestampMs ?? Date.now()),
+                  });
+                }
+              } catch (error) {
+                logEvent('warn', 'whatsapp_poll_update_failed', { error: describeErrorDetail(error) });
+              }
+            })();
+          }
+          if (key.fromMe === false) continue;
           const status = mapWhatsAppMessageStatus(update.status);
           if (status) publishStatus(key.remoteJid, key.id, status, mapWhatsAppReceiptKind(update.status));
         }
@@ -1161,6 +1258,50 @@ export class WhatsAppSocketClient {
   }
 
   /**
+   * #497: fallback decryption for a pollUpdateMessage Baileys did not
+   * already decrypt into messages.update. Uses the durable poll secret;
+   * any failure is reported as undecryptable (counted, never tallied).
+   */
+  private async handlePollUpdateMessage(
+    raw: WAMessage,
+    pollUpdate: NonNullable<proto.IMessage['pollUpdateMessage']>,
+    chatId: string,
+  ): Promise<void> {
+    const pollMessageId = pollUpdate.pollCreationMessageKey?.id;
+    if (!pollMessageId || !pollUpdate.vote) return;
+    const key = raw.key;
+    const voterRaw = key.participant
+      ?? (key.fromMe ? (this.sock?.user?.id ?? chatId) : chatId);
+    try {
+      const voterJid = await this.canonicalizeJid(voterRaw, key.participantAlt);
+      const context = await this.pollDecryptionContext?.(chatId, pollMessageId);
+      if (!context) {
+        this.onPollVoteUndecryptableCallback?.({ chatId, pollMessageId });
+        return;
+      }
+      const decrypted = decryptPollVote(
+        { encPayload: pollUpdate.vote.encPayload ?? undefined, encIv: pollUpdate.vote.encIv ?? undefined },
+        {
+          pollCreatorJid: context.creatorJid === 'me' ? (this.sock?.user?.id ?? context.creatorJid) : context.creatorJid,
+          pollMsgId: pollMessageId,
+          pollEncKey: context.secret,
+          voterJid,
+        },
+      );
+      this.onPollVoteCallback?.({
+        chatId,
+        pollMessageId,
+        voterJid,
+        selectedHashes: (decrypted.selectedOptions ?? []).map((hash) => new Uint8Array(hash)),
+        votedAtMs: Number(pollUpdate.senderTimestampMs ?? Date.now()),
+      });
+    } catch (error) {
+      logEvent('warn', 'whatsapp_poll_vote_decrypt_failed', { error: describeErrorDetail(error) });
+      this.onPollVoteUndecryptableCallback?.({ chatId, pollMessageId });
+    }
+  }
+
+  /**
    * Parses a raw Baileys message into clean ChatMessage, reporting the
    * normalization drop reason when it cannot be delivered.
    */
@@ -1193,12 +1334,22 @@ export class WhatsAppSocketClient {
       return {};
     }
 
+    // #497: poll votes arrive as pollUpdateMessage. Baileys usually
+    // decrypts them itself (messages.update pollUpdates), but when its
+    // parent lookup missed (history sync, cache race) this fallback
+    // decrypts with the durable poll secret. Downstream dedupe makes a
+    // double delivery harmless; a failed decryption is counted, never
+    // tallied. Either way a vote is not a message bubble.
+    if (message.pollUpdateMessage) {
+      await this.handlePollUpdateMessage(raw, message.pollUpdateMessage, chatId);
+      return {};
+    }
+
     // Filter out internal sync and protocol messages
     if (
       message.protocolMessage ||
       message.senderKeyDistributionMessage ||
-      message.keepInChatMessage ||
-      message.pollUpdateMessage
+      message.keepInChatMessage
     ) {
       // Expected non-customer protocol traffic: handled, not a drop.
       return {};
@@ -1213,6 +1364,7 @@ export class WhatsAppSocketClient {
     let text = '';
     let transcription: string | undefined = undefined;
     let audioBuffer: Buffer | undefined = undefined;
+    let pollSnapshot: ChatMessage['poll'] = undefined;
 
     if (message.conversation) {
       text = message.conversation;
@@ -1263,6 +1415,43 @@ export class WhatsAppSocketClient {
       text = message.documentMessage.caption
         ? `📄 ${message.documentMessage.caption}`
         : `📄 [ملف: ${message.documentMessage.fileName || 'مستند'}]`;
+    } else if (message.pollCreationMessage || message.pollCreationMessageV2 || message.pollCreationMessageV3) {
+      // #497: native poll creation. Register it durably (with its
+      // decryption secret) before the message lands so votes can decrypt
+      // and the bubble renders live tallies from the store.
+      const creation = message.pollCreationMessage ?? message.pollCreationMessageV2 ?? message.pollCreationMessageV3;
+      const optionNames = (creation?.options ?? []).map((option) => option.optionName ?? '');
+      const selectableRaw = creation?.selectableOptionsCount ?? 1;
+      const validated = validatePollPayload({
+        question: creation?.name ?? '',
+        options: optionNames,
+        // WhatsApp encodes "select all that apply" as 0.
+        selectableCount: selectableRaw === 0 ? optionNames.length : selectableRaw,
+      });
+      if (!validated.ok || !key.id) {
+        return { dropReason: 'invalid_poll_payload' };
+      }
+      type = 'poll';
+      text = renderPollSummary(validated.value);
+      const secret = rawMessage.messageContextInfo?.messageSecret ?? message.messageContextInfo?.messageSecret;
+      const timestampMs = Number(raw.messageTimestamp || Math.floor(Date.now() / 1000)) * 1000;
+      this.onPollMessageCallback?.({
+        chatId,
+        pollMessageId: key.id,
+        creatorJid: sender,
+        payload: validated.value,
+        ...(secret ? { messageSecret: new Uint8Array(secret) } : {}),
+        timestampMs,
+      });
+      pollSnapshot = {
+        question: validated.value.question,
+        options: validated.value.options,
+        selectableCount: validated.value.selectableCount,
+        state: 'open',
+        tallies: validated.value.options.map((name, index) => ({ index, name, votes: 0 })),
+        totalVoters: 0,
+        createdAt: timestampMs,
+      };
     }
 
     // Do NOT generate phantom bubbles for empty / unsupported messages
@@ -1335,6 +1524,7 @@ export class WhatsAppSocketClient {
       timestamp: Number(raw.messageTimestamp || Math.floor(Date.now() / 1000)) * 1000,
       isFromMe,
       type,
+      ...(type === 'poll' && pollSnapshot ? { poll: pollSnapshot } : {}),
       transcription,
       mediaBuffer: audioBuffer,
       replyToId: replyToId || undefined,
@@ -1516,6 +1706,38 @@ export class WhatsAppSocketClient {
   /**
    * Reacts to a message with an emoji (e.g. 👍, ❤️, 🙏)
    */
+  /**
+   * #497: sends a native WhatsApp poll. The socket generates the poll's
+   * 32-byte message secret itself (Baileys accepts a caller-provided
+   * secret) so the caller can persist it durably for vote decryption
+   * instead of depending on the returned message shape.
+   */
+  async sendPoll(
+    chatId: string,
+    payload: PollPayload,
+  ): Promise<{ messageId: string; messageSecret: Uint8Array; creatorJid: string }> {
+    const generationAtEntry = this.socketGeneration;
+    const socketAtEntry = this.assertCurrentSocket(this.sock, generationAtEntry);
+    const targetJid = this.transportJids.get(chatId) || chatId;
+    const messageSecret = randomBytes(32);
+    const sent = await socketAtEntry.sendMessage(targetJid, {
+      poll: {
+        name: payload.question,
+        values: payload.options,
+        selectableCount: payload.selectableCount,
+        messageSecret,
+      },
+    });
+    const messageId = sent?.key?.id;
+    if (!messageId) throw missingMessageIdError();
+    if (sent.message) this.boundedCacheSet(this.rawMessages, this.quoteKey(targetJid, messageId), sent, WhatsAppSocketClient.MAX_RAW_MESSAGES);
+    return {
+      messageId,
+      messageSecret,
+      creatorJid: socketAtEntry.user?.id ? jidNormalizedUser(socketAtEntry.user.id) : 'me',
+    };
+  }
+
   async sendReaction(chatId: string, messageId: string, emoji: string): Promise<{ messageId: string }> {
     const socket = this.assertCurrentSocket(this.sock, this.socketGeneration);
     const targetJid = this.transportJids.get(chatId) || chatId;

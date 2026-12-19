@@ -22,6 +22,9 @@ import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
 import { isValidReaction } from '../domain/send-ledger';
 import { renderInteractiveSummary, validateInteractivePayload } from '../domain/interactive-message';
+import { renderPollSummary, validatePollPayload, type PollResults } from '../domain/poll-message';
+import { mapPollClosed } from '../domain/event-catalog';
+import { PollUnavailableError } from '../domain/send-intent-service';
 import { SendIntentService } from '../domain/send-intent-service';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatListFilter, ChatMessage } from '../domain/types';
@@ -197,6 +200,8 @@ function serializeRetentionPolicy(policy: ResolvedRetentionPolicy): Record<strin
 
 export interface ApiDependencies {
   registerRuntimeReadMcp?: (handler: RuntimeReadMcpHandler) => void;
+  /** #497: owner-closed polls reach the runtime's poll automation runner. */
+  onPollClosed?: (results: PollResults) => void;
   memoryStore: MemoryStore;
   whatsappClient?: WhatsAppSocketClient;
   /** WA-023: explicit profile state for capability reporting and disabled responses. */
@@ -396,8 +401,22 @@ export function createApiServer(deps: ApiDependencies): Hono {
           return deps.whatsappClient.sendVoiceNote(chatId, audio, { replyToMessageId: options?.replyToMessageId });
         }
       : undefined,
+    // #497: native polls ride the Baileys socket in the fallback service too.
+    pollTransport: deps.whatsappClient && deps.transportMode !== 'meta-cloud'
+      ? {
+          send: (chatId, payload) => {
+            if (!deps.whatsappClient) throw new Error('WhatsApp client unavailable');
+            return deps.whatsappClient.sendPoll(chatId, payload);
+          }
+        }
+      : undefined,
     publish: (event, data) => deps.sse.broadcast(event, data)
   });
+  // #497: native polls ride Baileys; Meta-only runtimes refuse with the capability reason.
+  const pollDelivery = () => {
+    const service = getDelivery();
+    return service.pollAvailable ? service : undefined;
+  };
   // WA-023: when the profile disables the funnel, routes answer with explicit disabled
   // responses instead of silently creating an engine.
   const funnelEngine = deps.funnelDisabled ? undefined : (deps.funnelEngine ?? createDefaultFunnelEngine());
@@ -975,12 +994,16 @@ export function createApiServer(deps: ApiDependencies): Hono {
   app.get('/api/runtime/capabilities', (c) => {
     const capability = 'owner:interactive-send';
     const enabled = isVerifiedDashboardOwner(c) && interactiveDelivery() !== undefined;
+    // #497: poll sending is owner-gated the same way, on the Baileys transport.
+    const pollCapability = 'owner:poll-send';
+    const pollEnabled = isVerifiedDashboardOwner(c) && pollDelivery() !== undefined;
     c.header('Cache-Control', 'private, no-store');
     return c.json({
       profile: deps.runtimeProfile ?? 'FULL',
       capabilities: [
-        ...(deps.capabilityMatrix ?? []).filter((row) => row.capability !== capability),
-        { capability, enabled, reason: enabled ? 'configured owner delivery' : 'requires verified owner and configured Meta delivery' }
+        ...(deps.capabilityMatrix ?? []).filter((row) => row.capability !== capability && row.capability !== pollCapability),
+        { capability, enabled, reason: enabled ? 'configured owner delivery' : 'requires verified owner and configured Meta delivery' },
+        { capability: pollCapability, enabled: pollEnabled, reason: pollEnabled ? 'configured owner delivery' : 'requires verified owner and the Baileys transport (Meta Cloud has no poll message type)' }
       ]
     });
   });
@@ -1369,10 +1392,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
         sender: 'me',
         text: intent.actionKind === 'interactive' && intent.interactive
           ? renderInteractiveSummary(intent.interactive)
-          : intent.text,
+          : intent.actionKind === 'poll' && intent.poll
+            ? renderPollSummary(intent.poll)
+            : intent.text,
         timestamp: intent.createdAt,
         isFromMe: true,
-        type: intent.actionKind === 'voice' ? 'audio' : 'text',
+        type: intent.actionKind === 'voice' ? 'audio' : intent.actionKind === 'poll' ? 'poll' : 'text',
         replyToId: intent.replyToMessageId,
         status: 'pending',
         deliveryState: intent.state === 'queued' || intent.state === 'attempting' || intent.state === 'uncertain' || intent.state === 'failed' ? intent.state : undefined,
@@ -1380,6 +1405,17 @@ export function createApiServer(deps: ApiDependencies): Hono {
         nativeMessageId: intent.nativeMessageId
       };
       if (intent.actionKind === 'interactive' && intent.interactive) message.interactive = intent.interactive;
+      if (intent.actionKind === 'poll' && intent.poll) {
+        message.poll = {
+          question: intent.poll.question,
+          options: intent.poll.options,
+          selectableCount: intent.poll.selectableCount,
+          state: 'open',
+          tallies: intent.poll.options.map((name, index) => ({ index, name, votes: 0 })),
+          totalVoters: 0,
+          createdAt: intent.createdAt,
+        };
+      }
       return message;
     });
     messages.push(...outstanding);
@@ -1491,6 +1527,101 @@ export function createApiServer(deps: ApiDependencies): Hono {
       }
     });
     return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  // #497: native polls. Direct chats and groups are both poll venues
+  // (unlike Meta interactive prompts, which are direct-only).
+  app.post('/api/chats/:chatId/poll', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    const service = pollDelivery();
+    if (!service) return c.json({ error: 'Native polls require the Baileys transport; Meta Cloud API has no poll message type', code: 'poll_transport_unavailable' }, 503);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    if (!/^\d{5,20}@s\.whatsapp\.net$/.test(chatId) && !/^[0-9A-Za-z._:-]+@g\.us$/.test(chatId)) {
+      return c.json({ error: 'A direct phone or group chat is required' }, 400);
+    }
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || Object.keys(body).some((key) => key !== 'payload')) {
+      return c.json({ error: 'Only a poll payload is accepted' }, 400);
+    }
+    const validated = validatePollPayload(body.payload);
+    if (!validated.ok) return c.json({ error: 'Invalid poll payload', fields: validated.errors }, 400);
+    const keyInfo = normalizeIdempotencyKey(c.req.header('Idempotency-Key'));
+    if (!keyInfo.key || keyInfo.invalid) return c.json({ error: 'A valid Idempotency-Key is required' }, 400);
+    const scope = `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/poll`;
+    const sourceId = 'poll:' + createHash('sha256').update(JSON.stringify([scope, keyInfo.key])).digest('hex');
+    const outcome = await runIdempotent(idempotency, {
+      scope, key: keyInfo.key, invalidKey: keyInfo.invalid, identity: { chatId, payload: validated.value },
+      chatId, route: 'POST /api/chats/:chatId/poll'
+    }, async () => {
+      try {
+        const { intent, message } = await service.sendOwnerPoll({ chatId, sourceId, payload: validated.value });
+        const success = ['accepted', 'delivered', 'read'].includes(intent.state);
+        supersedeHeldDraftsAfterHumanSend(chatId, intent.state, intent.createdAt);
+        return {
+          status: success ? 200 : intent.state === 'failed' ? 409 : 202,
+          body: { success, state: intent.state, intentId: intent.id, message, pollMessageId: intent.nativeMessageId,
+            needsReconciliation: intent.state === 'uncertain' }
+        };
+      } catch (error) {
+        if (error instanceof PollUnavailableError) {
+          return { status: 503, body: { error: error.message, code: 'poll_transport_unavailable' }, store: false };
+        }
+        if (error instanceof Error && error.name === 'SendIntentConflictError') {
+          return { status: 409, body: { error: 'Idempotency conflict', code: 'idempotency_conflict' }, store: false };
+        }
+        return { status: 500, body: { error: 'Unable to send poll' } };
+      }
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  app.get('/api/chats/:chatId/polls', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    const rawLimit = Number(c.req.query('limit') ?? 20);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.max(1, Math.min(Math.floor(rawLimit), 100)) : 20;
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ polls: deps.memoryStore.getPollStore().listPolls(chatId, limit) });
+  });
+
+  app.get('/api/chats/:chatId/polls/:pollMessageId', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    const results = deps.memoryStore.getPollStore().getResults(chatId, c.req.param('pollMessageId'));
+    if (!results) return c.json({ error: 'Poll not found' }, 404);
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ poll: results });
+  });
+
+  app.post('/api/chats/:chatId/polls/:pollMessageId/close', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    const pollMessageId = c.req.param('pollMessageId');
+    const pollStore = deps.memoryStore.getPollStore();
+    const existing = pollStore.getResults(chatId, pollMessageId);
+    if (!existing) return c.json({ error: 'Poll not found' }, 404);
+    const closed = pollStore.closePoll(chatId, pollMessageId, Date.now(), 'owner');
+    if (closed) {
+      deps.sse.broadcast('poll_updated', { chatId, pollMessageId, results: closed });
+      try {
+        const emission = mapPollClosed({
+          chatId, pollMessageId, reason: 'owner',
+          totalVoters: closed.totalVoters,
+          tallies: closed.options.map((option) => ({ index: option.index, votes: option.votes })),
+          closedAt: closed.closedAt,
+        });
+        deps.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source: 'baileys' });
+      } catch (err) {
+        logEvent('warn', 'catalog_event_emit_failed', { event: 'poll.closed', error: describeErrorDetail(err) });
+      }
+      deps.onPollClosed?.(closed);
+      return c.json({ poll: closed, alreadyClosed: false });
+    }
+    return c.json({ poll: existing, alreadyClosed: true });
   });
 
   // Owner-sent voice note in the assistant's configured voice, through the same send ledger,

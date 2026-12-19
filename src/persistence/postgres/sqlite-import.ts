@@ -30,7 +30,7 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'contact_dossiers',
     ['chat_id','name','phone','stage','facts_json','commitments_json','preferred_tone','notes','updated_at'], ['chat_id'], true),
   table('main', 'drafts',
-    ['id','chat_id','incoming_message_id','incoming_text','proposed_reply','reasoning','confidence','status','created_at'], ['id'], true),
+    ['id','chat_id','incoming_message_id','incoming_text','proposed_reply','reasoning','confidence','status','created_at','poll_json'], ['id'], true),
   table('main', 'contact_memories',
     ['id','brand_id','jid','content','created_at'], ['id']),
   table('main', 'webhook_archive',
@@ -79,7 +79,16 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #321: per-turn rule traces migrate with the main store so the dashboard
   // keeps showing which rules produced each sent reply after the cutover.
   table('main', 'rule_traces',
-    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true)
+    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true),
+  // #497: native polls migrate with the main store so open polls stay
+  // votable (their decryption secret rides along) and tallies survive.
+  table('main', 'polls',
+    ['poll_message_id','chat_id','creator_jid','question','options_json','selectable_count','message_secret_b64',
+      'state','source','intent_id','created_at','expires_at','closed_at','undecryptable_votes','invalid_votes'],
+    ['poll_message_id'], true),
+  table('main', 'poll_votes',
+    ['poll_message_id','chat_id','voter_jid','voter_name','selected_json','voted_at_ms','updated_at'],
+    ['poll_message_id','voter_jid'], true)
 ];
 
 export interface ImportManifest {
@@ -148,7 +157,9 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   idempotency_receipts: ['status_code','reserved_at','created_at','expires_at'],
   transport_health: ['id','state_changed_at','last_inbound_at','last_receipt_at','alert_active_since','alert_episode_started_at'],
   transport_recycle_attempts: ['attempted_at'],
-  call_log: ['is_video','is_group','offered_at','updated_at','accepted_at','ended_at','fallback_at']
+  call_log: ['is_video','is_group','offered_at','updated_at','accepted_at','ended_at','fallback_at'],
+  polls: ['selectable_count','created_at','expires_at','closed_at','undecryptable_votes','invalid_votes'],
+  poll_votes: ['voted_at_ms','updated_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -186,6 +197,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'conversation_lifecycle_events' && existing.size === 0 && isPreLifecycleSource(db)) return;
   if (spec.table === 'call_log' && existing.size === 0 && isPreCallLogSource(db)) return;
   if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
+  if ((spec.table === 'polls' || spec.table === 'poll_votes') && existing.size === 0 && isPrePollSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -236,6 +248,15 @@ function isPreRuleTraceSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 7;
 }
+function isPrePollSource(db: Database): boolean {
+  // A source the #497 app never opened has neither the poll tables nor their
+  // schema version record; a recorded memory.polls version without the
+  // tables is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'memory.polls'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -256,6 +277,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'conversation_lifecycle_events' && !found.has(expected) && isPreLifecycleSource(db)) continue;
     if (expected === 'call_log' && !found.has(expected) && isPreCallLogSource(db)) continue;
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
+    if ((expected === 'polls' || expected === 'poll_votes') && !found.has(expected) && isPrePollSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a
