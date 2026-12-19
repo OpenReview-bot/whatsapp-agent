@@ -74,6 +74,15 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'callFallbackText': return typeof v === 'string' && v.length <= CALL_FALLBACK_TEXT_MAX_LENGTH;
       case 'callFallbackCooldownMinutes': return numeric(v,0,CALL_FALLBACK_COOLDOWN_MAX_MINUTES) && Number.isInteger(v);
       case 'minTypingDelayMs': case 'maxTypingDelayMs': return numeric(v,0,60000) && Number.isInteger(v);
+      case 'outboundGateEnabled': case 'outboundWarmupEnabled':
+      case 'outboundAllowColdOutreach': case 'outboundAutoPauseEnabled': return typeof v === 'boolean';
+      case 'outboundPerMinute': return numeric(v,0,600) && Number.isInteger(v);
+      case 'outboundPerHour': return numeric(v,0,10000) && Number.isInteger(v);
+      case 'outboundPerDay': return numeric(v,0,100000) && Number.isInteger(v);
+      case 'outboundWarmupDays': return numeric(v,1,90) && Number.isInteger(v);
+      case 'outboundWarmupStartPercent': case 'outboundLowReplyRatePercent': return numeric(v,0,100) && Number.isInteger(v);
+      case 'outboundOptOutSpikeThreshold': case 'outboundDisconnectThreshold': return numeric(v,1,1000) && Number.isInteger(v);
+      case 'outboundLowReplyMinSample': return numeric(v,1,10000) && Number.isInteger(v);
       default: return false;
     }
   });

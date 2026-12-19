@@ -8,6 +8,7 @@ import { dirname } from 'node:path';
 import { addColumnIfMissing, readSchemaVersions, runMigrations, type SchemaVersion } from '../persistence/sqlite/migrations';
 import { TransportHealthStore } from '../transport/transport-health-store';
 import { SendLedger } from './send-ledger';
+import { OutboundBudgetStore } from './outbound-budget';
 import { FastDecisionStore } from '../ai/fast-decision/observation-store';
 import { WebhookArchiveStore } from './webhook-archive';
 import { FoldRepository } from './fold-repository';
@@ -437,6 +438,7 @@ export class SqliteStore {
   private fastDecisionStore: FastDecisionStore;
   private idempotencyReceipts: IdempotencyReceiptStore;
   private callLogStore: CallLogStore;
+  private outboundBudgetStore: OutboundBudgetStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
 
   constructor(options: SqliteStoreOptions = {}) {
@@ -468,6 +470,7 @@ export class SqliteStore {
       this.fastDecisionStore = new FastDecisionStore(this.db);
       this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
       this.callLogStore = new CallLogStore(this.db);
+      this.outboundBudgetStore = new OutboundBudgetStore(this.db);
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
       this.db.close();
@@ -1626,6 +1629,10 @@ export class SqliteStore {
 
   getSendLedger(): SendLedger {
     return this.sendLedger;
+  }
+
+  getOutboundBudgetStore(): OutboundBudgetStore {
+    return this.outboundBudgetStore;
   }
 
   getWebhookArchive(): WebhookArchiveStore {

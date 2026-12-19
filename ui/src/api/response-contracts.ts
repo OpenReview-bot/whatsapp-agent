@@ -245,6 +245,12 @@ const persona = fields({
   temperature: number, minConfidence: number, simulateTypingDelay: boolean, minTypingDelayMs: number,
   maxTypingDelayMs: number, voiceName: optionalString, reactions: optional(oneOf('on', 'off')),
   callAutoReject: optional(boolean), callFallbackText: optionalString, callFallbackCooldownMinutes: optionalNumber,
+  outboundGateEnabled: optional(boolean), outboundPerMinute: optionalNumber, outboundPerHour: optionalNumber,
+  outboundPerDay: optionalNumber, outboundWarmupEnabled: optional(boolean), outboundWarmupDays: optionalNumber,
+  outboundWarmupStartPercent: optionalNumber, outboundAllowColdOutreach: optional(boolean),
+  outboundAutoPauseEnabled: optional(boolean), outboundOptOutSpikeThreshold: optionalNumber,
+  outboundDisconnectThreshold: optionalNumber, outboundLowReplyMinSample: optionalNumber,
+  outboundLowReplyRatePercent: optionalNumber,
   voiceProfiles: optional(array(fields({id:string,name:string,voice:string,model:oneOf("gemini-3.8-flash-tts","gemini-3.8-flash-lite-tts"),style:string,enabled:boolean}))),
 });
 const policy = fields({
@@ -405,6 +411,20 @@ export const responseContracts = {
   status: fields({ status: string }),
   capabilities: fields({ capabilities: array(fields({ capability: string, enabled: boolean, reason: string })) }),
   chats: fields({ chats: array(chatSummary) }),
+  outboundHealth: fields({
+    outbound: fields({
+      accountKey: string, enabled: boolean, metaTierManagedExternally: boolean, paused: boolean,
+      pauseReason: optional(oneOf('manual', 'opt_out_spike', 'disconnect_spike', 'restriction', 'low_reply_rate')),
+      pausedAt: optionalNumber, accountAgeDays: number, warmupDay: number, warmupFraction: number,
+      effectivePerMinute: number, effectivePerHour: number, effectivePerDay: number,
+      usedMinute: number, usedHour: number, usedDay: number, repliesDay: number,
+      remainingMinute: number, remainingHour: number, remainingDay: number,
+      lastRefusal: optional(fields({
+        reason: string, window: optional(oneOf('minute', 'hour', 'day')), at: number,
+      })),
+      heldCount: number,
+    }),
+  }),
   calls: fields({
     calls: array(fields({
       callId: string, chatId: string, callerJid: string, direction: oneOf('inbound'),

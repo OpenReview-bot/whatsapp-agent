@@ -1,6 +1,6 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
-import type { CallRecord, ChatMessage, ChatSummary, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
+import type { CallRecord, ChatMessage, ChatSummary, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, OutboundHealth, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
 const BASE_URL = '/api';
@@ -613,6 +613,22 @@ export const api = {
   async listCalls(limit = 10): Promise<{ calls: CallRecord[]; total: number; limit: number; offset: number }> {
     const res = await fetch(`${BASE_URL}/calls?limit=${limit}`, { cache: 'no-store' });
     return handleResponse(res, 'Failed to fetch calls', responseContracts.calls);
+  },
+
+  /** #257: number health (budget remaining, warm-up day, pause state). */
+  async getOutboundHealth(): Promise<{ outbound: OutboundHealth }> {
+    const res = await fetch(`${BASE_URL}/outbound/health`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to fetch outbound health', responseContracts.outboundHealth);
+  },
+
+  async pauseOutbound(): Promise<{ outbound: OutboundHealth }> {
+    const res = await fetch(`${BASE_URL}/outbound/pause`, { method: 'POST' });
+    return handleResponse(res, 'Failed to pause outbound sends', responseContracts.outboundHealth);
+  },
+
+  async resumeOutbound(): Promise<{ outbound: OutboundHealth }> {
+    const res = await fetch(`${BASE_URL}/outbound/resume`, { method: 'POST' });
+    return handleResponse(res, 'Failed to resume outbound sends', responseContracts.outboundHealth);
   },
 
   async sendMessage(chatId: string, text: string, replyToMessageId?: string, clientMutationId?: string): Promise<{ success: boolean; message?: ChatMessage; state: string; intentId: string }> {

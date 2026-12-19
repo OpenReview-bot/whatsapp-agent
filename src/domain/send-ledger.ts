@@ -69,6 +69,13 @@ export interface SendIntentInput {
   replyToMessageId?: string;
   /** Internal admission boundary for an automated reply batch. Not supplied by API handlers. */
   answeredIngress?: number;
+  /**
+   * #257: explicit outbound-budget class. Callers that know a send is
+   * agent-initiated (broadcasts, proactive outreach) mark it so the budget
+   * gate applies even when the send carries a reply anchor; absent, the
+   * gate derives the class from the intent shape.
+   */
+  sendClass?: 'reply' | 'initiated';
   simulatedDelayMs?: number;
   policyRevision: number;
   expiresAt?: number;
@@ -222,6 +229,7 @@ const payloadHash = (input: SendIntentInput): string => {
     parts.push(validated.ok ? validated.value : null, input.transportAccountId ?? null);
   }
   if (input.interactiveFallback) parts.push(input.interactiveFallback);
+  if (input.sendClass) parts.push(input.sendClass);
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 };
 
@@ -378,7 +386,7 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId } = data;
+    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, sendClass } = data;
     // #452: a retention-emptied terminal intent keeps its row, hash and state
     // but loses text/sticker/template content. The marker is the only thing
     // that relaxes payload validation, and only in the emptying direction:
@@ -411,6 +419,7 @@ export class SendLedger {
         (simulatedDelayMs !== undefined && typeof simulatedDelayMs !== 'number') ||
         (recipientBinding !== undefined && !isRecipientBinding(recipientBinding)) ||
         (interactiveFallback !== undefined && (actionKind !== 'text' || !isInteractiveFallback(interactiveFallback))) ||
+        (sendClass !== undefined && sendClass !== 'reply' && sendClass !== 'initiated') ||
         (template !== undefined && !isTemplate(template)) ||
         (templateEligibility !== undefined && !isTemplateEligibility(templateEligibility)) ||
         (sourceKind === 'team' ? !isTeamSendProvenance(team) : team !== undefined)) {
@@ -431,6 +440,7 @@ export class SendLedger {
       ...(validatedInteractive?.ok && typeof transportAccountId === 'string'
         ? { interactive: validatedInteractive.value, transportAccountId } : {}),
       ...(isInteractiveFallback(interactiveFallback) ? { interactiveFallback } : {}),
+      ...(sendClass === 'reply' || sendClass === 'initiated' ? { sendClass } : {}),
       ...(typeof answeredIngress === 'number' ? { answeredIngress } : {}),
       ...(isTeamSendProvenance(team) ? { team } : {}),
       policyRevision: readNumber(row, 'policy_revision'),
@@ -591,6 +601,9 @@ export class SendLedger {
         (input.actionKind !== 'text' || !isInteractiveFallback(input.interactiveFallback))) {
       throw new Error('Interactive fallback marker requires a text intent with a valid prompt shape');
     }
+    if (input.sendClass !== undefined && input.sendClass !== 'reply' && input.sendClass !== 'initiated') {
+      throw new Error('Invalid outbound send class');
+    }
     if (!Number.isSafeInteger(input.sourceRevision) || !Number.isSafeInteger(input.policyRevision)) {
       throw new Error('Invalid send intent revision');
     }
@@ -611,6 +624,7 @@ export class SendLedger {
         recipientBinding: input.recipientBinding,
         ...(interactiveResult?.ok ? { interactive: interactiveResult.value, transportAccountId: input.transportAccountId } : {}),
         ...(input.interactiveFallback ? { interactiveFallback: input.interactiveFallback } : {}),
+        ...(input.sendClass ? { sendClass: input.sendClass } : {}),
         template: input.template,
         templateEligibility: input.templateEligibility,
         team: input.team
@@ -738,6 +752,24 @@ export class SendLedger {
       ORDER BY cancelled.updated_at DESC, cancelled.batch_ordinal ASC LIMIT ?
     `).all(chatId, sinceMs, limit);
     return rows.map((r) => this.rowToIntent(r));
+  }
+
+  /**
+   * #257: hold a queued intent until `retryAt` without burning an attempt.
+   * The hold reason lands in the event log, so a budget/pause hold is never
+   * a silent drop; `due()` picks the intent up again when the hold expires.
+   */
+  holdQueued(id: string, reason: string, retryAt: number, now = Date.now()): SendIntent | undefined {
+    return this.atomic(() => {
+      const intent = this.getIntent(id);
+      if (!intent || intent.state !== 'queued') return undefined;
+      const changed = this.db.prepare(`
+        UPDATE send_intents SET next_attempt_at=?, updated_at=? WHERE id=? AND state='queued'
+      `).run(retryAt, now, id);
+      if (changed.changes !== 1) return undefined;
+      this.event(id, 'queued', 'queued', reason, now);
+      return this.getIntent(id);
+    });
   }
 
   failQueued(id: string, reason: string, now = Date.now()): SendIntent | undefined {
