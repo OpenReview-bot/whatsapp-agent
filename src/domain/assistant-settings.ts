@@ -89,7 +89,15 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'replyDelayMinSeconds': case 'replyDelayMaxSeconds': return numeric(v,0,REPLY_DELAY_MAX_SECONDS) && Number.isInteger(v);
       case 'presenceAwareTurnTaking': return typeof v === 'boolean';
       case 'presenceMode': return v === 'always_online' || v === 'online_when_replying';
-      default: return false;
+      case 'outboundGateEnabled': case 'outboundWarmupEnabled':
+      case 'outboundAllowColdOutreach': case 'outboundAutoPauseEnabled': return typeof v === 'boolean';
+      case 'outboundPerMinute': return numeric(v,0,600) && Number.isInteger(v);
+      case 'outboundPerHour': return numeric(v,0,10000) && Number.isInteger(v);
+      case 'outboundPerDay': return numeric(v,0,100000) && Number.isInteger(v);
+      case 'outboundWarmupDays': return numeric(v,1,90) && Number.isInteger(v);
+      case 'outboundWarmupStartPercent': case 'outboundLowReplyRatePercent': return numeric(v,0,100) && Number.isInteger(v);
+      case 'outboundOptOutSpikeThreshold': case 'outboundDisconnectThreshold': return numeric(v,1,1000) && Number.isInteger(v);
+      case 'outboundLowReplyMinSample': return numeric(v,1,10000) && Number.isInteger(v);      default: return false;
     }
   });
 }

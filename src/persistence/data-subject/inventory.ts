@@ -110,6 +110,14 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   call_log: { kind: 'contact', columns: cols('chat_id', 'caller_jid') },
   // #495: edit/delete audit rows hold the contact's superseded message text.
   message_edits: { kind: 'contact', columns: cols('chat_id', 'actor') },
+  // #257: outbound budget rows name the contact a send went to (events,
+  // signals, reply evidence); account/pause/refusal rows carry no contact id.
+  outbound_accounts: none('Paired-number first-seen anchor for warm-up age; account key only'),
+  outbound_events: { kind: 'contact', columns: cols('chat_id') },
+  outbound_signals: { kind: 'contact', columns: cols('chat_id') },
+  outbound_inbound_replies: { kind: 'contact', columns: cols('chat_id') },
+  outbound_pause: none('Number-level proactive-send pause state; no contact identifiers'),
+  outbound_refusals: none('Budget hold bookkeeping keyed by send intent; the text lives on the send intent'),
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
   inbound_job_clock: none('A single monotonic integer; no contact identifiers or messages'),
   webhook_archive_contacts: { kind: 'contact', columns: cols('chat_id') },

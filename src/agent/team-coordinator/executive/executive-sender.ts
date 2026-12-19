@@ -28,6 +28,9 @@ export function createExecutiveSenders(deps: ExecutiveSenderDeps): { sendText: E
       chatId,
       text,
       policyRevision: deps.policyRevision(),
+      // #257: executive sends are agent-initiated and count against the
+      // number's outbound budget like every other proactive path.
+      sendClass: 'initiated',
     };
     let result: SendResult;
     try {

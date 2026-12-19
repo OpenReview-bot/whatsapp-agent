@@ -12,6 +12,7 @@ import { FablePatchPanel } from './FablePatchPanel';
 import { LearningCompactionPanel } from './LearningCompactionPanel';
 import { FastDecisionPanel } from './FastDecisionPanel';
 import { PromptVersionsPanel } from './PromptVersionsPanel';
+import { OutboundHealthPanel } from './OutboundHealthPanel';
 
 type SettingsSection = 'general' | 'assistant' | 'models' | 'patches' | 'data';
 
@@ -619,6 +620,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     </div>
                     </div>
                   </section>
+                  <OutboundHealthPanel persona={persona} setField={setField} />
                 </>
               ) : active === 'patches' ? (
                 <FablePatchPanel

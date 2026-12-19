@@ -13,6 +13,7 @@ import { MessageSplitter } from './message-splitter';
 import { canonicalizeParticipantJid, phoneVariantChatIds } from '../crm/phone';
 import { describeError, logEvent } from '../observability/safe-log';
 import type { LinkPreviewOutcome, ResolvedLinkPreview } from '../agent/link-preview';
+import { classifySendClass, outboundAccountKey, type OutboundGate } from './outbound-budget';
 import { metaRetryDecision, type MetaErrorExplanation } from '../transport/meta-error';
 import { MetaCloudNotSentError, MetaCloudTransportError } from '../transport/meta-cloud-api';
 
@@ -155,6 +156,8 @@ export class SendIntentService {
     random?: () => number;
     publish?: (event: 'new_message' | 'send_intent' | 'message_reaction', data: unknown) => void;
     outboundLimits?: OutboundLimits;
+    /** #257: account-level outbound budget gate; absent keeps dispatch unchanged. */
+    outboundGate?: OutboundGate;
     cancelOnNewMessage?: () => 'remaining_bubbles' | 'never' | undefined;
     /** #496: live customer-typing probe (Baileys presence); absent on transports without presence. */
     customerTyping?: (chatId: string) => boolean;
@@ -618,6 +621,31 @@ export class SendIntentService {
         return this.result(deferred);
       }
     }
+    // #257: the account-level budget gate. A hold keeps the intent queued
+    // (the retry scanner resumes it when the window refills or the owner
+    // resumes a pause); an eligibility refusal fails it with the reason
+    // recorded. Team sends ride their own delivery policy and stay exempt.
+    const gate = this.options.outboundGate;
+    if (gate && current.sourceKind !== 'team') {
+      const admission = gate.admit({
+        accountKey: outboundAccountKey(current),
+        intentKey: current.id,
+        chatId: current.chatId,
+        sendClass: classifySendClass(current),
+        optedIn: Boolean(current.templateEligibility),
+        now,
+      });
+      if (admission.decision === 'hold') {
+        const held = ledger.holdQueued(id, admission.reason, admission.retryAt, now);
+        if (held) this.notify(held);
+        return this.result(held ?? this.requireIntent(id));
+      }
+      if (admission.decision === 'refuse') {
+        const stopped = ledger.failQueued(id, admission.reason, now);
+        if (stopped) this.notify(stopped);
+        return this.result(stopped ?? this.requireIntent(id));
+      }
+    }
     const claimed = ledger.claim(id, this.workerId, now, this.claimLeaseMs);
     if (!claimed) return this.result(this.requireIntent(id));
     const { intent, attempt } = claimed;
@@ -758,6 +786,15 @@ export class SendIntentService {
           ? 0 : timeline.bubbles[accepted.batchOrdinal]?.gapMs ?? 0;
         if (gapMs > 0) ledger.scheduleBatchSuccessor(accepted.id, acceptedAt + gapMs, acceptedAt);
       }
+      // #257: count the send exactly once at transport acceptance; the
+      // budget store's per-intent uniqueness makes retries idempotent.
+      this.options.outboundGate?.recordDispatch({
+        accountKey: outboundAccountKey(accepted),
+        intentKey: accepted.id,
+        chatId: accepted.chatId,
+        sendClass: classifySendClass(accepted),
+        now,
+      });
       // #492: an accepted interactive prompt (native or numbered fallback)
       // is a catalog lifecycle event, emitted once at acceptance.
       if (accepted.actionKind === 'interactive' && accepted.interactive) {
@@ -873,9 +910,17 @@ export class SendIntentService {
     }
   }
 
+  /** #257: the configured outbound budget gate, for status/operator surfaces. */
+  outboundGateRef(): OutboundGate | undefined {
+    return this.options.outboundGate;
+  }
+
   async dispatchDue(now = Date.now(), limit = 20): Promise<SendResult[]> {
     const ledger = this.options.memoryStore.getSendLedger();
     ledger.recoverInterrupted(now);
+    // #257: each retry sweep re-evaluates ban-risk signals (low reply rate
+    // has no event of its own) before held sends are reconsidered.
+    this.options.outboundGate?.evaluateSignals('baileys:default', now);
     const pending = ledger.due(now, limit);
     const results: SendResult[] = [];
     for (const intent of pending) {

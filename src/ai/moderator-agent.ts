@@ -129,8 +129,22 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
   replyDelayMinSeconds: 0,
   replyDelayMaxSeconds: 0,
   presenceAwareTurnTaking: true,
-  presenceMode: 'always_online'
-};
+  presenceMode: 'always_online',
+  // #257: the outbound budget gate stays off until the owner turns it on;
+  // the defaults below are the conservative starting point once enabled.
+  outboundGateEnabled: false,
+  outboundPerMinute: 30,
+  outboundPerHour: 300,
+  outboundPerDay: 1000,
+  outboundWarmupEnabled: true,
+  outboundWarmupDays: 14,
+  outboundWarmupStartPercent: 10,
+  outboundAllowColdOutreach: false,
+  outboundAutoPauseEnabled: true,
+  outboundOptOutSpikeThreshold: 5,
+  outboundDisconnectThreshold: 4,
+  outboundLowReplyMinSample: 20,
+  outboundLowReplyRatePercent: 10};
 
 /** #317: an intent with no rule is held as a draft on new installs; saved policies keep their own default. */
 export const DEFAULT_POLICY_CONFIG: PolicyConfig = {

@@ -23,6 +23,7 @@ import { resolveDataDir } from '../domain/data-dir';
 import { isValidReaction } from '../domain/send-ledger';
 import { renderInteractiveSummary, validateInteractivePayload } from '../domain/interactive-message';
 import { SendIntentService } from '../domain/send-intent-service';
+import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from '../domain/outbound-budget';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatListFilter, ChatMessage } from '../domain/types';
 import { parsedRulePreview, ruleTextValuesIssue } from '../domain/conditional-rules';
@@ -930,6 +931,32 @@ export function createApiServer(deps: ApiDependencies): Hono {
   }
 
   // Status & Connection
+  // #257: number-health read model + operator pause/resume. The live gate
+  // on the send service is authoritative; the fallback gate reads the same
+  // durable store so status stays truthful in profiles without one wired.
+  const outboundGateFor = (): OutboundGate => delivery?.outboundGateRef() ?? new OutboundGate({
+    store: deps.memoryStore.getOutboundBudgetStore(),
+    policy: () => outboundPolicyFromPersona(deps.moderatorAgent.getPersona()),
+    hasPriorInbound: (chatId) => deps.memoryStore.getMessages(chatId, 100).some((message) => !message.isFromMe),
+  });
+
+  app.get('/api/outbound/health', (c) => {
+    return c.json({ outbound: outboundGateFor().health(BAILEYS_ACCOUNT_KEY) });
+  });
+
+  app.post('/api/outbound/pause', (c) => {
+    const gate = outboundGateFor();
+    gate.pause(BAILEYS_ACCOUNT_KEY, 'manual', 'owner');
+    return c.json({ outbound: gate.health(BAILEYS_ACCOUNT_KEY) });
+  });
+
+  app.post('/api/outbound/resume', (c) => {
+    const gate = outboundGateFor();
+    gate.resume(BAILEYS_ACCOUNT_KEY, 'owner');
+    void getDelivery().dispatchDue().catch((error) => logEvent('warn', 'outbound_resume_dispatch_failed', { error: describeErrorDetail(error) }));
+    return c.json({ outbound: gate.health(BAILEYS_ACCOUNT_KEY) });
+  });
+
   app.get('/api/status', async (c) => {
     const metaPhoneHealth = isVerifiedDashboardOwner(c) ? await metaHealthPayload() : undefined;
     // #451: the dashboard status carries the same mute facts readiness
@@ -960,6 +987,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
         reason: 'Baileys transport is not enabled in this runtime profile',
         transportHealth,
         webhookAlerts,
+        outbound: outboundGateFor().health(BAILEYS_ACCOUNT_KEY),
         ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
       });
     }
@@ -974,6 +1002,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
       inboundJobs: { failed: deps.memoryStore.getInboundJobLedger().failedCount() },
       transportHealth,
       webhookAlerts,
+      // #257: number health (budget remaining, warm-up day, pause state)
+      // rides the dashboard status the owner already watches.
+      outbound: outboundGateFor().health(BAILEYS_ACCOUNT_KEY),
       ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
     });
   });
