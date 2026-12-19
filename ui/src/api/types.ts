@@ -424,6 +424,51 @@ export interface ModeratorPersona {
   callAutoReject?: boolean;
   callFallbackText?: string;
   callFallbackCooldownMinutes?: number;
+  whatsappVerificationEnabled?: boolean;
+  whatsappVerificationPositiveTtlDays?: number;
+  whatsappVerificationNegativeTtlDays?: number;
+}
+
+export interface VerificationRecordView {
+  chatId: string;
+  phoneDigits: string;
+  status: 'on_whatsapp' | 'not_on_whatsapp';
+  source: string;
+  lidJid?: string;
+  checkedAt: number;
+  expiresAt: number;
+}
+
+export interface VerificationStats {
+  supported: boolean;
+  enabled: boolean;
+  liveChecks: number;
+  liveBatches: number;
+  cacheHits: number;
+  cacheMisses: number;
+  unknowns: number;
+  probeFailures: number;
+  circuitOpen: boolean;
+  store: {
+    total: number;
+    onWhatsapp: number;
+    notOnWhatsapp: number;
+    fresh: number;
+    stale: number;
+    withLid: number;
+  };
+  recent: VerificationRecordView[];
+}
+
+export interface VerificationDecisionView {
+  chatId: string;
+  phoneDigits?: string;
+  status: 'on_whatsapp' | 'not_on_whatsapp' | 'unknown';
+  source: string;
+  lidJid?: string;
+  checkedAt?: number;
+  expiresAt?: number;
+  previousStatus?: string;
 }
 
 export interface DisclosurePolicy {

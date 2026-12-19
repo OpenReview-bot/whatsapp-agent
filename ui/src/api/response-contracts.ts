@@ -245,6 +245,7 @@ const persona = fields({
   temperature: number, minConfidence: number, simulateTypingDelay: boolean, minTypingDelayMs: number,
   maxTypingDelayMs: number, voiceName: optionalString, reactions: optional(oneOf('on', 'off')),
   callAutoReject: optional(boolean), callFallbackText: optionalString, callFallbackCooldownMinutes: optionalNumber,
+  whatsappVerificationEnabled: optional(boolean), whatsappVerificationPositiveTtlDays: optionalNumber, whatsappVerificationNegativeTtlDays: optionalNumber,
   voiceProfiles: optional(array(fields({id:string,name:string,voice:string,model:oneOf("gemini-3.8-flash-tts","gemini-3.8-flash-lite-tts"),style:string,enabled:boolean}))),
 });
 const policy = fields({
@@ -417,6 +418,29 @@ export const responseContracts = {
       fallbackReason: optionalString, fallbackIntentId: optionalString, fallbackAt: optionalNumber,
     })),
     total: number, limit: number, offset: number,
+  }),
+  verificationStats: fields({
+    supported: boolean, enabled: boolean,
+    liveChecks: number, liveBatches: number, cacheHits: number, cacheMisses: number,
+    unknowns: number, probeFailures: number, circuitOpen: boolean,
+    store: fields({
+      total: number, onWhatsapp: number, notOnWhatsapp: number,
+      fresh: number, stale: number, withLid: number,
+    }),
+    recent: array(fields({
+      chatId: string, phoneDigits: string,
+      status: oneOf('on_whatsapp', 'not_on_whatsapp'), source: string,
+      lidJid: optionalString, checkedAt: number, expiresAt: number,
+    })),
+  }),
+  verificationRecheck: fields({
+    supported: boolean,
+    decision: fields({
+      chatId: string, phoneDigits: optionalString,
+      status: oneOf('on_whatsapp', 'not_on_whatsapp', 'unknown'), source: string,
+      lidJid: optionalString, checkedAt: optionalNumber, expiresAt: optionalNumber,
+      previousStatus: optionalString,
+    }),
   }),
   conversationLifecycle: fields({
     chat: chatSummary,

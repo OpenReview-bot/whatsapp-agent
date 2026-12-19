@@ -108,6 +108,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   conversation_lifecycle_events: { kind: 'contact', columns: cols('chat_id') },
   // #500: call log rows name the calling contact (chat id + raw caller jid).
   call_log: { kind: 'contact', columns: cols('chat_id', 'caller_jid') },
+  // #493: verification rows name the contact by number, chat id, and captured LID.
+  whatsapp_verification: { kind: 'contact', columns: [...cols('chat_id', 'lid_jid'), phone('phone_digits')] },
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
   inbound_job_clock: none('A single monotonic integer; no contact identifiers or messages'),
   webhook_archive_contacts: { kind: 'contact', columns: cols('chat_id') },

@@ -11,7 +11,8 @@ import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import type { DiagnosticsCore, DiagnosticStage, DiagnosticOutcome, ReceiptState } from '../observability/diagnostics-core';
 import { MessageSplitter } from './message-splitter';
 import { canonicalizeParticipantJid, phoneVariantChatIds } from '../crm/phone';
-import { describeError, logEvent } from '../observability/safe-log';
+import { describeError, hashChatId, logEvent } from '../observability/safe-log';
+import type { WhatsAppVerificationService } from './whatsapp-verification';
 import { metaRetryDecision, type MetaErrorExplanation } from '../transport/meta-error';
 import { MetaCloudNotSentError, MetaCloudTransportError } from '../transport/meta-cloud-api';
 
@@ -145,6 +146,8 @@ export class SendIntentService {
     random?: () => number;
     publish?: (event: 'new_message' | 'send_intent' | 'message_reaction', data: unknown) => void;
     outboundLimits?: OutboundLimits;
+    /** #493: onWhatsApp verification gate; absent keeps dispatch unchanged. */
+    verification?: WhatsAppVerificationService;
     cancelOnNewMessage?: () => 'remaining_bubbles' | 'never' | undefined;
   }) {
     this.limits = options.outboundLimits ?? outboundLimitsFromEnv();
@@ -494,6 +497,27 @@ export class SendIntentService {
       if (stopped) this.notify(stopped);
       return this.result(stopped ?? this.requireIntent(id));
     }
+    // #493: the onWhatsApp verification gate, beside the outbound refusal
+    // above (and ahead of the #257 account budget gate when it lands: a
+    // proven not-on-WhatsApp verdict is permanent, so it must not consume
+    // budget-window holds). Only a proven verdict fails the intent, with
+    // the reason surfaced in its ledger events; unknown (check failure,
+    // unsupported transport, rate-guard cooldown) always proceeds.
+    const verification = this.options.verification;
+    if (verification) {
+      const decision = await verification.check(current.chatId);
+      if (decision.status === 'not_on_whatsapp') {
+        const stopped = ledger.failQueued(id, 'not_on_whatsapp', now);
+        if (stopped) this.notify(stopped);
+        return this.result(stopped ?? this.requireIntent(id));
+      }
+      if (decision.status === 'unknown' && decision.source === 'fail_safe') {
+        logEvent('warn', 'whatsapp_verification_unknown_send_proceeds', {
+          chat: hashChatId(current.chatId),
+          ...(decision.previousStatus ? { previousStatus: decision.previousStatus } : {}),
+        });
+      }
+    }
     const claimed = ledger.claim(id, this.workerId, now, this.claimLeaseMs);
     if (!claimed) return this.result(this.requireIntent(id));
     const { intent, attempt } = claimed;
@@ -600,6 +624,9 @@ export class SendIntentService {
       const accepted = ledger.accepted(intent.id, attempt.id, sent.messageId);
       if (!accepted) throw new Error('Send attempt state changed before acceptance could be persisted');
       this.observeStage(accepted, 'accepted', 'ok');
+      // #493: transport acceptance proves the number is reachable; refresh
+      // the verification cache so later sends skip the live check.
+      this.options.verification?.recordSendAccepted(accepted.chatId);
       // #492: an accepted interactive prompt (native or numbered fallback)
       // is a catalog lifecycle event, emitted once at acceptance.
       if (accepted.actionKind === 'interactive' && accepted.interactive) {
@@ -713,6 +740,11 @@ export class SendIntentService {
     } finally {
       for (const id of ids) this.liveBatchIntents.delete(id);
     }
+  }
+
+  /** #493: the configured verification service, for status/operator surfaces. */
+  verificationRef(): WhatsAppVerificationService | undefined {
+    return this.options.verification;
   }
 
   async dispatchDue(now = Date.now(), limit = 20): Promise<SendResult[]> {

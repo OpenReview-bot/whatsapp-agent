@@ -532,6 +532,12 @@ export interface ModeratorPersona {
   callFallbackText?: string;
   /** #500: minimum minutes between fallback texts to the same contact; 0 disables the cooldown. */
   callFallbackCooldownMinutes?: number;
+  /** #493: verify numbers are on WhatsApp before first send / broadcast / import; on by default, fail-safe on check errors. */
+  whatsappVerificationEnabled?: boolean;
+  /** #493: days a positive verification verdict stays fresh (1-365). */
+  whatsappVerificationPositiveTtlDays?: number;
+  /** #493: days a negative verification verdict stays fresh (1-90); shorter, numbers register later. */
+  whatsappVerificationNegativeTtlDays?: number;
 }
 
 export type RegisterCheckMode = 'off' | 'report' | 'fix';

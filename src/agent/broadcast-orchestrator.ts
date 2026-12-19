@@ -43,6 +43,7 @@ import { MetaCloudNotSentError, MetaCloudTransportError, type MetaCloudApi, type
 import { metaRetryDecision } from '../transport/meta-error';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import { commercialClaimGate } from '../domain/commercial-claims';
+import type { VerificationDecision, WhatsAppVerificationService } from '../domain/whatsapp-verification';
 import type { BroadcastComposer } from './broadcast-composer';
 
 const OPT_OUT_PATTERN = /\b(stop|unsubscribe|opt[\s-]?out)\b|(?:إلغاء\s*الاشتراك|توقف|لا\s*ترسل|ما\s*ترسلش|وقف\s*الرسايل|مش\s*مهتم|مش\s*عايز\s*رسايل)/i;
@@ -76,6 +77,8 @@ export interface BroadcastOrchestratorDeps {
   voiceSynthesizer?: Pick<VoiceSynthesizer, 'synthesizeVoice'>;
   voiceName?: (chatId: string) => Parameters<VoiceSynthesizer['synthesizeVoice']>[1];
   defaultTransport?: 'baileys' | 'meta-cloud';
+  /** #493: onWhatsApp verification preflight/recheck; absent keeps dispatch unchanged. */
+  verification?: WhatsAppVerificationService;
   publish?: (event: 'broadcast_updated' | 'broadcast_recipient_updated', data: unknown) => void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -83,6 +86,14 @@ export interface BroadcastOrchestratorDeps {
   mediaFetchImpl?: typeof fetch;
   mediaLookupImpl?: DnsLookup;
   mediaAllowPrivate?: boolean;
+}
+
+/** #493: the operator-facing skip reason for a proven not-on-WhatsApp verdict. */
+function notOnWhatsAppError(decision: VerificationDecision): string {
+  const verifiedAt = decision.checkedAt !== undefined
+    ? ` (verified ${new Date(decision.checkedAt).toISOString()})`
+    : '';
+  return `Not on WhatsApp: this number is not registered on WhatsApp${verifiedAt}. Recheck from verification settings if the number registers.`;
 }
 
 function isWithinQuietHours(pacing: BroadcastPacingConfig, now: number): boolean {
@@ -287,17 +298,38 @@ export class BroadcastOrchestrator {
     if (pacing.quietHours && !new Intl.DateTimeFormat('en',{timeZone:pacing.quietHours.timeZone}).resolvedOptions().timeZone) throw new Error('Invalid time zone');
     const brandContext = input.richContent.brief?.useBrandKnowledge ? await this.deps.composer.getBrandContext(input.goal) : [];
     const initialRecipientStatus = approvalMode === 'autonomous' ? 'approved' : 'draft';
+    // #493: registration preflight before any personalization spend. A
+    // proven not-on-WhatsApp contact becomes a skipped recipient with the
+    // reason surfaced; unknown verdicts proceed (fail-safe). Meta-bound
+    // campaigns skip this entirely — the Cloud API validates server-side.
+    const verificationDecisions = this.deps.verification && !this.campaignUsesMeta(input)
+      ? await this.deps.verification.verifyMany(contacts.map((contact) => contact.chatId), { source: 'onwhatsapp' })
+      : undefined;
     const composedRecipients: Array<{
       chatId: string;
       contactName: string;
       phoneNumber?: string;
       personalizedText: string;
       richContent: BroadcastRichContent;
-      status: 'draft' | 'approved';
+      status: 'draft' | 'approved' | 'skipped';
+      error?: string;
     }> = [];
 
     for (const contact of contacts) {
       if (input.signal?.aborted) throw new Error("Generation cancelled");
+      const verdict = verificationDecisions?.get(contact.chatId);
+      if (verdict?.status === 'not_on_whatsapp') {
+        composedRecipients.push({
+          chatId: contact.chatId,
+          contactName: contact.name,
+          phoneNumber: contact.phoneNumber,
+          personalizedText: input.richContent.messageGoal,
+          richContent: input.richContent,
+          status: 'skipped',
+          error: notOnWhatsAppError(verdict),
+        });
+        continue;
+      }
       const history = this.deps.store.getConversationContext(contact.chatId);
       const personalizedText = await this.deps.composer.personalizeForContact(
         contact,
@@ -470,6 +502,17 @@ export class BroadcastOrchestrator {
         continue;
       }
 
+      // #493: dispatch-time recheck beside the opt-out check. The verdict
+      // may have flipped since campaign creation (deregistration, stale
+      // cache refresh); only a proven not-on-WhatsApp skips, with the
+      // reason surfaced on the recipient.
+      const verificationSkip = await this.verificationSkipReason(recipient.chatId, latestCampaign.transport);
+      if (verificationSkip) {
+        const skipped = this.deps.store.updateRecipientDelivery(recipient.id, { status: 'skipped', error: verificationSkip, nextFollowUpAt: null });
+        if (skipped) this.deps.publish?.('broadcast_recipient_updated', skipped);
+        continue;
+      }
+
       if (latestCampaign.pacing.maxWindowMinutes !== undefined && latestCampaign.startedAt !== undefined && this.now() >= latestCampaign.startedAt + latestCampaign.pacing.maxWindowMinutes * 60000) {
         this.deps.store.updateCampaignStatus(campaignId, 'cancelled', {completedAt:this.now()});
         this.publishCampaign(campaignId);
@@ -603,6 +646,26 @@ export class BroadcastOrchestrator {
       this.deps.store.updateCampaignStatus(campaignId, uncertain ? 'paused' : 'completed', uncertain ? undefined : { completedAt: this.now() });
       this.publishCampaign(campaignId);
     }
+  }
+
+  /**
+   * #493: the surfaced skip reason when this recipient is proven
+   * not-on-WhatsApp for a Baileys-bound campaign, else undefined. Unknown
+   * verdicts and Meta-bound campaigns never skip (fail-safe / server-side
+   * validation).
+   */
+  private async verificationSkipReason(chatId: string, transport: BroadcastTransport): Promise<string | undefined> {
+    const verification = this.deps.verification;
+    if (!verification) return undefined;
+    let resolved: 'baileys' | 'meta-cloud';
+    try {
+      resolved = this.resolveTransport(transport);
+    } catch {
+      return undefined;
+    }
+    if (resolved !== 'baileys') return undefined;
+    const decision = await verification.check(chatId);
+    return decision.status === 'not_on_whatsapp' ? notOnWhatsAppError(decision) : undefined;
   }
 
   private resolveTransport(preferred: BroadcastTransport): 'baileys' | 'meta-cloud' {
@@ -952,6 +1015,18 @@ export class BroadcastOrchestrator {
       }
       if (this.deps.store.isOptedOut(recipient.chatId)) {
         this.deps.store.updateRecipientDelivery(recipient.id, { status: 'opted_out', nextFollowUpAt: null });
+        continue;
+      }
+
+      // #493: a number deregistered since the original send must not get
+      // the follow-up; the confirmed original delivery stays untouched.
+      const followUpSkip = await this.verificationSkipReason(recipient.chatId, campaign.transport);
+      if (followUpSkip) {
+        this.deps.store.updateRecipientDelivery(recipient.id, {
+          status: recipient.status,
+          nextFollowUpAt: null,
+          error: `Follow-up skipped: ${followUpSkip}`,
+        });
         continue;
       }
 

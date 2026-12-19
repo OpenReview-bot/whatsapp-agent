@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 141 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 145 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
@@ -137,13 +137,17 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 145 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
 |---|---|---|
 | `whatsapp_list_chats` | `limit?: number`, `unreadOnly?: boolean`, `status?: string`, `assignee?: string`, `unassigned?: boolean`, `needsAttention?: boolean` | List recent WhatsApp chats, contacts, unread message counts, current agent modes, and conversation lifecycle state (status, assignee, first-response times). |
 | `whatsapp_list_calls` | `chatId?: string`, `status?: string`, `limit?: number`, `offset?: number` | List inbound WhatsApp calls from the call log (newest first) with lifecycle status, video/group flags, auto-reject outcome, and fallback-text outcome. |
+| `whatsapp_get_verification_stats` | — | OnWhatsApp verification cache health: verdict counts by status/freshness, live-check vs cache-hit counters, circuit-breaker state, and transport support (honestly unsupported on Meta Cloud). |
+| `whatsapp_get_contact_verification` | `chatId?: string`, `phone?: string` | The cached onWhatsApp verdict for one contact (status, source, captured LID, freshness) without triggering a live check. |
+| `whatsapp_recheck_whatsapp_number` | `chatId?: string`, `phone?: string` | Force a live onWhatsApp recheck for one number, bypassing the cache and attempt cooldown (still rate-guarded). |
+| `whatsapp_list_verification_records` | `status?: string`, `staleOnly?: boolean`, `limit?: number`, `offset?: number` | List cached verification verdicts newest first, optionally filtered by status or staleness. |
 | `whatsapp_get_messages` | `chatId: string`, `limit?: number` | Retrieve conversation history for a specific WhatsApp chat, including message text, timestamps, and voice note transcriptions. |
 | `whatsapp_search_chat_memory` | `chatId: string`, `query: string`, `limit?: number` | Search a single WhatsApp chat in raw messages and summarized historical folds. |
 | `whatsapp_search_enterprise_memory` | `scopeId: string`, `query: string`, `scope?: string`, `limit?: number` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. |
@@ -317,6 +321,7 @@ Each delivery body is `{ event, timestamp, version: 1, occurredAt, source, data 
 | `interactive.selection_rejected` | Meta Cloud               | `chatId`, `messageId?`, `selectedId`, `status` (`unknown_selection`/`stale_prompt`/`expired_prompt`/`no_prompt`), `promptMessageId?`, `promptIntentId?`      |
 | `presence.updated`               | Baileys                  | `chatId`, `presence`, `lastSeenAt?` (emitter lands with #508/#496)                                                                                           |
 | `call.received`                  | Baileys                  | `chatId`, `callId`, `isVideo?`, `status?` (emitter lands with #500)                                                                                          |
+| `contact.verification_updated`   | Baileys, CRM             | `chatId`, `status` (`on_whatsapp`/`not_on_whatsapp`), `previousStatus?`, `source`, `lidJid?`, `checkedAt?`, `expiresAt?`                                   |
 
 Manage endpoints in the CRM hub (Integrations tab), via `POST/PATCH /api/crm/webhooks`, or with the `whatsapp_*_webhook*` MCP tools. `POST /api/crm/webhooks/:id/test` with `{ "event": "<catalog name>" }` sends a catalog sample in the real envelope shape; with no body it keeps the legacy `webhook.test` probe. Message edit/delete events are tracked separately in #495; Kafka/RabbitMQ/SQS/NATS/Pusher sinks are deliberately out of scope — webhook + SSE covers the integrator need without the ops burden.
 

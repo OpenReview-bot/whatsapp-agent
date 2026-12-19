@@ -79,7 +79,12 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #321: per-turn rule traces migrate with the main store so the dashboard
   // keeps showing which rules produced each sent reply after the cutover.
   table('main', 'rule_traces',
-    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true)
+    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true),
+  // #493: the verification cache migrates with the main store so proven
+  // not-on-WhatsApp verdicts keep gating sends after the cutover.
+  table('main', 'whatsapp_verification',
+    ['phone_digits','chat_id','status','lid_jid','source','checked_at','expires_at','check_count',
+      'last_attempt_at','last_error_class','consecutive_failures','updated_at'], ['phone_digits'], true)
 ];
 
 export interface ImportManifest {
@@ -148,7 +153,8 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   idempotency_receipts: ['status_code','reserved_at','created_at','expires_at'],
   transport_health: ['id','state_changed_at','last_inbound_at','last_receipt_at','alert_active_since','alert_episode_started_at'],
   transport_recycle_attempts: ['attempted_at'],
-  call_log: ['is_video','is_group','offered_at','updated_at','accepted_at','ended_at','fallback_at']
+  call_log: ['is_video','is_group','offered_at','updated_at','accepted_at','ended_at','fallback_at'],
+  whatsapp_verification: ['checked_at','expires_at','check_count','last_attempt_at','consecutive_failures','updated_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -186,6 +192,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'conversation_lifecycle_events' && existing.size === 0 && isPreLifecycleSource(db)) return;
   if (spec.table === 'call_log' && existing.size === 0 && isPreCallLogSource(db)) return;
   if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
+  if (spec.table === 'whatsapp_verification' && existing.size === 0 && isPreVerificationSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -236,6 +243,15 @@ function isPreRuleTraceSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 7;
 }
+function isPreVerificationSource(db: Database): boolean {
+  // A source the #493 app never opened has neither the table nor its schema
+  // version record; a recorded whatsapp.verification version without the
+  // table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'whatsapp.verification'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -256,6 +272,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'conversation_lifecycle_events' && !found.has(expected) && isPreLifecycleSource(db)) continue;
     if (expected === 'call_log' && !found.has(expected) && isPreCallLogSource(db)) continue;
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
+    if (expected === 'whatsapp_verification' && !found.has(expected) && isPreVerificationSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

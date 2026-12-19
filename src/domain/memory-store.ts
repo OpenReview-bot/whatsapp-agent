@@ -562,6 +562,16 @@ export class MemoryStore {
     return this.sqlite.getCallLogStore();
   }
 
+  /** #493: durable onWhatsApp verification cache. */
+  getWhatsAppVerificationStore() {
+    return this.sqlite.getWhatsAppVerificationStore();
+  }
+
+  /** #493: whether this chat ever produced a stored inbound message. */
+  hasInboundMessage(chatId: string): boolean {
+    return this.sqlite.hasInboundMessage(chatId);
+  }
+
   /**
    * #500: persists a call timeline entry. Unlike addMessage this skips entity
    * pre-resolution (a call marker is not customer text to mine) and tracks the
