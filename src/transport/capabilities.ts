@@ -18,7 +18,8 @@ export type TransportFeature =
   | 'outbound-budget'
   | 'whatsapp-verification'
   | 'status-posting'
-  | 'polls';
+  | 'polls'
+  | 'labels';
 
 export interface TransportFeatureRow {
   feature: TransportFeature;
@@ -42,7 +43,8 @@ const BAILEYS_FEATURES: TransportFeatureRow[] = [
   { feature: 'whatsapp-verification', supported: true, reason: 'Baileys onWhatsApp registration check with positive/negative TTL cache before first send' },
   { feature: 'status-posting', supported: true, reason: 'Baileys status@broadcast posts with a statusJidList audience and per-viewer receipts' },
   { feature: 'polls', supported: true, reason: 'Baileys native polls with decrypted vote aggregation' },
-  { feature: 'call-handling', supported: true, reason: 'Baileys call events with rejectCall for auto-reject and the call log' }
+  { feature: 'call-handling', supported: true, reason: 'Baileys call events with rejectCall for auto-reject and the call log' },
+  { feature: 'labels', supported: true, reason: 'Baileys label app-state sync (labels.edit/labels.association) with addLabel/addChatLabel writers; CRM tags sync two-way' }
 ];
 
 const META_CLOUD_FEATURES: TransportFeatureRow[] = [
@@ -61,7 +63,8 @@ const META_CLOUD_FEATURES: TransportFeatureRow[] = [
   { feature: 'whatsapp-verification', supported: false, reason: 'Cloud API validates recipients server-side at send time and offers no pre-send registration lookup; no verdict is faked' },
   { feature: 'status-posting', supported: false, reason: 'the Meta Cloud API has no Status endpoint; WhatsApp Status posting is Baileys-only' },
   { feature: 'polls', supported: false, reason: 'Meta Cloud API has no poll message type; native polls require the Baileys transport' },
-  { feature: 'call-handling', supported: false, reason: 'Meta Cloud integration receives no inbound voice-call webhook and has no call reject control' }
+  { feature: 'call-handling', supported: false, reason: 'Meta Cloud integration receives no inbound voice-call webhook and has no call reject control' },
+  { feature: 'labels', supported: false, reason: 'Meta Cloud API exposes no WhatsApp label endpoints; CRM tags stay local to the CRM' }
 ];
 
 export type TransportKind = 'baileys' | 'meta-cloud';

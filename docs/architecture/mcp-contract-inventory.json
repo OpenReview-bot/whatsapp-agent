@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 162,
-      "toolListJsonBytes": 81605,
+      "count": 165,
+      "toolListJsonBytes": 83144,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -87,6 +87,7 @@
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
+        "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -122,8 +123,10 @@
         "whatsapp_query_sql_readonly",
         "whatsapp_recheck_whatsapp_number",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
@@ -180,8 +183,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 80,
-      "toolListJsonBytes": 35424,
+      "count": 81,
+      "toolListJsonBytes": 35753,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -224,6 +227,7 @@
         "whatsapp_get_verification_stats",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -288,8 +292,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 163,
-      "toolListJsonBytes": 82409,
+      "count": 166,
+      "toolListJsonBytes": 83948,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -369,6 +373,7 @@
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
+        "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -404,8 +409,10 @@
         "whatsapp_query_sql_readonly",
         "whatsapp_recheck_whatsapp_number",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
@@ -464,8 +471,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 163,
-      "toolListJsonBytes": 82409,
+      "count": 166,
+      "toolListJsonBytes": 83948,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -545,6 +552,7 @@
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
+        "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -580,8 +588,10 @@
         "whatsapp_query_sql_readonly",
         "whatsapp_recheck_whatsapp_number",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
@@ -638,8 +648,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 162,
-      "toolListJsonBytes": 81605,
+      "count": 165,
+      "toolListJsonBytes": 83144,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -718,6 +728,7 @@
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
+        "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -753,8 +764,10 @@
         "whatsapp_query_sql_readonly",
         "whatsapp_recheck_whatsapp_number",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
@@ -811,8 +824,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 162,
-      "toolListJsonBytes": 81605,
+      "count": 165,
+      "toolListJsonBytes": 83144,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -891,6 +904,7 @@
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
+        "whatsapp_label_sync_status",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -926,8 +940,10 @@
         "whatsapp_query_sql_readonly",
         "whatsapp_recheck_whatsapp_number",
         "whatsapp_recompute_predictive_scores",
+        "whatsapp_reconcile_labels",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_tag",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
@@ -2409,6 +2425,9 @@
                   "poll.closed",
                   "presence.updated",
                   "call.received",
+                  "label.created",
+                  "label.updated",
+                  "label.association_changed",
                   "deal.at_risk",
                   "deal.risk_resolved",
                   "team.consensus_escalated",
@@ -4380,6 +4399,39 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_label_sync_status",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "labelSync"
+        ],
+        "explicitlyRequiredServices": [
+          "labelSync"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_label_sync_status",
+        "description": "Report WhatsApp label ↔ CRM tag sync state: transport support, labels with their linked tags and member counts, last reconcile summary, and recent conflicts the policy refused to guess at.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_agent_tools",
       "source": {
         "path": "src/mcp/tools/brand-brain.ts",
@@ -5875,6 +5927,48 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_reconcile_labels",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "labelSync"
+        ],
+        "explicitlyRequiredServices": [
+          "labelSync"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_reconcile_labels",
+        "description": "Run the two-way WhatsApp label ↔ CRM tag reconciliation (pull phone labels into tags, push CRM tags onto labels; CRM wins renames, associations union). Pass dryRun to preview both directions without writing.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "dryRun": {
+              "type": "boolean",
+              "description": "Preview only: report what would change and write nothing"
+            },
+            "direction": {
+              "type": "string",
+              "description": "two-way (default), pull, or push"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_redrive_webhook_delivery",
       "source": {
         "path": "src/mcp/tools/crm-extended.ts",
@@ -5951,6 +6045,50 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_rename_tag",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_rename_tag",
+        "description": "Rename a CRM tag in place (contact associations keep the tag). The linked WhatsApp label follows the new name (CRM wins on rename). Renaming onto another tag name fails instead of merging.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "tagId": {
+              "type": "string",
+              "description": "Tag ID to rename"
+            },
+            "name": {
+              "type": "string",
+              "description": "New tag name"
+            }
+          },
+          "required": [
+            "tagId",
+            "name"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -7774,6 +7912,9 @@
                 "poll.closed",
                 "presence.updated",
                 "call.received",
+                "label.created",
+                "label.updated",
+                "label.association_changed",
                 "deal.at_risk",
                 "deal.risk_resolved",
                 "team.consensus_escalated",
@@ -8403,6 +8544,9 @@
                   "poll.closed",
                   "presence.updated",
                   "call.received",
+                  "label.created",
+                  "label.updated",
+                  "label.association_changed",
                   "deal.at_risk",
                   "deal.risk_resolved",
                   "team.consensus_escalated",
@@ -8609,6 +8753,7 @@
       "whatsapp_inbound_archive_requeue",
       "whatsapp_inbound_archive_status",
       "whatsapp_inbound_job_requeue",
+      "whatsapp_label_sync_status",
       "whatsapp_list_agent_tools",
       "whatsapp_list_api_keys",
       "whatsapp_list_automations",
@@ -8644,8 +8789,10 @@
       "whatsapp_query_sql_readonly",
       "whatsapp_recheck_whatsapp_number",
       "whatsapp_recompute_predictive_scores",
+      "whatsapp_reconcile_labels",
       "whatsapp_redrive_webhook_delivery",
       "whatsapp_reject_draft",
+      "whatsapp_rename_tag",
       "whatsapp_render_quick_reply",
       "whatsapp_reset_funnel_circuit_breaker",
       "whatsapp_reset_workspace",
@@ -9616,6 +9763,48 @@
         ]
       },
       {
+        "tool": "whatsapp_label_sync_status",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_label_sync_status",
+        "mode": "standalone-none",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_label_sync_status",
+        "mode": "full-baileys",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_label_sync_status",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_label_sync_status",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_label_sync_status",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
         "tool": "whatsapp_list_agent_tools",
         "mode": "standalone-managed",
         "absentServices": [
@@ -10012,6 +10201,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "broadcastOrchestrator"
+        ]
+      },
+      {
+        "tool": "whatsapp_reconcile_labels",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_reconcile_labels",
+        "mode": "full-baileys",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_reconcile_labels",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_reconcile_labels",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "labelSync"
+        ]
+      },
+      {
+        "tool": "whatsapp_reconcile_labels",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "labelSync"
         ]
       },
       {

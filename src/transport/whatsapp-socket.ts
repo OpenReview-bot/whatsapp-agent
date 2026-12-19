@@ -34,6 +34,11 @@ import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
 import { canonicalizeParticipantJid, samePhoneIdentity } from '../crm/phone';
 import { callerPnJid, normalizeCallEvent, type NormalizedCallEvent } from './call-events';
 import {
+  normalizeLabelAssociation,
+  normalizeLabelEdit,
+  type NormalizedLabelEvent,
+} from './label-events';
+import {
   createEgressProxyAgent,
   egressProxyFetchOptions,
   egressProxyStatus,
@@ -249,6 +254,10 @@ export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpd
   presenceSubscribe?: (jid: string) => Promise<void>;
   /** #493: optional like readMessages; verifyOnWhatsApp fails honestly when a port leaves it out. */
   onWhatsApp?: (...phoneNumber: string[]) => Promise<Array<{ jid: string; exists: boolean }> | undefined>;
+  /** #502: optional like rejectCall; label writers fail honestly when a port leaves them out. */
+  addLabel?: WASocket['addLabel'];
+  addChatLabel?: WASocket['addChatLabel'];
+  removeChatLabel?: WASocket['removeChatLabel'];
   ev: Pick<WASocket['ev'], 'on' | 'removeAllListeners'>;
   authState: { creds: Pick<AuthenticationState['creds'], 'registered'> };
   user?: Pick<NonNullable<WASocket['user']>, 'id' | 'lid' | 'name'>;
@@ -304,6 +313,8 @@ export type WhatsAppSocketOptions = {
   presenceMode?: () => PresenceMode;
   /** #499: per-viewer receipts on our own Status posts. */
   onStatusReceipt?: (event: WhatsAppStatusReceiptEvent) => void;
+  /** #502: normalized label edits/associations; association chat ids are canonicalized. */
+  onLabelEvent?: (event: NormalizedLabelEvent) => void;
   /**
    * Normalization drops that used to vanish silently (undecryptable/stub
    * bodies, unresolved LIDs, unsupported types, parse exceptions). The
@@ -446,6 +457,7 @@ export class WhatsAppSocketClient {
   private onPollVoteUndecryptableCallback?: (event: { chatId: string; pollMessageId: string }) => void;
   private onPollMessageCallback?: (event: WhatsAppPollMessageEvent) => void;
   private pollDecryptionContext?: WhatsAppSocketOptions['pollDecryptionContext'];
+  private onLabelEventCallback?: (event: NormalizedLabelEvent) => void;
   // WA-016: every insertion path into these caches enforces the bound (FIFO eviction).
   private static readonly MAX_RAW_MESSAGES = 500;
   private static readonly MAX_TRANSPORT_JIDS = 1000;
@@ -571,6 +583,7 @@ export class WhatsAppSocketClient {
     this.onPollVoteUndecryptableCallback = options.onPollVoteUndecryptable;
     this.onPollMessageCallback = options.onPollMessage;
     this.pollDecryptionContext = options.pollDecryptionContext;
+    this.onLabelEventCallback = options.onLabelEvent;
     this.loadSocket = options.socketFactory
       ? prepareSocket(options.authStateFactory ?? useMultiFileAuthState, options.socketFactory)
       : prepareSocket(options.authStateFactory ?? useMultiFileAuthState, makeWASocket);
@@ -1241,6 +1254,33 @@ export class WhatsAppSocketClient {
           }
         } catch (error) {
           logEvent('warn', 'whatsapp_presence_event_failed', { error: describeErrorDetail(error) });
+        }
+      });
+
+      // #502: WhatsApp labels arrive as app-state sync actions. Each payload
+      // is normalized (malformed ones dropped with a log line, message-level
+      // associations ignored) and association chat ids are canonicalized like
+      // callers are, so the label registry only ever holds CRM chat ids.
+      sock.ev.on('labels.edit', (raw) => {
+        if (generation !== this.socketGeneration) return;
+        const event = normalizeLabelEdit(raw);
+        if (!event) {
+          logEvent('warn', 'whatsapp_label_edit_malformed');
+          return;
+        }
+        this.onLabelEventCallback?.(event);
+      });
+
+      sock.ev.on('labels.association', async (raw) => {
+        if (generation !== this.socketGeneration) return;
+        try {
+          const event = normalizeLabelAssociation(raw);
+          if (!event || event.kind !== 'association') return;
+          const chatId = await this.canonicalizeJid(event.chatId);
+          if (generation !== this.socketGeneration || this.sock !== sock) return;
+          this.onLabelEventCallback?.({ ...event, chatId });
+        } catch (error) {
+          logEvent('warn', 'whatsapp_label_association_failed', { error: describeErrorDetail(error) });
         }
       });
 
@@ -1981,6 +2021,44 @@ export class WhatsAppSocketClient {
       out.set(digits, { exists: true, ...(lidJid ? { lidJid } : {}) });
     }
     return out;
+  }
+
+  /**
+   * #502: create, rename, recolor, or delete a WhatsApp label. Baileys rides
+   * an app-state patch keyed by label id, so repeating the same upsert is a
+   * no-op on the phone; failures throw so the sync service can record them.
+   */
+  async upsertWhatsAppLabel(label: { id: string; name: string; colorId?: number; deleted?: boolean }): Promise<void> {
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.addLabel) {
+      throw new Error('WhatsApp labels are not supported by this socket');
+    }
+    const accountJid = socketAtEntry.user?.id ? jidNormalizedUser(socketAtEntry.user.id) : undefined;
+    if (!accountJid) throw this.notConnectedError();
+    await socketAtEntry.addLabel(accountJid, {
+      id: label.id,
+      name: label.name,
+      ...(label.colorId !== undefined ? { color: label.colorId } : {}),
+      ...(label.deleted !== undefined ? { deleted: label.deleted } : {}),
+    });
+  }
+
+  /** #502: attach a label to a chat (the phone-side half of a CRM tag). */
+  async addChatLabel(chatId: string, labelId: string): Promise<void> {
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.addChatLabel) {
+      throw new Error('WhatsApp labels are not supported by this socket');
+    }
+    await socketAtEntry.addChatLabel(this.transportJids.get(chatId) || chatId, labelId);
+  }
+
+  /** #502: detach a label from a chat. */
+  async removeChatLabel(chatId: string, labelId: string): Promise<void> {
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.removeChatLabel) {
+      throw new Error('WhatsApp labels are not supported by this socket');
+    }
+    await socketAtEntry.removeChatLabel(this.transportJids.get(chatId) || chatId, labelId);
   }
 
   async markRead(chatId: string, messageId: string): Promise<boolean> {

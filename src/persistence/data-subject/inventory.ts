@@ -190,6 +190,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   crm_automations: none('automation rules'),
   crm_quick_replies: none('saved reply templates'),
   crm_tags: none('tag names'),
+  // #502: label↔tag link rows hold label ids, tag ids, and names — no chat id.
+  crm_label_links: none('WhatsApp label to CRM tag links; label and tag names, no chat id'),
   crm_webhook_deliveries: { kind: 'contact', columns: cols('chat_id') },
   crm_webhook_alerts: none('operator alerts about webhook endpoints'),
   crm_webhook_endpoints: none('webhook settings'),

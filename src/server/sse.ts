@@ -50,7 +50,10 @@ export type SSEEventType =
   | 'status_post_updated'
   // #497: live poll tallies for the cockpit; the catalog carries
   // poll.voted/poll.closed (dotted) for integrators.
-  | 'poll_updated';
+  | 'poll_updated'
+  // #502: label sync state for the cockpit; label.* catalog events carry
+  // the integrator-facing changes.
+  | 'label_sync';
 
 export interface SSEMessage {
   event: SSEEventType;

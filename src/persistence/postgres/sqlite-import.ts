@@ -119,7 +119,11 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
     ['poll_message_id'], true),
   table('main', 'poll_votes',
     ['poll_message_id','chat_id','voter_jid','voter_name','selected_json','voted_at_ms','updated_at'],
-    ['poll_message_id','voter_jid'], true)
+    ['poll_message_id','voter_jid'], true),
+  // #502: label/tag links migrate with the main store so label identity and
+  // rename snapshots survive the cutover instead of re-linking by name.
+  table('main', 'crm_label_links',
+    ['label_id','tag_id','label_name','tag_name','updated_at'], ['label_id'], true)
 ];
 
 export interface ImportManifest {
@@ -200,7 +204,8 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   status_posts: ['font','scheduled_at','posted_at','expires_at','audience_count','revision','claim_expires_at','dispatch_started_at','created_at','updated_at'],
   status_post_views: ['delivered_at','viewed_at'],
   polls: ['selectable_count','created_at','expires_at','closed_at','undecryptable_votes','invalid_votes'],
-  poll_votes: ['voted_at_ms','updated_at']
+  poll_votes: ['voted_at_ms','updated_at'],
+  crm_label_links: ['updated_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -243,6 +248,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'whatsapp_verification' && existing.size === 0 && isPreVerificationSource(db)) return;
   if ((spec.table === 'status_posts' || spec.table === 'status_post_views') && existing.size === 0 && isPreStatusSource(db)) return;
   if ((spec.table === 'polls' || spec.table === 'poll_votes') && existing.size === 0 && isPrePollSource(db)) return;
+  if (spec.table === 'crm_label_links' && existing.size === 0 && isPreLabelLinkSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -338,6 +344,16 @@ function isPrePollSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'memory.polls'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+function isPreLabelLinkSource(db: Database): boolean {
+  // A source the #502 app never opened records crm below version 4 (or has
+  // no version record at all); version 4 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'crm'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 4;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -363,6 +379,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'whatsapp_verification' && !found.has(expected) && isPreVerificationSource(db)) continue;
     if ((expected === 'status_posts' || expected === 'status_post_views') && !found.has(expected) && isPreStatusSource(db)) continue;
     if ((expected === 'polls' || expected === 'poll_votes') && !found.has(expected) && isPrePollSource(db)) continue;
+    if (expected === 'crm_label_links' && !found.has(expected) && isPreLabelLinkSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

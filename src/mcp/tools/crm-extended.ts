@@ -11,6 +11,7 @@ import {
   optionalRecord,
   optionalString,
   requiredString,
+  requireService,
 } from '../tool-registry';
 
 export const crmExtendedTools: McpToolDefinition[] = [
@@ -131,6 +132,61 @@ export const crmExtendedTools: McpToolDefinition[] = [
       const tagId = requiredString(args.tagId, 'tagId');
       const deleted = ctx.memoryStore.getCrmStore().deleteTag(tagId);
       return { success: deleted, tagId };
+    },
+  },
+  {
+    name: 'whatsapp_rename_tag',
+    description: 'Rename a CRM tag in place (contact associations keep the tag). The linked WhatsApp label follows the new name (CRM wins on rename). Renaming onto another tag name fails instead of merging.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, openWorldHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tagId: { type: 'string', description: 'Tag ID to rename' },
+        name: { type: 'string', description: 'New tag name' },
+      },
+      required: ['tagId', 'name'],
+    },
+    handler: async (args, ctx) => {
+      const tagId = requiredString(args.tagId, 'tagId');
+      const name = requiredString(args.name, 'name');
+      const result = ctx.memoryStore.getCrmStore().renameTag(tagId, name);
+      return { tag: result.tag, previousName: result.previousName };
+    },
+  },
+  {
+    name: 'whatsapp_label_sync_status',
+    description: 'Report WhatsApp label ↔ CRM tag sync state: transport support, labels with their linked tags and member counts, last reconcile summary, and recent conflicts the policy refused to guess at.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const labelSync = requireService(ctx.labelSync, 'WhatsApp label sync');
+      return labelSync.status();
+    },
+  },
+  {
+    name: 'whatsapp_reconcile_labels',
+    description: 'Run the two-way WhatsApp label ↔ CRM tag reconciliation (pull phone labels into tags, push CRM tags onto labels; CRM wins renames, associations union). Pass dryRun to preview both directions without writing.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, openWorldHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        dryRun: { type: 'boolean', description: 'Preview only: report what would change and write nothing' },
+        direction: { type: 'string', description: 'two-way (default), pull, or push' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const labelSync = requireService(ctx.labelSync, 'WhatsApp label sync');
+      const direction = optionalString(args.direction, 'direction');
+      if (direction !== undefined && direction !== 'two-way' && direction !== 'pull' && direction !== 'push') {
+        throw new Error('direction must be two-way, pull, or push');
+      }
+      return labelSync.reconcile({
+        dryRun: optionalBoolean(args.dryRun, 'dryRun') === true,
+        ...(direction ? { direction } : {}),
+      });
     },
   },
   {
