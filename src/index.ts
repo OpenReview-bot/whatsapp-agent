@@ -34,6 +34,7 @@ import type { GeminiClient } from './ai/gemini-client';
 import { createGeminiClient, resolveGeminiProviderConfig } from './ai/provider-config';
 import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-agent';
 import { AiUsageLedger } from './ai/usage-ledger';
+import { DossierReextractionService } from './domain/dossier-reextract';
 import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
@@ -370,6 +371,16 @@ export async function createFableWhatsAppAgent(options: {
   });
 
   capabilities.salesAgent?.setGroundingSettingsProvider(() => moderatorAgent.getPersona());
+
+  // #625: dossier facts re-extract after a source message is edited/deleted
+  // (#495). The service stales/retracts synchronously and re-runs extraction
+  // over corrected text through the moderator's extraction machinery.
+  const dossierReextraction = new DossierReextractionService({
+    memoryStore,
+    extract: (input) => moderatorAgent.extractDossierFacts(input),
+    emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+    broadcast: (event, data) => sse.broadcast(event, data),
+  });
 
   // One unified model: whatever the owner picks in Settings answers customers, the team and the CEO.
   geminiClient.setUnifiedModel(() => moderatorAgent.getPersona().model);
@@ -882,6 +893,14 @@ export async function createFableWhatsAppAgent(options: {
     message: ChatMessage; historical: boolean; sender?: string;
   }): void => {
     const { kind, chatId, messageId, message, historical } = input;
+    // #625: facts extracted from the corrected message stale/retract and
+    // re-extract from corrected store truth (historical repairs included).
+    dossierReextraction.handleCorrection({
+      chatId, messageId, kind,
+      correctedText: kind === 'edit' ? message.text : undefined,
+      historical,
+      at: kind === 'edit' ? message.editedAt : message.deletedAt,
+    });
     if (kind === 'edit') {
       sse.broadcast('message_edited', {
         chatId, messageId, text: message.text, editedAt: message.editedAt, editCount: message.editCount,
@@ -1977,6 +1996,7 @@ export async function createFableWhatsAppAgent(options: {
     memoryStore,
     whatsappClient,
     moderatorAgent,
+    dossierReextraction,
     sendIntents,
     diagnostics,
     mediaRetrieval,

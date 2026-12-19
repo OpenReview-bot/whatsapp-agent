@@ -1479,6 +1479,46 @@ export class EnterpriseMemoryStore {
     return res.changes > 0;
   }
 
+  /**
+   * #625: retract every live memory (and graph relationship) whose recorded
+   * source is a message the sender edited or deleted (#495). Consolidated
+   * dossier facts land here with `sourceMessageId` set, so without this the
+   * retracted content would keep surfacing through memory retrieval even
+   * after the dossier record tombstones. History events keep the audit.
+   */
+  retractBySourceMessage(params: {
+    brandId?: string; scope?: MemoryScope; scopeId: string; sourceMessageId: string;
+    reason: string; now?: number;
+  }): { memories: number; relationships: number } {
+    const brandId = params.brandId ?? 'default';
+    const scope = params.scope ?? 'contact';
+    const now = params.now ?? Date.now();
+    const rows = this.db.query(`
+      SELECT * FROM enterprise_memories
+      WHERE brand_id = ? AND scope = ? AND scope_id = ? AND source_message_id = ? AND is_deleted = 0
+    `).all(brandId, scope, params.scopeId, params.sourceMessageId).map(readMemoryRow);
+    let memories = 0;
+    for (const row of rows) {
+      const res = this.db.run(`
+        UPDATE enterprise_memories SET is_deleted = 1, updated_at = ?
+        WHERE id = ? AND brand_id = ? AND scope = ? AND scope_id = ? AND is_deleted = 0
+      `, [now, row.id, brandId, scope, params.scopeId]);
+      if (res.changes > 0) {
+        memories += 1;
+        this.recordEvent({
+          memoryId: row.id, brandId, scope, scopeId: params.scopeId, event: 'DELETE',
+          oldText: row.textOriginal, reason: params.reason,
+          sourceMessageId: params.sourceMessageId, createdAt: now,
+        });
+      }
+    }
+    const rel = this.db.run(`
+      UPDATE memory_relationships SET is_valid = 0, valid_until = ?, invalidated_at = ?
+      WHERE brand_id = ? AND scope_id = ? AND source_message_id = ? AND is_valid = 1
+    `, [now, now, brandId, params.scopeId, params.sourceMessageId]);
+    return { memories, relationships: rel.changes };
+  }
+
   // --- Temporal Entity & Relationship Knowledge Graph ---
 
   upsertEntity(input: {

@@ -332,8 +332,39 @@ export class MemoryStore {
     this.sqlite.addCommitmentToDossier(chatId, commitment);
   }
 
-  updateDossierExtracts(chatId: string, updates: { facts?: string[]; commitments?: string[]; stage?: ContactStage }) {
+  updateDossierExtracts(chatId: string, updates: {
+    facts?: string[]; commitments?: string[]; stage?: ContactStage; sourceMessageIds?: string[];
+  }) {
     this.sqlite.updateDossierExtracts(chatId, updates);
+  }
+
+  /** #625: apply a message edit/delete to dossier provenance (stale/retract/survive). */
+  applyDossierCorrection(chatId: string, messageId: string, kind: 'edit' | 'delete', now = Date.now()) {
+    return this.sqlite.applyDossierCorrection(chatId, messageId, kind, now);
+  }
+
+  /** #625: resolve stale dossier records against a fresh extraction. */
+  resolveDossierReextraction(chatId: string, input: {
+    facts: Array<{ text: string; sourceMessageIds?: string[] }>;
+    commitments: Array<{ text: string; sourceMessageIds?: string[] }>;
+    triggerMessageIds?: string[]; now?: number;
+  }) {
+    return this.sqlite.resolveDossierReextraction(chatId, input);
+  }
+
+  getDossierFactAudit(chatId: string, limit = 200) {
+    return this.sqlite.getDossierFactAudit(chatId, limit);
+  }
+
+  recordDossierReextractionFailure(chatId: string, detail: { attempts: number; triggerMessageIds: string[] }, now = Date.now()) {
+    this.sqlite.recordDossierReextractionFailure(chatId, detail, now);
+  }
+
+  /** #625: retract enterprise memories/relationships sourced from a corrected message. */
+  retractEnterpriseMemoriesBySource(chatId: string, sourceMessageId: string, reason: string, now = Date.now()) {
+    return this.sqlite.getEnterpriseMemoryStore().retractBySourceMessage({
+      brandId: 'default', scope: 'contact', scopeId: chatId, sourceMessageId, reason, now,
+    });
   }
 
   // --- Contact Memory & Preferences ---
