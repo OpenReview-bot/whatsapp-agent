@@ -13,6 +13,11 @@ import { decideDueNudge } from './nudge-disposition';
 import { executiveMessages, type ExecutiveMessages } from './message-templates';
 import { rankDigestItems } from '../../../domain/digest-ranking';
 import { radarDealLabel, type RadarDigestData, type RadarExecutiveContext, type RadarTickResult } from '../../../sales/radar-alerts';
+import {
+  checkInWindowMinutesFor, effectiveExecutionMode, isContractPastDue, maxPrivateCheckInsFor, nudgeLimitFor,
+} from './contract-policy';
+import { contractBriefingLogicalId, contractDigestFragment, renderContractBriefing } from './contract-briefing';
+import { mapTaskEscalated, type CatalogEmission, type TaskEscalationCause } from '../../../domain/event-catalog';
 
 export interface FollowUpAutopilotDeps {
   store: CeoExecutiveSettingsStore;
@@ -34,6 +39,8 @@ export interface FollowUpAutopilotDeps {
     evaluate: (nowMs: number, ctx: RadarExecutiveContext) => Promise<RadarTickResult>;
     digestData: (windowStart: number, nowMs: number) => RadarDigestData;
   };
+  /** #304 remainder: catalog fanout for task escalations (metadata only). */
+  emitCatalog?: (emission: CatalogEmission) => void;
 }
 
 /** A failed digest is retried on later ticks inside its window, at most this many sends per slot. */
@@ -42,9 +49,9 @@ export const MAX_DIGEST_ATTEMPTS_PER_SLOT = 3;
 export const NUDGE_RETRY_BACKOFF_MINUTES = 15;
 /** #289: a nudge waits while the employee or the CEO wrote this recently. */
 export const NUDGE_QUIET_WINDOW_MINUTES = 30;
-/** After a missed commitment, how long the private check-in waits for an answer before the CEO is told. */
+/** After a missed commitment, how long the private check-in waits for an answer before the CEO is told. High-criticality contracts halve it (contract-policy). */
 export const CHECK_IN_WINDOW_MINUTES = 60;
-/** #303: missed agreed times that get a private check-in; the next miss goes to the CEO. */
+/** #303: missed agreed times that get a private check-in; the next miss goes to the CEO. High-criticality contracts allow one (contract-policy). */
 export const MAX_PRIVATE_CHECK_INS = 2;
 const REACHABLE_STEP_MINUTES = 5;
 /** #302: with no previous digest recorded, the first one reports the last day. */
@@ -167,6 +174,8 @@ export class FollowUpAutopilot {
         // WA-AUDIT-05: wall-clock hours come from the workspace zone, not the server's TZ.
         const { hour } = zonedSlot(nowMs, settings.timeZone);
         if (!isInsideQuietHours(hour, settings.quietStartHour, settings.quietEndHour)) {
+          // #304 remainder (AC4): an edited contract owes the employee one update briefing.
+          await this.deliverContractBriefings(settings, hour, nowMs);
           // #302: the due query replaces the capped "50 newest rows" list, which hid older due work.
           const threads = this.deps.store.listDueFollowUps(nowMs);
           const dueNudgesByChat = new Map<string, CeoFollowUpThread[]>();
@@ -177,6 +186,22 @@ export class FollowUpAutopilot {
             if (thread.state === 'sick_snoozed' || thread.state === 'escalated' || thread.state === 'completed' || thread.state === 'awaiting_verification') continue;
             if (thread.snoozedUntil && nowMs < thread.snoozedUntil) continue;
 
+            // #304 remainder: the contract's own deadline passing escalates at once. This is a
+            // CEO-facing notice, so it does not wait for the employee's working hours; the CEO's
+            // own snooze above still defers it.
+            if (isContractPastDue(thread.contract, nowMs)) {
+              await this.escalate(thread, { kind: 'contract_overdue' }, messages, settings, nowMs);
+              this.deps.store.recordFollowUpDisposition({
+                threadId: thread.id,
+                dueAt: thread.contract?.dueAt ?? nowMs,
+                kind: 'withdraw',
+                reason: 'contract deadline passed; escalated to CEO',
+                untilAt: null,
+              }, nowMs);
+              escalated++;
+              continue;
+            }
+
             const rosterMember = this.deps.store.getRosterMemberByChatId(thread.chatId);
             if (rosterMember && !isInsideWorkingHours(hour, rosterMember.workStartHour, rosterMember.workEndHour)) {
               continue;
@@ -184,7 +209,7 @@ export class FollowUpAutopilot {
 
             if (thread.checkInSentAt !== null) {
               const windowPassed = reachableFor(
-                CHECK_IN_WINDOW_MINUTES, thread.checkInSentAt, nowMs, settings.timeZone,
+                checkInWindowMinutesFor(thread.contract), thread.checkInSentAt, nowMs, settings.timeZone,
                 { start: settings.quietStartHour, end: settings.quietEndHour },
                 rosterMember ? { start: rosterMember.workStartHour, end: rosterMember.workEndHour } : undefined,
               );
@@ -199,7 +224,7 @@ export class FollowUpAutopilot {
 
             // The reply handler schedules the next look half an hour after an agreed time.
             if (thread.state === 'eta_committed' && thread.etaAt !== null) {
-              if (thread.missedCommitments >= MAX_PRIVATE_CHECK_INS) {
+              if (thread.missedCommitments >= maxPrivateCheckInsFor(thread.contract)) {
                 await this.escalate(thread, { kind: 'repeated_misses', misses: thread.missedCommitments + 1 }, messages, settings, nowMs);
                 escalated++;
                 continue;
@@ -209,7 +234,7 @@ export class FollowUpAutopilot {
                 thread,
                 messages.checkIn({ employeeName: thread.employeeName, task: thread.taskSummary, eta: zonedSlot(thread.etaAt, settings.timeZone).hhmm }),
                 { kind: 'check_in', etaAt: thread.etaAt },
-                settings.executionMode, nowMs,
+                effectiveExecutionMode(settings.executionMode, thread.contract), nowMs,
               );
               if (!delivered || !this.currentFollowUp(thread)) continue;
               this.deps.store.updateFollowUpThreadState(thread.id, {
@@ -226,7 +251,7 @@ export class FollowUpAutopilot {
             // #289: a due nudge is decided from the thread and the conversation before anything is sent.
             const disposition = this.dueDisposition(thread, nowMs);
             const intervals = settings.nudgeIntervalsMinutes;
-            if ((disposition.kind === 'send' || disposition.kind === 'revise') && thread.nudgeCount >= intervals.length) {
+            if ((disposition.kind === 'send' || disposition.kind === 'revise') && thread.nudgeCount >= nudgeLimitFor(thread.contract, intervals.length)) {
               await this.escalate(thread, { kind: 'nudges_exhausted' }, messages, settings, nowMs);
               this.deps.store.recordFollowUpDisposition({
                 threadId: thread.id,
@@ -275,7 +300,7 @@ export class FollowUpAutopilot {
                   ? messages.nudgeAboutBlocker({ employeeName: thread.employeeName, task: thread.taskSummary, blocker: safeBlocker })
                   : messages.nudge({ nudgeNumber: nextNudgeNumber, employeeName: thread.employeeName, task: thread.taskSummary }),
                 { kind: 'nudge', number: nextNudgeNumber },
-                settings.executionMode, nowMs,
+                effectiveExecutionMode(settings.executionMode, thread.contract), nowMs,
               );
               if (!delivered) continue;
 
@@ -313,11 +338,15 @@ export class FollowUpAutopilot {
               }).join('\n');
               const text = `أهلاً ${employeeName}، محتاجين تحديث سريع بخصوص المهام دي:\n${tasksList}\nطمنا وصلت لإيه فيهم؟`;
 
+              // One message covers every task in the group, so the strictest contract governs it.
+              const groupMode = group.some((member) => effectiveExecutionMode(settings.executionMode, member.contract) === 'approval')
+                ? 'approval' as const
+                : settings.executionMode;
               const delivered = await this.deliverToEmployee(
                 rep,
                 text,
                 { kind: 'nudge', number: nextNudgeNumber },
-                settings.executionMode, nowMs,
+                groupMode, nowMs,
               );
               if (!delivered) continue;
 
@@ -410,6 +439,7 @@ export class FollowUpAutopilot {
         current.state !== snapshot.state || current.nextNudgeAt !== snapshot.nextNudgeAt ||
         current.lastEmployeeReplyAt !== snapshot.lastEmployeeReplyAt || current.etaAt !== snapshot.etaAt ||
         current.snoozedUntil !== snapshot.snoozedUntil || current.nudgeCount !== snapshot.nudgeCount ||
+        current.contract?.revision !== snapshot.contract?.revision ||
         current.checkInSentAt !== snapshot.checkInSentAt || current.blockerReason !== snapshot.blockerReason ||
         current.waitingOnMemberId !== snapshot.waitingOnMemberId || current.deliveryFailureCount !== snapshot.deliveryFailureCount) return undefined;
     return current;
@@ -447,15 +477,46 @@ export class FollowUpAutopilot {
     }, nowMs);
   }
 
+  /**
+   * #304 remainder (AC4): one update briefing per contract revision the employee has not seen.
+   * The logical id is revision-keyed, so a retried tick can never brief the same revision twice;
+   * a failed send leaves the revision unbriefed for the next tick instead of moving the nudge clock.
+   */
+  private async deliverContractBriefings(settings: CeoExecutiveSettings, hour: number, nowMs: number): Promise<void> {
+    for (const snapshot of this.deps.store.listThreadsNeedingContractBriefing(10)) {
+      const thread = this.currentFollowUp(snapshot);
+      if (!thread?.contract) continue;
+      if (thread.snoozedUntil && nowMs < thread.snoozedUntil) continue;
+      const rosterMember = this.deps.store.getRosterMemberByChatId(thread.chatId);
+      if (rosterMember && !isInsideWorkingHours(hour, rosterMember.workStartHour, rosterMember.workEndHour)) continue;
+      const text = renderContractBriefing(thread.contract, {
+        locale: settings.messageLocale,
+        timeZone: settings.timeZone,
+        updated: thread.contract.revision > 1,
+      });
+      const delivered = await this.deliverToEmployee(
+        thread,
+        text,
+        { kind: 'contract_briefing', revision: thread.contract.revision },
+        effectiveExecutionMode(settings.executionMode, thread.contract),
+        nowMs,
+      );
+      if (!delivered) continue;
+      this.deps.store.markContractBriefed(thread.id, thread.contract.revision, nowMs);
+      this.deps.publishSse('chat_updated', { chatId: thread.chatId });
+    }
+  }
+
   /** Sends a private message to the employee, or drafts it in approval mode. False when the send failed. */
   private async deliverToEmployee(
     thread: CeoFollowUpThread,
     text: string,
-    step: { kind: 'nudge'; number: number } | { kind: 'check_in'; etaAt: number },
+    step: { kind: 'nudge'; number: number } | { kind: 'check_in'; etaAt: number } | { kind: 'contract_briefing'; revision: number },
     executionMode: ExecutiveExecutionMode,
     nowMs: number,
   ): Promise<boolean> {
-    const label = step.kind === 'nudge' ? `متابعة تلقائية #${step.number}` : 'سؤال بعد فوات الميعاد';
+    const label = step.kind === 'nudge' ? `متابعة تلقائية #${step.number}`
+      : step.kind === 'check_in' ? 'سؤال بعد فوات الميعاد' : 'تحديث شروط المهمة';
     if (executionMode === 'approval') {
       saveExecutiveDraft(this.deps, {
         id: `autopilot_${step.kind}_${crypto.randomUUID()}`,
@@ -466,18 +527,26 @@ export class FollowUpAutopilot {
         reasoning: `${label} لـ ${thread.employeeName ?? thread.chatId}`,
         confidence: 0.95,
         createdAt: nowMs,
-      }, step.kind);
+      }, step.kind === 'contract_briefing' ? 'command' : step.kind);
       return true;
     }
     const logicalId = step.kind === 'nudge'
       ? `nudge:${thread.chatId}:${thread.taskKey}:${step.number}`
-      : `check_in:${thread.chatId}:${thread.taskKey}:${step.etaAt}`;
+      : step.kind === 'check_in'
+        ? `check_in:${thread.chatId}:${thread.taskKey}:${step.etaAt}`
+        : contractBriefingLogicalId(thread.chatId, thread.taskKey, step.revision);
     try {
       await this.deps.sendDirectMessage(thread.chatId, text, logicalId);
       return true;
     } catch (err: unknown) {
-      const failures = thread.deliveryFailureCount + 1;
       const lastDeliveryError = describeError(err);
+      if (step.kind === 'contract_briefing') {
+        // The briefing retries on the next tick under the same logical id; the nudge clock is untouched.
+        logEvent('warn', 'executive_contract_briefing_failed', { revision: step.revision, error: lastDeliveryError });
+        this.deps.publishSse('message_delivery_failed', { chatId: thread.chatId, reason: 'executive_contract_briefing_failed' });
+        return false;
+      }
+      const failures = thread.deliveryFailureCount + 1;
       if (this.currentFollowUp(thread)) this.deps.store.updateFollowUpThreadState(thread.id, {
         deliveryFailureCount: failures,
         lastDeliveryError,
@@ -496,12 +565,21 @@ export class FollowUpAutopilot {
   /** #303: tells the CEO only what the thread record shows, with wall-clock times in the workspace zone. */
   private async escalate(
     thread: CeoFollowUpThread,
-    cause: { kind: 'nudges_exhausted' } | { kind: 'check_in_unanswered' } | { kind: 'repeated_misses'; misses: number },
+    cause: { kind: 'nudges_exhausted' } | { kind: 'check_in_unanswered' } | { kind: 'repeated_misses'; misses: number } | { kind: 'contract_overdue' },
     messages: ExecutiveMessages,
     settings: CeoExecutiveSettings,
     nowMs: number,
   ): Promise<void> {
     this.deps.store.updateFollowUpThreadState(thread.id, { state: 'escalated', nextNudgeAt: null }, nowMs);
+    const catalogCause: TaskEscalationCause = cause.kind;
+    this.deps.emitCatalog?.(mapTaskEscalated({
+      chatId: thread.chatId,
+      taskKey: thread.taskKey,
+      cause: catalogCause,
+      nudgeCount: thread.nudgeCount,
+      criticality: thread.contract?.criticality ?? null,
+      revision: thread.contract?.revision ?? null,
+    }));
     const today = zonedSlot(nowMs, settings.timeZone).dateKey;
     const clock = (ms: number) => {
       const slot = zonedSlot(ms, settings.timeZone);
@@ -515,14 +593,18 @@ export class FollowUpAutopilot {
       sentAt: clock(thread.createdAt),
       lastReplyAt: thread.lastEmployeeReplyAt === null ? null : clock(thread.lastEmployeeReplyAt),
       blocker: thread.blockerReason,
-      missedCommitment: cause.kind === 'nudges_exhausted' || thread.etaAt === null ? undefined : {
+      missedCommitment: cause.kind === 'nudges_exhausted' || cause.kind === 'contract_overdue' || thread.etaAt === null ? undefined : {
         eta: clock(thread.etaAt),
         misses: cause.kind === 'repeated_misses' ? cause.misses : thread.missedCommitments,
         checkInAt: cause.kind === 'check_in_unanswered' && thread.checkInSentAt !== null ? clock(thread.checkInSentAt) : undefined,
       },
       draftsOnly: settings.executionMode === 'approval',
     });
-    await this.deps.sendDirectMessage(thread.ceoChatId, brief, `escalation:${thread.chatId}:${thread.taskKey}`)
+    // #304 remainder: the brief names what "done" meant and by when, from the stored contract.
+    const briefWithContract = thread.contract
+      ? `${brief}\n${contractDigestFragment(thread.contract, settings.timeZone)}`
+      : brief;
+    await this.deps.sendDirectMessage(thread.ceoChatId, briefWithContract, `escalation:${thread.chatId}:${thread.taskKey}`)
       .catch((err: unknown) => logEvent('warn', 'executive_escalation_notify_failed', { error: describeError(err) }));
   }
 
@@ -675,9 +757,10 @@ export class FollowUpAutopilot {
     for (const t of completed) {
       const label = t.employeeName || t.chatId.replace(/@.*/, '');
       const summary = summaries.get(t.taskKey) ?? summaries.get(t.chatId);
+      const fragment = t.contract ? ` · ${contractDigestFragment(t.contract, settings.timeZone)}` : '';
       // #305 AC4: a completion nobody reviewed is labelled as such, never blended into reviewed work.
       const autoAccepted = this.deps.store.completionDecisionForThread(t.id)?.decision === 'auto_accepted';
-      done.push(`• ${label}: ${t.taskSummary}${summary ? ` · ${summary}` : ''}${autoAccepted ? ` · ${autoAcceptedDigestMark(settings.messageLocale)}` : ''}`);
+      done.push(`• ${label}: ${t.taskSummary}${fragment}${summary ? ` · ${summary}` : ''}${autoAccepted ? ` · ${autoAcceptedDigestMark(settings.messageLocale)}` : ''}`);
     }
     for (const t of rankedOpen) {
       const label = t.employeeName || t.chatId.replace(/@.*/, '');
@@ -687,7 +770,9 @@ export class FollowUpAutopilot {
       // #307: the line says which priority the work serves, so its place in the list is explained.
       const priority = priorityOf(t.priorityId);
       const goal = priority ? ` · 🎯 ${priority.title}` : '';
-      const latest = `${eta}${goal}${summary ? ` · ${summary}` : ''}`;
+      // #304 remainder: the line carries what "done" means and by when, from the stored contract.
+      const fragment = t.contract ? ` · ${contractDigestFragment(t.contract, settings.timeZone)}` : '';
+      const latest = `${eta}${goal}${fragment}${summary ? ` · ${summary}` : ''}`;
       if (t.state === 'awaiting_verification') {
         if (!t.completionClaimRef || t.ceoChatId !== `${settings.ceoPhone}@s.whatsapp.net`) continue;
         // #305: the digest shows how long the claim has waited, so staleness is visible daily.
