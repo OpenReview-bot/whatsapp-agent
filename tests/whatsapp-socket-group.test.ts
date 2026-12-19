@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import type { WAMessage } from '@whiskeysockets/baileys';
+import { FakeSocketEvents } from './fixtures/fake-socket-events';
+import { WhatsAppSocketClient, type WhatsAppSocketPort } from '../src/transport/whatsapp-socket';
+
+// #501 slice 1: the socket port gains optional group operations, following the
+// rejectCall precedent — a port without them fails honestly, a port with them
+// delegates and returns normalized metadata.
+
+interface FakeCreds {
+  registered: boolean;
+  me: { id: string };
+}
+
+const GROUP = '120363000000000001@g.us';
+const SELF = '201000000000@s.whatsapp.net';
+const CODE_A = 'AbCdEfGhIjKlMnOpQrStUv';
+const CODE_B = 'ZyXwVuTsRqPoNmLkJiHgFe';
+
+class FakeSocket implements WhatsAppSocketPort {
+  readonly ev = new FakeSocketEvents();
+  user = { id: '201000000000:5@s.whatsapp.net', lid: '88481234567890@lid', name: 'Test' };
+  readonly authState: WhatsAppSocketPort['authState'];
+  code: string | undefined = CODE_A;
+  readonly metadataRequests: string[] = [];
+
+  constructor(creds: FakeCreds, withGroupOps = true) {
+    this.authState = { creds };
+    if (!withGroupOps) {
+      Object.defineProperty(this, 'groupMetadata', { value: undefined });
+      Object.defineProperty(this, 'groupInviteCode', { value: undefined });
+      Object.defineProperty(this, 'groupRevokeInvite', { value: undefined });
+    }
+  }
+
+  async sendMessage(): Promise<WAMessage> { return { key: { id: 'out-1' } }; }
+  async requestPairingCode(): Promise<string> { return 'code'; }
+  async sendPresenceUpdate() {}
+  async end() {}
+
+  async groupMetadata(jid: string) {
+    this.metadataRequests.push(jid);
+    return {
+      id: jid,
+      subject: 'Shop team',
+      owner: SELF,
+      announce: false,
+      restrict: true,
+      size: 2,
+      participants: [
+        { id: SELF, admin: 'superadmin' as const },
+        { id: '201000000001@s.whatsapp.net', admin: null },
+      ],
+      inviteCode: this.code,
+    };
+  }
+
+  async groupInviteCode(): Promise<string | undefined> {
+    return this.code;
+  }
+
+  async groupRevokeInvite(): Promise<string | undefined> {
+    this.code = CODE_B;
+    return this.code;
+  }
+}
+
+const registeredCreds: FakeCreds = { registered: true, me: { id: '201000000000:5@s.whatsapp.net' } };
+
+function makeClient(withGroupOps = true) {
+  const sockets: FakeSocket[] = [];
+  const sessionDir = mkdtempSync(join(tmpdir(), 'wa-group-'));
+  const client = new WhatsAppSocketClient({
+    sessionDir,
+    socketFactory: () => {
+      const sock = new FakeSocket(registeredCreds, withGroupOps);
+      sockets.push(sock);
+      return sock;
+    },
+    authStateFactory: async () => ({
+      state: { creds: registeredCreds, keys: { get: async () => ({}) } },
+      saveCreds: async () => {},
+    }),
+    versionProvider: async () => ({ version: [2, 3000, 0] }),
+    reconnectDelays: { baseMs: 5, maxMs: 20 },
+  });
+  return { client, sockets, cleanup: () => rmSync(sessionDir, { recursive: true, force: true }) };
+}
+
+async function started(withGroupOps = true) {
+  const ctx = makeClient(withGroupOps);
+  await ctx.client.start();
+  const sock = ctx.sockets[0];
+  if (!sock) throw new Error('Expected socket');
+  await sock.ev.emit('connection.update', { connection: 'open' });
+  return { ...ctx, sock };
+}
+
+describe('Baileys group operations (#501)', () => {
+  it('returns normalized metadata with the self role resolved from the socket user', async () => {
+    const { client, cleanup } = await started();
+    try {
+      const metadata = await client.getGroupMetadata(GROUP);
+      expect(metadata.groupId).toBe(GROUP);
+      expect(metadata.subject).toBe('Shop team');
+      expect(metadata.selfRole).toBe('superadmin');
+      expect(metadata.inviteCode).toBe(CODE_A);
+      expect(client.getSelfJids()).toContain(SELF);
+    } finally {
+      await client.disconnect();
+      cleanup();
+    }
+  });
+
+  it('delegates invite get and revoke to the live socket', async () => {
+    const { client, cleanup } = await started();
+    try {
+      expect(await client.getGroupInviteCode(GROUP)).toBe(CODE_A);
+      expect(await client.revokeGroupInvite(GROUP)).toBe(CODE_B);
+      expect(await client.getGroupInviteCode(GROUP)).toBe(CODE_B);
+    } finally {
+      await client.disconnect();
+      cleanup();
+    }
+  });
+
+  it('fails honestly when the port leaves group operations out', async () => {
+    const { client, cleanup } = await started(false);
+    try {
+      expect(client.getGroupMetadata(GROUP)).rejects.toThrow(/not supported/);
+      expect(client.getGroupInviteCode(GROUP)).rejects.toThrow(/not supported/);
+      expect(client.revokeGroupInvite(GROUP)).rejects.toThrow(/not supported/);
+    } finally {
+      await client.disconnect();
+      cleanup();
+    }
+  });
+
+  it('rejects non-group ids before touching the socket', async () => {
+    const { client, sock, cleanup } = await started();
+    try {
+      expect(client.getGroupMetadata(SELF)).rejects.toThrow(/group/i);
+      expect(sock.metadataRequests).toHaveLength(0);
+    } finally {
+      await client.disconnect();
+      cleanup();
+    }
+  });
+});

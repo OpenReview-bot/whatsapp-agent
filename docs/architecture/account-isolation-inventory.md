@@ -13,9 +13,9 @@ and #215 (scoped admission and budgets).
 
 ## Verdict at baseline
 
-- Scopes inventoried: 28
+- Scopes inventoried: 29
 - Proven by negative test: 10
-- Blocking multiplexing (partial or unproven): 18
+- Blocking multiplexing (partial or unproven): 19
 
 Multiplexing (more than one WhatsApp account in one runtime) is **blocked**
 today: the session, credential, store, worker, and cache scopes below marked
@@ -55,6 +55,7 @@ whose denial is exercised by a test.
 | data-subject-exports | export | proven | medium | ready |
 | transport-health | store | partial | low | blocked |
 | auxiliary-stores | store | partial | medium | blocked |
+| group-store | store | partial | medium | blocked |
 
 ## Per-scope detail
 
@@ -252,6 +253,13 @@ whose denial is exercised by a test.
 - Owner: `src/domain/assistant-settings-store.ts`, `src/domain/call-log-store.ts`, `src/domain/experience-ledger.ts`, `src/domain/rsi-ledger.ts`, `src/domain/fable-patch-store.ts`, `src/domain/idempotency-receipts.ts`, `src/domain/webhook-archive.ts`, `src/domain/meta-template-lifecycle.ts`, `src/prompts/prompt-versions.ts`, `src/agent/quality-loop.ts`, `src/agent/task-switch-engine.ts`, `src/agent/tools.ts`, `src/ai/fast-decision/observation-store.ts`
 - Scope key today: Settings, call log, ledgers, receipts, archives, and prompt versions keyed by chat, brand, or singleton rows under the single account.
 - Migration risk: medium — Singleton settings and chat-keyed ledgers each need an account stamp or per-account instances; idempotency receipts must not dedupe across accounts.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### group-store
+
+- Owner: `src/domain/group-store.ts`
+- Scope key today: Group metadata snapshots and invite audit keyed by group JID inside the single process data directory; no account column.
+- Migration risk: medium — Group JIDs are account-relative (the same group seen from two numbers carries different self roles and invite generations); multiplexing needs an account key on group_metadata/group_invite_audit or one data directory per account.
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ## How to extend

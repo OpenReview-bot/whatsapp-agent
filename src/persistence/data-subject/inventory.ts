@@ -110,6 +110,15 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   call_log: { kind: 'contact', columns: cols('chat_id', 'caller_jid') },
   // #495: edit/delete audit rows hold the contact's superseded message text.
   message_edits: { kind: 'contact', columns: cols('chat_id', 'actor') },
+  // #501: a group snapshot is about its owner contact; member JIDs inside the
+  // roster JSON are scrubbed by the roster step in data-subject.ts.
+  group_metadata: { kind: 'contact', columns: cols('group_id', 'owner_jid') },
+  // #501: invite audit rows name the invite recipient and ride their group.
+  group_invite_audit: {
+    kind: 'contact',
+    columns: cols('target_chat_id'),
+    via: [{ parent: 'group_metadata', parentKey: 'group_id', columns: ['group_id'] }],
+  },
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
   inbound_job_clock: none('A single monotonic integer; no contact identifiers or messages'),
   webhook_archive_contacts: { kind: 'contact', columns: cols('chat_id') },

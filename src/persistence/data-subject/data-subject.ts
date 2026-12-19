@@ -321,9 +321,9 @@ function notebookRows(db: Database, table: string, entry: NotebookEntry): Notebo
   const present = columnNames(db, table);
   if (!present.has(entry.textColumn) || !present.has(entry.typeColumn)) return [];
   return db
-    .query<{ rowid: number; text: unknown }, [string]>(`SELECT rowid, "${entry.textColumn}" AS text FROM "${table}" WHERE "${entry.typeColumn}" = ?`)
+    .query<{ rid: number; text: unknown }, [string]>(`SELECT rowid AS rid, "${entry.textColumn}" AS text FROM "${table}" WHERE "${entry.typeColumn}" = ?`)
     .all(entry.type)
-    .flatMap((row) => (typeof row.text === 'string' ? [{ rowid: row.rowid, text: row.text }] : []));
+    .flatMap((row) => (typeof row.text === 'string' ? [{ rowid: row.rid, text: row.text }] : []));
 }
 
 /** What one data file holds about the contact, found before anything changes. */
@@ -333,20 +333,60 @@ interface FilePlan {
   readonly tables: { readonly table: string; readonly entry: TableEntry; readonly rowids: number[] }[];
   readonly notebooks: { readonly table: string; readonly entry: NotebookEntry; readonly rows: NotebookRow[] }[];
   readonly cleared: { readonly table: string; readonly columns: readonly string[]; readonly rowids: number[] }[];
+  /** #501: group_metadata rows whose roster JSON names the contact; scrubbed, not deleted. */
+  readonly rosters: { readonly rowid: number; readonly removed: string[]; readonly scrubbed: string }[];
+}
+
+/** Roster entries naming the contact: exact key, or the phone user part of a JID. */
+function rosterRemovals(participantsJson: string, keySet: ReadonlySet<string>, digits: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(participantsJson);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const removed: string[] = [];
+  for (const entry of parsed) {
+    if (entry === null || typeof entry !== 'object') continue;
+    const jid = Reflect.get(entry, 'jid');
+    if (typeof jid !== 'string') continue;
+    const userPart = jid.split('@')[0]?.split(':')[0];
+    if (keySet.has(jid) || userPart === digits) removed.push(jid);
+  }
+  return removed;
+}
+
+function scrubRoster(participantsJson: string, keySet: ReadonlySet<string>, digits: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(participantsJson);
+  } catch {
+    return participantsJson;
+  }
+  if (!Array.isArray(parsed)) return participantsJson;
+  const removed = new Set(rosterRemovals(participantsJson, keySet, digits));
+  return JSON.stringify(parsed.filter((entry) => {
+    if (entry === null || typeof entry !== 'object') return true;
+    const jid = Reflect.get(entry, 'jid');
+    return typeof jid !== 'string' || !removed.has(jid);
+  }));
 }
 
 function selectRowids(db: Database, table: string, match: Match): number[] {
   return db
-    .query<{ rowid: number }, string[]>(`SELECT rowid FROM "${table}" WHERE ${match.sql}`)
+    // Aliased: an INTEGER PRIMARY KEY table reports its rowid under the PK
+    // column's name, which would silently turn every rowid undefined (#501).
+    .query<{ rid: number }, string[]>(`SELECT rowid AS rid FROM "${table}" WHERE ${match.sql}`)
     .all(...match.values)
-    .map((row) => row.rowid);
+    .map((row) => row.rid);
 }
 
 /** Finds what one data file holds about the contact, on a connection the caller opened. */
 function planFile(db: Database, file: DataFileHandle, contact: ContactKeys, keySet: ReadonlySet<string>, keep: readonly string[] = []): FilePlan {
   const names = tableNames(db);
   const present = new Set(names);
-  const plan: FilePlan = { file, unclassified: [], tables: [], notebooks: [], cleared: [] };
+  const plan: FilePlan = { file, unclassified: [], tables: [], notebooks: [], cleared: [], rosters: [] };
   for (const table of names) {
     const entry = inventoryEntry(table);
     if (!entry) {
@@ -366,6 +406,21 @@ function planFile(db: Database, file: DataFileHandle, contact: ContactKeys, keyS
     if (shared && entry.kind === 'contact' && entry.neighbors) {
       const sharedRows = selectRowids(db, table, shared);
       if (sharedRows.length > 0) plan.cleared.push({ table, columns: entry.neighbors.clearWhenShared, rowids: sharedRows });
+    }
+    // #501: a group roster is shared state — the contact's entries come out,
+    // the group snapshot stays. Rows already matched for deletion are skipped.
+    if (table === 'group_metadata' && columnNames(db, table).has('participants_json')) {
+      const deleted = new Set(plan.tables.filter((planned) => planned.table === table).flatMap((planned) => planned.rowids));
+      const rows = db.query<{ rid: number; participants_json: string }, []>(
+        'SELECT rowid AS rid, participants_json FROM "group_metadata"',
+      ).all();
+      for (const row of rows) {
+        if (deleted.has(row.rid)) continue;
+        const removed = rosterRemovals(row.participants_json, keySet, contact.digits);
+        if (removed.length > 0) {
+          plan.rosters.push({ rowid: row.rid, removed, scrubbed: scrubRoster(row.participants_json, keySet, contact.digits) });
+        }
+      }
     }
   }
   return plan;
@@ -428,6 +483,13 @@ function exportShared(options: { dataDir: string; phone: string; now?: number })
       unclassified.push(...plan.unclassified);
       const byTable: Record<string, ExportedRow[]> = {};
       for (const { table, rowids } of plan.tables) byTable[table] = rowsByRowid(db, table, rowids);
+      // #501: group snapshots whose roster names the contact are part of the export.
+      if (plan.rosters.length > 0) {
+        const already = new Set((byTable.group_metadata ?? []).map((row) => row.group_id));
+        const rosterRows = rowsByRowid(db, 'group_metadata', plan.rosters.map((roster) => roster.rowid))
+          .filter((row) => !already.has(row.group_id));
+        byTable.group_metadata = [...(byTable.group_metadata ?? []), ...rosterRows];
+      }
       if (Object.keys(byTable).length > 0) tables[file.name] = byTable;
       const sharedByTable: Record<string, ExportedRow[]> = {};
       for (const { table, columns, rowids } of plan.cleared) sharedByTable[table] = columnsByRowid(db, table, columns, rowids);
@@ -627,6 +689,12 @@ function applyPlan(plan: FilePlan, keySet: ReadonlySet<string>, marker: string, 
           db.query(`UPDATE "${table}" SET "${entry.textColumn}" = ? WHERE rowid = ?`).run(scrubNotebook(row.text, keySet).text, row.rowid);
         }
         tally.notebooks += rows.length;
+      }
+      // #501: take the contact out of group rosters; the snapshot itself stays.
+      for (const { rowid, scrubbed } of plan.rosters) {
+        const updated = db.query('UPDATE "group_metadata" SET participants_json = ? WHERE rowid = ?')
+          .run(scrubbed, rowid);
+        if (updated.changes > 0) add(tally.cleared, `${plan.file.name}/group_metadata`, 1);
       }
     }).immediate();
   } finally {

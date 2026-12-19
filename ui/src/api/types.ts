@@ -437,6 +437,26 @@ export interface CallRecord {
   fallbackAt?: number;
 }
 
+/** #501 slice 1: durable group snapshot as the cockpit reads it (invite code never rides this shape). */
+export interface GroupMetadataDto {
+  groupId: string;
+  subject: string;
+  description?: string;
+  ownerJid?: string;
+  announce: boolean;
+  restrict: boolean;
+  memberAddMode: boolean;
+  joinApprovalMode: boolean;
+  ephemeralDuration?: number;
+  participantCount: number;
+  participants: Array<{ jid: string; role: 'superadmin' | 'admin' | 'member' }>;
+  selfRole: 'superadmin' | 'admin' | 'member' | 'not_participant';
+  inviteGeneration: number;
+  inviteUpdatedAt?: number;
+  fetchedAt: number;
+  updatedAt: number;
+}
+
 export interface ModeratorPersona {
   name: string;
   language: string;

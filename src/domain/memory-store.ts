@@ -587,6 +587,11 @@ export class MemoryStore {
     return this.sqlite.getCallLogStore();
   }
 
+  /** #501: durable group metadata + invite lifecycle store. */
+  getGroupStore() {
+    return this.sqlite.getGroupStore();
+  }
+
   /**
    * #500: persists a call timeline entry. Unlike addMessage this skips entity
    * pre-resolution (a call marker is not customer text to mine) and tracks the

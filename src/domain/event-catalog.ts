@@ -239,6 +239,28 @@ export const EVENT_CATALOG = [
     sample: { chatId: '201001234567@s.whatsapp.net', callId: 'call-sample', isVideo: false },
   },
   {
+    name: 'group.metadata_changed', version: 1, sources: ['baileys'],
+    description: 'A group metadata refresh found drift against the stored snapshot (subject, settings, roster, self role). The invite code itself is never event data.',
+    fields: [
+      chat,
+      { name: 'changedFields', type: 'array', required: true },
+      { name: 'subject', type: 'string' },
+      { name: 'participantCount', type: 'number' },
+      { name: 'selfRole', type: 'string', values: ['superadmin', 'admin', 'member', 'not_participant'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', changedFields: ['subject'], subject: 'Shop team', participantCount: 12, selfRole: 'admin' },
+  },
+  {
+    name: 'group.invite_revoked', version: 1, sources: ['baileys'],
+    description: 'A group invite link was revoked and rotated; the previous link no longer admits anyone. Carries the new invite generation, never the code.',
+    fields: [
+      chat,
+      { name: 'inviteGeneration', type: 'number', required: true },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', inviteGeneration: 2, actor: 'owner' },
+  },
+  {
     name: 'deal.at_risk', version: 1, sources: ['crm'],
     description: 'A sales deal crossed the owner radar-alert threshold and an executive alert was raised, reminded or escalated. Metadata only: stage, severity band, score and risk codes — never customer text.',
     fields: [
@@ -330,7 +352,7 @@ export function catalogSampleData(name: CatalogEventName): Record<string, unknow
   return { ...catalogEntry(name).sample };
 }
 
-const SECRET_KEY = /token|secret|passw|authorization|api[-_]?key|qrdataurl|pairingcode|appsecret|credential/i;
+const SECRET_KEY = /token|secret|passw|authorization|api[-_]?key|qrdataurl|pairingcode|appsecret|credential|invite[-_]?code/i;
 
 function sanitizeValue(value: unknown, depth: number): unknown {
   if (depth > 4) return undefined;
@@ -728,6 +750,46 @@ export function mapMetaTemplateEvent(event: MetaTemplateLike, normalizedStatus?:
       ...(event.providerStatus ? { providerStatus: event.providerStatus } : {}),
       ...(normalizedStatus ? { status: normalizedStatus } : {}),
       ...(event.providerTemplateId ? { providerTemplateId: event.providerTemplateId } : {}),
+    },
+  };
+}
+
+export interface GroupMetadataChangedLike {
+  groupId: string;
+  changedFields: readonly string[];
+  subject?: string;
+  participantCount?: number;
+  selfRole?: string;
+}
+
+/** #501: group drift carries field names and counts only — never roster JIDs or the invite code. */
+export function mapGroupMetadataChanged(input: GroupMetadataChangedLike): CatalogEmission {
+  return {
+    event: 'group.metadata_changed',
+    data: {
+      chatId: input.groupId,
+      changedFields: [...input.changedFields],
+      ...(input.subject !== undefined ? { subject: input.subject } : {}),
+      ...(input.participantCount !== undefined ? { participantCount: input.participantCount } : {}),
+      ...(input.selfRole !== undefined ? { selfRole: input.selfRole } : {}),
+    },
+  };
+}
+
+export interface GroupInviteRevokedLike {
+  groupId: string;
+  inviteGeneration: number;
+  actor: 'owner' | 'external';
+}
+
+/** #501: a rotation announces the generation, never the code that died or replaced it. */
+export function mapGroupInviteRevoked(input: GroupInviteRevokedLike): CatalogEmission {
+  return {
+    event: 'group.invite_revoked',
+    data: {
+      chatId: input.groupId,
+      inviteGeneration: input.inviteGeneration,
+      actor: input.actor,
     },
   };
 }

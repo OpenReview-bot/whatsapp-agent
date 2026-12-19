@@ -44,6 +44,7 @@ import {
   type SenderLookup
 } from './message-rendering';
 import type { ChatMessage } from '../domain/types';
+import { GroupAdminService, type GroupTransportPort } from '../agent/group-admin-service';
 
 const requiredString = (value: unknown, field: string): string => {
   if (typeof value !== 'string') throw new Error(field + ' must be a string');
@@ -156,8 +157,37 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   });
   // #246: tools get the connection only; every send goes through getDelivery and the ledger.
   const connection = deps.whatsappClient;
+  // #501: group admin composes here when the transport carries group
+  // operations (Baileys); a transport without them leaves the tools to fail
+  // honestly as unconfigured. The main runtime passes its own service so
+  // catalog emission keeps SSE parity.
+  const groupTransport: GroupTransportPort | undefined =
+    connection.getGroupMetadata && connection.getGroupInviteCode && connection.revokeGroupInvite
+      ? {
+          getGroupMetadata: connection.getGroupMetadata.bind(connection),
+          getGroupInviteCode: connection.getGroupInviteCode.bind(connection),
+          revokeGroupInvite: connection.revokeGroupInvite.bind(connection),
+        }
+      : undefined;
+  const groupAdmin = deps.groupAdmin ?? (groupTransport
+    ? new GroupAdminService({
+        transport: groupTransport,
+        store: deps.memoryStore.getGroupStore(),
+        sendInviteText: (input) => getDelivery().sendText(input),
+        isOptedOut: (chatId) => deps.memoryStore.getBroadcastStore().isOptedOut(chatId),
+        policyRevision: () => deps.moderatorAgent.getPolicy().version,
+        emitCatalog: (emission) => {
+          try {
+            deps.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source: 'baileys' });
+          } catch (error) {
+            logEvent('warn', 'group_catalog_emit_failed', { event: emission.event, error: describeErrorDetail(error) });
+          }
+        },
+      })
+    : undefined);
   const toolCtx: McpToolContext = {
     ...deps,
+    ...(groupAdmin ? { groupAdmin } : {}),
     whatsappClient: {
       getState: () => connection.getState(),
       canonicalizeJid: connection.canonicalizeJid?.bind(connection),

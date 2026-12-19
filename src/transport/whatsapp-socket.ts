@@ -30,6 +30,12 @@ import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
 import { canonicalizeParticipantJid, samePhoneIdentity } from '../crm/phone';
 import { callerPnJid, normalizeCallEvent, type NormalizedCallEvent } from './call-events';
 import {
+  normalizeGroupMetadata,
+  requireGroupJid,
+  stripDevice,
+  type GroupMetadataSnapshot,
+} from './group-admin';
+import {
   createEgressProxyAgent,
   egressProxyFetchOptions,
   egressProxyStatus,
@@ -155,6 +161,10 @@ export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpd
   readMessages?: (keys: Array<{ remoteJid: string; id: string; fromMe?: boolean }>) => Promise<void>;
   /** #500: optional like readMessages; rejectCall fails honestly when a port leaves it out. */
   rejectCall?: (callId: string, callFrom: string) => Promise<void>;
+  /** #501: optional like rejectCall; group operations fail honestly when a port leaves them out. */
+  groupMetadata?: (jid: string) => Promise<unknown>;
+  groupInviteCode?: (jid: string) => Promise<string | undefined>;
+  groupRevokeInvite?: (jid: string) => Promise<string | undefined>;
   ev: Pick<WASocket['ev'], 'on' | 'removeAllListeners'>;
   authState: { creds: Pick<AuthenticationState['creds'], 'registered'> };
   user?: Pick<NonNullable<WASocket['user']>, 'id' | 'lid' | 'name'>;
@@ -1570,6 +1580,62 @@ export class WhatsAppSocketClient {
       throw new Error('Call rejection is not supported by this socket');
     }
     await socketAtEntry.rejectCall(callId, callFrom);
+  }
+
+  /** #501: the account's own identities (phone + LID), device-stripped. */
+  getSelfJids(): string[] {
+    const user = this.sock?.user;
+    const jids: string[] = [];
+    if (user?.id) jids.push(stripDevice(user.id));
+    if (user?.lid) jids.push(stripDevice(user.lid));
+    return jids;
+  }
+
+  /**
+   * #501: fetch and normalize one group's metadata. The response must name
+   * the requested group; a mismatched payload is refused rather than stored
+   * under the wrong group.
+   */
+  async getGroupMetadata(groupId: string): Promise<GroupMetadataSnapshot> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupMetadata) {
+      throw new Error('Group metadata is not supported by this socket');
+    }
+    const targetJid = this.transportJids.get(validGroupId) || validGroupId;
+    const raw = await socketAtEntry.groupMetadata(targetJid);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+    const snapshot = normalizeGroupMetadata(raw, this.getSelfJids(), Date.now());
+    if (snapshot.groupId !== validGroupId) {
+      throw new Error('Group metadata response did not match the requested group');
+    }
+    return snapshot;
+  }
+
+  /** #501: the group's current invite code, when the transport exposes one. */
+  async getGroupInviteCode(groupId: string): Promise<string | undefined> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupInviteCode) {
+      throw new Error('Group invite codes are not supported by this socket');
+    }
+    const targetJid = this.transportJids.get(validGroupId) || validGroupId;
+    const code = await socketAtEntry.groupInviteCode(targetJid);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+    return code;
+  }
+
+  /** #501: revoke the group's invite link; Baileys returns the rotated code. */
+  async revokeGroupInvite(groupId: string): Promise<string | undefined> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupRevokeInvite) {
+      throw new Error('Group invite revocation is not supported by this socket');
+    }
+    const targetJid = this.transportJids.get(validGroupId) || validGroupId;
+    const code = await socketAtEntry.groupRevokeInvite(targetJid);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+    return code;
   }
 
   async markRead(chatId: string, messageId: string): Promise<boolean> {

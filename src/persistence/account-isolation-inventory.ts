@@ -348,4 +348,14 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     proof: 'partial',
     negativeTest: null,
   },
+  {
+    id: 'group-store',
+    category: 'store',
+    ownerPaths: ['src/domain/group-store.ts'],
+    scopeKey: 'Group metadata snapshots and invite audit keyed by group JID inside the single process data directory; no account column.',
+    migrationRisk: 'medium',
+    migrationNote: 'Group JIDs are account-relative (the same group seen from two numbers carries different self roles and invite generations); multiplexing needs an account key on group_metadata/group_invite_audit or one data directory per account.',
+    proof: 'partial',
+    negativeTest: null,
+  },
 ];

@@ -5,6 +5,8 @@ import { secureHeaders } from 'hono/secure-headers';
 import { createHash } from 'node:crypto';
 import { decodeAssistantSettings, isVoiceProfile } from '../domain/assistant-settings';
 import { CALL_STATUSES } from '../domain/call-log-store';
+import { GroupAdminError, type GroupAdminService } from '../agent/group-admin-service';
+import type { GroupRecord } from '../domain/group-store';
 import { unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -108,6 +110,30 @@ import { RetentionScheduler, type RetentionSweepReport } from '../persistence/re
 import type { ResolvedRetentionPolicy } from '../persistence/retention-policy';
 import { registerFablePatchRoutes } from './fable-patch-routes';
 import type { FablePatchConfig, FablePatchDocument } from '../domain/fable-patch';
+
+// #501 slice 1: group route helpers. The invite code is a bearer credential:
+// metadata and list responses omit it; only the invite endpoints return it,
+// to the authenticated owner surface.
+function publicGroup(record: GroupRecord) {
+  const { inviteCode: _inviteCode, ...group } = record;
+  return group;
+}
+
+function groupError(c: Context, error: unknown) {
+  if (error instanceof GroupAdminError) {
+    const status = error.code === 'invalid_group' || error.code === 'invalid_recipient' ? 400
+      : error.code === 'not_admin' || error.code === 'not_participant' ? 403
+      : error.code === 'recipient_opted_out' ? 409
+      : 502;
+    return c.json({ error: error.message, code: error.code }, status);
+  }
+  logEvent('warn', 'group_admin_route_failed', { error: describeErrorDetail(error) });
+  return c.json({ error: 'Group operation failed' }, 500);
+}
+
+function groupAdminUnavailable(c: Context) {
+  return c.json({ error: 'Group administration is not available on this transport (Baileys group operations required)' }, 501);
+}
 
 function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -252,6 +278,8 @@ export interface ApiDependencies {
   rsiOrchestrator?: RsiCycleOrchestrator;
   jepaWorldModel?: JepaWorldModel;
   sendIntents?: SendIntentService;
+  /** #501: group metadata + invite lifecycle; absent on Meta Cloud (no group admin there). */
+  groupAdmin?: GroupAdminService;
   diagnostics?: DiagnosticsCore;
   transportMode?: 'baileys' | 'meta-cloud';
   webhookReplay?: WebhookReplayService;
@@ -1196,6 +1224,93 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!call) return c.json({ error: 'Call not found' }, 404);
     c.header('Cache-Control', 'no-store');
     return c.json({ call });
+  });
+
+  // #501 slice 1: group metadata + invite lifecycle (helpers at module scope).
+
+  app.get('/api/groups', (c) => {
+    const limitParam = c.req.query('limit');
+    const limit = limitParam === undefined ? 50 : Number(limitParam);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      return c.json({ error: 'limit must be an integer between 1 and 200' }, 400);
+    }
+    const offsetParam = c.req.query('offset');
+    const offset = offsetParam === undefined ? 0 : Number(offsetParam);
+    if (!Number.isInteger(offset) || offset < 0) {
+      return c.json({ error: 'offset must be a non-negative integer' }, 400);
+    }
+    const { groups, total } = deps.memoryStore.getGroupStore().list({ limit, offset });
+    c.header('Cache-Control', 'no-store');
+    return c.json({ groups: groups.map(publicGroup), total, limit, offset });
+  });
+
+  app.get('/api/groups/:groupId/metadata', async (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    try {
+      const { record, refreshed, changedFields } = await groupAdmin.getMetadata(
+        c.req.param('groupId'),
+        { refresh: c.req.query('refresh') === '1' },
+      );
+      c.header('Cache-Control', 'no-store');
+      return c.json({ group: publicGroup(record), refreshed, changedFields });
+    } catch (error) {
+      return groupError(c, error);
+    }
+  });
+
+  app.get('/api/groups/:groupId/invite', async (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    try {
+      const invite = await groupAdmin.getInvite(c.req.param('groupId'), 'ui');
+      c.header('Cache-Control', 'no-store');
+      return c.json(invite);
+    } catch (error) {
+      return groupError(c, error);
+    }
+  });
+
+  app.post('/api/groups/:groupId/invite/revoke', async (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    try {
+      const invite = await groupAdmin.revokeInvite(c.req.param('groupId'), 'ui');
+      c.header('Cache-Control', 'no-store');
+      return c.json(invite);
+    } catch (error) {
+      return groupError(c, error);
+    }
+  });
+
+  app.post('/api/groups/:groupId/invite/send', async (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    const { tooLarge, body } = await readFunnelJson(c, 16_384);
+    if (tooLarge) return c.json({ error: 'Request body too large' }, 413);
+    if (!body || typeof body.chatId !== 'string') {
+      return c.json({ error: 'chatId is required' }, 400);
+    }
+    const message = typeof body.message === 'string' ? body.message : undefined;
+    const locale = body.locale === 'ar' || body.locale === 'en' ? body.locale : undefined;
+    if (body.locale !== undefined && locale === undefined) {
+      return c.json({ error: 'locale must be ar or en' }, 400);
+    }
+    try {
+      let chatId = body.chatId;
+      if (deps.whatsappClient?.canonicalizeJid) {
+        chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+      }
+      const result = await groupAdmin.sendInvite(c.req.param('groupId'), chatId, {
+        source: 'ui',
+        ...(message !== undefined ? { message } : {}),
+        ...(locale !== undefined ? { locale } : {}),
+      });
+      c.header('Cache-Control', 'no-store');
+      return c.json(result);
+    } catch (error) {
+      return groupError(c, error);
+    }
   });
 
   app.get('/api/predictive/scores', (c) => {
@@ -2981,6 +3096,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     voiceDesignPlanner: deps.voiceDesignPlanner,
     funnelEngine,
     sendIntents: delivery,
+    groupAdmin: deps.groupAdmin,
     mcpClientManager: deps.mcpClientManager,
     usageLedger,
     trafficRadar,

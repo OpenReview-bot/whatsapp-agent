@@ -461,6 +461,17 @@ export const responseContracts = {
     hasMore: optional(boolean),
     sortBy: optional(oneOf('last_active', 'name', 'unread')),
   }),
+  groupMetadata: fields({
+    group: fields({
+      groupId: string, subject: string, description: optionalString, ownerJid: optionalString,
+      announce: boolean, restrict: boolean, memberAddMode: boolean, joinApprovalMode: boolean,
+      ephemeralDuration: optionalNumber, participantCount: number,
+      participants: array(fields({ jid: string, role: oneOf('superadmin', 'admin', 'member') })),
+      selfRole: oneOf('superadmin', 'admin', 'member', 'not_participant'),
+      inviteGeneration: number, inviteUpdatedAt: optionalNumber, fetchedAt: number, updatedAt: number,
+    }),
+    refreshed: boolean, changedFields: strings,
+  }),
   calls: fields({
     calls: array(fields({
       callId: string, chatId: string, callerJid: string, direction: oneOf('inbound'),
