@@ -8,6 +8,7 @@ import {
   requiredString,
 } from '../tool-registry';
 import { recordDraftDecision } from '../../agent/team-coordinator/executive/owner-preferences';
+import { contactRetrievalFor } from './contact-retrieval';
 
 export const chatsExtendedTools: McpToolDefinition[] = [
   {
@@ -102,7 +103,7 @@ export const chatsExtendedTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_get_contact_dossier',
-    description: 'Retrieve the structured contact dossier (name, stage, facts, commitments).',
+    description: 'Retrieve the structured contact dossier (name, stage, facts, commitments) plus #582 contact activity: verified aliases, group chats the contact sent in, and their last interaction across all chats.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: {
@@ -122,7 +123,13 @@ export const chatsExtendedTools: McpToolDefinition[] = [
         commitments: [],
         updatedAt: Date.now(),
       };
-      return { dossier };
+      const activity = await contactRetrievalFor(ctx).getContactActivity(chatId);
+      return {
+        dossier,
+        aliases: activity?.contact.aliases ?? [chatId],
+        groupActivity: activity?.groupActivity ?? [],
+        lastInteraction: activity?.lastInteraction ?? null,
+      };
     },
   },
   {

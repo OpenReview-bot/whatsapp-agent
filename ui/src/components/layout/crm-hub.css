@@ -77,6 +77,8 @@
 .crm-page .crm-error { background: var(--fy-rose-bg); color: var(--fy-danger-text); border: 1px solid var(--fy-danger-border); border-radius: 6px; }
 .crm-record { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 16px; }
 .crm-record + .crm-record { border-block-start: 1px solid var(--border-subtle); }
+.crm-activity { border-block-start: 1px solid var(--border-subtle); padding: 4px 16px 12px; display: grid; gap: 8px; }
+.crm-contact-name .crm-button { margin-block-start: 6px; }
 .crm-record-text { flex: 1 1 220px; min-width: 0; }
 .crm-record-text > strong { margin-inline-end: 8px; }
 .crm-record-text > p { margin-block: 6px; white-space: pre-wrap; }

@@ -20,6 +20,7 @@ import type { AiTrafficRadar } from '../server/ai-traffic-radar';
 import type { SSEBroadcaster } from '../server/sse';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { McpClientManager } from './client-manager';
+import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import { isRecord } from './records';
 
 export type McpToolTransport = Pick<WhatsAppSocketClient, 'getState' | 'sendMessage' | 'sendReaction'>
@@ -53,6 +54,9 @@ export interface McpToolContext {
   diagnostics?: DiagnosticsCore;
   sse?: Pick<SSEBroadcaster, 'broadcast'>;
   transportMode?: 'baileys' | 'meta-cloud';
+  /** #582: verified identity components for contact retrieval; meta-cloud runtimes only. */
+  contactDirectory?: Pick<ContactIdentityDirectory, 'componentAliases' | 'resolve'>;
+  brandId?: string;
   runtimeProfile?: string;
   capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;
   dataDir?: string;

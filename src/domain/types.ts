@@ -715,3 +715,20 @@ export interface ContactDossier {
   notes?: string;
   updatedAt: number;
 }
+
+/** #582: one chat's stored inbound activity for a set of sender JIDs. */
+export interface SenderChatActivity {
+  chatId: string;
+  messageCount: number;
+  lastMessageId: string;
+  lastMessageAt: number;
+  lastText: string;
+  lastSenderName?: string;
+}
+
+/** #582: push-name evidence for one sender JID, from stored messages only. */
+export interface SenderNameEvidence {
+  sender: string;
+  senderName: string;
+  lastMessageAt: number;
+}

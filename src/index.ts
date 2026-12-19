@@ -1916,6 +1916,8 @@ export async function createFableWhatsAppAgent(options: {
     proactiveIntelligenceStore,
     ownerAgenda,
     ownerIdentityReview: brandId && recipientDirectory ? { brandId, directory: recipientDirectory } : undefined,
+    contactDirectory: recipientDirectory,
+    brandId,
     ownerAttributionReport: captureAttribution && brandId && attributionStore ? {
       brandId,
       ledger: () => attributionStore.listConversions(brandId, 100),

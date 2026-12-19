@@ -29,6 +29,12 @@ void test('automation action rejects unknown stages and blank values rather than
   assert.deepEqual(crmHelpers.buildAutomationAction('send_text', ' Hello '), {type:'send_text',text:'Hello'});
 });
 
+void test('#582 contact group activity stays collapsed until a contact row is expanded', () => {
+  const html = render('en');
+  assert.doesNotMatch(html, /crm-activity/);
+  assert.doesNotMatch(html, /Last interaction:/);
+});
+
 const { IdentityReviewPanel } = await vite.ssrLoadModule('/src/components/IdentityReviewPanel.tsx');
 
 void test('possible duplicates are collapsed by default and opening the view is explicitly read-only', () => {

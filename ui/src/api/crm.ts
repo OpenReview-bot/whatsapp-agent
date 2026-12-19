@@ -118,6 +118,36 @@ export interface WebhookDeliveryDto {
   lastError?: string;
 }
 
+/** #582: one chat involving a contact (direct or a group they sent in). */
+export interface ContactChatDto {
+  chatId: string;
+  name: string;
+  isGroup: boolean;
+  unreadCount: number;
+  conversationStatus?: string;
+  contactMessageCount: number;
+  lastContactMessageAt?: number;
+  lastMessage?: {
+    messageId: string;
+    text: string;
+    timestamp: number;
+    direction: 'inbound' | 'outbound';
+    textProvenance: 'customer' | 'owner';
+  };
+}
+
+/** #582: the most recent message involving a contact, either direction. */
+export interface LastInteractionDto {
+  messageId: string;
+  chatId: string;
+  chatName: string;
+  isGroup: boolean;
+  timestamp: number;
+  direction: 'inbound' | 'outbound';
+  text: string;
+  textProvenance: 'customer' | 'owner';
+}
+
 export interface CrmOverviewDto {
   totalContacts: number;
   stageCounts: Record<ContactStage, number>;
@@ -241,6 +271,21 @@ export const crmApi = {
       (v): v is { contacts: CrmContactDto[] } => hasArrayProp(v, 'contacts'),
     );
   },
+
+  getContactChats: (chatId: string) =>
+    crmJson(
+      `/api/crm/contacts/${encodeURIComponent(chatId)}/chats`,
+      (v): v is { ok: true; chats: ContactChatDto[]; nextCursor: string | null } =>
+        record(v) && v.ok === true && Array.isArray(v.chats) &&
+        (v.nextCursor === null || typeof v.nextCursor === 'string'),
+    ),
+
+  getLastInteraction: (chatId: string) =>
+    crmJson(
+      `/api/crm/contacts/${encodeURIComponent(chatId)}/last-interaction`,
+      (v): v is { ok: true; interaction: LastInteractionDto | null } =>
+        record(v) && v.ok === true && (v.interaction === null || record(v.interaction)),
+    ),
 
   updateContactStage: (chatId: string, stage: ContactStage) =>
     crmJson(

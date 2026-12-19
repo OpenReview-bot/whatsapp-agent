@@ -30,10 +30,10 @@ async function hasTable(db: PGlite, name: string): Promise<boolean> {
 describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
   const table = hasTable;
 
-  test('migrations apply 001 to 010, are idempotent, and refuse a newer schema', async () => {
+  test('migrations apply 001 to 011, are idempotent, and refuse a newer schema', async () => {
     const db = new PGlite();
     const first = await migratePostgres(pgClient(db));
-    expect(first).toEqual({ applied: true, version: 11 });
+    expect(first).toEqual({ applied: true, version: 12 });
     expect(await table(db, 'schema_migrations')).toBe(true);
     expect(await table(db, 'knowledge_chunks')).toBe(true);
     expect(await table(db, 'learning_states')).toBe(true);
@@ -55,6 +55,10 @@ describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
     );
     expect(lifecycleColumns.rows.map((row) => row.column_name)).toContain('conversation_status');
     expect(lifecycleColumns.rows.map((row) => row.column_name)).toContain('first_response_at');
+    const senderIndex = await db.query<{ indexname: string }>(
+      "SELECT indexname FROM pg_indexes WHERE schemaname = 'wa_agent' AND tablename = 'messages'",
+    );
+    expect(senderIndex.rows.map((row) => row.indexname)).toContain('idx_wa_messages_sender_time');
     expect((await migratePostgres(pgClient(db))).applied).toBe(false);
     await db.query('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES (99, 1)');
     const error: unknown = await migratePostgres(pgClient(db)).catch((cause: unknown) => cause);
@@ -73,7 +77,7 @@ describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
       expect(await table(db, 'webhook_archive')).toBe(true);
       expect(await table(db, 'idempotency_receipts')).toBe(version === 4);
       expect(await table(db, 'transport_health')).toBe(false);
-      expect(await migratePostgres(pgClient(db))).toEqual({ applied: true, version: 11 });
+      expect(await migratePostgres(pgClient(db))).toEqual({ applied: true, version: 12 });
       expect(await table(db, 'webhook_archive')).toBe(true);
       expect(await table(db, 'webhook_archive_contacts')).toBe(true);
       expect(await table(db, 'idempotency_receipts')).toBe(true);
@@ -93,7 +97,7 @@ describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
         ALTER TABLE wa_agent.chats DROP COLUMN conversation_status;
         DELETE FROM wa_agent.schema_migrations WHERE version = 6;
         INSERT INTO wa_agent.chats (id, brand_id, name) VALUES ('old', 'test', 'Before migration');`);
-      expect(await migratePostgres(pgClient(db))).toEqual({ applied: true, version: 11 });
+      expect(await migratePostgres(pgClient(db))).toEqual({ applied: true, version: 12 });
       const result = await db.query("SELECT name, conversation_status FROM wa_agent.chats WHERE id = 'old'");
       expect(result.rows).toEqual([{ name: 'Before migration', conversation_status: 'open' }]);
       expect(await table(db, 'transport_health')).toBe(true);

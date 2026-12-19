@@ -34,7 +34,9 @@ import type {
   ConversationFold,
   ChatSummary,
   ContactDossier,
-  ContactStage
+  ContactStage,
+  SenderChatActivity,
+  SenderNameEvidence
 , DecisionRuleTrace } from './types';
 import type { AssignConversationResult, SetConversationStatusResult } from './db';
 import { DATA_DIRECTORIES, DATA_FILES } from '../persistence/sqlite/data-files';
@@ -138,6 +140,22 @@ export class MemoryStore {
   /** #578: rebuilds the message search index from stored messages. */
   rebuildMessageSearchIndex(): number {
     return this.sqlite.rebuildMessageSearchIndex();
+  }
+
+  // --- Sender-indexed retrieval (#582) ---
+  listSenderChatActivity(senders: readonly string[]): SenderChatActivity[] {
+    return this.sqlite.listSenderChatActivity(senders);
+  }
+
+  getLatestMessageForContact(
+    senders: readonly string[],
+    directChatIds: readonly string[],
+  ): ChatMessage | undefined {
+    return this.sqlite.getLatestMessageForContact(senders, directChatIds);
+  }
+
+  listSenderNames(limit = 2000): SenderNameEvidence[] {
+    return this.sqlite.listSenderNames(limit);
   }
 
   saveFold(fold: ConversationFold): void {
