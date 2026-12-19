@@ -67,6 +67,11 @@ export const DATA_FILES = {
     owner: 'src/agent/quality-loop.ts',
     holds: 'answer evaluations',
   },
+  flywheel: {
+    file: 'agent-flywheel.sqlite',
+    owner: 'src/flywheel/flywheel-store.ts',
+    holds: 'live flywheel judge verdicts, proposals, retrieval observations, and judge runs',
+  },
   salesCatalog: {
     file: 'sales-catalog.sqlite',
     owner: 'src/sales/catalog-store.ts',

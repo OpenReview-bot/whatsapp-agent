@@ -1,0 +1,155 @@
+import { scrubCredentials } from '../domain/credential-scrubber';
+import type { ModeratorPersona } from '../domain/types';
+
+/**
+ * #458 slice 1 — live flywheel judge + proposals (read-only end to end).
+ * The judge reads real completed turns offline; nothing here touches the
+ * send path, and applying a proposal stays slice 2 (human-gated apply).
+ */
+
+export type FlywheelDimension = 'memory_hygiene' | 'grounding' | 'tone' | 'claim_safety';
+export type FlywheelVerdictValue = 'yes' | 'no' | 'unknown';
+export type ProposalScope = 'brand' | 'agent';
+export type ProposalTargetSurface = 'brand_memory' | 'prompt' | 'knowledge' | 'router' | 'tone';
+export type ProposalState = 'proposed' | 'reviewed' | 'rejected';
+
+export const FLYWHEEL_DIMENSIONS: readonly FlywheelDimension[] = [
+  'memory_hygiene',
+  'grounding',
+  'tone',
+  'claim_safety',
+];
+
+export interface JudgeTurnMessage {
+  role: 'customer' | 'agent';
+  text: string;
+}
+
+export interface JudgeTurn {
+  turnId: string;
+  chatId: string;
+  contactId?: string;
+  inboundText: string;
+  replyText: string;
+  transcript: JudgeTurnMessage[];
+  /** Durable facts already stored for this contact (CustomerContextStore). */
+  durableFacts: Array<{ key: string; value: string }>;
+  /** #455 grounding consult record for this turn, when one exists. */
+  consultTrace?: { state: 'evidence' | 'empty' | 'unavailable'; hits: number; truncated: boolean };
+  /** Catalog/rule evidence backing commercial claims in the reply. */
+  claimEvidence?: { amounts: Array<{ value: number; currency: string }>; percents: number[] };
+  /** Precomputed register findings; computed from the reply when absent. */
+  registerFindings?: string[];
+  timestamp: number;
+}
+
+export interface FlywheelVerdict {
+  id: string;
+  brandId: string;
+  turnId: string;
+  chatId: string;
+  dimension: FlywheelDimension;
+  verdict: FlywheelVerdictValue;
+  labels: string[];
+  evidenceExcerpt: string;
+  failureClass?: string;
+  judgedAt: number;
+  modelCalls: number;
+}
+
+export interface FlywheelProposal {
+  id: string;
+  brandId: string;
+  failureClass: string;
+  scope: ProposalScope;
+  targetSurface: ProposalTargetSurface;
+  /** For prompt targets: the prompt-version reference slice 2 applies against (#570/#606). */
+  targetRef?: string;
+  bullet: string;
+  expectedEffect: string;
+  risk: string;
+  evidenceTurnIds: string[];
+  state: ProposalState;
+  bulletHash: string;
+  createdAt: number;
+  reviewedAt?: number;
+  reviewNote?: string;
+}
+
+export interface RetrievalObservation {
+  brandId: string;
+  bestCandidateScore: number;
+  matchThreshold: number;
+  evidenceCount: number;
+  observedAt: number;
+}
+
+export interface FlywheelSettings {
+  enabled: boolean;
+  /** Fraction of eligible turns judged, 0..1. Deterministic per turn id. */
+  samplingRate: number;
+  maxJudgeCallsPerRun: number;
+  maxJudgeCallsPerDay: number;
+  dimensions: FlywheelDimension[];
+}
+
+export const DEFAULT_FLYWHEEL_SETTINGS: FlywheelSettings = {
+  enabled: true,
+  samplingRate: 0.25,
+  maxJudgeCallsPerRun: 20,
+  maxJudgeCallsPerDay: 200,
+  dimensions: [...FLYWHEEL_DIMENSIONS],
+};
+
+function clampInt(value: number | undefined, fallback: number, min: number, max: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
+export function resolveFlywheelSettings(
+  persona?: Pick<ModeratorPersona, 'flywheelEnabled' | 'flywheelSamplingRate' | 'flywheelMaxJudgeCallsPerRun' | 'flywheelMaxJudgeCallsPerDay'>,
+): FlywheelSettings {
+  const rate = persona?.flywheelSamplingRate;
+  return {
+    enabled: persona?.flywheelEnabled !== false,
+    samplingRate: rate === undefined || !Number.isFinite(rate)
+      ? DEFAULT_FLYWHEEL_SETTINGS.samplingRate
+      : Math.min(1, Math.max(0, rate)),
+    maxJudgeCallsPerRun: clampInt(persona?.flywheelMaxJudgeCallsPerRun, DEFAULT_FLYWHEEL_SETTINGS.maxJudgeCallsPerRun, 0, 1000),
+    maxJudgeCallsPerDay: clampInt(persona?.flywheelMaxJudgeCallsPerDay, DEFAULT_FLYWHEEL_SETTINGS.maxJudgeCallsPerDay, 0, 10000),
+    dimensions: [...FLYWHEEL_DIMENSIONS],
+  };
+}
+
+/**
+ * The judge model seam. One small internal interface so the #603
+ * LlmProvider seam can back it without the flywheel knowing the provider:
+ * any `complete`-shaped adapter can implement `judge`.
+ */
+export interface FlywheelJudgeModel {
+  judge(input: {
+    dimension: FlywheelDimension;
+    turn: JudgeTurn;
+  }): Promise<{ verdict: FlywheelVerdictValue; labels: string[] }>;
+}
+
+export const FLYWHEEL_EVIDENCE_MAX_CHARS = 280;
+
+/**
+ * PII-safe evidence: credentials scrubbed by the canonical scrubber, then
+ * phone numbers and emails redacted, then length-capped. Stored verdicts
+ * and proposal bullets only ever carry text that passed through here.
+ */
+export function scrubFlywheelText(text: string): string {
+  const scrubbed = scrubCredentials(text ?? '')
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted-email]')
+    .replace(/\+?\d[\d\s()-]{6,}\d/g, '[redacted-phone]');
+  return scrubbed.length > FLYWHEEL_EVIDENCE_MAX_CHARS
+    ? scrubbed.slice(0, FLYWHEEL_EVIDENCE_MAX_CHARS)
+    : scrubbed;
+}
+
+export function containsUnscrubbedPii(text: string): boolean {
+  return /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|\+?\d[\d\s()-]{6,}\d/.test(text)
+    || scrubCredentials(text) !== text;
+}

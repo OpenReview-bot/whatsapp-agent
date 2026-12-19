@@ -1,5 +1,5 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
-import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
+import type { CompactionDecision, CompactionOutcome, CompactionProposal, FlywheelOverview, FlywheelProposalView, GroupPolicy, VoiceProfile } from './types';
 import type { CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
@@ -983,6 +983,22 @@ export const api = {
     const body: unknown = await res.json().catch(() => null);
     if (!responseContracts.compactionResolution(body)) throw new ApiError('Failed to save the decision on the rule merge', res.status);
     return body.status;
+  },
+
+  /** #458: Evolution gaps + flywheel proposal queue (read-only slice 1). */
+  async getFlywheelOverview(): Promise<FlywheelOverview> {
+    const res = await fetch(`${BASE_URL}/flywheel/overview`);
+    return handleResponse(res, 'Failed to load the Evolution gaps', responseContracts.flywheelOverview);
+  },
+
+  async reviewFlywheelProposal(proposalId: string, state: 'reviewed' | 'rejected'): Promise<FlywheelProposalView> {
+    const res = await fetch(`${BASE_URL}/flywheel/proposals/${encodeURIComponent(proposalId)}/review`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ state }),
+    });
+    const body = await handleResponse(res, 'Failed to save the proposal review', responseContracts.flywheelReview);
+    return body.proposal;
   },
 
   /** #456: Jev fast-decision operator cards. */

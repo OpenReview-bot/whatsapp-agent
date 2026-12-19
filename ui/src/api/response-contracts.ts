@@ -449,6 +449,33 @@ export const responseContracts = {
   brandResolution: fields({status:oneOf('answered','clarification','waiting_provider'),reply:string,workflowId:string,evidence:array(fields({kind:oneOf('brand','provider','web'),source:string,versionId:optionalString,observedAt:optionalNumber}))}),
   dashboardStatus: fields({ required: boolean, authenticated: boolean }),
   learningCompaction: fields({ pendingCompaction: nullable(compactionProposal) }),
+  flywheelOverview: fields({
+    settings: fields({
+      enabled: boolean, samplingRate: number, maxJudgeCallsPerRun: number, maxJudgeCallsPerDay: number,
+      dimensions: strings,
+    }),
+    verdictCounts: fields({
+      total: number,
+      byDimension: array(fields({ dimension: string, yes: number, no: number, unknown: number })),
+    }),
+    gaps: array(fields({
+      kind: string, count: number, rate: optionalNumber, detail: string, suggestedAction: string, sourceComplete: boolean,
+    })),
+    proposals: array(fields({
+      id: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      targetRef: optionalString, bullet: string, expectedEffect: string, risk: string,
+      evidenceTurnIds: strings, state: oneOf('proposed', 'reviewed', 'rejected'), createdAt: number,
+    })),
+    applyEnabled: boolean,
+    applyDisabledReason: string,
+  }),
+  flywheelReview: fields({
+    proposal: fields({
+      id: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
+      targetRef: optionalString, bullet: string, expectedEffect: string, risk: string,
+      evidenceTurnIds: strings, state: oneOf('proposed', 'reviewed', 'rejected'), createdAt: number,
+    }),
+  }),
   compactionResolution: fields({ status: oneOf('applied', 'rejected', 'stale', 'blocked', 'not_found') }),
   systemStatus,
   dossier: fields({ dossier }),

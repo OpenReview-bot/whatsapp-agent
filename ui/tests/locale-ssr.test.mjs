@@ -215,8 +215,8 @@ await test('Assistant settings provides a bilingual, accessible multi-section la
   assert.match(en, /AI assistant/);
   assert.match(en, /Models &amp; providers/);
   assert.match(en, /Core instructions/);
-  // Identity, disclosure (#251), reactions (#329), core instructions and rules.
-  assert.equal((en.match(/class="wa-ps-section-body"/g)||[]).length,5);
+  // Identity, disclosure (#251), reactions (#329), core instructions, rules and evolution (#458).
+  assert.equal((en.match(/class="wa-ps-section-body"/g)||[]).length,6);
   assert.match(en, /Assistant disclosure/);
   assert.match(en, /<footer class="wa-ps-edit-footer"/);
   assert.match(en, /Save changes/);

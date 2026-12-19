@@ -295,6 +295,34 @@ export const EVENT_CATALOG = [
     ],
     sample: { proposalId: 'prop-sample', stage: 'reminded', deadlineAt: 1700000000000 },
   },
+  {
+    name: 'flywheel.verdict_recorded', version: 1, sources: ['crm'],
+    description: 'The live flywheel judge recorded a verdict on a completed turn (#458). Metadata only: dimension and verdict, never customer text.',
+    fields: [
+      { name: 'verdictId', type: 'string', required: true },
+      { name: 'dimension', type: 'string', required: true, values: ['memory_hygiene', 'grounding', 'tone', 'claim_safety'] },
+      { name: 'verdict', type: 'string', required: true, values: ['yes', 'no', 'unknown'] },
+    ],
+    sample: { verdictId: 'verdict-sample', dimension: 'grounding', verdict: 'no' },
+  },
+  {
+    name: 'flywheel.proposal_created', version: 1, sources: ['crm'],
+    description: 'The flywheel distiller created a scoped improvement proposal from judged failures (#458). Proposals never apply themselves; slice 2 is human-gated.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'failureClass', type: 'string', required: true },
+    ],
+    sample: { proposalId: 'proposal-sample', failureClass: 'grounding.ungrounded_assertion' },
+  },
+  {
+    name: 'flywheel.proposal_reviewed', version: 1, sources: ['crm'],
+    description: 'The owner reviewed a flywheel proposal in the Evolution panel (#458): marked reviewed or rejected.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'state', type: 'string', required: true, values: ['reviewed', 'rejected'] },
+    ],
+    sample: { proposalId: 'proposal-sample', state: 'reviewed' },
+  },
 ] as const satisfies readonly CatalogEntry[];
 
 export type CatalogEventName = (typeof EVENT_CATALOG)[number]['name'];

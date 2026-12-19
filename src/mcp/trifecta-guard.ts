@@ -100,6 +100,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_get_crm_overview': { tier: 'read' },
   'whatsapp_get_current_time': { tier: 'read' },
   'whatsapp_get_fast_decision_tasks': { tier: 'read' },
+  'whatsapp_get_flywheel_gaps': { tier: 'read' },
   'whatsapp_get_learning_state': { tier: 'read' },
   'whatsapp_get_memory_graph': { tier: 'read' },
   'whatsapp_get_messages': { tier: 'read' },

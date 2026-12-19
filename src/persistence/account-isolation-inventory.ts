@@ -250,6 +250,16 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     negativeTest: 'tests/reflection-isolation.test.ts :: a foreign chatId in customerInsights never writes another customer profile, while valid same-chat facts still land',
   },
   {
+    id: 'flywheel',
+    category: 'store',
+    ownerPaths: ['src/flywheel/flywheel-store.ts', 'src/flywheel/worker.ts'],
+    scopeKey: 'brand_id on flywheel verdicts, proposals, retrieval observations, and judge runs; the worker sweeps one brand per run.',
+    migrationRisk: 'medium',
+    migrationNote: 'Brand keying is complete in the store, but proposals and judge budgets must bind to the owning account before two accounts share a brand.',
+    proof: 'partial',
+    negativeTest: null,
+  },
+  {
     id: 'proactive-workers',
     category: 'worker',
     ownerPaths: ['src/agent/proactive-coordinator.ts', 'src/agent/proactive-intelligence-store.ts', 'src/agent/follow-ups.ts', 'src/agent/conversation-initiator.ts', 'src/agent/inbound-planner.ts'],

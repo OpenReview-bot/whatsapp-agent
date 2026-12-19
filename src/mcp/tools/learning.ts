@@ -7,8 +7,43 @@ import {
   resolveBrandId,
 } from '../tool-registry';
 import { parsedRulePreview, rulesFromEnforcedRules, ruleTextValuesIssue } from '../../domain/conditional-rules';
+import { aggregateGaps } from '../../flywheel/gaps';
+import { resolveFlywheelSettings } from '../../flywheel/types';
 
 export const learningTools: McpToolDefinition[] = [
+  {
+    name: 'whatsapp_get_flywheel_gaps',
+    description: 'Get the live flywheel Evolution gaps (#458): judged-turn failure classes, knowledge near-misses and empty retrievals, proposal queue states, and judge budget settings. Read-only; proposals never apply themselves.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const store = requireService(ctx.flywheelStore, 'Flywheel store');
+      const brandId = ctx.flywheelBrandId ?? 'default';
+      const observations = store.listRetrievalObservations({ brandId });
+      const verdicts = store.listVerdicts({ brandId, limit: 1000 });
+      const dayStart = new Date();
+      dayStart.setHours(0, 0, 0, 0);
+      return {
+        settings: resolveFlywheelSettings(ctx.moderatorAgent.getPersona()),
+        gaps: aggregateGaps({
+          retrievalObservations: observations,
+          verdicts,
+          sources: [
+            { name: 'retrieval', complete: observations.length > 0, reason: observations.length > 0 ? undefined : 'no retrieval observations recorded yet' },
+            { name: 'router', complete: false, reason: 'router match accounting is not recorded yet' },
+          ],
+          costStats: {
+            modelCalls: store.judgeModelCallsSince(brandId, dayStart.getTime()),
+            judgedTurns: verdicts.length,
+          },
+        }),
+        proposals: store.listProposals({ brandId }),
+        verdictCount: verdicts.length,
+        applyEnabled: false,
+      };
+    },
+  },
   {
     name: 'whatsapp_get_learning_state',
     description: 'Get continuous learning workbook rules, notebook, compaction status, and recent reflection runs.',

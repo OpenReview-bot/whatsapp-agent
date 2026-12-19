@@ -52,6 +52,10 @@ import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
 import { createApiServer, type ApiDependencies } from './server/api';
+import { FlywheelStore } from './flywheel/flywheel-store';
+import { FlywheelWorker, buildJudgeTurns } from './flywheel/worker';
+import { createGeminiJudgeModel } from './flywheel/gemini-judge-model';
+import { resolveFlywheelSettings } from './flywheel/types';
 import { planVoiceDesign } from './ai/voice-design-planner';
 import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
@@ -325,10 +329,25 @@ export async function createFableWhatsAppAgent(options: {
   // enables the capability so CORE_MINIMAL boots with no reflection timers or workers.
   let reflectionEngine: ReflectionEngine | undefined;
   let reflectionWorker: ReflectionWorker | undefined;
+  // #458: live flywheel judge — offline verdicts + proposals on completed
+  // turns, riding the reflection sweep. Settings read the owner persona at
+  // run time, so the provider is a lazy closure over moderatorAgent below.
+  let flywheelStore: FlywheelStore | undefined;
+  let flywheelWorker: FlywheelWorker | undefined;
+  const moderatorAgentRef: { current?: ModeratorAgent } = {};
   if (runtimeProfile.reflectionEnabled) {
     reflectionEngine = new ReflectionEngine(geminiClient, dualMemoryManager, {
       rsiOrchestrator,
       brandId: learningBrandId
+    });
+    flywheelStore = new FlywheelStore();
+    capabilities.knowledge.setObservationSink((observation) => flywheelStore?.recordRetrievalObservation(observation));
+    flywheelWorker = new FlywheelWorker({
+      store: flywheelStore,
+      brandId: learningBrandId,
+      settings: () => resolveFlywheelSettings(moderatorAgentRef.current?.getPersona()),
+      model: createGeminiJudgeModel(geminiClient),
+      emitCatalog: (emission) => emitCatalog(emission, 'crm'),
     });
     reflectionWorker = new ReflectionWorker({
       memoryStore,
@@ -336,7 +355,14 @@ export async function createFableWhatsAppAgent(options: {
       reflectionEngine,
       persistenceStore: postgresLearningStore,
       brandId: learningBrandId,
-      idleThresholdMs: 15 * 60 * 1000 // 15 mins cold thread threshold
+      idleThresholdMs: 15 * 60 * 1000, // 15 mins cold thread threshold
+      flywheelRun: async () => {
+        await flywheelWorker?.runOnce(buildJudgeTurns({
+          memoryStore,
+          customers: capabilities.customers,
+          brandId: learningBrandId,
+        }));
+      },
     });
     reflectionWorker.startPeriodicSweep(60_000);
   }
@@ -348,6 +374,7 @@ export async function createFableWhatsAppAgent(options: {
   const promptUsageLedger = new AiUsageLedger();
 
   const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore, {
+
     requirePersonaSetup: true,
     dualMemoryManager,
     worldModel: jepaWorldModel,
@@ -364,6 +391,8 @@ export async function createFableWhatsAppAgent(options: {
       channelConnected: Boolean(metaClient) || whatsappClient?.getState().state === 'connected',
     }),
   });
+
+  moderatorAgentRef.current = moderatorAgent;
 
   capabilities.salesAgent?.setGroundingSettingsProvider(() => moderatorAgent.getPersona());
 
@@ -1962,6 +1991,14 @@ export async function createFableWhatsAppAgent(options: {
     dualMemoryManager,
     reflectionWorker,
     reflectionEngine,
+    flywheel: flywheelStore && flywheelWorker ? {
+      store: flywheelStore,
+      brandId: learningBrandId,
+      settings: () => resolveFlywheelSettings(moderatorAgent.getPersona()),
+      worker: flywheelWorker,
+      buildTurns: () => buildJudgeTurns({ memoryStore, customers: capabilities.customers, brandId: learningBrandId }),
+      emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+    } : undefined,
     rsiLedger,
     rsiOrchestrator,
     jepaWorldModel,

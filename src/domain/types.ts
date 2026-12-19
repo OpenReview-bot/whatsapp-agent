@@ -611,6 +611,14 @@ export interface ModeratorPersona {
   callFallbackCooldownMinutes?: number;
   /** #503: attach SSRF-guarded link previews to outbound text; on unless the owner turns it off. */
   linkPreviews?: boolean;
+  /** #458: live flywheel judge over completed turns; on by default, read-only (proposals never auto-apply). */
+  flywheelEnabled?: boolean;
+  /** #458: fraction of eligible turns the flywheel judges, 0..1; deterministic per turn. */
+  flywheelSamplingRate?: number;
+  /** #458: judge model-call budget per flywheel run. */
+  flywheelMaxJudgeCallsPerRun?: number;
+  /** #458: judge model-call budget per day across runs. */
+  flywheelMaxJudgeCallsPerDay?: number;
 }
 
 export type RegisterCheckMode = 'off' | 'report' | 'fix';

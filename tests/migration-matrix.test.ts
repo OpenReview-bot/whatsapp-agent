@@ -24,6 +24,7 @@ import { TaskSwitchEngine } from '../src/agent/task-switch-engine';
 import { ContactIdentityDirectory } from '../src/identity/contact-directory';
 import { RsiLedger } from '../src/domain/rsi-ledger';
 import { MemoryStore } from '../src/domain/memory-store';
+import { FlywheelStore } from '../src/flywheel/flywheel-store';
 
 /** The stores whose upgrade path is proved here. Each names its own file inside a directory. */
 const STORES: { name: string; fileIn: (dir: string) => string; open: (dir: string) => void }[] = [
@@ -96,6 +97,11 @@ const STORES: { name: string; fileIn: (dir: string) => string; open: (dir: strin
     name: 'rsi',
     fileIn: (dir) => join(dir, DATA_FILES.rsiLedger.file),
     open: (dir) => { new RsiLedger({ dbPath: join(dir, DATA_FILES.rsiLedger.file) }).close(); },
+  },
+  {
+    name: 'agent.flywheel',
+    fileIn: (dir) => join(dir, DATA_FILES.flywheel.file),
+    open: (dir) => { new FlywheelStore({ dbPath: join(dir, DATA_FILES.flywheel.file) }).close(); },
   },
 ];
 

@@ -250,6 +250,11 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   initiated_conversations: { kind: 'contact', columns: cols('chat_id') },
   inbound_planner_turns: { kind: 'contact', columns: cols('chat_id') },
   agent_evaluations: none('answer evaluations, keyed by a question hash'),
+  // agent-flywheel.sqlite (#458)
+  flywheel_verdicts: { kind: 'contact', columns: cols('chat_id') },
+  flywheel_proposals: none('flywheel proposals cite turn ids as evidence, with no contact fields'),
+  flywheel_retrieval_observations: none('retrieval score observations, with no contact fields'),
+  flywheel_judge_runs: none('flywheel judge run accounting, with no contact fields'),
   brand_sheet_connectors: none('connector settings'),
   brand_sources: none('brand knowledge sources'),
   brand_source_versions: none('brand knowledge versions'),
