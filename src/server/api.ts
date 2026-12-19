@@ -29,6 +29,12 @@ import { parsedRulePreview, ruleTextValuesIssue } from '../domain/conditional-ru
 import { attachRuleTraces } from '../domain/rule-trace-pairing';
 import { CONTACT_STAGES, CONVERSATION_STATUSES, GROUP_POLICIES } from '../domain/types';
 import { CHAT_LIST_SORTS, ChatListCursorError, parseChatListSort } from '../domain/chat-list-query';
+import {
+  MESSAGE_TYPES,
+  MessageSearchError,
+  type MessageSearchFilters,
+  type MessageType,
+} from '../domain/message-search';
 import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { ProactiveCoordinator } from '../agent/proactive-coordinator';
@@ -306,6 +312,47 @@ function archiveRowView(row: WebhookArchiveRow, includeRaw = false): Record<stri
     rawBytes: row.rawBody.length,
     ...(includeRaw ? { rawBody: row.rawBody, headers: row.headers } : {}),
   };
+}
+
+// #578: query parsing for the message-search routes. Typed errors map to
+// HTTP statuses in the handlers; these helpers only narrow raw strings.
+function searchErrorStatus(error: MessageSearchError): 400 | 404 | 409 {
+  return error.code === 'message_not_found' ? 404 : error.code === 'ambiguous_message_id' ? 409 : 400;
+}
+
+function searchTimestamp(raw: string | undefined, field: string): number | undefined {
+  if (raw === undefined) return undefined;
+  if (/^\d+$/.test(raw)) return Number(raw);
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) throw new MessageSearchError('invalid_filter', `${field} must be a ms epoch timestamp or ISO date`);
+  return parsed;
+}
+
+function searchBoolean(raw: string | undefined, field: string): boolean | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === '1' || raw === 'true') return true;
+  if (raw === '0' || raw === 'false') return false;
+  throw new MessageSearchError('invalid_filter', `${field} must be 1, 0, true, or false`);
+}
+
+function searchCount(raw: string | undefined, field: string): number | undefined {
+  if (raw === undefined) return undefined;
+  if (!/^\d+$/.test(raw)) throw new MessageSearchError('invalid_filter', `${field} must be a non-negative integer`);
+  return Number(raw);
+}
+
+function searchMatchMode(raw: string | undefined): MessageSearchFilters['matchMode'] {
+  if (raw !== undefined && raw !== 'all' && raw !== 'any') {
+    throw new MessageSearchError('invalid_filter', "matchMode must be 'all' or 'any'");
+  }
+  return raw;
+}
+
+function searchMessageType(raw: string | undefined): MessageType | undefined {
+  if (raw === undefined) return undefined;
+  const found = MESSAGE_TYPES.find((type) => type === raw);
+  if (!found) throw new MessageSearchError('invalid_filter', `type must be one of ${MESSAGE_TYPES.join(', ')}`);
+  return found;
 }
 
 export function createApiServer(deps: ApiDependencies): Hono {
@@ -1453,6 +1500,72 @@ export function createApiServer(deps: ApiDependencies): Hono {
     deps.memoryStore.markChatRead(chatId);
     deps.sse.broadcast('chat_updated', { chatId, unreadCount: 0 });
     return c.json({ messages });
+  });
+
+  // #578: cross-chat message search + message-anchored context. Owner-session
+  // surfaces like the chat routes above; read-only, and search never marks a
+  // chat read (unlike GET /api/chats/:chatId/messages, which is the owner
+  // opening the thread). Text is verbatim here: the dashboard is the owner's
+  // own surface, and provenance rides along for rendering.
+  app.get('/api/messages/search', async (c) => {
+    try {
+      const direction = c.req.query('direction');
+      if (direction !== undefined && direction !== 'incoming' && direction !== 'outgoing') {
+        throw new MessageSearchError('invalid_filter', "direction must be 'incoming' or 'outgoing'");
+      }
+      const type = searchMessageType(c.req.query('type'));
+      const isFromMe = searchBoolean(c.req.query('isFromMe'), 'isFromMe');
+      const fromDirection = direction === undefined ? undefined : direction === 'outgoing';
+      if (fromDirection !== undefined && isFromMe !== undefined && fromDirection !== isFromMe) {
+        throw new MessageSearchError('invalid_filter', 'direction and isFromMe disagree');
+      }
+      let chatId = c.req.query('chatId');
+      if (chatId && deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+      const filters: MessageSearchFilters = {
+        query: c.req.query('q'),
+        matchMode: searchMatchMode(c.req.query('matchMode')),
+        chatId,
+        senderJid: c.req.query('senderJid'),
+        senderPhone: c.req.query('senderPhone'),
+        after: searchTimestamp(c.req.query('after'), 'after'),
+        before: searchTimestamp(c.req.query('before'), 'before'),
+        isFromMe: fromDirection ?? isFromMe,
+        type,
+        hasMedia: searchBoolean(c.req.query('hasMedia'), 'hasMedia'),
+        limit: searchCount(c.req.query('limit'), 'limit'),
+        cursor: c.req.query('cursor'),
+        includeContext: searchBoolean(c.req.query('includeContext'), 'includeContext'),
+        contextBefore: searchCount(c.req.query('contextBefore'), 'contextBefore'),
+        contextAfter: searchCount(c.req.query('contextAfter'), 'contextAfter'),
+      };
+      const page = deps.memoryStore.searchMessages(filters);
+      c.header('Cache-Control', 'no-store');
+      return c.json(page);
+    } catch (error) {
+      if (error instanceof MessageSearchError) {
+        return c.json({ error: error.message, code: error.code, ...error.details }, searchErrorStatus(error));
+      }
+      throw error;
+    }
+  });
+
+  app.get('/api/messages/:messageId/context', async (c) => {
+    try {
+      let chatId = c.req.query('chatId');
+      if (chatId && deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+      const result = deps.memoryStore.getMessageContext(c.req.param('messageId'), {
+        chatId,
+        before: searchCount(c.req.query('before'), 'before'),
+        after: searchCount(c.req.query('after'), 'after'),
+      });
+      c.header('Cache-Control', 'no-store');
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof MessageSearchError) {
+        return c.json({ error: error.message, code: error.code, ...error.details }, searchErrorStatus(error));
+      }
+      throw error;
+    }
   });
 
   app.post('/api/chats/:chatId/messages', async (c) => {

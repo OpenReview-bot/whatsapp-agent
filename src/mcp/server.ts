@@ -39,7 +39,6 @@ import {
   renderFoldStructured,
   renderSearchResults,
   renderStructuredMessages,
-  type RenderFormat,
   type RenderOptions,
   type SenderLookup
 } from './message-rendering';
@@ -914,10 +913,21 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
     if (!permitsTool(name)) {
       return { isError: true, content: [{ type: 'text', text: `Tool ${name} is unavailable in read-only mode${deps.allowedTools ? '' : ' (MCP_WHATSAPP_CHANNEL=none)'}.` }] };
     }
-    if (deps.allowedTools && (name === 'whatsapp_list_chats' || name === 'whatsapp_get_messages')) {
+    if (deps.allowedTools && (name === 'whatsapp_list_chats' || name === 'whatsapp_get_messages' || name === 'whatsapp_search_messages')) {
       const limit = args?.limit;
       if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)) {
         return { isError: true, content: [{ type: 'text', text: 'limit must be an integer from 1 to 100' }] };
+      }
+    }
+    if (deps.allowedTools && (name === 'whatsapp_search_messages' || name === 'whatsapp_get_message_context')) {
+      const bounds: Array<[string, number]> = name === 'whatsapp_search_messages'
+        ? [['contextBefore', 10], ['contextAfter', 10]]
+        : [['before', 50], ['after', 50]];
+      for (const [field, max] of bounds) {
+        const value = args?.[field];
+        if (value !== undefined && (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > max)) {
+          return { isError: true, content: [{ type: 'text', text: `${field} must be an integer from 0 to ${max}` }] };
+        }
       }
     }
 
