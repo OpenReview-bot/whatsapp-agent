@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 160,
-      "toolListJsonBytes": 76828,
+      "count": 162,
+      "toolListJsonBytes": 77638,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -114,6 +114,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_order_timeline",
         "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
@@ -153,6 +154,7 @@
         "whatsapp_status_preview_audience",
         "whatsapp_status_repost",
         "whatsapp_status_reschedule",
+        "whatsapp_store_event_log",
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
@@ -178,8 +180,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 78,
-      "toolListJsonBytes": 31185,
+      "count": 80,
+      "toolListJsonBytes": 31995,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -246,6 +248,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_order_timeline",
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
@@ -258,7 +261,8 @@
         "whatsapp_simulate_sales",
         "whatsapp_status_get",
         "whatsapp_status_list",
-        "whatsapp_status_preview_audience"
+        "whatsapp_status_preview_audience",
+        "whatsapp_store_event_log"
       ]
     },
     {
@@ -284,8 +288,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 161,
-      "toolListJsonBytes": 77632,
+      "count": 163,
+      "toolListJsonBytes": 78442,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -392,6 +396,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_order_timeline",
         "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
@@ -431,6 +436,7 @@
         "whatsapp_status_preview_audience",
         "whatsapp_status_repost",
         "whatsapp_status_reschedule",
+        "whatsapp_store_event_log",
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
@@ -458,8 +464,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 161,
-      "toolListJsonBytes": 77632,
+      "count": 163,
+      "toolListJsonBytes": 78442,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -566,6 +572,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_order_timeline",
         "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
@@ -605,6 +612,7 @@
         "whatsapp_status_preview_audience",
         "whatsapp_status_repost",
         "whatsapp_status_reschedule",
+        "whatsapp_store_event_log",
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
@@ -630,8 +638,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 160,
-      "toolListJsonBytes": 76828,
+      "count": 162,
+      "toolListJsonBytes": 77638,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -737,6 +745,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_order_timeline",
         "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
@@ -776,6 +785,7 @@
         "whatsapp_status_preview_audience",
         "whatsapp_status_repost",
         "whatsapp_status_reschedule",
+        "whatsapp_store_event_log",
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
@@ -801,8 +811,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 160,
-      "toolListJsonBytes": 76828,
+      "count": 162,
+      "toolListJsonBytes": 77638,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -908,6 +918,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_order_timeline",
         "whatsapp_pause_outbound",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
@@ -947,6 +958,7 @@
         "whatsapp_status_preview_audience",
         "whatsapp_status_repost",
         "whatsapp_status_reschedule",
+        "whatsapp_store_event_log",
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
@@ -5452,6 +5464,50 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_order_timeline",
+      "source": {
+        "path": "src/mcp/tools/sales.ts",
+        "directContextReferences": [
+          "capabilities"
+        ],
+        "explicitlyRequiredServices": [
+          "capabilities"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_order_timeline",
+        "description": "Chronological timeline for one store order: the deliveries that built it plus its payment milestone. Customer details are never returned.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
+            },
+            "orderId": {
+              "type": "string",
+              "description": "Internal sales order ID"
+            }
+          },
+          "required": [
+            "orderId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_pause_outbound",
       "source": {
         "path": "src/mcp/tools/settings.ts",
@@ -7322,6 +7378,47 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_store_event_log",
+      "source": {
+        "path": "src/mcp/tools/sales.ts",
+        "directContextReferences": [
+          "capabilities"
+        ],
+        "explicitlyRequiredServices": [
+          "capabilities"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_store_event_log",
+        "description": "Store webhook delivery log for a brand: metadata-only event summaries, status counts, and id-only deliveries awaiting store API credentials. Payloads are never returned.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "brandId": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string",
+              "description": "Only deliveries from this store provider"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_sync_meta_templates",
       "source": {
         "path": "src/mcp/tools/broadcasts.ts",
@@ -8423,6 +8520,7 @@
       "whatsapp_memory_history",
       "whatsapp_memory_search_federated",
       "whatsapp_memory_smart_search",
+      "whatsapp_order_timeline",
       "whatsapp_pause_outbound",
       "whatsapp_plan_catalog_feed",
       "whatsapp_plan_retrieval",
@@ -8462,6 +8560,7 @@
       "whatsapp_status_preview_audience",
       "whatsapp_status_repost",
       "whatsapp_status_reschedule",
+      "whatsapp_store_event_log",
       "whatsapp_sync_meta_templates",
       "whatsapp_task_switch",
       "whatsapp_team_consensus",
@@ -9681,6 +9780,48 @@
         ]
       },
       {
+        "tool": "whatsapp_order_timeline",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_order_timeline",
+        "mode": "standalone-none",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_order_timeline",
+        "mode": "full-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_order_timeline",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_order_timeline",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_order_timeline",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
         "tool": "whatsapp_plan_catalog_feed",
         "mode": "standalone-managed",
         "absentServices": [
@@ -10273,6 +10414,48 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_store_event_log",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_store_event_log",
+        "mode": "standalone-none",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_store_event_log",
+        "mode": "full-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_store_event_log",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_store_event_log",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_store_event_log",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "capabilities"
         ]
       },
       {

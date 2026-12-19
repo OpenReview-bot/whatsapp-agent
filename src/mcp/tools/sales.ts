@@ -501,4 +501,54 @@ export const salesTools: McpToolDefinition[] = [
       };
     },
   },
+  {
+    name: 'whatsapp_store_event_log',
+    description: 'Store webhook delivery log for a brand: metadata-only event summaries, status counts, and id-only deliveries awaiting store API credentials. Payloads are never returned.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brandId: { type: 'string' },
+        provider: { type: 'string', description: 'Only deliveries from this store provider' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      return {
+        events: caps.salesOrders.listStoreEvents(brandId, {
+          provider: optionalString(args.provider, 'provider')?.trim() || undefined,
+          limit: 50,
+        }),
+        summary: caps.salesOrders.storeEventSummary(brandId),
+      };
+    },
+  },
+  {
+    name: 'whatsapp_order_timeline',
+    description: 'Chronological timeline for one store order: the deliveries that built it plus its payment milestone. Customer details are never returned.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brandId: { type: 'string' },
+        orderId: { type: 'string', description: 'Internal sales order ID' },
+      },
+      required: ['orderId'],
+    },
+    handler: async (args, ctx) => {
+      const caps = requireService(ctx.capabilities, 'Capabilities engine');
+      const brandId = resolveBrandId(args.brandId);
+      const orderId = requiredString(args.orderId, 'orderId').trim();
+      const timeline = caps.salesOrders.orderTimeline(brandId, orderId);
+      if (!timeline) throw new Error('Order not found');
+      return {
+        status: timeline.order.status,
+        parked: timeline.order.parked,
+        entries: timeline.entries,
+      };
+    },
+  },
 ];
