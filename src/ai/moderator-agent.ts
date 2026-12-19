@@ -123,7 +123,13 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
   // #500: calls keep ringing until the owner opts in; the fallback text is prefilled so enabling reject is one switch.
   callAutoReject: false,
   callFallbackText: CALL_FALLBACK_DEFAULT_TEXT,
-  callFallbackCooldownMinutes: CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES
+  callFallbackCooldownMinutes: CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES,
+  // #508: no reply delay until the owner sets a range; presence-aware turn
+  // taking (#496) is on, bounded, and only ever reads live typing state.
+  replyDelayMinSeconds: 0,
+  replyDelayMaxSeconds: 0,
+  presenceAwareTurnTaking: true,
+  presenceMode: 'always_online'
 };
 
 /** #317: an intent with no rule is held as a draft on new installs; saved policies keep their own default. */
