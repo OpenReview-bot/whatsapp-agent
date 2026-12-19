@@ -116,6 +116,41 @@ export async function fetchGuardedImage(mediaUrl: string): Promise<{ bytes: Buff
   return { bytes, mimetype: `image/${sniffed}` };
 }
 
+/** Status videos: WhatsApp's 16 MB status ceiling, enforced during transfer. */
+export const MAX_STATUS_VIDEO_BYTES = 16 * 1024 * 1024;
+
+/** Magic-byte video sniff for status posts: ISO-BMFF (mp4/mov) and WebM only. */
+export function sniffVideoMime(buf: Buffer): 'video/mp4' | 'video/quicktime' | 'video/webm' | null {
+  if (buf.length >= 12 && buf.subarray(4, 8).toString('latin1') === 'ftyp') {
+    const brand = buf.subarray(8, 12).toString('latin1');
+    return brand.startsWith('qt') ? 'video/quicktime' : 'video/mp4';
+  }
+  if (buf.length >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+    return 'video/webm';
+  }
+  return null;
+}
+
+/**
+ * #499: fetches a status video under the same SSRF guard as product
+ * images — pinned, redirect-checked, size-capped during transfer, and
+ * accepted only when the magic bytes say it really is an mp4/mov/webm.
+ */
+export async function fetchGuardedStatusVideo(mediaUrl: string): Promise<{ bytes: Buffer; mimetype: string }> {
+  const result = await guardedFetch(mediaUrl, { method: 'GET', headers: { accept: 'video/mp4, video/quicktime, video/webm' } }, {
+    surface: 'status-post-video',
+    allowPrivate: false,
+    redirectPolicy: 'media',
+    timeoutMs: 30_000,
+  });
+  if (!result.ok) throw new Error(`Status video fetch blocked: ${result.message}`);
+  if (result.status < 200 || result.status >= 300) throw new Error(`Status video fetch failed with HTTP ${result.status}`);
+  const bytes = await readBodyCapped(result.body, MAX_STATUS_VIDEO_BYTES);
+  const sniffed = sniffVideoMime(bytes);
+  if (!sniffed) throw new Error('Status video URL did not return an MP4, MOV, or WebM video');
+  return { bytes, mimetype: sniffed };
+}
+
 /** Bounded, canonical base64 containing a complete RIFF WebP container. */
 export function decodeStickerBase64(value: unknown): Buffer | null {
   if (typeof value !== 'string' || !value || value.length > 4 * Math.ceil(101888 / 3)) return null;

@@ -358,6 +358,22 @@ const broadcastRecipient = fields({
   status: oneOf('draft', 'approved', 'queued', 'sent', 'delivered', 'read', 'replied', 'followed_up', 'skipped', 'failed', 'opted_out'),
   error: optionalString, richContent: optional(broadcastContent), sentAt: optionalNumber, deliveredAt: optionalNumber, readAt: optionalNumber, repliedAt: optionalNumber,
 });
+const statusPostStats = fields({
+  postId: string, audienceCount: number, delivered: number, viewed: number, viewRate: number,
+});
+const statusPost = fields({
+  id: string, kind: oneOf('text', 'image', 'video'), text: string,
+  mediaUrl: optionalString, backgroundColor: optionalString, font: optionalNumber,
+  audienceFilter: record,
+  status: oneOf('scheduled', 'posting', 'posted', 'expired', 'cancelled', 'deleted', 'failed', 'uncertain'),
+  scheduledAt: number, postedAt: optionalNumber, expiresAt: optionalNumber,
+  nativeMessageId: optionalString, audienceCount: optionalNumber, failureReason: optionalString,
+  revision: number, createdBy: oneOf('owner', 'agent'), createdAt: number, updatedAt: number,
+  stats: statusPostStats,
+});
+const statusPostView = fields({
+  postId: string, viewerJid: string, deliveredAt: optionalNumber, viewedAt: optionalNumber,
+});
 const eligibleBroadcastContact = fields({
   chatId: string, name: string, phoneNumber: optionalString, stage: string, messageCount: number, lastMessageAtMs: optionalNumber, nameSource: optional(oneOf("inferred_from_chat","contact","unknown")), nameConfidence: optionalNumber, lastSnippet: optionalString,
 });
@@ -564,4 +580,8 @@ export const responseContracts = {
   broadcastDetails: fields({ campaign: broadcastCampaign, recipients: array(broadcastRecipient) }),
   broadcastRecipient: fields({ recipient: broadcastRecipient }),
   broadcastCampaign: fields({ campaign: broadcastCampaign }),
+  statusPosts: fields({ posts: array(statusPost) }),
+  statusPost: fields({ post: statusPost }),
+  statusPostDetails: fields({ post: statusPost, views: array(statusPostView) }),
+  statusAudience: fields({ count: number, contacts: array(eligibleBroadcastContact) }),
 };

@@ -4,6 +4,7 @@ import type { AiUsageLedger } from '../ai/usage-ledger';
 import type { VoiceSynthesizer } from '../ai/voice-synthesizer';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import type { BroadcastOrchestrator } from '../agent/broadcast-orchestrator';
+import type { StatusService } from '../agent/status-service';
 import type { CapabilityEngine } from '../agent/capabilities-api';
 import type { CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
 import type { DualMemoryManager } from '../domain/learning-memory';
@@ -48,6 +49,7 @@ export interface McpToolContext {
   rsiOrchestrator?: RsiCycleOrchestrator;
   jepaWorldModel?: JepaWorldModel;
   broadcastOrchestrator?: BroadcastOrchestrator;
+  statusService?: StatusService;
   ceoSettings?: CeoExecutiveSettingsStore;
   capabilities?: CapabilityEngine;
   diagnostics?: DiagnosticsCore;

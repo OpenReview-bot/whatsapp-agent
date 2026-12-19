@@ -35,9 +35,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(31);
+    expect(SQLITE_TABLES).toHaveLength(33);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(31);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(33);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -49,7 +49,7 @@ describe('PostgreSQL migration contract', () => {
 
   test('requires explicit brand ownership for legacy chat tables', () => {
     expect(SQLITE_TABLES.filter(t => t.addLegacyBrand).map(t => t.table).toSorted())
-      .toEqual(['call_log', 'chats', 'contact_dossiers', 'conversation_lifecycle_events', 'drafts', 'messages', 'outbound_accounts', 'outbound_events', 'outbound_inbound_replies', 'outbound_pause', 'outbound_refusals', 'outbound_signals', 'rule_traces', 'webhook_archive', 'webhook_archive_contacts', 'whatsapp_verification']);
+      .toEqual(['call_log', 'chats', 'contact_dossiers', 'conversation_lifecycle_events', 'drafts', 'messages', 'outbound_accounts', 'outbound_events', 'outbound_inbound_replies', 'outbound_pause', 'outbound_refusals', 'outbound_signals', 'rule_traces', 'status_post_views', 'status_posts', 'webhook_archive', 'webhook_archive_contacts', 'whatsapp_verification']);
     fixture(root => {
       expect(() => inspectSqliteSources({ dataDir: root, legacyBrand: '' })).toThrow(/brand/i);
     });
@@ -364,7 +364,7 @@ class FakePg {
   }
 }
 
-test('offline import verifies all 30 tables and records a single successful fingerprint', async () => {
+test('offline import verifies all 33 tables and records a single successful fingerprint', async () => {
   await asyncFixture(async root => {
     const db = new Database(join(root, 'agent-quality.sqlite'));
     db.run('CREATE TABLE agent_evaluations(brand_id TEXT,scenario_id TEXT,intent TEXT,resolved INTEGER,supported INTEGER,missing_source TEXT,question_hash TEXT,created_at INTEGER)');
@@ -612,6 +612,58 @@ test('offline import carries the outbound budget so windows and pause survive cu
   });
 });
 
+test('offline import carries Status posts and view receipts so history survives cutover (#499)', async () => {
+  await asyncFixture(async root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    const statusStore = store.getStatusStore();
+    const post = statusStore.create({
+      kind: 'text', text: 'Weekend offer', audienceFilter: { stages: ['customer'] },
+      scheduledAt: 1760000000000, createdBy: 'owner',
+    }, 1760000000000);
+    statusStore.claim(post.id, 'pg-test', 1760000000000);
+    statusStore.markPosted(post.id, 'status-native-1', 1, 1760000001000);
+    statusStore.recordReceipt('status-native-1', '201@s.whatsapp.net', 'viewed', 1760003600000);
+    store.close();
+    // Same historical-fixture trimming as the call-log test: the importer
+    // accounts only for its contracted tables.
+    const historical = new Database(join(data, 'fable_whatsapp.db'));
+    historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+    historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+    for (const name of [
+      'send_intent_events', 'send_attempts', 'send_intents',
+      'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+      'learning_states', 'learning_reflections',
+      'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+      'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+      'meta_templates', 'meta_template_sync_state',
+      'memory_graph_versions', 'memory_exclusive_relations',
+      'memory_relationships', 'memory_entities', 'enterprise_memories',
+      'kg_edges', 'kg_entities', 'entity_aspects',
+      'predictive_scores', 'chat_pre_resolved_context',
+      'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+      'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+      'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+      'memory_embeddings',
+      'fast_decision_observations', 'fast_decision_task_states'
+    ]) {
+      historical.run(`DROP TABLE IF EXISTS ${name}`);
+    }
+    historical.close();
+    const pg = new FakePg();
+    const result = await importSqliteToPostgres({ dataDir: data, legacyBrand: 'shop-1', apply: true, client: pg });
+    expect(result.applied).toBe(true);
+    const posts = pg.tables.get('status_posts') ?? [];
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.id).toBe(post.id);
+    expect(posts[0]?.brand_id).toBe('shop-1');
+    const views = pg.tables.get('status_post_views') ?? [];
+    expect(views).toHaveLength(1);
+    expect(views[0]?.viewer_jid).toBe('201@s.whatsapp.net');
+  });
+});
+
 test('a pre-#257 source without outbound tables imports as empty, but a recorded version without the tables fails (#257)', () => {
   fixture(root => {
     const data = join(root, 'data');
@@ -652,6 +704,49 @@ test('a pre-#257 source without outbound tables imports as empty, but a recorded
     preBudget.close();
     const manifest = inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' });
     expect(manifest.tables.find(t => t.table === 'outbound_events')?.count).toBe(0);
+  });
+});
+
+test('a pre-#499 source without Status tables imports as empty, but a recorded version without the tables fails (#499)', () => {
+  fixture(root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    store.close();
+    const historical = new Database(join(data, 'fable_whatsapp.db'));
+    historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+    historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+    for (const name of [
+      'send_intent_events', 'send_attempts', 'send_intents',
+      'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+      'learning_states', 'learning_reflections',
+      'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+      'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+      'meta_templates', 'meta_template_sync_state',
+      'memory_graph_versions', 'memory_exclusive_relations',
+      'memory_relationships', 'memory_entities', 'enterprise_memories',
+      'kg_edges', 'kg_entities', 'entity_aspects',
+      'predictive_scores', 'chat_pre_resolved_context',
+      'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+      'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+      'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+      'memory_embeddings',
+      'fast_decision_observations', 'fast_decision_task_states'
+    ]) {
+      historical.run(`DROP TABLE IF EXISTS ${name}`);
+    }
+    // Damage: the memory.status_posts version is recorded but its tables are gone.
+    historical.run('DROP TABLE status_post_views');
+    historical.run('DROP TABLE status_posts');
+    historical.close();
+    expect(() => inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' })).toThrow(/Missing expected SQLite table/);
+    // A genuine pre-#499 source has neither the tables nor the version record.
+    const preStatus = new Database(join(data, 'fable_whatsapp.db'));
+    preStatus.run("DELETE FROM schema_migrations WHERE store = 'memory.status_posts'");
+    preStatus.close();
+    const manifest = inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' });
+    expect(manifest.tables.find(t => t.table === 'status_posts')?.count).toBe(0);
+    expect(manifest.tables.find(t => t.table === 'status_post_views')?.count).toBe(0);
   });
 });
 

@@ -1,6 +1,6 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
-import type { CallRecord, ChatMessage, ChatSummary, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, OutboundHealth, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode, VerificationStats, VerificationDecisionView } from './types';
+import type { CallRecord, ChatMessage, ChatSummary, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, OutboundHealth, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode, VerificationStats, VerificationDecisionView, StatusPostKind, StatusPostSummary, StatusPostView } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
 const BASE_URL = '/api';
@@ -1118,6 +1118,66 @@ export const api = {
   async cancelBroadcast(id: string): Promise<{ campaign: BroadcastCampaignSummary }> {
     const res = await fetch(`${BASE_URL}/broadcasts/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
     return handleResponse(res, 'Failed to cancel broadcast', responseContracts.broadcastCampaign);
+  },
+
+  async listStatusPosts(): Promise<{ posts: StatusPostSummary[] }> {
+    const res = await fetch(`${BASE_URL}/status-posts`);
+    return handleResponse(res, 'Failed to load status posts', responseContracts.statusPosts);
+  },
+
+  async getStatusPost(id: string): Promise<{ post: StatusPostSummary; views: StatusPostView[] }> {
+    const res = await fetch(`${BASE_URL}/status-posts/${encodeURIComponent(id)}`);
+    return handleResponse(res, 'Failed to load status post', responseContracts.statusPostDetails);
+  },
+
+  async previewStatusAudience(filter: BroadcastAudienceFilter): Promise<{ count: number; contacts: EligibleBroadcastContact[] }> {
+    const res = await fetch(`${BASE_URL}/status-posts/audience`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filter })
+    });
+    return handleResponse(res, 'Failed to preview status audience', responseContracts.statusAudience);
+  },
+
+  async createStatusPost(payload: {
+    kind: StatusPostKind;
+    text: string;
+    mediaUrl?: string;
+    backgroundColor?: string;
+    font?: number;
+    audienceFilter: BroadcastAudienceFilter;
+    scheduledAt: number;
+  }): Promise<{ post: StatusPostSummary }> {
+    const res = await fetch(`${BASE_URL}/status-posts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return handleResponse(res, 'Failed to create status post', responseContracts.statusPost);
+  },
+
+  async cancelStatusPost(id: string): Promise<{ post: StatusPostSummary }> {
+    const res = await fetch(`${BASE_URL}/status-posts/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+    return handleResponse(res, 'Failed to cancel status post', responseContracts.statusPost);
+  },
+
+  async rescheduleStatusPost(id: string, scheduledAt: number): Promise<{ post: StatusPostSummary }> {
+    const res = await fetch(`${BASE_URL}/status-posts/${encodeURIComponent(id)}/reschedule`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scheduledAt })
+    });
+    return handleResponse(res, 'Failed to reschedule status post', responseContracts.statusPost);
+  },
+
+  async repostStatusPost(id: string): Promise<{ post: StatusPostSummary }> {
+    const res = await fetch(`${BASE_URL}/status-posts/${encodeURIComponent(id)}/repost`, { method: 'POST' });
+    return handleResponse(res, 'Failed to repost status post', responseContracts.statusPost);
+  },
+
+  async deleteStatusPost(id: string): Promise<{ post: StatusPostSummary }> {
+    const res = await fetch(`${BASE_URL}/status-posts/${encodeURIComponent(id)}/delete`, { method: 'POST' });
+    return handleResponse(res, 'Failed to delete status post', responseContracts.statusPost);
   },
 
   async listMetaTemplates(): Promise<{ templates: MetaTemplateSummary[]; sync: MetaTemplateSyncState | null }> {

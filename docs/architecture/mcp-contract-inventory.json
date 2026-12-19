@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 149,
-      "toolListJsonBytes": 71258,
+      "count": 157,
+      "toolListJsonBytes": 74608,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -142,6 +142,14 @@
         "whatsapp_set_fast_decision_state",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_status_cancel",
+        "whatsapp_status_create",
+        "whatsapp_status_delete",
+        "whatsapp_status_get",
+        "whatsapp_status_list",
+        "whatsapp_status_preview_audience",
+        "whatsapp_status_repost",
+        "whatsapp_status_reschedule",
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
@@ -167,8 +175,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 74,
-      "toolListJsonBytes": 29776,
+      "count": 77,
+      "toolListJsonBytes": 30656,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -243,7 +251,10 @@
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
         "whatsapp_simulate_reply",
-        "whatsapp_simulate_sales"
+        "whatsapp_simulate_sales",
+        "whatsapp_status_get",
+        "whatsapp_status_list",
+        "whatsapp_status_preview_audience"
       ]
     },
     {
@@ -269,8 +280,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 150,
-      "toolListJsonBytes": 72062,
+      "count": 158,
+      "toolListJsonBytes": 75412,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -405,6 +416,14 @@
         "whatsapp_set_fast_decision_state",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_status_cancel",
+        "whatsapp_status_create",
+        "whatsapp_status_delete",
+        "whatsapp_status_get",
+        "whatsapp_status_list",
+        "whatsapp_status_preview_audience",
+        "whatsapp_status_repost",
+        "whatsapp_status_reschedule",
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
@@ -432,8 +451,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 150,
-      "toolListJsonBytes": 72062,
+      "count": 158,
+      "toolListJsonBytes": 75412,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -568,6 +587,14 @@
         "whatsapp_set_fast_decision_state",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_status_cancel",
+        "whatsapp_status_create",
+        "whatsapp_status_delete",
+        "whatsapp_status_get",
+        "whatsapp_status_list",
+        "whatsapp_status_preview_audience",
+        "whatsapp_status_repost",
+        "whatsapp_status_reschedule",
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
@@ -593,8 +620,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 149,
-      "toolListJsonBytes": 71258,
+      "count": 157,
+      "toolListJsonBytes": 74608,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -728,6 +755,14 @@
         "whatsapp_set_fast_decision_state",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_status_cancel",
+        "whatsapp_status_create",
+        "whatsapp_status_delete",
+        "whatsapp_status_get",
+        "whatsapp_status_list",
+        "whatsapp_status_preview_audience",
+        "whatsapp_status_repost",
+        "whatsapp_status_reschedule",
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
@@ -753,8 +788,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 149,
-      "toolListJsonBytes": 71258,
+      "count": 157,
+      "toolListJsonBytes": 74608,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -888,6 +923,14 @@
         "whatsapp_set_fast_decision_state",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
+        "whatsapp_status_cancel",
+        "whatsapp_status_create",
+        "whatsapp_status_delete",
+        "whatsapp_status_get",
+        "whatsapp_status_list",
+        "whatsapp_status_preview_audience",
+        "whatsapp_status_repost",
+        "whatsapp_status_reschedule",
         "whatsapp_sync_meta_templates",
         "whatsapp_task_switch",
         "whatsapp_team_consensus",
@@ -2292,7 +2335,12 @@
                   "budget.exhausted",
                   "outbound.paused",
                   "outbound.resumed",
-                  "contact.verification_updated"
+                  "contact.verification_updated",
+                  "status.scheduled",
+                  "status.posted",
+                  "status.expired",
+                  "status.deleted",
+                  "status.failed"
                 ]
               },
               "description": "Subscribed catalog event names (see whatsapp_list_webhooks catalog for descriptions and payload fields)"
@@ -6733,6 +6781,363 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_status_cancel",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_cancel",
+        "description": "Cancel a scheduled WhatsApp Status post before it posts.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Status post ID"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_status_create",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_create",
+        "description": "Create a WhatsApp Status post (text, image, or video) for a contact segment, now or scheduled. Baileys only; Meta Cloud has no Status endpoint.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "text",
+                "image",
+                "video"
+              ],
+              "description": "Post kind"
+            },
+            "text": {
+              "type": "string",
+              "description": "Text body, or caption for image/video"
+            },
+            "mediaUrl": {
+              "type": "string",
+              "description": "Public https media URL (image/video posts)"
+            },
+            "backgroundColor": {
+              "type": "string",
+              "description": "Text status background as #RRGGBB"
+            },
+            "font": {
+              "type": "number",
+              "description": "Text status font index 0-5"
+            },
+            "audienceFilter": {
+              "type": "object",
+              "description": "BroadcastAudienceFilter segment (opt-outs always excluded)"
+            },
+            "scheduledAt": {
+              "type": "number",
+              "description": "Unix ms to post at; omit or past time posts immediately"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_status_delete",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_delete",
+        "description": "Delete a live WhatsApp Status post (a still-scheduled post is cancelled instead).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Status post ID"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_status_get",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_get",
+        "description": "Get one WhatsApp Status post with delivery/view stats and per-viewer receipts.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Status post ID"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_status_list",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_list",
+        "description": "List WhatsApp Status posts with lifecycle state and delivery/view stats.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "number",
+              "description": "Maximum posts to return (default 50)"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_status_preview_audience",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_preview_audience",
+        "description": "Preview the segment a Status post would reach (opted-out contacts are always excluded).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "filter": {
+              "type": "object",
+              "description": "Structured BroadcastAudienceFilter object"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_status_repost",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_repost",
+        "description": "Repost a Status post whose dispatch outcome is uncertain, as a fresh revision.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Status post ID"
+            },
+            "scheduledAt": {
+              "type": "number",
+              "description": "Unix ms to repost at (default now)"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_status_reschedule",
+      "source": {
+        "path": "src/mcp/tools/status-posts.ts",
+        "directContextReferences": [
+          "statusService"
+        ],
+        "explicitlyRequiredServices": [
+          "statusService"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_status_reschedule",
+        "description": "Move a scheduled WhatsApp Status post to a new time.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Status post ID"
+            },
+            "scheduledAt": {
+              "type": "number",
+              "description": "New Unix ms posting time"
+            }
+          },
+          "required": [
+            "id",
+            "scheduledAt"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_sync_meta_templates",
       "source": {
         "path": "src/mcp/tools/broadcasts.ts",
@@ -6982,7 +7387,12 @@
                 "budget.exhausted",
                 "outbound.paused",
                 "outbound.resumed",
-                "contact.verification_updated"
+                "contact.verification_updated",
+                "status.scheduled",
+                "status.posted",
+                "status.expired",
+                "status.deleted",
+                "status.failed"
               ],
               "description": "Optional catalog event to sample"
             }
@@ -7598,7 +8008,12 @@
                   "budget.exhausted",
                   "outbound.paused",
                   "outbound.resumed",
-                  "contact.verification_updated"
+                  "contact.verification_updated",
+                  "status.scheduled",
+                  "status.posted",
+                  "status.expired",
+                  "status.deleted",
+                  "status.failed"
                 ]
               },
               "description": "New subscribed catalog event names"
@@ -7846,6 +8261,14 @@
       "whatsapp_set_fast_decision_state",
       "whatsapp_simulate_reply",
       "whatsapp_simulate_sales",
+      "whatsapp_status_cancel",
+      "whatsapp_status_create",
+      "whatsapp_status_delete",
+      "whatsapp_status_get",
+      "whatsapp_status_list",
+      "whatsapp_status_preview_audience",
+      "whatsapp_status_repost",
+      "whatsapp_status_reschedule",
       "whatsapp_sync_meta_templates",
       "whatsapp_task_switch",
       "whatsapp_team_consensus",
@@ -7907,6 +8330,10 @@
       "whatsapp_set_chat_style",
       "whatsapp_set_conversation_status",
       "whatsapp_set_fast_decision_state",
+      "whatsapp_status_cancel",
+      "whatsapp_status_create",
+      "whatsapp_status_repost",
+      "whatsapp_status_reschedule",
       "whatsapp_sync_meta_templates",
       "whatsapp_task_switch",
       "whatsapp_team_consensus",
@@ -9351,6 +9778,307 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_cancel",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_cancel",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_cancel",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_cancel",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_cancel",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_create",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_create",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_create",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_create",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_create",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_delete",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_delete",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_delete",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_delete",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_delete",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_get",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_get",
+        "mode": "standalone-none",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_get",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_get",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_get",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_get",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_list",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_list",
+        "mode": "standalone-none",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_list",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_list",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_list",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_list",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_preview_audience",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_preview_audience",
+        "mode": "standalone-none",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_preview_audience",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_preview_audience",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_preview_audience",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_preview_audience",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_repost",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_repost",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_repost",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_repost",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_repost",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_reschedule",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_reschedule",
+        "mode": "full-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_reschedule",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_reschedule",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "statusService"
+        ]
+      },
+      {
+        "tool": "whatsapp_status_reschedule",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "statusService"
         ]
       },
       {

@@ -693,6 +693,46 @@ export interface BroadcastCampaignStats {
   optedOut: number;
 }
 
+export type StatusPostKind = 'text' | 'image' | 'video';
+export type StatusPostState = 'scheduled' | 'posting' | 'posted' | 'expired' | 'cancelled' | 'deleted' | 'failed' | 'uncertain';
+
+export interface StatusPostStats {
+  postId: string;
+  audienceCount: number;
+  delivered: number;
+  viewed: number;
+  viewRate: number;
+}
+
+export interface StatusPostSummary {
+  id: string;
+  kind: StatusPostKind;
+  text: string;
+  mediaUrl?: string;
+  backgroundColor?: string;
+  font?: number;
+  audienceFilter: BroadcastAudienceFilter;
+  status: StatusPostState;
+  scheduledAt: number;
+  postedAt?: number;
+  expiresAt?: number;
+  nativeMessageId?: string;
+  audienceCount?: number;
+  failureReason?: string;
+  revision: number;
+  createdBy: 'owner' | 'agent';
+  createdAt: number;
+  updatedAt: number;
+  stats: StatusPostStats;
+}
+
+export interface StatusPostView {
+  postId: string;
+  viewerJid: string;
+  deliveredAt?: number;
+  viewedAt?: number;
+}
+
 export interface BroadcastCampaignSummary {
   id: string;
   name: string;
@@ -744,7 +784,7 @@ export interface EligibleBroadcastContact {
   lastSnippet?: string;
 }
 
-export interface BroadcastAudienceFilter {chatIds?: string[]; query?: string; stages?: string[]; activeWithinDays?: number; inactiveAtLeastDays?: number; chatMode?: 'autopilot' | 'copilot' | 'human'; skipActiveHours?: number; limit?: number}
+export interface BroadcastAudienceFilter {chatIds?: string[]; query?: string; stages?: string[]; activeWithinDays?: number; inactiveAtLeastDays?: number; chatMode?: 'autopilot' | 'copilot' | 'human'; skipActiveHours?: number; limit?: number; excludeOptedOut?: boolean; minMessages?: number}
 
 export type FablePatchMode = 'merge' | 'replace';
 export type FablePatchSection = 'persona' | 'policy' | 'learning' | 'sales';

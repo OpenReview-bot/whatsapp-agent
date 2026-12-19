@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { BookOpen, Kanban, MessageCircle, PanelRight, Radio, Settings2, Smartphone, Users, Webhook, Wifi, WifiOff, X } from 'lucide-react';
+import { BookOpen, CircleDashed, Kanban, MessageCircle, PanelRight, Radio, Settings2, Smartphone, Users, Webhook, Wifi, WifiOff, X } from 'lucide-react';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { AppShell } from './layout/AppShell';
 import type { SidebarGroup, SidebarItem } from './layout/AppSidebar';
@@ -12,6 +12,7 @@ import { isRenderableHold } from '../api/draft-hold-guard';
 import { ChatList } from './ChatList';
 import { BrandBrainPage } from './BrandBrainPage';
 import { BroadcastPage } from './BroadcastPage';
+import { StatusPage } from './StatusPage';
 import { ChatThread } from './ChatThread';
 import { ModeratorDrawer, type ModeratorThought } from './ModeratorDrawer';
 import { PairingModal } from './PairingModal';
@@ -179,11 +180,12 @@ export function DashboardCockpit() {
 
   // Modals state
   const [isPairingOpen, setIsPairingOpen] = useState(false);
-  const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'broadcast' | 'team' | 'crm'>(() =>
+  const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'broadcast' | 'status' | 'team' | 'crm'>(() =>
     typeof window !== 'undefined' && (window.location.pathname === '/settings' || window.location.pathname.startsWith('/settings/')) ? 'settings' :
     typeof window !== 'undefined' && (window.location.pathname === '/brand-brain' || window.location.pathname === '/customization') ? 'brain' :
     typeof window !== 'undefined' && window.location.pathname === '/crm' ? 'crm' :
     typeof window !== 'undefined' && window.location.pathname === '/broadcast' ? 'broadcast' :
+    typeof window !== 'undefined' && window.location.pathname === '/status' ? 'status' :
     typeof window !== 'undefined' && (window.location.pathname === '/team-coordinator' || window.location.pathname === '/team') ? 'team' : 'chats'
   );
   const [inspectorView, setInspectorView] = useState<'assistant' | 'drafts' | 'memory'>('assistant');
@@ -201,6 +203,7 @@ export function DashboardCockpit() {
       (window.location.pathname === '/brand-brain' || window.location.pathname === '/customization') ? 'brain' :
       window.location.pathname === '/crm' ? 'crm' :
       window.location.pathname === '/broadcast' ? 'broadcast' :
+      window.location.pathname === '/status' ? 'status' :
       (window.location.pathname === '/team-coordinator' || window.location.pathname === '/team') ? 'team' : 'chats';
       if (nextPage === 'settings') settingsPathRef.current = targetPath;
       if (nextPage !== 'settings' && leaveGuardRef.current) {
@@ -827,6 +830,16 @@ export function DashboardCockpit() {
     if (window.history.state?.waBroadcast) window.history.back();
     else { window.history.replaceState(null, '', '/'); setPage('chats'); }
   };
+  const openStatus = () => {
+    if (page === 'status') return;
+    window.history.pushState({ waStatus: true }, '', '/status');
+    setPage('status');
+    setInspectorOpen(false);
+  };
+  const closeStatus = () => {
+    if (window.history.state?.waStatus) window.history.back();
+    else { window.history.replaceState(null, '', '/'); setPage('chats'); }
+  };
   const openTeam = () => {
     window.history.pushState({ waTeam: true }, '', '/team');
     setPage('team');
@@ -871,6 +884,7 @@ export function DashboardCockpit() {
     settings: tr('الإعدادات', 'Settings'),
     brain: tr('التخصيص', 'Customization'),
     broadcast: tr('البث الذكي', 'Broadcast'),
+    status: tr('حالة واتساب', 'WhatsApp Status'),
     team: tr('الفريق', 'Team'),
     crm: tr('CRM', 'CRM'),
   };
@@ -896,6 +910,14 @@ export function DashboardCockpit() {
           icon: <Radio size={17} />,
           active: page === 'broadcast',
           onClick: () => guardNavigation(openBroadcast),
+        },
+        {
+          id: 'status',
+          label: tr('حالة واتساب', 'WhatsApp Status'),
+          ariaLabel: tr('حالة واتساب', 'WhatsApp Status'),
+          icon: <CircleDashed size={17} />,
+          active: page === 'status',
+          onClick: () => guardNavigation(openStatus),
         },
         {
           id: 'brain',
@@ -1091,6 +1113,8 @@ export function DashboardCockpit() {
         <BrandBrainPage onClose={closeBrain} />
       ) : page === 'broadcast' ? (
         <BroadcastPage onClose={closeBroadcast} />
+      ) : page === 'status' ? (
+        <StatusPage onClose={closeStatus} />
       ) : page === 'team' ? (
         <Suspense fallback={null}><LazyTeamCoordinatorPage onClose={closeTeam} /></Suspense>
       ) : page === 'crm' ? (

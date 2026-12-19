@@ -287,6 +287,55 @@ export const EVENT_CATALOG = [
     ],
     sample: { chatId: '201001234567@s.whatsapp.net', status: 'not_on_whatsapp', previousStatus: 'on_whatsapp', source: 'onwhatsapp', checkedAt: 1700000000000, expiresAt: 1700604800000 },
   },
+  {
+    name: 'status.scheduled', version: 1, sources: ['baileys', 'crm'],
+    description: 'A WhatsApp Status post was created or rescheduled for a contact segment (#499).',
+    fields: [
+      { name: 'postId', type: 'string', required: true },
+      { name: 'kind', type: 'string', values: ['text', 'image', 'video'] },
+      { name: 'scheduledAt', type: 'number' },
+    ],
+    sample: { postId: 'status-sample', kind: 'text', scheduledAt: 1700000000000 },
+  },
+  {
+    name: 'status.posted', version: 1, sources: ['baileys'],
+    description: 'A WhatsApp Status post landed for its resolved audience (#499).',
+    fields: [
+      { name: 'postId', type: 'string', required: true },
+      { name: 'kind', type: 'string', values: ['text', 'image', 'video'] },
+      { name: 'audienceCount', type: 'number' },
+      { name: 'expiresAt', type: 'number' },
+    ],
+    sample: { postId: 'status-sample', kind: 'image', audienceCount: 42, expiresAt: 1700086400000 },
+  },
+  {
+    name: 'status.expired', version: 1, sources: ['baileys'],
+    description: 'A WhatsApp Status post reached the end of its 24-hour visibility window (#499).',
+    fields: [
+      { name: 'postId', type: 'string', required: true },
+      { name: 'kind', type: 'string', values: ['text', 'image', 'video'] },
+    ],
+    sample: { postId: 'status-sample', kind: 'text' },
+  },
+  {
+    name: 'status.deleted', version: 1, sources: ['baileys', 'crm'],
+    description: 'A live WhatsApp Status post was deleted by the operator (#499).',
+    fields: [
+      { name: 'postId', type: 'string', required: true },
+      { name: 'kind', type: 'string', values: ['text', 'image', 'video'] },
+    ],
+    sample: { postId: 'status-sample', kind: 'video' },
+  },
+  {
+    name: 'status.failed', version: 1, sources: ['baileys', 'crm'],
+    description: 'A WhatsApp Status post failed terminally before or during dispatch; reason is a stable failure code (#499).',
+    fields: [
+      { name: 'postId', type: 'string', required: true },
+      { name: 'kind', type: 'string', values: ['text', 'image', 'video'] },
+      { name: 'reason', type: 'string' },
+    ],
+    sample: { postId: 'status-sample', kind: 'text', reason: 'empty_audience' },
+  },
 ] as const satisfies readonly CatalogEntry[];
 
 export type CatalogEventName = (typeof EVENT_CATALOG)[number]['name'];

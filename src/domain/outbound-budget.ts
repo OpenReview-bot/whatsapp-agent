@@ -107,6 +107,9 @@ export function classifySendClass(
 ): OutboundSendClass {
   if (intent.sendClass) return intent.sendClass;
   if (intent.actionKind === 'template') return 'initiated';
+  // #499: a Status post is initiated on the number even though the owner
+  // composes it in the UI; it answers no inbound message.
+  if (intent.actionKind === 'status') return 'initiated';
   if (intent.replyToMessageId || intent.answeredIngress !== undefined || intent.batchId) return 'reply';
   if (intent.sourceKind === 'draft' || intent.sourceKind === 'ui') return 'reply';
   return 'initiated';

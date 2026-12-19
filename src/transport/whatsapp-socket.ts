@@ -95,6 +95,65 @@ export function mapWhatsAppReceiptKind(status: number | null | undefined): Whats
   }
 }
 
+/** #499: one viewer's receipt on our own Status post. */
+export interface WhatsAppStatusReceiptEvent {
+  messageId: string;
+  viewerJid: string;
+  kind: 'delivered' | 'viewed';
+  at: number;
+}
+
+function receiptTimestampMs(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    // Baileys receipt timestamps are unix seconds; tolerate ms too.
+    return value < 10_000_000_000 ? value * 1000 : value;
+  }
+  if (isRecord(value) && typeof value.low === 'number' && typeof value.high === 'number') {
+    const seconds = value.low + value.high * 4_294_967_296;
+    return seconds > 0 ? seconds * 1000 : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * #499: fold a Baileys receipt on a status@broadcast key into a per-viewer
+ * status receipt. The viewer is key.participant; readTimestamp (or played)
+ * means viewed, receiptTimestamp means delivered. Anything else — a chat
+ * receipt, a missing participant, an empty receipt — maps to undefined so
+ * status stats can never be invented from unrelated traffic.
+ */
+export function mapStatusReceipt(
+  key: { remoteJid?: string | null; participant?: string | null; id?: string | null },
+  receipt: { receiptTimestamp?: unknown; readTimestamp?: unknown; playedTimestamp?: unknown },
+): WhatsAppStatusReceiptEvent | undefined {
+  if (key.remoteJid !== 'status@broadcast' || !key.id || !key.participant) return undefined;
+  const viewedAt = receiptTimestampMs(receipt.readTimestamp) ?? receiptTimestampMs(receipt.playedTimestamp);
+  if (viewedAt !== undefined) {
+    return { messageId: key.id, viewerJid: key.participant, kind: 'viewed', at: viewedAt };
+  }
+  const deliveredAt = receiptTimestampMs(receipt.receiptTimestamp);
+  if (deliveredAt !== undefined) {
+    return { messageId: key.id, viewerJid: key.participant, kind: 'delivered', at: deliveredAt };
+  }
+  return undefined;
+}
+
+/** #499: messages.update on a status key carries no timestamps; map its status. */
+export function mapStatusUpdateReceipt(
+  key: { remoteJid?: string | null; participant?: string | null; id?: string | null },
+  status: number | null | undefined,
+  now = Date.now(),
+): WhatsAppStatusReceiptEvent | undefined {
+  if (key.remoteJid !== 'status@broadcast' || !key.id || !key.participant) return undefined;
+  if (status === WAMessageStatus.READ || status === WAMessageStatus.PLAYED) {
+    return { messageId: key.id, viewerJid: key.participant, kind: 'viewed', at: now };
+  }
+  if (status === WAMessageStatus.DELIVERY_ACK) {
+    return { messageId: key.id, viewerJid: key.participant, kind: 'delivered', at: now };
+  }
+  return undefined;
+}
+
 export function mapWhatsAppMessageStatus(status: number | null | undefined): ChatMessage['status'] | undefined {
   switch (status) {
     case WAMessageStatus.PENDING: return 'pending';
@@ -179,6 +238,8 @@ export type WhatsAppSocketOptions = {
   onPresence?: (event: WhatsAppPresenceEvent) => void;
   /** #331: read live at connect and send time so settings changes apply without a restart. */
   presenceMode?: () => PresenceMode;
+  /** #499: per-viewer receipts on our own Status posts. */
+  onStatusReceipt?: (event: WhatsAppStatusReceiptEvent) => void;
   /**
    * Normalization drops that used to vanish silently (undecryptable/stub
    * bodies, unresolved LIDs, unsupported types, parse exceptions). The
@@ -312,6 +373,7 @@ export class WhatsAppSocketClient {
   /** #496: chats this socket generation already subscribed to presence for. */
   private presenceSubscribed = new Set<string>();
   private presenceSubscribedGeneration = -1;
+  private onStatusReceiptCallback?: (event: WhatsAppStatusReceiptEvent) => void;
   // WA-016: every insertion path into these caches enforces the bound (FIFO eviction).
   private static readonly MAX_RAW_MESSAGES = 500;
   private static readonly MAX_TRANSPORT_JIDS = 1000;
@@ -430,6 +492,7 @@ export class WhatsAppSocketClient {
     this.onPresenceCallback = options.onPresence;
     this.presenceModeProvider = options.presenceMode;
     this.onCallCallback = options.onCall;
+    this.onStatusReceiptCallback = options.onStatusReceipt;
     this.loadSocket = options.socketFactory
       ? prepareSocket(options.authStateFactory ?? useMultiFileAuthState, options.socketFactory)
       : prepareSocket(options.authStateFactory ?? useMultiFileAuthState, makeWASocket);
@@ -942,6 +1005,15 @@ export class WhatsAppSocketClient {
         if (generation !== this.socketGeneration) return;
         for (const { key, update } of updates) {
           if (!key.id || !key.remoteJid || key.fromMe === false) continue;
+          // #499: status receipts belong to the status stats, never to a chat.
+          if (key.remoteJid === 'status@broadcast') {
+            const statusReceipt = mapStatusUpdateReceipt(key, update.status);
+            if (statusReceipt) {
+              this.lastReceiptAt = Date.now();
+              this.onStatusReceiptCallback?.(statusReceipt);
+            }
+            continue;
+          }
           const status = mapWhatsAppMessageStatus(update.status);
           if (status) publishStatus(key.remoteJid, key.id, status, mapWhatsAppReceiptKind(update.status));
         }
@@ -952,6 +1024,15 @@ export class WhatsAppSocketClient {
         if (generation !== this.socketGeneration) return;
         for (const { key, receipt } of receipts) {
           if (!key.id || !key.remoteJid || key.fromMe === false || key.remoteJid.endsWith('@g.us')) continue;
+          // #499: per-viewer status receipts (viewer = key.participant).
+          if (key.remoteJid === 'status@broadcast') {
+            const statusReceipt = mapStatusReceipt(key, receipt);
+            if (statusReceipt) {
+              this.lastReceiptAt = Date.now();
+              this.onStatusReceiptCallback?.(statusReceipt);
+            }
+            continue;
+          }
           const kind = receipt.playedTimestamp ? 'played' : receipt.readTimestamp ? 'read' : receipt.receiptTimestamp ? 'delivered' : undefined;
           const status = kind === 'played' || kind === 'read' ? 'read' : kind === 'delivered' ? 'delivered' : undefined;
           if (status && kind) publishStatus(key.remoteJid, key.id, status, kind);
@@ -1808,6 +1889,65 @@ export class WhatsAppSocketClient {
     }
     if (sent.message) this.boundedCacheSet(this.rawMessages, this.quoteKey(targetJid, messageId), sent, WhatsAppSocketClient.MAX_RAW_MESSAGES);
     return { messageId };
+  }
+
+  /**
+   * #499: post to WhatsApp Status (status@broadcast) for an explicit
+   * audience. Baileys requires the statusJidList — without it the post
+   * reaches nobody — so an empty list is refused here as well as in the
+   * service (defense in depth against a silent no-op post).
+   */
+  async sendStatusPost(input: {
+    kind: 'text' | 'image' | 'video';
+    text: string;
+    media?: { bytes: Buffer | Uint8Array; mimetype: string };
+    backgroundColor?: string;
+    font?: number;
+    statusJidList: string[];
+  }): Promise<{ messageId: string }> {
+    const generationAtEntry = this.socketGeneration;
+    const socketAtEntry = this.assertCurrentSocket(this.sock, generationAtEntry);
+    if (input.statusJidList.length === 0) {
+      throw Object.assign(new Error('Status post requires a non-empty audience'), { code: 'WHATSAPP_NOT_SENT' });
+    }
+    let content: Parameters<WhatsAppSocketPort['sendMessage']>[1];
+    if (input.kind === 'text') {
+      content = {
+        text: input.text,
+        ...(input.backgroundColor !== undefined ? { backgroundColor: input.backgroundColor } : {}),
+        ...(input.font !== undefined ? { font: input.font } : {}),
+      };
+    } else {
+      if (!input.media) throw new Error('Status media post requires prepared media bytes');
+      const buf = Buffer.isBuffer(input.media.bytes) ? input.media.bytes : Buffer.from(input.media.bytes);
+      content = input.kind === 'image'
+        ? { image: buf, mimetype: input.media.mimetype, ...(input.text ? { caption: input.text } : {}) }
+        : { video: buf, mimetype: input.media.mimetype, ...(input.text ? { caption: input.text } : {}) };
+    }
+    const sent = await socketAtEntry.sendMessage('status@broadcast', content, {
+      statusJidList: input.statusJidList,
+    });
+    const messageId = sent?.key?.id;
+    if (!messageId) {
+      throw missingMessageIdError();
+    }
+    if (sent.message) this.boundedCacheSet(this.rawMessages, this.quoteKey('status@broadcast', messageId), sent, WhatsAppSocketClient.MAX_RAW_MESSAGES);
+    return { messageId };
+  }
+
+  /** #499: delete our own live Status post by its native message id. */
+  async deleteStatusPost(messageId: string): Promise<void> {
+    const generationAtEntry = this.socketGeneration;
+    const socketAtEntry = this.assertCurrentSocket(this.sock, generationAtEntry);
+    if (!messageId.trim()) throw new Error('Status delete requires a native message ID');
+    await socketAtEntry.sendMessage('status@broadcast', {
+      delete: {
+        remoteJid: 'status@broadcast',
+        id: messageId,
+        fromMe: true,
+        ...(socketAtEntry.user?.id ? { participant: jidNormalizedUser(socketAtEntry.user.id) } : {}),
+      },
+    });
   }
 
   private adoptSocket(socket: WhatsAppSocketPort, generation: number): boolean {
