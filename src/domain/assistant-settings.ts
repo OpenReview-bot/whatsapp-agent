@@ -7,6 +7,17 @@ const bounded = (value: unknown, max: number): value is string => typeof value =
 
 /** #500: call-handling owner controls; shared by validation, defaults, and the handler. */
 export const CALL_FALLBACK_TEXT_MAX_LENGTH = 500;
+/** #508: the reply-delay range ceiling, in seconds (ten minutes). */
+export const REPLY_DELAY_MAX_SECONDS = 600;
+
+/**
+ * #508: the cross-field rule every settings boundary enforces on the merged
+ * range: reject min > max instead of silently swapping. Returns the error
+ * message, or undefined when the range is sound.
+ */
+export function replyDelayRangeError(minSeconds: number, maxSeconds: number): string | undefined {
+  return minSeconds > maxSeconds ? 'Minimum reply delay exceeds maximum' : undefined;
+}
 export const CALL_FALLBACK_COOLDOWN_MAX_MINUTES = 1440;
 export const CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES = 60;
 export const CALL_FALLBACK_DEFAULT_TEXT = 'أهلاً بيك! إحنا بنرد على الرسايل النصية هنا، ابعتلنا رسالتك وهنرد عليك على طول.';
@@ -74,6 +85,9 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'callFallbackText': return typeof v === 'string' && v.length <= CALL_FALLBACK_TEXT_MAX_LENGTH;
       case 'callFallbackCooldownMinutes': return numeric(v,0,CALL_FALLBACK_COOLDOWN_MAX_MINUTES) && Number.isInteger(v);
       case 'minTypingDelayMs': case 'maxTypingDelayMs': return numeric(v,0,60000) && Number.isInteger(v);
+      case 'replyDelayMinSeconds': case 'replyDelayMaxSeconds': return numeric(v,0,REPLY_DELAY_MAX_SECONDS) && Number.isInteger(v);
+      case 'presenceAwareTurnTaking': return typeof v === 'boolean';
+      case 'presenceMode': return v === 'always_online' || v === 'online_when_replying';
       default: return false;
     }
   });
