@@ -27,7 +27,52 @@ export interface PersistedSendSummary {
   totalIntents: number;
   states: Record<SendIntentState, number>;
   oldestUncertainAgeMs: number;
+  /** #508: sampled vs actual reply-delay latency over measured replies. */
+  replyDelay: { samples: number; avgSampledMs: number; avgActualMs: number };
 }
+
+/**
+ * #508/#331: the durable pacing timeline of one autopilot reply, stored with
+ * its first intent (or the single intent of a voice/interactive reply) so a
+ * crash resume neither re-marks read nor re-waits accepted bubbles, and the
+ * sampled delay survives restarts next to the latency it produced.
+ */
+export interface PacingRecord {
+  v: 1;
+  /** The owner's sampled delay for this turn (#508); 0 when only presence deferral applies. */
+  sampledDelayMs: number;
+  /** When the answered burst closed; the delay clock starts here. */
+  burstCloseAt: number;
+  /** burstCloseAt + sampledDelayMs: the first bubble is due by then. */
+  deadlineAt: number;
+  thinkMs: number;
+  bubbles: Array<{ typingMs: number; gapMs: number }>;
+  /** Set once the inbound was marked read (admission or reply time); resume skips re-marking. */
+  readMarkedAt?: number;
+  /** #496: how far past deadlineAt customer typing may hold composition; 0 disables deferral. */
+  presenceCapMs: number;
+  /** Presence deferral already spent on this reply, across restarts. */
+  deferralUsedMs: number;
+  /** burstCloseAt → first acceptance, recorded once the reply lands. */
+  actualLatencyMs?: number;
+}
+
+const isPacingInt = (value: unknown, min: number): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= min;
+
+/** A SQL AVG over zero rows is NULL; the summary reports 0 instead. */
+const roundedAverage = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 0;
+
+const isPacingRecord = (value: unknown): value is PacingRecord => {
+  if (!isRecord(value) || value.v !== 1) return false;
+  return isPacingInt(value.sampledDelayMs, 0) && isPacingInt(value.burstCloseAt, 1) && isPacingInt(value.deadlineAt, 1) &&
+    isPacingInt(value.thinkMs, 0) && isPacingInt(value.presenceCapMs, 0) && isPacingInt(value.deferralUsedMs, 0) &&
+    (value.readMarkedAt === undefined || isPacingInt(value.readMarkedAt, 1)) &&
+    (value.actualLatencyMs === undefined || isPacingInt(value.actualLatencyMs, 0)) &&
+    Array.isArray(value.bubbles) && value.bubbles.length <= 32 &&
+    value.bubbles.every((bubble: unknown) => isRecord(bubble) && isPacingInt(bubble.typingMs, 0) && isPacingInt(bubble.gapMs, 0));
+};
 export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive';
 const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive'];
 const isSendActionKind = (value: unknown): value is SendActionKind => SEND_ACTION_KINDS.some((kind) => kind === value);
@@ -70,6 +115,20 @@ export interface SendIntentInput {
   /** Internal admission boundary for an automated reply batch. Not supplied by API handlers. */
   answeredIngress?: number;
   simulatedDelayMs?: number;
+  /**
+   * #508: durable earliest dispatch instant (the reply-delay deadline minus
+   * the first typing window). Stored as next_attempt_at, so the wait
+   * survives restarts and the retry scanner drives it when due.
+   */
+  notBeforeAt?: number;
+  /** #508/#331: the reply's durable pacing timeline; autopilot replies only. */
+  pacing?: PacingRecord;
+  /**
+   * #464/#508: this intent (product media) may dispatch only after the named
+   * intent was accepted; if that intent is withdrawn or fails, this one is
+   * withdrawn too instead of arriving without its text.
+   */
+  afterIntentId?: string;
   policyRevision: number;
   expiresAt?: number;
   recipientBinding?: RecipientBinding;
@@ -405,7 +464,7 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds } = data;
+    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds, pacing, afterIntentId } = data;
     // #459: the prompt stamp is audit metadata; a malformed one invalidates the payload
     // rather than silently dropping the audit trail.
     const promptStampInvalid =
@@ -438,8 +497,12 @@ export class SendLedger {
         stickerInvalid || invalidInteractive ||
         reactionInvalid ||
         (actionKind === 'image' ? (payloadRedactedAt === undefined ? !isValidImageMediaUrl(mediaUrl) : mediaUrl !== undefined) : mediaUrl !== undefined) ||
-        (answeredIngress !== undefined && (sourceKind !== 'autopilot' || actionKind !== 'text' ||
+        (answeredIngress !== undefined && (sourceKind !== 'autopilot' ||
+          (actionKind !== 'text' && actionKind !== 'voice' && actionKind !== 'image' && actionKind !== 'interactive') ||
           typeof answeredIngress !== 'number' || !Number.isSafeInteger(answeredIngress) || answeredIngress < 1)) ||
+        (pacing !== undefined && (sourceKind !== 'autopilot' || !isPacingRecord(pacing))) ||
+        (afterIntentId !== undefined && (sourceKind !== 'autopilot' ||
+          typeof afterIntentId !== 'string' || afterIntentId.length === 0 || afterIntentId.length > 120)) ||
         (replyToMessageId !== undefined && typeof replyToMessageId !== 'string') ||
         (simulatedDelayMs !== undefined && typeof simulatedDelayMs !== 'number') ||
         (recipientBinding !== undefined && !isRecipientBinding(recipientBinding)) ||
@@ -466,6 +529,8 @@ export class SendLedger {
         ? { interactive: validatedInteractive.value, transportAccountId } : {}),
       ...(isInteractiveFallback(interactiveFallback) ? { interactiveFallback } : {}),
       ...(typeof answeredIngress === 'number' ? { answeredIngress } : {}),
+      ...(isPacingRecord(pacing) ? { pacing } : {}),
+      ...(typeof afterIntentId === 'string' ? { afterIntentId } : {}),
       ...(isTeamSendProvenance(team) ? { team } : {}),
       ...(typeof promptHash === 'string' ? { promptHash } : {}),
       ...(Array.isArray(promptVersionIds) ? { promptVersionIds: promptVersionIds.filter((id): id is string => typeof id === 'string') } : {}),
@@ -627,6 +692,17 @@ export class SendLedger {
         (input.actionKind !== 'text' || !isInteractiveFallback(input.interactiveFallback))) {
       throw new Error('Interactive fallback marker requires a text intent with a valid prompt shape');
     }
+    if (input.notBeforeAt !== undefined &&
+        (input.sourceKind !== 'autopilot' || !Number.isSafeInteger(input.notBeforeAt) || input.notBeforeAt < 0)) {
+      throw new Error('A durable not-before instant requires an autopilot intent');
+    }
+    if (input.pacing !== undefined && (input.sourceKind !== 'autopilot' || !isPacingRecord(input.pacing))) {
+      throw new Error('A pacing record requires an autopilot intent with a valid timeline');
+    }
+    if (input.afterIntentId !== undefined &&
+        (input.sourceKind !== 'autopilot' || !input.afterIntentId.trim() || input.afterIntentId.length > 120)) {
+      throw new Error('A chained intent requires an autopilot intent and a predecessor id');
+    }
     if (!Number.isSafeInteger(input.sourceRevision) || !Number.isSafeInteger(input.policyRevision)) {
       throw new Error('Invalid send intent revision');
     }
@@ -636,7 +712,7 @@ export class SendLedger {
         id, source_kind, source_id, source_revision, parent_intent_id, action_kind, chat_id,
         payload_hash, payload_json, policy_revision, state, next_attempt_at,
         created_at, updated_at, expires_at, batch_id, batch_ordinal
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)
     `).run(
       id, input.sourceKind, input.sourceId, input.sourceRevision, input.parentIntentId ?? null, input.actionKind,
       input.chatId, payloadHash(input),
@@ -644,6 +720,8 @@ export class SendLedger {
         text: input.text, stickerBase64: input.stickerBase64, mediaUrl: input.mediaUrl, replyToMessageId: input.replyToMessageId,
         simulatedDelayMs: input.simulatedDelayMs,
         answeredIngress: input.answeredIngress,
+        ...(input.pacing ? { pacing: input.pacing } : {}),
+        ...(input.afterIntentId ? { afterIntentId: input.afterIntentId } : {}),
         recipientBinding: input.recipientBinding,
         ...(interactiveResult?.ok ? { interactive: interactiveResult.value, transportAccountId: input.transportAccountId } : {}),
         ...(input.interactiveFallback ? { interactiveFallback: input.interactiveFallback } : {}),
@@ -653,7 +731,7 @@ export class SendLedger {
         templateEligibility: input.templateEligibility,
         team: input.team
       }),
-      input.policyRevision, now, now, input.expiresAt ?? null, batch?.batchId ?? null, batch?.batchOrdinal ?? null
+      input.policyRevision, input.notBeforeAt ?? 0, now, now, input.expiresAt ?? null, batch?.batchId ?? null, batch?.batchOrdinal ?? null
     );
     this.event(id, undefined, 'queued', 'intent_created', now);
     const created = this.getIntent(id);
@@ -809,6 +887,86 @@ export class SendLedger {
       this.event(id, 'queued', 'failed', reason, now);
       return this.getIntent(id);
     });
+  }
+
+  /** Read-modify-write of the durable pacing record; callers hold the transaction. */
+  private updatePacingLocked(id: string, mutate: (pacing: PacingRecord) => PacingRecord | undefined): SendIntent | undefined {
+    const intent = this.getIntent(id);
+    if (!intent?.pacing) return undefined;
+    const next = mutate(intent.pacing);
+    if (!next) return intent;
+    const row = readRow(this.db.prepare('SELECT payload_json FROM send_intents WHERE id=? LIMIT 1').get(id));
+    const payload: unknown = JSON.parse(readText(row, 'payload_json'));
+    if (!isRecord(payload)) throw new Error('Invalid send intent payload');
+    payload.pacing = next;
+    this.db.prepare('UPDATE send_intents SET payload_json=? WHERE id=?').run(JSON.stringify(payload), id);
+    return this.getIntent(id);
+  }
+
+  /** #331: record that the inbound was marked read; the first instant wins. */
+  markPacingRead(id: string, atMs: number): SendIntent | undefined {
+    return this.atomic(() => this.updatePacingLocked(id, (pacing) =>
+      pacing.readMarkedAt === undefined ? { ...pacing, readMarkedAt: atMs } : undefined));
+  }
+
+  /** #508: record the measured receipt-to-send latency; the first measurement wins. */
+  recordPacingActual(id: string, actualLatencyMs: number): SendIntent | undefined {
+    return this.atomic(() => this.updatePacingLocked(id, (pacing) =>
+      pacing.actualLatencyMs === undefined ? { ...pacing, actualLatencyMs: Math.max(0, Math.floor(actualLatencyMs)) } : undefined));
+  }
+
+  /**
+   * #496: hold a queued reply while the customer types. Only a queued intent
+   * can be deferred, the new due instant never moves backwards, and the spent
+   * deferral is persisted so the cap holds across restarts.
+   */
+  deferQueued(id: string, untilMs: number, deferralUsedMs: number, now = Date.now()): SendIntent | undefined {
+    return this.atomic(() => {
+      const intent = this.getIntent(id);
+      if (!intent || intent.state !== 'queued' || untilMs <= intent.nextAttemptAt) return undefined;
+      const changed = this.db.prepare(
+        `UPDATE send_intents SET next_attempt_at=?, updated_at=? WHERE id=? AND state='queued'`
+      ).run(untilMs, now, id);
+      if (changed.changes !== 1) return undefined;
+      this.event(id, 'queued', 'queued', 'presence_deferred', now);
+      // The timeline lives on the batch's first intent; later bubbles spend
+      // from the same persisted deferral budget.
+      const pacingOwnerId = intent.pacing ? id : this.batchFirst(id)?.id;
+      if (pacingOwnerId) this.updatePacingLocked(pacingOwnerId, (pacing) => ({ ...pacing, deferralUsedMs }));
+      return this.getIntent(id);
+    });
+  }
+
+  /**
+   * #331: the persisted inter-bubble gap becomes the successor's durable due
+   * instant, so a crash resume keeps the timeline's rhythm instead of
+   * firing the remaining bubbles back to back.
+   */
+  scheduleBatchSuccessor(id: string, atMs: number, now = Date.now()): void {
+    const intent = this.getIntent(id);
+    if (!intent?.batchId || intent.batchOrdinal === undefined) return;
+    this.db.prepare(`
+      UPDATE send_intents SET next_attempt_at=MAX(next_attempt_at, ?), updated_at=?
+      WHERE batch_id=? AND batch_ordinal=? AND state='queued'
+    `).run(atMs, now, intent.batchId, intent.batchOrdinal + 1);
+  }
+
+  /**
+   * #508: an owner manual send answers the chat, so every still-queued
+   * autopilot reply for it is stale. Claimed intents are already on the wire
+   * and are never claimed to have been stopped.
+   */
+  supersedeQueuedAutopilotForChat(chatId: string, reason: string, now = Date.now()): SendIntent[] {
+    const rows = this.db.prepare(`
+      SELECT id FROM send_intents WHERE chat_id=? AND source_kind='autopilot' AND state='queued'
+      ORDER BY created_at ASC, batch_ordinal ASC
+    `).all(chatId).map(readRow);
+    const superseded: SendIntent[] = [];
+    for (const row of rows) {
+      const stopped = this.supersede(readText(row, 'id'), reason, now);
+      if (stopped) superseded.push(stopped);
+    }
+    return superseded;
   }
 
   claim(id: string, owner: string, now = Date.now(), leaseMs = 30_000): { intent: SendIntent; attempt: SendAttempt } | undefined {
@@ -1182,11 +1340,23 @@ export class SendLedger {
       }
       const oldest = readRow(this.db.prepare("SELECT MIN(updated_at) AS at FROM send_intents WHERE state='uncertain'")
         .get());
+      const delay = readRow(this.db.prepare(`
+        SELECT COUNT(*) AS samples,
+          AVG(CAST(json_extract(payload_json, '$.pacing.sampledDelayMs') AS REAL)) AS avg_sampled,
+          AVG(CAST(json_extract(payload_json, '$.pacing.actualLatencyMs') AS REAL)) AS avg_actual
+        FROM send_intents
+        WHERE json_extract(payload_json, '$.pacing.actualLatencyMs') IS NOT NULL
+      `).get());
       return {
         source: 'sqlite_send_ledger',
         totalIntents: Object.values(states).reduce((total, count) => total + count, 0),
         states,
-        oldestUncertainAgeMs: oldest.at === null ? 0 : Math.max(0, now - readNumber(oldest, 'at'))
+        oldestUncertainAgeMs: oldest.at === null ? 0 : Math.max(0, now - readNumber(oldest, 'at')),
+        replyDelay: {
+          samples: readNumber(delay, 'samples'),
+          avgSampledMs: roundedAverage(delay.avg_sampled),
+          avgActualMs: roundedAverage(delay.avg_actual)
+        }
       };
     }, 'deferred');
   }
