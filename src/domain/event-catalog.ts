@@ -166,6 +166,33 @@ export const EVENT_CATALOG = [
     sample: { chatId: '201001234567@s.whatsapp.net', promptIntentId: 'intent-sample', promptMessageId: 'wamid.sample', deliveryMode: 'native', promptKind: 'buttons', choiceCount: 2, state: 'accepted' },
   },
   {
+    name: 'location.sent', version: 1, sources: ['baileys', 'meta-cloud'],
+    description: 'A location message was accepted by the transport. Metadata only: whether a name/address rode along — coordinates are never event data.',
+    fields: [
+      chat,
+      { name: 'intentId', type: 'string', required: true },
+      { name: 'messageId', type: 'string' },
+      { name: 'hasName', type: 'boolean' },
+      { name: 'hasAddress', type: 'boolean' },
+      { name: 'state', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', intentId: 'intent-sample', messageId: 'wamid.sample', hasName: true, hasAddress: true, state: 'accepted' },
+  },
+  {
+    name: 'contact.sent', version: 1, sources: ['baileys', 'meta-cloud'],
+    description: 'A contact-card message was accepted by the transport. Metadata only: field counts — phone numbers and emails are never event data.',
+    fields: [
+      chat,
+      { name: 'intentId', type: 'string', required: true },
+      { name: 'messageId', type: 'string' },
+      { name: 'phoneCount', type: 'number' },
+      { name: 'emailCount', type: 'number' },
+      { name: 'hasOrganization', type: 'boolean' },
+      { name: 'state', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', intentId: 'intent-sample', messageId: 'wamid.sample', phoneCount: 1, emailCount: 1, hasOrganization: true, state: 'accepted' },
+  },
+  {
     name: 'interactive.selection_matched', version: 1, sources: ['meta-cloud'],
     description: 'A customer tap matched a live interactive prompt and became deterministic intent.',
     fields: [
@@ -444,6 +471,47 @@ export function mapInteractivePromptSent(input: {
       ...(input.promptMessageId ? { promptMessageId: input.promptMessageId } : {}),
       deliveryMode: input.deliveryMode, promptKind: input.promptKind,
       choiceCount: input.choiceCount, state: input.state,
+    },
+  };
+}
+
+// --- Location / contact-card mappers (#498) ------------------------------
+
+/** Metadata only: coordinates and contact details never ride the catalog. */
+export function mapLocationSent(input: {
+  chatId: string;
+  intentId: string;
+  messageId?: string;
+  hasName: boolean;
+  hasAddress: boolean;
+  state: string;
+}): CatalogEmission {
+  return {
+    event: 'location.sent',
+    data: {
+      chatId: input.chatId, intentId: input.intentId,
+      ...(input.messageId ? { messageId: input.messageId } : {}),
+      hasName: input.hasName, hasAddress: input.hasAddress, state: input.state,
+    },
+  };
+}
+
+export function mapContactSent(input: {
+  chatId: string;
+  intentId: string;
+  messageId?: string;
+  phoneCount: number;
+  emailCount: number;
+  hasOrganization: boolean;
+  state: string;
+}): CatalogEmission {
+  return {
+    event: 'contact.sent',
+    data: {
+      chatId: input.chatId, intentId: input.intentId,
+      ...(input.messageId ? { messageId: input.messageId } : {}),
+      phoneCount: input.phoneCount, emailCount: input.emailCount,
+      hasOrganization: input.hasOrganization, state: input.state,
     },
   };
 }

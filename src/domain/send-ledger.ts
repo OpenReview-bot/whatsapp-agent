@@ -8,6 +8,10 @@ import type { RecipientBinding } from '../identity/contact-directory';
 import { isTeamSendProvenance, isTeamTextInput, teamApprovalDigest,
   type TeamDeliveryVerifier, type TeamSendProvenance } from '../agent/team-coordinator/delivery';
 import { resolveInteractiveTap, validateInteractivePayload, type InteractivePayload, type InteractiveSelection, type InteractiveTap } from './interactive-message';
+import {
+  renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLocationPayload,
+  type ContactCardPayload, type LocationPayload,
+} from './location-contact-message';
 import { checkOutboundUrl } from '../security/ssrf-guard';
 
 /** #464: an image intent carries one public https URL; the bytes are fetched under the SSRF guard at dispatch. */
@@ -28,8 +32,8 @@ export interface PersistedSendSummary {
   states: Record<SendIntentState, number>;
   oldestUncertainAgeMs: number;
 }
-export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive';
-const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive'];
+export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive' | 'location' | 'contact';
+const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive', 'location', 'contact'];
 const isSendActionKind = (value: unknown): value is SendActionKind => SEND_ACTION_KINDS.some((kind) => kind === value);
 
 /** #329: a reaction carries one emoji (no spaces, Meta's 32-unit limit) and the message it reacts to. */
@@ -74,6 +78,10 @@ export interface SendIntentInput {
   expiresAt?: number;
   recipientBinding?: RecipientBinding;
   interactive?: InteractivePayload;
+  /** #498: validated location carried by a 'location' intent; text holds its summary. */
+  location?: LocationPayload;
+  /** #498: validated contact card carried by a 'contact' intent; text holds its summary. */
+  contact?: ContactCardPayload;
   /**
    * #492: marks a text intent that carries a numbered interactive prompt
    * (Baileys fallback), so prompt lifecycle events survive retries/restarts.
@@ -220,6 +228,14 @@ const payloadHash = (input: SendIntentInput): string => {
   if (input.actionKind === 'interactive') {
     const validated = validateInteractivePayload(input.interactive);
     parts.push(validated.ok ? validated.value : null, input.transportAccountId ?? null);
+  }
+  if (input.actionKind === 'location') {
+    const validated = validateLocationPayload(input.location);
+    parts.push(validated.ok ? validated.value : null);
+  }
+  if (input.actionKind === 'contact') {
+    const validated = validateContactCardPayload(input.contact);
+    parts.push(validated.ok ? validated.value : null);
   }
   if (input.interactiveFallback) parts.push(input.interactiveFallback);
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -378,7 +394,7 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId } = data;
+    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, location, contact } = data;
     // #452: a retention-emptied terminal intent keeps its row, hash and state
     // but loses text/sticker/template content. The marker is the only thing
     // that relaxes payload validation, and only in the emptying direction:
@@ -395,6 +411,20 @@ export class SendLedger {
           typeof transportAccountId !== 'string' || !/^\d{5,20}$/.test(transportAccountId)
         : interactive !== undefined || transportAccountId !== undefined))
       : interactive !== undefined || transportAccountId !== undefined;
+    const validatedLocation = actionKind === 'location' && payloadRedactedAt === undefined
+      ? validateLocationPayload(location) : undefined;
+    const invalidLocation = actionKind === 'location'
+      ? (sourceKind === 'team' || (payloadRedactedAt === undefined
+        ? !validatedLocation?.ok || renderLocationSummary(validatedLocation.value) !== text
+        : location !== undefined))
+      : location !== undefined;
+    const validatedContact = actionKind === 'contact' && payloadRedactedAt === undefined
+      ? validateContactCardPayload(contact) : undefined;
+    const invalidContact = actionKind === 'contact'
+      ? (sourceKind === 'team' || (payloadRedactedAt === undefined
+        ? !validatedContact?.ok || renderContactSummary(validatedContact.value) !== text
+        : contact !== undefined))
+      : contact !== undefined;
     const stickerInvalid = actionKind === 'sticker'
       ? sourceKind !== 'ui' || (payloadRedactedAt === undefined ? !decodeStickerBase64(stickerBase64) : stickerBase64 !== undefined)
       : stickerBase64 !== undefined;
@@ -402,7 +432,7 @@ export class SendLedger {
       && (typeof text !== 'string' || !isValidReaction(text, typeof replyToMessageId === 'string' ? replyToMessageId : undefined));
     if (typeof text !== 'string' ||
         (stickerBase64 !== undefined && typeof stickerBase64 !== 'string') ||
-        stickerInvalid || invalidInteractive ||
+        stickerInvalid || invalidInteractive || invalidLocation || invalidContact ||
         reactionInvalid ||
         (actionKind === 'image' ? (payloadRedactedAt === undefined ? !isValidImageMediaUrl(mediaUrl) : mediaUrl !== undefined) : mediaUrl !== undefined) ||
         (answeredIngress !== undefined && (sourceKind !== 'autopilot' || actionKind !== 'text' ||
@@ -430,6 +460,8 @@ export class SendLedger {
       replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility,
       ...(validatedInteractive?.ok && typeof transportAccountId === 'string'
         ? { interactive: validatedInteractive.value, transportAccountId } : {}),
+      ...(validatedLocation?.ok ? { location: validatedLocation.value } : {}),
+      ...(validatedContact?.ok ? { contact: validatedContact.value } : {}),
       ...(isInteractiveFallback(interactiveFallback) ? { interactiveFallback } : {}),
       ...(typeof answeredIngress === 'number' ? { answeredIngress } : {}),
       ...(isTeamSendProvenance(team) ? { team } : {}),
@@ -587,6 +619,24 @@ export class SendLedger {
     } else if (input.interactive !== undefined || input.transportAccountId !== undefined) {
       throw new Error('Interactive data requires an interactive intent');
     }
+    const locationResult = input.actionKind === 'location' ? validateLocationPayload(input.location) : undefined;
+    if (input.actionKind === 'location') {
+      if (input.sourceKind === 'team' || !locationResult?.ok ||
+          renderLocationSummary(locationResult.value) !== input.text) {
+        throw new Error('Location intent requires a validated location payload and its summary text');
+      }
+    } else if (input.location !== undefined) {
+      throw new Error('Location data requires a location intent');
+    }
+    const contactResult = input.actionKind === 'contact' ? validateContactCardPayload(input.contact) : undefined;
+    if (input.actionKind === 'contact') {
+      if (input.sourceKind === 'team' || !contactResult?.ok ||
+          renderContactSummary(contactResult.value) !== input.text) {
+        throw new Error('Contact intent requires a validated contact card and its summary text');
+      }
+    } else if (input.contact !== undefined) {
+      throw new Error('Contact data requires a contact intent');
+    }
     if (input.interactiveFallback !== undefined &&
         (input.actionKind !== 'text' || !isInteractiveFallback(input.interactiveFallback))) {
       throw new Error('Interactive fallback marker requires a text intent with a valid prompt shape');
@@ -610,6 +660,8 @@ export class SendLedger {
         answeredIngress: input.answeredIngress,
         recipientBinding: input.recipientBinding,
         ...(interactiveResult?.ok ? { interactive: interactiveResult.value, transportAccountId: input.transportAccountId } : {}),
+        ...(locationResult?.ok ? { location: locationResult.value } : {}),
+        ...(contactResult?.ok ? { contact: contactResult.value } : {}),
         ...(input.interactiveFallback ? { interactiveFallback: input.interactiveFallback } : {}),
         template: input.template,
         templateEligibility: input.templateEligibility,

@@ -268,7 +268,7 @@ function decodeMessage(value: unknown): ChatMessage {
     text: textColumn(row, 'text'),
     timestamp: numberColumn(row, 'timestamp'),
     isFromMe: Boolean(numberColumn(row, 'is_from_me')),
-    type: row.type === null ? 'text' : enumColumn(row, 'type', 'text', 'audio', 'image', 'video', 'document', 'other', 'call'),
+    type: row.type === null ? 'text' : enumColumn(row, 'type', 'text', 'audio', 'image', 'video', 'document', 'other', 'call', 'location', 'contact'),
     replyToId: optionalText(row, 'reply_to_id'),
     quotedMessage: isQuotedMessage(quote) ? quote : undefined,
     reactions: stringArray(parseJson(optionalText(row, 'reactions_json'))),

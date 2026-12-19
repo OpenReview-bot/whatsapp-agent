@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 142,
+      "toolListJsonBytes": 64712,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -124,7 +124,9 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_contact",
         "whatsapp_send_interactive",
+        "whatsapp_send_location",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
@@ -255,8 +257,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 141,
-      "toolListJsonBytes": 63021,
+      "count": 143,
+      "toolListJsonBytes": 65345,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -373,7 +375,9 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_contact",
         "whatsapp_send_interactive",
+        "whatsapp_send_location",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
@@ -409,8 +413,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 141,
-      "toolListJsonBytes": 63021,
+      "count": 143,
+      "toolListJsonBytes": 65345,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -527,7 +531,9 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_contact",
         "whatsapp_send_interactive",
+        "whatsapp_send_location",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
@@ -561,8 +567,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 142,
+      "toolListJsonBytes": 64712,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -678,7 +684,9 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_contact",
         "whatsapp_send_interactive",
+        "whatsapp_send_location",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
@@ -712,8 +720,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 142,
+      "toolListJsonBytes": 64712,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -829,7 +837,9 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_send_contact",
         "whatsapp_send_interactive",
+        "whatsapp_send_location",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
@@ -2159,6 +2169,8 @@
                   "message.status_changed",
                   "template.status_changed",
                   "interactive.prompt_sent",
+                  "location.sent",
+                  "contact.sent",
                   "interactive.selection_matched",
                   "interactive.selection_rejected",
                   "presence.updated",
@@ -5688,6 +5700,103 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_send_contact",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_contact",
+        "description": "Send a native WhatsApp contact card through the send ledger. Only the fields given are exposed on the card; phone numbers are normalized to canonical international form. Works on Baileys and Meta Cloud (Meta requires the 24-hour service window).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "displayName": {
+              "type": "string",
+              "description": "Formatted name shown on the card (max 100 chars)"
+            },
+            "firstName": {
+              "type": "string"
+            },
+            "lastName": {
+              "type": "string"
+            },
+            "organization": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "phones": {
+              "type": "array",
+              "description": "1-5 phone numbers; each {phone, type?} with type CELL, WORK, HOME, MAIN or OTHER",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "phone": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "CELL",
+                      "WORK",
+                      "HOME",
+                      "MAIN",
+                      "OTHER"
+                    ]
+                  }
+                },
+                "required": [
+                  "phone"
+                ]
+              }
+            },
+            "emails": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Up to 3 email addresses"
+            },
+            "url": {
+              "type": "string",
+              "description": "Optional https URL without credentials"
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId",
+            "displayName",
+            "phones"
+          ]
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_send_interactive",
       "source": {
         "path": "src/mcp/server.ts",
@@ -5800,6 +5909,67 @@
           "required": [
             "chatId",
             "interactive"
+          ]
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_send_location",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_location",
+        "description": "Send a native WhatsApp location pin (latitude -90..90, longitude -180..180, optional name/address) through the send ledger. Works on Baileys and Meta Cloud (Meta requires the 24-hour service window).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "latitude": {
+              "type": "number",
+              "description": "Latitude between -90 and 90"
+            },
+            "longitude": {
+              "type": "number",
+              "description": "Longitude between -180 and 180"
+            },
+            "name": {
+              "type": "string",
+              "description": "Optional place name (max 100 chars)"
+            },
+            "address": {
+              "type": "string",
+              "description": "Optional street address (max 300 chars)"
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId",
+            "latitude",
+            "longitude"
           ]
         }
       },
@@ -6431,6 +6601,8 @@
                 "message.status_changed",
                 "template.status_changed",
                 "interactive.prompt_sent",
+                "location.sent",
+                "contact.sent",
                 "interactive.selection_matched",
                 "interactive.selection_rejected",
                 "presence.updated",
@@ -7039,6 +7211,8 @@
                   "message.status_changed",
                   "template.status_changed",
                   "interactive.prompt_sent",
+                  "location.sent",
+                  "contact.sent",
                   "interactive.selection_matched",
                   "interactive.selection_rejected",
                   "presence.updated",
@@ -7274,7 +7448,9 @@
       "whatsapp_search_chat_memory",
       "whatsapp_search_enterprise_memory",
       "whatsapp_search_learning_harness",
+      "whatsapp_send_contact",
       "whatsapp_send_interactive",
+      "whatsapp_send_location",
       "whatsapp_send_message",
       "whatsapp_send_reaction",
       "whatsapp_set_chat_mode",
@@ -7337,7 +7513,9 @@
       "whatsapp_resume_webhook",
       "whatsapp_retry_send_intent",
       "whatsapp_run_agent_plan",
+      "whatsapp_send_contact",
       "whatsapp_send_interactive",
+      "whatsapp_send_location",
       "whatsapp_send_message",
       "whatsapp_send_reaction",
       "whatsapp_set_chat_mode",

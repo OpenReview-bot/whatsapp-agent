@@ -157,6 +157,21 @@ const interactivePayload = (value: unknown): value is InteractivePayload => {
   }
   return false;
 };
+const locationPayload = fields({
+  latitude: number, longitude: number, name: optionalString, address: optionalString,
+});
+const contactPhone = fields({
+  phone: string, waId: string, type: optional(oneOf('CELL', 'WORK', 'HOME', 'MAIN', 'OTHER')),
+});
+const contactPayload = fields({
+  displayName: string, firstName: optionalString, lastName: optionalString,
+  organization: optionalString, title: optionalString,
+  phones: array(contactPhone), emails: optional(strings), url: optionalString,
+  address: optional(fields({
+    street: optionalString, city: optionalString, region: optionalString,
+    postalCode: optionalString, country: optionalString,
+  })),
+});
 const interactiveSelection = fields({
   status: oneOf('matched', 'unknown_selection', 'stale_prompt', 'expired_prompt', 'no_prompt'),
   tapKind: oneOf('button_reply', 'list_reply', 'template_button', 'text_fallback'),
@@ -180,13 +195,14 @@ const ruleTrace = fields({
 });
 const chatMessage = fields({
   id: string, chatId: string, sender: string, senderName: optionalString, text: string,
-  timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call'),
+  timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call', 'location', 'contact'),
   mediaUrl: optionalString, transcription: optionalString, replyToId: optionalString,
   quotedMessage: optional(quotedMessage), reactions: optional(strings),
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')), sendIntentId: optionalString,
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
   lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
-  interactive: optional(interactivePayload), interactiveSelection: optional(interactiveSelection),
+  interactive: optional(interactivePayload), location: optional(locationPayload), contact: optional(contactPayload),
+  interactiveSelection: optional(interactiveSelection),
   nativeChoice: optional(isNativeChoiceReceipt), ruleTrace: optional(ruleTrace),
 });
 
@@ -385,6 +401,9 @@ const sendInteractive: ResponseContract<ContractOutput<typeof interactiveSendSha
   && value.intentId.trim().length > 0
   && value.success === ['accepted', 'delivered', 'read'].includes(value.state)
   && value.needsReconciliation === (value.state === 'uncertain');
+
+/** #498: location/contact owner sends answer with the same receipt shape. */
+const sendLocationContact: ResponseContract<ContractOutput<typeof interactiveSendShape>> = sendInteractive;
 export const responseContracts = {
   fastDecisions: fields({ tasks: array(fastDecisionCard) }),
   fastDecisionState: fields({ task: fastDecisionCard }),
@@ -429,6 +448,7 @@ export const responseContracts = {
   }),
   chatMessages: fields({ messages: array(chatMessage) }),
   sendInteractive,
+  sendLocationContact,
   sendMessage: fields({ success: boolean, message: optional(chatMessage), state: string, intentId: string }),
   sendIntent: fields({ success: boolean, state: string, intentId: string }),
   success: fields({ success: boolean }),

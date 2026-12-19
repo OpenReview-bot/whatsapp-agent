@@ -1,10 +1,12 @@
 import { Fragment, memo, useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
-import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, MousePointerClick, Phone, PhoneMissed, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
+import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, ContactRound, FileText, Image, Layers, MapPin, MessageCircle, Mic, MoreHorizontal, MousePointerClick, Phone, PhoneMissed, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
 import { Gemini } from '@lobehub/icons';
 import { ChatAvatar } from './ChatAvatar';
 import { RuleTraceNote } from './RuleTraceNote';
 import { InteractiveComposer } from './InteractiveComposer';
 import { canComposeInteractive } from '../lib/interactive-composer';
+import { LocationContactComposer } from './LocationContactComposer';
+import { canComposeLocationContact } from '../lib/location-contact-composer';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
 import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus, ConversationStatus, GroupPolicy } from '../api/types';
 import { api } from '../api/client';
@@ -23,6 +25,8 @@ interface ChatThreadProps {
   /** WA-024: false when the active transport cannot send reactions. */
   reactionsEnabled?: boolean;
   interactiveEnabled?: boolean;
+  /** #498: owner location/contact sends enabled by the capability row. */
+  locationContactEnabled?: boolean;
   onChangeMode: (mode: AgentMode) => Promise<void>;
   /** #292: sets when the assistant may speak in a group chat. */
   onChangeGroupPolicy?: (policy: GroupPolicy) => Promise<void>;
@@ -86,7 +90,7 @@ function isMediaMarker(text:string,type:ChatMessage['type']) {
     type==='video'?/^(?:🎥\s*)?\[(?:فيديو|video)\]$/i.test(text.trim()):false;
 }
 
-export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true, interactiveEnabled = false }: ChatThreadProps) {
+export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true, interactiveEnabled = false, locationContactEnabled = false }: ChatThreadProps) {
   const { language, tr, direction } = useLocale();
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
@@ -507,7 +511,29 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                   </>}
                   {message.type === 'document' && <div className="wa-document-note"><FileText size={20} /><span>{tr('مستند مرفق', 'Attached document')}</span></div>}
                   {(message.type==='image'||message.type==='video')&&!message.mediaUrl&&<div className="wa-media-placeholder">{message.type==='image'?<Image size={24}/>:<Video size={24}/>}<div><strong>{message.type==='image'?tr('صورة','Image'):tr('فيديو','Video')}</strong><small>{tr('المعاينة غير متاحة','Preview unavailable')}</small></div></div>}
-                  {message.type !== 'audio' && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.interactive ? message.interactive.body : message.text)}</p>}
+                  {message.type !== 'audio' && !(message.type === 'location' && message.location) && !(message.type === 'contact' && message.contact) && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.interactive ? message.interactive.body : message.text)}</p>}
+                  {message.type === 'location' && (
+                    <div className="wa-location-note">
+                      <MapPin size={17} aria-hidden="true" />
+                      <div>
+                        <strong dir="auto">{message.location?.name || tr('موقع', 'Location')}</strong>
+                        {message.location?.address && <span dir="auto">{message.location.address}</span>}
+                        {message.location && <small dir="ltr">{message.location.latitude}, {message.location.longitude}</small>}
+                      </div>
+                    </div>
+                  )}
+                  {message.type === 'contact' && (
+                    <div className="wa-contact-note">
+                      <ContactRound size={17} aria-hidden="true" />
+                      <div>
+                        <strong dir="auto">{message.contact?.displayName || tr('بطاقة تواصل', 'Contact card')}</strong>
+                        {message.contact?.organization && <span dir="auto">{message.contact.organization}</span>}
+                        {message.contact?.phones.map((phone) => (
+                          <small key={phone.waId} dir="ltr">{phone.phone}</small>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {message.interactive && (
                     <div className="wa-interactive-choices" aria-label={tr('الاختيارات المعروضة', 'Offered choices')}>
                       {message.interactive.kind === 'buttons'
@@ -669,6 +695,9 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
       </form>
       {canComposeInteractive(chat.id, chat.isGroup, interactiveEnabled) && (
         <InteractiveComposer key={chat.id} chatId={chat.id} />
+      )}
+      {canComposeLocationContact(locationContactEnabled) && (
+        <LocationContactComposer key={`lc-${chat.id}`} chatId={chat.id} />
       )}
       {showManageModal && (
         <div

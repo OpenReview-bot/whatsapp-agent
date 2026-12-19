@@ -2,6 +2,10 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { classifyFailure } from '../domain/failure-classification';
 import type { WebhookArchiveStore } from '../domain/webhook-archive';
 import { buildMetaInteractiveMessage, parseMetaInteractiveTap, validateInteractivePayload, type InteractiveTap } from '../domain/interactive-message';
+import {
+  buildMetaContactsMessage, buildMetaLocationMessage, validateContactCardPayload, validateLocationPayload,
+  type ContactCardPayload, type LocationPayload,
+} from '../domain/location-contact-message';
 import { isMetaTemplateName } from '../domain/meta-template-name';
 import { canonicalizePhoneDigits } from '../crm/phone';
 import { checkOutboundUrl } from '../security/ssrf-guard';
@@ -673,6 +677,26 @@ export class MetaCloudApi {
     const result = validateInteractivePayload(request.payload);
     if (!result.ok) throw new MetaCloudNotSentError('Invalid interactive prompt');
     return this.send(buildMetaInteractiveMessage(recipientNumber(request.to), result.value));
+  }
+
+  /** #498: native location message; every pre-send failure is provably not sent. */
+  async sendLocation(request: { to: string; payload: LocationPayload; lastInboundAtMs: number; replyToMessageId?: string }): Promise<MetaCloudSendAccepted> {
+    this.assertServiceWindow(request.lastInboundAtMs, 'location messages');
+    const result = validateLocationPayload(request.payload);
+    if (!result.ok) throw new MetaCloudNotSentError('Invalid location payload');
+    const replyTo = typeof request.replyToMessageId === 'string' && META_MESSAGE_ID.test(request.replyToMessageId)
+      ? request.replyToMessageId : undefined;
+    return this.send(buildMetaLocationMessage(recipientNumber(request.to), result.value, replyTo));
+  }
+
+  /** #498: native contacts message with only the owner-selected card fields. */
+  async sendContacts(request: { to: string; payload: ContactCardPayload; lastInboundAtMs: number; replyToMessageId?: string }): Promise<MetaCloudSendAccepted> {
+    this.assertServiceWindow(request.lastInboundAtMs, 'contact cards');
+    const result = validateContactCardPayload(request.payload);
+    if (!result.ok) throw new MetaCloudNotSentError('Invalid contact card payload');
+    const replyTo = typeof request.replyToMessageId === 'string' && META_MESSAGE_ID.test(request.replyToMessageId)
+      ? request.replyToMessageId : undefined;
+    return this.send(buildMetaContactsMessage(recipientNumber(request.to), result.value, replyTo));
   }
 
   async sendRichMedia(request: MetaCloudRichMediaRequest): Promise<MetaCloudSendAccepted> {

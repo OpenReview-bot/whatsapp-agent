@@ -13,6 +13,8 @@ export type TransportFeature =
   | 'inbound-media'
   | 'group-messaging'
   | 'interactive'
+  | 'location'
+  | 'contact-cards'
   | 'call-handling';
 
 export interface TransportFeatureRow {
@@ -31,6 +33,8 @@ const BAILEYS_FEATURES: TransportFeatureRow[] = [
   { feature: 'inbound-media', supported: true, reason: 'Baileys parses and downloads media messages' },
   { feature: 'group-messaging', supported: true, reason: 'Baileys group addressing' },
   { feature: 'interactive', supported: false, reason: 'Native owner reply prompts require Meta Cloud; Baileys sends numbered text' },
+  { feature: 'location', supported: true, reason: 'Baileys native location messages (static pin)' },
+  { feature: 'contact-cards', supported: true, reason: 'Baileys native contact messages with a vCard built from owner-selected fields' },
   { feature: 'call-handling', supported: true, reason: 'Baileys call events with rejectCall for auto-reject and the call log' }
 ];
 
@@ -44,6 +48,8 @@ const META_CLOUD_FEATURES: TransportFeatureRow[] = [
   { feature: 'inbound-media', supported: true, reason: 'voice notes are downloaded by media ID and transcribed; image, video and document arrive with their caption, as on Baileys' },
   { feature: 'group-messaging', supported: false, reason: 'Meta transport addresses verified direct phone numbers only' },
   { feature: 'interactive', supported: true, reason: 'Owner reply buttons and lists for bound direct chats in the 24-hour service window' },
+  { feature: 'location', supported: true, reason: 'Cloud API location messages inside the 24-hour service window' },
+  { feature: 'contact-cards', supported: true, reason: 'Cloud API contacts messages inside the 24-hour service window, owner-selected fields only' },
   { feature: 'call-handling', supported: false, reason: 'Meta Cloud integration receives no inbound voice-call webhook and has no call reject control' }
 ];
 

@@ -15,6 +15,9 @@ import { applyContactMerge, ContactMergeError, findDuplicateGroups, planContactM
 import { canonicalizePhoneDigits, normalizePhoneToChatId, phoneSearchMatches, phoneVariantChatIds, samePhoneIdentity } from './phone';
 import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord } from './types';
 import { validateInteractivePayload } from '../domain/interactive-message';
+import {
+  renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLocationPayload,
+} from '../domain/location-contact-message';
 import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from './webhook-dispatcher';
 import { catalogSampleData, isCatalogEvent, publicEventCatalog } from '../domain/event-catalog';
 
@@ -61,9 +64,21 @@ export function isValidTrigger(trigger: unknown): trigger is AutomationTrigger {
 /** #418: stored interactive actions carry the normalized payload, never the raw request shape. */
 export function normalizeAutomationActions(actions: AutomationAction[]): AutomationAction[] {
   return actions.map((action) => {
-    if (action.type !== 'send_interactive') return action;
-    const validated = validateInteractivePayload(action.interactive);
-    return validated.ok ? { type: 'send_interactive', interactive: validated.value } : action;
+    if (action.type === 'send_interactive') {
+      const validated = validateInteractivePayload(action.interactive);
+      return validated.ok ? { type: 'send_interactive', interactive: validated.value } : action;
+    }
+    // #498: stored location/contact actions carry the normalized payload
+    // (phones canonicalized) so execution never re-derives identity.
+    if (action.type === 'send_location') {
+      const validated = validateLocationPayload(action.location);
+      return validated.ok ? { type: 'send_location', location: validated.value } : action;
+    }
+    if (action.type === 'send_contact') {
+      const validated = validateContactCardPayload(action.contact);
+      return validated.ok ? { type: 'send_contact', contact: validated.value } : action;
+    }
+    return action;
   });
 }
 
@@ -76,6 +91,10 @@ export function isValidAction(action: unknown): action is AutomationAction {
       return typeof action.quickReplyId === 'string' && action.quickReplyId.trim().length > 0;
     case 'send_interactive':
       return validateInteractivePayload(action.interactive).ok;
+    case 'send_location':
+      return validateLocationPayload(action.location).ok;
+    case 'send_contact':
+      return validateContactCardPayload(action.contact).ok;
     case 'add_tag':
       return typeof action.tagName === 'string' && action.tagName.trim().length > 0;
     case 'set_stage':
@@ -960,6 +979,56 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         policyRevision: 1,
       });
       void crmStore.dispatchWebhookEvent('message.sent', { chatId: normalized.chatId, text: validated.value.body, status: result.intent.state });
+      return c.json({ data: result }, 200);
+    }
+    // #498: a location or contact card is an alternative to text, never combined.
+    if (body?.location !== undefined || body?.contact !== undefined) {
+      if (!normalized || text || (body.location !== undefined && body.contact !== undefined)) {
+        return c.json({ error: { code: 'bad_request', message: 'Send either text, location, or contact, with a valid to/chatId' } }, 400);
+      }
+      if (body.location !== undefined) {
+        const validated = validateLocationPayload(body.location);
+        if (!validated.ok) {
+          return c.json({
+            error: {
+              code: 'bad_request', message: 'Invalid location payload',
+              details: validated.errors.map((e) => `${e.field}: ${e.message}`)
+            }
+          }, 400);
+        }
+        const result = await deps.getDelivery().sendLocation({
+          chatId: normalized.chatId,
+          text: renderLocationSummary(validated.value),
+          location: validated.value,
+          sourceKind: 'mcp',
+          sourceId: `api_v1:${idempotencyKey}`,
+          sourceRevision: 1,
+          actionKind: 'location',
+          policyRevision: 1,
+        });
+        void crmStore.dispatchWebhookEvent('message.sent', { chatId: normalized.chatId, text: renderLocationSummary(validated.value), status: result.intent.state });
+        return c.json({ data: result }, 200);
+      }
+      const validated = validateContactCardPayload(body.contact);
+      if (!validated.ok) {
+        return c.json({
+          error: {
+            code: 'bad_request', message: 'Invalid contact card payload',
+            details: validated.errors.map((e) => `${e.field}: ${e.message}`)
+          }
+        }, 400);
+      }
+      const result = await deps.getDelivery().sendContact({
+        chatId: normalized.chatId,
+        text: renderContactSummary(validated.value),
+        contact: validated.value,
+        sourceKind: 'mcp',
+        sourceId: `api_v1:${idempotencyKey}`,
+        sourceRevision: 1,
+        actionKind: 'contact',
+        policyRevision: 1,
+      });
+      void crmStore.dispatchWebhookEvent('message.sent', { chatId: normalized.chatId, text: renderContactSummary(validated.value), status: result.intent.state });
       return c.json({ data: result }, 200);
     }
     if (!normalized || !text) {

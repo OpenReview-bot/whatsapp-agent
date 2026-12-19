@@ -1,5 +1,6 @@
 import type { AgentMode, ContactStage, ConversationMetrics } from '../domain/types';
 import type { InteractivePayload } from '../domain/interactive-message';
+import type { ContactCardPayload, LocationPayload } from '../domain/location-contact-message';
 import { CATALOG_EVENT_NAMES, type CatalogEventName } from '../domain/event-catalog';
 
 export type AutomationTrigger =
@@ -16,6 +17,10 @@ export type AutomationAction =
   | { type: 'send_quick_reply'; quickReplyId: string }
   /** #418: offers reply buttons/a list; the payload is validated like every interactive send. */
   | { type: 'send_interactive'; interactive: InteractivePayload }
+  /** #498: sends a native location pin; coordinates validated like every location send. */
+  | { type: 'send_location'; location: LocationPayload }
+  /** #498: sends a native contact card with owner-selected fields only. */
+  | { type: 'send_contact'; contact: ContactCardPayload }
   | { type: 'add_tag'; tagName: string }
   | { type: 'set_stage'; stage: ContactStage }
   | { type: 'set_agent_mode'; mode: AgentMode }
