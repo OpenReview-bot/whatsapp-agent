@@ -29,6 +29,9 @@ import {
 } from './types';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { dataFilePath } from '../persistence/sqlite/data-files';
+import type { PromptStamp } from '../domain/types';
+import type { PromptVersionStore } from '../prompts/prompt-versions';
+import { resolveTurnPrompt, serializeSalesPrompt } from '../prompts/wiring';
 import {
   assertConcreteNextAction,
   INITIAL_STAGE,
@@ -498,6 +501,36 @@ export type DealWriteInput = Omit<SalesDealState, 'lastUpdatedAt' | 'turnCount' 
 
 export class SalesPipelineStore {
   private readonly db: Database;
+  /** #459: when wired, sales text lives in campaign prompt versions; edits become drafts. */
+  private promptVersions?: PromptVersionStore;
+  private lastCampaignDraftId?: string;
+
+  setPromptVersionStore(store: PromptVersionStore): void {
+    this.promptVersions = store;
+  }
+
+  /** #459: the prompt stamp a sales turn for this brand runs under, when versions are wired. */
+  promptStampFor(brandId: string): PromptStamp | undefined {
+    if (!this.promptVersions) return undefined;
+    this.ensureCampaignSeeded(brandId, this.readConfigRow(brandId));
+    return resolveTurnPrompt(this.promptVersions, brandId, { platformText: '' }).stamp;
+  }
+
+  /** #459: the campaign draft the last saveConfig created, for operator surfaces. */
+  getCampaignDraftId(): string | undefined {
+    return this.lastCampaignDraftId;
+  }
+
+  private ensureCampaignSeeded(brandId: string, config: SalesPlaybookConfig): void {
+    if (!this.promptVersions) return;
+    if (this.promptVersions.listVersions(brandId, 'campaign').length > 0) return;
+    const version = this.promptVersions.createVersion({
+      scopeId: brandId,
+      layer: 'campaign',
+      content: serializeSalesPrompt(config),
+    });
+    this.promptVersions.movePointer({ scopeId: brandId, layer: 'campaign', versionId: version.id });
+  }
 
   constructor({ dbPath = dataFilePath('salesPipeline') }: { dbPath?: string } = {}) {
     if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
@@ -743,6 +776,24 @@ export class SalesPipelineStore {
   }
 
   getConfig(brandId: string): SalesPlaybookConfig {
+    const config = this.readConfigRow(brandId);
+    if (!this.promptVersions) return config;
+    // #459: the text the model reads is the published campaign version. The row
+    // keeps the numeric guardrails, which code enforces deterministically and
+    // which are therefore settings, not prompt text.
+    this.ensureCampaignSeeded(brandId, config);
+    const campaign = resolveTurnPrompt(this.promptVersions, brandId, { platformText: '' }).campaign;
+    if (!campaign) return config;
+    return {
+      ...config,
+      personaStyle: isSalesPersonaStyle(campaign.personaStyle) ? campaign.personaStyle : config.personaStyle,
+      dialect: isSalesDialect(campaign.dialect) ? campaign.dialect : config.dialect,
+      valueProposition: campaign.valueProposition,
+      guaranteeStatement: campaign.guaranteeStatement,
+    };
+  }
+
+  private readConfigRow(brandId: string): SalesPlaybookConfig {
     const row = this.db
       .query<RawConfigRow, [string]>('SELECT * FROM sales_configs WHERE brand_id=? LIMIT 1')
       .get(brandId);
@@ -779,6 +830,31 @@ export class SalesPipelineStore {
       autoFollowUpHours: Math.max(1, Math.min(168, Math.round(patch.autoFollowUpHours ?? current.autoFollowUpHours))),
       updatedAt: Date.now()
     };
+    if (this.promptVersions) {
+      // #459 shim: sales text edits become campaign drafts; the row keeps the
+      // published text until the draft passes the gate and its pointer moves.
+      const nextText = serializeSalesPrompt(next);
+      if (nextText !== serializeSalesPrompt(current)) {
+        const versions = this.promptVersions.listVersions(brandId, 'campaign');
+        const newest = versions[versions.length - 1];
+        try {
+          const draft = this.promptVersions.createDraft({
+            scopeId: brandId,
+            layer: 'campaign',
+            content: nextText,
+            ...(newest ? { baseVersionId: newest.id } : {}),
+          });
+          this.lastCampaignDraftId = draft.id;
+        } catch (error) {
+          if (newest && newest.content === nextText) this.lastCampaignDraftId = newest.id;
+          else throw error;
+        }
+      }
+      next.personaStyle = current.personaStyle;
+      next.dialect = current.dialect;
+      next.valueProposition = current.valueProposition;
+      next.guaranteeStatement = current.guaranteeStatement;
+    }
     this.db
       .query(
         `INSERT INTO sales_configs (

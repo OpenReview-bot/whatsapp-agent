@@ -33,13 +33,20 @@ export interface PromptVersion {
   contentHash: string;
   createdAt: number;
   publishedAt?: number;
+  /** #459 wiring: the version this draft was written against (optimistic concurrency). */
+  baseVersionId?: string;
 }
 
 export class PromptVersionError extends Error {
-  constructor(readonly code: 'too_many_lines' | 'gate_failed' | 'not_found' | 'immutable' | 'cross_scope' | 'empty', message: string) {
+  constructor(readonly code: 'too_many_lines' | 'gate_failed' | 'not_found' | 'immutable' | 'cross_scope' | 'empty' | 'stale_base' | 'unchanged' | 'no_previous', message: string) {
     super(message);
     this.name = 'PromptVersionError';
   }
+}
+
+/** True when the stored content still hashes to the stored hash. A false answer means tampering or corruption. */
+export function verifyVersionHash(version: PromptVersion): boolean {
+  return createHash('sha256').update(version.content).digest('hex') === version.contentHash;
 }
 
 const LAYER_NAMES = new Set<string>(PROMPT_LAYERS);
@@ -82,6 +89,9 @@ export class PromptVersionStore {
           BEFORE UPDATE OF content ON prompt_versions
           WHEN OLD.content IS NOT NEW.content
           BEGIN SELECT RAISE(ABORT, 'prompt version content is immutable'); END`);
+      } },
+      { version: 2, name: 'prompt-version-draft-base', up: (db) => {
+        db.run('ALTER TABLE prompt_versions ADD COLUMN base_version_id TEXT');
       } }
     ]);
   }
@@ -105,6 +115,51 @@ export class PromptVersionStore {
         [id, input.scopeId, input.layer, last + 1, input.content, contentHash, now]
       );
       return this.requireVersion(id);
+    });
+  }
+
+  /**
+   * Writes a draft against the version the author was looking at. The base must be the
+   * newest version in the layer (the pointed one, or the latest draft on top of it):
+   * a draft written against anything older would silently discard the work between,
+   * so it is refused as stale instead of merged by guesswork.
+   */
+  createDraft(input: { scopeId: string; layer: PromptLayer; content: string; baseVersionId?: string; now?: number }): PromptVersion {
+    const versions = this.listVersions(input.scopeId, input.layer);
+    const newest = versions[versions.length - 1];
+    if (input.baseVersionId !== undefined && newest && newest.id !== input.baseVersionId) {
+      throw new PromptVersionError('stale_base', 'The draft base is stale: a newer version exists in this layer');
+    }
+    if (newest && newest.content === input.content) {
+      throw new PromptVersionError('unchanged', 'The draft is unchanged from the newest version in this layer');
+    }
+    const created = this.createVersion(input);
+    if (input.baseVersionId !== undefined) {
+      this.db.run('UPDATE prompt_versions SET base_version_id = ? WHERE id = ?', [input.baseVersionId, created.id]);
+      return this.requireVersion(created.id);
+    }
+    return created;
+  }
+
+  /** The newest published version strictly older than the pointed one, or undefined. */
+  previousPublished(scopeId: string, layer: PromptLayer): PromptVersion | undefined {
+    const pointed = this.pointedVersion(scopeId, layer);
+    if (!pointed) return undefined;
+    const candidates = this.listVersions(scopeId, layer)
+      .filter((version) => version.version < pointed.version && version.publishedAt !== undefined);
+    return candidates[candidates.length - 1];
+  }
+
+  /**
+   * Rolls the pointer back to the previous published version. One transaction: the
+   * pointer move and its bookkeeping land together or not at all, so a crash cannot
+   * leave the scope pointing at a version the store never recorded as moved.
+   */
+  rollbackPointer(scopeId: string, layer: PromptLayer, now?: number): PromptVersion {
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const previous = this.previousPublished(scopeId, layer);
+      if (!previous) throw new PromptVersionError('no_previous', 'No previous published version to roll back to');
+      return this.movePointer({ scopeId, layer, versionId: previous.id, ...(now !== undefined ? { now } : {}) });
     });
   }
 
@@ -137,13 +192,17 @@ export class PromptVersionStore {
     if (version.scopeId !== input.scopeId || version.layer !== input.layer) {
       throw new PromptVersionError('cross_scope', 'A pointer may only name a version from its own scope and layer');
     }
-    this.db.run(
-      `INSERT INTO prompt_pointers (scope_id, layer, version_id, moved_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (scope_id, layer) DO UPDATE SET version_id = excluded.version_id, moved_at = excluded.moved_at`,
-      [input.scopeId, input.layer, input.versionId, input.now ?? Date.now()]
-    );
-    this.db.run('UPDATE prompt_versions SET published_at = COALESCE(published_at, ?) WHERE id = ?', [input.now ?? Date.now(), input.versionId]);
-    return this.requireVersion(input.versionId);
+    // Pointer and published marker move in one transaction: a reader can never see
+    // the pointer naming a version whose publication was not recorded.
+    return sqliteTransaction(this.db, 'immediate', () => {
+      this.db.run(
+        `INSERT INTO prompt_pointers (scope_id, layer, version_id, moved_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (scope_id, layer) DO UPDATE SET version_id = excluded.version_id, moved_at = excluded.moved_at`,
+        [input.scopeId, input.layer, input.versionId, input.now ?? Date.now()]
+      );
+      this.db.run('UPDATE prompt_versions SET published_at = COALESCE(published_at, ?) WHERE id = ?', [input.now ?? Date.now(), input.versionId]);
+      return this.requireVersion(input.versionId);
+    });
   }
 
   close(): void {
@@ -176,5 +235,6 @@ function decodeVersion(row: unknown): PromptVersion {
     contentHash: typeof rec.content_hash === 'string' ? rec.content_hash : '',
     createdAt: typeof rec.created_at === 'number' ? rec.created_at : 0,
     ...(typeof rec.published_at === 'number' ? { publishedAt: rec.published_at } : {}),
+    ...(typeof rec.base_version_id === 'string' ? { baseVersionId: rec.base_version_id } : {}),
   };
 }

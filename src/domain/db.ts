@@ -39,7 +39,7 @@ import type {
   ConversationMetrics,
   ConversationStatus,
   GroupPolicy
-, DecisionRuleTrace } from './types';
+, DecisionRuleTrace, PromptStamp } from './types';
 import { GROUP_POLICIES } from './types';
 import {
   aggregateDurations,
@@ -313,8 +313,28 @@ function decodeDraft(value: unknown): AgentDraft {
     toolCall: isPendingToolCall(toolCall) ? toolCall : undefined,
     executive: decodeExecutiveOrigin(parseJson(optionalText(row, 'executive'))),
     claimGate: decodeClaimGate(parseJson(optionalText(row, 'claim_gate'))),
-    ruleTrace: decodeRuleTrace(parseJson(optionalText(row, 'rule_trace')))
+    ruleTrace: decodeRuleTrace(parseJson(optionalText(row, 'rule_trace'))),
+    promptStamp: decodePromptStamp(parseJson(optionalText(row, 'prompt_stamp')))
   };
+}
+
+/** #459: a stored prompt stamp decodes only when every field is well-formed; anything else is no stamp. */
+function decodePromptStamp(value: unknown): PromptStamp | undefined {
+  if (!isRecord(value) || typeof value.hash !== 'string' || !/^[0-9a-f]{64}$/.test(value.hash)) return undefined;
+  if (!Array.isArray(value.layers)) return undefined;
+  const layers: PromptStamp['layers'] = [];
+  for (const entry of value.layers) {
+    if (!isRecord(entry)) return undefined;
+    if (entry.layer !== 'platform' && entry.layer !== 'tenant' && entry.layer !== 'campaign') return undefined;
+    if (typeof entry.versionId !== 'string' || !entry.versionId) return undefined;
+    if (typeof entry.version !== 'number' || !Number.isInteger(entry.version) || entry.version < 1) return undefined;
+    layers.push({ layer: entry.layer, versionId: entry.versionId, version: entry.version });
+  }
+  const degraded = Array.isArray(value.degraded)
+    ? value.degraded.filter((layer): layer is PromptStamp['layers'][number]['layer'] =>
+      layer === 'platform' || layer === 'tenant' || layer === 'campaign')
+    : [];
+  return { hash: value.hash, layers, ...(degraded.length > 0 ? { degraded } : {}) };
 }
 
 /** The id prefixes executive drafts were saved under before #308 recorded their origin. */
@@ -554,6 +574,10 @@ export class SqliteStore {
         `);
         db.run(`CREATE INDEX IF NOT EXISTS idx_rule_traces_chat ON rule_traces(chat_id, created_at DESC);`);
       } },
+      // #459: the prompt versions that produced a draft, so an approved send keeps its audit trail.
+      { version: 8, name: 'draft_prompt_stamp', up: (db) => {
+        addColumnIfMissing(db, 'drafts', 'prompt_stamp', 'prompt_stamp TEXT');
+      } },
     ]);
   }
 
@@ -627,6 +651,7 @@ export class SqliteStore {
     addColumnIfMissing(this.db, 'drafts', 'tool_call', 'tool_call TEXT');
     addColumnIfMissing(this.db, 'drafts', 'claim_gate', 'claim_gate TEXT');
     addColumnIfMissing(this.db, 'drafts', 'rule_trace', 'rule_trace TEXT');
+    addColumnIfMissing(this.db, 'drafts', 'prompt_stamp', 'prompt_stamp TEXT');
     this.db.run(`
       CREATE TABLE IF NOT EXISTS rule_traces (
         inbound_message_id TEXT PRIMARY KEY,
@@ -1323,8 +1348,8 @@ export class SqliteStore {
   // --- Drafts ---
   saveDraft(draft: AgentDraft) {
     const stmt = this.db.prepare(`
-      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate, rule_trace)
-      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate, $rule_trace)
+      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate, rule_trace, prompt_stamp)
+      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate, $rule_trace, $prompt_stamp)
       ON CONFLICT(id) DO UPDATE SET
         proposed_reply = excluded.proposed_reply,
         status = excluded.status,
@@ -1332,7 +1357,8 @@ export class SqliteStore {
         expires_at = excluded.expires_at,
         hold = excluded.hold,
         claim_gate = excluded.claim_gate,
-        rule_trace = excluded.rule_trace;
+        rule_trace = excluded.rule_trace,
+        prompt_stamp = excluded.prompt_stamp;
     `);
 
     stmt.run({
@@ -1350,7 +1376,8 @@ export class SqliteStore {
       $expires_at: draft.expiresAt ?? null,
       $hold: draft.hold ? JSON.stringify(draft.hold) : null,
       $claim_gate: draft.claimGate ? JSON.stringify(draft.claimGate) : null,
-      $rule_trace: draft.ruleTrace ? JSON.stringify(draft.ruleTrace) : null
+      $rule_trace: draft.ruleTrace ? JSON.stringify(draft.ruleTrace) : null,
+      $prompt_stamp: draft.promptStamp ? JSON.stringify(draft.promptStamp) : null
     });
   }
 

@@ -31,6 +31,10 @@ export interface AiUsageRecord {
   accountingLastError?: string;
   executionDeliveryId?: string;
   createdAt: number;
+  /** #459: the composed prompt hash of the turn this entry paid for. */
+  promptHash?: string;
+  /** #459: the prompt version ids (per layer) pinned at that turn's start. */
+  promptVersionIds?: string[];
 }
 
 export interface AiUsageSummary {
@@ -84,6 +88,8 @@ export class AiUsageLedger {
       billingType?: BillingType;
       accountingStatus?: AccountingStatus;
       executionDeliveryId?: string;
+      promptHash?: string;
+      promptVersionIds?: string[];
     },
     now: number = Date.now(),
   ): AiUsageRecord {
@@ -112,6 +118,8 @@ export class AiUsageLedger {
       accountingAttempts: 1,
       executionDeliveryId: input.executionDeliveryId,
       createdAt: now,
+      ...(input.promptHash ? { promptHash: input.promptHash } : {}),
+      ...(input.promptVersionIds ? { promptVersionIds: [...input.promptVersionIds] } : {}),
     };
     if (this.records.length >= this.maxRecords) {
       const evicted = this.records.shift();

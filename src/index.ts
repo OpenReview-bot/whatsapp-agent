@@ -31,7 +31,8 @@ import type { FollowUpTrigger } from './agent/follow-ups';
 import { AudioTranscriber } from './ai/audio-transcriber';
 import type { GeminiClient } from './ai/gemini-client';
 import { createGeminiClient, resolveGeminiProviderConfig } from './ai/provider-config';
-import { ModeratorAgent } from './ai/moderator-agent';
+import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-agent';
+import { AiUsageLedger } from './ai/usage-ledger';
 import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
@@ -324,6 +325,9 @@ export async function createFableWhatsAppAgent(options: {
   const mcpClientManager = new McpClientManager({ brandId: learningBrandId });
   await mcpClientManager.initialize();
 
+  // #459: one usage ledger shared by moderator turns (prompt-stamped) and the ops surface.
+  const promptUsageLedger = new AiUsageLedger();
+
   const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore, {
     requirePersonaSetup: true,
     dualMemoryManager,
@@ -332,7 +336,14 @@ export async function createFableWhatsAppAgent(options: {
     toolRegistry: capabilities.registry,
     knowledge: capabilities.knowledge,
     intelligenceStore: proactiveIntelligenceStore,
-    brandId: learningBrandId
+    brandId: learningBrandId,
+    // #459: persona text lives in immutable versions; turns pin published versions.
+    promptVersions: capabilities.promptVersions,
+    usageLedger: promptUsageLedger,
+    promptGateContext: () => ({
+      providerConfigured: geminiClient.isConfigured(),
+      channelConnected: Boolean(metaClient) || whatsappClient?.getState().state === 'connected',
+    }),
   });
 
   capabilities.salesAgent?.setGroundingSettingsProvider(() => moderatorAgent.getPersona());
@@ -591,6 +602,10 @@ export async function createFableWhatsAppAgent(options: {
               }
               const sendIntents = deferredServices.sendIntents;
               if (!sendIntents) throw new Error('SendIntentService not initialized');
+              // #459: every send this turn produces carries the prompt stamp that wrote it.
+              const turnPromptStamp: { promptHash?: string; promptVersionIds?: string[] } = result.decision.promptStamp
+                ? { promptHash: result.decision.promptStamp.hash, promptVersionIds: result.decision.promptStamp.layers.map((layer) => layer.versionId) }
+                : {};
 
               // 1. #329: the reaction is a ledgered send; it is recorded only after the transport accepted it.
               const emoji = result.decision.suggestedReaction;
@@ -606,7 +621,8 @@ export async function createFableWhatsAppAgent(options: {
                     chatId: fusedMsg.chatId,
                     text: emoji,
                     replyToMessageId: fusedMsg.id,
-                    policyRevision: moderatorAgent.getPolicy().version
+                    policyRevision: moderatorAgent.getPolicy().version,
+                    ...turnPromptStamp
                   });
                   reactionNotSent = reaction.intent.state === 'failed';
                   if (reaction.intent.state !== 'accepted') {
@@ -640,7 +656,8 @@ export async function createFableWhatsAppAgent(options: {
                     text: validated.value.body,
                     interactive: validated.value,
                     replyToMessageId: fusedMsg.id,
-                    policyRevision: moderatorAgent.getPolicy().version
+                    policyRevision: moderatorAgent.getPolicy().version,
+                    ...turnPromptStamp
                   });
                   if (!['accepted', 'delivered', 'read'].includes(interactiveResult.intent.state)) {
                     logEvent('warn', 'interactive_delivery_pending', { state: interactiveResult.intent.state });
@@ -661,7 +678,8 @@ export async function createFableWhatsAppAgent(options: {
                   chatId: fusedMsg.chatId,
                   text: replyText,
                   replyToMessageId: fusedMsg.id,
-                  policyRevision: moderatorAgent.getPolicy().version
+                  policyRevision: moderatorAgent.getPolicy().version,
+                  ...turnPromptStamp
                 });
                 if (voiceResult.intent.state !== 'accepted') {
                   logEvent('warn', 'voice_delivery_pending', { state: voiceResult.intent.state });
@@ -703,7 +721,9 @@ export async function createFableWhatsAppAgent(options: {
                 replyToMessageId: i === 0 ? fusedMsg.id : undefined,
                 simulatedDelayMs: typingDelays[i] ?? bubble.simulatedDelayMs,
                 answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
-                policyRevision: moderatorAgent.getPolicy().version
+                policyRevision: moderatorAgent.getPolicy().version,
+                promptHash: turnPromptStamp.promptHash,
+                promptVersionIds: turnPromptStamp.promptVersionIds
               })));
 
               const delivery = await sendIntents.withLiveBatch(batch, () => deliverBubbles(batch, {
@@ -1759,6 +1779,19 @@ export async function createFableWhatsAppAgent(options: {
     voiceDesignPlanner: brief => planVoiceDesign(geminiClient,brief),
     fablePatchPlanner: (brief, current) => planFablePatch(geminiClient, brief, current),
     funnelEngine,
+    usageLedger: promptUsageLedger,
+    // #459: operator surface for prompt versions, sharing the one store.
+    ownerPromptReport: {
+      store: capabilities.promptVersions,
+      platformText: STRICT_PERSONA_LOCK_HIERARCHY,
+      gateContext: () => ({
+        providerConfigured: geminiClient.isConfigured(),
+        channelConnected: Boolean(metaClient) || whatsappClient?.getState().state === 'connected',
+      }),
+      onPointerMoved: (_scopeId, layer) => {
+        if (layer === 'tenant') moderatorAgent.refreshPromptText();
+      },
+    },
     dashboardToken,
     bindHost: options.bindHost ?? process.env.HOST,
     teamCoordinatorProductionHost: productionHost,

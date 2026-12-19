@@ -11,6 +11,7 @@ import { VoiceNotesSettings } from './VoiceNotesSettings';
 import { FablePatchPanel } from './FablePatchPanel';
 import { LearningCompactionPanel } from './LearningCompactionPanel';
 import { FastDecisionPanel } from './FastDecisionPanel';
+import { PromptVersionsPanel } from './PromptVersionsPanel';
 
 type SettingsSection = 'general' | 'assistant' | 'models' | 'patches' | 'data';
 
@@ -583,6 +584,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                   </section>
                   <VoiceNotesSettings onDesignBusy={setVoiceDesignBusy} key={voiceReset} profiles={persona.voiceProfiles ?? []} legacyVoice={persona.voiceName} onChange={profiles=>setField('voiceProfiles', profiles)} onLegacyChange={voice=>setField('voiceName',voice)} />
                   <FastDecisionPanel />
+                  <PromptVersionsPanel />
                   <section className="wa-ps-card">
                     <div className="wa-ps-card-head"><div><h2>{tr('التحكم في الاستجابة', 'Response controls')}</h2><p>{tr('اضبط شروط الرد والتوقيت في المحادثات', 'Fine-tune when and how the agent responds')}</p></div></div>
                     <div className="wa-ps-section-body">

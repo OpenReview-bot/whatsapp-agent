@@ -909,6 +909,49 @@ export const api = {
     return handleResponse(res, 'Fast-decision state change refused', responseContracts.fastDecisionState);
   },
 
+  /** #459: prompt version operator surface (tenant layer of the default scope). */
+  async getPromptVersions(layer: 'tenant' | 'campaign' = 'tenant') {
+    const res = await fetch(`${BASE_URL}/prompts/default/versions?layer=${layer}`);
+    return handleResponse(res, 'Failed to load prompt versions', responseContracts.promptVersions);
+  },
+
+  async getPromptVersion(versionId: string) {
+    const res = await fetch(`${BASE_URL}/prompts/default/versions/${encodeURIComponent(versionId)}`);
+    return handleResponse(res, 'Failed to load prompt version', responseContracts.promptVersionDetail);
+  },
+
+  async getPromptDiff(from: string, to: string) {
+    const res = await fetch(`${BASE_URL}/prompts/default/diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+    return handleResponse(res, 'Failed to load prompt diff', responseContracts.promptDiff);
+  },
+
+  async testPromptVersion(versionId: string) {
+    const res = await fetch(`${BASE_URL}/prompts/default/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ versionId }),
+    });
+    return handleResponse(res, 'Prompt version test failed', responseContracts.promptTest);
+  },
+
+  async publishPromptVersion(versionId: string) {
+    const res = await fetch(`${BASE_URL}/prompts/default/publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ versionId }),
+    });
+    return handleResponse(res, 'Prompt publish refused', responseContracts.promptPublish);
+  },
+
+  async rollbackPromptLayer(layer: 'tenant' | 'campaign') {
+    const res = await fetch(`${BASE_URL}/prompts/default/rollback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ layer }),
+    });
+    return handleResponse(res, 'Prompt rollback refused', responseContracts.promptRollback);
+  },
+
   async getWorkspaceStats(): Promise<WorkspaceStats> {
     const res = await fetch(`${BASE_URL}/workspace/stats`);
     return handleResponse(res, 'Failed to fetch workspace storage stats', responseContracts.workspaceStats);

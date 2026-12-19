@@ -125,7 +125,9 @@ export function registerSalesRoutes(
       patch.guaranteeStatement = raw.guaranteeStatement.trim();
     }
     try {
-      return c.json({ config: deps.pipeline.saveConfig(brandId, patch) });
+      const config = deps.pipeline.saveConfig(brandId, patch);
+      // #459: sales text edits land as campaign drafts; publish moves the live text.
+      return c.json({ config, campaignDraftId: deps.pipeline.getCampaignDraftId() ?? null });
     } catch (error) {
       if (error instanceof InvalidSalesConfigError) return c.json({ error: error.message }, 400);
       throw error;

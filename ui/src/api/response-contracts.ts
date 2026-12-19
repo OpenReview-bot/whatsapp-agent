@@ -385,7 +385,38 @@ const sendInteractive: ResponseContract<ContractOutput<typeof interactiveSendSha
   && value.intentId.trim().length > 0
   && value.success === ['accepted', 'delivered', 'read'].includes(value.state)
   && value.needsReconciliation === (value.state === 'uncertain');
+const promptVersionSummary = fields({
+  id: string,
+  layer: oneOf('platform', 'tenant', 'campaign'),
+  version: number,
+  contentHash: string,
+  createdAt: number,
+  publishedAt: optionalNumber,
+  baseVersionId: optionalString,
+  pointed: boolean,
+});
+
 export const responseContracts = {
+  promptVersions: fields({
+    scopeId: string,
+    layer: oneOf('platform', 'tenant', 'campaign'),
+    pointedVersionId: nullable(string),
+    versions: array(promptVersionSummary),
+  }),
+  promptVersionDetail: fields({ version: fields({
+    id: string, layer: oneOf('platform', 'tenant', 'campaign'), version: number,
+    contentHash: string, createdAt: number, publishedAt: optionalNumber,
+    baseVersionId: optionalString, pointed: boolean, content: string,
+  }) }),
+  promptDiff: fields({ from: string, to: string, layer: oneOf('platform', 'tenant', 'campaign'), added: strings, removed: strings }),
+  promptTest: fields({
+    versionId: string,
+    outcome: oneOf('pass', 'regression', 'inconclusive'),
+    failingCaseIds: optional(strings),
+    detail: optionalString,
+  }),
+  promptPublish: fields({ published: boolean, version: nullable(promptVersionSummary) }),
+  promptRollback: fields({ rolledBack: boolean, version: promptVersionSummary }),
   fastDecisions: fields({ tasks: array(fastDecisionCard) }),
   fastDecisionState: fields({ task: fastDecisionCard }),
   brandSources: fields({sources:array(brandSource)}),

@@ -57,6 +57,8 @@ export const settingsTools: McpToolDefinition[] = [
         success: true,
         persona: ctx.moderatorAgent.getPersona(),
         policy: ctx.moderatorAgent.getPolicy(),
+        // #459: persona text edits land as drafts; publish moves the live text.
+        promptDraft: ctx.moderatorAgent.getPromptDraftState(),
       };
     },
   },
