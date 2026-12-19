@@ -9,6 +9,7 @@ import {
   type EngineContext,
 } from './engine';
 import { CORE_SPINE, INDUSTRY_PACKS } from './registry';
+import { resolveFunnelRef } from '../attribution';
 import type { FunnelAnalyticsEvent, IndustryId, UserSession } from './types';
 
 export interface InteractiveLeadFunnelProps {
@@ -52,6 +53,16 @@ export const InteractiveLeadFunnel: React.FC<InteractiveLeadFunnelProps> = ({
   const [loaderStep, setLoaderStep] = useState<number>(0);
   const [copiedSummary, setCopiedSummary] = useState<boolean>(false);
   const [engineError, setEngineError] = useState<string | null>(null);
+  const [funnelRef, setFunnelRef] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    let cancelled = false;
+    void resolveFunnelRef().then((token) => {
+      if (!cancelled && token) setFunnelRef(token);
+      return token;
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   const engineCtx: EngineContext = useMemo(
     () => ({
@@ -59,8 +70,9 @@ export const InteractiveLeadFunnel: React.FC<InteractiveLeadFunnelProps> = ({
       industries: INDUSTRY_PACKS,
       salesWhatsappNumber: resolvedSalesNumber,
       freeDownloadUrl: resolvedFreeDownloadUrl,
+      ...(funnelRef ? { attributionRef: funnelRef } : {}),
     }),
-    [resolvedSalesNumber, resolvedFreeDownloadUrl],
+    [resolvedSalesNumber, resolvedFreeDownloadUrl, funnelRef],
   );
 
   const emit = useCallback(

@@ -274,6 +274,9 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
     '/api/auth/',
     '/api/webhooks/',
     '/api/funnel/',
+    // #463 slice b: landing pages report ad clicks with no session; the route
+    // authorizes by rate bound + strict parsing, never by owner credential.
+    '/api/attribution/funnel-capture',
     '/api/brands/',
     '/api/agent/',
     '/api/v1/',

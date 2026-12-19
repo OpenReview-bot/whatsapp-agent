@@ -232,6 +232,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // attribution.sqlite
   attribution_touches: { kind: 'contact', columns: cols('chat_id') },
   attribution_conversions: { kind: 'contact', columns: cols('chat_id') },
+  // #463 slice b: a pending funnel click names a contact only once bound; unbound
+  // rows carry click ids under a hashed token and expire with the retention sweep.
+  attribution_pending_clicks: { kind: 'contact', columns: cols('bound_chat_id') },
   // proactive-intelligence.sqlite
   proactive_commitments: { kind: 'contact', columns: cols('chat_id', 'contact_id') },
   proactive_opportunities: { kind: 'contact', columns: cols('chat_id', 'contact_id') },
