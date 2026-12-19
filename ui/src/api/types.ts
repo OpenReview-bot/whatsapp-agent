@@ -244,7 +244,7 @@ export interface ClaimEvidenceRecord {
 /** #321: one rule that fired for a turn, with the condition that fired it. */
 export interface RuleTraceMatch {
   ruleId: string;
-  via: 'always' | 'intent' | 'keyword';
+  via: 'always' | 'intent' | 'keyword' | 'continuous';
   detail?: string;
   intentSource?: 'previous_turn' | 'classified';
   action: string;
@@ -252,12 +252,16 @@ export interface RuleTraceMatch {
   allowedValues?: Array<{ kind: 'amount'; value: number; currency?: string } | { kind: 'percent'; value: number }>;
   commitments?: Array<'free' | 'guarantee' | 'refund' | 'same_day'>;
   late?: boolean;
+  /** #321: the rule rode its continuous window instead of matching this turn. */
+  carried?: true;
+  turnsRemaining?: number;
+  continuousTurns?: number;
 }
 
 /** #321: one rule that did not fire, with the reason. */
 export interface RuleTraceMiss {
   ruleId: string;
-  reason: 'intent_unknown' | 'intent_mismatch' | 'keyword_miss';
+  reason: 'intent_unknown' | 'intent_mismatch' | 'keyword_miss' | 'cap_overflow';
   detail?: string;
 }
 
@@ -269,6 +273,17 @@ export interface DecisionRuleTrace {
   misses: RuleTraceMiss[];
   intent?: string;
   intentSource?: 'previous_turn' | 'classified';
+  /** #321: continuous windows still open after this turn. */
+  continuousWindows?: Array<{ ruleId: string; turnsRemaining: number; continuousTurns: number }>;
+}
+
+/** #321: one continuous-rule window currently governing a chat. */
+export interface RuleWindowView {
+  ruleId: string;
+  action: string;
+  turnsRemaining: number;
+  continuousTurns: number;
+  lastFiredAt: number;
 }
 
 export interface ContactDossier {

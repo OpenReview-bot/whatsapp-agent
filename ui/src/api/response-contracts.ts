@@ -526,6 +526,11 @@ export const responseContracts = {
   workspaceClean: fields({ success: boolean, freedBytes: number, cleanedItems: strings }),
   workspaceReset: fields({ success: boolean, target: string }),
   contextStatus: fields({ chatId: string, status: nullable(contextBudget) }),
+  ruleWindows: fields({
+    windows: array(fields({
+      ruleId: string, action: string, turnsRemaining: number, continuousTurns: number, lastFiredAt: number,
+    })),
+  }),
   folds: fields({ chatId: string, folds: array(conversationFold) }),
   foldCompression: fields({ chatId: string, status: oneOf('scheduled'), jobId: string }),
   foldJob,

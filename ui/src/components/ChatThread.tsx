@@ -6,7 +6,7 @@ import { RuleTraceNote } from './RuleTraceNote';
 import { InteractiveComposer } from './InteractiveComposer';
 import { canComposeInteractive } from '../lib/interactive-composer';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
-import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus, ConversationStatus, GroupPolicy } from '../api/types';
+import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus, ConversationStatus, GroupPolicy, RuleWindowView } from '../api/types';
 import { api } from '../api/client';
 import { crmApi, type QuickReplyDto } from '../api/crm';
 import { useLocale, type Language } from '../locale-context';
@@ -101,6 +101,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
   const [showManageModal, setShowManageModal] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [contextStatus, setContextStatus] = useState<ContextBudgetStatus | null>(null);
+  const [ruleWindows, setRuleWindows] = useState<RuleWindowView[]>([]);
   const [showContextModal, setShowContextModal] = useState(false);
   const [showQuickReplies, setShowQuickReplies] = useState(false);
   const [quickReplies, setQuickReplies] = useState<QuickReplyDto[]>([]);
@@ -135,6 +136,25 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
       }
     };
     void loadContext(chat.id);
+    return () => { cancelled = true; };
+  }, [chat?.id, messages.length]);
+
+  // #321: the continuous-rule windows governing this chat right now, refreshed with the thread.
+  useEffect(() => {
+    if (!chat?.id) {
+      setRuleWindows([]);
+      return undefined;
+    }
+    let cancelled = false;
+    const loadWindows = async (chatId: string) => {
+      try {
+        const res = await api.getRuleWindows(chatId);
+        if (!cancelled) setRuleWindows(res.windows);
+      } catch (err) {
+        if (!cancelled) console.warn('[ChatThread] Failed to fetch rule windows:', err);
+      }
+    };
+    void loadWindows(chat.id);
     return () => { cancelled = true; };
   }, [chat?.id, messages.length]);
 
@@ -441,6 +461,19 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
           <button type="button" className="wa-thread-agent wa-icon-button" onClick={onOpenInspector} aria-label={tr('عرض المساعد الذكي', 'Show AI assistant')} title={tr('عرض المساعد الذكي', 'Show AI assistant')}><Gemini.Color size={21} /></button>
         </div>
       </header>
+
+      {ruleWindows.length > 0 && (
+        <div className="wa-rule-windows" role="note" aria-label={tr('قواعد مكملة شغالة في المحادثة دي', 'Continuous rules active in this chat')}>
+          <strong>{tr('قواعد مكملة شغالة', 'Active continuous rules')}</strong>
+          {ruleWindows.map((window) => (
+            <span key={window.ruleId} className="wa-rule-windows-item">
+              <span dir="ltr">{window.ruleId}</span>
+              <span dir="auto">{window.action}</span>
+              <span>{tr(`فاضل ${window.turnsRemaining} من ${window.continuousTurns} ردود`, `${window.turnsRemaining} of ${window.continuousTurns} turns left`)}</span>
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="wa-message-canvas">
         <div className="wa-message-stream">
