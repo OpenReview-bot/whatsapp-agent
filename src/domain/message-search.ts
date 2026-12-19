@@ -8,31 +8,24 @@
  * shaping, and the MCP framing seam. The SQLite store owns the SQL
  * (src/domain/db.ts); surfaces (MCP tools, REST) own argument parsing.
  *
- * Composition seams, by design:
+ * Composition, by design:
  * - #581/#618 (lethal-trifecta hardening): hits carry the serializer's
  *   message shape (`id`, `sender`, `isFromMe`, `text`, `transcription`,
- *   `timestamp`) plus a `provenance` object in FramingProvenance form, and
- *   `frameMessageSearchHit` applies the same #444 framing the trifecta
- *   serializer applies. When #618 lands, the rebase deletes the local framing
- *   call and adds the two tools to TOOL_TIERS as read tier; the serializer
- *   then frames these records itself.
+ *   `timestamp`) plus a `provenance` object in FramingProvenance form; the
+ *   two MCP tools are classified read tier in TOOL_TIERS and the transport
+ *   serializer frames these records itself.
  * - #583 (provenance-tagged rendering): hits carry the renderer's structured
  *   fields (messageId, chatId, senderJid, senderName, nameSource, provenance,
  *   ISO timestamp, type, text, media affordance, quotedMessageId,
  *   edited/deleted, historical) so search and context results render through
  *   the same compact renderer as get_messages.
- * - #495 (edit/delete awareness) and #580 (backfill coverage): `edited`,
- *   `deleted`, and `historical` are emitted now with their only honest values
- *   (the store records no edit/delete/backfill signal yet) and become real
- *   when those lanes land.
+ * - #495 (edit/delete awareness): `edited`/`deleted` and their timestamps
+ *   come from the stored correction fields; the store re-indexes the FTS row
+ *   inside the correction transaction so search never matches superseded
+ *   text. `historical` stays false until #580 backfill coverage lands.
  */
 
 import { createHash } from 'node:crypto';
-import {
-  formatUntrustedCustomerMessage,
-  formatUntrustedTaggedBlock,
-  sanitizeUntrustedPromptLabel,
-} from '../ai/context-tiers';
 import { normalizePhoneToChatId } from '../crm/phone';
 import { defaultArabicNormalizer, isSearchStopword, stemBilingualToken } from './arabic-normalizer';
 import { isRecord } from './sqlite-values';
@@ -127,10 +120,13 @@ export interface MessageSearchHit {
   quotedMessageId?: string;
   reactions?: string[];
   status?: ChatMessage['status'];
-  /** No edit signal is stored yet (#495); always false until that lane lands. */
+  /** #495: true when the sender edited the message after delivery. */
   edited: boolean;
-  /** Deleted messages leave the store; a stored row is never a deletion tombstone yet (#495). */
+  editedAt?: number;
+  editCount?: number;
+  /** #495: true when the sender deleted the message for everyone (tombstone row). */
   deleted: boolean;
+  deletedAt?: number;
   /** No backfill-coverage marker is stored yet (#580); always false until that lane lands. */
   historical: boolean;
   isAnchor?: true;
@@ -392,10 +388,13 @@ export function shapeMessageHit(row: ResolvedMessageRow): MessageSearchHit {
     type: message.type,
     text: message.text,
     mediaAvailable,
-    edited: false,
-    deleted: false,
+    edited: message.editedAt !== undefined,
+    deleted: message.deletedAt !== undefined,
     historical: false,
   };
+  if (message.editedAt !== undefined) hit.editedAt = message.editedAt;
+  if (message.editCount !== undefined) hit.editCount = message.editCount;
+  if (message.deletedAt !== undefined) hit.deletedAt = message.deletedAt;
   if (mediaAvailable) hit.media = { kind: message.type, messageId: message.id, chatId: message.chatId };
   if (row.chatName) hit.chatName = row.chatName;
   if (message.transcription) hit.transcription = message.transcription;
@@ -403,29 +402,6 @@ export function shapeMessageHit(row: ResolvedMessageRow): MessageSearchHit {
   if (message.reactions && message.reactions.length > 0) hit.reactions = message.reactions;
   if (message.status) hit.status = message.status;
   return hit;
-}
-
-/**
- * #581 seam: frames one hit for the external MCP boundary with the canonical
- * #444 tags, mirroring the trifecta serializer's message framing (customer
- * text framed, transcription framed, sender label sanitized, owner text
- * untouched). When #618 lands this call goes away and the serializer frames
- * the same record; REST keeps verbatim text because the dashboard is the
- * owner's own surface.
- */
-export function frameMessageSearchHit(hit: MessageSearchHit): MessageSearchHit {
-  const framed: MessageSearchHit = { ...hit };
-  if (hit.provenance.origin === 'customer') {
-    framed.text = formatUntrustedCustomerMessage(hit.text);
-    if (hit.transcription?.trim()) {
-      framed.transcription = formatUntrustedTaggedBlock('untrusted_transcription', hit.transcription);
-    }
-    framed.senderName = sanitizeUntrustedPromptLabel(hit.senderName);
-  }
-  if (hit.context) {
-    framed.context = { ...hit.context, messages: hit.context.messages.map(frameMessageSearchHit) };
-  }
-  return framed;
 }
 
 export function clampContextCount(value: number | undefined, fallback: number): number {

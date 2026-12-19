@@ -22,7 +22,7 @@ describe('G08 MCP contract inventory', () => {
     expect(inventory.modes.find(mode => mode.id === 'core-minimal-baileys')?.count).toBe(144);
     expect(inventory.modes.find(mode => mode.id === 'core-minimal-meta-cloud')?.count).toBe(144);
     expect(inventory.modes.find(mode => mode.id === 'g04-scoped-reader')?.names).toEqual([
-      'whatsapp_get_messages', 'whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_search_chat_memory',
+      'whatsapp_get_message_context', 'whatsapp_get_messages', 'whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_search_chat_memory', 'whatsapp_search_messages',
     ]);
     expect(inventory.gaps.missingDeclaredOutputSchemas.length).toBeGreaterThan(0);
     expect(inventory.gaps.unclassifiedEffectSemantics.length).toBeGreaterThan(0);

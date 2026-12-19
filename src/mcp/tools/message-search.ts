@@ -2,21 +2,22 @@
  * #578: external MCP read surface for cross-chat message search and
  * message-anchored context.
  *
- * Both tools are read-tier reads over the owner store. Customer-originated
- * text leaves framed with the canonical #444 tags and a provenance object
- * (frameMessageSearchHit) — the same shape the #581 trifecta serializer
- * produces, so when #618 lands these tools only need their TOOL_TIERS read
- * entries and the serializer takes over framing. Neither tool marks chats
+ * Both tools are read-tier reads over the owner store, classified in
+ * TOOL_TIERS per #581: the transport serializer frames customer text and
+ * taints the session, so handlers return raw hits. Both accept the shared
+ * #583 format/tokenBudget rendering options. Neither tool marks chats
  * read or writes anything.
  */
 
 import {
-  frameMessageSearchHit,
   MESSAGE_TYPES,
   MessageSearchError,
   type MessageSearchFilters,
+  type MessageSearchHit,
   type MessageType,
 } from '../../domain/message-search';
+import type { ChatMessage } from '../../domain/types';
+import { parseRenderArgs, renderCompactMessages } from '../message-rendering';
 import {
   canonicalizeChatId,
   optionalBoolean,
@@ -25,6 +26,25 @@ import {
   requiredString,
   type McpToolDefinition,
 } from '../tool-registry';
+
+/** Search hits carry the renderer's input shape; compact rendering reuses it. */
+function hitToMessage(hit: MessageSearchHit): ChatMessage {
+  return {
+    id: hit.id,
+    chatId: hit.chatId,
+    sender: hit.senderJid,
+    senderName: hit.senderName,
+    text: hit.text,
+    transcription: hit.transcription,
+    timestamp: hit.timestampMs,
+    isFromMe: hit.isFromMe,
+    type: hit.type,
+    replyToId: hit.quotedMessageId,
+    editedAt: hit.editedAt,
+    editCount: hit.editCount,
+    deletedAt: hit.deletedAt,
+  };
+}
 
 function typedError(error: unknown): Record<string, unknown> | undefined {
   if (!(error instanceof MessageSearchError)) return undefined;
@@ -95,10 +115,13 @@ export const messageSearchTools: McpToolDefinition[] = [
         includeContext: { type: 'boolean', description: 'Attach a surrounding-message window to each hit' },
         contextBefore: { type: 'number', description: 'Context messages before each hit (0-10, default 3)' },
         contextAfter: { type: 'number', description: 'Context messages after each hit (0-10, default 3)' },
+        format: { type: 'string', enum: ['structured', 'compact'], description: 'structured (default) returns the hit list; compact returns a token-lean text rendering in hit order' },
+        tokenBudget: { type: 'number', description: 'Approximate token ceiling for compact rendering (50-100000)' },
       },
     },
     handler: async (args, ctx) => {
       try {
+        const render = parseRenderArgs(args);
         const filters: MessageSearchFilters = {
           query: optionalString(args.query, 'query'),
           matchMode: matchModeArg(args.matchMode),
@@ -117,7 +140,18 @@ export const messageSearchTools: McpToolDefinition[] = [
           contextAfter: optionalNumber(args.contextAfter, 'contextAfter'),
         };
         const page = ctx.memoryStore.searchMessages(filters);
-        return { ...page, hits: page.hits.map(frameMessageSearchHit) };
+        if (render.format === 'compact') {
+          const text = renderCompactMessages(page.hits.map(hitToMessage), {
+            preserveOrder: true,
+            tokenBudget: render.tokenBudget,
+          });
+          // Context windows stay structured: they are navigation data, not prose.
+          const contexts = page.hits.some((hit) => hit.context !== undefined)
+            ? page.hits.map((hit) => ({ messageId: hit.id, context: hit.context }))
+            : undefined;
+          return { format: 'compact', text, ...(contexts ? { contexts } : {}), nextCursor: page.nextCursor };
+        }
+        return page;
       } catch (error) {
         const typed = typedError(error);
         if (typed) return typed;
@@ -137,11 +171,14 @@ export const messageSearchTools: McpToolDefinition[] = [
         chatId: { type: 'string', description: 'Optional chat JID hint selecting among chats if an id ever collides' },
         before: { type: 'number', description: 'Messages before the anchor (0-50, default 5)' },
         after: { type: 'number', description: 'Messages after the anchor (0-50, default 5)' },
+        format: { type: 'string', enum: ['structured', 'compact'], description: 'structured (default) returns anchor + messages; compact returns a token-lean text rendering with the anchor kept structured' },
+        tokenBudget: { type: 'number', description: 'Approximate token ceiling for compact rendering (50-100000)' },
       },
       required: ['messageId'],
     },
     handler: async (args, ctx) => {
       try {
+        const render = parseRenderArgs(args);
         const messageId = requiredString(args.messageId, 'messageId');
         const chatId = args.chatId === undefined ? undefined : await canonicalizeChatId(ctx, requiredString(args.chatId, 'chatId'));
         const result = ctx.memoryStore.getMessageContext(messageId, {
@@ -149,9 +186,16 @@ export const messageSearchTools: McpToolDefinition[] = [
           before: optionalNumber(args.before, 'before'),
           after: optionalNumber(args.after, 'after'),
         });
+        if (render.format === 'compact') {
+          const text = renderCompactMessages(result.messages.map(hitToMessage), {
+            preserveOrder: true,
+            tokenBudget: render.tokenBudget,
+          });
+          return { format: 'compact', text, anchor: result.anchor, hasMoreBefore: result.hasMoreBefore, hasMoreAfter: result.hasMoreAfter };
+        }
         return {
-          anchor: frameMessageSearchHit(result.anchor),
-          messages: result.messages.map(frameMessageSearchHit),
+          anchor: result.anchor,
+          messages: result.messages,
           hasMoreBefore: result.hasMoreBefore,
           hasMoreAfter: result.hasMoreAfter,
         };

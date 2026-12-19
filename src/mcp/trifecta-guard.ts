@@ -168,6 +168,8 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_rollback_rsi_generation': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_run_agent_plan': { tier: 'exfil' },
   'whatsapp_search_chat_memory': { tier: 'read' },
+  'whatsapp_search_messages': { tier: 'read' },
+  'whatsapp_get_message_context': { tier: 'read' },
   'whatsapp_search_enterprise_memory': { tier: 'read' },
   'whatsapp_search_learning_harness': { tier: 'read' },
   'whatsapp_send_interactive': { tier: 'exfil' },

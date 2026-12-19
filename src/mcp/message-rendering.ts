@@ -63,6 +63,21 @@ export type MessageOrigin = 'customer' | 'owner' | 'agent' | 'system';
 export type NameSource = 'owner' | 'dossier' | 'chat' | 'push_name' | 'phone' | 'jid';
 export type RenderFormat = 'structured' | 'compact';
 
+/** #583: shared rendering options for every MCP message read surface. */
+export function parseRenderArgs(args: Record<string, unknown> | undefined): { format: RenderFormat; tokenBudget?: number } {
+  const format = args?.format === undefined ? 'structured' : args.format;
+  if (format !== 'structured' && format !== 'compact') throw new Error('format must be structured or compact');
+  let tokenBudget: number | undefined;
+  if (args?.tokenBudget !== undefined) {
+    const value = args.tokenBudget;
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 50 || value > 100_000) {
+      throw new Error('tokenBudget must be an integer from 50 to 100000');
+    }
+    tokenBudget = value;
+  }
+  return { format, tokenBudget };
+}
+
 /** Name lookups keyed by sender JID; wired to the memory store by the server. */
 export interface SenderLookup {
   dossierName?: (jid: string) => string | undefined;

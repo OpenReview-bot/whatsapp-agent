@@ -98,3 +98,4 @@ This directory preserves battle-tested engineering lessons, root cause analyses,
 - [088-asserted-consent-without-verified-evidence.md](088-asserted-consent-without-verified-evidence.md) - Consent accepted as an assertion instead of verified evidence.
 - [089-customer-copy-hardcoded-to-one-locale.md](089-customer-copy-hardcoded-to-one-locale.md) - Customer-facing copy hardcoded to one locale.
 - [090-mcp-lethal-trifecta-external-boundary.md](090-mcp-lethal-trifecta-external-boundary.md) - External MCP boundary carried the lethal trifecta unhardened.
+- [091-chat-scoped-retrieval-and-derived-index-drift.md](091-chat-scoped-retrieval-and-derived-index-drift.md) - Retrieval scoped to one chat, and derived indexes that drift.
