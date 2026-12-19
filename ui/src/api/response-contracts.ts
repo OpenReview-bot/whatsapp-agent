@@ -208,6 +208,16 @@ const chatSummary = fields({
   reopenCount: optionalNumber, lifecycleVersion: optionalNumber, firstInboundAt: optionalNumber,
   firstResponseAt: optionalNumber, firstResponseKind: optional(oneOf('human', 'agent', 'unknown')),
   firstHumanResponseAt: optionalNumber,
+  // #585: discovery enrichment on paged chat-list responses.
+  contact: optional(fields({
+    name: string,
+    stage: oneOf('lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived'),
+    tags: strings,
+  })),
+  lastMessageExcerpt: optionalString,
+  excerptTruncated: optional(boolean),
+  excerptProvenance: optional(oneOf('untrusted')),
+  observedParticipantCount: optionalNumber,
 });
 
 const modelRouting = fields({
@@ -445,7 +455,12 @@ export const responseContracts = {
   updatedDossier: fields({ success: boolean, dossier }),
   status: fields({ status: string }),
   capabilities: fields({ capabilities: array(fields({ capability: string, enabled: boolean, reason: string })) }),
-  chats: fields({ chats: array(chatSummary) }),
+  chats: fields({
+    chats: array(chatSummary),
+    nextCursor: optionalString,
+    hasMore: optional(boolean),
+    sortBy: optional(oneOf('last_active', 'name', 'unread')),
+  }),
   calls: fields({
     calls: array(fields({
       callId: string, chatId: string, callerJid: string, direction: oneOf('inbound'),

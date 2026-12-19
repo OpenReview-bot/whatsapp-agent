@@ -142,7 +142,7 @@ The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered
 
 | Tool | Parameters | Description |
 |---|---|---|
-| `whatsapp_list_chats` | `limit?: number`, `unreadOnly?: boolean`, `status?: string`, `assignee?: string`, `unassigned?: boolean`, `needsAttention?: boolean` | List recent WhatsApp chats, contacts, unread message counts, current agent modes, and conversation lifecycle state (status, assignee, first-response times). |
+| `whatsapp_list_chats` | `query?: string`, `sortBy?: 'last_active' \| 'name' \| 'unread'`, `cursor?: string`, `limit?: number`, `includeLastMessage?: boolean`, `isGroup?: boolean`, `tag?: string`, `stage?: string`, `unreadOnly?: boolean`, `status?: string`, `assignee?: string`, `unassigned?: boolean`, `needsAttention?: boolean` | Discover chats by Arabic-normalized name/contact/phone/JID query with keyset cursor pagination; rows carry lifecycle state, CRM contact summaries, and framed last-message excerpts. |
 | `whatsapp_list_calls` | `chatId?: string`, `status?: string`, `limit?: number`, `offset?: number` | List inbound WhatsApp calls from the call log (newest first) with lifecycle status, video/group flags, auto-reject outcome, and fallback-text outcome. |
 | `whatsapp_get_messages` | `chatId: string`, `limit?: number` | Retrieve conversation history for a specific WhatsApp chat, including message text, timestamps, and voice note transcriptions. |
 | `whatsapp_search_chat_memory` | `chatId: string`, `query: string`, `limit?: number` | Search a single WhatsApp chat in raw messages and summarized historical folds. |
