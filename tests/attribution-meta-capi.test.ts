@@ -18,6 +18,7 @@ function conversion(overrides: Partial<PlannedConversion> = {}): PlannedConversi
     platform: 'meta',
     eventName: 'Purchase',
     clickId: 'clid-1',
+    clickCapturedAt: Date.UTC(2026, 11, 19, 9, 0),
     idempotencyKey: 'meta:Purchase:brand-1:201112223333@s.whatsapp.net',
     valueCents: 25_000,
     currency: 'EGP',

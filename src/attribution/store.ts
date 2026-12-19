@@ -12,6 +12,15 @@ import type { DueConversion } from './outbox';
 
 const RETENTION_MS = 30 * 86_400_000;
 
+/** Why a conversion was held back instead of sent. Stored on the ledger row as the audit. */
+export type ConversionSuppressionReason = 'opted_out' | 'click_expired' | 'click_age_unknown';
+
+export interface ConversionSuppressionCounts {
+  optedOut: number;
+  clickExpired: number;
+  clickAgeUnknown: number;
+}
+
 const PLATFORM_NAMES = new Set<string>(['meta', 'google', 'organic']);
 
 const isPlatform = (value: unknown): value is AttributionPlatform =>
@@ -94,6 +103,16 @@ export class AttributionStore {
           )`);
         db.run('CREATE INDEX IF NOT EXISTS attribution_conversions_due ON attribution_conversions (state, next_attempt_at)');
         db.run('CREATE INDEX IF NOT EXISTS attribution_conversions_by_brand ON attribution_conversions (brand_id, state, created_at)');
+      } },
+      { version: 4, name: 'conversion-suppression-audit', up: (db) => {
+        // #463: the ledger records when the click was captured and, when a conversion is held
+        // back, why and when - so "not sent" is an auditable outcome, not a silent absence.
+        // Rows written before this version keep a NULL click time; the flush gate falls back
+        // to the origin's capture time for them.
+        db.run('ALTER TABLE attribution_conversions ADD COLUMN click_captured_at INTEGER');
+        db.run('ALTER TABLE attribution_conversions ADD COLUMN suppression_reason TEXT');
+        db.run('ALTER TABLE attribution_conversions ADD COLUMN suppressed_at INTEGER');
+        db.run('CREATE INDEX IF NOT EXISTS attribution_conversions_by_chat ON attribution_conversions (brand_id, chat_id, state)');
       } }
     ]);
     const secretRow = asRecord(this.db.query('SELECT secret FROM attribution_secret WHERE singleton = 1').get());
@@ -209,12 +228,12 @@ export class AttributionStore {
     if (existing !== null) return false;
     this.db.run(
       `INSERT OR IGNORE INTO attribution_conversions
-         (idempotency_key, brand_id, chat_id, platform, event_name, click_id, value_cents, currency,
+         (idempotency_key, brand_id, chat_id, platform, event_name, click_id, click_captured_at, value_cents, currency,
           state, attempts, next_attempt_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
       [
         conversion.idempotencyKey, conversion.brandId, conversion.chatId, conversion.platform,
-        conversion.eventName, conversion.clickId, conversion.valueCents ?? null,
+        conversion.eventName, conversion.clickId, conversion.clickCapturedAt, conversion.valueCents ?? null,
         conversion.currency ?? null, now, now
       ]
     );
@@ -251,18 +270,83 @@ export class AttributionStore {
     );
   }
 
+  /**
+   * Holds a pending conversion back for good, with the reason on the row. Suppression is
+   * terminal like death but says something different: the platform never rejected this
+   * conversion, this app decided it must not be sent.
+   */
+  markConversionSuppressed(idempotencyKey: string, reason: ConversionSuppressionReason, now = Date.now()): void {
+    this.db.run(
+      `UPDATE attribution_conversions
+          SET state = 'suppressed', suppression_reason = ?, suppressed_at = ?
+        WHERE idempotency_key = ? AND state = 'pending'`,
+      [reason, now, idempotencyKey]
+    );
+  }
+
+  /**
+   * Moves a pending conversion's next attempt without spending one. Used when the suppression
+   * verdict is unknown: the conversion waits for an answer instead of burning its retry
+   * budget on a question nobody could answer.
+   */
+  deferConversion(idempotencyKey: string, nextAttemptAt: number): void {
+    this.db.run(
+      "UPDATE attribution_conversions SET next_attempt_at = ? WHERE idempotency_key = ? AND state = 'pending'",
+      [nextAttemptAt, idempotencyKey]
+    );
+  }
+
+  /**
+   * Suppresses every pending conversion for one chat and returns how many. An opt-out recorded
+   * after a conversion was queued reaches the queue through here, so the flush is not the
+   * only moment an opted-out contact is protected.
+   */
+  suppressPendingForChat(brandId: string, chatId: string, reason: ConversionSuppressionReason, now = Date.now()): number {
+    return this.db.run(
+      `UPDATE attribution_conversions
+          SET state = 'suppressed', suppression_reason = ?, suppressed_at = ?
+        WHERE brand_id = ? AND chat_id = ? AND state = 'pending'`,
+      [reason, now, brandId, chatId]
+    ).changes;
+  }
+
+  /** How many conversions suppression held back for a brand, by reason. */
+  conversionSuppressionCounts(brandId: string): ConversionSuppressionCounts {
+    const counts: ConversionSuppressionCounts = { optedOut: 0, clickExpired: 0, clickAgeUnknown: 0 };
+    const rows = this.db.query(
+      `SELECT suppression_reason AS reason, COUNT(*) AS total FROM attribution_conversions
+        WHERE brand_id = ? AND state = 'suppressed' GROUP BY suppression_reason`
+    ).all(brandId);
+    for (const row of rows) {
+      const rec = asRecord(row);
+      const total = typeof rec.total === 'number' ? rec.total : 0;
+      if (rec.reason === 'opted_out') counts.optedOut = total;
+      else if (rec.reason === 'click_expired') counts.clickExpired = total;
+      else if (rec.reason === 'click_age_unknown') counts.clickAgeUnknown = total;
+    }
+    return counts;
+  }
+
   /** The owner's view of the ledger: what was planned, what went, and what did not. */
-  listConversions(brandId: string, limit = 100): { idempotencyKey: string; eventName: string; state: string; attempts: number }[] {
+  listConversions(brandId: string, limit = 100): {
+    idempotencyKey: string; eventName: string; state: string; attempts: number; suppressionReason?: string;
+  }[] {
     return this.db.query(
       'SELECT * FROM attribution_conversions WHERE brand_id = ? ORDER BY created_at DESC, idempotency_key LIMIT ?'
     ).all(brandId, limit).map((row) => {
       const rec = asRecord(row);
-      return {
+      const listed: {
+        idempotencyKey: string; eventName: string; state: string; attempts: number; suppressionReason?: string;
+      } = {
         idempotencyKey: typeof rec.idempotency_key === 'string' ? rec.idempotency_key : '',
         eventName: typeof rec.event_name === 'string' ? rec.event_name : '',
         state: typeof rec.state === 'string' ? rec.state : 'pending',
         attempts: typeof rec.attempts === 'number' ? rec.attempts : 0,
       };
+      if (typeof rec.suppression_reason === 'string' && rec.suppression_reason) {
+        listed.suppressionReason = rec.suppression_reason;
+      }
+      return listed;
     });
   }
 
@@ -279,6 +363,9 @@ export class AttributionStore {
       platform,
       eventName: text('event_name') ?? '',
       clickId: text('click_id') ?? '',
+      // Rows written before migration v4 have no stored click time; the flush gate falls
+      // back to the origin's capture time for those instead of inventing one here.
+      clickCapturedAt: typeof rec.click_captured_at === 'number' ? rec.click_captured_at : undefined,
       idempotencyKey: text('idempotency_key') ?? '',
       attempts,
       enqueuedAt: typeof rec.created_at === 'number' ? rec.created_at : 0,

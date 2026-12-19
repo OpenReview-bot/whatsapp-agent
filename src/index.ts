@@ -88,7 +88,7 @@ import { existsSync } from 'node:fs';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
 import { toNativeChoiceReceipt } from './domain/interactive-message';
-import { AttributionStore, campaignRevenue, captureMetaReferral, captureOrganic, flushConversions, metaSenderFromEnv, syncConversions } from './attribution';
+import { AttributionStore, campaignRevenue, captureMetaReferral, captureOrganic, createOptOutSuppressionChecker, flushConversions, metaSenderFromEnv, platformWindowsFromEnv, syncConversions } from './attribution';
 import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
@@ -232,19 +232,36 @@ export async function createFableWhatsAppAgent(options: {
   // are configured; without them the conversions wait in the outbox as pending rather than
   // going to an endpoint nobody configured, and a repeat sync cannot enqueue one twice.
   const conversionSender = metaSenderFromEnv(process.env);
+  // #463: a conversion never leaves for a contact who opted out, and never on a click older
+  // than its platform window. The verdict reads the two opt-out records that already exist -
+  // broadcast opt-outs by chat, follow-up opt-outs by brand and contact (asked under both the
+  // chat id and its directory contact id) - and a record that cannot answer defers the send
+  // instead of clearing it.
+  const conversionSuppression = createOptOutSuppressionChecker({
+    isBroadcastOptedOut: (chatId) => memoryStore.getBroadcastStore().isOptedOut(chatId),
+    isFollowUpOptedOut: (optOutBrandId, contactId) => capabilities.followups.isOptedOut(optOutBrandId, contactId),
+    resolveContactId: directoryContactId,
+  });
+  const conversionWindows = platformWindowsFromEnv(process.env);
   const conversionSyncTimer = attributionStore && brandId
     ? setInterval(() => {
         void (async () => {
           try {
-            syncConversions(attributionStore, capabilities.salesPipeline.listPipeline(brandId, 500));
+            syncConversions(attributionStore, capabilities.salesPipeline.listPipeline(brandId, 500), undefined, {
+              suppression: conversionSuppression,
+              windows: conversionWindows,
+            });
           } catch (error) {
             logEvent('warn', 'attribution_conversion_sync_failed', { error: describeError(error) });
             return;
           }
           if (!conversionSender) return;
           try {
-            const flushed = await flushConversions(attributionStore, conversionSender);
-            if (flushed.sent || flushed.failed || flushed.dead) {
+            const flushed = await flushConversions(attributionStore, conversionSender, Date.now(), 25, {
+              suppression: conversionSuppression,
+              windows: conversionWindows,
+            });
+            if (flushed.sent || flushed.failed || flushed.dead || flushed.suppressed || flushed.expired || flushed.deferred) {
               logEvent('info', 'attribution_conversions_flushed', { ...flushed });
             }
           } catch (error) {
@@ -1737,6 +1754,7 @@ export async function createFableWhatsAppAgent(options: {
     ownerAttributionReport: captureAttribution && brandId && attributionStore ? {
       brandId,
       ledger: () => attributionStore.listConversions(brandId, 100),
+      suppressionCounts: () => attributionStore.conversionSuppressionCounts(brandId),
       readPaymentPreview: () => capabilities.salesOrders.paymentEvidencePreview(brandId),
       read: () => {
         const cutoff = Date.now() - 30 * 86_400_000;

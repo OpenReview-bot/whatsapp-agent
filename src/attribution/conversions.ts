@@ -1,4 +1,6 @@
 import type { AttributionOrigin } from './types';
+import type { SuppressionVerdict } from './suppression';
+import { PLATFORM_WINDOW_MAXIMA, type AttributionWindows } from './sender-config';
 
 /**
  * #463: turning a deal's progress into a conversion the ad platforms can learn from.
@@ -20,7 +22,9 @@ export const DEFAULT_STAGE_EVENTS: Readonly<Record<string, string>> = {
   post_sale: 'Purchase',
 };
 
-export type ConversionSkipReason = 'stage_not_mapped' | 'event_not_allowed' | 'no_origin' | 'no_click_id' | 'lead_on_click_to_whatsapp';
+export type ConversionSkipReason =
+  | 'stage_not_mapped' | 'event_not_allowed' | 'no_origin' | 'no_click_id' | 'lead_on_click_to_whatsapp'
+  | 'click_expired' | 'opted_out' | 'suppression_unknown';
 
 export interface PlannedConversion {
   brandId: string;
@@ -29,6 +33,11 @@ export interface PlannedConversion {
   eventName: string;
   /** The origin's click id, the only identifier the platforms match on. */
   clickId: string;
+  /**
+   * When the click was captured. Carried into the ledger so the send-time gate can judge the
+   * click's age without re-deriving it from an origin that retention may have pruned.
+   */
+  clickCapturedAt: number;
   valueCents?: number;
   currency?: string;
   /** Stable across retries and repeat syncs: one conversion per conversation, stage and event. */
@@ -47,6 +56,16 @@ export interface ConversionInput {
   valueCents?: number;
   currency?: string;
   rules?: Readonly<Record<string, string>>;
+  /** The conversion's own time, judged against the click window. Defaults to now. */
+  now?: number;
+  /**
+   * The contact's opt-out verdict (see suppression.ts). `suppressed` and `unknown` both plan
+   * nothing: the first is a refusal the contact already made, the second is a question the
+   * opt-out records could not answer, and neither may become a send.
+   */
+  suppression?: SuppressionVerdict;
+  /** Platform click/send windows; defaults to the platforms' maxima. */
+  windows?: AttributionWindows;
 }
 
 /**
@@ -65,6 +84,13 @@ export function planConversion(input: ConversionInput): ConversionPlan {
   if (origin.platform === 'organic') return { skipped: 'no_click_id' };
   if (!origin.clickId) return { skipped: 'no_click_id' };
   if (origin.platform === 'meta' && eventName === 'Lead') return { skipped: 'lead_on_click_to_whatsapp' };
+  // A click older than the platform's window attributes nothing there; reporting it anyway
+  // would credit a campaign for a conversion the platform itself refuses to count.
+  const windows = input.windows ?? PLATFORM_WINDOW_MAXIMA;
+  const now = input.now ?? Date.now();
+  if (now - origin.capturedAt > windows[origin.platform].clickWindowMs) return { skipped: 'click_expired' };
+  if (input.suppression === 'suppressed') return { skipped: 'opted_out' };
+  if (input.suppression === 'unknown') return { skipped: 'suppression_unknown' };
   return {
     plan: {
       brandId: input.brandId,
@@ -72,6 +98,7 @@ export function planConversion(input: ConversionInput): ConversionPlan {
       platform: origin.platform,
       eventName,
       clickId: origin.clickId,
+      clickCapturedAt: origin.capturedAt,
       ...(typeof input.valueCents === 'number' && Number.isSafeInteger(input.valueCents) && input.valueCents >= 0
         ? { valueCents: input.valueCents } : {}),
       ...(input.currency ? { currency: input.currency.trim().toUpperCase() } : {}),
