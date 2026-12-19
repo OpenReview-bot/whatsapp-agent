@@ -90,6 +90,16 @@ export function photoIssues(items: SalesCatalogItemDto[], brokenCovers: Readonly
   return issues;
 }
 
+/** A photo URL safe to render: parses and uses https, like the server-side rule. */
+export function safePhotoUrl(raw: string): string | undefined {
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'https:' ? parsed.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function validatePhotoUrls(urls: string[]): { ok: true; urls: string[] } | { ok: false; error: 'too_many' | 'not_https' | 'duplicate' } {
   const cleaned = urls.map((url) => url.trim()).filter(Boolean);
   if (cleaned.length > MAX_CATALOG_PHOTOS) return { ok: false, error: 'too_many' };

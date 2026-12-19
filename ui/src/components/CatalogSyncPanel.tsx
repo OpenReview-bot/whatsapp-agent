@@ -24,6 +24,7 @@ import {
   ORDER_LIFECYCLE,
   photoIssues,
   providerNeedsApiCredentials,
+  safePhotoUrl,
   validatePhotoUrls,
 } from './catalog-sync-helpers';
 
@@ -528,8 +529,8 @@ export function CatalogSyncPanel({ scope }: { scope: BrandScope }) {
       {issues.length > 0 && <p className="bb-error" role="alert">{tr(`${issues.length} منتجًا يصل للعميل بدون صورة سليمة.`, `${issues.length} products reach customers without a working photo.`)}</p>}
       {items.map((item) => (
         <div key={item.sku} className="bb-tool">
-          {item.imageUrls?.[0] && !brokenCovers.has(item.sku)
-            ? <img className="cs-thumb" src={item.imageUrls[0]} alt={item.name} loading="lazy" onError={() => setBrokenCovers(new Set([...brokenCovers, item.sku]))} />
+          {item.imageUrls?.[0] && safePhotoUrl(item.imageUrls[0]) && !brokenCovers.has(item.sku)
+            ? <img className="cs-thumb" src={safePhotoUrl(item.imageUrls[0])} alt={item.name} loading="lazy" onError={() => setBrokenCovers(new Set([...brokenCovers, item.sku]))} />
             : <span className="cs-thumb cs-thumb-empty" aria-hidden="true"><ImageOff size={18} /></span>}
           <strong dir="auto">{item.name}</strong>
           <span dir="ltr">{item.sku}</span>
@@ -565,9 +566,12 @@ export function CatalogSyncPanel({ scope }: { scope: BrandScope }) {
         </label>
         <h4>{tr('كما يراه العميل', 'As the customer sees it')}</h4>
         <div className="cs-preview">
-          {photoRows.find((row) => row.url.trim())
-            ? <img className="cs-preview-img" src={photoRows.find((row) => row.url.trim())?.url} alt={editingItem.name} />
-            : <span className="cs-thumb cs-thumb-empty" aria-hidden="true"><ImageOff size={18} /></span>}
+          {(() => {
+            const previewUrl = photoRows.map((row) => safePhotoUrl(row.url)).find(Boolean);
+            return previewUrl
+              ? <img className="cs-preview-img" src={previewUrl} alt={editingItem.name} />
+              : <span className="cs-thumb cs-thumb-empty" aria-hidden="true"><ImageOff size={18} /></span>;
+          })()}
           <strong dir="auto">{editingItem.name}</strong>
           <span><bdi>{money(editingItem.priceCents, editingItem.currency)}</bdi>{editingItem.stockCount > 0 ? <> · {tr('متوفر', 'In stock')}</> : <> · {tr('غير متوفر', 'Out of stock')}</>}</span>
           {editingItem.benefits.length > 0 && <small dir="auto">{editingItem.benefits.join(' · ')}</small>}
