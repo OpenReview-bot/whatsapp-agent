@@ -6,6 +6,12 @@ import { describeError, hashChatId, logEvent } from '../observability/safe-log';
 import { AutoRefineTrigger } from './auto-refine-trigger';
 import { extractConversationalFeedback } from '../ai/conversational-feedback';
 import { StatefulCheckpointStore } from './mcl-pipeline';
+import {
+  DEFAULT_ROUTINE_POLICY,
+  evaluateRoutineTick,
+  WakeupCoalescer,
+  type RoutinePolicyConfig,
+} from './coordination';
 
 export interface ReflectionWorkerOptions {
   memoryStore: MemoryStore;
@@ -36,6 +42,8 @@ export class ReflectionWorker {
   private pendingFeedback = new Map<string, ModerationFeedbackEvent[]>();
   private refineTrigger: AutoRefineTrigger;
   private checkpointStore = new StatefulCheckpointStore();
+  private wakeupCoalescer = new WakeupCoalescer();
+  private routinePolicy: RoutinePolicyConfig = DEFAULT_ROUTINE_POLICY;
   private sweepTimer?: ReturnType<typeof setTimeout>;
   private loopActive = false;
   private minIntervalMs = 60_000;
@@ -68,6 +76,15 @@ export class ReflectionWorker {
 
     existing.lastActivityAt = Math.max(existing.lastActivityAt, timestamp);
     this.activityMap.set(chatId, existing);
+    this.wakeupCoalescer.enqueue(
+      {
+        workspaceId: this.brandId,
+        agentId: 'reflection_worker',
+        scopeKey: chatId,
+        source: 'activity',
+      },
+      timestamp,
+    );
 
     // Mirror to Postgres/Supabase store if available
     const pg = this.persistenceStore;
@@ -225,6 +242,16 @@ export class ReflectionWorker {
       lastReflectedAt: 0,
       isProcessing: false
     };
+
+    const tick = evaluateRoutineTick(this.routinePolicy, {
+      isActiveRun: record.isProcessing,
+      missedTicks: 0,
+      lastActivityAt: record.lastActivityAt,
+      lastRunAt: record.lastReflectedAt,
+    });
+    if (!tick.shouldRun && reason === 'idle_sweep') {
+      return null;
+    }
 
     if (record.isProcessing) {
       return null;

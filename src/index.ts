@@ -1993,6 +1993,9 @@ if (import.meta.main) {
   assertTrustedProxyRequiresToken(process.env);
   const attachConfig = readRuntimeAttachConfig(process.env);
   defaultLifecycle.attachSignalHandlers();
+  if (process.env.EVENT_LOOP_MONITOR_ENABLED !== 'false') {
+    defaultLifecycle.registerEventLoopStallMonitor();
+  }
   try {
     await bootWithRuntimeAttach(attachConfig, defaultLifecycle, async (attachPort, registerRuntimeReadMcp) => {
       const agent = await createFableWhatsAppAgent({ autoConnect: true, registerRuntimeReadMcp, bindHost: host });

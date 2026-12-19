@@ -93,6 +93,12 @@ import type { McpClientManager } from '../mcp/client-manager';
 import { AiUsageLedger } from '../ai/usage-ledger';
 import { AiTrafficRadar } from './ai-traffic-radar';
 import { registerOpsSecurityRoutes } from './ops-security-routes';
+import { registerControlPlaneRoutes } from './control-plane-routes';
+import { AutonomousRunBrake } from '../agent/run-brake';
+import { BudgetPolicyStore } from '../ai/budget-policy-store';
+import { DecisionQueueStore } from '../domain/decision-queues';
+import { ToolSafeguardAuditLedger } from '../security/tool-safeguard-audit';
+import { SecretProposalStore } from '../security/secret-proposals';
 import { registerFounderRoutes } from './founder-routes';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import type { SalesPipelineStore } from '../sales/pipeline-store';
@@ -267,6 +273,11 @@ export interface ApiDependencies {
   broadcastOrchestrator?: BroadcastOrchestrator;
   ceoSettings?: CeoExecutiveSettingsStore;
   usageLedger?: AiUsageLedger;
+  runBrake?: AutonomousRunBrake;
+  budgetPolicies?: BudgetPolicyStore;
+  decisionQueues?: DecisionQueueStore;
+  safeguardAudits?: ToolSafeguardAuditLedger;
+  secretProposals?: SecretProposalStore;
   trafficRadar?: AiTrafficRadar;
   capabilities?: CapabilityEngine;
   salesPipeline?: SalesPipelineStore;
@@ -2850,6 +2861,14 @@ export function createApiServer(deps: ApiDependencies): Hono {
     trafficRadar,
     isOwnerSession: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c),
     fastDecisionRunner: deps.moderatorAgent.getFastDecisionRunner(),
+  });
+  registerControlPlaneRoutes(app, {
+    runBrake: deps.runBrake ?? new AutonomousRunBrake('default'),
+    budgetPolicies: deps.budgetPolicies ?? new BudgetPolicyStore(),
+    decisionQueues: deps.decisionQueues ?? new DecisionQueueStore(),
+    safeguardAudits: deps.safeguardAudits ?? new ToolSafeguardAuditLedger(),
+    secretProposals: deps.secretProposals ?? new SecretProposalStore(),
+    isOwnerSession: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c),
   });
   registerFounderRoutes(app);
   registerFablePatchRoutes(app, {

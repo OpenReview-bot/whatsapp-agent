@@ -1,5 +1,6 @@
 import type { FollowUpEvaluation, FollowUpStore, FollowUpTrigger } from './follow-ups';
 import { classifyReplyForPendingActions } from './reply-replanning';
+import { evaluateRoutineTick, type RoutinePolicyConfig } from './coordination';
 
 const RETRY_DEFERRAL_MS = 15 * 60_000;
 
@@ -76,6 +77,7 @@ export class ProactiveEngagementScheduler {
     sender: ProactiveTemplateIntentSender;
     eligibility: (trigger: FollowUpTrigger, now: number) => Promise<ProactiveEligibility>;
     onEvent?: (event: { type: 'engagement.trigger.ready' | 'engagement.sent' | 'engagement.skipped' | 'engagement.replied'; triggerId: string }) => void;
+    routinePolicy?: RoutinePolicyConfig;
   }) {}
 
   private identity(trigger: FollowUpTrigger): ProactiveIntentIdentity {
@@ -144,9 +146,24 @@ export class ProactiveEngagementScheduler {
     catch { /* Diagnostics must never alter the durable send decision. */ }
   }
 
-  async runOnce(now = Date.now(), limit = 25): Promise<ProactiveTickResult[]> {
+  async runOnce(
+    now = Date.now(),
+    limit = 25,
+    tickMeta?: { isActiveRun?: boolean; missedTicks?: number; lastActivityAt?: number; lastRunAt?: number },
+  ): Promise<ProactiveTickResult[]> {
     if (!Number.isFinite(now) || !Number.isSafeInteger(limit) || limit < 1) {
       throw new Error('Invalid proactive scheduler scan');
+    }
+    if (this.deps.routinePolicy && tickMeta) {
+      const gate = evaluateRoutineTick(this.deps.routinePolicy, {
+        isActiveRun: tickMeta.isActiveRun ?? false,
+        missedTicks: tickMeta.missedTicks ?? 0,
+        lastActivityAt: tickMeta.lastActivityAt ?? now,
+        lastRunAt: tickMeta.lastRunAt ?? 0,
+      });
+      if (!gate.shouldRun) {
+        return [];
+      }
     }
     const bounded = Math.min(limit, 100);
     const results: ProactiveTickResult[] = [];

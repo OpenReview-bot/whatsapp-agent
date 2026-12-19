@@ -1,4 +1,8 @@
 import { describeError, logEvent } from '../observability/safe-log';
+import {
+  EventLoopStallMonitor,
+  type EventLoopStallMonitorOptions,
+} from '../observability/event-loop-stall';
 
 export type ShutdownPhase = 'stop_ingestion' | 'drain_queues' | 'disconnect_transport' | 'close_datastores';
 
@@ -39,6 +43,12 @@ export class ProcessLifecycleCoordinator {
 
   registerHttpServer(server: { stop(closeActiveConnections?: boolean): Promise<void> }): () => void {
     return this.register('http_server', 'stop_ingestion', () => server.stop(true));
+  }
+
+  registerEventLoopStallMonitor(options?: EventLoopStallMonitorOptions): () => void {
+    const monitor = new EventLoopStallMonitor(options);
+    monitor.start();
+    return this.register('event_loop_stall_monitor', 'close_datastores', () => monitor.stop());
   }
 
   attachSignalHandlers(): void {

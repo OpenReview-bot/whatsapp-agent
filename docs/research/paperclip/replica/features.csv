@@ -1,0 +1,21 @@
+feature,area,priority,original,clone,notes
+Persistent automatic run circuit breaker,reliability,high,yes,no,whatsapp-agent has webhook/funnel breakers only not agent-run brake
+Durable budget policies & reservations (unpriced=block),governance,high,yes,partial,whatsapp-agent has in-memory AiUsageLedger without DB reservations or incident approval link
+Named decision queues with seed rules,human-in-the-loop,high,yes,partial,whatsapp-agent has drafts & Team Coordinator approvals; lacks unified typed decision queues
+Immutable SHA-256 completion contracts,governance,medium,yes,no,absent in whatsapp-agent
+Agent secret proposals with human approval & post-scrub,security,high,yes,no,absent in whatsapp-agent
+Optional safeguard-model prompt-injection audit gate,security,high,yes,partial,whatsapp-agent has deterministic tag escaping & commercial claim checks; no contentless safeguard invocation ledger
+Local zero-DB event-loop stall classifier,observability,medium,yes,no,absent in whatsapp-agent
+Startup refusal taxonomy (transient vs drift),operations,medium,yes,partial,whatsapp-agent doctor separates preflight vs readiness; lacks transient refusal class
+Deterministic invented-host link sanitizer,safety,low,yes,no,absent in whatsapp-agent
+Sleep-aware background work invariant,architecture,medium,yes,partial,whatsapp-agent has ReflectionWorker & scheduler; formal idle-poll rule absent
+Upgrade-safe persisted run/session state codes,reliability,medium,yes,partial,whatsapp-agent has schema_migrations & SendLedger; named permanent incompatibility codes absent
+Subscription vs API billing attribution,governance,medium,yes,no,Paperclip PR #3152 & issue #498; absent in whatsapp-agent
+Skill Studio saved evals & version history,quality,medium,yes,partial,whatsapp-agent has evaluation-lab & workbook compaction proposals
+Cross-company / workspace template import-export,onboarding,low,yes,no,absent in whatsapp-agent
+Org chart & corporate roleplay hierarchy (CEO/CTO/etc.),product-model,low,yes,no,intentionally rejected for WhatsApp copilot domain
+Automatic offline learning & rule distillation,learning,high,no,yes,whatsapp-agent already ahead (ReflectionWorker + learning_states + workbook.md)
+WhatsApp transport & Baileys session ownership lock,channel,high,no,yes,whatsapp-agent already ahead (session-ownership + SendLedger + offline batch drain)
+Per-chat serialized execution queue with fail-closed timeout,reliability,high,no,yes,whatsapp-agent already ahead (ExecutionQueue with strict chain retention)
+Commercial claim verification against catalog,safety,high,no,yes,whatsapp-agent already ahead (verifyCommercialClaims)
+Customer style profile & numeric turn budget,conversation,high,no,yes,whatsapp-agent already ahead (planTurnBudget + customer-style-profile)

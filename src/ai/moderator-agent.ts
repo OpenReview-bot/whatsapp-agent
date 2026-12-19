@@ -5,6 +5,10 @@ import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
 import { evaluatePermission } from '../domain/permission-engine';
 import { detectPromptInjection } from '../domain/prompt-injection-guard';
+import { sanitizeInventedHostLinks } from '../security/invented-host-links';
+import type { AutonomousRunBrake } from '../agent/run-brake';
+import type { BudgetPolicyStore } from './budget-policy-store';
+import type { AiUsageLedger } from './usage-ledger';
 import { planReplyBubbles } from '../domain/reply-pacing';
 import type { MemoryStore } from '../domain/memory-store';
 import type { AgentDecision, AgentDraft, AgentMode, AutonomyAction, ChatMessage, ModeratorPersona, PolicyConfig } from '../domain/types';
@@ -205,6 +209,9 @@ export class ModeratorAgent {
   private toolRegistry?: ToolRegistry;
   private knowledge?: CustomerGroundingStore;
   private intelligenceStore?: ProactiveIntelligenceStore;
+  private runBrake?: AutonomousRunBrake;
+  private budgetPolicies?: BudgetPolicyStore;
+  private usageLedger?: AiUsageLedger;
   private brandId?: string;
   private now: () => number;
   private timezone: string;
@@ -228,6 +235,9 @@ export class ModeratorAgent {
       toolRegistry?: ToolRegistry;
       knowledge?: CustomerGroundingStore;
       intelligenceStore?: ProactiveIntelligenceStore;
+      runBrake?: AutonomousRunBrake;
+      budgetPolicies?: BudgetPolicyStore;
+      usageLedger?: AiUsageLedger;
       brandId?: string;
       now?: () => number;
       timezone?: string;
@@ -256,6 +266,9 @@ export class ModeratorAgent {
     this.toolRegistry = options.toolRegistry;
     this.knowledge = options.knowledge;
     this.intelligenceStore = options.intelligenceStore;
+    this.runBrake = options.runBrake;
+    this.budgetPolicies = options.budgetPolicies;
+    this.usageLedger = options.usageLedger;
     this.brandId = options.brandId;
     this.now = options.now ?? Date.now;
     this.timezone = options.timezone ?? process.env.AGENT_TIMEZONE ?? 'system';
@@ -882,6 +895,56 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     const routing: RoutingDecision =
       jevDecision && !jevDecision.bypassed ? jevDecision : toRoutingTrace(orchestration);
 
+    if (this.runBrake) {
+      const admission = this.runBrake.canAdmit(message.id, { now: this.now() });
+      if (!admission.allowed) {
+        return {
+          decision: {
+            action: 'human',
+            intent: 'run_brake_hold',
+            reasoning: `Autonomous run brake is ${admission.state}: ${admission.reason ?? 'held for owner review'}`,
+            confidence: 0,
+            simulatedDelayMs: 0,
+            modelRouting: routing,
+          },
+          shouldSendImmediately: false,
+        };
+      }
+    }
+
+    let budgetReservationId: string | undefined;
+    if (this.budgetPolicies) {
+      const workspaceId = this.brandId ?? 'default';
+      const observedSpendMicroUsd = this.usageLedger?.getAccountSpendMicroUsd(workspaceId, { billedOnly: true }) ?? 0;
+      const isModelPriced = this.usageLedger ? this.usageLedger.isModelPriced(orchestration.selectedModel) : true;
+      const reservation = this.budgetPolicies.reserve(
+        {
+          workspaceId,
+          scopeType: 'workspace',
+          scopeId: workspaceId,
+          windowKind: 'daily',
+          observedSpendMicroUsd,
+          estimatedCostMicroUsd: 0,
+          isModelPriced,
+        },
+        this.now(),
+      );
+      if (!reservation.allowed) {
+        return {
+          decision: {
+            action: 'human',
+            intent: 'budget_hold',
+            reasoning: `Budget policy blocked turn: ${reservation.reason ?? 'budget_exhausted'}`,
+            confidence: 0,
+            simulatedDelayMs: 0,
+            modelRouting: routing,
+          },
+          shouldSendImmediately: false,
+        };
+      }
+      budgetReservationId = reservation.reservationId;
+    }
+
     try {
       const preferredModel = orchestration.selectedModel;
       const fallbackModels = orchestration.fallbackChain;
@@ -1109,8 +1172,15 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         }
       }
 
+      this.runBrake?.recordOutcome({ runId: message.id, at: this.now(), outcome: 'healthy' });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
+      this.runBrake?.recordOutcome({
+        runId: message.id,
+        at: this.now(),
+        outcome: 'provider_refusal',
+        detail: msg,
+      });
       parsedDecision = {
         action: 'human',
         intent: 'error_fallback',
@@ -1119,6 +1189,10 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         simulatedDelayMs: 0,
         modelRouting: routing
       };
+    } finally {
+      if (budgetReservationId) {
+        this.budgetPolicies?.releaseReservation(budgetReservationId, this.now());
+      }
     }
 
     // 2.5 Temporal freshness & clock audit gate (fail-safe to draft on unverified LIVE/stale-year blocks)
@@ -1242,6 +1316,10 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     }
     if (grounding.trace) parsedDecision.grounding = grounding.trace;
     parsedDecision.action = finalAction;
+
+    if (parsedDecision.replyText) {
+      parsedDecision.replyText = sanitizeInventedHostLinks(parsedDecision.replyText);
+    }
 
     // The disclosure goes on every text the contact may read: a reply, any draft, and every copilot draft.
     if (parsedDecision.replyText && (sendsText(finalAction) || finalAction === 'draft' || agentMode === 'copilot')) {

@@ -1,0 +1,48 @@
+{
+  "evidence_format": 2,
+  "target_repo": "https://github.com/paperclipai/paperclip",
+  "pinned_commit": "6150ceee2d06c67756106f3a60844549771f80af",
+  "license": "MIT",
+  "analyzed_at": "2026-12-18",
+  "providers": [
+    {
+      "id": "rea-unknown-registry",
+      "name": "REA residual unknown registry",
+      "version": "1"
+    }
+  ],
+  "unknowns": [
+    {
+      "unknown_id": "unk_1b531bf30bfa4c278a9a959221ccc515bb837ecb35fa21173e3ad447ab83c47b",
+      "revision": 1,
+      "question": "Reddit search JSON returned HTML instead of structured JSON (likely unauthenticated bot gate); exact Reddit post counts and verbatim quotes could not be collected via sanctioned unauthenticated API.",
+      "status": "open",
+      "severity": "medium",
+      "domain": "user-voice-coverage",
+      "required_authority": "external-service",
+      "required_confidence": "observed",
+      "recommended_probes": [
+        {
+          "operation": "manual-browser-read-of-reddit-threads",
+          "rationale": "Read public Reddit threads directly in a browser without scraping libraries or bypassing bot gates."
+        },
+        {
+          "operation": "reddit-oauth-api-query",
+          "rationale": "Use authorized Reddit API credentials under platform terms if deeper Reddit coverage is needed."
+        }
+      ],
+      "mutation_evidence_ids": [
+        "ev_e96adac5b181d063829b34a53f9214a62d9eed43f55a90bc6af0776767b3fea8"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "evidence_id": "ev_e96adac5b181d063829b34a53f9214a62d9eed43f55a90bc6af0776767b3fea8",
+      "predicate_type": "rea.residual-unknown-mutation",
+      "operation": "record_unknown",
+      "confidence": "derived",
+      "authority": "analyst-inference"
+    }
+  ]
+}
