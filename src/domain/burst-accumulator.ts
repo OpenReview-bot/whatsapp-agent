@@ -23,6 +23,13 @@ export interface BurstAccumulatorOptions {
   maxWaitMs?: number;
   onBurst?: (burst: FusedBurst) => Promise<void> | void;
   onFlush?: (burst: FusedBurst) => Promise<void> | void;
+  /**
+   * #496: while the customer is typing, the flush waits for the thought to
+   * finish instead of answering half of it. Bounded by maxTypingDeferMs so
+   * a stuck presence never stalls the turn.
+   */
+  typingProbe?: (chatId: string) => boolean;
+  maxTypingDeferMs?: number;
 }
 
 export interface DrainOptions {
@@ -41,8 +48,11 @@ export class BurstAccumulator {
   private windowMs: number;
   private maxBurstMessages: number;
   private onBurstCallback: (burst: FusedBurst) => Promise<void> | void;
+  private typingProbe?: (chatId: string) => boolean;
+  private maxTypingDeferMs: number;
   private buffers = new Map<string, ChatMessage[]>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private typingDeferredMs = new Map<string, number>();
   private inFlight = new Map<Promise<void>, string>();
   private intakeStopped = false;
 
@@ -50,6 +60,8 @@ export class BurstAccumulator {
     this.windowMs = options.windowMs ?? options.debounceMs ?? 2000;
     this.maxBurstMessages = options.maxBurstMessages ?? 6;
     this.onBurstCallback = options.onBurst ?? options.onFlush ?? (() => {});
+    this.typingProbe = options.typingProbe;
+    this.maxTypingDeferMs = options.maxTypingDeferMs ?? 8_000;
   }
 
   /**
@@ -77,13 +89,30 @@ export class BurstAccumulator {
       return true;
     }
 
-    // Set debounce timer
+    this.armTimer(chatId);
+    return true;
+  }
+
+  /**
+   * Arms the debounce timer. When it fires while the customer is still
+   * typing (#496), the flush waits one more window at a time until typing
+   * clears or the deferral cap is spent; a fresh message resets the budget
+   * through the normal debounce path.
+   */
+  private armTimer(chatId: string): void {
     const timer = setTimeout(() => {
+      this.timers.delete(chatId);
+      const deferred = this.typingDeferredMs.get(chatId) ?? 0;
+      if (this.typingProbe?.(chatId) && deferred < this.maxTypingDeferMs &&
+          (this.buffers.get(chatId)?.length ?? 0) > 0) {
+        this.typingDeferredMs.set(chatId, deferred + this.windowMs);
+        this.armTimer(chatId);
+        return;
+      }
+      this.typingDeferredMs.delete(chatId);
       void this.flush(chatId);
     }, this.windowMs);
-
     this.timers.set(chatId, timer);
-    return true;
   }
 
   /** Stops accepting new messages. Buffered and in-flight work is unaffected. */
@@ -114,6 +143,7 @@ export class BurstAccumulator {
       clearTimeout(this.timers.get(chatId));
       this.timers.delete(chatId);
     }
+    this.typingDeferredMs.delete(chatId);
 
     const messages = this.buffers.get(chatId);
     if (!messages || messages.length === 0) {
@@ -232,6 +262,7 @@ export class BurstAccumulator {
       clearTimeout(timer);
     }
     this.timers.clear();
+    this.typingDeferredMs.clear();
     this.buffers.clear();
   }
 }
