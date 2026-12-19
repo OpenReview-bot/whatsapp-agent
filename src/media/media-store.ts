@@ -8,7 +8,7 @@
  * bytes it sends are the bytes that were admitted.
  */
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
+import { link, mkdir, open, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, delimiter, extname, isAbsolute, join, sep } from 'node:path';
 import { sniffImageMime } from '../agent/media-bounds';
 import { sharedAudioPrep, type AudioPrepService, type PreparedVoiceNote } from './audio-prep';
@@ -225,13 +225,25 @@ export function sniffMedia(bytes: Uint8Array, fileName: string): SniffedMedia | 
 const sha256Hex = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
 async function readBounded(path: string): Promise<Buffer> {
-  const info = await stat(path);
-  if (info.size === 0) throw new MediaRefusalError('empty_file', 'mediaRef names an empty file');
-  if (info.size > ABSOLUTE_CAP) throw new MediaRefusalError('too_large', 'mediaRef exceeds the 100 MB media cap');
-  const bytes = await readFile(path);
-  if (bytes.byteLength === 0) throw new MediaRefusalError('empty_file', 'mediaRef names an empty file');
-  if (bytes.byteLength > ABSOLUTE_CAP) throw new MediaRefusalError('too_large', 'mediaRef exceeds the 100 MB media cap');
-  return bytes;
+  // One open handle binds the checks and the read to the same inode, so the
+  // file cannot be swapped between stat and read (no check-then-use race).
+  const handle = await open(path, 'r');
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new MediaRefusalError('not_regular_file', 'mediaRef does not name a regular file');
+    if (info.size === 0) throw new MediaRefusalError('empty_file', 'mediaRef names an empty file');
+    if (info.size > ABSOLUTE_CAP) throw new MediaRefusalError('too_large', 'mediaRef exceeds the 100 MB media cap');
+    const pathInfo = await stat(path);
+    if (pathInfo.dev !== info.dev || pathInfo.ino !== info.ino) {
+      throw new MediaRefusalError('hash_mismatch', 'mediaRef changed while being read; refusing to use swapped bytes');
+    }
+    const bytes = await handle.readFile();
+    if (bytes.byteLength === 0) throw new MediaRefusalError('empty_file', 'mediaRef names an empty file');
+    if (bytes.byteLength > ABSOLUTE_CAP) throw new MediaRefusalError('too_large', 'mediaRef exceeds the 100 MB media cap');
+    return bytes;
+  } finally {
+    await handle.close();
+  }
 }
 
 function describe(ref: string, path: string, bytes: Buffer, forVoice: boolean): MediaDescriptor {
@@ -339,17 +351,20 @@ export async function writeOutboxFile(outboxDir: string, name: string, bytes: Ui
   let candidate = fileName;
   for (let attempt = 0; ; attempt++) {
     const target = join(outboxDir, candidate);
+    const temp = join(outboxDir, `.upload-${process.pid}-${attempt}-${candidate}`);
+    await writeFile(temp, buffer, { flag: 'wx' });
     try {
-      await stat(target);
+      // link() publishes atomically and fails EEXIST instead of overwriting,
+      // so a name claimed between probe and publish is never clobbered.
+      await link(temp, target);
+    } catch (error) {
+      await unlink(temp).catch(() => undefined);
+      if (!isRecord(error) || error.code !== 'EEXIST') throw error;
       const ext = extname(fileName);
       candidate = `${fileName.slice(0, fileName.length - ext.length)}-${attempt + 1}${ext}`;
       continue;
-    } catch {
-      // Free name: write via temp + rename.
     }
-    const temp = join(outboxDir, `.upload-${process.pid}-${attempt}-${candidate}`);
-    await writeFile(temp, buffer, { flag: 'wx' });
-    await rename(temp, target);
+    await unlink(temp).catch(() => undefined);
     return { ...descriptor, ref: candidate, fileName: candidate };
   }
 }
