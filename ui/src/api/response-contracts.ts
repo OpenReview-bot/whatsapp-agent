@@ -118,6 +118,13 @@ const transportHealth = fields({
   })),
 });
 
+// #453: CRM webhook operator alert counts on the status payload.
+const webhookAlerts = fields({
+  active: number,
+  acknowledged: number,
+  oldestActiveAgeMs: optionalNumber,
+});
+
 const pairingStatus = fields({
   state: connectionState,
   qrDataUrl: optionalString,
@@ -127,6 +134,7 @@ const pairingStatus = fields({
   pendingDraftsCount: number,
   updatedAt: number,
   transportHealth: optional(transportHealth),
+  webhookAlerts: optional(webhookAlerts),
   metaPhoneHealth: optional(metaPhoneHealth),
 });
 const disabledStatus = fields({
@@ -135,6 +143,7 @@ const disabledStatus = fields({
   metaCloudConfigured: boolean,
   reason: string,
   transportHealth: optional(transportHealth),
+  webhookAlerts: optional(webhookAlerts),
   metaPhoneHealth: optional(metaPhoneHealth),
 });
 

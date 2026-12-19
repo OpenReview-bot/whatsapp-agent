@@ -98,7 +98,7 @@ Lead qualification, offer calculation, discount validation, and deal stage trans
 | `whatsapp_update_sales_config` | Update Sales Agent playbook configuration for a brand. | brandId, enabled, personaStyle, dialect, maxDiscountPct, requireApprovalAboveCents, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_upsert_sales_product` | Create or update a product in the brand sales catalog. | brandId, **sku***, **name***, category, **priceCents***, currency, **stockCount***, description, externalId, imageUrls, presentationText | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
-### CRM Contacts, Tags, Notes & Webhooks (16 tools)
+### CRM Contacts, Tags, Notes & Webhooks (18 tools)
 
 Contact management, custom fields, interaction notes, CRM tags, API keys, and outbound webhooks.
 
@@ -119,6 +119,8 @@ Contact management, custom fields, interaction notes, CRM tags, API keys, and ou
 | `whatsapp_list_api_keys` | List scoped CRM API keys (metadata and prefixes only; never exposes raw secret hashes). | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_crm_contacts` | List CRM contacts with stage, tags, dossier facts/commitments, and predictive scores. | stage, tag, search | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_webhooks` | List configured CRM outbound webhook endpoints. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_webhook_alerts` | List CRM webhook operator alerts (circuit-breaker trips and dead-letters) with active/acknowledged counts. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_acknowledge_webhook_alert` | Acknowledge (mute) one unresolved CRM webhook alert; recovery still resolves and re-arms it. | **id*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_render_quick_reply` | Render a CRM quick-reply template with contact/custom variables without sending it. | **id***, chatId, variables | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_contact_stage` | Update a CRM contact pipeline stage (lead, qualified, proposal, negotiation, won, lost, customer, vip, archived). | **chatId***, **stage*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_quick_reply` | Update an existing CRM quick-reply template. | **id***, shortcut, title, body, category | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |

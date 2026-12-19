@@ -121,6 +121,15 @@ async function doctor(flags: string[]) {
         store.close();
       }
     },
+    // #453: durable CRM webhook alert counts for the doctor warning.
+    webhookAlerts: () => {
+      const store = new MemoryStore({ dataDir });
+      try {
+        return store.getCrmStore().webhookAlertSummary();
+      } finally {
+        store.close();
+      }
+    },
     // #451: evaluate the durable mute facts the watchdog and readiness use.
     transportHealth: () => {
       const store = new MemoryStore({ dataDir });

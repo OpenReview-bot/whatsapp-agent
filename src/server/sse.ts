@@ -33,6 +33,10 @@ export type SSEEventType =
   | 'transport_alert'
   | 'proactive_updated'
   | 'transport_alert_resolved'
+  // #453: CRM webhook operator alerts reach the owner live, mirroring
+  // transport_alert; internal cockpit events, never webhook payloads.
+  | 'crm_webhook_alert'
+  | 'crm_webhook_alert_resolved'
   | 'automation_standdown'
   // #500: call status transitions are internal cockpit events; the
   // catalog carries call.received (dotted) for integrators.

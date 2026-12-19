@@ -50,6 +50,12 @@ export interface DoctorProbes {
     episodeAgeMs: number;
     recycleAttemptsInWindow: number;
   } | undefined;
+  /** #453: durable CRM webhook alert counts; undefined when storage is unavailable. */
+  webhookAlerts?: () => {
+    active: number;
+    acknowledged: number;
+    oldestActiveAgeMs?: number;
+  } | undefined;
   /** #494: tunnels to the WhatsApp endpoint through the configured egress proxy; only consulted in baileys mode with a valid proxy config. */
   egressProxyProbe?: (config: EgressProxyConfig) => Promise<EgressProxyProbeResult>;
   /** #417: synced Meta template lifecycle summary; undefined when storage is unavailable. */
@@ -343,6 +349,26 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         }
       } catch (err) {
         add({ id: 'transport-mute', section: 'live', level: 'warn', label: 'Transport health could not be read', detail: printable(err instanceof Error ? err.message : String(err)) });
+      }
+    }
+
+    // #453: a tripped webhook circuit-breaker or dead-letter backlog is
+    // operator-actionable but never an app outage — warn, don't fail.
+    if (probes.webhookAlerts) {
+      try {
+        const alerts = probes.webhookAlerts();
+        if (alerts) {
+          if (alerts.active > 0) {
+            const minutes = Math.round((alerts.oldestActiveAgeMs ?? 0) / 60_000);
+            add({ id: 'crm-webhook-alerts', section: 'live', level: 'warn', label: `${alerts.active} CRM webhook alert(s) need attention (oldest ${minutes}m)`, detail: 'A webhook endpoint is paused by its circuit-breaker or holds dead-letter deliveries. Open the CRM webhooks panel, fix the endpoint, then resume or redrive; alerts resolve automatically on recovery.' });
+          } else if (alerts.acknowledged > 0) {
+            add({ id: 'crm-webhook-alerts', section: 'live', level: 'pass', label: `${alerts.acknowledged} CRM webhook alert(s) acknowledged, none awaiting attention` });
+          } else {
+            add({ id: 'crm-webhook-alerts', section: 'live', level: 'pass', label: 'No active CRM webhook alerts' });
+          }
+        }
+      } catch (err) {
+        add({ id: 'crm-webhook-alerts', section: 'live', level: 'warn', label: 'CRM webhook alerts could not be read', detail: printable(err instanceof Error ? err.message : String(err)) });
       }
     }
 

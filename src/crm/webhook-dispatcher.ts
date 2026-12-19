@@ -10,6 +10,7 @@ import {
 } from '../security/ssrf-guard';
 import type { WebhookEndpoint, WebhookEventName } from './types';
 import { isCatalogEvent } from '../domain/event-catalog';
+import { classifyWebhookHttpStatus, type FailureClass } from '../domain/failure-classification';
 
 export const WEBHOOK_SECRET_PREFIX = 'whsec_';
 const WEBHOOK_TIMEOUT_MS = 5000;
@@ -155,20 +156,19 @@ export const WEBHOOK_RETRY_AFTER_CAP_MS = 3_600_000;
 /** How long a drain worker owns a claimed row before another may reclaim it. */
 export const WEBHOOK_CLAIM_LEASE_MS = 30_000;
 
-const PERMANENT_STATUSES: ReadonlySet<number> = new Set([400, 401, 403, 404, 410, 422]);
-
-export type WebhookFailureClass = 'permanent' | 'transient';
+export type WebhookFailureClass = FailureClass;
 
 /**
  * Permanent = the receiver rejected this delivery in a way no retry can
  * fix (bad request, auth, gone, unprocessable) or the SSRF guard refused
  * the destination itself. Everything else — 429, 5xx, timeouts, network
- * errors, DNS hiccups — is transient: in doubt, retry.
+ * errors, DNS hiccups — is transient: in doubt, retry. The HTTP-status
+ * half lives in the shared failure-classification module (#453 fold-in);
+ * only the SSRF block-reason rule is delivery-specific.
  */
 export function classifyWebhookFailure(statusCode?: number, blockReason?: SsrfBlockReason): WebhookFailureClass {
   if (blockReason) return blockReason === 'dns_resolution_failed' ? 'transient' : 'permanent';
-  if (statusCode !== undefined && PERMANENT_STATUSES.has(statusCode)) return 'permanent';
-  return 'transient';
+  return classifyWebhookHttpStatus(statusCode);
 }
 
 /** Parse a Retry-After header (delta-seconds or HTTP-date) to ms from `nowMs`. */
