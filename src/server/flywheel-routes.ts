@@ -1,6 +1,7 @@
 import type { Hono } from 'hono';
 import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
 import { aggregateGaps } from '../flywheel/gaps';
+import { reconstructGroundingTrace } from '../flywheel/traces';
 import { FlywheelApplyError, type FlywheelApplyService } from '../flywheel/apply';
 import type { FlywheelStore } from '../flywheel/flywheel-store';
 import type { FlywheelCatalogEmission, FlywheelWorker } from '../flywheel/worker';
@@ -28,6 +29,18 @@ export interface FlywheelRouteDeps {
   emitCatalog?: (emission: FlywheelCatalogEmission) => void;
   /** #458 slice 2: owner-gated apply service; absent profiles keep apply disabled. */
   apply?: FlywheelApplyService;
+  /** #458 slice 3: per-model billed cost totals for the route-quality join. */
+  costByModel?: () => Record<string, { requests: number; microUsd: number }>;
+}
+
+function routeQualityWithCost(deps: FlywheelRouteDeps) {
+  const costs = deps.costByModel?.() ?? {};
+  return deps.store.routeQuality({ brandId: deps.brandId }).map((stat) => {
+    const cost = costs[stat.selectedModel];
+    const enriched = Object.assign({}, stat);
+    if (cost && cost.requests > 0) enriched.avgCostMicroUsd = Math.round(cost.microUsd / cost.requests);
+    return enriched;
+  });
 }
 
 function verdictCounts(store: FlywheelStore, brandId: string) {
@@ -50,13 +63,19 @@ function gapsFor(deps: FlywheelRouteDeps) {
   const dayStart = new Date();
   dayStart.setHours(0, 0, 0, 0);
   const now = Date.now();
+  const routerStats = deps.store.routerStats({ brandId: deps.brandId });
+  const routerRecorded = routerStats.matched + routerStats.noMatch + routerStats.failed > 0;
+  const handoffStats = deps.store.handoffStats({ brandId: deps.brandId });
   return aggregateGaps({
     retrievalObservations: observations,
     verdicts,
     sources: [
       { name: 'retrieval', complete: observations.length > 0, reason: observations.length > 0 ? undefined : 'no retrieval observations recorded yet' },
-      { name: 'router', complete: false, reason: 'router match accounting is not recorded yet' },
+      { name: 'router', complete: routerRecorded, reason: routerRecorded ? undefined : 'no route decisions recorded yet' },
     ],
+    routerStats,
+    routeQuality: routeQualityWithCost(deps),
+    handoffStats: { handoffs: handoffStats.handoffs, turns: verdicts.length + handoffStats.handoffs },
     costStats: {
       modelCalls: deps.store.judgeModelCallsSince(deps.brandId, dayStart.getTime()),
       judgedTurns: verdicts.length,
@@ -108,12 +127,51 @@ export function registerFlywheelRoutes(app: Hono, deps: FlywheelRouteDeps): void
       proposals: deps.store.listProposals({ brandId: deps.brandId }),
       lessons: deps.store.listLessons({ brandId: deps.brandId }),
       audit: deps.store.listLessonAudit({ brandId: deps.brandId, limit: 50 }),
+      routeQuality: routeQualityWithCost(deps),
+      routerStats: deps.store.routerStats({ brandId: deps.brandId }),
+      handoffStats: deps.store.handoffStats({ brandId: deps.brandId }),
+      recentHandoffs: deps.store.listTurnEvents({ brandId: deps.brandId, kind: 'handoff_started', limit: 20 }),
+      stageStats: deps.store.stageStats({ brandId: deps.brandId }),
       applyEnabled: deps.apply !== undefined,
       applyDisabledReason: deps.apply ? '' : FLYWHEEL_APPLY_DISABLED_REASON,
     });
   });
 
   app.get('/api/flywheel/gaps', (c) => c.json({ gaps: gapsFor(deps) }));
+
+  app.get('/api/flywheel/routes', (c) => c.json({
+    routeQuality: routeQualityWithCost(deps),
+    routerStats: deps.store.routerStats({ brandId: deps.brandId }),
+  }));
+
+  app.get('/api/flywheel/handoffs', (c) => c.json({
+    handoffStats: deps.store.handoffStats({ brandId: deps.brandId }),
+    handoffs: deps.store.listTurnEvents({ brandId: deps.brandId, kind: 'handoff_started', limit: 50 }),
+    stageStats: deps.store.stageStats({ brandId: deps.brandId }),
+  }));
+
+  app.get('/api/flywheel/traces/:id', (c) => {
+    const turnId = c.req.param('id');
+    const recorded = deps.store.getGroundingTrace({ brandId: deps.brandId, turnId });
+    if (recorded) {
+      return c.json({
+        trace: reconstructGroundingTrace(deps.store, {
+          brandId: deps.brandId, chatId: recorded.chatId,
+          inboundMessageId: recorded.inboundMessageId,
+          ...(recorded.replyMessageId ? { replyMessageId: recorded.replyMessageId } : {}),
+          replyTimestamp: recorded.recordedAt,
+        }),
+      });
+    }
+    const route = deps.store.getRouteRecord({ brandId: deps.brandId, inboundMessageId: turnId });
+    if (!route) return c.json({ error: 'not_found', detail: 'No grounding trace or route record for this turn' }, 404);
+    return c.json({
+      trace: reconstructGroundingTrace(deps.store, {
+        brandId: deps.brandId, chatId: route.chatId,
+        inboundMessageId: route.inboundMessageId, replyTimestamp: route.decidedAt,
+      }),
+    });
+  });
 
   app.get('/api/flywheel/verdicts', (c) => {
     const dimensionParam = c.req.query('dimension');

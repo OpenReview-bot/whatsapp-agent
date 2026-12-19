@@ -9,6 +9,7 @@ import type {
   FlywheelLessonView,
   FlywheelOverview,
   FlywheelProposalView,
+  FlywheelTraceView,
 } from '../api/types';
 import { useLocale } from '../locale-context';
 
@@ -22,6 +23,7 @@ function gapTitle(gap: FlywheelGap, tr: Translate): string {
     case 'knowledge_empty': return tr('أسئلة من غير تغطية', 'Questions with no coverage');
     case 'judge_failure_class': return tr('أخطاء متكررة في الردود', 'Repeated reply failures');
     case 'router_coverage': return tr('رسائل من غير مسار', 'Messages with no route');
+    case 'route_quality': return tr('مسار ردوده بتفشل', 'Route with failing replies');
     case 'handoff_rate': return tr('تحويلات لإنسان', 'Human handoffs');
     case 'judge_cost': return tr('تكلفة التحكيم', 'Judge cost');
     case 'lesson_regression': return tr('درس مطبق نتائجه بتسوء', 'Applied lesson regressing');
@@ -41,6 +43,7 @@ function proposalStateLabel(state: FlywheelProposalView['state'], tr: Translate)
 function mechanismLabel(mechanism: FlywheelLessonView['mechanism'], tr: Translate): string {
   if (mechanism === 'prompt_version') return tr('نسخة برومبت جديدة', 'New prompt version');
   if (mechanism === 'workbook_rule') return tr('قاعدة في دفتر التعلم', 'Learning workbook rule');
+  if (mechanism === 'router_preference') return tr('تفضيل مسار التوجيه', 'Router tier preference');
   return tr('معرفة البراند', 'Brand knowledge entry');
 }
 
@@ -95,7 +98,7 @@ export function FlywheelProposalRow({ proposal, applyEnabled, applyDisabledReaso
         setConflicts(result.conflicts);
         setMessage(tr('الدرس بيتعارض مع إرشادات شغالة. أكد التعارض عشان يتطبق ويستبدل القديم.', 'This lesson conflicts with active guidance. Acknowledge the conflicts to apply and supersede.'));
       } else if (result.outcome === 'manual') {
-        setMessage(tr('اتسجلت الموافقة كإجراء يدوي: مفيش سطح تطبيق للمسارات لسه.', 'Approval recorded as a manual action: router proposals have no apply surface yet.'));
+        setMessage(tr('اتسجلت الموافقة كإجراء يدوي: الاقتراح ده مش بيحمل تفضيل مسار قابل للتطبيق.', 'Approval recorded as a manual action: this proposal carries no applicable router tier preference.'));
         setEditing(false);
       } else {
         setMessage(tr('اتطبق الدرس. تقدر ترجع عنه من قائمة الدروس الشغالة.', 'Lesson applied. You can revert it from the active lessons list.'));
@@ -256,6 +259,77 @@ export function FlywheelLessonRow({ lesson, audit, busy, now, onRevert }: Lesson
 }
 
 /**
+ * #458 slice 3: look up the grounding trace behind a past reply — what
+ * evidence, lessons, route, and stage produced it, as of reply time.
+ * References and hashes only; message text is never shown here.
+ */
+export function FlywheelTraceViewer({ initialTrace }: { initialTrace?: FlywheelTraceView }) {
+  const { tr } = useLocale();
+  const [turnId, setTurnId] = useState('');
+  const [trace, setTrace] = useState<FlywheelTraceView | null>(initialTrace ?? null);
+  const [missing, setMissing] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const lookup = async () => {
+    if (!turnId.trim() || busy) return;
+    setBusy(true);
+    setMissing(false);
+    try {
+      setTrace(await api.getFlywheelTrace(turnId.trim()));
+    } catch {
+      setTrace(null);
+      setMissing(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="wa-ps-field">
+      <h3>{tr('أثر تأسيس رد سابق', 'Grounding trace for a past reply')}</h3>
+      <label htmlFor="flywheel-trace-turn">{tr('معرّف الرد أو الرسالة الواردة', 'Reply or inbound message id')}</label>
+      <input
+        id="flywheel-trace-turn"
+        type="text"
+        value={turnId}
+        onChange={(event) => setTurnId(event.target.value)}
+        placeholder="wamid.…"
+      />
+      <div className="wa-ps-compaction-actions">
+        <button type="button" className="wa-ps-button wa-ps-button-quiet" disabled={busy || !turnId.trim()} onClick={() => { void lookup(); }}>
+          {tr('هات الأثر', 'Load trace')}
+        </button>
+      </div>
+      {missing && <output className="wa-ps-feedback-banner is-error">{tr('مفيش أثر متسجل للرد ده.', 'No trace is recorded for this turn.')}</output>}
+      {trace && (
+        <ul className="wa-ps-compaction-list">
+          <li>
+            <strong>{trace.completeness === 'recorded' ? tr('أثر متسجل وقت الرد', 'Recorded at reply time') : tr('أثر مُعاد بناؤه', 'Reconstructed trace')}</strong>
+            <span className="wa-ps-field-meta">
+              {' · '}{tr('حالة الاستشارة:', 'Consult:')} {trace.consultState ?? '—'}
+              {trace.consultHits !== undefined ? ` (${trace.consultHits})` : ''}
+              {trace.route ? ` · ${trace.route.tier} · ${trace.route.selectedModel}` : ''}
+              {trace.stageAtReply ? ` · ${tr('المرحلة:', 'Stage:')} ${trace.stageAtReply}` : ''}
+            </span>
+          </li>
+          <li className="wa-ps-field-meta">
+            {tr('مصادر المعرفة:', 'Knowledge sources:')} {trace.knowledgeSourceIds.length ? trace.knowledgeSourceIds.join(', ') : '—'}
+            {' · '}{tr('حقائق مستخدمة:', 'Facts used:')} {trace.factRefs.length ? trace.factRefs.map((ref) => ref.key).join(', ') : '—'}
+            {' · '}{tr('دروس شغالة وقتها:', 'Lessons active then:')} {trace.lessonIds.length}
+            {trace.promptVersionId ? ` · ${tr('نسخة البرومبت:', 'Prompt version:')} ${trace.promptVersionId}` : ''}
+          </li>
+          {trace.missingSources.length > 0 && (
+            <li className="wa-ps-field-meta">
+              {tr('مصادر مش متاحة للأثر ده:', 'Sources unavailable for this trace:')} {trace.missingSources.join(', ')}
+            </li>
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
  * #458: the Evolution panel. Gaps separated from activity, the proposal
  * queue with owner-gated apply (evaluation gate, conflict acknowledgement,
  * audit-logged override), and applied lessons with one-click revert.
@@ -371,6 +445,43 @@ export function EvolutionPanel() {
                   ))}
                 </ul>
               )}
+            <h3>{tr('جودة المسارات', 'Route quality')}</h3>
+            {overview.routeQuality.length === 0
+              ? <p>{tr('لسه مفيش قرارات توجيه متسجلة.', 'No route decisions recorded yet.')}</p>
+              : (
+                <ul className="wa-ps-compaction-list">
+                  {overview.routeQuality.map((route) => (
+                    <li key={`${route.tier}-${route.selectedModel}`}>
+                      <strong dir="auto">{route.tier} · {route.selectedModel}</strong>
+                      <span className="wa-ps-field-meta">
+                        {' '}{tr(`${route.turns} رد، اتحكم على ${route.judged}، فشل ${route.failures}`, `${route.turns} turns, ${route.judged} judged, ${route.failures} failed`)}
+                        {route.failureRate !== undefined ? ` (${Math.round(route.failureRate * 100)}%)` : ''}
+                        {' · '}{tr(`زمن الرد ${route.avgTurnLatencyMs}ms`, `${route.avgTurnLatencyMs}ms avg turn`)}
+                        {route.avgCostMicroUsd !== undefined ? ` · $${(route.avgCostMicroUsd / 1_000_000).toFixed(4)}` : ''}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            <p className="wa-ps-field-meta">
+              {tr(`تغطية المسارات: ${overview.routerStats.matched} متطابق، ${overview.routerStats.noMatch} من غير مسار، ${overview.routerStats.failed} فشل`, `Route coverage: ${overview.routerStats.matched} matched, ${overview.routerStats.noMatch} no-match, ${overview.routerStats.failed} failed`)}
+              {' · '}{tr(`تحويلات لإنسان: ${overview.handoffStats.handoffs} (${overview.handoffStats.open} لسه مفتوحة)`, `Handoffs: ${overview.handoffStats.handoffs} (${overview.handoffStats.open} still open)`)}
+              {' · '}{tr(`انتقالات مراحل: ${overview.stageStats.transitions}`, `Stage transitions: ${overview.stageStats.transitions}`)}
+            </p>
+            {overview.recentHandoffs.length > 0 && (
+              <ul className="wa-ps-compaction-list">
+                {overview.recentHandoffs.slice(0, 5).map((handoff) => (
+                  <li key={handoff.id}>
+                    <span dir="auto">{handoff.reason ?? 'unknown'}</span>
+                    <span className="wa-ps-field-meta">
+                      {' · '}{handoff.outcome ?? tr('لسه مفتوحة', 'still open')}
+                      {' · '}{dateLabel(handoff.at)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <FlywheelTraceViewer />
             <h3>{tr('اقتراحات التحسين', 'Improvement proposals')}</h3>
             {overview.proposals.length === 0
               ? <p>{tr('لسه مفيش اقتراحات. الحكم بيشتغل على المحادثات اللي خلصت.', 'No proposals yet. The judge runs on finished conversations.')}</p>

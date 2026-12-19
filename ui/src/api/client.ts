@@ -1,5 +1,5 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
-import type { CompactionDecision, CompactionOutcome, CompactionProposal, FlywheelApplyResult, FlywheelLessonView, FlywheelOverview, FlywheelProposalView, GroupPolicy, VoiceProfile } from './types';
+import type { CompactionDecision, CompactionOutcome, CompactionProposal, FlywheelApplyResult, FlywheelLessonView, FlywheelOverview, FlywheelProposalView, FlywheelTraceView, GroupPolicy, VoiceProfile } from './types';
 import type { CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
@@ -1030,6 +1030,13 @@ export const api = {
       (typeof detail === 'string' && detail) || (typeof error === 'string' && error) || 'Failed to apply the proposal',
       res.status,
     );
+  },
+
+  /** #458 slice 3: historical grounding trace for a past reply. */
+  async getFlywheelTrace(turnId: string): Promise<FlywheelTraceView> {
+    const res = await fetch(`${BASE_URL}/flywheel/traces/${encodeURIComponent(turnId)}`);
+    const body = await handleResponse(res, 'Failed to load the grounding trace', responseContracts.flywheelTrace);
+    return body.trace;
   },
 
   async revertFlywheelLesson(lessonId: string): Promise<FlywheelLessonView> {

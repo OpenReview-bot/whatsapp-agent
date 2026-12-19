@@ -253,7 +253,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     id: 'flywheel',
     category: 'store',
     ownerPaths: ['src/flywheel/flywheel-store.ts', 'src/flywheel/worker.ts', 'src/flywheel/apply.ts'],
-    scopeKey: 'brand_id on flywheel verdicts, proposals, lessons, lesson audit, retrieval observations, and judge runs; the worker sweeps one brand per run and apply writes lessons under the proposal brand.',
+    scopeKey: 'brand_id on flywheel verdicts, proposals, lessons, lesson audit, route records, turn events, grounding traces, retrieval observations, and judge runs; the worker sweeps one brand per run and apply writes lessons under the proposal brand.',
     migrationRisk: 'medium',
     migrationNote: 'Brand keying is complete in the store, but proposals, lessons, apply actions, and judge budgets must bind to the owning account before two accounts share a brand.',
     proof: 'partial',

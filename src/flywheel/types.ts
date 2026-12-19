@@ -7,7 +7,7 @@ import type { ModeratorPersona } from '../domain/types';
  * send path, and applying a proposal stays slice 2 (human-gated apply).
  */
 
-export type FlywheelDimension = 'memory_hygiene' | 'grounding' | 'tone' | 'claim_safety';
+export type FlywheelDimension = 'memory_hygiene' | 'grounding' | 'tone' | 'claim_safety' | 'handoff_quality';
 export type FlywheelVerdictValue = 'yes' | 'no' | 'unknown';
 export type ProposalScope = 'brand' | 'agent';
 export type ProposalTargetSurface = 'brand_memory' | 'prompt' | 'knowledge' | 'router' | 'tone';
@@ -18,6 +18,7 @@ export const FLYWHEEL_DIMENSIONS: readonly FlywheelDimension[] = [
   'grounding',
   'tone',
   'claim_safety',
+  'handoff_quality',
 ];
 
 export interface JudgeTurnMessage {
@@ -27,6 +28,8 @@ export interface JudgeTurnMessage {
 
 export interface JudgeTurn {
   turnId: string;
+  /** #458 slice 3: the inbound message this turn answered; joins route records and traces. */
+  inboundMessageId?: string;
   chatId: string;
   contactId?: string;
   inboundText: string;
@@ -40,6 +43,8 @@ export interface JudgeTurn {
   claimEvidence?: { amounts: Array<{ value: number; currency: string }>; percents: number[] };
   /** Precomputed register findings; computed from the reply when absent. */
   registerFindings?: string[];
+  /** #458 slice 3: the handoff this turn produced, when the decision handed off. */
+  handoff?: { reason: string; outcome?: HandoffOutcome };
   timestamp: number;
 }
 
@@ -47,6 +52,8 @@ export interface FlywheelVerdict {
   id: string;
   brandId: string;
   turnId: string;
+  /** #458 slice 3: inbound join key for route-quality accounting. */
+  inboundMessageId?: string;
   chatId: string;
   dimension: FlywheelDimension;
   verdict: FlywheelVerdictValue;
@@ -81,7 +88,7 @@ export interface FlywheelProposal {
  * approved into a live surface. Lessons are versioned and revertible;
  * nothing here ever activates without an explicit owner approval.
  */
-export type LessonMechanism = 'prompt_version' | 'workbook_rule' | 'knowledge_entry';
+export type LessonMechanism = 'prompt_version' | 'workbook_rule' | 'knowledge_entry' | 'router_preference';
 export type LessonState = 'active' | 'reverted' | 'superseded';
 export type LessonAuditAction =
   | 'applied' | 'reverted' | 'superseded' | 'gate_blocked' | 'gate_overridden'
@@ -120,6 +127,8 @@ export interface FlywheelLesson {
   workbookRule?: string;
   /** Knowledge mechanism: the ingested source (revert retires it). */
   knowledgeSourceId?: string;
+  /** Router mechanism (#458 slice 3): the tier preference this lesson activates. */
+  routerPreference?: RouterPreference;
   /** Failure-class stats in the baseline window before apply. */
   baseline: LessonFailureStats;
   gate: LessonGateRecord;
@@ -139,6 +148,98 @@ export interface LessonAuditEntry {
   actor: string;
   detail: string;
   at: number;
+}
+
+/**
+ * #458 slice 3 — router accounting, stage/handoff producers, grounding
+ * traces. Route records and traces are metadata only: tiers, models,
+ * hashes, and references — never customer text.
+ */
+export type RouteTier = 'trivial' | 'standard' | 'complex';
+export type RouteOutcome = 'matched' | 'no_match' | 'failed';
+
+export interface RouteRecord {
+  id: string;
+  brandId: string;
+  inboundMessageId: string;
+  chatId: string;
+  tier: RouteTier;
+  role: string;
+  selectedModel: string;
+  source: 'orchestrator' | 'jev_external';
+  confidence: number;
+  routerLatencyMs: number;
+  turnLatencyMs: number;
+  outcome: RouteOutcome;
+  /** True when an owner-approved router lesson moved the tier. */
+  preferenceApplied: boolean;
+  decidedAt: number;
+}
+
+export interface RouteQualityStat {
+  tier: RouteTier;
+  selectedModel: string;
+  turns: number;
+  judged: number;
+  failures: number;
+  failureRate?: number;
+  avgTurnLatencyMs: number;
+  /** Mean billed cost per request for the model, when a usage source is wired. */
+  avgCostMicroUsd?: number;
+}
+
+export type RouterPreference =
+  | { kind: 'tier_floor'; tier: RouteTier }
+  | { kind: 'tier_ceiling'; tier: RouteTier };
+
+export type HandoffOutcome = 'human_replied' | 'agent_resumed' | 'abandoned';
+
+export interface TurnEvent {
+  id: string;
+  brandId: string;
+  chatId: string;
+  kind: 'stage_transition' | 'handoff_started';
+  fromStage?: string;
+  toStage?: string;
+  source?: string;
+  inboundMessageId?: string;
+  reason?: string;
+  outcome?: HandoffOutcome;
+  resolvedAt?: number;
+  at: number;
+}
+
+export interface HandoffStats {
+  handoffs: number;
+  resolved: number;
+  open: number;
+  byOutcome: Partial<Record<HandoffOutcome, number>>;
+  byReason: Record<string, number>;
+}
+
+export interface StageStats {
+  transitions: number;
+  byToStage: Record<string, number>;
+}
+
+export interface GroundingTrace {
+  id: string;
+  brandId: string;
+  chatId: string;
+  inboundMessageId: string;
+  replyMessageId?: string;
+  consultState: 'evidence' | 'empty' | 'unavailable' | 'not_consulted';
+  consultHits: number;
+  consultTruncated: boolean;
+  knowledgeSourceIds: string[];
+  /** Durable-fact references: key + value hash, never the value. */
+  factRefs: Array<{ key: string; valueHash: string }>;
+  /** Lessons active when the reply was produced. */
+  lessonIds: string[];
+  promptVersionId?: string;
+  /** Hash of the reply as produced; the text itself is never stored here. */
+  replyHash: string;
+  recordedAt: number;
 }
 
 export interface RetrievalObservation {

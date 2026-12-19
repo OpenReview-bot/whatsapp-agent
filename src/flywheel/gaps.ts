@@ -32,6 +32,7 @@ export interface EvolutionGap {
     | 'knowledge_empty'
     | 'judge_failure_class'
     | 'router_coverage'
+    | 'route_quality'
     | 'handoff_rate'
     | 'judge_cost'
     | 'lesson_regression'
@@ -50,6 +51,8 @@ export interface GapsInput {
   verdicts: GapVerdictLike[];
   sources: GapSourceDeclaration[];
   routerStats?: { matched: number; noMatch: number; failed: number };
+  /** #458 slice 3: per-route judged failure rates from route accounting. */
+  routeQuality?: Array<{ tier: string; selectedModel: string; turns: number; judged: number; failures: number; failureRate?: number }>;
   handoffStats?: { handoffs: number; turns: number };
   costStats?: { modelCalls: number; judgedTurns: number };
   /** #458 slice 2: applied-lesson watch results (regression / review-due). */
@@ -126,6 +129,19 @@ export function aggregateGaps(input: GapsInput): EvolutionGap[] {
         rate: rate(uncovered, total),
         detail: `${input.routerStats.noMatch} turns matched no route and ${input.routerStats.failed} routing attempts failed.`,
         suggestedAction: 'Add routes or intents for the unmatched turn shapes, or widen the fallback route.',
+        sourceComplete: true,
+      });
+    }
+  }
+
+  for (const route of input.routeQuality ?? []) {
+    if (route.judged >= 5 && (route.failureRate ?? 0) >= 0.5) {
+      gaps.push({
+        kind: 'route_quality',
+        count: route.failures,
+        rate: route.failureRate,
+        detail: `The ${route.tier} route (${route.selectedModel}) failed ${route.failures} of ${route.judged} judged turns.`,
+        suggestedAction: 'Approve a router lesson raising the tier floor for these turns, or review the route\'s failure classes in the proposals below.',
         sourceComplete: true,
       });
     }

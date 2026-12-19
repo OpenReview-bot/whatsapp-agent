@@ -89,6 +89,14 @@ const TEMPLATES: Record<string, FailureClassTemplate> = {
     expectedEffect: 'Commercial claims in replies always trace to catalog or rule evidence.',
     risk: 'Medium: more drafts held for review until catalog coverage improves.',
   },
+  'handoff.avoidable': {
+    scope: 'agent',
+    targetSurface: 'router',
+    targetRef: 'router:tier-floor:complex',
+    bullet: 'Route uncertain or multi-part customer turns to deeper reasoning before handing off to a human.',
+    expectedEffect: 'Fewer avoidable handoffs on turns the agent could answer with approved evidence.',
+    risk: 'Medium: deeper reasoning costs more per turn; slice 3 applies it as a revertible tier floor.',
+  },
   'tone.register': {
     scope: 'agent',
     targetSurface: 'tone',

@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 147,
-      "toolListJsonBytes": 74145,
+      "count": 149,
+      "toolListJsonBytes": 75368,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -66,6 +66,8 @@
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -165,8 +167,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 73,
-      "toolListJsonBytes": 32303,
+      "count": 75,
+      "toolListJsonBytes": 33279,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -191,6 +193,8 @@
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -266,8 +270,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 148,
-      "toolListJsonBytes": 74949,
+      "count": 150,
+      "toolListJsonBytes": 76172,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -326,6 +330,8 @@
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -427,8 +433,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 148,
-      "toolListJsonBytes": 74949,
+      "count": 150,
+      "toolListJsonBytes": 76172,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -487,6 +493,8 @@
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -586,8 +594,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 147,
-      "toolListJsonBytes": 74145,
+      "count": 149,
+      "toolListJsonBytes": 75368,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -645,6 +653,8 @@
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -744,8 +754,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 147,
-      "toolListJsonBytes": 74145,
+      "count": 149,
+      "toolListJsonBytes": 75368,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -803,6 +813,8 @@
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_flywheel_gaps",
+        "whatsapp_get_flywheel_routes",
+        "whatsapp_get_grounding_trace",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -1107,7 +1119,7 @@
       },
       "schema": {
         "name": "whatsapp_apply_flywheel_proposal",
-        "description": "Apply a flywheel improvement proposal as the owner (#458 slice 2): publishes a new prompt version, adds a workbook rule, or ingests a knowledge entry after the evaluation-fixture gate. Fails closed on gate regression unless overrideGate with a reason; conflicts need acknowledgeConflicts. This is the owner approval action — proposals never apply themselves.",
+        "description": "Apply a flywheel improvement proposal as the owner (#458 slice 2): publishes a new prompt version, adds a workbook rule, ingests a knowledge entry, or activates a router tier preference after the evaluation-fixture gate. Fails closed on gate regression unless overrideGate with a reason; conflicts need acknowledgeConflicts. This is the owner approval action — proposals never apply themselves.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2349,7 +2361,9 @@
                   "flywheel.proposal_reviewed",
                   "flywheel.proposal_applied",
                   "flywheel.lesson_reverted",
-                  "flywheel.lesson_regression_flagged"
+                  "flywheel.lesson_regression_flagged",
+                  "flywheel.handoff_recorded",
+                  "flywheel.handoff_resolved"
                 ]
               },
               "description": "Subscribed catalog event names (see whatsapp_list_webhooks catalog for descriptions and payload fields)"
@@ -3465,6 +3479,82 @@
         "inputSchema": {
           "type": "object",
           "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_flywheel_routes",
+      "source": {
+        "path": "src/mcp/tools/learning.ts",
+        "directContextReferences": [
+          "flywheelBrandId",
+          "flywheelStore"
+        ],
+        "explicitlyRequiredServices": [
+          "flywheelStore"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_flywheel_routes",
+        "description": "Get flywheel route accounting (#458 slice 3): per-route (tier + model) judged failure rates, turn latency, router coverage stats, handoff outcomes by reason, and stage-transition counts. Read-only metadata; never customer text.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_grounding_trace",
+      "source": {
+        "path": "src/mcp/tools/learning.ts",
+        "directContextReferences": [
+          "flywheelBrandId",
+          "flywheelStore"
+        ],
+        "explicitlyRequiredServices": [
+          "flywheelStore"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_grounding_trace",
+        "description": "Get the historical grounding trace for a past reply (#458 slice 3): consult state, knowledge sources, durable-fact references (hashes only), lessons active at reply time, route, and stage — reconstructed as of the reply time with missing sources declared. Accepts the reply message id or the inbound message id. Read-only; never returns message text.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "turnId": {
+              "type": "string",
+              "description": "Reply message id or inbound message id of the turn"
+            }
+          },
+          "required": [
+            "turnId"
+          ]
         },
         "annotations": {
           "readOnlyHint": true
@@ -5930,7 +6020,7 @@
       },
       "schema": {
         "name": "whatsapp_revert_flywheel_lesson",
-        "description": "Revert an applied flywheel lesson (#458 slice 2): prompt pointer moves back (or a minus-section version publishes), the workbook rule is removed, or the knowledge source is retired. Audit-logged.",
+        "description": "Revert an applied flywheel lesson (#458 slice 2): prompt pointer moves back (or a minus-section version publishes), the workbook rule is removed, the knowledge source is retired, or the router tier preference is deactivated. Audit-logged.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -7061,7 +7151,9 @@
                 "flywheel.proposal_reviewed",
                 "flywheel.proposal_applied",
                 "flywheel.lesson_reverted",
-                "flywheel.lesson_regression_flagged"
+                "flywheel.lesson_regression_flagged",
+                "flywheel.handoff_recorded",
+                "flywheel.handoff_resolved"
               ],
               "description": "Optional catalog event to sample"
             }
@@ -7684,7 +7776,9 @@
                   "flywheel.proposal_reviewed",
                   "flywheel.proposal_applied",
                   "flywheel.lesson_reverted",
-                  "flywheel.lesson_regression_flagged"
+                  "flywheel.lesson_regression_flagged",
+                  "flywheel.handoff_recorded",
+                  "flywheel.handoff_resolved"
                 ]
               },
               "description": "New subscribed catalog event names"
@@ -7856,6 +7950,8 @@
       "whatsapp_get_current_time",
       "whatsapp_get_fast_decision_tasks",
       "whatsapp_get_flywheel_gaps",
+      "whatsapp_get_flywheel_routes",
+      "whatsapp_get_grounding_trace",
       "whatsapp_get_learning_state",
       "whatsapp_get_memory_graph",
       "whatsapp_get_messages",
@@ -8674,6 +8770,90 @@
       },
       {
         "tool": "whatsapp_get_flywheel_gaps",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "standalone-none",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "full-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_flywheel_routes",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "standalone-none",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "full-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "flywheelStore"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_grounding_trace",
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "flywheelStore"

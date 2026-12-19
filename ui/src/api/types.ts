@@ -528,7 +528,8 @@ export interface FlywheelLessonView {
   failureClass: string;
   scope: 'brand' | 'agent';
   targetSurface: string;
-  mechanism: 'prompt_version' | 'workbook_rule' | 'knowledge_entry';
+  mechanism: 'prompt_version' | 'workbook_rule' | 'knowledge_entry' | 'router_preference';
+  routerPreference?: { kind: 'tier_floor' | 'tier_ceiling'; tier: string };
   bullet: string;
   state: 'active' | 'reverted' | 'superseded';
   appliedBy: string;
@@ -569,6 +570,46 @@ export type FlywheelApplyResult =
   | { outcome: 'gate_blocked'; gate: FlywheelGateView; proposal: FlywheelProposalView }
   | { outcome: 'conflict_unacknowledged'; detail: string; conflicts: FlywheelConflictView[] };
 
+export interface FlywheelRouteQualityView {
+  tier: string;
+  selectedModel: string;
+  turns: number;
+  judged: number;
+  failures: number;
+  failureRate?: number;
+  avgTurnLatencyMs: number;
+  avgCostMicroUsd?: number;
+}
+
+export interface FlywheelHandoffView {
+  id: string;
+  chatId: string;
+  kind: string;
+  reason?: string;
+  outcome?: string;
+  inboundMessageId?: string;
+  at: number;
+}
+
+export interface FlywheelTraceView {
+  completeness: 'recorded' | 'reconstructed';
+  chatId: string;
+  inboundMessageId?: string;
+  replyMessageId?: string;
+  replyTimestamp: number;
+  consultState?: string;
+  consultHits?: number;
+  knowledgeSourceIds: string[];
+  factRefs: Array<{ key: string; valueHash: string }>;
+  lessonIds: string[];
+  promptVersionId?: string;
+  replyHash?: string;
+  route?: { tier: string; selectedModel: string; source: string; confidence: number; outcome: string; preferenceApplied: boolean };
+  stageAtReply?: string;
+  handoff?: { reason: string; outcome?: string };
+  missingSources: string[];
+}
+
 export interface FlywheelOverview {
   settings: FlywheelSettingsView;
   verdictCounts: {
@@ -581,6 +622,17 @@ export interface FlywheelOverview {
   audit: FlywheelAuditView[];
   applyEnabled: boolean;
   applyDisabledReason: string;
+  routeQuality: FlywheelRouteQualityView[];
+  routerStats: { matched: number; noMatch: number; failed: number };
+  handoffStats: {
+    handoffs: number;
+    resolved: number;
+    open: number;
+    byOutcome: Record<string, number>;
+    byReason: Record<string, number>;
+  };
+  recentHandoffs: FlywheelHandoffView[];
+  stageStats: { transitions: number; byToStage: Record<string, number> };
 }
 
 export interface WorkspaceStats {

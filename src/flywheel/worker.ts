@@ -25,7 +25,8 @@ export interface FlywheelRunSummary {
 export interface FlywheelCatalogEmission {
   event:
     | 'flywheel.verdict_recorded' | 'flywheel.proposal_created' | 'flywheel.proposal_reviewed'
-    | 'flywheel.proposal_applied' | 'flywheel.lesson_reverted' | 'flywheel.lesson_regression_flagged';
+    | 'flywheel.proposal_applied' | 'flywheel.lesson_reverted' | 'flywheel.lesson_regression_flagged'
+    | 'flywheel.handoff_recorded' | 'flywheel.handoff_resolved';
   data: Record<string, unknown>;
 }
 
@@ -42,6 +43,12 @@ export interface FlywheelWorkerOptions {
    * never breaks judging.
    */
   evaluateLessons?: () => void;
+  /**
+   * #458 slice 3: resolve open handoffs from later chat activity before
+   * judging, so the handoff dimension sees outcomes. Isolated like the
+   * lesson watch: a failure never breaks judging.
+   */
+  resolveHandoffs?: () => void;
 }
 
 /** Deterministic per-turn sampling: the same turn always lands on the same side of the rate. */
@@ -77,6 +84,7 @@ export class FlywheelWorker {
   private emitCatalog?: (emission: FlywheelCatalogEmission) => void;
   private now: () => number;
   private evaluateLessons?: () => void;
+  private resolveHandoffs?: () => void;
 
   constructor(options: FlywheelWorkerOptions) {
     this.store = options.store;
@@ -86,6 +94,7 @@ export class FlywheelWorker {
     this.emitCatalog = options.emitCatalog;
     this.now = options.now ?? (() => Date.now());
     this.evaluateLessons = options.evaluateLessons;
+    this.resolveHandoffs = options.resolveHandoffs;
   }
 
   async runOnce(turns: JudgeTurn[]): Promise<FlywheelRunSummary> {
@@ -96,6 +105,11 @@ export class FlywheelWorker {
     };
     const settings = this.settingsProvider();
     if (!settings.enabled) return summary;
+    try {
+      this.resolveHandoffs?.();
+    } catch (error) {
+      logEvent('warn', 'flywheel_handoff_resolve_failed', { error: describeError(error) });
+    }
 
     const dayStart = new Date(startedAt);
     dayStart.setHours(0, 0, 0, 0);
@@ -125,6 +139,7 @@ export class FlywheelWorker {
           const recorded = this.store.recordVerdict({
             brandId: this.brandId,
             turnId: turn.turnId,
+            ...(turn.inboundMessageId ? { inboundMessageId: turn.inboundMessageId } : {}),
             chatId: turn.chatId,
             dimension,
             verdict: outcome.verdict,
@@ -194,6 +209,8 @@ export function buildJudgeTurns(input: {
   customers?: Pick<CustomerContextStore, 'getContext'>;
   brandId: string;
   maxChats?: number;
+  /** #458 slice 3: traces + handoffs enrich turns (consult state, handoff judging). */
+  flywheelStore?: Pick<FlywheelStore, 'getGroundingTrace' | 'linkTraceReply' | 'handoffForTurn' | 'listTurnEvents'>;
 }): JudgeTurn[] {
   const turns: JudgeTurn[] = [];
   const chats = input.memoryStore.listChats().filter((chat) => !chat.isGroup).slice(0, input.maxChats ?? 200);
@@ -211,18 +228,104 @@ export function buildJudgeTurns(input: {
     const durableFacts = input.customers
       ? input.customers.getContext({ brandId: input.brandId, contactId: chat.id }).facts.map((fact) => ({ key: fact.key, value: fact.value }))
       : [];
+    const trace = input.flywheelStore && inbound
+      ? input.flywheelStore.getGroundingTrace({ brandId: input.brandId, turnId: inbound.id })
+      : undefined;
+    if (trace && inbound) {
+      input.flywheelStore?.linkTraceReply({ brandId: input.brandId, inboundMessageId: inbound.id, replyMessageId: reply.id });
+    }
+    const handoff = input.flywheelStore
+      ? input.flywheelStore.handoffForTurn({
+        brandId: input.brandId, chatId: chat.id,
+        ...(inbound ? { inboundMessageId: inbound.id } : {}),
+        before: reply.timestamp,
+      })
+      : undefined;
     turns.push({
       turnId: reply.id,
+      ...(inbound ? { inboundMessageId: inbound.id } : {}),
       chatId: chat.id,
       contactId: chat.id,
       inboundText: inbound?.text ?? '',
       replyText: reply.text,
       transcript,
       durableFacts,
+      ...(trace && trace.consultState !== 'not_consulted'
+        ? { consultTrace: { state: trace.consultState, hits: trace.consultHits, truncated: trace.consultTruncated } }
+        : {}),
+      ...(handoff ? { handoff: { reason: handoff.reason ?? 'unknown', ...(handoff.outcome ? { outcome: handoff.outcome } : {}) } } : {}),
       timestamp: reply.timestamp,
     });
   }
+
+  // Handoff turns the agent never answered still deserve a verdict: build
+  // a turn around the handed-off inbound when no reply turn covers it.
+  if (input.flywheelStore) {
+    const covered = new Set(turns.map((turn) => turn.inboundMessageId).filter(Boolean));
+    const handoffs = input.flywheelStore.listTurnEvents({ brandId: input.brandId, kind: 'handoff_started', limit: 100 });
+    for (const handoff of handoffs) {
+      if (!handoff.inboundMessageId || covered.has(handoff.inboundMessageId)) continue;
+      const messages = input.memoryStore.getMessages(handoff.chatId, 24).filter((message) => message.text?.trim());
+      const inboundIndex = messages.findIndex((message) => message.id === handoff.inboundMessageId);
+      if (inboundIndex < 0) continue;
+      const inbound = messages[inboundIndex];
+      if (!inbound) continue;
+      const transcript = messages.slice(Math.max(0, inboundIndex - 11), inboundIndex + 1).map((message) => ({
+        role: message.isFromMe ? 'agent' as const : 'customer' as const,
+        text: message.text,
+      }));
+      const durableFacts = input.customers
+        ? input.customers.getContext({ brandId: input.brandId, contactId: handoff.chatId }).facts.map((fact) => ({ key: fact.key, value: fact.value }))
+        : [];
+      const trace = input.flywheelStore.getGroundingTrace({ brandId: input.brandId, turnId: inbound.id });
+      turns.push({
+        turnId: `handoff:${inbound.id}`,
+        inboundMessageId: inbound.id,
+        chatId: handoff.chatId,
+        contactId: handoff.chatId,
+        inboundText: inbound.text,
+        replyText: '',
+        transcript,
+        durableFacts,
+        ...(trace && trace.consultState !== 'not_consulted'
+          ? { consultTrace: { state: trace.consultState, hits: trace.consultHits, truncated: trace.consultTruncated } }
+          : {}),
+        handoff: { reason: handoff.reason ?? 'unknown', ...(handoff.outcome ? { outcome: handoff.outcome } : {}) },
+        timestamp: inbound.timestamp,
+      });
+    }
+  }
   return turns;
+}
+
+/**
+ * Resolve open handoffs from later chat activity: the first outbound
+ * message after the handoff decides — an agent send (sendIntentId set)
+ * means the agent resumed; a manual owner send means the human replied.
+ * Handoffs with no later outbound stay open. Returns resolved event ids.
+ */
+export function resolveOpenHandoffs(input: {
+  store: Pick<FlywheelStore, 'listOpenHandoffs' | 'resolveHandoff'>;
+  memoryStore: Pick<MemoryStore, 'getMessages'>;
+  brandId: string;
+  emitCatalog?: (emission: FlywheelCatalogEmission) => void;
+}): string[] {
+  const resolved: string[] = [];
+  for (const handoff of input.store.listOpenHandoffs({ brandId: input.brandId })) {
+    const messages = input.memoryStore.getMessages(handoff.chatId, 50);
+    const later = messages
+      .filter((message) => message.isFromMe && message.timestamp > handoff.at)
+      .toSorted((a, b) => a.timestamp - b.timestamp)[0];
+    if (!later) continue;
+    const outcome = later.sendIntentId ? 'agent_resumed' : 'human_replied';
+    input.store.resolveHandoff(handoff.id, outcome, later.timestamp);
+    resolved.push(handoff.id);
+    input.emitCatalog?.({
+      event: 'flywheel.handoff_resolved',
+      data: { handoffId: handoff.id, outcome, reason: handoff.reason ?? 'unknown' },
+    });
+  }
+  return resolved;
 }
 
 export type { FlywheelVerdict };

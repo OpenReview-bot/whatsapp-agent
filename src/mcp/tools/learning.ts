@@ -10,6 +10,7 @@ import {
 import { parsedRulePreview, rulesFromEnforcedRules, ruleTextValuesIssue } from '../../domain/conditional-rules';
 import { FlywheelApplyError } from '../../flywheel/apply';
 import { aggregateGaps } from '../../flywheel/gaps';
+import { reconstructGroundingTrace } from '../../flywheel/traces';
 import { resolveFlywheelSettings } from '../../flywheel/types';
 
 export const learningTools: McpToolDefinition[] = [
@@ -28,6 +29,9 @@ export const learningTools: McpToolDefinition[] = [
       dayStart.setHours(0, 0, 0, 0);
       const lessons = store.listLessons({ brandId });
       const now = Date.now();
+      const routerStats = store.routerStats({ brandId });
+      const routerRecorded = routerStats.matched + routerStats.noMatch + routerStats.failed > 0;
+      const handoffStats = store.handoffStats({ brandId });
       return {
         settings: resolveFlywheelSettings(ctx.moderatorAgent.getPersona()),
         gaps: aggregateGaps({
@@ -35,8 +39,11 @@ export const learningTools: McpToolDefinition[] = [
           verdicts,
           sources: [
             { name: 'retrieval', complete: observations.length > 0, reason: observations.length > 0 ? undefined : 'no retrieval observations recorded yet' },
-            { name: 'router', complete: false, reason: 'router match accounting is not recorded yet' },
+            { name: 'router', complete: routerRecorded, reason: routerRecorded ? undefined : 'no route decisions recorded yet' },
           ],
+          routerStats,
+          routeQuality: store.routeQuality({ brandId }),
+          handoffStats: { handoffs: handoffStats.handoffs, turns: verdicts.length + handoffStats.handoffs },
           costStats: {
             modelCalls: store.judgeModelCallsSince(brandId, dayStart.getTime()),
             judgedTurns: verdicts.length,
@@ -57,8 +64,63 @@ export const learningTools: McpToolDefinition[] = [
     },
   },
   {
+    name: 'whatsapp_get_flywheel_routes',
+    description: 'Get flywheel route accounting (#458 slice 3): per-route (tier + model) judged failure rates, turn latency, router coverage stats, handoff outcomes by reason, and stage-transition counts. Read-only metadata; never customer text.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const store = requireService(ctx.flywheelStore, 'Flywheel store');
+      const brandId = ctx.flywheelBrandId ?? 'default';
+      return {
+        routeQuality: store.routeQuality({ brandId }),
+        routerStats: store.routerStats({ brandId }),
+        handoffStats: store.handoffStats({ brandId }),
+        recentHandoffs: store.listTurnEvents({ brandId, kind: 'handoff_started', limit: 20 }),
+        stageStats: store.stageStats({ brandId }),
+      };
+    },
+  },
+  {
+    name: 'whatsapp_get_grounding_trace',
+    description: 'Get the historical grounding trace for a past reply (#458 slice 3): consult state, knowledge sources, durable-fact references (hashes only), lessons active at reply time, route, and stage — reconstructed as of the reply time with missing sources declared. Accepts the reply message id or the inbound message id. Read-only; never returns message text.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        turnId: { type: 'string', description: 'Reply message id or inbound message id of the turn' },
+      },
+      required: ['turnId'],
+    },
+    handler: async (args, ctx) => {
+      const store = requireService(ctx.flywheelStore, 'Flywheel store');
+      const brandId = ctx.flywheelBrandId ?? 'default';
+      const turnId = requiredString(args.turnId, 'turnId').trim();
+      const recorded = store.getGroundingTrace({ brandId, turnId });
+      if (recorded) {
+        return {
+          success: true,
+          trace: reconstructGroundingTrace(store, {
+            brandId, chatId: recorded.chatId, inboundMessageId: recorded.inboundMessageId,
+            ...(recorded.replyMessageId ? { replyMessageId: recorded.replyMessageId } : {}),
+            replyTimestamp: recorded.recordedAt,
+          }),
+        };
+      }
+      const route = store.getRouteRecord({ brandId, inboundMessageId: turnId });
+      if (!route) return { success: false, outcome: 'not_found', detail: 'No grounding trace or route record for this turn' };
+      return {
+        success: true,
+        trace: reconstructGroundingTrace(store, {
+          brandId, chatId: route.chatId, inboundMessageId: route.inboundMessageId, replyTimestamp: route.decidedAt,
+        }),
+      };
+    },
+  },
+  {
     name: 'whatsapp_apply_flywheel_proposal',
-    description: 'Apply a flywheel improvement proposal as the owner (#458 slice 2): publishes a new prompt version, adds a workbook rule, or ingests a knowledge entry after the evaluation-fixture gate. Fails closed on gate regression unless overrideGate with a reason; conflicts need acknowledgeConflicts. This is the owner approval action — proposals never apply themselves.',
+    description: 'Apply a flywheel improvement proposal as the owner (#458 slice 2): publishes a new prompt version, adds a workbook rule, ingests a knowledge entry, or activates a router tier preference after the evaluation-fixture gate. Fails closed on gate regression unless overrideGate with a reason; conflicts need acknowledgeConflicts. This is the owner approval action — proposals never apply themselves.',
     readOnly: false,
     annotations: { readOnlyHint: false, destructiveHint: true },
     inputSchema: {
@@ -98,7 +160,7 @@ export const learningTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_revert_flywheel_lesson',
-    description: 'Revert an applied flywheel lesson (#458 slice 2): prompt pointer moves back (or a minus-section version publishes), the workbook rule is removed, or the knowledge source is retired. Audit-logged.',
+    description: 'Revert an applied flywheel lesson (#458 slice 2): prompt pointer moves back (or a minus-section version publishes), the workbook rule is removed, the knowledge source is retired, or the router tier preference is deactivated. Audit-logged.',
     readOnly: false,
     annotations: { readOnlyHint: false, destructiveHint: true },
     inputSchema: {

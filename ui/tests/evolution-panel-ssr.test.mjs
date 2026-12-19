@@ -8,7 +8,7 @@ const root=fileURLToPath(new URL('..',import.meta.url));
 const vite=await createServer({root,configFile:false,server:{middlewareMode:true},appType:'custom'});
 after(async()=>{await vite.close()});
 const {LocaleProvider}=await vite.ssrLoadModule('/src/i18n.tsx');
-const {EvolutionPanel,FlywheelProposalRow,FlywheelLessonRow}=await vite.ssrLoadModule('/src/components/EvolutionPanel.tsx');
+const {EvolutionPanel,FlywheelProposalRow,FlywheelLessonRow,FlywheelTraceViewer}=await vite.ssrLoadModule('/src/components/EvolutionPanel.tsx');
 
 const proposal={id:'p1',failureClass:'grounding.ungrounded_assertion',scope:'agent',targetSurface:'prompt',targetRef:'prompt:current',bullet:'State delivery facts only when approved excerpts support them.',expectedEffect:'Fewer ungrounded assertions.',risk:'Low.',evidenceTurnIds:['t1','t2'],state:'proposed',createdAt:1700000000000};
 const reason='The apply service is not wired in this runtime profile.';
@@ -59,4 +59,22 @@ await test('Lesson row: active lesson offers revert and shows baseline, gate, au
  const reverted=renderToStaticMarkup(React.createElement(LocaleProvider,{initial:'en'},React.createElement(FlywheelLessonRow,{lesson:{...lesson,state:'reverted'},audit:[],busy:false,now:1700000000000,onRevert:()=>{}})));
  assert.match(reverted,/Reverted/);
  assert.doesNotMatch(reverted,/Revert lesson/);
+});
+
+await test('Trace viewer renders a recorded trace with route, stage, and missing sources',()=>{
+ const trace={completeness:'reconstructed',chatId:'c1',inboundMessageId:'in-1',replyTimestamp:1700000000000,consultState:'evidence',consultHits:2,knowledgeSourceIds:['faq@v3'],factRefs:[{key:'city',valueHash:'abc'}],lessonIds:['l1'],route:{tier:'standard',selectedModel:'gemini-4-argon',source:'orchestrator',confidence:0.9,outcome:'matched',preferenceApplied:false},stageAtReply:'qualified',missingSources:['prompt_version']};
+ const en=renderToStaticMarkup(React.createElement(LocaleProvider,{initial:'en'},React.createElement(FlywheelTraceViewer,{initialTrace:trace})));
+ assert.match(en,/Grounding trace for a past reply/);
+ assert.match(en,/Reconstructed trace/);
+ assert.match(en,/standard · gemini-4-argon/);
+ assert.match(en,/Stage: qualified/);
+ assert.match(en,/prompt_version/);
+ assert.doesNotMatch(en,/Delivery takes two days/);
+});
+
+await test('Router lesson row labels the tier-preference mechanism',()=>{
+ const routerLesson={...lesson,id:'l2',mechanism:'router_preference',targetSurface:'router',routerPreference:{kind:'tier_floor',tier:'complex'}};
+ const en=renderToStaticMarkup(React.createElement(LocaleProvider,{initial:'en'},React.createElement(FlywheelLessonRow,{lesson:routerLesson,audit:[],busy:false,now:1700000000000,onRevert:()=>{}})));
+ assert.match(en,/Router tier preference/);
+ assert.match(en,/Revert lesson/);
 });

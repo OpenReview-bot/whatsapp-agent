@@ -2,6 +2,7 @@ import { ruleTextValuesIssue } from '../domain/conditional-rules';
 import { publishVersion } from '../prompts/publish';
 import type { PromptVersionStore } from '../prompts/prompt-versions';
 import { validateProposalInput } from './distiller';
+import { parseRouterPreference } from './router-preferences';
 import { flywheelBulletHash, type FlywheelStore } from './flywheel-store';
 import type { LessonGate, LessonGateVerdict } from './lesson-gate';
 import {
@@ -23,8 +24,10 @@ import type { FlywheelCatalogEmission } from './worker';
  * - brand-memory proposals become workbook enforced rules (the live lesson
  *   injection surface, FL-065 human-gated like rule compaction),
  * - knowledge proposals ingest a brand-knowledge source,
- * - router proposals have no apply surface yet: approval is recorded as a
- *   manual outcome instead of pretending to apply.
+ * - router proposals with an allowlisted structured preference
+ *   (`router:tier-floor:<tier>` / `router:tier-ceiling:<tier>`) apply as
+ *   revertible tier-preference lessons (#458 slice 3); any other router
+ *   proposal stays a manual outcome instead of pretending to apply.
  *
  * Every apply passes the evaluation-fixture gate first (fail-closed;
  * override needs a recorded reason), dedupes against active lessons, and
@@ -220,7 +223,7 @@ function mechanismFor(proposal: FlywheelProposal): LessonMechanism | 'manual' {
     case 'tone': return 'prompt_version';
     case 'brand_memory': return 'workbook_rule';
     case 'knowledge': return 'knowledge_entry';
-    case 'router': return 'manual';
+    case 'router': return parseRouterPreference(proposal.targetRef) ? 'router_preference' : 'manual';
     default: return 'manual';
   }
 }
@@ -264,7 +267,7 @@ export class FlywheelApplyService {
 
     const mechanism = mechanismFor(proposal);
     if (mechanism === 'manual') {
-      const detail = 'Router proposals have no apply surface yet (router accounting is not recorded); approval is recorded for manual routing work.';
+      const detail = 'This router proposal carries no allowlisted tier preference (router:tier-floor:<tier> or router:tier-ceiling:<tier>), so it cannot apply automatically; approval is recorded for manual routing work.';
       store.reviewProposal(proposal.id, 'reviewed', detail, this.now());
       this.audit({ proposalId: proposal.id, action: 'manual', actor: input.actor, detail });
       const updated = store.getProposal(proposal.id);
@@ -328,6 +331,7 @@ export class FlywheelApplyService {
     let previousVersionId: string | undefined;
     let workbookRule: string | undefined;
     let knowledgeSourceId: string | undefined;
+    let routerPreference: FlywheelLesson['routerPreference'];
 
     if (mechanism === 'prompt_version') {
       const promptVersions = this.deps.promptVersions;
@@ -352,6 +356,11 @@ export class FlywheelApplyService {
       if (!workbook) throw new FlywheelApplyError('apply_unavailable', 'The learning workbook is not wired');
       workbook.addEnforcedRule(bullet);
       workbookRule = bullet;
+    } else if (mechanism === 'router_preference') {
+      // The preference lives on the lesson row; the moderator resolves
+      // active lessons per turn, so reverting the lesson removes it.
+      routerPreference = parseRouterPreference(proposal.targetRef);
+      if (!routerPreference) throw new FlywheelApplyError('apply_unavailable', 'Router preference target is not allowlisted');
     } else {
       const knowledge = this.deps.knowledge;
       if (!knowledge) throw new FlywheelApplyError('apply_unavailable', 'Brand knowledge is not wired');
@@ -388,6 +397,7 @@ export class FlywheelApplyService {
       ...(previousVersionId ? { previousVersionId } : {}),
       ...(workbookRule ? { workbookRule } : {}),
       ...(knowledgeSourceId ? { knowledgeSourceId } : {}),
+      ...(routerPreference ? { routerPreference } : {}),
       baseline,
       gate: gateRecord,
       evidenceTurnIds: proposal.evidenceTurnIds,

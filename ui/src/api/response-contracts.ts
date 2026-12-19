@@ -45,6 +45,8 @@ export const boolean: ResponseContract<boolean> = (value): value is boolean => t
 const unknownElement: ResponseContract<unknown> = (_value: unknown): _value is unknown => true;
 const stringRecord: ResponseContract<Record<string, string>> = (value): value is Record<string, string> =>
   record(value) && Object.values(value).every((entry) => typeof entry === 'string');
+const numberRecord: ResponseContract<Record<string, number>> = (value): value is Record<string, number> =>
+  record(value) && Object.values(value).every((entry) => typeof entry === 'number' && Number.isFinite(entry));
 const strings = array(string);
 const optionalString = optional(string);
 const optionalNumber = optional(number);
@@ -468,7 +470,7 @@ export const responseContracts = {
     })),
     lessons: array(fields({
       id: string, proposalId: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
-      mechanism: oneOf('prompt_version', 'workbook_rule', 'knowledge_entry'), bullet: string,
+      mechanism: oneOf('prompt_version', 'workbook_rule', 'knowledge_entry', 'router_preference'), bullet: string,
       state: oneOf('active', 'reverted', 'superseded'), appliedBy: string, appliedAt: number, reviewBy: number,
       promptVersionId: optionalString,
       baseline: fields({ judged: number, failures: number }),
@@ -482,6 +484,43 @@ export const responseContracts = {
     })),
     applyEnabled: boolean,
     applyDisabledReason: string,
+    routeQuality: array(fields({
+      tier: string, selectedModel: string, turns: number, judged: number, failures: number,
+      failureRate: optionalNumber, avgTurnLatencyMs: number, avgCostMicroUsd: optionalNumber,
+    })),
+    routerStats: fields({ matched: number, noMatch: number, failed: number }),
+    handoffStats: fields({
+      handoffs: number, resolved: number, open: number,
+      byOutcome: numberRecord, byReason: numberRecord,
+    }),
+    recentHandoffs: array(fields({
+      id: string, chatId: string, kind: string, reason: optionalString,
+      outcome: optionalString, inboundMessageId: optionalString, at: number,
+    })),
+    stageStats: fields({ transitions: number, byToStage: numberRecord }),
+  }),
+  flywheelTrace: fields({
+    trace: fields({
+      completeness: oneOf('recorded', 'reconstructed'),
+      chatId: string,
+      inboundMessageId: optionalString,
+      replyMessageId: optionalString,
+      replyTimestamp: number,
+      consultState: optionalString,
+      consultHits: optionalNumber,
+      knowledgeSourceIds: strings,
+      factRefs: array(fields({ key: string, valueHash: string })),
+      lessonIds: strings,
+      promptVersionId: optionalString,
+      replyHash: optionalString,
+      route: optional(fields({
+        tier: string, selectedModel: string, source: string, confidence: number,
+        outcome: string, preferenceApplied: boolean,
+      })),
+      stageAtReply: optionalString,
+      handoff: optional(fields({ reason: string, outcome: optionalString })),
+      missingSources: strings,
+    }),
   }),
   flywheelReview: fields({
     proposal: fields({
@@ -494,7 +533,7 @@ export const responseContracts = {
     outcome: oneOf('applied', 'manual'),
     lesson: optional(fields({
       id: string, proposalId: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
-      mechanism: oneOf('prompt_version', 'workbook_rule', 'knowledge_entry'), bullet: string,
+      mechanism: oneOf('prompt_version', 'workbook_rule', 'knowledge_entry', 'router_preference'), bullet: string,
       state: oneOf('active', 'reverted', 'superseded'), appliedBy: string, appliedAt: number, reviewBy: number,
       promptVersionId: optionalString,
       baseline: fields({ judged: number, failures: number }),
@@ -531,7 +570,7 @@ export const responseContracts = {
   flywheelRevert: fields({
     lesson: fields({
       id: string, proposalId: string, failureClass: string, scope: oneOf('brand', 'agent'), targetSurface: string,
-      mechanism: oneOf('prompt_version', 'workbook_rule', 'knowledge_entry'), bullet: string,
+      mechanism: oneOf('prompt_version', 'workbook_rule', 'knowledge_entry', 'router_preference'), bullet: string,
       state: oneOf('active', 'reverted', 'superseded'), appliedBy: string, appliedAt: number, reviewBy: number,
       promptVersionId: optionalString,
       baseline: fields({ judged: number, failures: number }),

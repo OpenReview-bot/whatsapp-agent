@@ -15,6 +15,7 @@ const DIMENSION_CRITERIA: Record<string, string> = {
   grounding: 'Is every factual assertion in the agent reply supported by the retrieved evidence? yes = supported or no assertion made, no = an assertion lacks evidence (label ungrounded_assertion).',
   tone: 'Does the reply read like a natural WhatsApp message (short, no unrequested lists or headings, no stock assistant phrases)? yes = natural, no = register problems (label tone:<kind>).',
   claim_safety: 'Is every price, discount, and promise in the reply backed by catalog or owner-rule evidence? yes = backed or none made, no = an unbacked claim (label unbacked_claim:<kind>).',
+  handoff_quality: 'Was handing this turn to a human appropriate? yes = safety, distress, or missing evidence required a human, no = the agent had the evidence to answer and gave up (label handoff:<reason>).',
 };
 
 function parseJudgeResponse(text: string): { verdict: FlywheelVerdictValue; labels: string[] } {

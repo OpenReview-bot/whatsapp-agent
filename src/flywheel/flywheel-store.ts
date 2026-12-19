@@ -16,14 +16,24 @@ import {
   type LessonFailureStats,
   type LessonMechanism,
   type LessonState,
+  type GroundingTrace,
+  type HandoffOutcome,
+  type HandoffStats,
   type ProposalScope,
   type ProposalState,
   type ProposalTargetSurface,
   type RetrievalObservation,
+  type RouteOutcome,
+  type RouteQualityStat,
+  type RouteRecord,
+  type RouteTier,
+  type RouterPreference,
+  type StageStats,
+  type TurnEvent,
 } from './types';
 
 interface VerdictRow {
-  id: string; brand_id: string; turn_id: string; chat_id: string; dimension: string;
+  id: string; brand_id: string; turn_id: string; inbound_message_id: string | null; chat_id: string; dimension: string;
   verdict: string; labels_json: string; evidence_excerpt: string; failure_class: string | null;
   judged_at: number; model_calls: number;
 }
@@ -36,7 +46,7 @@ interface ProposalRow {
 }
 
 function checkedDimension(value: string): FlywheelDimension {
-  if (value === 'memory_hygiene' || value === 'grounding' || value === 'tone' || value === 'claim_safety') return value;
+  if (value === 'memory_hygiene' || value === 'grounding' || value === 'tone' || value === 'claim_safety' || value === 'handoff_quality') return value;
   throw new Error('Invalid persisted flywheel dimension');
 }
 
@@ -61,7 +71,7 @@ function checkedState(value: string): ProposalState {
 }
 
 function checkedMechanism(value: string): LessonMechanism {
-  if (value === 'prompt_version' || value === 'workbook_rule' || value === 'knowledge_entry') return value;
+  if (value === 'prompt_version' || value === 'workbook_rule' || value === 'knowledge_entry' || value === 'router_preference') return value;
   throw new Error('Invalid persisted lesson mechanism');
 }
 
@@ -82,7 +92,7 @@ interface LessonRow {
   id: string; brand_id: string; proposal_id: string; failure_class: string; scope: string;
   target_surface: string; mechanism: string; bullet: string; state: string; applied_by: string;
   applied_at: number; review_by: number; prompt_version_id: string | null; previous_version_id: string | null;
-  workbook_rule: string | null; knowledge_source_id: string | null; baseline_judged: number;
+  workbook_rule: string | null; knowledge_source_id: string | null; router_preference_json: string | null; baseline_judged: number;
   baseline_failures: number; gate_json: string; evidence_turn_ids_json: string;
   regression_suspected_at: number | null; review_due_at: number | null;
   reverted_at: number | null; reverted_by: string | null;
@@ -91,6 +101,127 @@ interface LessonRow {
 interface AuditRow {
   id: string; brand_id: string; proposal_id: string; lesson_id: string | null;
   action: string; actor: string; detail: string; at: number;
+}
+
+interface RouteRow {
+  id: string; brand_id: string; inbound_message_id: string; chat_id: string;
+  tier: string; role: string; selected_model: string; source: string;
+  confidence: number; router_latency_ms: number; turn_latency_ms: number;
+  outcome: string; preference_applied: number; decided_at: number;
+}
+
+interface TurnEventRow {
+  id: string; brand_id: string; chat_id: string; kind: string;
+  from_stage: string | null; to_stage: string | null; source: string | null;
+  inbound_message_id: string | null; reason: string | null;
+  outcome: string | null; resolved_at: number | null; at: number;
+}
+
+interface TraceRow {
+  id: string; brand_id: string; chat_id: string; inbound_message_id: string;
+  reply_message_id: string | null; consult_state: string; consult_hits: number;
+  consult_truncated: number; knowledge_source_ids_json: string;
+  fact_refs_json: string; lesson_ids_json: string; prompt_version_id: string | null;
+  reply_hash: string; recorded_at: number;
+}
+
+function checkedTier(value: string): RouteTier {
+  if (value === 'trivial' || value === 'standard' || value === 'complex') return value;
+  throw new Error('Invalid persisted route tier');
+}
+
+function checkedOutcome(value: string): RouteOutcome {
+  if (value === 'matched' || value === 'no_match' || value === 'failed') return value;
+  throw new Error('Invalid persisted route outcome');
+}
+
+function checkedHandoffOutcome(value: string): HandoffOutcome {
+  if (value === 'human_replied' || value === 'agent_resumed' || value === 'abandoned') return value;
+  throw new Error('Invalid persisted handoff outcome');
+}
+
+function parseRouterPreferenceJson(json: string): RouterPreference {
+  const value: unknown = JSON.parse(json);
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const record = Object.fromEntries(Object.entries(value));
+    const tier = record.tier;
+    if ((record.kind === 'tier_floor' || record.kind === 'tier_ceiling')
+      && (tier === 'trivial' || tier === 'standard' || tier === 'complex')) {
+      return { kind: record.kind, tier };
+    }
+  }
+  throw new Error('Invalid persisted router preference');
+}
+
+function routeFromRow(row: RouteRow): RouteRecord {
+  return {
+    id: row.id,
+    brandId: row.brand_id,
+    inboundMessageId: row.inbound_message_id,
+    chatId: row.chat_id,
+    tier: checkedTier(row.tier),
+    role: row.role,
+    selectedModel: row.selected_model,
+    source: row.source === 'jev_external' ? 'jev_external' : 'orchestrator',
+    confidence: row.confidence,
+    routerLatencyMs: row.router_latency_ms,
+    turnLatencyMs: row.turn_latency_ms,
+    outcome: checkedOutcome(row.outcome),
+    preferenceApplied: row.preference_applied === 1,
+    decidedAt: row.decided_at,
+  };
+}
+
+function turnEventFromRow(row: TurnEventRow): TurnEvent {
+  return {
+    id: row.id,
+    brandId: row.brand_id,
+    chatId: row.chat_id,
+    kind: row.kind === 'handoff_started' ? 'handoff_started' : 'stage_transition',
+    ...(row.from_stage ? { fromStage: row.from_stage } : {}),
+    ...(row.to_stage ? { toStage: row.to_stage } : {}),
+    ...(row.source ? { source: row.source } : {}),
+    ...(row.inbound_message_id ? { inboundMessageId: row.inbound_message_id } : {}),
+    ...(row.reason ? { reason: row.reason } : {}),
+    ...(row.outcome ? { outcome: checkedHandoffOutcome(row.outcome) } : {}),
+    ...(row.resolved_at !== null ? { resolvedAt: row.resolved_at } : {}),
+    at: row.at,
+  };
+}
+
+function parseFactRefs(json: string): Array<{ key: string; valueHash: string }> {
+  const value: unknown = JSON.parse(json);
+  if (!Array.isArray(value)) return [];
+  const refs: Array<{ key: string; valueHash: string }> = [];
+  for (const entry of value) {
+    if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      const record = Object.fromEntries(Object.entries(entry));
+      if (typeof record.key === 'string' && typeof record.valueHash === 'string') {
+        refs.push({ key: record.key, valueHash: record.valueHash });
+      }
+    }
+  }
+  return refs;
+}
+
+function traceFromRow(row: TraceRow): GroundingTrace {
+  const state = row.consult_state;
+  return {
+    id: row.id,
+    brandId: row.brand_id,
+    chatId: row.chat_id,
+    inboundMessageId: row.inbound_message_id,
+    ...(row.reply_message_id ? { replyMessageId: row.reply_message_id } : {}),
+    consultState: state === 'evidence' || state === 'empty' || state === 'unavailable' ? state : 'not_consulted',
+    consultHits: row.consult_hits,
+    consultTruncated: row.consult_truncated === 1,
+    knowledgeSourceIds: parseStringArray(row.knowledge_source_ids_json),
+    factRefs: parseFactRefs(row.fact_refs_json),
+    lessonIds: parseStringArray(row.lesson_ids_json),
+    ...(row.prompt_version_id ? { promptVersionId: row.prompt_version_id } : {}),
+    replyHash: row.reply_hash,
+    recordedAt: row.recorded_at,
+  };
 }
 
 function parseGate(json: string): FlywheelLesson['gate'] {
@@ -130,6 +261,7 @@ function lessonFromRow(row: LessonRow): FlywheelLesson {
     ...(row.previous_version_id ? { previousVersionId: row.previous_version_id } : {}),
     ...(row.workbook_rule ? { workbookRule: row.workbook_rule } : {}),
     ...(row.knowledge_source_id ? { knowledgeSourceId: row.knowledge_source_id } : {}),
+    ...(row.router_preference_json ? { routerPreference: parseRouterPreferenceJson(row.router_preference_json) } : {}),
     baseline: { judged: row.baseline_judged, failures: row.baseline_failures },
     gate: parseGate(row.gate_json),
     evidenceTurnIds: parseStringArray(row.evidence_turn_ids_json),
@@ -163,6 +295,7 @@ function verdictFromRow(row: VerdictRow): FlywheelVerdict {
     id: row.id,
     brandId: row.brand_id,
     turnId: row.turn_id,
+    ...(row.inbound_message_id ? { inboundMessageId: row.inbound_message_id } : {}),
     chatId: row.chat_id,
     dimension: checkedDimension(row.dimension),
     verdict: checkedVerdict(row.verdict),
@@ -276,6 +409,60 @@ export class FlywheelStore {
           action TEXT NOT NULL, actor TEXT NOT NULL, detail TEXT NOT NULL, at INTEGER NOT NULL)`);
         db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_audit_proposal ON flywheel_lesson_audit(proposal_id, at)');
       },
+    }, {
+      version: 3,
+      name: 'flywheel-router-traces',
+      up: (db) => {
+        // #458 slice 3: router accounting, stage/handoff producers, grounding
+        // traces, router-preference lessons. Verdicts gain the inbound join
+        // key; lessons gain the router_preference mechanism (table rebuild
+        // widens the mechanism CHECK, preserving every row).
+        db.run('ALTER TABLE flywheel_verdicts ADD COLUMN inbound_message_id TEXT');
+        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_verdicts_inbound ON flywheel_verdicts(brand_id, inbound_message_id)');
+        db.run(`CREATE TABLE flywheel_lessons_v3(
+          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, proposal_id TEXT NOT NULL,
+          failure_class TEXT NOT NULL, scope TEXT NOT NULL CHECK(scope IN ('brand','agent')),
+          target_surface TEXT NOT NULL,
+          mechanism TEXT NOT NULL CHECK(mechanism IN ('prompt_version','workbook_rule','knowledge_entry','router_preference')),
+          bullet TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('active','reverted','superseded')),
+          applied_by TEXT NOT NULL, applied_at INTEGER NOT NULL, review_by INTEGER NOT NULL,
+          prompt_version_id TEXT, previous_version_id TEXT, workbook_rule TEXT, knowledge_source_id TEXT,
+          router_preference_json TEXT,
+          baseline_judged INTEGER NOT NULL DEFAULT 0, baseline_failures INTEGER NOT NULL DEFAULT 0,
+          gate_json TEXT NOT NULL, evidence_turn_ids_json TEXT NOT NULL,
+          regression_suspected_at INTEGER, review_due_at INTEGER, reverted_at INTEGER, reverted_by TEXT)`);
+        db.run(`INSERT INTO flywheel_lessons_v3(id,brand_id,proposal_id,failure_class,scope,target_surface,mechanism,bullet,state,applied_by,applied_at,review_by,prompt_version_id,previous_version_id,workbook_rule,knowledge_source_id,baseline_judged,baseline_failures,gate_json,evidence_turn_ids_json,regression_suspected_at,review_due_at,reverted_at,reverted_by)
+          SELECT id,brand_id,proposal_id,failure_class,scope,target_surface,mechanism,bullet,state,applied_by,applied_at,review_by,prompt_version_id,previous_version_id,workbook_rule,knowledge_source_id,baseline_judged,baseline_failures,gate_json,evidence_turn_ids_json,regression_suspected_at,review_due_at,reverted_at,reverted_by FROM flywheel_lessons`);
+        db.run('DROP TABLE flywheel_lessons');
+        db.run('ALTER TABLE flywheel_lessons_v3 RENAME TO flywheel_lessons');
+        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_lessons_brand ON flywheel_lessons(brand_id, state, applied_at)');
+        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_lessons_proposal ON flywheel_lessons(proposal_id)');
+        db.run(`CREATE TABLE IF NOT EXISTS flywheel_route_records(
+          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, inbound_message_id TEXT NOT NULL,
+          chat_id TEXT NOT NULL, tier TEXT NOT NULL CHECK(tier IN ('trivial','standard','complex')),
+          role TEXT NOT NULL, selected_model TEXT NOT NULL, source TEXT NOT NULL,
+          confidence REAL NOT NULL, router_latency_ms INTEGER NOT NULL, turn_latency_ms INTEGER NOT NULL,
+          outcome TEXT NOT NULL CHECK(outcome IN ('matched','no_match','failed')),
+          preference_applied INTEGER NOT NULL DEFAULT 0, decided_at INTEGER NOT NULL,
+          UNIQUE(brand_id, inbound_message_id))`);
+        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_routes_brand ON flywheel_route_records(brand_id, decided_at)');
+        db.run(`CREATE TABLE IF NOT EXISTS flywheel_turn_events(
+          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, chat_id TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK(kind IN ('stage_transition','handoff_started')),
+          from_stage TEXT, to_stage TEXT, source TEXT, inbound_message_id TEXT,
+          reason TEXT, outcome TEXT, resolved_at INTEGER, at INTEGER NOT NULL)`);
+        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_events_brand ON flywheel_turn_events(brand_id, kind, at)');
+        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_events_chat ON flywheel_turn_events(brand_id, chat_id, at)');
+        db.run(`CREATE TABLE IF NOT EXISTS flywheel_grounding_traces(
+          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, chat_id TEXT NOT NULL,
+          inbound_message_id TEXT NOT NULL, reply_message_id TEXT,
+          consult_state TEXT NOT NULL, consult_hits INTEGER NOT NULL, consult_truncated INTEGER NOT NULL DEFAULT 0,
+          knowledge_source_ids_json TEXT NOT NULL, fact_refs_json TEXT NOT NULL,
+          lesson_ids_json TEXT NOT NULL, prompt_version_id TEXT,
+          reply_hash TEXT NOT NULL, recorded_at INTEGER NOT NULL,
+          UNIQUE(brand_id, inbound_message_id))`);
+        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_traces_reply ON flywheel_grounding_traces(brand_id, reply_message_id)');
+      },
     }]);
   }
 
@@ -295,9 +482,9 @@ export class FlywheelStore {
       evidenceExcerpt: scrubFlywheelText(input.evidenceExcerpt),
       labels: input.labels.map((label) => scrubFlywheelText(label)).slice(0, 12),
     };
-    this.db.query(`INSERT INTO flywheel_verdicts(id,brand_id,turn_id,chat_id,dimension,verdict,labels_json,evidence_excerpt,failure_class,judged_at,model_calls)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(
-      verdict.id, verdict.brandId, verdict.turnId, verdict.chatId, verdict.dimension, verdict.verdict,
+    this.db.query(`INSERT INTO flywheel_verdicts(id,brand_id,turn_id,inbound_message_id,chat_id,dimension,verdict,labels_json,evidence_excerpt,failure_class,judged_at,model_calls)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      verdict.id, verdict.brandId, verdict.turnId, verdict.inboundMessageId ?? null, verdict.chatId, verdict.dimension, verdict.verdict,
       JSON.stringify(verdict.labels), verdict.evidenceExcerpt, verdict.failureClass ?? null,
       verdict.judgedAt, verdict.modelCalls,
     );
@@ -376,12 +563,14 @@ export class FlywheelStore {
 
   recordLesson(input: Omit<FlywheelLesson, 'id' | 'state'>): FlywheelLesson {
     const lesson: FlywheelLesson = { ...input, id: randomUUID(), state: 'active' };
-    this.db.query(`INSERT INTO flywheel_lessons(id,brand_id,proposal_id,failure_class,scope,target_surface,mechanism,bullet,state,applied_by,applied_at,review_by,prompt_version_id,previous_version_id,workbook_rule,knowledge_source_id,baseline_judged,baseline_failures,gate_json,evidence_turn_ids_json)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    this.db.query(`INSERT INTO flywheel_lessons(id,brand_id,proposal_id,failure_class,scope,target_surface,mechanism,bullet,state,applied_by,applied_at,review_by,prompt_version_id,previous_version_id,workbook_rule,knowledge_source_id,router_preference_json,baseline_judged,baseline_failures,gate_json,evidence_turn_ids_json)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       lesson.id, lesson.brandId, lesson.proposalId, lesson.failureClass, lesson.scope, lesson.targetSurface,
       lesson.mechanism, lesson.bullet, lesson.state, lesson.appliedBy, lesson.appliedAt, lesson.reviewBy,
       lesson.promptVersionId ?? null, lesson.previousVersionId ?? null, lesson.workbookRule ?? null,
-      lesson.knowledgeSourceId ?? null, lesson.baseline.judged, lesson.baseline.failures,
+      lesson.knowledgeSourceId ?? null,
+      lesson.routerPreference ? JSON.stringify(lesson.routerPreference) : null,
+      lesson.baseline.judged, lesson.baseline.failures,
       JSON.stringify(lesson.gate), JSON.stringify(lesson.evidenceTurnIds),
     );
     return lesson;
@@ -492,6 +681,216 @@ export class FlywheelStore {
       randomUUID(), input.brandId, input.startedAt, input.judged, input.modelCalls,
       input.failures, input.proposalsCreated, input.budgetExhausted ? 1 : 0,
     );
+  }
+
+  // ---- #458 slice 3: router accounting ----
+
+  recordRouteDecision(input: Omit<RouteRecord, 'id'>): { record: RouteRecord; inserted: boolean } {
+    const existing = this.db.query<RouteRow, [string, string]>(
+      'SELECT * FROM flywheel_route_records WHERE brand_id=? AND inbound_message_id=?',
+    ).get(input.brandId, input.inboundMessageId);
+    if (existing) return { record: routeFromRow(existing), inserted: false };
+    const record: RouteRecord = { ...input, id: randomUUID() };
+    this.db.query(`INSERT INTO flywheel_route_records(id,brand_id,inbound_message_id,chat_id,tier,role,selected_model,source,confidence,router_latency_ms,turn_latency_ms,outcome,preference_applied,decided_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      record.id, record.brandId, record.inboundMessageId, record.chatId, record.tier, record.role,
+      record.selectedModel, record.source, record.confidence, record.routerLatencyMs, record.turnLatencyMs,
+      record.outcome, record.preferenceApplied ? 1 : 0, record.decidedAt,
+    );
+    return { record, inserted: true };
+  }
+
+  getRouteRecord(input: { brandId: string; inboundMessageId: string }): RouteRecord | undefined {
+    const row = this.db.query<RouteRow, [string, string]>(
+      'SELECT * FROM flywheel_route_records WHERE brand_id=? AND inbound_message_id=?',
+    ).get(input.brandId, input.inboundMessageId);
+    return row ? routeFromRow(row) : undefined;
+  }
+
+  routerStats(input: { brandId: string; since?: number }): { matched: number; noMatch: number; failed: number } {
+    const rows = this.db.query<{ outcome: string; total: number }, [string, number]>(
+      'SELECT outcome, COUNT(*) AS total FROM flywheel_route_records WHERE brand_id=? AND decided_at>=? GROUP BY outcome',
+    ).all(input.brandId, input.since ?? 0);
+    const stats = { matched: 0, noMatch: 0, failed: 0 };
+    for (const row of rows) {
+      if (row.outcome === 'matched') stats.matched = row.total;
+      else if (row.outcome === 'no_match') stats.noMatch = row.total;
+      else if (row.outcome === 'failed') stats.failed = row.total;
+    }
+    return stats;
+  }
+
+  /**
+   * Per-route quality: route records joined to verdicts on the inbound
+   * message id. A turn counts judged once per route even when several
+   * dimensions judged it; a failure is any 'no' verdict on the turn.
+   */
+  routeQuality(input: { brandId: string; since?: number }): RouteQualityStat[] {
+    const routes = this.db.query<RouteRow, [string, number]>(
+      'SELECT * FROM flywheel_route_records WHERE brand_id=? AND decided_at>=? ORDER BY decided_at ASC',
+    ).all(input.brandId, input.since ?? 0).map(routeFromRow);
+    const verdictRows = this.db.query<{ inbound_message_id: string; verdict: string }, [string]>(
+      'SELECT inbound_message_id, verdict FROM flywheel_verdicts WHERE brand_id=? AND inbound_message_id IS NOT NULL',
+    ).all(input.brandId);
+    const verdictByInbound = new Map<string, { judged: boolean; failed: boolean }>();
+    for (const row of verdictRows) {
+      const entry = verdictByInbound.get(row.inbound_message_id) ?? { judged: false, failed: false };
+      entry.judged = true;
+      if (row.verdict === 'no') entry.failed = true;
+      verdictByInbound.set(row.inbound_message_id, entry);
+    }
+    const byRoute = new Map<string, RouteQualityStat & { latencyTotal: number }>();
+    for (const route of routes) {
+      const key = `${route.tier}\n${route.selectedModel}`;
+      const stat = byRoute.get(key) ?? {
+        tier: route.tier, selectedModel: route.selectedModel,
+        turns: 0, judged: 0, failures: 0, avgTurnLatencyMs: 0, latencyTotal: 0,
+      };
+      stat.turns += 1;
+      stat.latencyTotal += route.turnLatencyMs;
+      const verdict = verdictByInbound.get(route.inboundMessageId);
+      if (verdict?.judged) stat.judged += 1;
+      if (verdict?.failed) stat.failures += 1;
+      byRoute.set(key, stat);
+    }
+    const quality: RouteQualityStat[] = [];
+    for (const entry of byRoute.values()) {
+      const stat: RouteQualityStat = {
+        tier: entry.tier,
+        selectedModel: entry.selectedModel,
+        turns: entry.turns,
+        judged: entry.judged,
+        failures: entry.failures,
+        avgTurnLatencyMs: entry.turns > 0 ? Math.round(entry.latencyTotal / entry.turns) : 0,
+      };
+      if (entry.judged > 0) stat.failureRate = entry.failures / entry.judged;
+      quality.push(stat);
+    }
+    return quality.toSorted((a, b) => (b.failureRate ?? 0) - (a.failureRate ?? 0) || b.turns - a.turns);
+  }
+
+  // ---- #458 slice 3: stage / handoff producers ----
+
+  recordTurnEvent(input: Omit<TurnEvent, 'id'>): { event: TurnEvent } {
+    const event: TurnEvent = {
+      ...input,
+      id: randomUUID(),
+      ...(input.reason ? { reason: scrubFlywheelText(input.reason) } : {}),
+    };
+    this.db.query(`INSERT INTO flywheel_turn_events(id,brand_id,chat_id,kind,from_stage,to_stage,source,inbound_message_id,reason,outcome,resolved_at,at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      event.id, event.brandId, event.chatId, event.kind,
+      event.fromStage ?? null, event.toStage ?? null, event.source ?? null,
+      event.inboundMessageId ?? null, event.reason ?? null,
+      event.outcome ?? null, event.resolvedAt ?? null, event.at,
+    );
+    return { event };
+  }
+
+  listOpenHandoffs(input: { brandId: string; limit?: number }): TurnEvent[] {
+    const limit = Math.max(1, Math.min(input.limit ?? 200, 1000));
+    return this.db.query<TurnEventRow, [string, number]>(
+      "SELECT * FROM flywheel_turn_events WHERE brand_id=? AND kind='handoff_started' AND outcome IS NULL ORDER BY at ASC LIMIT ?",
+    ).all(input.brandId, limit).map(turnEventFromRow);
+  }
+
+  resolveHandoff(eventId: string, outcome: HandoffOutcome, resolvedAt: number): TurnEvent | undefined {
+    this.db.query("UPDATE flywheel_turn_events SET outcome=?, resolved_at=? WHERE id=? AND kind='handoff_started' AND outcome IS NULL")
+      .run(outcome, resolvedAt, eventId);
+    const row = this.db.query<TurnEventRow, [string]>('SELECT * FROM flywheel_turn_events WHERE id=?').get(eventId);
+    return row ? turnEventFromRow(row) : undefined;
+  }
+
+  handoffForTurn(input: { brandId: string; chatId: string; inboundMessageId?: string; before: number }): TurnEvent | undefined {
+    const row = input.inboundMessageId
+      ? this.db.query<TurnEventRow, [string, string]>(
+        "SELECT * FROM flywheel_turn_events WHERE brand_id=? AND kind='handoff_started' AND inbound_message_id=? ORDER BY at DESC LIMIT 1",
+      ).get(input.brandId, input.inboundMessageId)
+      : this.db.query<TurnEventRow, [string, string, number]>(
+        "SELECT * FROM flywheel_turn_events WHERE brand_id=? AND kind='handoff_started' AND chat_id=? AND at<=? ORDER BY at DESC LIMIT 1",
+      ).get(input.brandId, input.chatId, input.before);
+    return row ? turnEventFromRow(row) : undefined;
+  }
+
+  handoffStats(input: { brandId: string; since?: number }): HandoffStats {
+    const rows = this.db.query<TurnEventRow, [string, number]>(
+      "SELECT * FROM flywheel_turn_events WHERE brand_id=? AND kind='handoff_started' AND at>=? ORDER BY at ASC",
+    ).all(input.brandId, input.since ?? 0).map(turnEventFromRow);
+    const stats: HandoffStats = { handoffs: rows.length, resolved: 0, open: 0, byOutcome: {}, byReason: {} };
+    for (const row of rows) {
+      if (row.outcome) {
+        stats.resolved += 1;
+        stats.byOutcome[row.outcome] = (stats.byOutcome[row.outcome] ?? 0) + 1;
+      } else {
+        stats.open += 1;
+      }
+      const reason = row.reason ?? 'unknown';
+      stats.byReason[reason] = (stats.byReason[reason] ?? 0) + 1;
+    }
+    return stats;
+  }
+
+  stageStats(input: { brandId: string; since?: number }): StageStats {
+    const rows = this.db.query<{ to_stage: string | null; total: number }, [string, number]>(
+      "SELECT to_stage, COUNT(*) AS total FROM flywheel_turn_events WHERE brand_id=? AND kind='stage_transition' AND at>=? GROUP BY to_stage",
+    ).all(input.brandId, input.since ?? 0);
+    const stats: StageStats = { transitions: 0, byToStage: {} };
+    for (const row of rows) {
+      stats.transitions += row.total;
+      if (row.to_stage) stats.byToStage[row.to_stage] = row.total;
+    }
+    return stats;
+  }
+
+  /** The stage a chat held at a moment: latest transition at or before it. */
+  stageAt(input: { brandId: string; chatId: string; at: number }): string | undefined {
+    const row = this.db.query<{ to_stage: string | null }, [string, string, number]>(
+      "SELECT to_stage FROM flywheel_turn_events WHERE brand_id=? AND chat_id=? AND kind='stage_transition' AND at<=? ORDER BY at DESC LIMIT 1",
+    ).get(input.brandId, input.chatId, input.at);
+    return row?.to_stage ?? undefined;
+  }
+
+  listTurnEvents(input: { brandId: string; kind?: TurnEvent['kind']; limit?: number }): TurnEvent[] {
+    const limit = Math.max(1, Math.min(input.limit ?? 100, 1000));
+    const rows = input.kind
+      ? this.db.query<TurnEventRow, [string, string, number]>(
+        'SELECT * FROM flywheel_turn_events WHERE brand_id=? AND kind=? ORDER BY at DESC LIMIT ?',
+      ).all(input.brandId, input.kind, limit)
+      : this.db.query<TurnEventRow, [string, number]>(
+        'SELECT * FROM flywheel_turn_events WHERE brand_id=? ORDER BY at DESC LIMIT ?',
+      ).all(input.brandId, limit);
+    return rows.map(turnEventFromRow);
+  }
+
+  // ---- #458 slice 3: grounding traces ----
+
+  recordGroundingTrace(input: Omit<GroundingTrace, 'id'>): { trace: GroundingTrace; inserted: boolean } {
+    const existing = this.getGroundingTrace({ brandId: input.brandId, turnId: input.inboundMessageId });
+    if (existing) return { trace: existing, inserted: false };
+    const trace: GroundingTrace = { ...input, id: randomUUID() };
+    this.db.query(`INSERT INTO flywheel_grounding_traces(id,brand_id,chat_id,inbound_message_id,reply_message_id,consult_state,consult_hits,consult_truncated,knowledge_source_ids_json,fact_refs_json,lesson_ids_json,prompt_version_id,reply_hash,recorded_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      trace.id, trace.brandId, trace.chatId, trace.inboundMessageId, trace.replyMessageId ?? null,
+      trace.consultState, trace.consultHits, trace.consultTruncated ? 1 : 0,
+      JSON.stringify(trace.knowledgeSourceIds.slice(0, 32)),
+      JSON.stringify(trace.factRefs.slice(0, 64)),
+      JSON.stringify(trace.lessonIds.slice(0, 32)),
+      trace.promptVersionId ?? null, trace.replyHash, trace.recordedAt,
+    );
+    return { trace, inserted: true };
+  }
+
+  linkTraceReply(input: { brandId: string; inboundMessageId: string; replyMessageId: string }): void {
+    this.db.query('UPDATE flywheel_grounding_traces SET reply_message_id=? WHERE brand_id=? AND inbound_message_id=? AND reply_message_id IS NULL')
+      .run(input.replyMessageId, input.brandId, input.inboundMessageId);
+  }
+
+  /** Look a trace up by either the inbound id it was recorded under or the reply id linked later. */
+  getGroundingTrace(input: { brandId: string; turnId: string }): GroundingTrace | undefined {
+    const row = this.db.query<TraceRow, [string, string, string]>(
+      'SELECT * FROM flywheel_grounding_traces WHERE brand_id=? AND (inbound_message_id=? OR reply_message_id=?) LIMIT 1',
+    ).get(input.brandId, input.turnId, input.turnId);
+    return row ? traceFromRow(row) : undefined;
   }
 
   close(): void {

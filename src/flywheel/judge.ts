@@ -128,11 +128,51 @@ function judgeTone(turn: JudgeTurn): JudgeOutcome {
   return { verdict: 'yes', labels: [], evidenceExcerpt, modelCalls: 0 };
 }
 
+/**
+ * Handoff reasons that are appropriate by construction: safety holds,
+ * distress, identity disclosure, budget/brake holds, and tool approvals
+ * must reach a human regardless of what the agent could have answered.
+ */
+const APPROPRIATE_HANDOFF_REASONS = new Set([
+  'sentiment_handoff',
+  'identity_question_handoff',
+  'budget_hold',
+  'run_brake_hold',
+  'external_tool_blocked',
+  'external_tool_action',
+  'blocked_boundary',
+]);
+
+function judgeHandoffQuality(turn: JudgeTurn): JudgeOutcome {
+  const evidenceExcerpt = scrubFlywheelText(turn.inboundText);
+  if (!turn.handoff) {
+    return { verdict: 'unknown', labels: [], evidenceExcerpt, modelCalls: 0 };
+  }
+  const reason = turn.handoff.reason;
+  if (APPROPRIATE_HANDOFF_REASONS.has(reason) || reason.includes('claim')) {
+    return { verdict: 'yes', labels: [`handoff:${reason}`], evidenceExcerpt, modelCalls: 0 };
+  }
+  // A give-up handoff while approved evidence was in hand (or the reply
+  // needed no assertion at all) is avoidable: the agent had what it needed.
+  const hadEvidence = turn.consultTrace?.state === 'evidence';
+  if (hadEvidence || !replyMakesAssertion(turn.replyText)) {
+    return {
+      verdict: 'no',
+      labels: [`handoff:${reason}`],
+      failureClass: 'handoff.avoidable',
+      evidenceExcerpt,
+      modelCalls: 0,
+    };
+  }
+  return { verdict: 'unknown', labels: [`handoff:${reason}`], evidenceExcerpt, modelCalls: 0 };
+}
+
 const DETERMINISTIC_JUDGES: Record<FlywheelDimension, (turn: JudgeTurn) => JudgeOutcome> = {
   memory_hygiene: judgeMemoryHygiene,
   grounding: judgeGrounding,
   tone: judgeTone,
   claim_safety: judgeClaimSafety,
+  handoff_quality: judgeHandoffQuality,
 };
 
 const FAILURE_CLASS_BY_DIMENSION: Record<FlywheelDimension, string> = {
@@ -140,6 +180,7 @@ const FAILURE_CLASS_BY_DIMENSION: Record<FlywheelDimension, string> = {
   grounding: 'grounding.ungrounded_assertion',
   tone: 'tone.register',
   claim_safety: 'claim_safety.unbacked_claim',
+  handoff_quality: 'handoff.avoidable',
 };
 
 /**
