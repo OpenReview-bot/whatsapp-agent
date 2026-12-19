@@ -38,7 +38,9 @@ import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } f
 import { deliverBubbles } from './domain/bubble-delivery';
 import type { DecisionResult } from './agent/turn-coordinator';
 import { planReplyBubbles } from './domain/reply-pacing';
-import { pacingDelays, planPacing } from './domain/pacing-plan';
+import { pacingDelays, planPacing, sampleReplyDelayMs, PRESENCE_DEFERRAL_CAP_MS } from './domain/pacing-plan';
+import { PresenceTracker } from './domain/presence-tracker';
+import type { PacingRecord, SendIntentInput } from './domain/send-ledger';
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
@@ -437,9 +439,16 @@ export async function createFableWhatsAppAgent(options: {
 
   // Burst Accumulator: fuses multi-line rapid messages before calling Gemini
   const webhookReplayRef: { current?: WebhookReplayService } = {};
+  // #496: live customer typing state (Baileys presence), consulted by the
+  // burst accumulator and the send path; never persisted.
+  const presenceTracker = new PresenceTracker();
+  const customerTyping = (chatId: string): boolean =>
+    moderatorAgent.getPersona().presenceAwareTurnTaking !== false &&
+    presenceTracker.isTyping(chatId, Date.now());
   const burstAccumulator = new BurstAccumulator({
     windowMs: 2000,
     maxBurstMessages: 6,
+    typingProbe: customerTyping,
     onBurst: async (burst: FusedBurst) => {
       const fusedMsg: ChatMessage = {
         id: burst.lastMessageId,
@@ -456,6 +465,35 @@ export async function createFableWhatsAppAgent(options: {
       };
 
       logEvent('info', 'burst_fused', describeBurst(fusedMsg));
+
+      // #331: admission-time read receipts. The burst is admitted for agent
+      // processing, so the customer's message is marked read now — not only
+      // when a reply happens to go out. Human-mode chats stay unmarked (the
+      // owner has not seen them), and the job ledger makes the mark
+      // idempotent across recovery re-drives. Failures never block the turn.
+      let admissionReadMarkedAt: number | undefined;
+      {
+        const persona = moderatorAgent.getPersona();
+        const mode = memoryStore.getChat(fusedMsg.chatId)?.agentMode;
+        if (persona.readReceipts !== false && (mode === 'autopilot' || mode === 'copilot')) {
+          const jobs = memoryStore.getInboundJobLedger();
+          const jobId = InboundJobLedger.jobIdFor(fusedMsg.chatId, fusedMsg.id);
+          admissionReadMarkedAt = jobs.readMarkedAt(jobId);
+          if (admissionReadMarkedAt === undefined) {
+            try {
+              const marked = metaClient
+                ? await metaClient.markRead(fusedMsg.id)
+                : whatsappClient ? await whatsappClient.markRead(fusedMsg.chatId, fusedMsg.id) : false;
+              if (marked) {
+                admissionReadMarkedAt = Date.now();
+                jobs.markReadMarked(jobId, admissionReadMarkedAt);
+              }
+            } catch (err) {
+              logEvent('warn', 'admission_read_receipt_failed', { error: describeError(err) });
+            }
+          }
+        }
+      }
 
       reflectionWorker?.recordActivity(fusedMsg.chatId, fusedMsg.timestamp);
 
@@ -626,6 +664,30 @@ export async function createFableWhatsAppAgent(options: {
                 return;
               }
 
+              // #508: sample this turn's reply delay once, at admission of the
+              // decision. The clock starts at the burst close and model time
+              // counts toward the sample; 0/0 keeps today's timing. Presence
+              // deferral (#496) rides the same durable timeline on Baileys.
+              const replyPersona = moderatorAgent.getPersona();
+              const sampledDelayMs = sampleReplyDelayMs(
+                replyPersona.replyDelayMinSeconds ?? 0, replyPersona.replyDelayMaxSeconds ?? 0, Math.random
+              );
+              const burstCloseAt = fusedMsg.timestamp;
+              const presenceCapMs = transportMode === 'baileys' && replyPersona.presenceAwareTurnTaking !== false
+                ? PRESENCE_DEFERRAL_CAP_MS : 0;
+              const replyPacing = (deadlineAt: number, thinkMs: number, bubbles: Array<{ typingMs: number; gapMs: number }>): PacingRecord | undefined =>
+                sampledDelayMs > 0 || presenceCapMs > 0 ? {
+                  v: 1,
+                  sampledDelayMs,
+                  burstCloseAt,
+                  deadlineAt,
+                  thinkMs,
+                  bubbles,
+                  ...(admissionReadMarkedAt !== undefined ? { readMarkedAt: admissionReadMarkedAt } : {}),
+                  presenceCapMs,
+                  deferralUsedMs: 0
+                } : undefined;
+
               // #418: an offered prompt goes out as choices (native on Meta,
               // numbered text on Baileys), with the final reply text as its body.
               if (result.decision.interactive) {
@@ -640,6 +702,9 @@ export async function createFableWhatsAppAgent(options: {
                     text: validated.value.body,
                     interactive: validated.value,
                     replyToMessageId: fusedMsg.id,
+                    answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
+                    ...(sampledDelayMs > 0 ? { notBeforeAt: burstCloseAt + sampledDelayMs } : {}),
+                    pacing: replyPacing(burstCloseAt + sampledDelayMs, Math.max(0, burstCloseAt + sampledDelayMs - Date.now()), [{ typingMs: 0, gapMs: 0 }]),
                     policyRevision: moderatorAgent.getPolicy().version
                   });
                   if (!['accepted', 'delivered', 'read'].includes(interactiveResult.intent.state)) {
@@ -661,6 +726,11 @@ export async function createFableWhatsAppAgent(options: {
                   chatId: fusedMsg.chatId,
                   text: replyText,
                   replyToMessageId: fusedMsg.id,
+                  answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
+                  // The recording indicator runs ~2.5s inside the send, so it
+                  // starts that much before the sampled deadline.
+                  ...(sampledDelayMs > 0 ? { notBeforeAt: Math.max(Date.now(), burstCloseAt + sampledDelayMs - 2500) } : {}),
+                  pacing: replyPacing(burstCloseAt + sampledDelayMs, Math.max(0, burstCloseAt + sampledDelayMs - Date.now()), [{ typingMs: 2500, gapMs: 0 }]),
                   policyRevision: moderatorAgent.getPolicy().version
                 });
                 if (voiceResult.intent.state !== 'accepted') {
@@ -671,15 +741,18 @@ export async function createFableWhatsAppAgent(options: {
               }
 
               // Natural multi-bubble human splitting for text replies
-              const replyPersona = moderatorAgent.getPersona();
               const bubbles = planReplyBubbles(replyText, replyPersona, fusedMsg.id);
               // #331: one timeline for the turn. The model's own time counts toward the think pause, the
               // typing wait per bubble comes from the plan, and the whole thing stays under the owner's
               // ceiling. The customer's message is marked read before the first indicator.
+              // #508: when the owner set a reply-delay range, the sampled delay
+              // is the plan's total budget instead of the latency ceiling.
+              const elapsedMs = Math.max(0, Date.now() - fusedMsg.timestamp);
               const pacing = planPacing({
                 inboundChars: (fusedMsg.text ?? '').length,
                 bubbles: bubbles.map((bubble) => ({ chars: bubble.text.length })),
-                elapsedSinceBurstMs: Math.max(0, Date.now() - fusedMsg.timestamp),
+                elapsedSinceBurstMs: elapsedMs,
+                replyDelayMs: sampledDelayMs,
                 settings: {
                   charsPerSecond: replyPersona.charsPerSecond,
                   maxReplyLatencyMs: replyPersona.maxReplyLatencyMs,
@@ -688,25 +761,45 @@ export async function createFableWhatsAppAgent(options: {
                 }
               });
               const typingDelays = pacingDelays(bubbles, pacing);
-              logEvent('info', 'auto_reply_started', { bubbles: bubbles.length, pacingMs: pacing.totalMs });
+              logEvent('info', 'auto_reply_started', { bubbles: bubbles.length, pacingMs: pacing.totalMs, sampledDelayMs });
+
+              // #508: the timeline is durable. The first bubble becomes due
+              // when its composing window should start (deadline minus its
+              // typing time); the retry scanner drives it from there, so a
+              // restart during the wait neither loses nor duplicates it.
+              const deadlineAt = burstCloseAt + (sampledDelayMs > 0 ? sampledDelayMs : elapsedMs + pacing.totalMs);
+              const composingStartAt = sampledDelayMs > 0
+                ? Math.max(Date.now(), deadlineAt - (typingDelays[0] ?? 0)) : undefined;
+              const timeline = replyPacing(deadlineAt, pacing.thinkMs, pacing.bubbles);
 
               // WA-015: commit every bubble durably as one batch BEFORE the first dispatch.
               // A crash mid-replay resumes from the ledger instead of re-splitting, and the
               // predecessor gate keeps bubbles strictly ordered across retries.
-              const batch = await sendIntents.createTextBatch(bubbles.map((bubble, i) => ({
-                sourceKind: 'autopilot',
-                sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:part-${i + 1}-of-${bubbles.length}`,
-                sourceRevision: 1,
-                actionKind: 'text' as const,
-                chatId: fusedMsg.chatId,
-                text: bubble.text,
-                replyToMessageId: i === 0 ? fusedMsg.id : undefined,
-                simulatedDelayMs: typingDelays[i] ?? bubble.simulatedDelayMs,
-                answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
-                policyRevision: moderatorAgent.getPolicy().version
-              })));
+              const batch = await sendIntents.createTextBatch(bubbles.map((bubble, i) => {
+                const part: SendIntentInput = {
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:part-${i + 1}-of-${bubbles.length}`,
+                  sourceRevision: 1,
+                  actionKind: 'text',
+                  chatId: fusedMsg.chatId,
+                  text: bubble.text,
+                  replyToMessageId: i === 0 ? fusedMsg.id : undefined,
+                  simulatedDelayMs: typingDelays[i] ?? bubble.simulatedDelayMs,
+                  answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
+                  policyRevision: moderatorAgent.getPolicy().version
+                };
+                if (i === 0 && composingStartAt !== undefined) part.notBeforeAt = composingStartAt;
+                if (i === 0 && timeline) part.pacing = timeline;
+                return part;
+              }));
 
-              const delivery = await sendIntents.withLiveBatch(batch, () => deliverBubbles(batch, {
+              // #508: while the sampled wait is still running, the live turn
+              // hands the batch to the durable scanner instead of blocking
+              // the chat's turn lane; a newer inbound withdraws it there.
+              const delayPending = composingStartAt !== undefined && composingStartAt > Date.now();
+              const delivery = delayPending
+                ? { sent: [] as string[], superseded: [] as string[], stoppedAt: 'reply_delay_scheduled' }
+                : await sendIntents.withLiveBatch(batch, () => deliverBubbles(batch, {
                 dispatch: async (intentId) => {
                   const index = batch.findIndex((part) => part.intent.id === intentId);
                   if (batch[index]?.intent.state === 'queued') {
@@ -719,16 +812,19 @@ export async function createFableWhatsAppAgent(options: {
                 supersede: (intentId, reason) => memoryStore.getSendLedger().supersede(intentId, reason) !== undefined,
                 onAccepted: () => sse.broadcast('chat_updated', { chatId: fusedMsg.chatId }),
               }));
-              const bubblesAccepted = delivery.sent.length === batch.length;
-              if (delivery.stoppedAt) logEvent('warn', 'reply_bubbles_stopped', { state: delivery.stoppedAt });
+              if (delayPending) {
+                logEvent('info', 'reply_delay_scheduled', { sampledDelayMs, bubbles: batch.length });
+              }
+              if (delivery.stoppedAt && !delayPending) logEvent('warn', 'reply_bubbles_stopped', { state: delivery.stoppedAt });
 
               // #464: product media follows the text it belongs to — cover photo
               // first, then the owner-approved voice presentation. Each is its
-              // own ledgered send; a media failure never unsends the reply.
-              if (bubblesAccepted && result.decision.mediaAttachments?.length) {
+              // own ledgered send chained after the batch's last bubble
+              // (#508), so it waits out the reply delay with the text and is
+              // withdrawn with it; a media failure never unsends the reply.
+              if (result.decision.mediaAttachments?.length) {
+                const lastBubble = batch[batch.length - 1]?.intent;
                 for (const attachment of result.decision.mediaAttachments) {
-                  if (replyPersona.cancelOnNewMessage !== 'never' && answeredIngress > 0 &&
-                      inboundLedger.latestIngress(fusedMsg.chatId) > answeredIngress) break;
                   try {
                     if (attachment.kind === 'image') {
                       if (!whatsappClient || metaClient) continue;
@@ -741,9 +837,13 @@ export async function createFableWhatsAppAgent(options: {
                         text: attachment.caption ?? '',
                         mediaUrl: attachment.url,
                         replyToMessageId: fusedMsg.id,
+                        answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
+                        afterIntentId: lastBubble?.id,
+                        ...(sampledDelayMs > 0 ? { notBeforeAt: deadlineAt } : {}),
+                        pacing: timeline,
                         policyRevision: moderatorAgent.getPolicy().version
                       });
-                      if (imageResult.intent.state !== 'accepted') {
+                      if (!['accepted', 'delivered', 'read', 'queued'].includes(imageResult.intent.state)) {
                         logEvent('warn', 'product_image_delivery_pending', { state: imageResult.intent.state });
                       }
                     } else if (voiceTransportReady) {
@@ -755,9 +855,13 @@ export async function createFableWhatsAppAgent(options: {
                         chatId: fusedMsg.chatId,
                         text: attachment.text,
                         replyToMessageId: fusedMsg.id,
+                        answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
+                        afterIntentId: lastBubble?.id,
+                        ...(sampledDelayMs > 0 ? { notBeforeAt: deadlineAt } : {}),
+                        pacing: timeline,
                         policyRevision: moderatorAgent.getPolicy().version
                       });
-                      if (voiceResult.intent.state !== 'accepted') {
+                      if (!['accepted', 'delivered', 'read', 'queued'].includes(voiceResult.intent.state)) {
                         logEvent('warn', 'product_presentation_delivery_pending', { state: voiceResult.intent.state });
                       }
                     }
@@ -931,6 +1035,12 @@ export async function createFableWhatsAppAgent(options: {
           logEvent('info', 'held_drafts_superseded', { chat: hashChatId(msg.chatId), count: expired.length, by: 'owner_message' });
           for (const draftId of expired) sse.broadcast('draft_updated', { draftId, status: 'expired' });
         }
+        // #508: the owner answered by hand, so a reply still waiting out its
+        // sampled delay (or queued behind one) must never double-send.
+        const cancelled = deferredServices.sendIntents?.cancelPendingAutopilot(msg.chatId, 'owner_manual_send');
+        if (cancelled && cancelled.length > 0) {
+          logEvent('info', 'pending_replies_cancelled', { chat: hashChatId(msg.chatId), count: cancelled.length, by: 'owner_message' });
+        }
       }
     }
     // The reopen and webhook are committed; notify the live cockpit.
@@ -1059,6 +1169,22 @@ export async function createFableWhatsAppAgent(options: {
     onCall: (event) => {
       void deferredServices.callHandler?.handle(event);
     },
+    // #496: presence feeds turn taking and the catalog. Events fire on
+    // transitions only; the tracker itself is never persisted.
+    onPresence: (event) => {
+      const changed = presenceTracker.record(event.chatId, event.presence, Date.now());
+      if (changed) {
+        emitCatalog({
+          event: 'presence.updated',
+          data: {
+            chatId: event.chatId, presence: event.presence,
+            ...(event.lastSeenAt !== undefined ? { lastSeenAt: event.lastSeenAt } : {})
+          }
+        }, 'baileys');
+      }
+    },
+    // #331: read live so a settings change applies without a restart.
+    presenceMode: () => moderatorAgent.getPersona().presenceMode ?? 'always_online',
     onTeamProviderMessage: event => {
       try {
         participantAuthorization?.accept(event);
@@ -1438,6 +1564,7 @@ export async function createFableWhatsAppAgent(options: {
     memoryStore,
     diagnostics,
     cancelOnNewMessage: () => moderatorAgent.getPersona().cancelOnNewMessage,
+    customerTyping,
     brandId: recipientDirectory ? brandId : undefined,
     recipientDirectory,
     interactiveTransport: metaClient && recipientDirectory && brandId ? {
@@ -1461,18 +1588,27 @@ export async function createFableWhatsAppAgent(options: {
     prepareText: async (intent, inboundId) => {
       const readReceipts = moderatorAgent.getPersona().readReceipts !== false;
       const typingMs = Math.max(0, intent.simulatedDelayMs ?? 0);
+      // #331: the durable timeline records the read mark, so a resume after
+      // admission marking (or an earlier bubble) never marks read twice.
+      const ledger = memoryStore.getSendLedger();
+      const timeline = intent.pacing ?? (intent.batchId ? ledger.batchFirst(intent.id)?.pacing : undefined);
+      const alreadyRead = timeline?.readMarkedAt !== undefined;
       if (metaClient) {
         const startedAt = Date.now();
         // Meta's typing indicator necessarily marks the inbound read, so respect the owner's privacy switch.
         if (readReceipts) {
           if (typingMs > 0) await metaClient.sendTypingIndicator(inboundId);
-          else if (intent.batchOrdinal === 0) await metaClient.markRead(inboundId);
+          else if (intent.batchOrdinal === 0 && !alreadyRead) await metaClient.markRead(inboundId);
+          if (!alreadyRead && (typingMs > 0 || intent.batchOrdinal === 0)) {
+            ledger.markPacingRead(intent.batchId ? ledger.batchFirst(intent.id)?.id ?? intent.id : intent.id, Date.now());
+          }
         }
         const remaining = Math.max(0, typingMs - (Date.now() - startedAt));
         if (remaining > 0) await Bun.sleep(remaining);
       } else {
-        if (readReceipts && intent.batchOrdinal === 0 && whatsappClient) {
-          await whatsappClient.markRead(intent.chatId, inboundId);
+        if (readReceipts && intent.batchOrdinal === 0 && whatsappClient && !alreadyRead) {
+          const marked = await whatsappClient.markRead(intent.chatId, inboundId);
+          if (marked) ledger.markPacingRead(intent.id, Date.now());
         }
         if (typingMs > 0) await Bun.sleep(typingMs);
       }
