@@ -54,7 +54,7 @@ export const EVENT_CATALOG = [
   {
     name: 'message.sent', version: 1, sources: ['crm', 'baileys', 'meta-cloud'],
     description: 'An outbound message was dispatched through the send ledger.',
-    fields: [chat, { name: 'text', type: 'string' }, { name: 'status', type: 'string' }, { name: 'messageId', type: 'string' }],
+    fields: [chat, { name: 'text', type: 'string' }, { name: 'status', type: 'string' }, { name: 'messageId', type: 'string' }, { name: 'sourceKind', type: 'string' }, { name: 'sourceId', type: 'string' }],
     sample: { chatId: '201001234567@s.whatsapp.net', text: 'Thanks for reaching out', status: 'sent' },
   },
   {
@@ -429,6 +429,30 @@ export function buildCatalogEnvelope(
 export interface CatalogEmission {
   event: CatalogEventName;
   data: Record<string, unknown>;
+}
+
+/**
+ * #504: one accepted send-ledger dispatch as a catalog emission. Origin
+ * fields (`sourceKind`/`sourceId`) let integrators — the Chatwoot mirror
+ * above all — tell their own sends apart from everyone else's, which is
+ * what makes bridge loop prevention possible without guessing.
+ */
+export function mapMessageSent(input: {
+  chatId: string;
+  text: string;
+  status: string;
+  messageId?: string;
+  sourceKind: string;
+  sourceId: string;
+}): CatalogEmission {
+  return {
+    event: 'message.sent',
+    data: {
+      chatId: input.chatId, text: input.text, status: input.status,
+      ...(input.messageId ? { messageId: input.messageId } : {}),
+      sourceKind: input.sourceKind, sourceId: input.sourceId,
+    },
+  };
 }
 
 // --- Baileys mappers -----------------------------------------------------

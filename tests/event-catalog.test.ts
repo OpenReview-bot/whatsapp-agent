@@ -333,7 +333,9 @@ describe('#492 transport event catalog', () => {
       expect(deliveries[0]?.payload?.source).toBe('baileys');
       expect(deliveries[0]?.payload?.promptMessageId).toBe('wamid.numbered');
       await tick();
-      expect(seen).toEqual(['interactive.prompt_sent']);
+      // #504: acceptance also emits the uniform `message.sent` dispatch
+      // event; the endpoint above stays filtered to prompt_sent only.
+      expect(seen).toEqual(['interactive.prompt_sent', 'message.sent']);
     } finally {
       store.close();
     }
