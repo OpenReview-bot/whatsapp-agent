@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { ChatMessage, QuotedMessageInfo } from './types';
 import { isInteractiveSelection } from './interactive-message';
 import { isRecord, isStringArray, readChoice, sqliteTransaction, readSqliteRow, readSqliteText, readSqliteNumber, readNullableSqliteNumber, readNullableSqliteText } from './sqlite-values';
-import { runMigrations } from '../persistence/sqlite/migrations';
+import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
 import {
   classifyFailure,
   INBOUND_JOB_RETRY_LADDER_MS,
@@ -236,7 +236,9 @@ export class InboundJobLedger {
         CREATE INDEX idx_inbound_jobs_chat_ingress ON inbound_jobs(chat_id, ingress_sequence);
         CREATE TABLE inbound_job_clock (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), value INTEGER NOT NULL);
         INSERT INTO inbound_job_clock (singleton, value) SELECT 1, coalesce(max(ingress_sequence), 0) FROM inbound_jobs;
-      `) }
+      `) },
+      { version: 3, name: 'admission_read_marking', up: () =>
+        addColumnIfMissing(this.db, 'inbound_jobs', 'read_marked_at', 'read_marked_at INTEGER') }
     ]);
   }
 
@@ -316,6 +318,23 @@ export class InboundJobLedger {
     );
     return messageIds.reduce((latest, id) => Math.max(latest,
       query.get(chatId, InboundJobLedger.jobIdFor(chatId, id))?.ingress_sequence ?? 0), 0);
+  }
+
+  /**
+   * #331: admission-time read receipts. The mark is recorded on the job so a
+   * recovery re-drive of the same message never marks it read twice; the
+   * first instant wins.
+   */
+  markReadMarked(jobId: string, atMs: number): void {
+    this.db.query('UPDATE inbound_jobs SET read_marked_at=? WHERE id=? AND read_marked_at IS NULL')
+      .run(atMs, jobId);
+  }
+
+  readMarkedAt(jobId: string): number | undefined {
+    const row = this.db.query<{ read_marked_at: number | null }, [string]>(
+      'SELECT read_marked_at FROM inbound_jobs WHERE id=?'
+    ).get(jobId);
+    return row?.read_marked_at ?? undefined;
   }
 
   /** Stable job identity for an inbound event: one job per message, ever. */

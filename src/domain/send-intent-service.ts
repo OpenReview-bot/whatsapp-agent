@@ -156,6 +156,8 @@ export class SendIntentService {
     publish?: (event: 'new_message' | 'send_intent' | 'message_reaction', data: unknown) => void;
     outboundLimits?: OutboundLimits;
     cancelOnNewMessage?: () => 'remaining_bubbles' | 'never' | undefined;
+    /** #496: live customer-typing probe (Baileys presence); absent on transports without presence. */
+    customerTyping?: (chatId: string) => boolean;
   }) {
     this.limits = options.outboundLimits ?? outboundLimitsFromEnv();
     this.maxAttempts = Math.max(1, Math.min(10, options.maxAttempts ?? 3));
@@ -463,7 +465,39 @@ export class SendIntentService {
     return intent.answeredIngress !== undefined && jobs.latestIngress(intent.chatId) > intent.answeredIngress;
   }
 
+  /**
+   * #508: a reply still waiting out its sampled delay has not started
+   * composing, so #332's "the first bubble is never withdrawn" does not
+   * protect it yet: a newer inbound message withdraws it and the new turn
+   * re-plans (and re-samples) with both messages in view. Once the reply is
+   * due and composing begins, the #332 rule takes over.
+   */
+  private pendingReplyWithdrawable(intent: SendIntent, now: number): boolean {
+    if (intent.sourceKind !== 'autopilot' || intent.answeredIngress === undefined ||
+        this.options.cancelOnNewMessage?.() === 'never') return false;
+    if (intent.nextAttemptAt <= now) return false;
+    const jobs = this.options.memoryStore.getInboundJobLedger();
+    return jobs.latestIngress(intent.chatId) > intent.answeredIngress;
+  }
+
+  /**
+   * #508: the owner answered the chat by hand, so queued autopilot replies
+   * for it are stale. Claimed intents are already on the wire and stay.
+   */
+  cancelPendingAutopilot(chatId: string, reason: string, now = Date.now()): SendIntent[] {
+    const superseded = this.options.memoryStore.getSendLedger()
+      .supersedeQueuedAutopilotForChat(chatId, reason, now);
+    for (const intent of superseded) this.notify(intent);
+    return superseded;
+  }
+
   async dispatch(id: string, now = Date.now()): Promise<SendResult> {
+    const dispatchStartedReal = Date.now();
+    // One clock for the whole dispatch: the caller's `now` advanced by the
+    // real time spent preparing and sending. Production passes the real
+    // clock, so this is the real time; pinned-clock tests stay consistent
+    // across claim, fence, and acceptance.
+    const clockNow = () => now + Math.max(0, Date.now() - dispatchStartedReal);
     const ledger = this.options.memoryStore.getSendLedger();
     const current = ledger.getIntent(id);
     if (!current) throw new Error('Send intent does not exist');
@@ -493,6 +527,26 @@ export class SendIntentService {
       }
     }
 
+    // #508: a reply still waiting out its delay is withdrawn when the
+    // customer writes again; the new turn re-plans with both messages.
+    if (this.pendingReplyWithdrawable(current, now)) {
+      const stopped = ledger.supersede(id, 'superseded_by_newer_inbound', now);
+      if (stopped) this.notify(stopped);
+      return this.result(stopped ?? this.requireIntent(id));
+    }
+
+    // #464/#508: chained media follows its text. It waits while the text is
+    // in flight and is withdrawn with it, never arriving on its own.
+    if (current.afterIntentId) {
+      const anchor = ledger.getIntent(current.afterIntentId);
+      if (!anchor || anchor.state === 'superseded' || anchor.state === 'failed') {
+        const stopped = ledger.supersede(id, 'predecessor_not_sent', now);
+        if (stopped) this.notify(stopped);
+        return this.result(stopped ?? this.requireIntent(id));
+      }
+      if (!SENT_RESULT_STATES.has(anchor.state)) return this.result(current);
+    }
+
     if (current.actionKind !== 'template' && current.sourceKind === 'autopilot' && this.options.memoryStore.getChat(current.chatId)?.agentMode !== 'autopilot') {
       const stopped = ledger.failQueued(id, 'chat_mode_revoked', now);
       if (stopped) this.notify(stopped);
@@ -503,6 +557,21 @@ export class SendIntentService {
       const stopped = ledger.failQueued(id, refusal, now);
       if (stopped) this.notify(stopped);
       return this.result(stopped ?? this.requireIntent(id));
+    }
+    // #496: hold composition while the customer is typing. The deferral may
+    // spend the sampled budget first and extend past the deadline by at most
+    // the persisted cap, so a stuck presence can never stall the reply; the
+    // spent deferral is durable, so the bound holds across restarts.
+    const pacing = current.pacing ??
+      (current.batchId ? ledger.batchFirst(current.id)?.pacing : undefined);
+    if (pacing && pacing.presenceCapMs > 0 && current.nextAttemptAt <= now &&
+        now < pacing.deadlineAt + pacing.presenceCapMs && this.options.customerTyping?.(current.chatId)) {
+      const until = Math.min(now + 1_000, pacing.deadlineAt + pacing.presenceCapMs);
+      const deferred = ledger.deferQueued(id, until, pacing.deferralUsedMs + (until - now), now);
+      if (deferred) {
+        this.notify(deferred);
+        return this.result(deferred);
+      }
     }
     const claimed = ledger.claim(id, this.workerId, now, this.claimLeaseMs);
     if (!claimed) return this.result(this.requireIntent(id));
@@ -518,7 +587,7 @@ export class SendIntentService {
         }
         const audio = await this.options.prepareVoice(intent.text, intent.chatId);
         const destination = this.destinationFor(intent);
-        if (!this.fenceNetworkStart(intent.id, attempt.id)) {
+        if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) {
           return this.result(this.requireIntent(intent.id));
         }
         this.observeStage(intent, 'sending', 'ok');
@@ -533,7 +602,7 @@ export class SendIntentService {
         }
         const prepared = await this.options.prepareImage(intent.mediaUrl, intent.chatId);
         const destination = this.destinationFor(intent);
-        if (!this.fenceNetworkStart(intent.id, attempt.id)) {
+        if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) {
           return this.result(this.requireIntent(intent.id));
         }
         this.observeStage(intent, 'sending', 'ok');
@@ -548,14 +617,14 @@ export class SendIntentService {
         const bytes = decodeStickerBase64(intent.stickerBase64);
         if (!bytes || !this.options.sendSticker) throw new Error('Sticker adapter or payload unavailable');
         const destination = this.destinationFor(intent);
-        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) return this.result(this.requireIntent(intent.id));
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendSticker(destination, bytes, { replyToMessageId: intent.replyToMessageId });
       } else if (intent.actionKind === 'reaction') {
         if (!this.options.sendReaction || !intent.replyToMessageId) throw new Error('Reaction adapter or target unavailable');
         const destination = this.destinationFor(intent);
-        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) return this.result(this.requireIntent(intent.id));
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendReaction(destination, intent.replyToMessageId, intent.text);
@@ -567,7 +636,7 @@ export class SendIntentService {
           return this.result(failed ?? this.requireIntent(intent.id));
         }
         const destination = this.destinationFor(intent);
-        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) return this.result(this.requireIntent(intent.id));
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await transport.send(destination, intent.interactive);
@@ -575,7 +644,7 @@ export class SendIntentService {
         const policy = await this.verifyTemplate(intent, Date.now());
         const destination = this.destinationFor(intent);
         if (!this.options.sendTemplate || !intent.template) throw new Error('Template adapter unavailable');
-        if (!this.fenceNetworkStart(intent.id, attempt.id)) {
+        if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) {
           return this.result(this.requireIntent(intent.id));
         }
         this.observeStage(intent, 'sending', 'ok');
@@ -603,7 +672,7 @@ export class SendIntentService {
           return this.result(stopped ?? this.requireIntent(intent.id));
         }
         const destination = intent.sourceKind === 'team' ? intent.chatId : this.destinationFor(intent);
-        if (!this.fenceNetworkStart(intent.id, attempt.id)) {
+        if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) {
           return this.result(this.requireIntent(intent.id));
         }
         if (intent.sourceKind !== 'team') this.observeStage(intent, 'sending', 'ok');
@@ -616,9 +685,34 @@ export class SendIntentService {
         });
       }
       if (!sent.messageId) throw new Error('Transport acceptance did not include a native message ID');
-      const accepted = ledger.accepted(intent.id, attempt.id, sent.messageId);
+      // Acceptance time on the dispatch clock: the caller's `now` plus the
+      // real time this dispatch spent preparing and sending, so pinned-clock
+      // tests and production agree on what "actual latency" means.
+      const acceptedAt = clockNow();
+      const accepted = ledger.accepted(intent.id, attempt.id, sent.messageId, acceptedAt);
       if (!accepted) throw new Error('Send attempt state changed before acceptance could be persisted');
       this.observeStage(accepted, 'accepted', 'ok');
+      // #508/#331: close the durable timeline — measure the first bubble's
+      // receipt-to-send latency against its sample, and make the persisted
+      // inter-bubble gap the successor's due instant. The timeline lives on
+      // the batch's first intent; later bubbles read it from there.
+      const timeline = accepted.pacing ??
+        (accepted.batchId ? ledger.batchFirst(accepted.id)?.pacing : undefined);
+      if (timeline) {
+        if (accepted.batchOrdinal === undefined || accepted.batchOrdinal === 0) {
+          ledger.recordPacingActual(accepted.id, acceptedAt - timeline.burstCloseAt);
+          if (timeline.sampledDelayMs > 0) {
+            logEvent('info', 'reply_delay_measured', {
+              sampledMs: timeline.sampledDelayMs,
+              actualMs: Math.max(0, acceptedAt - timeline.burstCloseAt),
+              deferralUsedMs: timeline.deferralUsedMs
+            });
+          }
+        }
+        const gapMs = accepted.batchOrdinal === undefined
+          ? 0 : timeline.bubbles[accepted.batchOrdinal]?.gapMs ?? 0;
+        if (gapMs > 0) ledger.scheduleBatchSuccessor(accepted.id, acceptedAt + gapMs, acceptedAt);
+      }
       // #492: an accepted interactive prompt (native or numbered fallback)
       // is a catalog lifecycle event, emitted once at acceptance.
       if (accepted.actionKind === 'interactive' && accepted.interactive) {
