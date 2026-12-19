@@ -153,3 +153,14 @@ p.bb-muted { max-inline-size:38ch; }
   .bb-page .bb-editor { padding:16px; }
   .bb-page .bb-empty { padding:16px; }
 }
+
+/* #464 catalog sync dashboard: thumbnails, customer preview, order timeline */
+.cs-thumb { inline-size:48px; block-size:48px; object-fit:cover; border-radius:6px; border:1px solid var(--border-subtle); }
+.cs-thumb-empty { display:inline-flex; align-items:center; justify-content:center; background:var(--bg-subtle); color:var(--text-muted); }
+.cs-preview { display:flex; flex-direction:column; gap:6px; align-items:flex-start; padding:16px; border:1px solid var(--border-subtle); border-radius:8px; background:var(--bg-surface); max-inline-size:420px; }
+.cs-preview-img { inline-size:100%; max-block-size:240px; object-fit:cover; border-radius:6px; }
+.cs-steps { display:flex; flex-wrap:wrap; gap:6px; list-style:none; padding:0; margin:8px 0; }
+.cs-steps li { padding:4px 10px; border:1px solid var(--border-subtle); border-radius:999px; font-size:12px; color:var(--text-muted); background:var(--bg-subtle); }
+.cs-steps li[data-state=done] { background:var(--agent-bubble-bg); color:var(--agent-bubble-text); border-color:var(--agent-bubble-border); }
+.cs-timeline { list-style:none; padding:0; margin:8px 0; display:flex; flex-direction:column; gap:4px; font-size:13px; }
+.cs-timeline li { padding-inline-start:12px; border-inline-start:2px solid var(--border-subtle); }
