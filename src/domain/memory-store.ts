@@ -38,6 +38,7 @@ import type {
 , DecisionRuleTrace } from './types';
 import type { AssignConversationResult, SetConversationStatusResult } from './db';
 import { DATA_DIRECTORIES, DATA_FILES } from '../persistence/sqlite/data-files';
+import type { MessageContextResult, MessageSearchFilters, MessageSearchPage } from './message-search';
 
 export interface MemoryStoreOptions {
   dataDir?: string;
@@ -119,6 +120,24 @@ export class MemoryStore {
 
   getMessage(chatId: string, messageId: string): ChatMessage | undefined {
     return this.sqlite.getMessage(chatId, messageId);
+  }
+
+  /** #578: cross-chat message search with filters and keyset cursors. Read-only. */
+  searchMessages(filters: MessageSearchFilters = {}): MessageSearchPage {
+    return this.sqlite.searchMessages(filters);
+  }
+
+  /** #578: message-anchored context window by message id. Read-only. */
+  getMessageContext(
+    messageId: string,
+    options: { chatId?: string; before?: number; after?: number } = {},
+  ): MessageContextResult {
+    return this.sqlite.getMessageContext(messageId, options);
+  }
+
+  /** #578: rebuilds the message search index from stored messages. */
+  rebuildMessageSearchIndex(): number {
+    return this.sqlite.rebuildMessageSearchIndex();
   }
 
   saveFold(fold: ConversationFold): void {

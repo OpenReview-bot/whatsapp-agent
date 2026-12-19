@@ -24,6 +24,21 @@ import { CrmStore } from '../crm/crm-store';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
 import { CallLogStore } from './call-log-store';
 import { scrubCredentials } from './learning-memory';
+import {
+  buildFtsMatch,
+  clampContextCount,
+  decodeSearchCursor,
+  encodeSearchCursor,
+  MessageSearchError,
+  messageSearchBody,
+  normalizeSearchFilters,
+  resolveMessageAnchor,
+  shapeMessageHit,
+  type MessageContextResult,
+  type MessageSearchFilters,
+  type MessageSearchPage,
+  type ResolvedMessageRow,
+} from './message-search';
 import { validateReadOnlySql } from './sql-guardrail';
 import {
   buildChatExcerpt,
@@ -681,7 +696,102 @@ export class SqliteStore {
         db.run(`CREATE INDEX IF NOT EXISTS idx_chats_unread_activity ON chats(unread_count DESC, COALESCE(last_timestamp, 0) DESC, id);`);
         db.run(`CREATE INDEX IF NOT EXISTS idx_chats_group_activity ON chats(is_group, COALESCE(last_timestamp, 0) DESC, id);`);
       } },
+      // #578: cross-chat message search. The FTS5 index holds Arabic-normalized
+      // surface tokens plus stems (messageSearchBody), keyed by messages.rowid;
+      // chat_id rides along unindexed so data-subject erasure can address rows
+      // by contact. The delete trigger keeps the index in step with every
+      // message deletion path (clear, delete chat, erasure, reset).
+      { version: 11, name: 'message_search_index', up: (db) => {
+        db.run(`CREATE VIRTUAL TABLE IF NOT EXISTS message_search_fts USING fts5(body, chat_id UNINDEXED, tokenize='unicode61');`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_messages_time_id ON messages(timestamp DESC, id DESC);`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_messages_sender_time ON messages(sender, timestamp DESC, id DESC);`);
+        db.run(`
+          CREATE TRIGGER IF NOT EXISTS messages_search_fts_ad AFTER DELETE ON messages BEGIN
+            DELETE FROM message_search_fts WHERE rowid = old.rowid;
+          END;
+        `);
+        // Clear first so a replayed migration (schema_migrations rolled back
+        // with the index table left behind) refills instead of colliding on
+        // FTS rowids. db.run, not prepare: an unfinalized prepared statement
+        // keeps the file locked past close() in bun:sqlite (FL-091).
+        db.run('DELETE FROM message_search_fts;');
+        const rows = db.query<{ rowid: number; chat_id: string; text: string; transcription: string | null }, []>(
+          'SELECT rowid, chat_id, text, transcription FROM messages;',
+        ).all();
+        for (const row of rows) {
+          db.run('INSERT INTO message_search_fts(rowid, body, chat_id) VALUES (?, ?, ?);', [
+            row.rowid, messageSearchBody(row.text, row.transcription ?? undefined), row.chat_id,
+          ]);
+        }
+>>>>>>> 1eb2f78 (feat(search): FTS5 cross-chat message search core with cursor pagination (#578))
+      } },
     ]);
+    this.repairMessageSearchIndex();
+  }
+
+  /** Indexes one stored message row for cross-chat search (#578). */
+  private indexMessageSearchRow(rowid: number, chatId: string, text: string, transcription?: string) {
+    this.db.run('DELETE FROM message_search_fts WHERE rowid = ?;', [rowid]);
+    this.db.run('INSERT INTO message_search_fts(rowid, body, chat_id) VALUES (?, ?, ?);', [
+      rowid, messageSearchBody(text, transcription), chatId,
+    ]);
+  }
+
+  /**
+   * #495 × #578: a correction rewrites the stored text in place, so the FTS
+   * row must follow it in the same transaction — otherwise search keeps
+   * matching superseded (or deleted) text the live row no longer carries.
+   */
+  private reindexMessageSearchRow(chatId: string, messageId: string) {
+    const stored = this.db.query<{ rowid: number; text: string; transcription: string | null }, [string, string]>(
+      'SELECT rowid, text, transcription FROM messages WHERE chat_id = ? AND id = ?;',
+    ).get(chatId, messageId);
+    if (stored) this.indexMessageSearchRow(stored.rowid, chatId, stored.text, stored.transcription ?? undefined);
+  }
+
+  /**
+   * A repair, so it runs on every open (the knowledge_fts pattern): messages
+   * written by a release without the search index — or one rolled back to —
+   * are indexed without touching the messages themselves. Bounded per open so
+   * startup stays fast on a large store; the next open continues the repair.
+   */
+  private repairMessageSearchIndex() {
+    const batchSize = 2000;
+    const cap = 20000;
+    let repaired = 0;
+    while (repaired < cap) {
+      const rows = this.db.query<{ rowid: number; chat_id: string; text: string; transcription: string | null }, [number]>(`
+        SELECT m.rowid AS rowid, m.chat_id AS chat_id, m.text AS text, m.transcription AS transcription
+        FROM messages m LEFT JOIN message_search_fts f ON f.rowid = m.rowid
+        WHERE f.rowid IS NULL LIMIT ?;
+      `).all(batchSize);
+      if (rows.length === 0) return;
+      for (const row of rows) {
+        this.indexMessageSearchRow(row.rowid, row.chat_id, row.text, row.transcription ?? undefined);
+      }
+      repaired += rows.length;
+      if (rows.length < batchSize) return;
+    }
+    logEvent('warn', 'message_search_index_repair_capped', { repaired });
+  }
+
+  /** Rebuilds the whole search index from stored messages; returns rows indexed. */
+  rebuildMessageSearchIndex(): number {
+    let indexed = 0;
+    const rebuild = this.db.transaction(() => {
+      this.db.run('DELETE FROM message_search_fts;');
+      const rows = this.db.query<{ rowid: number; chat_id: string; text: string; transcription: string | null }, []>(
+        'SELECT rowid, chat_id, text, transcription FROM messages;',
+      ).all();
+      for (const row of rows) {
+        this.db.run('INSERT INTO message_search_fts(rowid, body, chat_id) VALUES (?, ?, ?);', [
+          row.rowid, messageSearchBody(row.text, row.transcription ?? undefined), row.chat_id,
+        ]);
+        indexed += 1;
+      }
+    });
+    rebuild();
+    return indexed;
   }
 
   /** The schema as releases up to 1.9 created it; safe to run on any of their databases. */
@@ -1394,6 +1504,14 @@ export class SqliteStore {
     // stored row, the chat preview, and every later read start corrected.
     const correction = this.applyBufferedCorrection(msg);
 
+    // #578: keep the search index in step with the stored row, including a
+    // transcription merged in by the conflict update above and any correction
+    // just applied (the re-read sees the corrected text).
+    const stored = this.db.query<{ rowid: number; text: string; transcription: string | null }, [string]>(
+      'SELECT rowid, text, transcription FROM messages WHERE id = ?;',
+    ).get(msg.id);
+    if (stored) this.indexMessageSearchRow(stored.rowid, msg.chatId, stored.text, stored.transcription ?? undefined);
+
     // Automatically update or create chat summary
     const formattedPhone = phoneFromChatId(msg.chatId);
     const existing = this.getChat(msg.chatId);
@@ -1516,6 +1634,7 @@ export class SqliteStore {
         'UPDATE messages SET text = ?, edited_at = ?, edit_count = edit_count + 1 WHERE chat_id = ? AND id = ?;',
         [input.text, input.editedAt, chatId, messageId],
       );
+      this.reindexMessageSearchRow(chatId, messageId);
       this.refreshChatPreview(chatId);
       result = { applied: true, message: this.getMessage(chatId, messageId), previousText };
     });
@@ -1553,6 +1672,7 @@ export class SqliteStore {
         'UPDATE messages SET text = ?, transcription = NULL, deleted_at = ? WHERE chat_id = ? AND id = ?;',
         ['', input.deletedAt, chatId, messageId],
       );
+      this.reindexMessageSearchRow(chatId, messageId);
       this.refreshChatPreview(chatId);
       result = { applied: true, message: this.getMessage(chatId, messageId), previousText };
     });
@@ -1676,6 +1796,167 @@ export class SqliteStore {
   getMessage(chatId: string, messageId: string): ChatMessage | undefined {
     const row = this.db.query('SELECT * FROM messages WHERE chat_id = ? AND id = ?;').get(chatId, messageId);
     return row === null ? undefined : decodeMessage(row);
+  }
+
+  /** Batch-loads the chat/dossier facts hit shaping needs, two queries per page. */
+  private resolveMessageRows(messages: ChatMessage[]): ResolvedMessageRow[] {
+    const chatIds = [...new Set(messages.map((m) => m.chatId))];
+    const chats = new Map<string, { name: string; isGroup: boolean }>();
+    const dossiers = new Map<string, string>();
+    if (chatIds.length > 0) {
+      const placeholders = chatIds.map(() => '?').join(', ');
+      for (const row of this.db.query<{ id: string; name: string; is_group: number }, string[]>(
+        `SELECT id, name, is_group FROM chats WHERE id IN (${placeholders});`,
+      ).all(...chatIds)) {
+        chats.set(row.id, { name: row.name, isGroup: row.is_group === 1 });
+      }
+      for (const row of this.db.query<{ chat_id: string; name: string }, string[]>(
+        `SELECT chat_id, name FROM contact_dossiers WHERE chat_id IN (${placeholders});`,
+      ).all(...chatIds)) {
+        dossiers.set(row.chat_id, row.name);
+      }
+    }
+    return messages.map((message) => {
+      const chat = chats.get(message.chatId);
+      const row: ResolvedMessageRow = {
+        message,
+        chatIsGroup: chat?.isGroup ?? message.chatId.endsWith('@g.us'),
+      };
+      if (chat?.name) row.chatName = chat.name;
+      const dossierName = dossiers.get(message.chatId);
+      if (dossierName) row.dossierName = dossierName;
+      return row;
+    });
+  }
+
+  /**
+   * #578: cross-chat full-text search over stored messages. Every path is
+   * index-bounded: FTS5 MATCH for text, (timestamp, id) / (sender, timestamp,
+   * id) / (chat_id, timestamp) indexes for filtered listing, and keyset
+   * cursors so pages never drift under concurrent inserts. Read-only: no
+   * mark-as-read, no writes.
+   */
+  searchMessages(filters: MessageSearchFilters = {}): MessageSearchPage {
+    const normalized = normalizeSearchFilters(filters);
+    const cursor = filters.cursor !== undefined
+      ? decodeSearchCursor(filters.cursor, normalized.fingerprint)
+      : undefined;
+    // A non-empty query that tokenizes to nothing (punctuation only) matches
+    // nothing; it must never degrade into an unfiltered listing.
+    if (filters.query?.trim() && normalized.queryTokens.length === 0) {
+      return { hits: [], nextCursor: null, hasMore: false, limit: normalized.limit, queryTokens: [], index: 'fts5' };
+    }
+
+    const conditions: string[] = [];
+    const params: Array<string | number> = [];
+    let from = 'messages m';
+    if (normalized.queryTokens.length > 0) {
+      from += ' JOIN message_search_fts f ON f.rowid = m.rowid';
+      conditions.push('f.body MATCH ?');
+      params.push(buildFtsMatch(normalized.queryTokens, normalized.matchMode));
+    }
+    if (normalized.chatId !== undefined) {
+      conditions.push('m.chat_id = ?');
+      params.push(normalized.chatId);
+    }
+    if (normalized.senderCandidates !== undefined) {
+      conditions.push(`m.sender IN (${normalized.senderCandidates.map(() => '?').join(', ')})`);
+      params.push(...normalized.senderCandidates);
+    }
+    if (normalized.after !== undefined) {
+      conditions.push('m.timestamp >= ?');
+      params.push(normalized.after);
+    }
+    if (normalized.before !== undefined) {
+      conditions.push('m.timestamp <= ?');
+      params.push(normalized.before);
+    }
+    if (normalized.type !== undefined) {
+      conditions.push('m.type = ?');
+      params.push(normalized.type);
+    }
+    if (normalized.isFromMe !== undefined) {
+      conditions.push('m.is_from_me = ?');
+      params.push(normalized.isFromMe ? 1 : 0);
+    }
+    if (normalized.hasMedia !== undefined) {
+      conditions.push(normalized.hasMedia
+        ? "m.type IN ('audio', 'image', 'video', 'document')"
+        : "m.type NOT IN ('audio', 'image', 'video', 'document')");
+    }
+    if (cursor) {
+      conditions.push('(m.timestamp < ? OR (m.timestamp = ? AND m.id < ?))');
+      params.push(cursor.timestampMs, cursor.timestampMs, cursor.messageId);
+    }
+    const where = conditions.length > 0 ? ` WHERE ${conditions.join(' AND ')}` : '';
+    const rows = this.db.query(
+      `SELECT m.* FROM ${from}${where} ORDER BY m.timestamp DESC, m.id DESC LIMIT ?;`,
+    ).all(...params, normalized.limit + 1).map(decodeMessage);
+
+    const hasMore = rows.length > normalized.limit;
+    const pageRows = hasMore ? rows.slice(0, normalized.limit) : rows;
+    const hits = this.resolveMessageRows(pageRows).map(shapeMessageHit);
+    if (normalized.includeContext) {
+      for (const hit of hits) {
+        const window = this.getMessageContext(hit.messageId, {
+          before: normalized.contextBefore,
+          after: normalized.contextAfter,
+        });
+        hit.context = { messages: window.messages, hasMoreBefore: window.hasMoreBefore, hasMoreAfter: window.hasMoreAfter };
+      }
+    }
+    const last = pageRows.at(-1);
+    return {
+      hits,
+      nextCursor: hasMore && last ? encodeSearchCursor(last.timestamp, last.id, normalized.fingerprint) : null,
+      hasMore,
+      limit: normalized.limit,
+      queryTokens: normalized.queryTokens,
+      index: 'fts5',
+    };
+  }
+
+  /**
+   * #578: message-anchored context by message id alone. Neighbours are the
+   * (timestamp, id) keyset around the anchor — the same total order search
+   * pages by, and the order the Postgres mirror can reproduce — returned
+   * chronologically with the anchor marked.
+   */
+  getMessageContext(
+    messageId: string,
+    options: { chatId?: string; before?: number; after?: number } = {},
+  ): MessageContextResult {
+    const id = messageId.trim();
+    if (!id) throw new MessageSearchError('invalid_filter', 'messageId must not be empty');
+    const before = clampContextCount(options.before, 5);
+    const after = clampContextCount(options.after, 5);
+    const candidates = this.db.query('SELECT * FROM messages WHERE id = ?;').all(id).map(decodeMessage);
+    const anchor = resolveMessageAnchor(candidates, options.chatId?.trim() || undefined);
+
+    const beforeRows = this.db.query(`
+      SELECT * FROM messages WHERE chat_id = ? AND (timestamp < ? OR (timestamp = ? AND id < ?))
+      ORDER BY timestamp DESC, id DESC LIMIT ?;
+    `).all(anchor.chatId, anchor.timestamp, anchor.timestamp, anchor.id, before + 1).map(decodeMessage);
+    const afterRows = this.db.query(`
+      SELECT * FROM messages WHERE chat_id = ? AND (timestamp > ? OR (timestamp = ? AND id > ?))
+      ORDER BY timestamp ASC, id ASC LIMIT ?;
+    `).all(anchor.chatId, anchor.timestamp, anchor.timestamp, anchor.id, after + 1).map(decodeMessage);
+
+    const windowMessages = [
+      ...beforeRows.slice(0, before).toReversed(),
+      anchor,
+      ...afterRows.slice(0, after),
+    ];
+    const shaped = this.resolveMessageRows(windowMessages).map(shapeMessageHit);
+    const anchorHit = shaped.find((hit) => hit.messageId === anchor.id);
+    if (!anchorHit) throw new Error('message context window lost its anchor');
+    anchorHit.isAnchor = true;
+    return {
+      anchor: anchorHit,
+      messages: shaped,
+      hasMoreBefore: beforeRows.length > before,
+      hasMoreAfter: afterRows.length > after,
+    };
   }
 
   addReaction(chatId: string, messageId: string, emoji: string) {
