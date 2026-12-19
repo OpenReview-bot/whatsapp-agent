@@ -78,6 +78,19 @@ function parseRenderArgs(args: Record<string, unknown> | undefined): { format: R
   return { format, tokenBudget };
 }
 
+/**
+ * #583: optional as-of cutoff for historical message reads. Accepts epoch
+ * milliseconds or an ISO 8601 timestamp (the shape rendered records emit);
+ * the store reconstructs each message's state as of the cutoff (#495).
+ */
+function parseAsOfArg(args: Record<string, unknown> | undefined): number | undefined {
+  const value = args?.asOf;
+  if (value === undefined) return undefined;
+  const parsed = typeof value === 'number' ? value : typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(parsed) || parsed < 0) throw new Error('asOf must be epoch milliseconds or an ISO 8601 timestamp');
+  return parsed;
+}
+
 export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   const permitsTool = (name: string) => (!deps.readOnly || isReadOnlyTool(name)) &&
     (!deps.allowedTools || deps.allowedTools.has(name));
@@ -185,7 +198,7 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         },
         {
           name: 'whatsapp_get_messages',
-          description: 'Retrieve conversation history for a specific WhatsApp chat, including message text, timestamps, and voice note transcriptions. Each message carries provenance (origin, chat, message id, resolved sender) and media/quoted affordances. format:"compact" renders one framed line per message for token-efficient reads; tokenBudget bounds output size with truncation markers.',
+          description: 'Retrieve conversation history for a specific WhatsApp chat, including message text, timestamps, and voice note transcriptions. Each message carries provenance (origin, chat, message id, resolved sender), media/quoted affordances, and edited/deleted state: edited messages carry the corrected text with editedAt/editCount, deleted messages render as tombstones with content withheld. asOf (epoch ms or ISO 8601) reads history as it stood at that instant and marks records historical. format:"compact" renders one framed line per message for token-efficient reads; tokenBudget bounds output size with truncation markers.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -205,6 +218,10 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               tokenBudget: {
                 type: 'number',
                 description: 'Approximate token ceiling for the rendering (50-100000); oldest messages are omitted with a truncation marker'
+              },
+              asOf: {
+                anyOf: [{ type: 'number' }, { type: 'string' }],
+                description: 'Optional historical cutoff (epoch milliseconds or ISO 8601): only messages at or before it, rendered in their state at that instant and marked historical'
               }
             },
             required: ['chatId']
@@ -839,9 +856,12 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
       case 'whatsapp_get_messages': {
         const chatId = requiredString(args?.chatId, 'chatId');
         const limit = Number(args?.limit ?? 20);
-        const messages = deps.memoryStore.getMessages(chatId, limit);
-        if (!deps.readOnly && !deps.runtimeAttached) deps.memoryStore.markChatRead(chatId);
-        const options = await renderOptionsFor(messages, chatId, args);
+        const asOf = parseAsOfArg(args);
+        const messages = deps.memoryStore.getMessages(chatId, limit, asOf);
+        // A historical read must not mark the chat read: the caller is
+        // inspecting the past, not catching up with the present.
+        if (asOf === undefined && !deps.readOnly && !deps.runtimeAttached) deps.memoryStore.markChatRead(chatId);
+        const options = await renderOptionsFor(messages, chatId, args, asOf === undefined ? {} : { historical: true });
         const text = options.format === 'compact'
           ? renderCompactMessages(messages, options)
           : JSON.stringify(renderStructuredMessages(messages, options));

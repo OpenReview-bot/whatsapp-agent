@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 140,
-      "toolListJsonBytes": 64007,
+      "toolListJsonBytes": 64482,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -159,7 +159,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 69,
-      "toolListJsonBytes": 27223,
+      "toolListJsonBytes": 27698,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -239,7 +239,7 @@
       "authorization": "owner-allowlist-and-read-filter",
       "configuredOptionalServices": [],
       "count": 4,
-      "toolListJsonBytes": 2884,
+      "toolListJsonBytes": 3359,
       "names": [
         "whatsapp_get_messages",
         "whatsapp_get_status",
@@ -256,7 +256,7 @@
         "funnelEngine"
       ],
       "count": 141,
-      "toolListJsonBytes": 64640,
+      "toolListJsonBytes": 65115,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -410,7 +410,7 @@
         "funnelEngine"
       ],
       "count": 141,
-      "toolListJsonBytes": 64640,
+      "toolListJsonBytes": 65115,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -562,7 +562,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 140,
-      "toolListJsonBytes": 64007,
+      "toolListJsonBytes": 64482,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -713,7 +713,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 140,
-      "toolListJsonBytes": 64007,
+      "toolListJsonBytes": 64482,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -3326,7 +3326,7 @@
       },
       "schema": {
         "name": "whatsapp_get_messages",
-        "description": "Retrieve conversation history for a specific WhatsApp chat, including message text, timestamps, and voice note transcriptions. Each message carries provenance (origin, chat, message id, resolved sender) and media/quoted affordances. format:\"compact\" renders one framed line per message for token-efficient reads; tokenBudget bounds output size with truncation markers.",
+        "description": "Retrieve conversation history for a specific WhatsApp chat, including message text, timestamps, and voice note transcriptions. Each message carries provenance (origin, chat, message id, resolved sender), media/quoted affordances, and edited/deleted state: edited messages carry the corrected text with editedAt/editCount, deleted messages render as tombstones with content withheld. asOf (epoch ms or ISO 8601) reads history as it stood at that instant and marks records historical. format:\"compact\" renders one framed line per message for token-efficient reads; tokenBudget bounds output size with truncation markers.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3349,6 +3349,17 @@
             "tokenBudget": {
               "type": "number",
               "description": "Approximate token ceiling for the rendering (50-100000); oldest messages are omitted with a truncation marker"
+            },
+            "asOf": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "Optional historical cutoff (epoch milliseconds or ISO 8601): only messages at or before it, rendered in their state at that instant and marked historical"
             }
           },
           "required": [
