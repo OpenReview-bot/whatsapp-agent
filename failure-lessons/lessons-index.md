@@ -93,6 +93,7 @@
 | FL-087 | [Unredacted Customer Text and Identifiers in Runtime Logs](087-unredacted-pii-in-runtime-logs.md) | AppSec / Privacy & Log Hygiene | Confirmed root cause | Check | `src/observability/safe-log.ts` |
 | FL-088 | [Consent Accepted as an Assertion Instead of Verified Evidence](088-asserted-consent-without-verified-evidence.md) | Authorization / Consent Evidence & Identity Binding | Confirmed root cause | Check | `src/agent/team-coordinator/executive/enrollment.ts` |
 | FL-089 | [Customer-Facing Copy Hardcoded to One Locale](089-customer-copy-hardcoded-to-one-locale.md) | Product / Localisation & Fallback Copy | Confirmed root cause | Check | `src/agent/autonomous-operator.ts` |
+| FL-090 | [External MCP Boundary Carried the Lethal Trifecta Unhardened](090-mcp-lethal-trifecta-external-boundary.md) | AppSec / MCP Boundary & Prompt Injection | Confirmed root cause | Check | `src/mcp/trifecta-guard.ts` |
 
 ---
 

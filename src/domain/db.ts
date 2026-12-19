@@ -2236,6 +2236,12 @@ export class SqliteStore {
   /**
    * Executes a guardrailed, single-statement read-only SELECT query against allowlisted tables.
    */
+  /** #581: validation-only twin of queryReadOnly so gates can reject invalid SQL before holding a call. */
+  validateReadOnlyQuery(sql: string): { valid: boolean; error?: string } {
+    const check = validateReadOnlySql(sql, SqliteStore.READ_ONLY_TABLES);
+    return check.valid ? { valid: true } : { valid: false, error: check.reason };
+  }
+
   queryReadOnly(
     sql: string,
     maxRows: number = 50,
