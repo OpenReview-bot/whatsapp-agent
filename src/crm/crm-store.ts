@@ -540,6 +540,29 @@ export class CrmStore {
     }));
   }
 
+  /** #585: tag names for one page of chats, without scanning every contact. */
+  listContactTagNamesForChats(chatIds: readonly string[]): Map<string, string[]> {
+    const map = new Map<string, string[]>();
+    if (chatIds.length === 0) return map;
+    const placeholders = chatIds.map(() => '?').join(', ');
+    const rows = this.db
+      .query<Record<string, unknown>, [string, ...string[]]>(
+        `SELECT ct.chat_id, t.name
+         FROM crm_contact_tags ct
+         INNER JOIN crm_tags t ON t.id = ct.tag_id AND t.brand_id = ct.brand_id
+         WHERE ct.brand_id = ? AND ct.chat_id IN (${placeholders})
+         ORDER BY t.name ASC`,
+      )
+      .all(this.brandId, ...chatIds);
+    for (const r of rows) {
+      const chatId = String(r.chat_id);
+      const list = map.get(chatId) ?? [];
+      list.push(String(r.name));
+      map.set(chatId, list);
+    }
+    return map;
+  }
+
   listAllContactTagNames(): Map<string, string[]> {
     const rows = this.db
       .query<Record<string, unknown>, [string]>(

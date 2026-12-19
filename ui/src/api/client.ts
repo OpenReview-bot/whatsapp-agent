@@ -1,6 +1,6 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
-import type { CallRecord, ChatMessage, ChatSummary, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
+import type { CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
 const BASE_URL = '/api';
@@ -594,12 +594,27 @@ export const api = {
     return handleResponse(res, 'Failed to fetch runtime capabilities', responseContracts.capabilities);
   },
 
-  async listChats(filter?: { status?: ConversationStatus; assignee?: string; unassigned?: boolean; needsAttention?: boolean }): Promise<{ chats: ChatSummary[] }> {
+  async listChats(filter?: {
+    status?: ConversationStatus; assignee?: string; unassigned?: boolean; needsAttention?: boolean;
+    // #585: discovery parity with the MCP whatsapp_list_chats surface.
+    query?: string; sortBy?: ChatListSort; cursor?: string; limit?: number;
+    isGroup?: boolean; unreadOnly?: boolean; tag?: string; stage?: ContactStage;
+    includeLastMessage?: boolean;
+  }): Promise<ChatListResponse> {
     const qs = new URLSearchParams();
     if (filter?.status) qs.set('status', filter.status);
     if (filter?.assignee) qs.set('assignee', filter.assignee);
     if (filter?.unassigned) qs.set('unassigned', '1');
     if (filter?.needsAttention) qs.set('needsAttention', '1');
+    if (filter?.query) qs.set('query', filter.query);
+    if (filter?.sortBy) qs.set('sortBy', filter.sortBy);
+    if (filter?.cursor) qs.set('cursor', filter.cursor);
+    if (filter?.limit !== undefined) qs.set('limit', String(filter.limit));
+    if (filter?.isGroup !== undefined) qs.set('isGroup', filter.isGroup ? '1' : '0');
+    if (filter?.unreadOnly) qs.set('unreadOnly', '1');
+    if (filter?.tag) qs.set('tag', filter.tag);
+    if (filter?.stage) qs.set('stage', filter.stage);
+    if (filter?.includeLastMessage === false) qs.set('includeLastMessage', '0');
     const query = qs.toString();
     const res = await fetch(`${BASE_URL}/chats${query ? `?${query}` : ''}`);
     return handleResponse(res, 'Failed to list chats', responseContracts.chats);

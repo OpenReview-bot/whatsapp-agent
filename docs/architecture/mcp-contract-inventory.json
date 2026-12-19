@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 140,
-      "toolListJsonBytes": 62388,
+      "toolListJsonBytes": 63723,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -159,7 +159,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 69,
-      "toolListJsonBytes": 25604,
+      "toolListJsonBytes": 26939,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -239,7 +239,7 @@
       "authorization": "owner-allowlist-and-read-filter",
       "configuredOptionalServices": [],
       "count": 4,
-      "toolListJsonBytes": 1927,
+      "toolListJsonBytes": 3262,
       "names": [
         "whatsapp_get_messages",
         "whatsapp_get_status",
@@ -256,7 +256,7 @@
         "funnelEngine"
       ],
       "count": 141,
-      "toolListJsonBytes": 63021,
+      "toolListJsonBytes": 64356,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -410,7 +410,7 @@
         "funnelEngine"
       ],
       "count": 141,
-      "toolListJsonBytes": 63021,
+      "toolListJsonBytes": 64356,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -562,7 +562,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 140,
-      "toolListJsonBytes": 62388,
+      "toolListJsonBytes": 63723,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -713,7 +713,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 140,
-      "toolListJsonBytes": 62388,
+      "toolListJsonBytes": 63723,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -4178,13 +4178,54 @@
       },
       "schema": {
         "name": "whatsapp_list_chats",
-        "description": "List recent WhatsApp chats, contacts, unread message counts, current agent modes, and conversation lifecycle state (status, assignee, first-response times).",
+        "description": "Discover WhatsApp chats by name/phone/JID query with cursor pagination and sort. Returns one page {chats, nextCursor, hasMore, sortBy}: each chat carries unread counts, agent mode, conversation lifecycle state (status, assignee, first-response times), a CRM contact summary (name, stage, tags) when one exists, and a bounded last-message excerpt framed as untrusted data (excerptProvenance). Name-sort cursors stay stable under new messages; last_active/unread cursors are best-effort under reordering. Restart pagination when changing sortBy or filters.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "query": {
+              "type": "string",
+              "description": "Substring match over chat name, CRM contact name, phone (formatted or digit fragment), and JID; Arabic-normalized (alif/yaa/taa variants and diacritics fold), Latin case-insensitive"
+            },
+            "sortBy": {
+              "type": "string",
+              "enum": [
+                "last_active",
+                "name",
+                "unread"
+              ],
+              "description": "Sort order: recent activity (default), normalized name, or unread count then activity"
+            },
+            "cursor": {
+              "type": "string",
+              "description": "Opaque nextCursor from the previous page of the same sort and filters"
+            },
             "limit": {
               "type": "number",
-              "description": "Maximum number of chats to return (default 20)"
+              "description": "Page size, integer 1-100 (default 20)"
+            },
+            "includeLastMessage": {
+              "type": "boolean",
+              "description": "Include lastMessage and its framed excerpt (default true)"
+            },
+            "isGroup": {
+              "type": "boolean",
+              "description": "Filter to group chats (true) or direct chats (false)"
+            },
+            "tag": {
+              "type": "string",
+              "description": "Filter by CRM tag name (exact, case-insensitive)"
+            },
+            "stage": {
+              "type": "string",
+              "enum": [
+                "lead",
+                "qualified",
+                "negotiation",
+                "customer",
+                "vip",
+                "archived"
+              ],
+              "description": "Filter by CRM contact stage"
             },
             "unreadOnly": {
               "type": "boolean",
