@@ -28,7 +28,7 @@ Auth column: D = dashboard token, C = capability owner token, F = funnel key, S 
 | Drafts | `GET /api/drafts`; `POST /api/drafts/:id/approve`, `/reject` | D |
 | Delivery | `POST /api/send-intents/:id/retry` | D |
 | Contacts | `/api/contacts/:jid/memories` (GET, POST), `DELETE /api/contacts/:jid/memories/:id`, `/api/contacts/:chatId/dossier` (+ `/facts`, `/commitments`), `/api/chats/:jid/style` | D |
-| Persona and learning | `GET/PUT /api/persona`, `/api/learning/state`, `PUT /api/learning/rules`, `POST /api/learning/reflect`, `/compact`, `POST /api/learning/compaction/:id/approve`, `/reject` | D |
+| Persona and learning | `GET/PUT /api/persona`, `/api/learning/state`, `PUT /api/learning/rules`, `GET /api/chats/:chatId/rule-windows` (open continuous-rule windows), `POST /api/learning/reflect`, `/compact`, `POST /api/learning/compaction/:id/approve`, `/reject` | D |
 | Media, simulation | `POST /api/media/sticker`, `/api/simulate` | D |
 | Live events | `GET /api/events` (SSE) | D |
 | Brand knowledge and customers | `/api/brands/:brandId/...` sources, documents/ingest, retrieve, web/search, evaluations, tools, quality, conflicts, followups, connectors/google-sheets, customers (context, facts, cases, optout) | C |

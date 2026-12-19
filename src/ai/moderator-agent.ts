@@ -1,6 +1,6 @@
 import { consultCustomerGrounding, type CustomerGroundingStore } from '../domain/knowledge-grounding';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT, decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
-import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBlock, injectedRules, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type RuleSelection } from '../domain/conditional-rules';
+import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBlock, injectedRules, resolveContinuousWindows, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type ContinuousWindow, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
 import { evaluatePermission } from '../domain/permission-engine';
@@ -630,8 +630,9 @@ ${commitmentsList}\n`;
     let localTacticsPrompt = '';
     let workbookRulesPrompt = '';
     // #321: which rules this turn was matched against and which were injected, recorded on the decision.
-    let ruleSelection: RuleSelection = { considered: [], injected: [], matches: [], misses: [] };
+    let ruleSelection: RuleSelection = { considered: [], injected: [], matches: [], misses: [], overflow: [], windowsAfter: [] };
     let turnRules: ConditionalRule[] = [];
+    const turnWindows = new Map<string, ContinuousWindow>();
 
     if (this.dualMemoryManager) {
       const nbContext = this.dualMemoryManager.getActiveContextForPrompt(message.chatId);
@@ -647,9 +648,20 @@ ${commitmentsList}\n`;
       // that the prompt missed holds the reply for the owner.
       turnRules = rulesFromEnforcedRules(this.dualMemoryManager.getWorkbook().enforcedRules);
       const carriedIntent = this.lastIntentByChat.get(message.chatId);
+      // #321: this chat's open continuous-rule windows, read from the durable store so a rule
+      // matched before a restart still governs the turns after it. A failed read matches without
+      // windows (the trace shows plain misses) rather than failing the turn.
+      try {
+        for (const [ruleId, window] of this.memoryStore.getRuleWindows(message.chatId)) {
+          turnWindows.set(ruleId, { turnsRemaining: window.turnsRemaining });
+        }
+      } catch (err: unknown) {
+        logEvent('warn', 'rule_windows_load_failed', { chatId: message.chatId, error: describeError(err) });
+      }
       ruleSelection = selectRules(turnRules, {
         text: inboundText,
-        ...(carriedIntent ? { intent: carriedIntent, intentSource: 'previous_turn' as const } : {})
+        ...(carriedIntent ? { intent: carriedIntent, intentSource: 'previous_turn' as const } : {}),
+        ...(turnWindows.size > 0 ? { continuousWindows: turnWindows } : {})
       });
       const enforcedRules = formatRuleBlock(turnRules, ruleSelection);
       // #321: wording the owner approved for a sensitive moment, for the rules that actually fired.
@@ -1356,7 +1368,12 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       parsedDecision.styleMetrics = computeStyleMetrics(parsedDecision.replyText, this.persona.language);
     }
 
-    const applicableRules = selectRules(turnRules, { text: inboundText, intent: parsedDecision.intent, intentSource: 'classified' });
+    const applicableRules = selectRules(turnRules, {
+      text: inboundText,
+      intent: parsedDecision.intent,
+      intentSource: 'classified',
+      ...(turnWindows.size > 0 ? { continuousWindows: turnWindows } : {})
+    });
     const promptedRules = new Set(ruleSelection.injected);
     const lateRuleIds = applicableRules.injected.filter((id) => !promptedRules.has(id));
     // #321: the trace the dashboard renders is the final one: prompt-time matches, the rules the
@@ -1506,6 +1523,21 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         });
       } catch (err: unknown) {
         logEvent('warn', 'rule_trace_save_failed', { chatId: message.chatId, error: describeError(err) });
+      }
+    }
+
+    // #321: the windows the next turn inherits, resolved through the late match. Only a real
+    // turn advances a window: a dry run must leave the chat exactly as it found it, and a failed
+    // write costs continuity, never the reply.
+    if (!options.dryRun && turnRules.length > 0) {
+      try {
+        this.memoryStore.saveRuleWindows(
+          message.chatId,
+          resolveContinuousWindows(turnRules, ruleSelection, applicableRules),
+          Date.now()
+        );
+      } catch (err: unknown) {
+        logEvent('warn', 'rule_windows_save_failed', { chatId: message.chatId, error: describeError(err) });
       }
     }
 

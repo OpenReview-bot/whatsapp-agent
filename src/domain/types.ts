@@ -299,7 +299,7 @@ export interface AgentDecision {
 /** #321: one rule that fired for a turn, with the condition that fired it. */
 export interface RuleTraceMatch {
   ruleId: string;
-  via: 'always' | 'intent' | 'keyword';
+  via: 'always' | 'intent' | 'keyword' | 'continuous';
   /** The keyword or intent that matched, when the rule fired on a condition. */
   detail?: string;
   /** Where the matched intent came from: carried from the previous turn, or classified this turn. */
@@ -312,13 +312,19 @@ export interface RuleTraceMatch {
   allowedValues?: Array<{ kind: 'amount'; value: number; currency?: string } | { kind: 'percent'; value: number }>;
   /** True when the rule matched only after the reply was written, so the reply was held. */
   late?: boolean;
+  /** True when the rule rode its continuous window instead of matching this turn. */
+  carried?: true;
+  /** Turns the window covered including this one, when the rule was carried. */
+  turnsRemaining?: number;
+  /** The rule's full continuous window, when the rule is continuous. */
+  continuousTurns?: number;
 }
 
 /** #321: one rule that did not fire, with the reason the dashboard shows. */
 export interface RuleTraceMiss {
   ruleId: string;
-  reason: 'intent_unknown' | 'intent_mismatch' | 'keyword_miss';
-  /** The known intent, when the rule named a different one. */
+  reason: 'intent_unknown' | 'intent_mismatch' | 'keyword_miss' | 'cap_overflow';
+  /** The known intent, when the rule named a different one; the match kind, on a cap overflow. */
   detail?: string;
 }
 
@@ -331,6 +337,8 @@ export interface DecisionRuleTrace {
   /** The intent the final matching used, when one was known. */
   intent?: string;
   intentSource?: 'previous_turn' | 'classified';
+  /** Continuous windows still open after this turn: rule, turns left, full window. */
+  continuousWindows?: Array<{ ruleId: string; turnsRemaining: number; continuousTurns: number }>;
 }
 
 /** #322: the short structured answers a model gives before it writes the reply. */

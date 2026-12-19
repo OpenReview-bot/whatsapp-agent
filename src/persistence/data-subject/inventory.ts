@@ -92,6 +92,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   drafts: { kind: 'contact', columns: cols('chat_id') },
   // #321: per-turn rule traces name the chat whose reply they explain.
   rule_traces: { kind: 'contact', columns: cols('chat_id') },
+  // #321: open continuous-rule windows name the chat they govern.
+  rule_windows: { kind: 'contact', columns: cols('chat_id') },
   contact_dossiers: { kind: 'contact', columns: [...cols('chat_id'), phone('phone')] },
   contact_memories: { kind: 'contact', columns: cols('jid') },
   chat_pre_resolved_context: { kind: 'contact', columns: cols('chat_id') },

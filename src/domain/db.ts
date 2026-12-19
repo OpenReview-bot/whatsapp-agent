@@ -343,7 +343,7 @@ export function decodeRuleTrace(value: unknown): DecisionRuleTrace | undefined {
   const matches: DecisionRuleTrace['matches'] = [];
   for (const entry of value.matches.slice(0, 64)) {
     if (!isRecord(entry) || typeof entry.ruleId !== 'string' || typeof entry.action !== 'string') return undefined;
-    if (entry.via !== 'always' && entry.via !== 'intent' && entry.via !== 'keyword') return undefined;
+    if (entry.via !== 'always' && entry.via !== 'intent' && entry.via !== 'keyword' && entry.via !== 'continuous') return undefined;
     const allowedValues: NonNullable<DecisionRuleTrace['matches'][number]['allowedValues']> = [];
     if (Array.isArray(entry.allowedValues)) {
       for (const item of entry.allowedValues.slice(0, 12)) {
@@ -360,14 +360,28 @@ export function decodeRuleTrace(value: unknown): DecisionRuleTrace | undefined {
       action: entry.action,
       ...(entry.template === true ? { template: true } : {}),
       ...(allowedValues.length > 0 ? { allowedValues } : {}),
-      ...(entry.late === true ? { late: true } : {})
+      ...(entry.late === true ? { late: true } : {}),
+      ...(entry.carried === true ? { carried: true as const } : {}),
+      ...(typeof entry.turnsRemaining === 'number' && Number.isInteger(entry.turnsRemaining) && entry.turnsRemaining > 0
+        ? { turnsRemaining: entry.turnsRemaining } : {}),
+      ...(typeof entry.continuousTurns === 'number' && Number.isInteger(entry.continuousTurns) && entry.continuousTurns > 1
+        ? { continuousTurns: entry.continuousTurns } : {})
     });
   }
   const misses: DecisionRuleTrace['misses'] = [];
   for (const entry of value.misses.slice(0, 64)) {
     if (!isRecord(entry) || typeof entry.ruleId !== 'string') return undefined;
-    if (entry.reason !== 'intent_unknown' && entry.reason !== 'intent_mismatch' && entry.reason !== 'keyword_miss') return undefined;
+    if (entry.reason !== 'intent_unknown' && entry.reason !== 'intent_mismatch' && entry.reason !== 'keyword_miss' && entry.reason !== 'cap_overflow') return undefined;
     misses.push({ ruleId: entry.ruleId, reason: entry.reason, ...(typeof entry.detail === 'string' ? { detail: entry.detail } : {}) });
+  }
+  const continuousWindows: NonNullable<DecisionRuleTrace['continuousWindows']> = [];
+  if (Array.isArray(value.continuousWindows)) {
+    for (const entry of value.continuousWindows.slice(0, 64)) {
+      if (!isRecord(entry) || typeof entry.ruleId !== 'string') continue;
+      if (typeof entry.turnsRemaining !== 'number' || !Number.isInteger(entry.turnsRemaining) || entry.turnsRemaining <= 0) continue;
+      if (typeof entry.continuousTurns !== 'number' || !Number.isInteger(entry.continuousTurns) || entry.continuousTurns <= 1) continue;
+      continuousWindows.push({ ruleId: entry.ruleId, turnsRemaining: entry.turnsRemaining, continuousTurns: entry.continuousTurns });
+    }
   }
   return {
     rulesConsidered,
@@ -375,7 +389,8 @@ export function decodeRuleTrace(value: unknown): DecisionRuleTrace | undefined {
     matches,
     misses,
     ...(typeof value.intent === 'string' ? { intent: value.intent } : {}),
-    ...(value.intentSource === 'previous_turn' || value.intentSource === 'classified' ? { intentSource: value.intentSource } : {})
+    ...(value.intentSource === 'previous_turn' || value.intentSource === 'classified' ? { intentSource: value.intentSource } : {}),
+    ...(continuousWindows.length > 0 ? { continuousWindows } : {})
   };
 }
 
@@ -554,6 +569,23 @@ export class SqliteStore {
         `);
         db.run(`CREATE INDEX IF NOT EXISTS idx_rule_traces_chat ON rule_traces(chat_id, created_at DESC);`);
       } },
+      // #321: the open continuous-rule windows of a chat, so a rule matched before a restart
+      // still governs the turns after it. One row per (chat, rule); a window that expires or
+      // whose rule is edited away is deleted, never left to fire again.
+      { version: 8, name: 'rule_windows', up: (db) => {
+        db.run(`
+          CREATE TABLE IF NOT EXISTS rule_windows (
+            chat_id TEXT NOT NULL,
+            rule_id TEXT NOT NULL,
+            turns_remaining INTEGER NOT NULL,
+            continuous_turns INTEGER NOT NULL,
+            last_fired_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (chat_id, rule_id)
+          );
+        `);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_rule_windows_chat ON rule_windows(chat_id);`);
+      } },
     ]);
   }
 
@@ -636,6 +668,18 @@ export class SqliteStore {
       );
     `);
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_rule_traces_chat ON rule_traces(chat_id, created_at DESC);`);
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS rule_windows (
+        chat_id TEXT NOT NULL,
+        rule_id TEXT NOT NULL,
+        turns_remaining INTEGER NOT NULL,
+        continuous_turns INTEGER NOT NULL,
+        last_fired_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (chat_id, rule_id)
+      );
+    `);
+    this.db.run(`CREATE INDEX IF NOT EXISTS idx_rule_windows_chat ON rule_windows(chat_id);`);
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_drafts_pending ON drafts(status, created_at DESC);`);
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_drafts_chat_status ON drafts(chat_id, status, created_at DESC);`);
 
@@ -1395,6 +1439,62 @@ export class SqliteStore {
       if (trace) traces.set(textColumn(record, 'inbound_message_id'), trace);
     }
     return traces;
+  }
+
+  // --- Continuous rule windows (#321) ---
+
+  /** This chat's open continuous-rule windows, keyed by rule id. */
+  getRuleWindows(chatId: string): Map<string, { turnsRemaining: number; continuousTurns: number; lastFiredAt: number }> {
+    const rows = this.db.query('SELECT rule_id, turns_remaining, continuous_turns, last_fired_at FROM rule_windows WHERE chat_id = ?;')
+      .all(chatId);
+    const windows = new Map<string, { turnsRemaining: number; continuousTurns: number; lastFiredAt: number }>();
+    for (const row of rows) {
+      const record = sqliteRow(row);
+      const turnsRemaining = record.turns_remaining;
+      const continuousTurns = record.continuous_turns;
+      if (typeof turnsRemaining !== 'number' || !Number.isInteger(turnsRemaining) || turnsRemaining <= 0) continue;
+      if (typeof continuousTurns !== 'number' || !Number.isInteger(continuousTurns) || continuousTurns <= 1) continue;
+      windows.set(textColumn(record, 'rule_id'), {
+        turnsRemaining,
+        continuousTurns,
+        lastFiredAt: typeof record.last_fired_at === 'number' ? record.last_fired_at : 0
+      });
+    }
+    return windows;
+  }
+
+  /**
+   * Replaces a chat's windows with the set the last turn resolved to, in one transaction: a
+   * window that expired or whose rule was edited away is deleted, never left behind. Bounded
+   * per chat; a chat cannot accumulate windows past the rule cap by much, and the bound keeps a
+   * corrupt write from growing the table without limit.
+   */
+  saveRuleWindows(
+    chatId: string,
+    windows: ReadonlyArray<{ ruleId: string; turnsRemaining: number; continuousTurns: number }>,
+    now: number
+  ) {
+    const bounded = windows
+      .filter((window) => Number.isInteger(window.turnsRemaining) && window.turnsRemaining > 0
+        && Number.isInteger(window.continuousTurns) && window.continuousTurns > 1)
+      .slice(0, 64);
+    const write = this.db.transaction(() => {
+      this.db.prepare('DELETE FROM rule_windows WHERE chat_id = $chat_id;').run({ $chat_id: chatId });
+      for (const window of bounded) {
+        this.db.prepare(`
+          INSERT INTO rule_windows (chat_id, rule_id, turns_remaining, continuous_turns, last_fired_at, updated_at)
+          VALUES ($chat_id, $rule_id, $turns_remaining, $continuous_turns, $last_fired_at, $updated_at);
+        `).run({
+          $chat_id: chatId,
+          $rule_id: window.ruleId,
+          $turns_remaining: window.turnsRemaining,
+          $continuous_turns: window.continuousTurns,
+          $last_fired_at: now,
+          $updated_at: now
+        });
+      }
+    });
+    write();
   }
 
   /** #415: expire due held drafts; idempotent, returns the ids expired by this call. */

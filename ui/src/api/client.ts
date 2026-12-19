@@ -1,5 +1,5 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
-import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
+import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, RuleWindowView, VoiceProfile } from './types';
 import type { CallRecord, ChatMessage, ChatSummary, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
@@ -933,6 +933,11 @@ export const api = {
   async getContextStatus(chatId: string): Promise<{ chatId: string; status: ContextBudgetStatus | null }> {
     const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/context-status`);
     return handleResponse(res, 'Failed to fetch context status', responseContracts.contextStatus);
+  },
+
+  async getRuleWindows(chatId: string): Promise<{ windows: RuleWindowView[] }> {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/rule-windows`);
+    return handleResponse(res, 'Failed to fetch rule windows', responseContracts.ruleWindows);
   },
 
   async getFolds(chatId: string, tier?: number): Promise<{ chatId: string; folds: ConversationFold[] }> {

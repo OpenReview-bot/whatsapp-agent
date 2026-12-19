@@ -511,3 +511,6 @@
 .wa-app .saas-shell .wa-rule-trace-values { display:inline-flex; gap:4px; }
 .wa-app .saas-shell .wa-rule-trace-value { font-size:11px; padding:1px 6px; border-radius:999px; border:1px solid var(--mode-copilot-border); }
 .wa-app .saas-shell .wa-rule-trace-misses summary { cursor:pointer; font-size:12px; }
+.wa-app .saas-shell .wa-rule-trace-windows { display:flex; flex-direction:column; gap:4px; padding-block-start:6px; border-block-start:1px solid var(--mode-copilot-border); }
+.wa-app .saas-shell .wa-rule-windows { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px; padding:8px 12px; border-block-end:1px solid var(--mode-copilot-border); background:var(--mode-copilot-bg); color:var(--mode-copilot-text); font-size:12px; }
+.wa-app .saas-shell .wa-rule-windows-item { display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:6px; }

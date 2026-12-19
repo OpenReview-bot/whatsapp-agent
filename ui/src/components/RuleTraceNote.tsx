@@ -10,6 +10,12 @@ function formatValue(value: NonNullable<RuleTraceMatch['allowedValues']>[number]
 function viaLabel(match: RuleTraceMatch, tr: Translate): string {
   if (match.via === 'always') return tr('دايماً شغالة', 'always on');
   if (match.via === 'keyword') return tr(`كلمة: ${match.detail ?? ''}`, `keyword: ${match.detail ?? ''}`);
+  if (match.via === 'continuous') {
+    return tr(
+      `مكملة من رد فات — فاضل ${match.turnsRemaining ?? ''} من ${match.continuousTurns ?? ''} ردود`,
+      `carried from an earlier turn — ${match.turnsRemaining ?? ''} of ${match.continuousTurns ?? ''} turns left`
+    );
+  }
   const source = match.intentSource === 'previous_turn'
     ? tr('من الرد اللي فات', 'carried from the previous turn')
     : tr('اتصنفت في الرد ده', 'classified this turn');
@@ -19,6 +25,7 @@ function viaLabel(match: RuleTraceMatch, tr: Translate): string {
 function missLabel(reason: DecisionRuleTrace['misses'][number]['reason'], detail: string | undefined, tr: Translate): string {
   if (reason === 'intent_unknown') return tr('النية ماكانتش معروفة وقت كتابة الرد', 'intent unknown when the reply was written');
   if (reason === 'intent_mismatch') return tr(`نية مختلفة: ${detail ?? ''}`, `different intent: ${detail ?? ''}`);
+  if (reason === 'cap_overflow') return tr('اتطابقت بس حد القواعد في الرد ده ماسمحش بدخولها', 'matched, but the per-reply rule cap kept it out');
   return tr('الكلمة ماظهرتش في الرسالة', 'keyword not in the message');
 }
 
@@ -39,6 +46,7 @@ export function RuleTraceNote({ trace, tr }: { trace: DecisionRuleTrace; tr: Tra
         <div key={match.ruleId} className="wa-rule-trace-row">
           <span className="wa-rule-trace-id" dir="ltr">{match.ruleId}</span>
           <span className="wa-rule-trace-via">{viaLabel(match, tr)}</span>
+          {match.carried && <span className="wa-rule-trace-badge">{tr('قاعدة مكملة', 'continuous rule')}</span>}
           {match.template && <span className="wa-rule-trace-badge">{tr('صياغة معتمدة', 'approved wording')}</span>}
           {match.late && <span className="wa-rule-trace-badge is-late">{tr('اتكشفت بعد كتابة الرد — اتحجز للمراجعة', 'found after writing — held for review')}</span>}
           <span className="wa-rule-trace-action" dir="auto">{match.action}</span>
@@ -51,6 +59,19 @@ export function RuleTraceNote({ trace, tr }: { trace: DecisionRuleTrace; tr: Tra
           )}
         </div>
       ))}
+      {trace.continuousWindows && trace.continuousWindows.length > 0 && (
+        <div className="wa-rule-trace-windows">
+          <span className="wa-rule-trace-via">{tr('قواعد لسه مكملة في المحادثة دي', 'Rules still active in this chat')}</span>
+          {trace.continuousWindows.map((window) => (
+            <div key={window.ruleId} className="wa-rule-trace-row">
+              <span className="wa-rule-trace-id" dir="ltr">{window.ruleId}</span>
+              <span className="wa-rule-trace-via">
+                {tr(`فاضل ${window.turnsRemaining} من ${window.continuousTurns} ردود`, `${window.turnsRemaining} of ${window.continuousTurns} turns left`)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
       {trace.misses.length > 0 && (
         <details className="wa-rule-trace-misses">
           <summary>{tr(`قواعد ماشتغلتش (${trace.misses.length})`, `Rules that stayed out (${trace.misses.length})`)}</summary>
