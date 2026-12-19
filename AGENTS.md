@@ -113,3 +113,17 @@ Autonomous engineering agent constitution for `whatsapp-agent`: a production Wha
 
 For substantial agent work, follow the reviewed ZzzOps policy and canonical GitHub Issues workflow, including readiness, resource, verification and authority checks ([FL-058](failure-lessons/058-zzzops-policy-approval-integrity.md)).
 <!-- END ZZZOPS WORKFLOW ADHERENCE -->
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues (`imMamdouhaboammar/whatsapp-agent`) via `gh`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Defaults (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context (`GLOSSARY.md` + `docs/adr/`). See `docs/agents/domain.md`.
