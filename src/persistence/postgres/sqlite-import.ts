@@ -101,7 +101,16 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // not-on-WhatsApp verdicts keep gating sends after the cutover.
   table('main', 'whatsapp_verification',
     ['phone_digits','chat_id','status','lid_jid','source','checked_at','expires_at','check_count',
-      'last_attempt_at','last_error_class','consecutive_failures','updated_at'], ['phone_digits'], true)
+      'last_attempt_at','last_error_class','consecutive_failures','updated_at'], ['phone_digits'], true),
+  // #499: Status posts and their per-viewer receipts migrate with the main
+  // store so scheduled posts, claim leases and view statistics survive.
+  table('main', 'status_posts',
+    ['id','kind','text','media_url','background_color','font','audience_filter_json','status',
+      'scheduled_at','posted_at','expires_at','native_message_id','audience_count','failure_reason',
+      'revision','claim_owner','claim_expires_at','dispatch_started_at','intent_id','created_by',
+      'created_at','updated_at'], ['id'], true),
+  table('main', 'status_post_views',
+    ['post_id','viewer_jid','delivered_at','viewed_at'], ['post_id','viewer_jid'], true)
 ];
 
 export interface ImportManifest {
@@ -178,7 +187,9 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   outbound_inbound_replies: ['recorded_at'],
   outbound_pause: ['paused_at'],
   outbound_refusals: ['recorded_at'],
-  whatsapp_verification: ['checked_at','expires_at','check_count','last_attempt_at','consecutive_failures','updated_at']
+  whatsapp_verification: ['checked_at','expires_at','check_count','last_attempt_at','consecutive_failures','updated_at'],
+  status_posts: ['font','scheduled_at','posted_at','expires_at','audience_count','revision','claim_expires_at','dispatch_started_at','created_at','updated_at'],
+  status_post_views: ['delivered_at','viewed_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -219,6 +230,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'message_edits' && existing.size === 0 && isPreEditDeleteSource(db)) return;
   if (spec.table.startsWith('outbound_') && existing.size === 0 && isPreOutboundBudgetSource(db)) return;
   if (spec.table === 'whatsapp_verification' && existing.size === 0 && isPreVerificationSource(db)) return;
+  if ((spec.table === 'status_posts' || spec.table === 'status_post_views') && existing.size === 0 && isPreStatusSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -296,6 +308,15 @@ function isPreVerificationSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'whatsapp.verification'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+function isPreStatusSource(db: Database): boolean {
+  // A source the #499 app never opened has neither the tables nor their
+  // schema version record; a recorded memory.status_posts version without
+  // the tables is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'memory.status_posts'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -319,6 +340,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'message_edits' && !found.has(expected) && isPreEditDeleteSource(db)) continue;
     if (expected.startsWith('outbound_') && !found.has(expected) && isPreOutboundBudgetSource(db)) continue;
     if (expected === 'whatsapp_verification' && !found.has(expected) && isPreVerificationSource(db)) continue;
+    if ((expected === 'status_posts' || expected === 'status_post_views') && !found.has(expected) && isPreStatusSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

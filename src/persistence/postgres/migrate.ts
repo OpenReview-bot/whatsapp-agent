@@ -10,7 +10,8 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 12;
+const VERSION = 13;
+// status_posts lands as 013 behind outbound (011) and verification (012) in this chain.
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -27,6 +28,7 @@ const CHAT_LIST_DISCOVERY_SQL = readFileSync(new URL('./migrations/009_chat_list
 const MESSAGE_EDIT_DELETE_SQL = readFileSync(new URL('./migrations/009_message_edit_delete.sql', import.meta.url), 'utf8');
 const OUTBOUND_BUDGET_SQL = readFileSync(new URL('./migrations/011_outbound_budget.sql', import.meta.url), 'utf8');
 const WHATSAPP_VERIFICATION_SQL = readFileSync(new URL('./migrations/012_whatsapp_verification.sql', import.meta.url), 'utf8');
+const STATUS_POSTS_SQL = readFileSync(new URL('./migrations/013_status_posts.sql', import.meta.url), 'utf8');
 
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
   // The versioned DDL deliberately has no procedural blocks or embedded semicolons.
@@ -51,6 +53,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(CHAT_LIST_DISCOVERY_SQL),
     ...getMigrationStatements(OUTBOUND_BUDGET_SQL),
     ...getMigrationStatements(WHATSAPP_VERIFICATION_SQL),
+    ...getMigrationStatements(STATUS_POSTS_SQL),
   ];
 }
 
@@ -145,6 +148,12 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(12)) {
       for (const stmt of getMigrationStatements(WHATSAPP_VERIFICATION_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [12, Date.now()]);
+      applied = true;
+    }
+    // Version 13 adds WhatsApp Status posts and their view receipts (#499).
+    if (!versions.includes(13)) {
+      for (const stmt of getMigrationStatements(STATUS_POSTS_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [13, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

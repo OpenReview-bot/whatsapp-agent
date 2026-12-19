@@ -574,6 +574,11 @@ export class MemoryStore {
     return this.sqlite.getBroadcastStore();
   }
 
+  /** #499: durable WhatsApp Status posts. */
+  getStatusStore() {
+    return this.sqlite.getStatusStore();
+  }
+
   getMetaTemplateStore() {
     return this.sqlite.getMetaTemplateStore();
   }
