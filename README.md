@@ -160,6 +160,8 @@ The MCP server exposes 151 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_send_interactive` | `chatId: string`, `interactive: object`, `replyToMessageId?: string`, `mutationId?: string` | Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys sends numbered text). |
 | `whatsapp_send_reaction` | `chatId: string`, `messageId: string`, `emoji: string`, `mutationId?: string` | React to a WhatsApp message with an emoji (e.g. 👍, ❤️, 🙏, 😂). |
 | `whatsapp_get_status` | *(none)* | Check WhatsApp companion device connection status, authenticated account phone number, and pending moderator drafts. |
+| `whatsapp_get_chat_history_coverage` | `chatId: string` | Read how far back local history reaches for one chat: oldest stored message, message count, coverage state (complete, partial, or unknown), last sync source, and backfill progress. |
+| `whatsapp_fetch_older_history` | `chatId: string`, `count?: number` | Fetch one bounded batch (count ≤ 100) of older WhatsApp history anchored at the oldest stored message; backfilled messages are stored side-effect-free and interrupted fetches resume from the persisted anchor. Meta Cloud returns an honest unsupported result. |
 | `whatsapp_inbound_archive_status` | `limit?: number` | Inspect inbound durability: raw webhook archive counts, replay and drop totals, failed inbound jobs, and recent dead/error rows needing operator action. |
 | `whatsapp_inbound_archive_requeue` | `id: string` | Requeue a dead or error inbound archive row for replay through the same parser and dispatch; delivery is idempotent by message id. |
 | `whatsapp_inbound_job_requeue` | `id: string` | Requeue a terminally failed inbound job with a fresh attempt budget. |

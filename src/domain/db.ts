@@ -71,7 +71,10 @@ import type {
   ConversationStatus,
   GroupPolicy,
   SenderChatActivity,
-  SenderNameEvidence
+  SenderNameEvidence,
+  HistoryCoverage,
+  HistoryCoverageRollup,
+  MessageIngestProvenance
 , DecisionRuleTrace, PromptStamp } from './types';
 import { GROUP_POLICIES } from './types';
 import {
@@ -345,6 +348,10 @@ function decodeMessage(value: unknown): ChatMessage {
     deletedAt: row.deleted_at === undefined || row.deleted_at === null ? undefined : numberColumn(row, 'deleted_at')
   };
   if (isNativeChoiceReceipt(choice) && supportsNativeChoice(message)) message.nativeChoice = choice;
+  const provenance = row.provenance;
+  if (provenance === 'live' || provenance === 'history' || provenance === 'fetch') {
+    message.ingestProvenance = provenance;
+  }
   return message;
 }
 
@@ -895,6 +902,40 @@ export class SqliteStore {
           );
         `);
         db.run(`CREATE INDEX IF NOT EXISTS idx_dossier_fact_audit_chat ON dossier_fact_audit(chat_id, created_at);`);
+      } },
+      // #580: per-chat history coverage watermark + message ingest provenance.
+      // Existing rows keep NULL provenance (stored before tracking) and their
+      // coverage starts `unknown`: local history exists, but no sync has yet
+      // proven how far back it reaches. Mirrors PostgreSQL migration 014.
+      { version: 15, name: 'history_coverage', up: (db) => {
+        addColumnIfMissing(db, 'messages', 'provenance', 'provenance TEXT');
+        db.run(`
+          CREATE TABLE IF NOT EXISTS history_coverage (
+            chat_id TEXT PRIMARY KEY,
+            oldest_message_id TEXT,
+            oldest_message_at INTEGER,
+            newest_message_at INTEGER,
+            message_count INTEGER NOT NULL DEFAULT 0,
+            state TEXT NOT NULL DEFAULT 'unknown',
+            last_sync_at INTEGER,
+            last_source TEXT,
+            backfill_status TEXT NOT NULL DEFAULT 'idle',
+            backfill_anchor_id TEXT,
+            backfill_anchor_at INTEGER,
+            backfill_batches INTEGER NOT NULL DEFAULT 0,
+            backfill_fetched INTEGER NOT NULL DEFAULT 0,
+            backfill_updated_at INTEGER,
+            backfill_error TEXT
+          );
+        `);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_history_coverage_state ON history_coverage(state);`);
+        db.run(`
+          INSERT OR IGNORE INTO history_coverage (chat_id, oldest_message_id, oldest_message_at, newest_message_at, message_count, state)
+          SELECT chat_id,
+            (SELECT id FROM messages m2 WHERE m2.chat_id = m.chat_id ORDER BY timestamp ASC, id ASC LIMIT 1),
+            MIN(timestamp), MAX(timestamp), COUNT(*), 'unknown'
+          FROM messages m GROUP BY chat_id;
+        `);
       } },
     ]);
     this.repairMessageSearchIndex();
@@ -1622,7 +1663,11 @@ export class SqliteStore {
   }
 
   // --- Messages ---
-  saveMessage(msg: ChatMessage, trackLifecycle = false): {
+  saveMessage(
+    msg: ChatMessage,
+    trackLifecycle = false,
+    provenance: MessageIngestProvenance = 'live'
+  ): {
     reopened: boolean; firstInboundClaimed: boolean;
     /** #495: a buffered edit/delete that landed on this save, for event emission. */
     correction?: { kind: 'edit' | 'delete'; message: ChatMessage; previousText?: string };
@@ -1644,15 +1689,21 @@ export class SqliteStore {
     const stmt = this.db.prepare(`
       INSERT INTO messages (
         id, chat_id, sender, sender_name, text, timestamp, is_from_me,
-        type, reply_to_id, quoted_json, reactions_json, transcription, status, native_choice_json
+        type, reply_to_id, quoted_json, reactions_json, transcription, status, native_choice_json, provenance
       ) VALUES (
         $id, $chat_id, $sender, $sender_name, $text, $timestamp, $is_from_me,
-        $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $native_choice_json
+        $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $native_choice_json, $provenance
       )
       ON CONFLICT(id) DO UPDATE SET
         reactions_json = excluded.reactions_json,
         status = excluded.status,
-        transcription = COALESCE(excluded.transcription, messages.transcription);
+        transcription = COALESCE(excluded.transcription, messages.transcription),
+        sender_name = COALESCE(messages.sender_name, excluded.sender_name),
+        provenance = CASE
+          WHEN messages.provenance = 'live' OR excluded.provenance = 'live' THEN 'live'
+          WHEN messages.provenance = 'fetch' OR excluded.provenance = 'fetch' THEN 'fetch'
+          ELSE COALESCE(excluded.provenance, messages.provenance)
+        END;
     `);
 
     stmt.run({
@@ -1670,6 +1721,7 @@ export class SqliteStore {
       $transcription: msg.transcription ?? null,
       $status: messageStatus ?? null,
       $native_choice_json: msg.nativeChoice ? JSON.stringify(msg.nativeChoice) : null,
+      $provenance: provenance,
     });
 
     // #495: an edit/delete that beat its original here applies now, so the
@@ -1723,6 +1775,9 @@ export class SqliteStore {
     const unread = (!msg.isFromMe ? (existing?.unreadCount ?? 0) + 1 : 0);
     const storedText = correction?.message.text ?? msg.text;
 
+    // #580: a late-arriving older message must not move the chat list
+    // backwards; the preview follows only the newest stored message.
+    const isNewest = !existing || existing.lastTimestamp === undefined || msg.timestamp >= existing.lastTimestamp;
     this.saveChat({
       id: msg.chatId,
       name: chatName,
@@ -1730,11 +1785,14 @@ export class SqliteStore {
       unreadCount: unread,
       isGroup: msg.chatId.endsWith('@g.us'),
       agentMode: existing?.agentMode ?? 'autopilot',
-      lastMessage: correction?.message.deletedAt !== undefined
-        ? DELETED_MESSAGE_PREVIEW
-        : storedText || (msg.type === 'audio' ? '🎵 [رسالة صوتية]' : `[${msg.type}]`),
-      lastTimestamp: msg.timestamp
+      lastMessage: isNewest
+        ? (correction?.message.deletedAt !== undefined
+          ? DELETED_MESSAGE_PREVIEW
+          : storedText || (msg.type === 'audio' ? '🎵 [رسالة صوتية]' : `[${msg.type}]`))
+        : existing?.lastMessage,
+      lastTimestamp: isNewest ? msg.timestamp : existing?.lastTimestamp
     });
+    this.refreshHistoryCoverage(msg.chatId, provenance, Date.now());
 
     if (!trackLifecycle || msg.isFromMe) return { reopened: false, firstInboundClaimed: false, correction };
     // The live inbound wrapper commits the message, lifecycle audit, webhook and job together.
@@ -1914,6 +1972,282 @@ export class SqliteStore {
       RETURNING id;
     `).all(chatId, messageId, chatId, messageId);
     return rows.map((row) => textColumn(sqliteRow(row), 'id'));
+  }
+
+  // --- #580 history coverage ---
+
+  /**
+   * Recompute the watermark aggregates from the messages table (the truth)
+   * and upsert the coverage row in the same write. State only moves toward
+   * proven: live ingest never claims completeness, a history/fetch sync
+   * proves `partial`, and only an exhausted fetch proves `complete`.
+   */
+  private refreshHistoryCoverage(chatId: string, source: MessageIngestProvenance, now: number): HistoryCoverage {
+    const aggregate = this.db.query(`
+      SELECT COUNT(*) AS c, MIN(timestamp) AS oldest_at, MAX(timestamp) AS newest_at,
+        (SELECT id FROM messages WHERE chat_id = ? ORDER BY timestamp ASC, id ASC LIMIT 1) AS oldest_id
+      FROM messages WHERE chat_id = ?;
+    `).get(chatId, chatId);
+    const row = aggregate === null ? undefined : sqliteRow(aggregate);
+    const count = row ? numberColumn(row, 'c') : 0;
+    this.db.prepare(`
+      INSERT INTO history_coverage (chat_id, oldest_message_id, oldest_message_at, newest_message_at, message_count, state, last_sync_at, last_source)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(chat_id) DO UPDATE SET
+        oldest_message_id = excluded.oldest_message_id,
+        oldest_message_at = excluded.oldest_message_at,
+        newest_message_at = excluded.newest_message_at,
+        message_count = excluded.message_count,
+        state = CASE
+          WHEN history_coverage.state = 'complete' THEN 'complete'
+          WHEN excluded.last_source IN ('history', 'fetch') THEN 'partial'
+          ELSE history_coverage.state
+        END,
+        last_sync_at = excluded.last_sync_at,
+        last_source = excluded.last_source;
+    `).run(
+      chatId,
+      row ? optionalText(row, 'oldest_id') ?? null : null,
+      row ? optionalNumber(row, 'oldest_at') ?? null : null,
+      row ? optionalNumber(row, 'newest_at') ?? null : null,
+      count,
+      source === 'live' ? 'unknown' : 'partial',
+      now,
+      source
+    );
+    const coverage = this.getHistoryCoverage(chatId);
+    if (!coverage) throw new Error('History coverage row missing after refresh');
+    return coverage;
+  }
+
+  private decodeHistoryCoverage(value: unknown): HistoryCoverage {
+    const row = sqliteRow(value);
+    const state = row.state;
+    const status = row.backfill_status;
+    const source = row.last_source;
+    return {
+      chatId: textColumn(row, 'chat_id'),
+      oldestMessageId: optionalText(row, 'oldest_message_id'),
+      oldestMessageAt: optionalNumber(row, 'oldest_message_at'),
+      newestMessageAt: optionalNumber(row, 'newest_message_at'),
+      messageCount: optionalNumber(row, 'message_count') ?? 0,
+      state: state === 'complete' || state === 'partial' || state === 'unknown' ? state : 'unknown',
+      lastSyncAt: optionalNumber(row, 'last_sync_at'),
+      lastSource: source === 'live' || source === 'history' || source === 'fetch' ? source : undefined,
+      backfill: {
+        status: status === 'running' || status === 'interrupted' || status === 'complete' || status === 'failed' || status === 'idle'
+          ? status : 'idle',
+        anchorMessageId: optionalText(row, 'backfill_anchor_id'),
+        anchorAt: optionalNumber(row, 'backfill_anchor_at'),
+        batchesCompleted: optionalNumber(row, 'backfill_batches') ?? 0,
+        messagesFetched: optionalNumber(row, 'backfill_fetched') ?? 0,
+        updatedAt: optionalNumber(row, 'backfill_updated_at'),
+        lastError: optionalText(row, 'backfill_error'),
+      },
+    };
+  }
+
+  /** Coverage for one chat; undefined only when the chat itself is unknown. */
+  getHistoryCoverage(chatId: string): HistoryCoverage | undefined {
+    const row = this.db.query('SELECT * FROM history_coverage WHERE chat_id = ? LIMIT 1;').get(chatId);
+    if (row !== null) return this.decodeHistoryCoverage(row);
+    if (!this.getChat(chatId)) return undefined;
+    return {
+      chatId, messageCount: 0, state: 'unknown',
+      backfill: { status: 'idle', batchesCompleted: 0, messagesFetched: 0 },
+    };
+  }
+
+  getHistoryCoverageRollup(limit = 100): HistoryCoverageRollup {
+    const safeLimit = Math.min(Math.max(1, Math.trunc(limit) || 100), 500);
+    const totals = sqliteRow(this.db.query(`
+      SELECT
+        (SELECT COUNT(*) FROM chats) AS total_chats,
+        (SELECT COUNT(*) FROM history_coverage WHERE message_count > 0) AS with_messages,
+        (SELECT COUNT(*) FROM history_coverage WHERE state = 'complete') AS complete,
+        (SELECT COUNT(*) FROM history_coverage WHERE state = 'partial') AS partial,
+        (SELECT COALESCE(SUM(message_count), 0) FROM history_coverage) AS total_messages,
+        (SELECT MIN(oldest_message_at) FROM history_coverage) AS oldest_at;
+    `).get());
+    const totalChats = numberColumn(totals, 'total_chats');
+    const complete = numberColumn(totals, 'complete');
+    const gapRows = this.db.query(`
+      SELECT c.id AS id FROM chats c
+      LEFT JOIN history_coverage h ON h.chat_id = c.id
+      WHERE COALESCE(h.state, 'unknown') != 'complete'
+      ORDER BY COALESCE(h.oldest_message_at, 0) ASC, c.id ASC
+      LIMIT ?;
+    `).all(safeLimit);
+    return {
+      totalChats,
+      chatsWithMessages: numberColumn(totals, 'with_messages'),
+      complete,
+      partial: numberColumn(totals, 'partial'),
+      unknown: totalChats - complete - numberColumn(totals, 'partial'),
+      totalMessages: numberColumn(totals, 'total_messages'),
+      oldestCoverageAt: optionalNumber(totals, 'oldest_at'),
+      gapChatIds: gapRows.map((gap) => textColumn(sqliteRow(gap), 'id')),
+      gapCount: totalChats - complete,
+    };
+  }
+
+  /** The oldest stored message: the anchor an older-history fetch starts from. */
+  getOldestMessage(chatId: string): { id: string; timestamp: number; isFromMe: boolean; sender: string } | undefined {
+    const row = this.db.query(
+      'SELECT id, timestamp, is_from_me, sender FROM messages WHERE chat_id = ? ORDER BY timestamp ASC, id ASC LIMIT 1;'
+    ).get(chatId);
+    if (row === null) return undefined;
+    const decoded = sqliteRow(row);
+    return {
+      id: textColumn(decoded, 'id'),
+      timestamp: numberColumn(decoded, 'timestamp'),
+      isFromMe: Boolean(numberColumn(decoded, 'is_from_me')),
+      sender: textColumn(decoded, 'sender'),
+    };
+  }
+
+  /**
+   * #580: the dedicated side-effect-free historical ingest. Inserts or
+   * merges by message id, never bumps unread, never creates a job, never
+   * touches the conversation lifecycle, and moves the chat preview only
+   * when the message is newer than everything stored.
+   */
+  ingestHistoricalMessage(
+    msg: ChatMessage,
+    source: 'history' | 'fetch',
+    options: { nameHint?: string; now?: number } = {}
+  ): { message?: ChatMessage; isNew: boolean; coverage: HistoryCoverage; coverageChanged: boolean } {
+    const now = options.now ?? Date.now();
+    const before = this.getHistoryCoverage(msg.chatId);
+    let result: { message?: ChatMessage; isNew: boolean; coverage: HistoryCoverage; coverageChanged: boolean } | undefined;
+    this.db.transaction(() => {
+      if ((!msg.text?.trim() && msg.type === 'text') || msg.text === '[رسالة]') {
+        const coverage = this.refreshHistoryCoverage(msg.chatId, source, now);
+        result = { isNew: false, coverage, coverageChanged: false };
+        return;
+      }
+      const existing = this.getMessage(msg.chatId, msg.id);
+      this.db.prepare(`
+        INSERT INTO messages (
+          id, chat_id, sender, sender_name, text, timestamp, is_from_me,
+          type, reply_to_id, quoted_json, reactions_json, transcription, status, native_choice_json, provenance
+        ) VALUES (
+          $id, $chat_id, $sender, $sender_name, $text, $timestamp, $is_from_me,
+          $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $native_choice_json, $provenance
+        )
+        ON CONFLICT(id) DO UPDATE SET
+          sender_name = COALESCE(messages.sender_name, excluded.sender_name),
+          transcription = COALESCE(messages.transcription, excluded.transcription),
+          provenance = CASE
+            WHEN messages.provenance = 'live' OR excluded.provenance = 'live' THEN 'live'
+            WHEN messages.provenance = 'fetch' OR excluded.provenance = 'fetch' THEN 'fetch'
+            ELSE COALESCE(excluded.provenance, messages.provenance)
+          END;
+      `).run({
+        $id: msg.id,
+        $chat_id: msg.chatId,
+        $sender: msg.sender,
+        $sender_name: msg.senderName ?? null,
+        $text: msg.text,
+        $timestamp: msg.timestamp,
+        $is_from_me: msg.isFromMe ? 1 : 0,
+        $type: msg.type ?? 'text',
+        $reply_to_id: msg.replyToId ?? null,
+        $quoted_json: msg.quotedMessage ? JSON.stringify(msg.quotedMessage) : null,
+        $reactions_json: msg.reactions && msg.reactions.length > 0 ? JSON.stringify(msg.reactions) : null,
+        $transcription: msg.transcription ?? null,
+        $status: msg.status ?? (msg.isFromMe ? 'sent' : 'delivered'),
+        $native_choice_json: msg.nativeChoice ? JSON.stringify(msg.nativeChoice) : null,
+        $provenance: source,
+      });
+
+      const chat = this.getChat(msg.chatId);
+      const formattedPhone = phoneFromChatId(msg.chatId);
+      const isNewest = !chat || chat.lastTimestamp === undefined || msg.timestamp >= chat.lastTimestamp;
+      const preview = msg.text || (msg.type === 'audio' ? '🎵 [رسالة صوتية]' : `[${msg.type}]`);
+      if (!chat) {
+        // Name fallback chain: dossier name, then the sync's chat name
+        // (group subject / contact name), then the sender push name on
+        // direct chats, then the JID. A participant push name never names
+        // a group.
+        const dossierName = this.getDossier(msg.chatId)?.name;
+        const pushName = !msg.chatId.endsWith('@g.us') && !msg.isFromMe ? msg.senderName : undefined;
+        const name = dossierName || options.nameHint || pushName || formattedPhone || msg.chatId;
+        this.db.prepare(`
+          INSERT INTO chats (id, name, phone_number, unread_count, last_message, last_timestamp, is_group, agent_mode, group_policy)
+          VALUES (?, ?, ?, 0, ?, ?, ?, 'autopilot', CASE WHEN ? LIKE '%@g.us' THEN 'mentions_only' END);
+        `).run(msg.chatId, name, formattedPhone ?? null, preview, msg.timestamp, msg.chatId.endsWith('@g.us') ? 1 : 0, msg.chatId);
+      } else if (isNewest) {
+        this.db.prepare('UPDATE chats SET last_message = ?, last_timestamp = ? WHERE id = ?;')
+          .run(preview, msg.timestamp, msg.chatId);
+      }
+
+      const coverage = this.refreshHistoryCoverage(msg.chatId, source, now);
+      const coverageChanged = !before
+        || before.oldestMessageId !== coverage.oldestMessageId
+        || before.messageCount !== coverage.messageCount
+        || before.state !== coverage.state;
+      result = { message: this.getMessage(msg.chatId, msg.id), isNew: !existing, coverage, coverageChanged };
+    }).immediate();
+    if (result === undefined) throw new Error('Historical ingest transaction did not run');
+    return result;
+  }
+
+  /** Mark a backfill batch as started; the persisted anchor is the resume point. */
+  beginHistoryBackfill(chatId: string, now = Date.now()): HistoryCoverage {
+    const anchor = this.getOldestMessage(chatId);
+    this.refreshHistoryCoverage(chatId, 'fetch', now);
+    this.db.prepare(`
+      UPDATE history_coverage SET backfill_status = 'running', backfill_anchor_id = ?, backfill_anchor_at = ?,
+        backfill_updated_at = ?, backfill_error = NULL WHERE chat_id = ?;
+    `).run(anchor?.id ?? null, anchor?.timestamp ?? null, now, chatId);
+    const coverage = this.getHistoryCoverage(chatId);
+    if (!coverage) throw new Error('History coverage row missing after backfill begin');
+    return coverage;
+  }
+
+  /**
+   * Record a settled batch. `exhausted` (the transport returned fewer
+   * messages than requested) is the only proof of `complete`; otherwise
+   * the chat stays `partial` with the new oldest message as resume anchor.
+   */
+  recordHistoryBackfillBatch(
+    chatId: string,
+    batch: { received: number; exhausted: boolean; now?: number }
+  ): HistoryCoverage {
+    const now = batch.now ?? Date.now();
+    this.refreshHistoryCoverage(chatId, 'fetch', now);
+    const anchor = this.getOldestMessage(chatId);
+    this.db.prepare(`
+      UPDATE history_coverage SET
+        state = CASE WHEN ? THEN 'complete' ELSE state END,
+        backfill_status = CASE WHEN ? THEN 'complete' ELSE 'idle' END,
+        backfill_anchor_id = ?, backfill_anchor_at = ?,
+        backfill_batches = backfill_batches + 1,
+        backfill_fetched = backfill_fetched + ?,
+        backfill_updated_at = ?, backfill_error = NULL
+      WHERE chat_id = ?;
+    `).run(
+      batch.exhausted ? 1 : 0, batch.exhausted ? 1 : 0,
+      anchor?.id ?? null, anchor?.timestamp ?? null,
+      Math.max(0, Math.trunc(batch.received) || 0), now, chatId
+    );
+    const coverage = this.getHistoryCoverage(chatId);
+    if (!coverage) throw new Error('History coverage row missing after backfill batch');
+    return coverage;
+  }
+
+  /** A batch that stopped mid-flight keeps its anchor so the next fetch resumes. */
+  interruptHistoryBackfill(chatId: string, reason: string, now = Date.now()): HistoryCoverage {
+    this.refreshHistoryCoverage(chatId, 'fetch', now);
+    const anchor = this.getOldestMessage(chatId);
+    this.db.prepare(`
+      UPDATE history_coverage SET backfill_status = 'interrupted', backfill_anchor_id = ?,
+        backfill_anchor_at = ?, backfill_updated_at = ?, backfill_error = ? WHERE chat_id = ?;
+    `).run(anchor?.id ?? null, anchor?.timestamp ?? null, now, reason.slice(0, 200), chatId);
+    const coverage = this.getHistoryCoverage(chatId);
+    if (!coverage) throw new Error('History coverage row missing after backfill interrupt');
+    return coverage;
   }
 
   updateMessageStatus(chatId: string, messageId: string, status: NonNullable<ChatMessage['status']>): ChatMessage['status'] | undefined {
@@ -3114,11 +3448,28 @@ export class SqliteStore {
   ): {
     message?: ChatMessage; job?: InboundJob; created: boolean; isNew: boolean; reopened: boolean; firstInboundClaimed: boolean;
     correction?: { kind: 'edit' | 'delete'; message: ChatMessage; previousText?: string };
+    coverage?: HistoryCoverage; coverageChanged?: boolean;
   } {
+    // #580: historical deliveries never enter the live persist path, whose
+    // unread bump and last-message overwrite corrupt backfilled chats.
+    if (options.historical) {
+      const ingested = this.ingestHistoricalMessage(msg, options.historical, { nameHint: options.nameHint, now });
+      return {
+        message: ingested.message, created: false, isNew: ingested.isNew,
+        reopened: false, firstInboundClaimed: false,
+        coverage: ingested.coverage, coverageChanged: ingested.coverageChanged,
+      };
+    }
     const persist = () => {
       // A replayed delivery must not re-run saveMessage (it would bump the
       // chat unread counter and broadcast state the original delivery set).
       const existing = this.getMessage(msg.chatId, msg.id);
+      // #580: a live re-delivery of a history-first row merges provenance
+      // to live without re-running the live side effects.
+      if (existing && existing.ingestProvenance !== 'live') {
+        this.db.run("UPDATE messages SET provenance = 'live' WHERE chat_id = ? AND id = ?;", [msg.chatId, msg.id]);
+        this.refreshHistoryCoverage(msg.chatId, 'live', now);
+      }
       const lifecycle = existing ? { reopened: false, firstInboundClaimed: false } : this.saveMessage(msg, options.trackLifecycle === true && msg.nativeChoice === undefined);
       const message = this.getMessage(msg.chatId, msg.id);
       if (!message) return { message: undefined, created: false, isNew: false, ...lifecycle };
@@ -3163,6 +3514,7 @@ export class SqliteStore {
       this.db.prepare('DELETE FROM learning_reflections WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM send_intents WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM history_coverage WHERE chat_id = ?').run(chatId);
       const res = this.db.prepare('DELETE FROM chats WHERE id = ?').run(chatId);
       return res.changes > 0;
     });
@@ -3202,6 +3554,7 @@ export class SqliteStore {
       if (!isRecordValue(to)) {
         this.db.prepare('UPDATE chats SET id = ?, phone_number = COALESCE(phone_number, ?) WHERE id = ?')
           .run(toId, `+${toId.replace(/@.*/, '')}`, fromId);
+        this.db.prepare('UPDATE OR IGNORE history_coverage SET chat_id = ? WHERE chat_id = ?').run(toId, fromId);
         return true;
       }
       // The LID chat carries the name and the owner's settings; a number-only name never wins.
@@ -3239,6 +3592,10 @@ export class SqliteStore {
         minDefined(fromChat.firstHumanResponseAt, toChat.firstHumanResponseAt),
         toId);
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(fromId);
+      // #580: coverage follows the messages; the source row goes and the
+      // survivor's watermark is recomputed from the merged history.
+      this.db.prepare('DELETE FROM history_coverage WHERE chat_id = ?').run(fromId);
+      this.refreshHistoryCoverage(toId, 'history', Date.now());
       return true;
     });
     return merge();
@@ -3447,6 +3804,8 @@ export class SqliteStore {
       this.db.prepare('DELETE FROM messages WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM message_edits WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_folds WHERE chat_id = ?').run(chatId);
+      // #580: cleared history proves nothing; coverage restarts unknown.
+      this.db.prepare('DELETE FROM history_coverage WHERE chat_id = ?').run(chatId);
       // #419: a cleared thread starts a fresh lifecycle measurement; mode and assignee stay.
       this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
       this.db.prepare(

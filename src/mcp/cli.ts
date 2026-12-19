@@ -56,6 +56,13 @@ async function createStandaloneRuntime() {
     createClient: (onStateChange) => {
       socketClient = new WhatsAppSocketClient({
       sessionDir: resolveDataPath(DATA_DIRECTORIES.session.dir, dataDir),
+      // #580: history deliveries land through the side-effect-free ingest;
+      // live traffic keeps its previous standalone behavior (not ingested).
+      onMessage: (message, metadata) => {
+        if (metadata?.historical && metadata.historySource) {
+          memoryStore.ingestHistoricalMessage(message, metadata.historySource, { nameHint: metadata.nameHint });
+        }
+      },
       // #494: the MCP-managed socket obeys the same egress proxy policy.
       egressProxy: resolveEgressProxyConfig(process.env),
       onStateChange: ({ qrDataUrl, pairingCode, error, ...state }) => {

@@ -22,6 +22,8 @@
  * contract after this catalog merges.
  */
 
+import type { HistoryCoverage, MessageIngestProvenance } from './types';
+
 export type CatalogSource = 'baileys' | 'meta-cloud' | 'crm';
 
 export interface CatalogField {
@@ -261,6 +263,21 @@ export const EVENT_CATALOG = [
       { name: 'status', type: 'string' },
     ],
     sample: { chatId: '201001234567@s.whatsapp.net', callId: 'call-sample', isVideo: false },
+  },
+  {
+    name: 'history.coverage_updated', version: 1, sources: ['baileys'],
+    description: 'A chat history-coverage watermark changed after a history sync or older-history fetch (#580).',
+    fields: [
+      chat,
+      { name: 'state', type: 'string', required: true, values: ['complete', 'partial', 'unknown'] },
+      { name: 'messageCount', type: 'number', required: true },
+      { name: 'oldestMessageAt', type: 'number' },
+      { name: 'oldestMessageId', type: 'string' },
+      { name: 'newestMessageAt', type: 'number' },
+      { name: 'source', type: 'string', values: ['live', 'history', 'fetch'] },
+      { name: 'backfillStatus', type: 'string', values: ['idle', 'running', 'interrupted', 'complete', 'failed'] },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', state: 'partial', messageCount: 42, oldestMessageAt: 1700000000000, source: 'fetch', backfillStatus: 'idle' },
   },
   {
     name: 'deal.at_risk', version: 1, sources: ['crm'],
@@ -561,6 +578,26 @@ export function mapMessageDeleted(input: {
     data: {
       chatId: input.chatId, messageId: input.messageId, deletedAt: input.deletedAt,
       ...(input.sender ? { sender: input.sender } : {}),
+    },
+  };
+}
+
+/** #580: one coverage watermark change, as catalog data (no message text). */
+export function mapHistoryCoverageUpdated(
+  coverage: HistoryCoverage,
+  source: MessageIngestProvenance
+): CatalogEmission {
+  return {
+    event: 'history.coverage_updated',
+    data: {
+      chatId: coverage.chatId,
+      state: coverage.state,
+      messageCount: coverage.messageCount,
+      ...(coverage.oldestMessageAt !== undefined ? { oldestMessageAt: coverage.oldestMessageAt } : {}),
+      ...(coverage.oldestMessageId ? { oldestMessageId: coverage.oldestMessageId } : {}),
+      ...(coverage.newestMessageAt !== undefined ? { newestMessageAt: coverage.newestMessageAt } : {}),
+      source,
+      backfillStatus: coverage.backfill.status,
     },
   };
 }

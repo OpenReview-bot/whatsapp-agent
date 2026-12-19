@@ -31,6 +31,14 @@ export interface InboundMessageOptions {
   trackLifecycle?: boolean;
   /** Set by the verified Meta callback; never accept it from a message or API request. */
   provenance?: MetaInboundProvenance;
+  /**
+   * #580: set for history-sync / older-fetch deliveries. The message is
+   * persisted through the side-effect-free historical ingest: no job, no
+   * unread bump, no lifecycle transition, whatever createJob says.
+   */
+  historical?: 'history' | 'fetch';
+  /** #580: chat name carried by the history sync (group subject / contact name). */
+  nameHint?: string;
 }
 
 export type InboundJobState = 'pending' | 'claimed' | 'completed' | 'failed';

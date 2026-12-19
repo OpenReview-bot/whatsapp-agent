@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 14;
+const VERSION = 15;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -30,6 +30,8 @@ const MESSAGE_EDIT_DELETE_SQL = readFileSync(new URL('./migrations/009_message_e
 const MESSAGE_SEARCH_SQL = readFileSync(new URL('./migrations/011_message_search.sql', import.meta.url), 'utf8');
 const MEDIA_DESCRIPTORS_SQL = readFileSync(new URL('./migrations/013_media_descriptors.sql', import.meta.url), 'utf8');
 const DOSSIER_PROVENANCE_SQL = readFileSync(new URL('./migrations/014_dossier_fact_provenance.sql', import.meta.url), 'utf8');
+
+const HISTORY_COVERAGE_SQL = readFileSync(new URL('./migrations/015_history_coverage.sql', import.meta.url), 'utf8');
 
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
   // The versioned DDL deliberately has no procedural blocks or embedded semicolons.
@@ -56,6 +58,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(SENDER_INDEX_SQL),
     ...getMigrationStatements(MEDIA_DESCRIPTORS_SQL),
     ...getMigrationStatements(DOSSIER_PROVENANCE_SQL),
+    ...getMigrationStatements(HISTORY_COVERAGE_SQL),
   ];
 }
 
@@ -162,6 +165,12 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(14)) {
       for (const stmt of getMigrationStatements(DOSSIER_PROVENANCE_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [14, Date.now()]);
+      applied = true;
+    }
+    // Version 15 adds the history coverage watermark (issue #580).
+    if (!versions.includes(15)) {
+      for (const stmt of getMigrationStatements(HISTORY_COVERAGE_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [15, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

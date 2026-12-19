@@ -14,6 +14,7 @@ import { callsTools } from './calls';
 import { messageSearchTools } from './message-search';
 import { contactRetrievalTools } from './contact-retrieval';
 import { mediaTools } from './media';
+import { historyTools } from './history';
 
 export const extendedMcpTools: McpToolDefinition[] = [
   ...settingsTools,
@@ -31,6 +32,7 @@ export const extendedMcpTools: McpToolDefinition[] = [
   ...messageSearchTools,
   ...contactRetrievalTools,
   ...mediaTools,
+  ...historyTools,
 ];
 
 export const extendedMcpToolMap = new Map<string, McpToolDefinition>(

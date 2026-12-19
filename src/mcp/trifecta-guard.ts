@@ -174,6 +174,10 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_resolve_contact': { tier: 'read' },
   'whatsapp_get_contact_chats': { tier: 'read' },
   'whatsapp_get_last_interaction': { tier: 'read' },
+  'whatsapp_get_chat_history_coverage': { tier: 'read' },
+  // Fetching older history writes stored messages and drives the transport;
+  // after untrusted reads it holds for owner approval like other mutations.
+  'whatsapp_fetch_older_history': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_search_enterprise_memory': { tier: 'read' },
   'whatsapp_search_learning_harness': { tier: 'read' },
   'whatsapp_send_interactive': { tier: 'exfil' },

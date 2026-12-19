@@ -61,7 +61,7 @@ Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and 
 | `whatsapp_set_chat_style` | Configure conversational persona and tone for a specific contact: professional, casual, playful, assertive, or empathetic. | **chatId***, **style*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_toggle_automation` | Enable or disable a CRM automation rule by id. | **id***, **enabled*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
-### Chat Threads, Media & History (10 tools)
+### Chat Threads, Media & History (12 tools)
 
 Chat history queries, message search, media sending, sticker creation, and message lifecycle.
 
@@ -73,6 +73,8 @@ Chat history queries, message search, media sending, sticker creation, and messa
 | `whatsapp_get_contact_dossier` | Retrieve the structured contact dossier (name, stage, facts, commitments) plus #582 aliases, group activity, and last interaction. | **chatId*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_last_interaction` | Most recent message involving a contact across all chats, either direction, with provenance and a contextRef linkable to the anchored message-context tool (#582). | **contact*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_resolve_contact` | Resolve a partial name, phone (incl. Arabic-Indic digits), JID, or LID to ranked contact candidates; ambiguous matches return candidates, never a guess (#582). | **query***, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_chat_history_coverage` | Read how far back local history reaches for one chat: oldest stored message, message count, coverage state (complete, partial, or unknown), last sync source, and backfill progress. | **chatId*** | `standalone-managed, standalone-none, g04-scoped-reader, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_fetch_older_history` | Fetch one bounded batch (count ≤ 100) of older WhatsApp history anchored at the oldest stored message; backfilled messages are stored side-effect-free and interrupted fetches resume from the persisted anchor. Meta Cloud returns an honest unsupported result. | **chatId***, count | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_predictive_scores` | List predictive lead-buy and churn-risk scores across contacts. | limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_drafts` | List all pending AI reply drafts waiting for approval or rejection. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_recompute_predictive_scores` | Recompute predictive lead and churn scores for all contacts and optionally queue drafts. | queueDrafts | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |

@@ -57,9 +57,10 @@ import { planVoiceDesign } from './ai/voice-design-planner';
 import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import {
-  mapBaileysPairingState, mapBaileysReceipt, mapInteractiveSelection, mapMessageDeleted, mapMessageEdited, mapMetaStatusEvent, mapMetaTemplateEvent,
+  mapBaileysPairingState, mapBaileysReceipt, mapHistoryCoverageUpdated, mapInteractiveSelection, mapMessageDeleted, mapMessageEdited, mapMetaStatusEvent, mapMetaTemplateEvent,
   type CatalogEmission, type CatalogSource,
 } from './domain/event-catalog';
+import { HistoryBackfillService } from './domain/history-backfill';
 import { CallHandler } from './agent/call-handler';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT } from './domain/assistant-settings';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
@@ -957,7 +958,11 @@ export async function createFableWhatsAppAgent(options: {
   };
 
   const handleInboundMessage = async (
-    msg: ChatMessage, delivery?: { historical: boolean; replayed?: boolean; provenance?: MetaInboundProvenance; replyContext?: MetaReplyContext }
+    msg: ChatMessage, delivery?: {
+      historical: boolean; replayed?: boolean; provenance?: MetaInboundProvenance; replyContext?: MetaReplyContext;
+      /** #580: set for history-sync / older-fetch deliveries; routes to the side-effect-free ingest. */
+      historySource?: 'history' | 'fetch'; nameHint?: string;
+    }
   ): Promise<void> => {
     if (transportMode === 'baileys' && delivery?.historical !== true && delivery?.replayed !== true) {
       transportHealth.recordInbound(Date.now());
@@ -1041,9 +1046,21 @@ export async function createFableWhatsAppAgent(options: {
     const alreadyKnown = !!memoryStore.getMessage(msg.chatId, msg.id);
     const wasNewContact = eligible && !alreadyKnown && !storedChat && !memoryStore.getDossier(msg.chatId);
     const persisted = memoryStore.saveInboundMessageWithJob(msg, {
-      createJob: eligible && !alreadyKnown, trackLifecycle, provenance: delivery?.provenance
+      createJob: eligible && !alreadyKnown, trackLifecycle, provenance: delivery?.provenance,
+      // #580: history-sync and older-fetch deliveries persist side-effect-free.
+      ...(delivery?.historySource ? { historical: delivery.historySource, nameHint: delivery.nameHint } : {})
     });
     if (!persisted.message) return;
+    // #580: backfilled messages refresh the cockpit list and the coverage
+    // catalog, but never fire live-message effects (new_message toasts,
+    // message.received, held-draft expiry, jobs).
+    if (delivery?.historySource) {
+      if (persisted.isNew) sse.broadcast('chat_updated', { chatId: msg.chatId });
+      if (persisted.coverageChanged && persisted.coverage) {
+        emitCatalog(mapHistoryCoverageUpdated(persisted.coverage, delivery.historySource), 'baileys');
+      }
+      return;
+    }
     if (wasNewContact && persisted.isNew) {
       newContactChats.add(msg.chatId);
     }
@@ -1301,6 +1318,21 @@ export async function createFableWhatsAppAgent(options: {
       ...ceoSettings.listRoster(true).map((member) => member.phone),
     ]);
   }
+
+  // #580: older-history fetch orchestration. Meta mode composes the
+  // service without a fetcher so every surface answers unsupported
+  // honestly instead of pretending parity.
+  const historyBackfill = new HistoryBackfillService({
+    store: memoryStore,
+    transportMode,
+    fetcher: whatsappClient
+      ? (chatId, count, anchor) => whatsappClient.fetchOlderHistory(chatId, count, anchor)
+      : undefined,
+    onCoverageUpdated: (coverage) => {
+      emitCatalog(mapHistoryCoverageUpdated(coverage, 'fetch'), 'baileys');
+      sse.broadcast('chat_updated', { chatId: coverage.chatId });
+    },
+  });
 
   // #451: silent-dead session watchdog. Baileys sockets recycle through the
   // client's generation machinery (bounded, durable cap, no credential
@@ -1995,6 +2027,7 @@ export async function createFableWhatsAppAgent(options: {
     registerRuntimeReadMcp: options.registerRuntimeReadMcp,
     memoryStore,
     whatsappClient,
+    historyBackfill,
     moderatorAgent,
     dossierReextraction,
     sendIntents,

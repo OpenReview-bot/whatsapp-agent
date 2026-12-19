@@ -26,7 +26,7 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'conversation_lifecycle_events',
     ['id','chat_id','kind','from_status','to_status','assignee','actor','created_at'], ['id'], true),
   table('main', 'messages',
-    ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status','edited_at','edit_count','deleted_at'], ['id'], true),
+    ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status','edited_at','edit_count','deleted_at','provenance'], ['id'], true),
   table('main', 'message_edits',
     ['id','chat_id','message_id','kind','previous_text','new_text','actor','edited_at','created_at'], ['id'], true),
   table('main', 'contact_dossiers',
@@ -90,7 +90,13 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
     ['chat_id','message_id','kind','transport','state','mimetype','file_name','size_bytes','width','height',
       'duration_seconds','sha256','view_once','unavailable_reason','thumbnail_sha256','cached_sha256',
       'cached_bytes','last_access_at','retrieval_json','created_at','updated_at'],
-    ['chat_id','message_id'], true)
+    ['chat_id','message_id'], true),
+  // #580: coverage watermarks and backfill anchors migrate with the main
+  // store so a cutover keeps backfill progress and completeness proof.
+  table('main', 'history_coverage',
+    ['chat_id','oldest_message_id','oldest_message_at','newest_message_at','message_count','state','last_sync_at','last_source',
+      'backfill_status','backfill_anchor_id','backfill_anchor_at','backfill_batches','backfill_fetched','backfill_updated_at','backfill_error'],
+    ['chat_id'], true)
 ];
 
 export interface ImportManifest {
@@ -147,6 +153,7 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   drafts: ['confidence','created_at'],
   rule_traces: ['created_at'],
   media_descriptors: ['size_bytes','width','height','duration_seconds','view_once','cached_bytes','last_access_at','created_at','updated_at'],
+  history_coverage: ['oldest_message_at','newest_message_at','message_count','last_sync_at','backfill_anchor_at','backfill_batches','backfill_fetched','backfill_updated_at'],
   contact_memories: ['created_at'],
   brand_sources: ['retired'],
   brand_source_versions: ['current','last_checked'],
@@ -203,6 +210,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'message_edits' && existing.size === 0 && isPreEditDeleteSource(db)) return;
   if (spec.table === 'media_descriptors' && existing.size === 0 && isPreMediaDescriptorSource(db)) return;
   if (spec.table === 'dossier_fact_audit' && existing.size === 0 && isPreDossierProvenanceSource(db)) return;
+  if (spec.table === 'history_coverage' && existing.size === 0 && isPreHistoryCoverageSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -283,6 +291,16 @@ function isPreDossierProvenanceSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 13;
 }
+function isPreHistoryCoverageSource(db: Database): boolean {
+  // A source the #580 app never opened records memory.core below version 14
+  // (or has no version record at all); version 14 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 14;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -306,6 +324,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'message_edits' && !found.has(expected) && isPreEditDeleteSource(db)) continue;
     if (expected === 'media_descriptors' && !found.has(expected) && isPreMediaDescriptorSource(db)) continue;
     if (expected === 'dossier_fact_audit' && !found.has(expected) && isPreDossierProvenanceSource(db)) continue;
+    if (expected === 'history_coverage' && !found.has(expected) && isPreHistoryCoverageSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

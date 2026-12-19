@@ -28,6 +28,7 @@ import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import { selectVoiceProfile, VoiceCreationError, type VoiceSynthesizer } from '../ai/voice-synthesizer';
 import type { MemoryStore } from '../domain/memory-store';
 import type { DossierReextractionService } from '../domain/dossier-reextract';
+import type { HistoryBackfillService } from '../domain/history-backfill';
 import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
 import { isValidReaction } from '../domain/send-ledger';
@@ -309,6 +310,8 @@ export interface ApiDependencies {
   retention?: RetentionScheduler;
   /** #579: lazy media retrieval behind the media endpoints and viewer. */
   mediaRetrieval?: MediaRetrievalService;
+  /** #580: composed older-history fetch service; absent refuses backfill honestly. */
+  historyBackfill?: HistoryBackfillService;
 }
 
 function archiveRowView(row: WebhookArchiveRow, includeRaw = false): Record<string, unknown> {
@@ -1493,6 +1496,68 @@ export function createApiServer(deps: ApiDependencies): Hono {
       chatId, jobId: job.id, status: job.status,
       fold: job.fold ? { id: job.fold.id, tier: job.fold.tier, messageCount: job.fold.messageCount } : null,
       context: job.status === 'processing' ? null : engine.getContextBudgetStatus(chatId, deps.moderatorAgent.getPersona().model)
+    });
+  });
+
+  // #580: history coverage — how far back local history reaches, per chat
+  // and as a rollup, plus the on-demand older-history fetch.
+  app.get('/api/chats/:chatId/history-coverage', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    const coverage = deps.memoryStore.getHistoryCoverage(chatId);
+    if (!coverage) return c.json({ error: 'Chat not found' }, 404);
+    return c.json({
+      coverage,
+      historyBackfill: deps.historyBackfill?.capability() ?? {
+        supported: false,
+        reason: 'History backfill is not composed in this runtime',
+      },
+    });
+  });
+
+  app.post('/api/chats/:chatId/history-backfill', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    if (!deps.memoryStore.getHistoryCoverage(chatId)) return c.json({ error: 'Chat not found' }, 404);
+    if (!deps.historyBackfill) {
+      return c.json({
+        status: 'unsupported', chatId, requested: 0, received: 0, stored: 0,
+        reason: 'History backfill is not composed in this runtime',
+      }, 501);
+    }
+    let count: number | undefined;
+    try {
+      const raw = await readRequestBodyTextWithCap(c.req.raw, 4096);
+      const body: unknown = raw.trim() ? JSON.parse(raw) : {};
+      if (isRecordValue(body) && body.count !== undefined) {
+        if (typeof body.count !== 'number' || !Number.isInteger(body.count) || body.count < 1) {
+          return c.json({ error: 'count must be a positive integer' }, 400);
+        }
+        count = body.count;
+      }
+    } catch (err) {
+      if (err instanceof MediaTooLargeError) return c.json({ error: 'Request body too large' }, 413);
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const result = await deps.historyBackfill.fetchOlderHistory(chatId, count);
+    if (result.status === 'unsupported') return c.json(result, 501);
+    if (result.status === 'failed') return c.json(result, 502);
+    return c.json(result);
+  });
+
+  app.get('/api/history-coverage', (c) => {
+    const rawLimit = Number(c.req.query('limit') ?? 100);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : 100;
+    return c.json({
+      rollup: deps.memoryStore.getHistoryCoverageRollup(limit),
+      historyBackfill: deps.historyBackfill?.capability() ?? {
+        supported: false,
+        reason: 'History backfill is not composed in this runtime',
+      },
     });
   });
 
@@ -3274,6 +3339,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     diagnostics: deps.diagnostics,
     mediaRetrieval: deps.mediaRetrieval,
     sse: deps.sse,
+    historyBackfill: deps.historyBackfill,
     transportMode: deps.transportMode,
     contactDirectory: deps.contactDirectory,
     brandId: deps.brandId,

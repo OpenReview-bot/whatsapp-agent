@@ -69,6 +69,14 @@ export interface ContextBudgetStatus {
   nudgeDecision: 'idle' | 'soft' | 'strong';
 }
 
+/**
+ * #580: how a stored message reached the store. `live` arrived as it
+ * happened; `history` came from a WhatsApp history sync; `fetch` came from
+ * an on-demand older-history request. Merging keeps the strongest claim:
+ * a row seen live stays `live` even when history re-delivers it.
+ */
+export type MessageIngestProvenance = 'live' | 'history' | 'fetch';
+
 export interface ChatMessage {
   id: string;
   chatId: string;
@@ -77,6 +85,8 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isFromMe: boolean;
+  /** #580: ingest provenance; absent on rows stored before it was tracked. */
+  ingestProvenance?: MessageIngestProvenance;
   type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
   mediaUrl?: string;
   mediaBuffer?: Buffer | Uint8Array;
@@ -160,6 +170,52 @@ export type ConversationStatus = (typeof CONVERSATION_STATUSES)[number];
  * an unrecorded author may use 'unknown'; new measurements require confirmed delivery.
  */
 export type FirstResponseKind = 'human' | 'agent' | 'unknown';
+
+/**
+ * #580: per-chat history coverage. `complete` means an older-history fetch
+ * reached the beginning of the chat; `partial` means some history is
+ * stored but older messages may exist; `unknown` means no sync has ever
+ * proven how far back local history reaches.
+ */
+export type HistoryCoverageState = 'complete' | 'partial' | 'unknown';
+
+export type HistoryBackfillStatus = 'idle' | 'running' | 'interrupted' | 'complete' | 'failed';
+
+export interface HistoryBackfillProgress {
+  status: HistoryBackfillStatus;
+  /** The oldest stored message a resumed fetch anchors at. */
+  anchorMessageId?: string;
+  anchorAt?: number;
+  batchesCompleted: number;
+  messagesFetched: number;
+  updatedAt?: number;
+  lastError?: string;
+}
+
+export interface HistoryCoverage {
+  chatId: string;
+  oldestMessageId?: string;
+  oldestMessageAt?: number;
+  newestMessageAt?: number;
+  messageCount: number;
+  state: HistoryCoverageState;
+  lastSyncAt?: number;
+  lastSource?: MessageIngestProvenance;
+  backfill: HistoryBackfillProgress;
+}
+
+export interface HistoryCoverageRollup {
+  totalChats: number;
+  chatsWithMessages: number;
+  complete: number;
+  partial: number;
+  unknown: number;
+  totalMessages: number;
+  oldestCoverageAt?: number;
+  /** Chats whose coverage is not proven complete (bounded by the caller's limit). */
+  gapChatIds: string[];
+  gapCount: number;
+}
 
 export interface ChatListFilter {
   status?: ConversationStatus;

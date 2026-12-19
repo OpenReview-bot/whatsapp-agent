@@ -162,6 +162,12 @@ export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpd
   updateMediaMessage?: (message: WAMessage) => Promise<WAMessage>;
   /** #500: optional like readMessages; rejectCall fails honestly when a port leaves it out. */
   rejectCall?: (callId: string, callFrom: string) => Promise<void>;
+  /** #580: optional like readMessages; fetchOlderHistory fails honestly when a port leaves it out. */
+  fetchMessageHistory?: (
+    count: number,
+    oldestMsgKey: { remoteJid: string; id: string; fromMe?: boolean; participant?: string },
+    oldestMsgTimestampMs: number
+  ) => Promise<string>;
   ev: Pick<WASocket['ev'], 'on' | 'removeAllListeners'>;
   authState: { creds: Pick<AuthenticationState['creds'], 'registered'> };
   user?: Pick<NonNullable<WASocket['user']>, 'id' | 'lid' | 'name'>;
@@ -185,11 +191,20 @@ type PairingSnapshot = Omit<PairingState, 'qrDataUrl' | 'pairingCode' | 'error'>
   error: string | null;
 };
 
+/** #580: delivery metadata for one parsed inbound message. */
+export interface WhatsAppDeliveryMetadata {
+  historical: boolean;
+  /** Set only for history-sync deliveries: 'fetch' when an on-demand older-history request produced them. */
+  historySource?: 'history' | 'fetch';
+  /** Chat name carried by the history sync (group subject / contact name), when present. */
+  nameHint?: string;
+}
+
 export type WhatsAppSocketOptions = {
   sessionDir?: string;
   audioTranscriber?: AudioTranscriber;
   onStateChange?: (state: PairingSnapshot) => void;
-  onMessage?: (message: ChatMessage, metadata?: { historical: boolean }) => void;
+  onMessage?: (message: ChatMessage, metadata?: WhatsAppDeliveryMetadata) => void;
   onTeamProviderMessage?: (event: TeamProviderMessage) => void;
   onReaction?: (reaction: WhatsAppReactionEvent) => void;
   onMessageStatus?: (event: WhatsAppMessageStatusEvent) => void;
@@ -214,6 +229,8 @@ export type WhatsAppSocketOptions = {
   /** WA-013/WA-014 test seams; production defaults preserve the current Baileys wiring. */
   versionProvider?: () => Promise<{ version: [number, number, number] }>;
   reconnectDelays?: { baseMs: number; maxMs: number };
+  /** #580 test seam: how long a history batch may stay quiet / run before it settles. */
+  historyFetchTiming?: { quietMs?: number; timeoutMs?: number };
   /** WA-017 test seam: media download as a stream so byte caps are enforced during
    * transfer. Production default preserves Baileys downloadMediaMessage behavior. */
   mediaDownloader?: (message: WAMessage) => Promise<Readable>;
@@ -423,7 +440,19 @@ export class WhatsAppSocketClient {
   private audioTranscriber?: AudioTranscriber;
   private onStateChange?: (state: PairingSnapshot) => void;
   private readonly onTeamProviderMessage?: (event: TeamProviderMessage) => void;
-  private onMessageCallback?: (message: ChatMessage, metadata?: { historical: boolean }) => void;
+  private onMessageCallback?: (message: ChatMessage, metadata?: WhatsAppDeliveryMetadata) => void;
+  // #580: in-flight older-history fetches, keyed by canonical chat id. A
+  // batch settles when its count arrives, when the stream stays quiet, on
+  // timeout, or when the socket generation that issued it retires.
+  private readonly pendingHistoryFetches = new Map<string, {
+    requested: number;
+    received: number;
+    generation: number;
+    quietTimer: ReturnType<typeof setTimeout> | null;
+    hardTimer: ReturnType<typeof setTimeout>;
+    resolve: (result: { requested: number; received: number; outcome: 'settled' | 'timeout' | 'generation_changed' }) => void;
+  }>();
+  private readonly historyFetchTiming: { quietMs: number; timeoutMs: number };
   private onReactionCallback?: (reaction: WhatsAppReactionEvent) => void;
   private onDroppedMessageCallback?: WhatsAppSocketOptions['onDroppedMessage'];
   private onMessageStatusCallback?: (event: WhatsAppMessageStatusEvent) => void;
@@ -562,6 +591,10 @@ export class WhatsAppSocketClient {
     });
     this.resolveLinkPreview = options.resolveLinkPreview;
     this.reconnectDelays = options.reconnectDelays ?? { baseMs: 500, maxMs: 15_000 };
+    this.historyFetchTiming = {
+      quietMs: options.historyFetchTiming?.quietMs ?? 1500,
+      timeoutMs: options.historyFetchTiming?.timeoutMs ?? 30_000,
+    };
     this.egressProxyResolution = options.egressProxy ?? { kind: 'none' };
     if (this.egressProxyResolution.kind === 'configured') {
       this.egressProxyAgent = createEgressProxyAgent(this.egressProxyResolution.config, {
@@ -1188,9 +1221,21 @@ export class WhatsAppSocketClient {
       });
 
       // Handle continuous history harvest synced from phone
-      sock.ev.on('messaging-history.set', async ({ messages: historyMessages }) => {
+      sock.ev.on('messaging-history.set', async ({ messages: historyMessages, chats, contacts }) => {
         if (generation !== this.socketGeneration) return;
         if (!historyMessages || !Array.isArray(historyMessages)) return;
+        // #580: the sync carries chat names (group subjects, contact names)
+        // that name history-only chats without overwriting owner-set names.
+        const nameHints = new Map<string, string>();
+        for (const chat of chats ?? []) {
+          if (chat.id && chat.name) nameHints.set(jidNormalizedUser(chat.id), chat.name);
+        }
+        for (const contact of contacts ?? []) {
+          const name = contact.name ?? contact.notify;
+          if (contact.id && name && !nameHints.has(jidNormalizedUser(contact.id))) {
+            nameHints.set(jidNormalizedUser(contact.id), name);
+          }
+        }
         for (const raw of historyMessages) {
           if (raw.key?.remoteJid === 'status@broadcast') continue;
           if (!raw.message) {
@@ -1205,8 +1250,24 @@ export class WhatsAppSocketClient {
           try {
             const outcome = await this.parseIncomingMessageDetailed(raw, true);
             if (outcome.message && !outcome.dropReason) {
-              this.onMessageCallback?.(outcome.message, { historical: true });
+              // #580: results of an on-demand fetch are tagged so the store
+              // records fetch provenance and the batch settles on arrival.
+              const fetching = this.pendingHistoryFetches.has(outcome.message.chatId);
+              const nameHint = raw.key?.remoteJid
+                ? nameHints.get(jidNormalizedUser(raw.key.remoteJid)) ?? nameHints.get(outcome.message.chatId)
+                : undefined;
+              this.onMessageCallback?.(outcome.message, {
+                historical: true,
+                historySource: fetching ? 'fetch' : 'history',
+                ...(nameHint ? { nameHint } : {}),
+              });
+              // After delivery: a settling batch must observe the ingest.
+              this.noteHistoryArrival(outcome.message.chatId);
             } else if (outcome.dropReason) {
+              // Dropped payloads still count toward the batch the server
+              // sent: exhaustion is about what WhatsApp returned, not what
+              // parsed. Unresolved-LID drops cannot be attributed safely.
+              if (outcome.message) this.noteHistoryArrival(outcome.message.chatId);
               this.reportDrop(raw, true, outcome.dropReason);
             }
           } catch (err) {
@@ -1722,6 +1783,101 @@ export class WhatsAppSocketClient {
     await socketAtEntry.rejectCall(callId, callFrom);
   }
 
+  /**
+   * #580: request one bounded batch of older history anchored at the
+   * oldest stored message. Results stream back through
+   * `messaging-history.set` and are delivered as fetch-sourced historical
+   * messages; the returned promise settles when the batch completes, the
+   * stream goes quiet, the batch times out, or this socket generation
+   * retires. Single-flight per chat.
+   */
+  async fetchOlderHistory(
+    chatId: string,
+    count: number,
+    anchor: { id: string; timestamp: number; fromMe: boolean; participant?: string }
+  ): Promise<{ requested: number; received: number; outcome: 'settled' | 'timeout' | 'generation_changed' }> {
+    if (!Number.isInteger(count) || count < 1 || count > 100) {
+      throw new RangeError('count must be an integer between 1 and 100');
+    }
+    if (!anchor.id || !Number.isFinite(anchor.timestamp) || anchor.timestamp <= 0) {
+      throw new RangeError('a valid anchor message is required');
+    }
+    const generationAtEntry = this.socketGeneration;
+    const socketAtEntry = this.assertCurrentSocket(this.sock, generationAtEntry);
+    if (!socketAtEntry.fetchMessageHistory) {
+      throw Object.assign(new Error('Older-history fetch is not supported by this socket'), {
+        code: 'HISTORY_FETCH_UNSUPPORTED',
+      });
+    }
+    if (this.pendingHistoryFetches.has(chatId)) {
+      throw Object.assign(new Error('A history fetch for this chat is already running'), {
+        code: 'HISTORY_FETCH_IN_FLIGHT',
+      });
+    }
+    const targetJid = this.transportJids.get(chatId) || chatId;
+    const settled = new Promise<{ requested: number; received: number; outcome: 'settled' | 'timeout' | 'generation_changed' }>((resolve) => {
+      const hardTimer = setTimeout(() => this.settleHistoryFetch(chatId, 'timeout'), this.historyFetchTiming.timeoutMs);
+      hardTimer.unref?.();
+      this.pendingHistoryFetches.set(chatId, {
+        requested: count, received: 0, generation: generationAtEntry,
+        quietTimer: null, hardTimer, resolve,
+      });
+    });
+    try {
+      await socketAtEntry.fetchMessageHistory(count, {
+        remoteJid: targetJid,
+        id: anchor.id,
+        fromMe: anchor.fromMe,
+        ...(anchor.participant ? { participant: this.transportJids.get(anchor.participant) || anchor.participant } : {}),
+      }, anchor.timestamp);
+    } catch (err) {
+      const pending = this.pendingHistoryFetches.get(chatId);
+      if (pending) {
+        clearTimeout(pending.hardTimer);
+        if (pending.quietTimer) clearTimeout(pending.quietTimer);
+        this.pendingHistoryFetches.delete(chatId);
+      }
+      this.assertCurrentSocket(socketAtEntry, generationAtEntry);
+      throw err;
+    }
+    return settled;
+  }
+
+  /** Count one delivered history message toward its chat's pending batch. */
+  private noteHistoryArrival(chatId: string): void {
+    const pending = this.pendingHistoryFetches.get(chatId);
+    if (!pending) return;
+    if (pending.generation !== this.socketGeneration) {
+      this.settleHistoryFetch(chatId, 'generation_changed');
+      return;
+    }
+    pending.received += 1;
+    if (pending.received >= pending.requested) {
+      this.settleHistoryFetch(chatId, 'settled');
+      return;
+    }
+    if (pending.quietTimer) clearTimeout(pending.quietTimer);
+    pending.quietTimer = setTimeout(() => this.settleHistoryFetch(chatId, 'settled'), this.historyFetchTiming.quietMs);
+    pending.quietTimer.unref?.();
+  }
+
+  private settleHistoryFetch(chatId: string, outcome: 'settled' | 'timeout' | 'generation_changed'): void {
+    const pending = this.pendingHistoryFetches.get(chatId);
+    if (!pending) return;
+    this.pendingHistoryFetches.delete(chatId);
+    clearTimeout(pending.hardTimer);
+    if (pending.quietTimer) clearTimeout(pending.quietTimer);
+    pending.resolve({ requested: pending.requested, received: pending.received, outcome });
+  }
+
+  /** Retiring a generation interrupts every batch it issued. */
+  private settleAllHistoryFetches(): void {
+    // Deleting the current key during Map iteration is safe.
+    for (const chatId of this.pendingHistoryFetches.keys()) {
+      this.settleHistoryFetch(chatId, 'generation_changed');
+    }
+  }
+
   async markRead(chatId: string, messageId: string): Promise<boolean> {
     const generationAtEntry = this.socketGeneration;
     const socketAtEntry = this.sock;
@@ -2011,6 +2167,8 @@ export class WhatsAppSocketClient {
   }
 
   private async retireSocket(socket: WhatsAppSocketPort, failureEvent: string): Promise<void> {
+    // #580: batches this generation issued can never complete now.
+    this.settleAllHistoryFetches();
     this.activeTeardowns++;
     try {
       socket.ev.removeAllListeners('connection.update');

@@ -15,6 +15,7 @@ import type { RsiCycleOrchestrator } from '../ai/rsi-loop';
 import type { RsiLedger } from '../domain/rsi-ledger';
 import type { JepaWorldModel } from '../ai/jepa-world-model';
 import type { SendIntentService } from '../domain/send-intent-service';
+import type { HistoryBackfillService } from '../domain/history-backfill';
 import type { FableFunnelEngine } from '../funnel';
 import type { DiagnosticsCore } from '../observability/diagnostics-core';
 import type { MediaRetrievalService } from '../agent/media-retrieval';
@@ -59,6 +60,8 @@ export interface McpToolContext {
   sse?: Pick<SSEBroadcaster, 'broadcast'>;
   /** #625: shared dossier re-extraction service; tools fall back to a one-shot instance. */
   dossierReextraction?: Pick<DossierReextractionService, 'requestReextraction' | 'flush'>;
+  /** #580: composed older-history fetch service; absent in read-only runtimes. */
+  historyBackfill?: HistoryBackfillService;
   transportMode?: 'baileys' | 'meta-cloud';
   /** #582: verified identity components for contact retrieval; meta-cloud runtimes only. */
   contactDirectory?: Pick<ContactIdentityDirectory, 'componentAliases' | 'resolve'>;

@@ -699,6 +699,39 @@ export class MemoryStore {
     return this.sqlite.saveInboundMessageWithJob(msg, options);
   }
 
+  /** #580: side-effect-free historical ingest (history sync / older fetch). */
+  ingestHistoricalMessage(
+    msg: ChatMessage,
+    source: 'history' | 'fetch',
+    options: { nameHint?: string; now?: number } = {}
+  ) {
+    return this.sqlite.ingestHistoricalMessage(msg, source, options);
+  }
+
+  getHistoryCoverage(chatId: string) {
+    return this.sqlite.getHistoryCoverage(chatId);
+  }
+
+  getHistoryCoverageRollup(limit?: number) {
+    return this.sqlite.getHistoryCoverageRollup(limit);
+  }
+
+  getOldestMessage(chatId: string) {
+    return this.sqlite.getOldestMessage(chatId);
+  }
+
+  beginHistoryBackfill(chatId: string, now?: number) {
+    return this.sqlite.beginHistoryBackfill(chatId, now);
+  }
+
+  recordHistoryBackfillBatch(chatId: string, batch: { received: number; exhausted: boolean; now?: number }) {
+    return this.sqlite.recordHistoryBackfillBatch(chatId, batch);
+  }
+
+  interruptHistoryBackfill(chatId: string, reason: string, now?: number) {
+    return this.sqlite.interruptHistoryBackfill(chatId, reason, now);
+  }
+
   deleteChat(chatId: string): boolean {
     return this.sqlite.deleteChat(chatId);
   }

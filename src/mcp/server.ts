@@ -1202,6 +1202,9 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
       case 'whatsapp_get_status': {
         const state = deps.whatsappClient.getState();
         const pendingDrafts = deps.memoryStore.getPendingDrafts();
+        // #580: history coverage rollup — how many chats still have
+        // unproven backfill, so "no results" is never read as "no history".
+        const coverage = deps.memoryStore.getHistoryCoverageRollup();
         return {
           content: [
             {
@@ -1212,7 +1215,22 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
                   connectedUser: state.connectedUser,
                   pendingDraftsCount: pendingDrafts.length,
                   pendingMcpApprovals: pendingApprovals(deps.memoryStore),
-                  persona: deps.moderatorAgent.getPersona().name
+                  persona: deps.moderatorAgent.getPersona().name,
+                  historyCoverage: {
+                    totalChats: coverage.totalChats,
+                    complete: coverage.complete,
+                    partial: coverage.partial,
+                    unknown: coverage.unknown,
+                    gapCount: coverage.gapCount,
+                    totalMessages: coverage.totalMessages,
+                    ...(coverage.oldestCoverageAt !== undefined
+                      ? { oldestCoverageAt: coverage.oldestCoverageAt }
+                      : {}),
+                  },
+                  historyBackfill: deps.historyBackfill?.capability() ?? {
+                    supported: false,
+                    reason: 'History backfill is not composed in this runtime',
+                  },
                 },
                 null,
                 2

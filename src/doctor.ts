@@ -58,6 +58,18 @@ export interface DoctorProbes {
   } | undefined;
   /** #494: tunnels to the WhatsApp endpoint through the configured egress proxy; only consulted in baileys mode with a valid proxy config. */
   egressProxyProbe?: (config: EgressProxyConfig) => Promise<EgressProxyProbeResult>;
+  /** #580: history coverage rollup; undefined when storage is unavailable. */
+  historyCoverage?: () => {
+    totalChats: number;
+    chatsWithMessages: number;
+    complete: number;
+    partial: number;
+    unknown: number;
+    totalMessages: number;
+    oldestCoverageAt?: number;
+    gapChatIds: string[];
+    gapCount: number;
+  } | undefined;
   /** #417: synced Meta template lifecycle summary; undefined when storage is unavailable. */
   metaTemplateHealth?: () => {
     lastSyncAt?: number;
@@ -197,6 +209,30 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
       }
     } catch (err) {
       add({ id: 'storage-size', section: 'preflight', level: 'warn', label: 'Local storage size could not be measured', detail: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  // #580: unproven history coverage is a warning, never a failure — the
+  // store still serves, but search/memory silence may mean "never synced".
+  if (probes.historyCoverage) {
+    try {
+      const coverage = probes.historyCoverage();
+      if (!coverage || coverage.totalChats === 0) {
+        add({ id: 'history-coverage', section: 'preflight', level: 'pass', label: 'History coverage: no chats stored yet' });
+      } else if (coverage.gapCount === 0) {
+        add({
+          id: 'history-coverage', section: 'preflight', level: 'pass',
+          label: `History coverage complete for all ${coverage.totalChats} chat(s) (${coverage.totalMessages} messages)`,
+        });
+      } else {
+        add({
+          id: 'history-coverage', section: 'preflight', level: 'warn',
+          label: `History coverage unproven for ${coverage.gapCount} of ${coverage.totalChats} chat(s) (${coverage.partial} partial, ${coverage.unknown} unknown)`,
+          detail: 'Older messages may exist that were never synced. Fetch them per chat with POST /api/chats/:chatId/history-backfill (or the whatsapp_fetch_older_history MCP tool); GET /api/history-coverage lists the gaps.',
+        });
+      }
+    } catch (err) {
+      add({ id: 'history-coverage', section: 'preflight', level: 'warn', label: 'History coverage could not be measured', detail: err instanceof Error ? err.message : String(err) });
     }
   }
 
