@@ -30,7 +30,7 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'contact_dossiers',
     ['chat_id','name','phone','stage','facts_json','commitments_json','preferred_tone','notes','updated_at'], ['chat_id'], true),
   table('main', 'drafts',
-    ['id','chat_id','incoming_message_id','incoming_text','proposed_reply','reasoning','confidence','status','created_at'], ['id'], true),
+    ['id','chat_id','incoming_message_id','incoming_text','proposed_reply','reasoning','confidence','status','created_at','poll_json'], ['id'], true),
   table('main', 'contact_memories',
     ['id','brand_id','jid','content','created_at'], ['id']),
   table('main', 'webhook_archive',
@@ -108,7 +108,16 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
       'revision','claim_owner','claim_expires_at','dispatch_started_at','intent_id','created_by',
       'created_at','updated_at'], ['id'], true),
   table('main', 'status_post_views',
-    ['post_id','viewer_jid','delivered_at','viewed_at'], ['post_id','viewer_jid'], true)
+    ['post_id','viewer_jid','delivered_at','viewed_at'], ['post_id','viewer_jid'], true),
+  // #497: native polls migrate with the main store so open polls stay
+  // votable (their decryption secret rides along) and tallies survive.
+  table('main', 'polls',
+    ['poll_message_id','chat_id','creator_jid','question','options_json','selectable_count','message_secret_b64',
+      'state','source','intent_id','created_at','expires_at','closed_at','undecryptable_votes','invalid_votes'],
+    ['poll_message_id'], true),
+  table('main', 'poll_votes',
+    ['poll_message_id','chat_id','voter_jid','voter_name','selected_json','voted_at_ms','updated_at'],
+    ['poll_message_id','voter_jid'], true)
 ];
 
 export interface ImportManifest {
@@ -186,7 +195,9 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   outbound_refusals: ['recorded_at'],
   whatsapp_verification: ['checked_at','expires_at','check_count','last_attempt_at','consecutive_failures','updated_at'],
   status_posts: ['font','scheduled_at','posted_at','expires_at','audience_count','revision','claim_expires_at','dispatch_started_at','created_at','updated_at'],
-  status_post_views: ['delivered_at','viewed_at']
+  status_post_views: ['delivered_at','viewed_at'],
+  polls: ['selectable_count','created_at','expires_at','closed_at','undecryptable_votes','invalid_votes'],
+  poll_votes: ['voted_at_ms','updated_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -227,6 +238,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table.startsWith('outbound_') && existing.size === 0 && isPreOutboundBudgetSource(db)) return;
   if (spec.table === 'whatsapp_verification' && existing.size === 0 && isPreVerificationSource(db)) return;
   if ((spec.table === 'status_posts' || spec.table === 'status_post_views') && existing.size === 0 && isPreStatusSource(db)) return;
+  if ((spec.table === 'polls' || spec.table === 'poll_votes') && existing.size === 0 && isPrePollSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -303,6 +315,15 @@ function isPreStatusSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'memory.status_posts'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+function isPrePollSource(db: Database): boolean {
+  // A source the #497 app never opened has neither the poll tables nor their
+  // schema version record; a recorded memory.polls version without the
+  // tables is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'memory.polls'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -326,6 +347,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected.startsWith('outbound_') && !found.has(expected) && isPreOutboundBudgetSource(db)) continue;
     if (expected === 'whatsapp_verification' && !found.has(expected) && isPreVerificationSource(db)) continue;
     if ((expected === 'status_posts' || expected === 'status_post_views') && !found.has(expected) && isPreStatusSource(db)) continue;
+    if ((expected === 'polls' || expected === 'poll_votes') && !found.has(expected) && isPrePollSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

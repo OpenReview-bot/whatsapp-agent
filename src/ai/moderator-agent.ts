@@ -926,6 +926,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
   "replyText": "الرد البشري الطبيعي الذي سيتم إرساله أو تسجيله صوتياً",
   "sendAsVoiceNote": false, // اجعلها true إذا طلب المتصل رسالة صوتية/فويس نوت صراحة
   "interactive": null, // أو كائن اختيارات عندما يناسب عرض خيارات قابلة للضغط: {"kind":"buttons","body":"نص السؤال","buttons":[{"id":"confirm","title":"تأكيد"}]} بحد أقصى 3 أزرار وعنوان الزر 20 حرفاً، أو {"kind":"list","body":"نص السؤال","buttonLabel":"اختر","sections":[{"rows":[{"id":"slot_9","title":"09:00"}]}]} بحد أقصى 10 صفوف. عند استخدامها اجعل replyText نفس نص body
+  "poll": null, // أو استطلاع واتساب أصلي عندما يناسب سؤال باختيارات متعددة أو تصويت مجموعة: {"question":"نص السؤال","options":["اختيار 1","اختيار 2"],"selectableCount":1} من 2 إلى 12 اختياراً، وselectableCount أكبر من 1 يسمح باختيارات متعددة. عند استخدامه اجعل replyText نفس نص question، ولا تجمعه مع interactive في نفس الرد
   "reasoning": "سبب اختيار هذا الرد والتصرف في جملة واحدة",
   "confidence": 0.95,
   "reaction": { "emoji": "👍", "fit": "clear", "reason": "العميل شكر على الخدمة" }, // أو null. الإيموجي من دول بس: ${DEFAULT_ALLOWED_REACTIONS.join(' ')}. fit تبقى "clear" لو الريأكشن مناسب تماماً لكلام العميل ومزاجه، و"unsure" لو عندك أي شك (ساعتها مش هيتبعت). ممنوع الضحك أو الاستغراب على شكوى أو مشكلة دفع أو طلب متأخر أو مكسور أو خبر حزين
@@ -1396,6 +1397,11 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       parsedDecision.replyText = parsedDecision.interactive.body;
       parsedDecision.sendAsVoiceNote = false;
     }
+    // #497: an offered poll carries its question as the reply text and is never a voice note.
+    if (parsedDecision.poll) {
+      parsedDecision.replyText = parsedDecision.poll.question;
+      parsedDecision.sendAsVoiceNote = false;
+    }
 
     // #294: the model's reading, corrected downwards by the signed evidence in the same message, then
     // recorded, so the history the direction is read from holds the corrected reading and not the raw one.
@@ -1626,6 +1632,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         proposedReply: parsedDecision.replyText || '',
         sendAsVoiceNote: parsedDecision.sendAsVoiceNote,
         ...(parsedDecision.interactive ? { interactive: parsedDecision.interactive } : {}),
+        ...(parsedDecision.poll ? { poll: parsedDecision.poll } : {}),
         reasoning: parsedDecision.reasoning,
         confidence: parsedDecision.confidence,
         status: 'pending',
@@ -1914,6 +1921,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       contactStage: output.contactStage,
       groupIntervention: output.groupIntervention,
       ...(output.interactive ? { interactive: output.interactive } : {}),
+      ...(output.poll ? { poll: output.poll } : {}),
       checks: output.checks,
       modelRouting: context.routing,
       externalToolCalls: context.externalToolCalls,

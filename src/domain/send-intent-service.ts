@@ -1,6 +1,7 @@
 import { interactiveChoices, renderInteractiveFallbackText, renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
-import { mapInteractivePromptSent } from './event-catalog';
 import { commercialClaimGate, type ClaimEvidence } from './commercial-claims';
+import { renderPollSummary, validatePollPayload, type PollPayload } from './poll-message';
+import { mapInteractivePromptSent, mapPollCreated } from './event-catalog';
 import { decodeStickerBase64 } from '../agent/media-bounds';
 import { randomUUID } from 'node:crypto';
 import type { TeamDeliveryVerifier } from '../agent/team-coordinator/delivery';
@@ -38,6 +39,8 @@ export interface SendResult {
   interactiveDelivery?: 'interactive' | 'text_fallback';
   /** #499: contacts the status branch resolved at network time (accepted status sends). */
   statusAudienceCount?: number;
+  /** #497: poll delivery detail for accepted poll sends. */
+  pollDelivery?: { deliveryMode: 'native'; pollMessageId?: string };
 }
 
 /** #499: fresh segment resolution for a status dispatch, at network time. */
@@ -66,6 +69,17 @@ export interface StatusBudgetRequest {
   classification: 'initiated';
   accountId: string;
   postId: string;
+  /** #497: present on poll sends — native delivery mode plus the durable poll id. */
+  pollDelivery?: { deliveryMode: 'native'; pollMessageId?: string };
+}
+
+/** #497: structured refusal when no poll-capable transport is configured (Meta-only deployments). */
+export class PollUnavailableError extends Error {
+  readonly code = 'POLL_TRANSPORT_UNAVAILABLE';
+  constructor(message = 'Native polls require the Baileys transport; Meta Cloud API has no poll message type') {
+    super(message);
+    this.name = 'PollUnavailableError';
+  }
 }
 
 type SendText = (
@@ -176,6 +190,10 @@ export class SendIntentService {
     interactiveTransport?: {
       accountId: string;
       send: (to: string, payload: InteractivePayload) => Promise<{ messageId: string }>;
+    };
+    /** #497: Baileys native poll send; returns the poll's decryption secret for durable storage. */
+    pollTransport?: {
+      send: (chatId: string, payload: PollPayload) => Promise<{ messageId: string; messageSecret?: Uint8Array; creatorJid?: string }>;
     };
     sendTemplate?: (input: MetaTemplateTransportRequest) => Promise<{ messageId: string }>;
     verifyTemplateEligibility?: (intent: SendIntent, now: number) => Promise<VerifiedTemplateAuthorization>;
@@ -357,6 +375,65 @@ export class SendIntentService {
     return this.dispatch(intent.id);
   }
 
+  get pollAvailable(): boolean {
+    return Boolean(this.options.pollTransport);
+  }
+
+  async sendPoll(input: SendIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'poll' || !input.poll) {
+      throw new Error('Poll delivery requires a poll payload');
+    }
+    const validated = validatePollPayload(input.poll);
+    if (!validated.ok) throw new Error('Invalid poll payload');
+    if (!this.options.pollTransport) throw new PollUnavailableError();
+    this.requireAutopilotMode(input);
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
+      ...input,
+      text: validated.value.question,
+      poll: validated.value,
+    }));
+    if (created) this.observeCreated(intent);
+    const res = await this.dispatch(intent.id);
+    return {
+      ...res,
+      pollDelivery: { deliveryMode: 'native', ...(res.intent.nativeMessageId ? { pollMessageId: res.intent.nativeMessageId } : {}) },
+    };
+  }
+
+  async sendOwnerPoll(input: { chatId: string; sourceId: string; payload: PollPayload }): Promise<SendResult> {
+    if (!this.options.pollTransport) throw new PollUnavailableError();
+    const validated = validatePollPayload(input.payload);
+    if (!validated.ok) throw new Error('Invalid poll payload');
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
+      sourceKind: 'ui', sourceId: input.sourceId, sourceRevision: 1, actionKind: 'poll',
+      text: validated.value.question, chatId: input.chatId, poll: validated.value, policyRevision: 1
+    }));
+    if (created) this.observeCreated(intent);
+    const res = await this.dispatch(intent.id);
+    return {
+      ...res,
+      pollDelivery: { deliveryMode: 'native', ...(res.intent.nativeMessageId ? { pollMessageId: res.intent.nativeMessageId } : {}) },
+    };
+  }
+
+  private emitPollCreated(accepted: SendIntent): void {
+    if (!accepted.poll || !accepted.nativeMessageId) return;
+    try {
+      const emission = mapPollCreated({
+        chatId: accepted.chatId,
+        pollMessageId: accepted.nativeMessageId,
+        pollIntentId: accepted.id,
+        question: accepted.poll.question,
+        optionCount: accepted.poll.options.length,
+        selectableCount: accepted.poll.selectableCount,
+        state: accepted.state,
+      });
+      this.options.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source: 'baileys' });
+    } catch (err) {
+      logEvent('warn', 'catalog_event_emit_failed', { event: 'poll.created', error: describeError(err) });
+    }
+  }
+
   private emitPromptSent(
     accepted: SendIntent,
     deliveryMode: 'native' | 'numbered',
@@ -390,6 +467,9 @@ export class SendIntentService {
     const canonicalInput = canonicalChatId === input.chatId ? input : { ...input, chatId: canonicalChatId };
     const directory = this.options.recipientDirectory;
     if (!directory) return canonicalInput;
+    // #497: group chats have no direct-recipient binding to capture; the
+    // group JID itself is the destination fence for poll sends.
+    if (canonicalInput.chatId.endsWith('@g.us')) return canonicalInput;
     if (!this.options.brandId) {
       throw new Error('brandId is required when recipientDirectory is configured');
     }
@@ -410,6 +490,9 @@ export class SendIntentService {
       if (intent.actionKind === 'template' || intent.sourceKind === 'team') throw new RecipientBindingChangedError();
       return intent.chatId;
     }
+    // #497: group destinations are fenced by the group JID itself; direct
+    // recipient bindings do not exist for groups.
+    if (intent.chatId.endsWith('@g.us')) return intent.chatId;
     if (!intent.recipientBinding || intent.recipientBinding.brandId !== this.options.brandId ||
         intent.recipientBinding.jid !== intent.chatId) throw new RecipientBindingChangedError();
     const jid = directory.revalidateRecipient(intent.recipientBinding);
@@ -703,7 +786,7 @@ export class SendIntentService {
     let statusAudienceCount: number | undefined;
     try {
       // Voice synthesis is deliberately finished before a WhatsApp network attempt starts.
-      let sent: { messageId: string };
+      let sent: { messageId: string; messageSecret?: Uint8Array; creatorJid?: string };
       if (intent.actionKind === 'voice') {
         if (!this.options.prepareVoice || !this.options.sendVoice) {
           throw new Error('Voice adapter is not configured');
@@ -763,6 +846,18 @@ export class SendIntentService {
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await transport.send(destination, intent.interactive);
+      } else if (intent.actionKind === 'poll') {
+        const transport = this.options.pollTransport;
+        if (!transport || !intent.poll) {
+          const failed = ledger.failAttempt(intent.id, attempt.id, 'poll_adapter_unavailable');
+          if (failed) this.notify(failed);
+          return this.result(failed ?? this.requireIntent(intent.id));
+        }
+        const destination = this.destinationFor(intent);
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        sent = await transport.send(destination, intent.poll);
       } else if (intent.actionKind === 'template') {
         const policy = await this.verifyTemplate(intent, Date.now());
         const destination = this.destinationFor(intent);
@@ -907,6 +1002,27 @@ export class SendIntentService {
       // #493: transport acceptance proves the number is reachable; refresh
       // the verification cache so later sends skip the live check.
       this.options.verification?.recordSendAccepted(accepted.chatId);
+      // #497: an accepted poll becomes durable before anything can vote on
+      // it — the store keeps the definition + decryption secret so votes
+      // survive restarts. Registration failure never un-sends the poll; it
+      // degrades to undecryptable-vote accounting with a loud log line.
+      if (accepted.actionKind === 'poll' && accepted.poll && accepted.nativeMessageId) {
+        try {
+          this.options.memoryStore.getPollStore().registerPoll({
+            chatId: accepted.chatId,
+            pollMessageId: accepted.nativeMessageId,
+            creatorJid: sent.creatorJid ?? 'me',
+            payload: accepted.poll,
+            ...(sent.messageSecret ? { messageSecret: sent.messageSecret } : {}),
+            source: 'outbound',
+            intentId: accepted.id,
+            createdAt: accepted.updatedAt,
+          });
+        } catch (err) {
+          logEvent('warn', 'poll_registration_failed', { error: describeError(err) });
+        }
+        this.emitPollCreated(accepted);
+      }
       // #492: an accepted interactive prompt (native or numbered fallback)
       // is a catalog lifecycle event, emitted once at acceptance.
       if (accepted.actionKind === 'interactive' && accepted.interactive) {
@@ -1082,6 +1198,28 @@ export class SendIntentService {
       jid: draft.chatId
     });
     const replyText = text?.trim() || draft.proposedReply;
+    // #497: a held poll draft approves into a native poll send. The intent
+    // is idempotent per draft, and dispatch marks the draft sent on
+    // acceptance like every draft-sourced send.
+    if (draft.poll && !text?.trim() && !asVoice) {
+      if (!this.options.pollTransport) throw new PollUnavailableError();
+      const validated = validatePollPayload(draft.poll);
+      if (!validated.ok) return { created: false };
+      const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
+        sourceKind: 'draft', sourceId: draft.id, sourceRevision: 1, actionKind: 'poll',
+        text: validated.value.question, chatId: draft.chatId, poll: validated.value,
+        replyToMessageId: draft.incomingMessageId, policyRevision
+      }));
+      if (created) this.observeCreated(intent);
+      const result = await this.dispatch(intent.id);
+      return {
+        created,
+        result: {
+          ...result,
+          pollDelivery: { deliveryMode: 'native', ...(result.intent.nativeMessageId ? { pollMessageId: result.intent.nativeMessageId } : {}) },
+        },
+      };
+    }
     const requiredBriefing = draft.executive?.requiredBriefing;
     if (requiredBriefing !== undefined &&
         (!requiredBriefing || asVoice || replyText.length > 4096 || !replyText.endsWith(`\n\n${requiredBriefing}`))) {
@@ -1134,7 +1272,8 @@ export class SendIntentService {
       mediaUrl: original.mediaUrl,
       replyToMessageId: original.replyToMessageId,
       policyRevision: original.policyRevision,
-      recipientBinding: original.recipientBinding
+      recipientBinding: original.recipientBinding,
+      ...(original.poll ? { poll: original.poll } : {})
     };
     const { intent: retry, created } = this.options.memoryStore.getSendLedger().createRetryIntentWithStatus(request);
     if (created) this.observeCreated(retry);
@@ -1173,12 +1312,13 @@ export class SendIntentService {
           ? `🎵 [رسالة صوتية صادرة: ${intent.text}]`
           : intent.actionKind === 'template'
             ? `[Meta template: ${intent.template?.name ?? 'approved'}]`
+            : intent.poll ? renderPollSummary(intent.poll)
             : intent.interactive ? renderInteractiveSummary(intent.interactive) : intent.text,
         transcription: intent.actionKind === 'voice' ? intent.text : undefined,
         mediaUrl: intent.actionKind === 'image' ? intent.mediaUrl : undefined,
         timestamp: intent.updatedAt,
         isFromMe: true,
-        type: intent.actionKind === 'voice' ? 'audio' : intent.actionKind === 'image' ? 'image' : 'text',
+        type: intent.actionKind === 'voice' ? 'audio' : intent.actionKind === 'image' ? 'image' : intent.actionKind === 'poll' ? 'poll' : 'text',
         replyToId: intent.replyToMessageId,
         status: intent.state === 'read' ? 'read' : intent.state === 'delivered' ? 'delivered' : 'sent'
       });

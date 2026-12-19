@@ -10,8 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 12;
-// status_posts lands as 012 behind outbound (010) and verification (011) in this chain.
+const VERSION = 13;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -26,6 +25,7 @@ const RULE_TRACES_SQL = readFileSync(new URL('./migrations/008_rule_traces.sql',
 const OUTBOUND_BUDGET_SQL = readFileSync(new URL('./migrations/010_outbound_budget.sql', import.meta.url), 'utf8');
 const WHATSAPP_VERIFICATION_SQL = readFileSync(new URL('./migrations/011_whatsapp_verification.sql', import.meta.url), 'utf8');
 const STATUS_POSTS_SQL = readFileSync(new URL('./migrations/012_status_posts.sql', import.meta.url), 'utf8');
+const POLLS_SQL = readFileSync(new URL('./migrations/013_polls.sql', import.meta.url), 'utf8');
 
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
   // The versioned DDL deliberately has no procedural blocks or embedded semicolons.
@@ -49,6 +49,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(OUTBOUND_BUDGET_SQL),
     ...getMigrationStatements(WHATSAPP_VERIFICATION_SQL),
     ...getMigrationStatements(STATUS_POSTS_SQL),
+    ...getMigrationStatements(POLLS_SQL),
   ];
 }
 
@@ -137,6 +138,12 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(12)) {
       for (const stmt of getMigrationStatements(STATUS_POSTS_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [12, Date.now()]);
+      applied = true;
+    }
+    // Version 13 adds native polls and their votes (issue #497).
+    if (!versions.includes(13)) {
+      for (const stmt of getMigrationStatements(POLLS_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [13, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

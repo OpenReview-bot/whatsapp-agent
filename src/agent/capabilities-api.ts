@@ -35,6 +35,7 @@ import { registerRufloHarnessTools } from './ruflo-harness-tools';
 import { TaskSwitchEngine } from './task-switch-engine';
 import { PromptVersionStore } from '../prompts/prompt-versions';
 import { dataFilePath, existingDataFilePath, type DataFileId } from '../persistence/sqlite/data-files';
+import type { PollResults } from '../domain/poll-message';
 
 const validBrand=(id:string)=>/^[A-Za-z0-9_-]{1,64}$/.test(id);
 const digest=(s:string)=>createHash('sha256').update(s).digest();
@@ -53,7 +54,7 @@ function isValidBase64(str: string): boolean {
   }
   return true;
 }
-export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'generateContent'>,{resolveFollowUpContact,directoryContactId,customerTurns,customerStateFloor}:{
+export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'generateContent'>,{resolveFollowUpContact,directoryContactId,customerTurns,customerStateFloor,pollResults,pollList}:{
  resolveFollowUpContact?:SalesFollowUpContactResolver;
  /** Maps a chat JID to the identity directory's contact, where the transport keeps a directory. */
  directoryContactId?:(brandId:string,jid:string)=>string|undefined;
@@ -61,6 +62,9 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  customerTurns?:CustomerTurnHistory;
  /** #294: off by default; on, a cooling trajectory can only make a turn more conservative. */
  customerStateFloor?:boolean;
+ /** #497: live poll results for the polls.results read tool (chat-scoped). */
+ pollResults?:(chatId:string,pollMessageId:string)=>PollResults|undefined;
+ pollList?:(chatId:string,limit:number)=>PollResults[];
 }={}) {
  const path=(id:DataFileId)=>dataFilePath(id,dataDir);
  // A store built on its own before #247 may hold this data under its older file name.
@@ -107,6 +111,29 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
   })();
  },5*60_000);
  catalogSyncTimer.unref();
+ // #497: poll results are the current conversation's own data — chat-scoped,
+ // the chat id always comes from the turn binding, never from model input.
+ if(pollResults&&pollList){
+  registry.register('default',{name:'polls.results',kind:'read',customerLane:'chat_scoped',scope:'polls:read',
+   scopeToChat:(input,chatId)=>({...(typeof input==='object'&&input!==null?input:{}),chatId}),
+   description:'Read native poll results for this conversation: latest poll by default, or one poll by pollMessageId. Returns per-option tallies, total voters, and lifecycle state.',
+   parameters:{type:'OBJECT',properties:{pollMessageId:{type:'STRING'}}},
+   validate:(v):v is {chatId?:string;pollMessageId?:string}=>typeof v==='object'&&v!==null&&(!('pollMessageId' in v)||typeof (v as {pollMessageId?:unknown}).pollMessageId==='string'),
+   execute:async(input,ctx)=>{
+    const chatId=ctx.customerChatId;
+    if(!chatId)return {found:false,reason:'unknown_contact'};
+    const results=input.pollMessageId?pollResults(chatId,input.pollMessageId):pollList(chatId,1)[0];
+    if(!results)return {found:false,reason:'no_polls'};
+    return {found:true,poll:{
+     pollMessageId:results.pollMessageId,question:results.question,state:results.state,
+     selectableCount:results.selectableCount,totalVoters:results.totalVoters,
+     options:results.options.map(option=>({index:option.index,name:option.name,votes:option.votes})),
+     ...(results.expiresAt!==undefined?{expiresAt:results.expiresAt}:{}),
+     ...(results.closedAt!==undefined?{closedAt:results.closedAt}:{})
+    }};
+   }
+  });
+ }
  registerOfferLabTools(registry,'default');
  registerRufloHarnessTools(registry,'default',{taskEngine});
  const registerSheet=(brandId:string,sheetId:string,gid?:string)=>{

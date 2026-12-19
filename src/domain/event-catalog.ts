@@ -195,6 +195,49 @@ export const EVENT_CATALOG = [
     sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'wamid.tap', selectedId: 'yellow', selectedTitle: 'Yellow', tapKind: 'button_reply', status: 'unknown_selection', promptMessageId: 'wamid.prompt' },
   },
   {
+    name: 'poll.created', version: 1, sources: ['baileys'],
+    description: 'A native WhatsApp poll was accepted by the Baileys transport and registered for vote aggregation.',
+    fields: [
+      chat,
+      { name: 'pollMessageId', type: 'string', required: true },
+      { name: 'pollIntentId', type: 'string' },
+      { name: 'question', type: 'string' },
+      { name: 'optionCount', type: 'number' },
+      { name: 'selectableCount', type: 'number' },
+      { name: 'state', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', pollMessageId: 'wamid.poll', pollIntentId: 'intent-sample', question: 'Which slot?', optionCount: 3, selectableCount: 1, state: 'accepted' },
+  },
+  {
+    name: 'poll.voted', version: 1, sources: ['baileys'],
+    description: 'A decrypted poll vote was applied (new or changed selection) and became deterministic intent; tallies reflect the vote.',
+    fields: [
+      chat,
+      { name: 'pollMessageId', type: 'string', required: true },
+      { name: 'voterJid', type: 'string', required: true },
+      { name: 'selectedOptions', type: 'array' },
+      { name: 'selectedIndexes', type: 'array' },
+      { name: 'previousIndexes', type: 'array' },
+      { name: 'totalVoters', type: 'number' },
+      { name: 'tallies', type: 'array' },
+      { name: 'votedAtMs', type: 'number' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', pollMessageId: 'wamid.poll', voterJid: '201000009999@s.whatsapp.net', selectedOptions: ['Morning'], selectedIndexes: [0], previousIndexes: [], totalVoters: 1, tallies: [{ index: 0, votes: 1 }], votedAtMs: 1700000000000 },
+  },
+  {
+    name: 'poll.closed', version: 1, sources: ['baileys'],
+    description: 'A poll closed (owner action or expiry); the tally in this event is final and later votes are never counted.',
+    fields: [
+      chat,
+      { name: 'pollMessageId', type: 'string', required: true },
+      { name: 'reason', type: 'string', required: true, values: ['owner', 'expired'] },
+      { name: 'totalVoters', type: 'number' },
+      { name: 'tallies', type: 'array' },
+      { name: 'closedAt', type: 'number' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', pollMessageId: 'wamid.poll', reason: 'expired', totalVoters: 2, tallies: [{ index: 0, votes: 2 }], closedAt: 1700000000000 },
+  },
+  {
     name: 'presence.updated', version: 1, sources: ['baileys'],
     description: 'A contact presence changed; emitted on transitions by the Baileys presence listener (#496).',
     fields: [
@@ -567,6 +610,69 @@ export function mapInteractiveSelection(
   };
   if (selection.status === 'matched') return { event: 'interactive.selection_matched', data };
   return { event: 'interactive.selection_rejected', data: { ...data, status: selection.status } };
+}
+
+// --- Poll mappers (#497 lifecycle) ---------------------------------------
+
+export function mapPollCreated(input: {
+  chatId: string;
+  pollMessageId: string;
+  pollIntentId?: string;
+  question: string;
+  optionCount: number;
+  selectableCount: number;
+  state: string;
+}): CatalogEmission {
+  return {
+    event: 'poll.created',
+    data: {
+      chatId: input.chatId, pollMessageId: input.pollMessageId,
+      ...(input.pollIntentId ? { pollIntentId: input.pollIntentId } : {}),
+      question: input.question, optionCount: input.optionCount,
+      selectableCount: input.selectableCount, state: input.state,
+    },
+  };
+}
+
+export interface PollVoteLike {
+  pollMessageId: string;
+  voterJid: string;
+  selectedOptions: string[];
+  selectedIndexes: number[];
+  previousIndexes: number[];
+  totalVoters: number;
+  tallies: Array<{ index: number; votes: number }>;
+  votedAtMs: number;
+}
+
+export function mapPollVoted(chatId: string, vote: PollVoteLike): CatalogEmission {
+  return {
+    event: 'poll.voted',
+    data: {
+      chatId, pollMessageId: vote.pollMessageId, voterJid: vote.voterJid,
+      selectedOptions: vote.selectedOptions, selectedIndexes: vote.selectedIndexes,
+      previousIndexes: vote.previousIndexes, totalVoters: vote.totalVoters,
+      tallies: vote.tallies, votedAtMs: vote.votedAtMs,
+    },
+  };
+}
+
+export function mapPollClosed(input: {
+  chatId: string;
+  pollMessageId: string;
+  reason: 'owner' | 'expired';
+  totalVoters: number;
+  tallies: Array<{ index: number; votes: number }>;
+  closedAt?: number;
+}): CatalogEmission {
+  return {
+    event: 'poll.closed',
+    data: {
+      chatId: input.chatId, pollMessageId: input.pollMessageId, reason: input.reason,
+      totalVoters: input.totalVoters, tallies: input.tallies,
+      ...(input.closedAt !== undefined ? { closedAt: input.closedAt } : {}),
+    },
+  };
 }
 
 // --- Meta mappers --------------------------------------------------------

@@ -1,4 +1,5 @@
 import type { InteractivePayload, InteractiveSelection, NativeChoiceReceipt } from './interactive-message';
+import type { PollPayload, PollSnapshot } from './poll-message';
 import type { CustomerTurnState } from './customer-state';
 export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
 export type PolicyEffect = 'allow' | 'require_approval' | 'deny';
@@ -69,7 +70,7 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isFromMe: boolean;
-  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
+  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call' | 'poll';
   mediaUrl?: string;
   mediaBuffer?: Buffer | Uint8Array;
   transcription?: string;
@@ -93,6 +94,8 @@ export interface ChatMessage {
   interactiveSelection?: InteractiveSelection;
   /** Advisory receipt from a matched native choice; it grants no action. */
   nativeChoice?: NativeChoiceReceipt;
+  /** #497: live poll snapshot (question, options, tallies) for type 'poll' messages. */
+  poll?: PollSnapshot;
 }
 
 export interface ChatSummary {
@@ -287,6 +290,8 @@ export interface AgentDecision {
   interactive?: InteractivePayload;
   /** #459: the prompt versions pinned at turn start that produced this decision. */
   promptStamp?: PromptStamp;
+  /** #497: native poll to offer with this reply; the poll question is the prompt. */
+  poll?: PollPayload;
   /** #418: the matched tap this turn answers, when the customer tapped a choice. */
   interactiveSelection?: InteractiveSelection;
   /** #415: set when a deterministic automation already replied this turn and the moderator stood down. */
@@ -647,6 +652,8 @@ export interface AgentDraft {
   sendAsVoiceNote?: boolean;
   /** #418: interactive prompt held with the draft; approval sends it as choices, not plain text. */
   interactive?: InteractivePayload;
+  /** #497: native poll held with the draft; approval sends it as a poll, not plain text. */
+  poll?: PollPayload;
   reasoning: string;
   confidence: number;
   status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';

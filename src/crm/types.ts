@@ -1,5 +1,6 @@
 import type { AgentMode, ContactStage, ConversationMetrics } from '../domain/types';
 import type { InteractivePayload } from '../domain/interactive-message';
+import type { PollPayload } from '../domain/poll-message';
 import { CATALOG_EVENT_NAMES, type CatalogEventName } from '../domain/event-catalog';
 
 export type AutomationTrigger =
@@ -9,13 +10,23 @@ export type AutomationTrigger =
   | { type: 'new_contact' }
   | { type: 'stage_changed'; toStage?: ContactStage }
   /** #418: fires on a matched interactive tap; selectionIds narrows to specific choices. */
-  | { type: 'interactive_selection'; selectionIds?: string[] };
+  | { type: 'interactive_selection'; selectionIds?: string[] }
+  /**
+   * #497: fires on an applied poll vote. optionIndexes narrows to specific
+   * options; minVotes fires only on the vote that crosses that tally for a
+   * (narrowed) option, so a threshold action runs once per crossing.
+   */
+  | { type: 'poll_vote'; optionIndexes?: number[]; minVotes?: number }
+  /** #497: fires once when a poll closes; optionIndexes narrows to polls whose winning option matches. */
+  | { type: 'poll_closed'; optionIndexes?: number[] };
 
 export type AutomationAction =
   | { type: 'send_text'; text: string }
   | { type: 'send_quick_reply'; quickReplyId: string }
   /** #418: offers reply buttons/a list; the payload is validated like every interactive send. */
   | { type: 'send_interactive'; interactive: InteractivePayload }
+  /** #497: sends a native poll; the payload is validated like every poll send. */
+  | { type: 'send_poll'; poll: PollPayload }
   | { type: 'add_tag'; tagName: string }
   | { type: 'set_stage'; stage: ContactStage }
   | { type: 'set_agent_mode'; mode: AgentMode }

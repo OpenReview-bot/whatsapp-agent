@@ -16,7 +16,8 @@ export type TransportFeature =
   | 'call-handling'
   | 'outbound-budget'
   | 'whatsapp-verification'
-  | 'status-posting';
+  | 'status-posting'
+  | 'polls';
 
 export interface TransportFeatureRow {
   feature: TransportFeature;
@@ -37,7 +38,9 @@ const BAILEYS_FEATURES: TransportFeatureRow[] = [
   { feature: 'call-handling', supported: true, reason: 'Baileys call events with rejectCall for auto-reject and the call log' },
   { feature: 'outbound-budget', supported: true, reason: 'Per-number initiated-send budgets with warm-up, eligibility and auto-pause guard the Baileys number against ban risk' },
   { feature: 'whatsapp-verification', supported: true, reason: 'Baileys onWhatsApp registration check with positive/negative TTL cache before first send' },
-  { feature: 'status-posting', supported: true, reason: 'Baileys status@broadcast posts with a statusJidList audience and per-viewer receipts' }
+  { feature: 'status-posting', supported: true, reason: 'Baileys status@broadcast posts with a statusJidList audience and per-viewer receipts' },
+  { feature: 'polls', supported: true, reason: 'Baileys native polls with decrypted vote aggregation' },
+  { feature: 'call-handling', supported: true, reason: 'Baileys call events with rejectCall for auto-reject and the call log' }
 ];
 
 const META_CLOUD_FEATURES: TransportFeatureRow[] = [
@@ -53,7 +56,9 @@ const META_CLOUD_FEATURES: TransportFeatureRow[] = [
   { feature: 'call-handling', supported: false, reason: 'Meta Cloud integration receives no inbound voice-call webhook and has no call reject control' },
   { feature: 'outbound-budget', supported: false, reason: 'Meta messaging tiers govern Meta numbers; the Baileys outbound budget records Meta sends but never gates them' },
   { feature: 'whatsapp-verification', supported: false, reason: 'Cloud API validates recipients server-side at send time and offers no pre-send registration lookup; no verdict is faked' },
-  { feature: 'status-posting', supported: false, reason: 'the Meta Cloud API has no Status endpoint; WhatsApp Status posting is Baileys-only' }
+  { feature: 'status-posting', supported: false, reason: 'the Meta Cloud API has no Status endpoint; WhatsApp Status posting is Baileys-only' },
+  { feature: 'polls', supported: false, reason: 'Meta Cloud API has no poll message type; native polls require the Baileys transport' },
+  { feature: 'call-handling', supported: false, reason: 'Meta Cloud integration receives no inbound voice-call webhook and has no call reject control' }
 ];
 
 export type TransportKind = 'baileys' | 'meta-cloud';

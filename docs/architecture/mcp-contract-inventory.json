@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 157,
-      "toolListJsonBytes": 74608,
+      "count": 160,
+      "toolListJsonBytes": 76828,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -24,6 +24,7 @@
         "whatsapp_check_temporal_freshness",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
         "whatsapp_connect_google_sheets",
@@ -71,6 +72,7 @@
         "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
+        "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
@@ -135,6 +137,7 @@
         "whatsapp_search_learning_harness",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
+        "whatsapp_send_poll",
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
@@ -175,8 +178,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 77,
-      "toolListJsonBytes": 30656,
+      "count": 78,
+      "toolListJsonBytes": 31185,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -207,6 +210,7 @@
         "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
+        "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
@@ -280,8 +284,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 158,
-      "toolListJsonBytes": 75412,
+      "count": 161,
+      "toolListJsonBytes": 77632,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -297,6 +301,7 @@
         "whatsapp_check_temporal_freshness",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
         "whatsapp_connect_google_sheets",
@@ -345,6 +350,7 @@
         "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
+        "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
@@ -409,6 +415,7 @@
         "whatsapp_search_learning_harness",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
+        "whatsapp_send_poll",
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
@@ -451,8 +458,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 158,
-      "toolListJsonBytes": 75412,
+      "count": 161,
+      "toolListJsonBytes": 77632,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -468,6 +475,7 @@
         "whatsapp_check_temporal_freshness",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
         "whatsapp_connect_google_sheets",
@@ -516,6 +524,7 @@
         "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
+        "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
@@ -580,6 +589,7 @@
         "whatsapp_search_learning_harness",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
+        "whatsapp_send_poll",
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
@@ -620,8 +630,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 157,
-      "toolListJsonBytes": 74608,
+      "count": 160,
+      "toolListJsonBytes": 76828,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -637,6 +647,7 @@
         "whatsapp_check_temporal_freshness",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
         "whatsapp_connect_google_sheets",
@@ -684,6 +695,7 @@
         "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
+        "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
@@ -748,6 +760,7 @@
         "whatsapp_search_learning_harness",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
+        "whatsapp_send_poll",
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
@@ -788,8 +801,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 157,
-      "toolListJsonBytes": 74608,
+      "count": 160,
+      "toolListJsonBytes": 76828,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -805,6 +818,7 @@
         "whatsapp_check_temporal_freshness",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_close_poll",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
         "whatsapp_connect_google_sheets",
@@ -852,6 +866,7 @@
         "whatsapp_get_outbound_health",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
+        "whatsapp_get_poll_results",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
         "whatsapp_get_rsi_status",
@@ -916,6 +931,7 @@
         "whatsapp_search_learning_harness",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
+        "whatsapp_send_poll",
         "whatsapp_send_reaction",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
@@ -1584,6 +1600,52 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_close_poll",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "memoryStore",
+          "sse",
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_close_poll",
+        "description": "Close a poll now: the tally freezes, poll.closed fires, and later votes are never counted.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID the poll was sent to"
+            },
+            "pollMessageId": {
+              "type": "string",
+              "description": "Native message ID of the poll creation message"
+            }
+          },
+          "required": [
+            "chatId",
+            "pollMessageId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -2328,6 +2390,9 @@
                   "interactive.prompt_sent",
                   "interactive.selection_matched",
                   "interactive.selection_rejected",
+                  "poll.created",
+                  "poll.voted",
+                  "poll.closed",
                   "presence.updated",
                   "call.received",
                   "deal.at_risk",
@@ -3679,6 +3744,52 @@
         },
         "annotations": {
           "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_poll_results",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "memoryStore",
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_poll_results",
+        "description": "Read a poll's live results: per-option tallies with voters, total voters, lifecycle state (open/closed/expired), and undecryptable/invalid vote counts.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID the poll was sent to"
+            },
+            "pollMessageId": {
+              "type": "string",
+              "description": "Native message ID of the poll creation message"
+            }
+          },
+          "required": [
+            "chatId",
+            "pollMessageId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false
         }
       },
       "observedModes": [
@@ -6429,6 +6540,79 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_send_poll",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_poll",
+        "description": "Send a native WhatsApp poll (Baileys transport; Meta Cloud has no poll message type). Votes are decrypted and aggregated durably; read them with whatsapp_get_poll_results. Applied votes emit poll.voted and can fire poll_vote automations.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID (direct phone or group @g.us)"
+            },
+            "poll": {
+              "type": "object",
+              "description": "Poll: {question (≤255 chars), options (2-12 unique strings ≤100 chars), selectableCount? (1..options, default 1), durationMs? (60000..2592000000)}",
+              "properties": {
+                "question": {
+                  "type": "string"
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "selectableCount": {
+                  "type": "number"
+                },
+                "durationMs": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "question",
+                "options"
+              ]
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId",
+            "poll"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_send_reaction",
       "source": {
         "path": "src/mcp/server.ts",
@@ -7380,6 +7564,9 @@
                 "interactive.prompt_sent",
                 "interactive.selection_matched",
                 "interactive.selection_rejected",
+                "poll.created",
+                "poll.voted",
+                "poll.closed",
                 "presence.updated",
                 "call.received",
                 "deal.at_risk",
@@ -8001,6 +8188,9 @@
                   "interactive.prompt_sent",
                   "interactive.selection_matched",
                   "interactive.selection_rejected",
+                  "poll.created",
+                  "poll.voted",
+                  "poll.closed",
                   "presence.updated",
                   "call.received",
                   "deal.at_risk",
@@ -8142,6 +8332,7 @@
       "whatsapp_check_temporal_freshness",
       "whatsapp_clean_workspace",
       "whatsapp_clear_chat_messages",
+      "whatsapp_close_poll",
       "whatsapp_compact_learning",
       "whatsapp_compress_context_now",
       "whatsapp_connect_google_sheets",
@@ -8190,6 +8381,7 @@
       "whatsapp_get_outbound_health",
       "whatsapp_get_persona_settings",
       "whatsapp_get_pipeline_intelligence",
+      "whatsapp_get_poll_results",
       "whatsapp_get_predictive_scores",
       "whatsapp_get_radar_alerts",
       "whatsapp_get_rsi_status",
@@ -8254,6 +8446,7 @@
       "whatsapp_search_learning_harness",
       "whatsapp_send_interactive",
       "whatsapp_send_message",
+      "whatsapp_send_poll",
       "whatsapp_send_reaction",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
@@ -8295,6 +8488,7 @@
       "whatsapp_approve_draft",
       "whatsapp_assign_conversation",
       "whatsapp_clean_workspace",
+      "whatsapp_close_poll",
       "whatsapp_compact_learning",
       "whatsapp_compress_context_now",
       "whatsapp_connect_google_sheets",
