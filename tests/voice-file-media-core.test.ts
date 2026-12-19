@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -242,6 +242,9 @@ describe('allowlisted media store (#584)', () => {
     const second = await writeOutboxFile(root, 'list.pdf', Buffer.from('%PDF-1.7 b'));
     expect(first.ref).toBe('list.pdf');
     expect(second.ref).toBe('list-1.pdf');
+    // Atomic no-overwrite publish: the first file's bytes survive the second write.
+    expect(readFileSync(join(root, 'list.pdf'), 'utf8')).toBe('%PDF-1.7 a');
+    expect(readFileSync(join(root, 'list-1.pdf'), 'utf8')).toBe('%PDF-1.7 b');
     expect(await refusalCodeOf(writeOutboxFile(root, '../evil.pdf', Buffer.from('%PDF-1.7')))).toBe('invalid_name');
     expect(await refusalCodeOf(writeOutboxFile(root, 'evil.exe', Buffer.from([0x4d, 0x5a])))).toBe('unsupported_type');
   });
