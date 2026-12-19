@@ -46,6 +46,7 @@ import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
 import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from './domain/outbound-budget';
+import { createWhatsAppVerificationService, type WhatsAppVerificationService } from './domain/whatsapp-verification';
 import { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
@@ -390,6 +391,7 @@ export async function createFableWhatsAppAgent(options: {
     // #257: assigned once the send service is composed; transport/inbound
     // closures above that point read it lazily.
     outboundGate?: OutboundGate;
+    verification?: WhatsAppVerificationService;
   } = {};
 
   const ceoSettings = new CeoExecutiveSettingsStore(dataDir);
@@ -994,6 +996,8 @@ export async function createFableWhatsAppAgent(options: {
 
     if (!msg.isFromMe && !delivery?.historical && !fromWhatsAppService) {
       deferredServices.broadcastOrchestrator?.onInboundMessage(msg.chatId, msg.text ?? '');
+      // #493: a live inbound message proves the number is registered.
+      deferredServices.verification?.recordInbound(msg.chatId);
     }
 
     if (!msg.isFromMe && !fromWhatsAppService && recipientDirectory && brandId) {
@@ -1216,6 +1220,8 @@ export async function createFableWhatsAppAgent(options: {
       if (status !== 'pending') transportHealth.recordReceipt(Date.now());
       if (status !== 'pending') sendIntents?.receipt(chatId, messageId, status);
       if (status === 'delivered' || status === 'read') broadcastOrchestrator?.onMessageReceipt(messageId, status);
+      // #493: a delivery receipt proves the number is registered.
+      if (status === 'delivered' || status === 'read') deferredServices.verification?.recordReceipt(chatId);
       const persistedStatus = memoryStore.updateMessageStatus(chatId, messageId, status);
       if (persistedStatus) sse.broadcast('message_status', { chatId, messageId, status: persistedStatus });
       // #492: receipts/statuses to catalog subscribers (pending is not a
@@ -1460,6 +1466,7 @@ export async function createFableWhatsAppAgent(options: {
       sendIntents.receipt(event.chatId, event.nativeMessageId, event.status);
       if (event.status === 'delivered' || event.status === 'read') {
         broadcastOrchestrator?.onMessageReceipt(event.nativeMessageId, event.status);
+        deferredServices.verification?.recordReceipt(event.chatId);
       }
       const persistedStatus = memoryStore.updateMessageStatus(
         event.chatId, event.nativeMessageId, event.status
@@ -1632,11 +1639,40 @@ export async function createFableWhatsAppAgent(options: {
     emitCatalog: (event, data) => emitCatalog(mapOutboundBudgetEvent(event, data), 'baileys'),
   });
   deferredServices.outboundGate = outboundGate;
+  // #493: one verification service for the send gate, broadcast/import
+  // preflight, and the operator surfaces. Baileys probes through the
+  // socket's onWhatsApp; Meta Cloud gets no probe (unsupported, honestly
+  // reported). LID pairings land in contact identity as observed aliases
+  // plus a transport-candidate review — a verified merge still needs the
+  // directory's evidence adapters, never this check alone.
+  const verification = createWhatsAppVerificationService({
+    store: memoryStore.getWhatsAppVerificationStore(),
+    ...(whatsappClient && transportMode === 'baileys'
+      ? { probe: { verifyBatch: (digits: readonly string[]) => whatsappClient.verifyOnWhatsApp(digits) } }
+      : {}),
+    getPersona: () => moderatorAgent.getPersona(),
+    hasInboundHistory: (chatId) => memoryStore.hasInboundMessage(chatId),
+    ...(recipientDirectory && brandId ? {
+      captureLid: (phoneJid: string, lidJid: string) => {
+        recipientDirectory.observeAlias({ brandId, jid: phoneJid });
+        recipientDirectory.observeAlias({ brandId, jid: lidJid });
+        const phone = recipientDirectory.resolve({ brandId, jid: phoneJid });
+        const lid = recipientDirectory.resolve({ brandId, jid: lidJid });
+        const alreadyPaired = phone?.verified === true && lid?.verified === true && phone.contactId === lid.contactId;
+        if (!alreadyPaired && !recipientDirectory.hasConflictingProviderPair(brandId, phoneJid, lidJid)) {
+          recipientDirectory.queueReview({ brandId, firstJid: phoneJid, secondJid: lidJid, reason: 'transport_candidate' });
+        }
+      },
+    } : {}),
+    emitCatalog: (emission) => emitCatalog(emission, 'baileys'),
+  });
+  deferredServices.verification = verification;
 
   const sendIntents = new SendIntentService({
     memoryStore,
     diagnostics,
     outboundGate,
+    verification,
     cancelOnNewMessage: () => moderatorAgent.getPersona().cancelOnNewMessage,
     customerTyping,
     brandId: recipientDirectory ? brandId : undefined,
@@ -1858,6 +1894,7 @@ export async function createFableWhatsAppAgent(options: {
     whatsappClient,
     metaClient,
     resolveLinkPreview: (text) => linkPreviewResolver.resolve(text),
+    verification,
     templateStore: memoryStore.getMetaTemplateStore(),
     voiceSynthesizer,
     voiceName: (chatId) => selectVoiceProfile(moderatorAgent.getPersona(), chatId),
@@ -1968,6 +2005,7 @@ export async function createFableWhatsAppAgent(options: {
     whatsappClient,
     moderatorAgent,
     sendIntents,
+    verification,
     diagnostics,
     retention: retentionScheduler,
     sse,

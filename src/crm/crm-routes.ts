@@ -17,6 +17,7 @@ import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord 
 import { validateInteractivePayload } from '../domain/interactive-message';
 import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from './webhook-dispatcher';
 import { catalogSampleData, isCatalogEvent, publicEventCatalog } from '../domain/event-catalog';
+import type { WhatsAppVerificationService } from '../domain/whatsapp-verification';
 
 const MAX_CONTACT_IMPORT_BYTES = 4 * 1024 * 1024;
 
@@ -102,6 +103,8 @@ export interface CrmRoutesDeps {
   ownerScope: (c: Context) => string;
   /** #502: where WhatsApp labels come from. Absent in a runtime with no label reader yet. */
   labelSource?: LabelSource;
+  /** #493: onWhatsApp verification for import preflight + number-change invalidation. */
+  verification?: WhatsAppVerificationService;
 }
 
 function mergeErrorResponse(c: Context, err: unknown) {
@@ -260,6 +263,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     }, async () => {
       const { rows, skipped } = parseContactsCsv(csv);
       let imported = 0;
+      const importedRows: Array<{ chatId: string; phone?: string }> = [];
       const possibleDuplicates: Array<{ chatId: string; phone?: string; existingChatId: string; reason: string }> = [];
       const seenResolvedChatIds = new Map<string, string>();
       // Existing dossiers by canonical digits (chat id first, then phone field),
@@ -317,6 +321,15 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
           addDuplicate(row.chatId, coexistingPhoneField, 'phone_field', row.phone);
         }
         seenResolvedChatIds.set(row.chatId, row.chatId);
+        // #493: a stored phone number replaced by this import invalidates
+        // the old number's cached verdict (number-change signal).
+        if (existing?.phone && row.phone) {
+          const oldDigits = canonicalizePhoneDigits(existing.phone);
+          const newDigits = canonicalizePhoneDigits(row.phone);
+          if (oldDigits && newDigits && oldDigits !== newDigits) {
+            deps.verification?.invalidate(existing.phone);
+          }
+        }
         memoryStore.saveDossier({
           chatId: row.chatId,
           name: row.name,
@@ -332,6 +345,40 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
           crmStore.addTagToContact(row.chatId, tag);
         }
         imported += 1;
+        importedRows.push({ chatId: row.chatId, ...(row.phone ? { phone: row.phone } : {}) });
+      }
+      // #493: import preflight. Everyone imports (a number may register
+      // later), but proven not-on-WhatsApp rows are reported and cached so
+      // sends and broadcasts gate on the verdict immediately.
+      let verificationSummary: {
+        supported: boolean;
+        checked: number;
+        onWhatsapp: number;
+        notOnWhatsapp: Array<{ chatId: string; phone?: string }>;
+        unknown: number;
+      } | undefined;
+      if (deps.verification && importedRows.length > 0) {
+        const decisions = await deps.verification.verifyMany(
+          importedRows.map((row) => row.chatId),
+          { source: 'onwhatsapp' },
+        );
+        const notOnWhatsapp: Array<{ chatId: string; phone?: string }> = [];
+        let onWhatsapp = 0;
+        let unknown = 0;
+        for (const row of importedRows) {
+          const decision = decisions.get(row.chatId);
+          if (decision?.status === 'on_whatsapp') onWhatsapp++;
+          else if (decision?.status === 'not_on_whatsapp') {
+            notOnWhatsapp.push({ chatId: row.chatId, ...(row.phone ? { phone: row.phone } : {}) });
+          } else unknown++;
+        }
+        verificationSummary = {
+          supported: deps.verification.supported,
+          checked: importedRows.length,
+          onWhatsapp,
+          notOnWhatsapp,
+          unknown,
+        };
       }
       deps.sse?.broadcast('dossier_updated', { imported });
       return {
@@ -341,6 +388,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
           skipped,
           possibleDuplicates,
           ...(duplicates.length > 0 ? { duplicates } : {}),
+          ...(verificationSummary ? { verification: verificationSummary } : {}),
         },
       };
     });
@@ -389,6 +437,10 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         idempotencyKey: typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
         actor: typeof body?.actor === 'string' ? body.actor : 'dashboard',
       });
+      // #493: a merge rebinds numbers to identities; cached verdicts for
+      // both sides must re-verify against the surviving binding.
+      deps.verification?.invalidate(result.sourceChatId);
+      deps.verification?.invalidate(result.survivorChatId);
       deps.sse?.broadcast('dossier_updated', { chatId: result.survivorChatId, mergedFrom: result.sourceChatId });
       return c.json({
         merged: !result.alreadyMerged,

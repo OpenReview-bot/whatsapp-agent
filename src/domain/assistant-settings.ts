@@ -1,4 +1,5 @@
 import { isRecord } from './sqlite-values';
+import { VERIFICATION_MAX_NEGATIVE_TTL_DAYS, VERIFICATION_MAX_POSITIVE_TTL_DAYS } from './whatsapp-verification';
 import { POLICY_RULE_INTENTS } from './moderator-intents';
 import { isConstitution } from './constitution';
 import type { CustomerKnowledgeSource, DisclosurePolicy, ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
@@ -85,7 +86,9 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'callFallbackText': return typeof v === 'string' && v.length <= CALL_FALLBACK_TEXT_MAX_LENGTH;
       case 'callFallbackCooldownMinutes': return numeric(v,0,CALL_FALLBACK_COOLDOWN_MAX_MINUTES) && Number.isInteger(v);
       case 'linkPreviews': return typeof v === 'boolean';
-      case 'minTypingDelayMs': case 'maxTypingDelayMs': return numeric(v,0,60000) && Number.isInteger(v);
+      case 'whatsappVerificationEnabled': return typeof v === 'boolean';
+      case 'whatsappVerificationPositiveTtlDays': return numeric(v,1,VERIFICATION_MAX_POSITIVE_TTL_DAYS) && Number.isInteger(v);
+      case 'whatsappVerificationNegativeTtlDays': return numeric(v,1,VERIFICATION_MAX_NEGATIVE_TTL_DAYS) && Number.isInteger(v);      case 'minTypingDelayMs': case 'maxTypingDelayMs': return numeric(v,0,60000) && Number.isInteger(v);
       case 'replyDelayMinSeconds': case 'replyDelayMaxSeconds': return numeric(v,0,REPLY_DELAY_MAX_SECONDS) && Number.isInteger(v);
       case 'presenceAwareTurnTaking': return typeof v === 'boolean';
       case 'presenceMode': return v === 'always_online' || v === 'online_when_replying';

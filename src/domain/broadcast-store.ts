@@ -102,6 +102,8 @@ type RecipientInsert = {
   personalizedText: string;
   richContent: BroadcastRichContent;
   status: BroadcastRecipientStatus;
+  /** #493: surfaced skip reason for recipients created already-skipped (e.g. not on WhatsApp). */
+  error?: string;
 };
 
 /**
@@ -129,6 +131,7 @@ function assertValidRecipientInputs(recipients: RecipientInsert[]): void {
     if (typeof r.contactName !== 'string') throw new Error('Invalid broadcast recipient: contactName is required');
     if (typeof r.personalizedText !== 'string') throw new Error('Invalid broadcast recipient: personalizedText is required');
     if (!(RECIPIENT_STATUSES as readonly string[]).includes(r.status)) throw new Error(`Invalid broadcast recipient status: ${r.status}`);
+    if (r.error !== undefined && (typeof r.error !== 'string' || r.error.length > 500)) throw new Error('Invalid broadcast recipient error');
     if (!isRichContent(r.richContent)) throw new Error('Invalid broadcast recipient rich content');
     validateTemplateVariableCount(r.richContent.templateBody, r.richContent.templateVariables);
     assertNoSensitiveTemplateValues(r.richContent.templateVariableValues);
@@ -672,6 +675,7 @@ export class BroadcastStore {
       personalizedText: string;
       richContent: BroadcastRichContent;
       status: BroadcastRecipientStatus;
+      error?: string;
     }>
   ): { campaign: BroadcastCampaign; recipients: BroadcastRecipient[] } {
     assertValidCampaignInput(input);
@@ -689,8 +693,8 @@ export class BroadcastStore {
       INSERT OR IGNORE INTO broadcast_recipients (
         id, campaign_id, chat_id, contact_name, phone_number,
         personalized_text, rich_content_json, status, follow_up_count,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+        error, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
     `);
     const tx = this.db.transaction(() => {
       insertCampaign.run(
@@ -720,6 +724,7 @@ export class BroadcastStore {
           r.personalizedText,
           JSON.stringify(r.richContent),
           r.status,
+          r.error ?? null,
           now,
           now
         );

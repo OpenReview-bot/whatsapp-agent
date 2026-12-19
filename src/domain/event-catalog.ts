@@ -272,6 +272,18 @@ export const EVENT_CATALOG = [
       { name: 'resumedAt', type: 'number' },
     ],
     sample: { accountKey: 'baileys:default', resumedBy: 'owner', resumedAt: 1700003600000 },
+    name: 'contact.verification_updated', version: 1, sources: ['baileys', 'crm'],
+    description: 'A contact onWhatsApp verification verdict was recorded or flipped (registration status only, never message content).',
+    fields: [
+      chat,
+      { name: 'status', type: 'string', required: true, values: ['on_whatsapp', 'not_on_whatsapp'] },
+      { name: 'previousStatus', type: 'string', values: ['on_whatsapp', 'not_on_whatsapp'] },
+      { name: 'source', type: 'string', required: true, values: ['onwhatsapp', 'inbound', 'send_accepted', 'send_receipt', 'manual'] },
+      { name: 'lidJid', type: 'string' },
+      { name: 'checkedAt', type: 'number' },
+      { name: 'expiresAt', type: 'number' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', status: 'not_on_whatsapp', previousStatus: 'on_whatsapp', source: 'onwhatsapp', checkedAt: 1700000000000, expiresAt: 1700604800000 },
   },
 ] as const satisfies readonly CatalogEntry[];
 
@@ -607,6 +619,34 @@ export function mapOutboundBudgetEvent(
   data: Record<string, unknown>,
 ): CatalogEmission {
   return { event, data: { ...data } };
+}
+
+// --- Verification mapper (#493) -------------------------------------------
+
+export interface VerificationUpdatedLike {
+  chatId: string;
+  status: 'on_whatsapp' | 'not_on_whatsapp';
+  previousStatus?: 'on_whatsapp' | 'not_on_whatsapp';
+  source: 'onwhatsapp' | 'inbound' | 'send_accepted' | 'send_receipt' | 'manual';
+  lidJid?: string;
+  checkedAt: number;
+  expiresAt: number;
+}
+
+/** Verification transitions carry registration metadata only — never message content. */
+export function mapVerificationUpdated(input: VerificationUpdatedLike): CatalogEmission {
+  return {
+    event: 'contact.verification_updated',
+    data: {
+      chatId: input.chatId,
+      status: input.status,
+      ...(input.previousStatus ? { previousStatus: input.previousStatus } : {}),
+      source: input.source,
+      ...(input.lidJid ? { lidJid: input.lidJid } : {}),
+      checkedAt: input.checkedAt,
+      expiresAt: input.expiresAt,
+    },
+  };
 }
 
 /** Template events carry name/status/quality only — never provider bodies or tokens. */

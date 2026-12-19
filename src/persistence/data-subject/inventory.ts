@@ -116,7 +116,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   outbound_inbound_replies: { kind: 'contact', columns: cols('chat_id') },
   outbound_pause: none('Number-level proactive-send pause state; no contact identifiers'),
   outbound_refusals: none('Budget hold bookkeeping keyed by send intent; the text lives on the send intent'),
-  inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
+  // #493: verification rows name the contact by number, chat id, and captured LID.
+  whatsapp_verification: { kind: 'contact', columns: [...cols('chat_id', 'lid_jid'), phone('phone_digits')] },  inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
   inbound_job_clock: none('A single monotonic integer; no contact identifiers or messages'),
   webhook_archive_contacts: { kind: 'contact', columns: cols('chat_id') },
   webhook_archive: {

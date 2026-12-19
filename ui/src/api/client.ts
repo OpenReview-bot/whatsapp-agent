@@ -1,7 +1,7 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
 import type { CallRecord, ChatMessage, ChatSummary, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, OutboundHealth, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
-import { record, responseContracts, type ResponseContract } from './response-contracts';
+import type { CallRecord, ChatMessage, ChatSummary, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode, VerificationStats, VerificationDecisionView } from './types';import { record, responseContracts, type ResponseContract } from './response-contracts';
 
 const BASE_URL = '/api';
 
@@ -641,7 +641,18 @@ export const api = {
   async resumeOutbound(): Promise<{ outbound: OutboundHealth }> {
     const res = await fetch(`${BASE_URL}/outbound/resume`, { method: 'POST' });
     return handleResponse(res, 'Failed to resume outbound sends', responseContracts.outboundHealth);
+  async getVerificationStats(): Promise<VerificationStats> {
+    const res = await fetch(`${BASE_URL}/verification/stats`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to fetch verification stats', responseContracts.verificationStats);
   },
+
+  async recheckVerification(phone: string): Promise<{ supported: boolean; decision: VerificationDecisionView }> {
+    const res = await fetch(`${BASE_URL}/verification/recheck`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone }),
+    });
+    return handleResponse(res, 'Failed to recheck number', responseContracts.verificationRecheck);  },
 
   async sendMessage(chatId: string, text: string, replyToMessageId?: string, clientMutationId?: string): Promise<{ success: boolean; message?: ChatMessage; state: string; intentId: string }> {
     const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/messages`, {

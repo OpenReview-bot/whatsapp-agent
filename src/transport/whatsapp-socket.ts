@@ -140,6 +140,8 @@ export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpd
   rejectCall?: (callId: string, callFrom: string) => Promise<void>;
   /** #496: optional like readMessages; presence updates need a subscription per chat. */
   presenceSubscribe?: (jid: string) => Promise<void>;
+  /** #493: optional like readMessages; verifyOnWhatsApp fails honestly when a port leaves it out. */
+  onWhatsApp?: (...phoneNumber: string[]) => Promise<Array<{ jid: string; exists: boolean }> | undefined>;
   ev: Pick<WASocket['ev'], 'on' | 'removeAllListeners'>;
   authState: { creds: Pick<AuthenticationState['creds'], 'registered'> };
   user?: Pick<NonNullable<WASocket['user']>, 'id' | 'lid' | 'name'>;
@@ -1483,6 +1485,47 @@ export class WhatsAppSocketClient {
     } catch (err) {
       logEvent('warn', 'whatsapp_presence_failed', { presence: available ? 'available' : 'unavailable', error: describeErrorDetail(err) });
     }
+   * #493: batched onWhatsApp registration check. Baileys answers with one
+   * entry per registered number (unregistered numbers are filtered out of
+   * its USync answer), so a missing entry on a successful query means
+   * not-on-WhatsApp, while an undefined answer means the query itself
+   * failed and throws — the caller must treat that as unknown, never as a
+   * negative verdict. Registered numbers also resolve their LID through
+   * the signal repository (best-effort: a LID miss never fails the check)
+   * and seed the transport-JID cache both ways.
+   */
+  async verifyOnWhatsApp(phoneDigitsList: readonly string[]): Promise<Map<string, { exists: boolean; lidJid?: string }>> {
+    const generationAtEntry = this.socketGeneration;
+    const socketAtEntry = this.assertCurrentSocket(this.sock, generationAtEntry);
+    if (!socketAtEntry.onWhatsApp) {
+      throw new Error('onWhatsApp verification is not supported by this socket');
+    }
+    const jids = phoneDigitsList.map((digits) => `${digits}@s.whatsapp.net`);
+    const results = await socketAtEntry.onWhatsApp(...jids);
+    this.assertCurrentSocket(socketAtEntry, generationAtEntry);
+    if (results === undefined) {
+      throw Object.assign(new Error('onWhatsApp query returned no answer'), { code: 'WHATSAPP_VERIFICATION_UNAVAILABLE' });
+    }
+    const byJid = new Map(results.map((result) => [jidNormalizedUser(result.jid), result.exists]));
+    const out = new Map<string, { exists: boolean; lidJid?: string }>();
+    for (const digits of phoneDigitsList) {
+      const jid = `${digits}@s.whatsapp.net`;
+      if (byJid.get(jid) !== true) continue;
+      let lidJid: string | undefined;
+      try {
+        const found = await socketAtEntry.signalRepository?.lidMapping.getLIDForPN(jid);
+        const normalized = found ? jidNormalizedUser(found) : undefined;
+        if (normalized && directLidJid.test(normalized)) {
+          lidJid = normalized;
+          this.boundedCacheSet(this.transportJids, jid, normalized, WhatsAppSocketClient.MAX_TRANSPORT_JIDS);
+          this.boundedCacheSet(this.transportJids, normalized, jid, WhatsAppSocketClient.MAX_TRANSPORT_JIDS);
+        }
+      } catch (err) {
+        logEvent('warn', 'whatsapp_verification_lid_lookup_failed', { error: describeErrorDetail(err) });
+      }
+      out.set(digits, { exists: true, ...(lidJid ? { lidJid } : {}) });
+    }
+    return out;
   }
 
   async markRead(chatId: string, messageId: string): Promise<boolean> {

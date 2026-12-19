@@ -94,7 +94,12 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'outbound_pause',
     ['account_key','reason','paused_at','paused_by'], ['account_key'], true),
   table('main', 'outbound_refusals',
-    ['id','account_key','intent_key','reason','window_name','recorded_at'], ['id'], true)
+    ['id','account_key','intent_key','reason','window_name','recorded_at'], ['id'], true,
+  // #493: the verification cache migrates with the main store so proven
+  // not-on-WhatsApp verdicts keep gating sends after the cutover.
+  table('main', 'whatsapp_verification',
+    ['phone_digits','chat_id','status','lid_jid','source','checked_at','expires_at','check_count',
+      'last_attempt_at','last_error_class','consecutive_failures','updated_at'], ['phone_digits'], true)
 ];
 
 export interface ImportManifest {
@@ -169,7 +174,8 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   outbound_signals: ['recorded_at'],
   outbound_inbound_replies: ['recorded_at'],
   outbound_pause: ['paused_at'],
-  outbound_refusals: ['recorded_at']
+  outbound_refusals: ['recorded_at'],
+  whatsapp_verification: ['checked_at','expires_at','check_count','last_attempt_at','consecutive_failures','updated_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -208,6 +214,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'call_log' && existing.size === 0 && isPreCallLogSource(db)) return;
   if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
   if (spec.table.startsWith('outbound_') && existing.size === 0 && isPreOutboundBudgetSource(db)) return;
+  if (spec.table === 'whatsapp_verification' && existing.size === 0 && isPreVerificationSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -266,6 +273,15 @@ function isPreOutboundBudgetSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'memory.outbound_budget'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+function isPreVerificationSource(db: Database): boolean {
+  // A source the #493 app never opened has neither the table nor its schema
+  // version record; a recorded whatsapp.verification version without the
+  // table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'whatsapp.verification'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -287,6 +303,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'call_log' && !found.has(expected) && isPreCallLogSource(db)) continue;
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
     if (expected.startsWith('outbound_') && !found.has(expected) && isPreOutboundBudgetSource(db)) continue;
+    if (expected === 'whatsapp_verification' && !found.has(expected) && isPreVerificationSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a
