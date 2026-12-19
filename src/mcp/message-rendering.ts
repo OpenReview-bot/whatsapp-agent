@@ -118,6 +118,16 @@ export interface MediaAffordance {
   kind: ChatMessage['type'];
   messageId: string;
   chatId: string;
+  /** #579 descriptor metadata, present when the store attached a descriptor. */
+  available?: boolean;
+  state?: string;
+  mimetype?: string;
+  fileName?: string;
+  sizeBytes?: number;
+  durationSeconds?: number;
+  width?: number;
+  height?: number;
+  hasThumbnail?: boolean;
 }
 
 export interface RenderedMessage {
@@ -210,6 +220,20 @@ export function renderMessageStructured(message: ChatMessage, options: RenderOpt
   if (!correction.deleted && message.transcription !== undefined) rendered.transcription = message.transcription;
   if (!correction.deleted && message.type !== 'text') {
     rendered.media = { kind: message.type, messageId: message.id, chatId: message.chatId };
+    // #579: descriptor metadata rides along when the store attached one, so
+    // the affordance says whether whatsapp_download_media can fetch bytes.
+    const descriptor = message.mediaAffordance;
+    if (descriptor) {
+      rendered.media.available = descriptor.available;
+      rendered.media.state = descriptor.state;
+      if (descriptor.mimetype) rendered.media.mimetype = descriptor.mimetype;
+      if (descriptor.fileName) rendered.media.fileName = descriptor.fileName;
+      if (descriptor.sizeBytes !== undefined) rendered.media.sizeBytes = descriptor.sizeBytes;
+      if (descriptor.durationSeconds !== undefined) rendered.media.durationSeconds = descriptor.durationSeconds;
+      if (descriptor.width !== undefined) rendered.media.width = descriptor.width;
+      if (descriptor.height !== undefined) rendered.media.height = descriptor.height;
+      if (descriptor.hasThumbnail) rendered.media.hasThumbnail = true;
+    }
   }
   const quotedMessageId = message.replyToId ?? message.quotedMessage?.id;
   if (quotedMessageId) rendered.quotedMessageId = quotedMessageId;

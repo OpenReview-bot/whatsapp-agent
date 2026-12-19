@@ -2,6 +2,7 @@ import { Fragment, memo, useEffect, useRef, useState, type FormEvent, type React
 import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, MousePointerClick, Phone, PhoneMissed, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
 import { Gemini } from '@lobehub/icons';
 import { ChatAvatar } from './ChatAvatar';
+import { MediaAttachment } from './MediaAttachment';
 import { RuleTraceNote } from './RuleTraceNote';
 import { InteractiveComposer } from './InteractiveComposer';
 import { canComposeInteractive } from '../lib/interactive-composer';
@@ -513,8 +514,9 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                       {tr('فتح الفيديو المرفق', 'Open attached video')}
                     </a>
                   </>}
-                  {message.deletedAt === undefined && message.type === 'document' && <div className="wa-document-note"><FileText size={20} /><span>{tr('مستند مرفق', 'Attached document')}</span></div>}
-                  {message.deletedAt === undefined && (message.type==='image'||message.type==='video')&&!message.mediaUrl&&<div className="wa-media-placeholder">{message.type==='image'?<Image size={24}/>:<Video size={24}/>}<div><strong>{message.type==='image'?tr('صورة','Image'):tr('فيديو','Video')}</strong><small>{tr('المعاينة غير متاحة','Preview unavailable')}</small></div></div>}
+                  {message.deletedAt === undefined && !message.mediaUrl && message.mediaAffordance && <MediaAttachment message={message} />}
+                  {message.deletedAt === undefined && message.type === 'document' && !message.mediaAffordance && <div className="wa-document-note"><FileText size={20} /><span>{tr('مستند مرفق', 'Attached document')}</span></div>}
+                  {message.deletedAt === undefined && (message.type==='image'||message.type==='video')&&!message.mediaUrl&&!message.mediaAffordance&&<div className="wa-media-placeholder">{message.type==='image'?<Image size={24}/>:<Video size={24}/>}<div><strong>{message.type==='image'?tr('صورة','Image'):tr('فيديو','Video')}</strong><small>{tr('المعاينة غير متاحة','Preview unavailable')}</small></div></div>}
                   {message.deletedAt === undefined && message.type !== 'audio' && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.interactive ? message.interactive.body : message.text)}</p>}
                   {message.interactive && (
                     <div className="wa-interactive-choices" aria-label={tr('الاختيارات المعروضة', 'Offered choices')}>

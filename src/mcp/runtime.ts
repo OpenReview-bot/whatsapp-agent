@@ -1,4 +1,5 @@
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import type { MediaRetrievalService } from '../agent/media-retrieval';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { MemoryStore } from '../domain/memory-store';
 import type { PairingState } from '../domain/types';
@@ -9,6 +10,8 @@ export interface McpRuntimeDeps<C extends ManagedChannelClient> {
   memoryStore: MemoryStore;
   moderatorAgent: ModeratorAgent;
   createClient: (onStateChange: (state: PairingState) => void) => C;
+  /** #579: lazy media retrieval behind whatsapp_download_media. */
+  mediaRetrieval?: MediaRetrievalService;
   connectTimeoutMs?: number;
   /** `none` skips the transport so the tools run read-only and report `disconnected`. */
   channelMode?: 'managed' | 'none';
@@ -39,6 +42,7 @@ export async function createMcpRuntime<C extends ManagedChannelClient>(deps: Mcp
     memoryStore: deps.memoryStore,
     moderatorAgent: deps.moderatorAgent,
     whatsappClient: client,
+    mediaRetrieval: deps.mediaRetrieval,
     readOnly: mode === 'none'
   });
   return { server, channel, shutdown: async () => { await channel?.stop(); } };

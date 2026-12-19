@@ -81,7 +81,14 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #321: per-turn rule traces migrate with the main store so the dashboard
   // keeps showing which rules produced each sent reply after the cutover.
   table('main', 'rule_traces',
-    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true)
+    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true),
+  // #579: media descriptors migrate with the main store so lazy retrieval
+  // by message reference survives the cutover.
+  table('main', 'media_descriptors',
+    ['chat_id','message_id','kind','transport','state','mimetype','file_name','size_bytes','width','height',
+      'duration_seconds','sha256','view_once','unavailable_reason','thumbnail_sha256','cached_sha256',
+      'cached_bytes','last_access_at','retrieval_json','created_at','updated_at'],
+    ['chat_id','message_id'], true)
 ];
 
 export interface ImportManifest {
@@ -136,6 +143,7 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   contact_dossiers: ['updated_at'],
   drafts: ['confidence','created_at'],
   rule_traces: ['created_at'],
+  media_descriptors: ['size_bytes','width','height','duration_seconds','view_once','cached_bytes','last_access_at','created_at','updated_at'],
   contact_memories: ['created_at'],
   brand_sources: ['retired'],
   brand_source_versions: ['current','last_checked'],
@@ -190,6 +198,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'call_log' && existing.size === 0 && isPreCallLogSource(db)) return;
   if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
   if (spec.table === 'message_edits' && existing.size === 0 && isPreEditDeleteSource(db)) return;
+  if (spec.table === 'media_descriptors' && existing.size === 0 && isPreMediaDescriptorSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -250,6 +259,16 @@ function isPreEditDeleteSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 9;
 }
+function isPreMediaDescriptorSource(db: Database): boolean {
+  // A source the #579 app never opened records memory.core below version 12
+  // (or has no version record at all); version 12 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 12;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -271,6 +290,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'call_log' && !found.has(expected) && isPreCallLogSource(db)) continue;
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
     if (expected === 'message_edits' && !found.has(expected) && isPreEditDeleteSource(db)) continue;
+    if (expected === 'media_descriptors' && !found.has(expected) && isPreMediaDescriptorSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

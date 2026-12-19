@@ -34,6 +34,22 @@ export interface InteractiveSelection {
   promptIntentId?: string;
 }
 
+/** #579: durable media descriptor metadata riding on message reads. */
+export interface MediaAffordance {
+  available: boolean;
+  kind: 'image' | 'video' | 'audio' | 'document' | 'sticker';
+  state: 'available' | 'cached' | 'expired' | 'revoked' | 'too_large';
+  messageId: string;
+  chatId: string;
+  mimetype?: string;
+  fileName?: string;
+  sizeBytes?: number;
+  durationSeconds?: number;
+  width?: number;
+  height?: number;
+  hasThumbnail?: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   chatId: string;
@@ -44,6 +60,8 @@ export interface ChatMessage {
   isFromMe: boolean;
   type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
   mediaUrl?: string;
+  /** #579: lazy-media affordance; bytes load on demand through the media endpoint. */
+  mediaAffordance?: MediaAffordance;
   transcription?: string;
   replyToId?: string;
   quotedMessage?: QuotedMessageInfo;

@@ -11,6 +11,7 @@ export type TransportFeature =
   | 'reactions'
   | 'voice-notes'
   | 'inbound-media'
+  | 'lazy-media-retrieval'
   | 'group-messaging'
   | 'interactive'
   | 'call-handling'
@@ -30,6 +31,7 @@ const BAILEYS_FEATURES: TransportFeatureRow[] = [
   { feature: 'reactions', supported: true, reason: 'Baileys reaction messages' },
   { feature: 'voice-notes', supported: true, reason: 'Baileys voice-note upload pipeline' },
   { feature: 'inbound-media', supported: true, reason: 'Baileys parses and downloads media messages' },
+  { feature: 'lazy-media-retrieval', supported: true, reason: 'durable descriptors re-download on demand while WhatsApp serves the media (re-upload requested when expired); afterwards an honest expired state' },
   { feature: 'group-messaging', supported: true, reason: 'Baileys group addressing' },
   { feature: 'interactive', supported: false, reason: 'Native owner reply prompts require Meta Cloud; Baileys sends numbered text' },
   { feature: 'call-handling', supported: true, reason: 'Baileys call events with rejectCall for auto-reject and the call log' },
@@ -44,6 +46,7 @@ const META_CLOUD_FEATURES: TransportFeatureRow[] = [
   { feature: 'reactions', supported: true, reason: 'Meta reaction messages inside the 24-hour service window' },
   { feature: 'voice-notes', supported: true, reason: 'synthesized OGG/Opus uploaded to the Meta media endpoint and sent by media ID' },
   { feature: 'inbound-media', supported: true, reason: 'voice notes are downloaded by media ID and transcribed; image, video and document arrive with their caption, as on Baileys' },
+  { feature: 'lazy-media-retrieval', supported: true, reason: 'durable descriptors retrieve by Meta media ID on demand within Meta media retention; afterwards an honest expired state' },
   { feature: 'group-messaging', supported: false, reason: 'Meta transport addresses verified direct phone numbers only' },
   { feature: 'interactive', supported: true, reason: 'Owner reply buttons and lists for bound direct chats in the 24-hour service window' },
   { feature: 'call-handling', supported: false, reason: 'Meta Cloud integration receives no inbound voice-call webhook and has no call reject control' },

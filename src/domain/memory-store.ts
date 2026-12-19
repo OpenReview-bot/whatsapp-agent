@@ -624,6 +624,24 @@ export class MemoryStore {
     return this.sqlite.getCallLogStore();
   }
 
+  /** #579: durable media descriptors for lazy retrieval by message reference. */
+  getMediaDescriptorStore() {
+    return this.sqlite.getMediaDescriptorStore();
+  }
+
+  getMediaCache() {
+    return this.sqlite.getMediaCache();
+  }
+
+  getMediaDescriptor(chatId: string, messageId: string) {
+    return this.sqlite.getMediaDescriptor(chatId, messageId);
+  }
+
+  /** #579/#495: a deleted message's media becomes unretrievable. */
+  revokeMediaDescriptor(chatId: string, messageId: string) {
+    this.sqlite.revokeMediaDescriptor(chatId, messageId);
+  }
+
   /**
    * #500: persists a call timeline entry. Unlike addMessage this skips entity
    * pre-resolution (a call marker is not customer text to mine) and tracks the

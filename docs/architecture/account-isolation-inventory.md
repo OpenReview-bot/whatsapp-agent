@@ -74,7 +74,7 @@ whose denial is exercised by a test.
 
 ### sqlite-main-store
 
-- Owner: `src/domain/db.ts`, `src/domain/data-dir.ts`, `src/persistence/sqlite/datastore.ts`, `src/persistence/sqlite/migrations.ts`, `src/persistence/sqlite/data-files.ts`, `src/persistence/data-directory-use.ts`
+- Owner: `src/domain/db.ts`, `src/domain/data-dir.ts`, `src/domain/media-descriptor-store.ts`, `src/domain/media-cache.ts`, `src/persistence/sqlite/datastore.ts`, `src/persistence/sqlite/migrations.ts`, `src/persistence/sqlite/data-files.ts`, `src/persistence/data-directory-use.ts`
 - Scope key today: One data directory per process (DATA_DIR); chats/messages keyed by chat JID with no account column.
 - Migration risk: high — Either one data directory per account or an account column plus backfill on every chat-keyed table; JIDs collide across accounts (same customer, two numbers).
 - Proof: partial — no negative test yet; blocks multiplexing

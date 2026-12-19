@@ -187,10 +187,20 @@ const ruleTrace = fields({
   rulesConsidered: strings, rulesInjected: strings, matches: array(ruleTraceMatch), misses: array(ruleTraceMiss),
   intent: optionalString, intentSource: optional(oneOf('previous_turn', 'classified')),
 });
+const mediaAffordance = fields({
+  available: boolean,
+  kind: oneOf('image', 'video', 'audio', 'document', 'sticker'),
+  state: oneOf('available', 'cached', 'expired', 'revoked', 'too_large'),
+  messageId: string, chatId: string,
+  mimetype: optionalString, fileName: optionalString,
+  sizeBytes: optionalNumber, durationSeconds: optionalNumber,
+  width: optionalNumber, height: optionalNumber, hasThumbnail: optional(boolean),
+});
+
 const chatMessage = fields({
   id: string, chatId: string, sender: string, senderName: optionalString, text: string,
   timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call'),
-  mediaUrl: optionalString, transcription: optionalString, replyToId: optionalString,
+  mediaUrl: optionalString, mediaAffordance: optional(mediaAffordance), transcription: optionalString, replyToId: optionalString,
   quotedMessage: optional(quotedMessage), reactions: optional(strings),
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')), sendIntentId: optionalString,
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
@@ -517,6 +527,11 @@ export const responseContracts = {
     messages: array(messageSearchHit),
     hasMoreBefore: boolean,
     hasMoreAfter: boolean,
+  }),
+  // #579: lazy media load — a scoped, expiring download reference for the bytes.
+  mediaLoad: fields({
+    status: string,
+    download: fields({ path: string, expiresAt: number }),
   }),
   sendInteractive,
   sendMessage: fields({ success: boolean, message: optional(chatMessage), state: string, intentId: string }),

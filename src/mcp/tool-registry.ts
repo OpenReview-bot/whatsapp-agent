@@ -16,6 +16,7 @@ import type { JepaWorldModel } from '../ai/jepa-world-model';
 import type { SendIntentService } from '../domain/send-intent-service';
 import type { FableFunnelEngine } from '../funnel';
 import type { DiagnosticsCore } from '../observability/diagnostics-core';
+import type { MediaRetrievalService } from '../agent/media-retrieval';
 import type { AiTrafficRadar } from '../server/ai-traffic-radar';
 import type { SSEBroadcaster } from '../server/sse';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
@@ -52,6 +53,8 @@ export interface McpToolContext {
   ceoSettings?: CeoExecutiveSettingsStore;
   capabilities?: CapabilityEngine;
   diagnostics?: DiagnosticsCore;
+  /** #579: lazy media retrieval behind whatsapp_download_media. */
+  mediaRetrieval?: MediaRetrievalService;
   sse?: Pick<SSEBroadcaster, 'broadcast'>;
   transportMode?: 'baileys' | 'meta-cloud';
   /** #582: verified identity components for contact retrieval; meta-cloud runtimes only. */

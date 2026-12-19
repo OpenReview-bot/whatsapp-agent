@@ -61,7 +61,7 @@ Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and 
 | `whatsapp_set_chat_style` | Configure conversational persona and tone for a specific contact: professional, casual, playful, assertive, or empathetic. | **chatId***, **style*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_toggle_automation` | Enable or disable a CRM automation rule by id. | **id***, **enabled*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
-### Chat Threads, Media & History (9 tools)
+### Chat Threads, Media & History (10 tools)
 
 Chat history queries, message search, media sending, sticker creation, and message lifecycle.
 
@@ -79,6 +79,17 @@ Chat history queries, message search, media sending, sticker creation, and messa
 | `whatsapp_reject_draft` | Reject a pending AI draft and record moderation feedback for continuous learning. | **draftId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_retry_send_intent` | Retry a failed or uncertain outbound WhatsApp send intent. | **intentId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_contact_dossier` | Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments). | **chatId***, name, stage, addFact, addCommitment | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_download_media` | Fetch a message's media lazily by (chatId, messageId); returns metadata plus a scoped, expiring download reference. | **chatId***, **messageId*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+
+#### Lazy media retrieval (#579)
+
+Media messages carry a durable descriptor captured at ingest (kind, mimetype, size, dimensions/duration, integrity hash, transport retrieval material) — bytes are never downloaded eagerly except voice notes, whose eager download seeds the cache. `whatsapp_get_messages` and `whatsapp_search_chat_memory` results include a `media` affordance (`available`, `kind`, `mimetype`, `sizeBytes`, `durationSeconds`, `state`, `messageId`, `chatId`); `whatsapp_download_media` turns that reference into bytes on demand:
+
+- **Scoped references, never paths.** The tool returns `{ status: 'ready', …, download: { path: '/api/media/download?ref=…', expiresAt } }`. The reference is an HMAC-signed capability for exactly one (chatId, messageId) with a 10-minute TTL, issued only on owner channels; redeeming it streams the bytes with range support. Media keys and CDN URLs never appear in tool results, logs, or the event catalog.
+- **Typed failures.** `not_media`, `expired` (the provider no longer serves it — the descriptor records the verdict and stops refetching), `too_large` (per-kind streaming caps: audio/image 16 MB, video/document 64 MB, sticker 2 MB), `transport_unavailable` (retryable; the descriptor survives), `revoked` (message deleted), `view_once`, `integrity_failed` (SHA-256 mismatch; no partial file is served).
+- **Cache.** Bytes are content-hash keyed under the data directory's `media-cache/`; cache hits never re-fetch, concurrent requests dedupe, and a retention sweep prunes by age (30 days) and total size (512 MB) while descriptors outlive their bytes. `GET /api/db/media` reports counts; `POST /api/db/media/sweep` runs the sweep.
+- **Channel classification.** The tool is read-only for channel purposes (no outbound effect), so read-only channels permit it. It is exfil-adjacent — it materializes private customer media for an external host — so under the #581 lethal-trifecta tiers it registers as `exfil` and tainted sessions require owner approval.
+- **REST parity.** `POST /api/chats/:chatId/messages/:messageId/media` (owner) fetches and issues the same reference; `GET …/media` returns descriptor metadata; `GET …/media/thumbnail` serves the provider thumbnail. The dashboard viewer uses these routes, so every surface shares one retrieval path.
 
 ### Sales, Offers & Deal Pipeline (7 tools)
 

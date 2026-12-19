@@ -67,10 +67,13 @@ import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/wh
 import { describeEgressProxy, resolveEgressProxyConfig } from './transport/egress-proxy';
 import { MuteWatchdog } from './transport/mute-watchdog';
 import { isWhatsAppServiceChat } from './transport/service-chats';
-import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent, type MetaCloudDeliverySource } from './transport/meta-cloud-api';
+import { MetaCloudApi, MetaCloudMediaError, type MetaCloudApiConfig, type MetaCloudWebhookEvent, type MetaCloudDeliverySource } from './transport/meta-cloud-api';
 import { metaInboundMediaMessage } from './transport/meta-inbound-media';
 import { fetchGuardedImage, sharedMediaLimiter } from './agent/media-bounds';
 import { createLinkPreviewResolver } from './agent/link-preview';
+import { MediaRetrievalService, resolveMediaReferenceSecret } from './agent/media-retrieval';
+import { MediaRetrievalError } from './domain/media-descriptor';
+import { Readable } from 'node:stream';
 import { registerMetaCloudWebhookRoutes } from './server/meta-cloud-routes';
 import { ContactIdentityDirectory } from './identity/contact-directory';
 import { createDefaultFunnelEngine } from './funnel/default-engine';
@@ -88,6 +91,7 @@ import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selectio
 import { RetentionScheduler } from './persistence/retention-sweep';
 import { isAbsolute, join } from 'node:path';
 import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
 import { toNativeChoiceReceipt } from './domain/interactive-message';
@@ -1910,6 +1914,44 @@ export async function createFableWhatsAppAgent(options: {
     proactiveCoordinator.startPeriodicSweep(5 * 60_000);
   }
 
+  // #579: lazy media retrieval — durable descriptors fetch on demand through
+  // the active transport (Baileys via the #494 fetchAgent egress, Meta by
+  // media id), cached content-hash keyed under the data directory.
+  const mediaRetrieval = new MediaRetrievalService({
+    store: memoryStore.getMediaDescriptorStore(),
+    cacheDir: dataDir === ':memory:' ? join(tmpdir(), `wa-media-cache-${process.pid}`) : join(dataDir, DATA_DIRECTORIES.mediaCache.dir),
+    referenceSecret: resolveMediaReferenceSecret(dataDir),
+    fetchers: {
+      baileys: async (descriptor) => {
+        if (!whatsappClient) throw new MediaRetrievalError('transport_unavailable', 'Baileys transport is not connected');
+        return whatsappClient.downloadMediaStream(descriptor);
+      },
+      'meta-cloud': async (descriptor, capBytes) => {
+        if (!metaClient || descriptor.retrieval.transport !== 'meta-cloud') {
+          throw new MediaRetrievalError('transport_unavailable', 'Meta Cloud transport is not connected');
+        }
+        try {
+          const downloaded = await metaClient.downloadMedia(descriptor.retrieval.mediaId, capBytes);
+          return Readable.from([downloaded.bytes]);
+        } catch (error) {
+          if (error instanceof MetaCloudMediaError) {
+            if (error.reason === 'too_large') throw new MediaRetrievalError('too_large', 'Meta media exceeds the size cap');
+            if (error.metaError?.httpStatus === 404) throw new MediaRetrievalError('expired', 'Meta no longer serves this media');
+          }
+          throw error;
+        }
+      },
+    },
+  });
+  // Cache retention: a boot sweep clears bytes orphaned by offline erasures,
+  // then one sweep per retention interval prunes by age and size budget.
+  const sweepMediaCache = () => {
+    void mediaRetrieval.sweepCache().catch((error) => logEvent('warn', 'media_cache_sweep_failed', { error: describeErrorDetail(error) }));
+  };
+  sweepMediaCache();
+  const mediaSweepTimer = setInterval(sweepMediaCache, 6 * 60 * 60_000);
+  mediaSweepTimer.unref();
+
   // Create API App
   const app = createApiServer({
     proactiveCoordinator,
@@ -1937,6 +1979,7 @@ export async function createFableWhatsAppAgent(options: {
     moderatorAgent,
     sendIntents,
     diagnostics,
+    mediaRetrieval,
     retention: retentionScheduler,
     sse,
     audioTranscriber,

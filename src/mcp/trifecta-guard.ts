@@ -170,6 +170,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_search_chat_memory': { tier: 'read' },
   'whatsapp_search_messages': { tier: 'read' },
   'whatsapp_get_message_context': { tier: 'read' },
+  'whatsapp_download_media': { tier: 'exfil' },
   'whatsapp_resolve_contact': { tier: 'read' },
   'whatsapp_get_contact_chats': { tier: 'read' },
   'whatsapp_get_last_interaction': { tier: 'read' },

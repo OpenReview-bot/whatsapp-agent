@@ -51,6 +51,12 @@ export type TableEntry =
       readonly via?: readonly ParentLink[];
       readonly neighbors?: ExclusiveNeighbors;
       /**
+       * Columns erased with the contact but kept out of the privacy export:
+       * secret-adjacent material (e.g. #579 media retrieval keys) follows the
+       * session-key precedent — names and metadata export, key contents do not.
+       */
+      readonly redactColumns?: readonly string[];
+      /**
        * Directory rows kept when the contact opted out of follow-ups: the opt-out is keyed by the
        * directory contact id, so the entry must stay for a returning number to find it.
        */
@@ -93,6 +99,10 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // address them by contact; the messages delete trigger removes a row with
   // its message on every other deletion path.
   message_search_fts: { kind: 'contact', columns: cols('chat_id') },
+  // #579: media descriptors describe the contact's media; retrieval material
+  // (media keys, CDN paths) is redacted from exports like session keys, and
+  // erasing the rows orphans the cached bytes for the cache sweep.
+  media_descriptors: { kind: 'contact', columns: cols('chat_id'), redactColumns: ['retrieval_json'] },
   drafts: { kind: 'contact', columns: cols('chat_id') },
   // #321: per-turn rule traces name the chat whose reply they explain.
   rule_traces: { kind: 'contact', columns: cols('chat_id') },

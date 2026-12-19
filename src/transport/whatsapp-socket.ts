@@ -24,6 +24,7 @@ import { isRecord } from '../domain/sqlite-values';
 import { isPairedCreds } from './paired-creds';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
+import { MediaRetrievalError, type MediaDescriptor, type MediaDescriptorInput, type MediaKind } from '../domain/media-descriptor';
 import { resolveDataPath } from '../domain/data-dir';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
@@ -153,6 +154,8 @@ export const MAX_QR_CYCLES = 20;
 export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpdate' | 'requestPairingCode' | 'end'> & {
   /** #331: optional so a provider without read receipts (and a test fake) can leave it out. */
   readMessages?: (keys: Array<{ remoteJid: string; id: string; fromMe?: boolean }>) => Promise<void>;
+  /** #579: optional; asks the sender's phone to re-upload expired media. */
+  updateMediaMessage?: (message: WAMessage) => Promise<WAMessage>;
   /** #500: optional like readMessages; rejectCall fails honestly when a port leaves it out. */
   rejectCall?: (callId: string, callFrom: string) => Promise<void>;
   ev: Pick<WASocket['ev'], 'on' | 'removeAllListeners'>;
@@ -235,6 +238,107 @@ export interface BaileysParseOutcome {
 }
 
 const STRIPPED_RAW_KEYS = new Set(['jpegThumbnail', 'mediaKey']);
+
+/**
+ * #579: extracts the durable media descriptor from an unwrapped Baileys
+ * message — everything a later on-demand download needs, captured at
+ * ingest without fetching bytes. A message whose media key is absent
+ * (an archived replay: keys never reach the archive) yields a
+ * descriptor honestly marked `missing_key` instead of a false promise.
+ */
+function longToNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'object' && value !== null && 'low' in value && 'high' in value) {
+    const low = (value as { low: unknown }).low;
+    const high = (value as { high: unknown }).high;
+    if (typeof low === 'number' && typeof high === 'number') return low + high * 4_294_967_296;
+  }
+  return undefined;
+}
+
+function bytesToHex(value: unknown): string | undefined {
+  return value instanceof Uint8Array && value.length > 0 ? Buffer.from(value).toString('hex') : undefined;
+}
+
+function bytesToBase64(value: unknown): string | undefined {
+  return value instanceof Uint8Array && value.length > 0 ? Buffer.from(value).toString('base64') : undefined;
+}
+
+interface BaileysMediaFields {
+  url?: unknown; directPath?: unknown; mediaKey?: unknown; fileEncSha256?: unknown;
+  fileSha256?: unknown; fileLength?: unknown; mimetype?: unknown; fileName?: unknown;
+  width?: unknown; height?: unknown; seconds?: unknown; jpegThumbnail?: unknown;
+}
+
+export function extractBaileysMediaDescriptor(
+  message: proto.IMessage | null | undefined,
+  opts: { viewOnce?: boolean } = {}
+): MediaDescriptorInput | undefined {
+  if (!message) return undefined;
+  const candidates: Array<{ kind: MediaKind; fields: BaileysMediaFields | null | undefined }> = [
+    { kind: 'image', fields: message.imageMessage },
+    { kind: 'video', fields: message.videoMessage },
+    { kind: 'audio', fields: message.audioMessage },
+    { kind: 'document', fields: message.documentMessage },
+    { kind: 'sticker', fields: message.stickerMessage },
+  ];
+  const found = candidates.find((c) => c.fields);
+  if (!found?.fields) return undefined;
+  const f = found.fields;
+  const mediaKey = bytesToBase64(f.mediaKey);
+  const directPath = typeof f.directPath === 'string' && f.directPath ? f.directPath : undefined;
+  const url = typeof f.url === 'string' && f.url ? f.url : undefined;
+  const viewOnce = opts.viewOnce === true;
+  return {
+    kind: found.kind,
+    transport: 'baileys',
+    ...(typeof f.mimetype === 'string' && f.mimetype ? { mimetype: f.mimetype } : {}),
+    ...(typeof f.fileName === 'string' && f.fileName ? { fileName: f.fileName } : {}),
+    ...(longToNumber(f.fileLength) !== undefined ? { sizeBytes: longToNumber(f.fileLength) } : {}),
+    ...(typeof f.width === 'number' ? { width: f.width } : {}),
+    ...(typeof f.height === 'number' ? { height: f.height } : {}),
+    ...(typeof f.seconds === 'number' ? { durationSeconds: f.seconds } : {}),
+    ...(bytesToHex(f.fileSha256) ? { sha256: bytesToHex(f.fileSha256) } : {}),
+    ...(viewOnce ? { viewOnce: true } : {}),
+    ...(!mediaKey || (!directPath && !url) ? { unavailableReason: 'missing_key' as const } : {}),
+    ...(f.jpegThumbnail instanceof Uint8Array && f.jpegThumbnail.length > 0 ? { thumbnail: f.jpegThumbnail } : {}),
+    retrieval: {
+      transport: 'baileys',
+      ...(directPath ? { directPath } : {}),
+      ...(url ? { url } : {}),
+      ...(mediaKey ? { mediaKey } : {}),
+      ...(bytesToHex(f.fileEncSha256) ? { fileEncSha256: bytesToHex(f.fileEncSha256) } : {}),
+    },
+  };
+}
+
+/** Rebuilds the minimal WAMessage Baileys needs to re-download from a descriptor. */
+function baileysMessageFromDescriptor(descriptor: MediaDescriptor): WAMessage {
+  if (descriptor.retrieval.transport !== 'baileys') {
+    throw new MediaRetrievalError('transport_unavailable', 'Descriptor does not carry Baileys retrieval material');
+  }
+  const r = descriptor.retrieval;
+  const media = {
+    ...(r.url ? { url: r.url } : {}),
+    ...(r.directPath ? { directPath: r.directPath } : {}),
+    ...(r.mediaKey ? { mediaKey: Buffer.from(r.mediaKey, 'base64') } : {}),
+    ...(r.fileEncSha256 ? { fileEncSha256: Buffer.from(r.fileEncSha256, 'hex') } : {}),
+    ...(descriptor.sha256 ? { fileSha256: Buffer.from(descriptor.sha256, 'hex') } : {}),
+    ...(descriptor.sizeBytes !== undefined ? { fileLength: descriptor.sizeBytes } : {}),
+    ...(descriptor.mimetype ? { mimetype: descriptor.mimetype } : {}),
+    ...(descriptor.fileName ? { fileName: descriptor.fileName } : {}),
+  };
+  const message: proto.IMessage =
+    descriptor.kind === 'image' ? { imageMessage: media } :
+    descriptor.kind === 'video' ? { videoMessage: media } :
+    descriptor.kind === 'audio' ? { audioMessage: media } :
+    descriptor.kind === 'sticker' ? { stickerMessage: media } :
+    { documentMessage: media };
+  return {
+    key: { remoteJid: descriptor.chatId, id: descriptor.messageId, fromMe: false },
+    message,
+  };
+}
 
 /**
  * JSON-safe copy of a raw WAMessage for the inbound archive: media bytes
@@ -477,14 +581,43 @@ export class WhatsAppSocketClient {
     const agent = this.egressProxyAgent;
     const resolution = this.egressProxyResolution;
     this.mediaDownloader = options.mediaDownloader
-      ?? ((message) => downloadMediaMessage(message, 'stream', agent && resolution.kind === 'configured'
-        ? { options: egressProxyFetchOptions(agent, resolution.config) }
-        : {}));
+      ?? ((message) => {
+        const updateMediaMessage = this.sock?.updateMediaMessage;
+        return downloadMediaMessage(message, 'stream', agent && resolution.kind === 'configured'
+          ? { options: egressProxyFetchOptions(agent, resolution.config) }
+          : {}, updateMediaMessage
+          // #579: an expired CDN object triggers a re-upload request to the
+          // sender's phone before the download is declared expired.
+          ? { reuploadRequest: (m) => updateMediaMessage(m), logger: pino({ level: 'warn' }) }
+          : undefined);
+      });
   }
 
   /** #494: credential-free proxy facts for readiness, status and doctor surfaces. */
   getEgressProxyStatus(): EgressProxyStatus {
     return egressProxyStatus(this.egressProxyResolution, this.egressProxyOutcome);
+  }
+
+  /**
+   * #579: re-downloads a message's media from its durable descriptor,
+   * through the same fetchAgent egress (#494) as ingest downloads. A
+   * CDN object WhatsApp no longer serves (after a re-upload attempt)
+   * maps to the typed `expired` failure; anything else is a transport
+   * outage the descriptor survives.
+   */
+  async downloadMediaStream(descriptor: MediaDescriptor): Promise<Readable> {
+    if (descriptor.retrieval.transport !== 'baileys' || !descriptor.retrieval.mediaKey) {
+      throw new MediaRetrievalError('expired', 'This media can no longer be retrieved (its retrieval key was not retained)');
+    }
+    try {
+      return await this.mediaDownloader(baileysMessageFromDescriptor(descriptor));
+    } catch (error) {
+      const status = isRecord(error) ? error.status : undefined;
+      if (status === 404 || status === 410 || status === 416) {
+        throw new MediaRetrievalError('expired', 'WhatsApp no longer serves this media');
+      }
+      throw error;
+    }
   }
 
   /** Trust the current authenticated socket, never a browser or parsed chat identity. */
@@ -1362,6 +1495,9 @@ export class WhatsAppSocketClient {
 
     const message = this.unwrapMessage(rawMessage);
     if (!message) return { dropReason: 'missing_message_body' };
+    // #579: view-once media keeps its descriptor but refuses lazy re-download.
+    const viewOnce = Boolean(rawMessage.viewOnceMessage || rawMessage.viewOnceMessageV2 ||
+      rawMessage.ephemeralMessage?.message?.viewOnceMessage || rawMessage.ephemeralMessage?.message?.viewOnceMessageV2);
 
     // Handle reaction messages without creating phantom message bubbles
     if (message.reactionMessage) {
@@ -1449,6 +1585,10 @@ export class WhatsAppSocketClient {
       text = message.documentMessage.caption
         ? `📄 ${message.documentMessage.caption}`
         : `📄 [ملف: ${message.documentMessage.fileName || 'مستند'}]`;
+    } else if (message.stickerMessage) {
+      // #579: stickers join the media pipeline with a durable descriptor.
+      type = 'other';
+      text = '🏷️ [ملصق]';
     }
 
     // Do NOT generate phantom bubbles for empty / unsupported messages
@@ -1500,6 +1640,9 @@ export class WhatsAppSocketClient {
         } else if (qMsg.documentMessage) {
           quotedText = `📄 ${qMsg.documentMessage.fileName || 'مستند'}`;
           quotedType = 'document';
+        } else if (qMsg.stickerMessage) {
+          quotedText = '🏷️ ملصق';
+          quotedType = 'other';
         }
       }
 
@@ -1523,6 +1666,9 @@ export class WhatsAppSocketClient {
       type,
       transcription,
       mediaBuffer: audioBuffer,
+      // #579: the durable descriptor travels with the message into the store;
+      // bytes stay lazy (audio already downloaded above seeds the cache).
+      media: extractBaileysMediaDescriptor(message, { viewOnce }),
       replyToId: replyToId || undefined,
       quotedMessage,
       ...(mentionsMe ? { mentionsMe } : {}),

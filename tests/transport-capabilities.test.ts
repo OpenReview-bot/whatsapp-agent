@@ -84,16 +84,26 @@ describe('WA-024 transport capability contract', () => {
   test('valid non-text meta messages surface an explicit unsupported_content event', async () => {
     const events: MetaCloudWebhookEvent[] = [];
     const transport = webhookClient((event) => { events.push(event); });
+    // #579: stickers are supported media now; a contacts card stays unsupported.
     const payload = envelope({
       messages: [{
+        id: 'wamid.HBgSCONTACT1', from: recipient, type: 'contacts',
+        contacts: [{ name: { formatted_name: 'Test Contact' }, phones: [{ phone: '+201112223333' }] }],
+        timestamp: '1785000000'
+      }, {
         id: 'wamid.HBgSSTICKER1', from: recipient, type: 'sticker',
         sticker: { id: '1234567890', mime_type: 'image/webp' }, timestamp: '1785000000'
       }]
     });
     expect((await transport.handleWebhookPost(signedWebhook(payload))).status).toBe(200);
-    expect(events).toEqual([{
-      kind: 'unsupported_content', chatId, nativeMessageId: 'wamid.HBgSSTICKER1', messageType: 'sticker'
-    }]);
+    expect(events).toHaveLength(2);
+    expect(events[0]).toEqual({
+      kind: 'unsupported_content', chatId, nativeMessageId: 'wamid.HBgSCONTACT1', messageType: 'contacts'
+    });
+    expect(events[1]).toMatchObject({
+      kind: 'inbound_media', chatId, nativeMessageId: 'wamid.HBgSSTICKER1',
+      media: { kind: 'sticker', mediaId: '1234567890' }
+    });
   });
 
   test('structurally invalid meta messages are still dropped without an unsupported event', async () => {

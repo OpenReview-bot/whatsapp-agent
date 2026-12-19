@@ -4,7 +4,7 @@ import { isNativeChoiceReceipt } from './interactive-message';
 import { EXECUTIVE_DRAFT_PURPOSES, type ClaimGateTrace } from './types';
 import type { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { addColumnIfMissing, readSchemaVersions, runMigrations, type SchemaVersion } from '../persistence/sqlite/migrations';
 import { TransportHealthStore } from '../transport/transport-health-store';
 import { SendLedger } from './send-ledger';
@@ -23,6 +23,9 @@ import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
 import { CallLogStore } from './call-log-store';
+import { MediaCache } from './media-cache';
+import { MEDIA_CAPS, mediaAffordance, type MediaDescriptor } from './media-descriptor';
+import { MediaDescriptorStore, createMediaDescriptorTable } from './media-descriptor-store';
 import { scrubCredentials } from './learning-memory';
 import {
   buildFtsMatch,
@@ -78,7 +81,7 @@ import {
 } from './conversation-lifecycle';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import { openDatabase } from '../persistence/sqlite/datastore';
-import { dataFilePath } from '../persistence/sqlite/data-files';
+import { DATA_DIRECTORIES, dataFilePath } from '../persistence/sqlite/data-files';
 import type { ResolvedRetentionPolicy } from '../persistence/retention-policy';
 import {
   collectStorageSizes,
@@ -521,6 +524,8 @@ export class SqliteStore {
   private fastDecisionStore: FastDecisionStore;
   private idempotencyReceipts: IdempotencyReceiptStore;
   private callLogStore: CallLogStore;
+  private mediaDescriptors: MediaDescriptorStore;
+  private mediaCache?: MediaCache;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
   /** #495: edits/deletes that arrived before their original message (bounded like pendingStatuses). */
   private pendingCorrections = new Map<string, PendingCorrection>();
@@ -554,6 +559,12 @@ export class SqliteStore {
       this.fastDecisionStore = new FastDecisionStore(this.db);
       this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
       this.callLogStore = new CallLogStore(this.db);
+      this.mediaDescriptors = new MediaDescriptorStore(this.db);
+      // #579: cached media bytes live beside the database; an in-memory
+      // store keeps no byte cache (descriptors still persist in SQLite).
+      if (this.dbPath !== ':memory:') {
+        this.mediaCache = new MediaCache(join(dirname(this.dbPath), DATA_DIRECTORIES.mediaCache.dir));
+      }
     } catch (error) {
       // A refused or failed schema upgrade must not keep the data file open.
       this.db.close();
@@ -732,6 +743,11 @@ export class SqliteStore {
       // sender filters); IF NOT EXISTS keeps this a no-op there.
       { version: 12, name: 'sender_index', up: (db) => {
         db.run(`CREATE INDEX IF NOT EXISTS idx_messages_sender_time ON messages(sender, timestamp DESC, id DESC);`);
+      } },
+      // #579: durable media descriptors for lazy retrieval by message reference.
+      // Bytes live in the content-hash cache beside the database, never in SQLite.
+      { version: 13, name: 'media_descriptors', up: (db) => {
+        createMediaDescriptorTable(db);
       } },
     ]);
     this.repairMessageSearchIndex();
@@ -1521,6 +1537,34 @@ export class SqliteStore {
     ).get(msg.id);
     if (stored) this.indexMessageSearchRow(stored.rowid, msg.chatId, stored.text, stored.transcription ?? undefined);
 
+    // #579: persist the durable media descriptor beside its message. Bytes the
+    // transport already downloaded eagerly (voice notes) seed the cache so a
+    // later lazy fetch is a hit; a descriptor whose eager download failed
+    // stays `available` for on-demand retrieval.
+    if (msg.media) {
+      try {
+        this.mediaDescriptors.upsert(msg.chatId, msg.id, msg.media, msg.timestamp);
+        if (msg.media.thumbnail && msg.media.thumbnail.length > 0 && this.mediaCache) {
+          const thumb = this.mediaCache.putSync(msg.media.thumbnail);
+          this.mediaDescriptors.setThumbnail(msg.chatId, msg.id, thumb.sha256, msg.timestamp);
+        }
+        if (msg.mediaBuffer && msg.mediaBuffer.length > 0 && this.mediaCache) {
+          const bytes = Buffer.isBuffer(msg.mediaBuffer) ? msg.mediaBuffer : Buffer.from(msg.mediaBuffer);
+          if (bytes.length <= MEDIA_CAPS[msg.media.kind]) {
+            const cached = this.mediaCache.putSync(bytes);
+            if (!msg.media.sha256 || msg.media.sha256.toLowerCase() === cached.sha256) {
+              this.mediaDescriptors.markCached(msg.chatId, msg.id, cached.sha256, cached.bytes, msg.timestamp);
+            } else if (!this.mediaDescriptors.isReferenced(cached.sha256)) {
+              this.mediaCache.remove(cached.sha256);
+            }
+          }
+        }
+      } catch (error) {
+        // Descriptor persistence must never lose the message itself.
+        logEvent('warn', 'media_descriptor_persist_failed', { error: describeErrorDetail(error) });
+      }
+    }
+
     // Automatically update or create chat summary
     const formattedPhone = phoneFromChatId(msg.chatId);
     const existing = this.getChat(msg.chatId);
@@ -1744,6 +1788,20 @@ export class SqliteStore {
     return next;
   }
 
+  /** #579: attaches descriptor affordances (metadata only) to media messages in place. */
+  private attachMediaAffordances(messages: ChatMessage[]): ChatMessage[] {
+    const mediaIds = messages.filter((m) => m.type !== 'text' && m.type !== 'call').map((m) => m.id);
+    if (mediaIds.length === 0) return messages;
+    const chatId = messages[0]?.chatId;
+    if (!chatId) return messages;
+    const descriptors = this.mediaDescriptors.listForChat(chatId, mediaIds);
+    for (const message of messages) {
+      const descriptor = descriptors.get(message.id);
+      if (descriptor) message.mediaAffordance = mediaAffordance(descriptor);
+    }
+    return messages;
+  }
+
   getMessages(chatId: string, limit = 50, asOfTimestamp?: number): ChatMessage[] {
     const hasCutoff = typeof asOfTimestamp === 'number' && Number.isFinite(asOfTimestamp);
     const rows = hasCutoff
@@ -1756,7 +1814,8 @@ export class SqliteStore {
     const messages = rows.toReversed().map(decodeMessage);
     // #495: an as-of read reconstructs each message's text as it stood at
     // the cutoff, walking the audit trail; live reads show current truth.
-    return hasCutoff ? this.reconstructMessagesAsOf(chatId, messages, asOfTimestamp) : messages;
+    // #579: media affordances attach last so both paths carry descriptors.
+    return this.attachMediaAffordances(hasCutoff ? this.reconstructMessagesAsOf(chatId, messages, asOfTimestamp) : messages);
   }
 
   private reconstructMessagesAsOf(chatId: string, messages: ChatMessage[], asOf: number): ChatMessage[] {
@@ -1804,7 +1863,34 @@ export class SqliteStore {
 
   getMessage(chatId: string, messageId: string): ChatMessage | undefined {
     const row = this.db.query('SELECT * FROM messages WHERE chat_id = ? AND id = ?;').get(chatId, messageId);
-    return row === null ? undefined : decodeMessage(row);
+    if (row === null) return undefined;
+    return this.attachMediaAffordances([decodeMessage(row)])[0];
+  }
+
+  /** #579: the durable media descriptor store beside the messages table. */
+  getMediaDescriptorStore(): MediaDescriptorStore {
+    return this.mediaDescriptors;
+  }
+
+  getMediaCache(): MediaCache | undefined {
+    return this.mediaCache;
+  }
+
+  getMediaDescriptor(chatId: string, messageId: string): MediaDescriptor | undefined {
+    return this.mediaDescriptors.get(chatId, messageId);
+  }
+
+  /** #579/#495: a deleted message's media becomes unretrievable. */
+  revokeMediaDescriptor(chatId: string, messageId: string): void {
+    this.mediaDescriptors.revoke(chatId, messageId);
+  }
+
+  /** Removes cache files a descriptor deletion orphaned (content-hash dedupe aware). */
+  private removeOrphanedMediaBytes(hashes: readonly string[]): void {
+    if (!this.mediaCache) return;
+    for (const sha of hashes) {
+      if (!this.mediaDescriptors.isReferenced(sha)) this.mediaCache.remove(sha);
+    }
   }
 
   /** Batch-loads the chat/dossier facts hit shaping needs, two queries per page. */
@@ -2651,6 +2737,7 @@ export class SqliteStore {
    * Deletes a single chat and all associated data (messages, folds, drafts, dossier, memories, intents)
    */
   deleteChat(chatId: string): boolean {
+    const orphaned = this.mediaDescriptors.deleteForChat(chatId);
     const transaction = this.db.transaction(() => {
       this.deleteAgendaReservations(chatId);
       this.db.prepare('DELETE FROM messages WHERE chat_id = ?').run(chatId);
@@ -2665,7 +2752,9 @@ export class SqliteStore {
       const res = this.db.prepare('DELETE FROM chats WHERE id = ?').run(chatId);
       return res.changes > 0;
     });
-    return transaction();
+    const deleted = transaction();
+    this.removeOrphanedMediaBytes(orphaned);
+    return deleted;
   }
 
   /**
@@ -2689,7 +2778,7 @@ export class SqliteStore {
         ['contact_dossiers', 'chat_id'], ['contact_memories', 'jid'], ['learning_reflections', 'chat_id'],
         ['chat_pre_resolved_context', 'chat_id'], ['predictive_scores', 'chat_id'],
         ['experience_trajectories', 'chat_id'], ['crm_contact_tags', 'chat_id'], ['broadcast_opt_outs', 'chat_id'],
-        ['conversation_lifecycle_events', 'chat_id'], ['message_edits', 'chat_id'],
+        ['conversation_lifecycle_events', 'chat_id'], ['message_edits', 'chat_id'], ['media_descriptors', 'chat_id'],
       ];
       for (const [table, column] of moves) {
         if (!tables.has(table)) continue;
@@ -2935,10 +3024,12 @@ export class SqliteStore {
    */
   clearChatMessages(chatId: string): boolean {
     let cleared = false;
+    let orphaned: string[] = [];
     const transaction = this.db.transaction(() => {
       if (this.db.query("SELECT 1 FROM inbound_jobs WHERE chat_id = ? AND state IN ('pending', 'claimed') LIMIT 1").get(chatId)) {
         throw new ConversationWorkPendingError();
       }
+      orphaned = this.mediaDescriptors.deleteForChat(chatId);
       this.db.prepare('DELETE FROM messages WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM message_edits WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_folds WHERE chat_id = ?').run(chatId);
@@ -2954,6 +3045,7 @@ export class SqliteStore {
       cleared = true;
     });
     transaction.immediate();
+    this.removeOrphanedMediaBytes(orphaned);
     return cleared;
   }
 
@@ -2968,6 +3060,7 @@ export class SqliteStore {
       }
       this.db.prepare('DELETE FROM message_edits').run();
       const msgRes = this.db.prepare('DELETE FROM messages').run();
+      this.db.prepare('DELETE FROM media_descriptors').run();
       this.db.prepare('DELETE FROM conversation_folds').run();
       this.db.prepare('DELETE FROM conversation_lifecycle_events').run();
       const chatRes = this.db.prepare('DELETE FROM chats').run();
@@ -3095,6 +3188,7 @@ export class SqliteStore {
   resetAll(): { success: boolean; clearedTables: string[] } {
     const clearedTables = [
       'messages',
+      'media_descriptors',
       'conversation_folds',
       'drafts',
       'contact_dossiers',
@@ -3110,6 +3204,7 @@ export class SqliteStore {
       if (this.deleteAgendaReservations()) clearedTables.push('agenda_reservations');
       this.db.prepare('DELETE FROM message_edits;').run();
       this.db.prepare('DELETE FROM messages;').run();
+      this.db.prepare('DELETE FROM media_descriptors;').run();
       this.db.prepare('DELETE FROM conversation_folds;').run();
       this.db.prepare('DELETE FROM drafts;').run();
       this.db.prepare('DELETE FROM contact_dossiers;').run();

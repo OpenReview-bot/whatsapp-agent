@@ -387,6 +387,16 @@ function rowsByRowid(db: Database, table: string, rowids: readonly number[]): Ex
     const chunk = rowids.slice(start, start + ROWS_PER_STATEMENT);
     rows.push(...db.query<ExportedRow, number[]>(`SELECT * FROM "${table}" WHERE rowid IN (${placeholders(chunk)})`).all(...chunk));
   }
+  // #579: secret-adjacent columns (media retrieval keys) never leave in an
+  // export; the rows still erase with the contact.
+  const entry = inventoryEntry(table);
+  if (entry?.kind === 'contact' && entry.redactColumns && entry.redactColumns.length > 0) {
+    for (const row of rows) {
+      for (const column of entry.redactColumns) {
+        if (column in row) row[column] = '[redacted]';
+      }
+    }
+  }
   return rows;
 }
 
