@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --font-ar: "Cairo", system-ui, -apple-system, sans-serif;
+  --font-en: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 5rem;
+  scrollbar-gutter: stable;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+body {
+  background-color: #f8f8f6;
+  color: #18181b;
+  font-family: var(--font-en);
+  overflow-x: clip;
+}
+
+html[dir="rtl"] body {
+  font-family: var(--font-ar);
+}
+
+html[dir="ltr"] body {
+  font-family: var(--font-en);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Clean low-glare range slider */
+input[type="range"].fable-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: #e4e4df;
+  outline: none;
+}
+
+input[type="range"].fable-slider:focus-visible {
+  outline: 2px solid #047857;
+  outline-offset: 4px;
+}
+
+input[type="range"].fable-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: #047857;
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(11, 59, 46, 0.28);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+input[type="range"].fable-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.08);
+}
+
+input[type="range"].fable-slider::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: #047857;
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(11, 59, 46, 0.28);
+  cursor: pointer;
+}

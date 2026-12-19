@@ -1,18 +1,23 @@
 # Landing page
 
-A static sales page for the done-for-you WhatsApp sales agent service, in three versions: Egyptian Arabic, Saudi Arabic and English. The visitor switches between them from the top bar.
+A Vite + React + TypeScript sales site for Fable Agentic WhatsApp (Egypt & GCC), with market toggle, pricing tiers, ROI calculator, competitor matrix, and commercial FAQ.
 
-- `index.html`: the built page. Open it in a browser; it needs no build step or server.
-- `build/content.py`: all page copy, one dictionary per version (`EG`, `SA`, `EN`).
-- `build/base.css`: shared styles, following the product palette in `DESIGN.md`.
-- `build/build.py`: rebuilds `index.html` from the two files above.
+## Development
 
-To change the copy, edit `build/content.py`, then run:
+Run all commands inside `landing-site/`:
 
 ```sh
-python3 landing-site/build/build.py
+cd landing-site
+bun install
+bun run dev        # local Vite dev server
+bun run test       # pricing tests (bun test --parallel)
+bun run typecheck  # tsc --noEmit
+bun run build      # typecheck + production Vite bundle in dist/
+bun run preview    # preview the production build
 ```
 
-## Still to decide
+Opening `index.html` directly from disk no longer loads this React app; use `bun run dev` or `bun run preview`.
 
-Boxes with a dashed amber border are placeholders. They cover the setup price and duration, the care plan price and term, response time and refund policy, how the team reaches the customer's device, what happens if care stops, an optional monthly running-cost example, and the booking link. "Fable" is a working product name.
+## Retired generator
+
+The previous static Python generator (`build/build.py`, `build/content.py`, `build/base.css`) is retired and must not be run, as it would overwrite the React shell in `index.html`.
