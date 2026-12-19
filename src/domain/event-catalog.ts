@@ -272,6 +272,8 @@ export const EVENT_CATALOG = [
       { name: 'resumedAt', type: 'number' },
     ],
     sample: { accountKey: 'baileys:default', resumedBy: 'owner', resumedAt: 1700003600000 },
+  },
+  {
     name: 'contact.verification_updated', version: 1, sources: ['baileys', 'crm'],
     description: 'A contact onWhatsApp verification verdict was recorded or flipped (registration status only, never message content).',
     fields: [

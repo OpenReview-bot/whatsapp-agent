@@ -1485,6 +1485,9 @@ export class WhatsAppSocketClient {
     } catch (err) {
       logEvent('warn', 'whatsapp_presence_failed', { presence: available ? 'available' : 'unavailable', error: describeErrorDetail(err) });
     }
+  }
+
+  /**
    * #493: batched onWhatsApp registration check. Baileys answers with one
    * entry per registered number (unregistered numbers are filtered out of
    * its USync answer), so a missing entry on a successful query means

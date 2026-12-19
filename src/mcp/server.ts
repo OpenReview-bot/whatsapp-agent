@@ -19,7 +19,6 @@ import { recordDraftDecision } from '../agent/team-coordinator/executive/owner-p
 import { executeApprovedPlannerAction, PLANNER_DRAFT_SERVER } from '../agent/bounded-planner';
 import { executeApprovedHarnessTool } from '../agent/approved-tool-execution';
 import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
-import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import {
   classifyMcpTool,
   consumeApproval,

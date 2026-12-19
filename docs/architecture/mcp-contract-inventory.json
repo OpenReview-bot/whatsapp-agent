@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 149,
-      "toolListJsonBytes": 71201,
+      "toolListJsonBytes": 71258,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -270,7 +270,7 @@
         "funnelEngine"
       ],
       "count": 150,
-      "toolListJsonBytes": 72005,
+      "toolListJsonBytes": 72062,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -433,7 +433,7 @@
         "funnelEngine"
       ],
       "count": 150,
-      "toolListJsonBytes": 72005,
+      "toolListJsonBytes": 72062,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -594,7 +594,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 149,
-      "toolListJsonBytes": 71201,
+      "toolListJsonBytes": 71258,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -754,7 +754,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 149,
-      "toolListJsonBytes": 71201,
+      "toolListJsonBytes": 71258,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -2291,6 +2291,7 @@
                   "deal.risk_resolved",
                   "budget.exhausted",
                   "outbound.paused",
+                  "outbound.resumed",
                   "contact.verification_updated"
                 ]
               },
@@ -6980,6 +6981,7 @@
                 "deal.risk_resolved",
                 "budget.exhausted",
                 "outbound.paused",
+                "outbound.resumed",
                 "contact.verification_updated"
               ],
               "description": "Optional catalog event to sample"
@@ -7595,6 +7597,7 @@
                   "deal.risk_resolved",
                   "budget.exhausted",
                   "outbound.paused",
+                  "outbound.resumed",
                   "contact.verification_updated"
                 ]
               },

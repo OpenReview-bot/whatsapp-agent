@@ -452,6 +452,10 @@ export interface ModeratorPersona {
   outboundDisconnectThreshold?: number;
   outboundLowReplyMinSample?: number;
   outboundLowReplyRatePercent?: number;
+  /** #493: onWhatsApp registration check before first send (Baileys only). */
+  whatsappVerificationEnabled?: boolean;
+  whatsappVerificationPositiveTtlDays?: number;
+  whatsappVerificationNegativeTtlDays?: number;
 }
 
 /** #257: number-health read model from GET /api/outbound/health. */
@@ -477,9 +481,6 @@ export interface OutboundHealth {
   remainingDay: number;
   lastRefusal?: { reason: string; window?: 'minute' | 'hour' | 'day'; at: number };
   heldCount: number;
-  whatsappVerificationEnabled?: boolean;
-  whatsappVerificationPositiveTtlDays?: number;
-  whatsappVerificationNegativeTtlDays?: number;
 }
 
 export interface VerificationRecordView {

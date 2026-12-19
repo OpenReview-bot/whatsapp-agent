@@ -94,7 +94,7 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'outbound_pause',
     ['account_key','reason','paused_at','paused_by'], ['account_key'], true),
   table('main', 'outbound_refusals',
-    ['id','account_key','intent_key','reason','window_name','recorded_at'], ['id'], true,
+    ['id','account_key','intent_key','reason','window_name','recorded_at'], ['id'], true),
   // #493: the verification cache migrates with the main store so proven
   // not-on-WhatsApp verdicts keep gating sends after the cutover.
   table('main', 'whatsapp_verification',
