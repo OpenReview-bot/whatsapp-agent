@@ -91,7 +91,7 @@ export function registerSalesRoutes(
   app.get('/api/brands/:brandId/sales/config', (c) => {
     const brandId = c.req.param('brandId');
     if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
-    return c.json({ config: deps.pipeline.getConfig(brandId) });
+    return c.json({ config: deps.pipeline.getConfigView(brandId) });
   });
 
   app.put('/api/brands/:brandId/sales/config', async (c) => {

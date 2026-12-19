@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 140,
-      "toolListJsonBytes": 62388,
+      "toolListJsonBytes": 62645,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -159,7 +159,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 69,
-      "toolListJsonBytes": 25604,
+      "toolListJsonBytes": 25739,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -256,7 +256,7 @@
         "funnelEngine"
       ],
       "count": 141,
-      "toolListJsonBytes": 63021,
+      "toolListJsonBytes": 63278,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -410,7 +410,7 @@
         "funnelEngine"
       ],
       "count": 141,
-      "toolListJsonBytes": 63021,
+      "toolListJsonBytes": 63278,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -562,7 +562,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 140,
-      "toolListJsonBytes": 62388,
+      "toolListJsonBytes": 62645,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -713,7 +713,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 140,
-      "toolListJsonBytes": 62388,
+      "toolListJsonBytes": 62645,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -3565,7 +3565,7 @@
       },
       "schema": {
         "name": "whatsapp_get_sales_config",
-        "description": "Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement).",
+        "description": "Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement) plus followUpConfigWarning: non-null when follow-ups cannot be scheduled with the current config (missing or invalid followUpTemplate).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -6863,7 +6863,7 @@
       },
       "schema": {
         "name": "whatsapp_update_sales_config",
-        "description": "Update Sales Agent playbook configuration for a brand.",
+        "description": "Update Sales Agent playbook configuration for a brand. Returns the saved config plus followUpConfigWarning (non-null when follow-ups cannot be scheduled with the saved config).",
         "inputSchema": {
           "type": "object",
           "properties": {

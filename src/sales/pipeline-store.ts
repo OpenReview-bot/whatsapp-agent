@@ -3,6 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { addColumnIfMissing, migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { isMetaTemplateName } from '../domain/meta-template-name';
+import { logEvent } from '../observability/safe-log';
+import { resolveFollowUpConfigWarning } from './followup-config-warning';
 import { isRecord as isRecordValue, sqliteTransaction } from '../domain/sqlite-values';
 import {
   isBuyingSignal,
@@ -25,6 +27,7 @@ import {
   type SalesPersonaStyle,
   type SalesPipelineMetrics,
   type SalesPlaybookConfig,
+  type SalesPlaybookConfigView,
   type SalesStage
 } from './types';
 import { openDatabase } from '../persistence/sqlite/datastore';
@@ -764,15 +767,25 @@ export class SalesPipelineStore {
     };
   }
 
-  saveConfig(brandId: string, patch: Partial<Omit<SalesPlaybookConfig, 'brandId' | 'updatedAt'>>): SalesPlaybookConfig {
-    // An empty name clears the setting.
-    if (patch.followUpTemplate && !isMetaTemplateName(patch.followUpTemplate)) {
+  /** Stored config plus its derived #509 follow-up warning, as owner-facing surfaces see it. */
+  getConfigView(brandId: string): SalesPlaybookConfigView {
+    const config = this.getConfig(brandId);
+    return { ...config, followUpConfigWarning: resolveFollowUpConfigWarning(config) };
+  }
+
+  saveConfig(brandId: string, patch: Partial<Omit<SalesPlaybookConfig, 'brandId' | 'updatedAt'>>): SalesPlaybookConfigView {
+    // An empty (or whitespace-only) name clears the setting; any other value
+    // must be a Meta template name. Enabling without a template still saves:
+    // the returned view carries the #509 warning instead of failing the save.
+    const followUpTemplate = patch.followUpTemplate?.trim();
+    if (followUpTemplate && !isMetaTemplateName(followUpTemplate)) {
       throw new InvalidSalesConfigError('followUpTemplate must be a Meta template name');
     }
     const current = this.getConfig(brandId);
     const next: SalesPlaybookConfig = {
       ...current,
       ...patch,
+      ...(followUpTemplate !== undefined ? { followUpTemplate } : {}),
       brandId,
       maxDiscountPct: Math.max(0, Math.min(50, Math.round(patch.maxDiscountPct ?? current.maxDiscountPct))),
       requireApprovalAboveCents: Math.max(0, Math.round(patch.requireApprovalAboveCents ?? current.requireApprovalAboveCents)),
@@ -810,7 +823,26 @@ export class SalesPipelineStore {
         next.guaranteeStatement,
         next.updatedAt
       );
-    return next;
+    // #509: log warning transitions at the single write path, so the API,
+    // MCP and fable-patch saves all surface the same raised/cleared events.
+    const previousWarning = resolveFollowUpConfigWarning(current);
+    const followUpConfigWarning = resolveFollowUpConfigWarning(next);
+    if (followUpConfigWarning && followUpConfigWarning.code !== previousWarning?.code) {
+      logEvent('warn', 'sales_followup_config_warning_raised', {
+        brand: brandId,
+        code: followUpConfigWarning.code,
+        reason: followUpConfigWarning.reason,
+        field: followUpConfigWarning.field
+      });
+    } else if (!followUpConfigWarning && previousWarning) {
+      logEvent('warn', 'sales_followup_config_warning_cleared', {
+        brand: brandId,
+        code: previousWarning.code,
+        reason: previousWarning.reason,
+        field: previousWarning.field
+      });
+    }
+    return { ...next, followUpConfigWarning };
   }
 
   // ---------------------------------------------------------- pipeline settings

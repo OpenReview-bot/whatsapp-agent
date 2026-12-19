@@ -433,6 +433,25 @@ export interface SalesPlaybookConfig {
   updatedAt: number;
 }
 
+/**
+ * #509 remainder: owner-visible warning that follow-ups cannot be scheduled
+ * with the current playbook config. Derived from the stored config by
+ * `resolveFollowUpConfigWarning`; never persisted.
+ */
+export interface SalesFollowUpConfigWarning {
+  code: 'missing_template' | 'invalid_template';
+  /** Machine-readable cause, aligned with the routing refusal reasons. */
+  reason: 'no_followup_template' | 'invalid_followup_template';
+  /** Owner-facing explanation of what is wrong and what to set. */
+  message: string;
+  field: 'followUpTemplate';
+}
+
+/** Playbook config as owner-facing surfaces see it: stored config plus its derived follow-up warning. */
+export interface SalesPlaybookConfigView extends SalesPlaybookConfig {
+  followUpConfigWarning: SalesFollowUpConfigWarning | null;
+}
+
 export interface SalesPipelineMetrics {
   totalDeals: number;
   avgIntentScore: number;

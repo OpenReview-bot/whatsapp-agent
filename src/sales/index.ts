@@ -47,6 +47,7 @@ export {
   type TimeInStageResult
 } from './pipeline-intelligence';
 export { analyzeSalesSignals, extractRequestedDiscountPct } from './signal-detector';
+export { resolveFollowUpConfigWarning } from './followup-config-warning';
 export { SalesCatalogStore, validateCatalogImageUrls, sanitizeCatalogImageUrls } from './catalog-store';
 export {
   CatalogFeedError,
