@@ -47,7 +47,10 @@ export type SSEEventType =
   | 'message_deleted'
   // #499: status post lifecycle for the cockpit; the catalog carries the
   // dotted status.* events for integrators.
-  | 'status_post_updated';
+  | 'status_post_updated'
+  // #497: live poll tallies for the cockpit; the catalog carries
+  // poll.voted/poll.closed (dotted) for integrators.
+  | 'poll_updated';
 
 export interface SSEMessage {
   event: SSEEventType;

@@ -4,9 +4,11 @@ import { Gemini } from '@lobehub/icons';
 import { ChatAvatar } from './ChatAvatar';
 import { RuleTraceNote } from './RuleTraceNote';
 import { InteractiveComposer } from './InteractiveComposer';
+import { PollComposer } from './PollComposer';
 import { canComposeInteractive } from '../lib/interactive-composer';
+import { canComposePoll, leadingPollIndexes, pollMessageIdForMessage, pollPercent, snapshotFromResults } from '../lib/poll-composer';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
-import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus, ConversationStatus, GroupPolicy } from '../api/types';
+import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus, ConversationStatus, GroupPolicy, PollSnapshot } from '../api/types';
 import { api } from '../api/client';
 import { crmApi, type QuickReplyDto } from '../api/crm';
 import { useLocale, type Language } from '../locale-context';
@@ -23,6 +25,8 @@ interface ChatThreadProps {
   /** WA-024: false when the active transport cannot send reactions. */
   reactionsEnabled?: boolean;
   interactiveEnabled?: boolean;
+  /** #497: owner native-poll sending (Baileys transport capability). */
+  pollEnabled?: boolean;
   onChangeMode: (mode: AgentMode) => Promise<void>;
   /** #292: sets when the assistant may speak in a group chat. */
   onChangeGroupPolicy?: (policy: GroupPolicy) => Promise<void>;
@@ -86,7 +90,7 @@ function isMediaMarker(text:string,type:ChatMessage['type']) {
     type==='video'?/^(?:🎥\s*)?\[(?:فيديو|video)\]$/i.test(text.trim()):false;
 }
 
-export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true, interactiveEnabled = false }: ChatThreadProps) {
+export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true, interactiveEnabled = false, pollEnabled = false }: ChatThreadProps) {
   const { language, tr, direction } = useLocale();
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
@@ -106,6 +110,8 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
   const [quickReplies, setQuickReplies] = useState<QuickReplyDto[]>([]);
   const [loadingQuickReplies, setLoadingQuickReplies] = useState(false);
   const [quickReplyError, setQuickReplyError] = useState(false);
+  const [pollOverrides, setPollOverrides] = useState<Record<string, PollSnapshot>>({});
+  const [closingPollId, setClosingPollId] = useState<string | null>(null);
   const sendMutationId = useRef(crypto.randomUUID());
   const retryMutationIds = useRef(new Map<string, string>());
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -205,6 +211,22 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
       setError(tr('تعذّرت إعادة الإرسال. راجع حالة الرسالة قبل المحاولة مرة تانية', 'Retry failed. Check the message status before trying again'));
     } finally {
       setRetryingId(null);
+    }
+  };
+
+  const closePoll = async (message: ChatMessage) => {
+    if (!chat) return;
+    const pollMessageId = pollMessageIdForMessage(message);
+    if (closingPollId === pollMessageId) return;
+    setClosingPollId(pollMessageId);
+    setError('');
+    try {
+      const response = await api.closePoll(chat.id, pollMessageId);
+      setPollOverrides((previous) => ({ ...previous, [message.id]: snapshotFromResults(response.poll) }));
+    } catch {
+      setError(tr('تعذّر قفل الاستطلاع. حاول مرة تانية', 'Could not close the poll. Try again'));
+    } finally {
+      setClosingPollId(null);
     }
   };
 
@@ -463,6 +485,9 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
             const day = localDateKey(message.timestamp);
             const previous = visibleMessages[index - 1];
             const startsDay = Boolean(day && (!previous || localDateKey(previous.timestamp) !== day));
+            const pollSnapshot = message.poll ? (pollOverrides[message.id] ?? message.poll) : undefined;
+            const pollLeading = pollSnapshot ? leadingPollIndexes(pollSnapshot) : [];
+            const pollMessageId = pollSnapshot ? pollMessageIdForMessage(message) : undefined;
             // #500: call entries are timeline markers, not bubbles: centered,
             // icon + outcome text + time, with no reply/react affordances.
             if (message.type === 'call') {
@@ -516,6 +541,9 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                   {message.deletedAt === undefined && message.type === 'document' && <div className="wa-document-note"><FileText size={20} /><span>{tr('مستند مرفق', 'Attached document')}</span></div>}
                   {message.deletedAt === undefined && (message.type==='image'||message.type==='video')&&!message.mediaUrl&&<div className="wa-media-placeholder">{message.type==='image'?<Image size={24}/>:<Video size={24}/>}<div><strong>{message.type==='image'?tr('صورة','Image'):tr('فيديو','Video')}</strong><small>{tr('المعاينة غير متاحة','Preview unavailable')}</small></div></div>}
                   {message.deletedAt === undefined && message.type !== 'audio' && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.interactive ? message.interactive.body : message.text)}</p>}
+                  {message.type === 'document' && <div className="wa-document-note"><FileText size={20} /><span>{tr('مستند مرفق', 'Attached document')}</span></div>}
+                  {(message.type==='image'||message.type==='video')&&!message.mediaUrl&&<div className="wa-media-placeholder">{message.type==='image'?<Image size={24}/>:<Video size={24}/>}<div><strong>{message.type==='image'?tr('صورة','Image'):tr('فيديو','Video')}</strong><small>{tr('المعاينة غير متاحة','Preview unavailable')}</small></div></div>}
+                  {message.type !== 'audio' && !pollSnapshot && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.interactive ? message.interactive.body : message.text)}</p>}
                   {message.interactive && (
                     <div className="wa-interactive-choices" aria-label={tr('الاختيارات المعروضة', 'Offered choices')}>
                       {message.interactive.kind === 'buttons'
@@ -542,6 +570,46 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                         <small>{tr('اختيار قديم أو غير معروف، لم يُنفذ تلقائياً', 'Stale or unknown choice, not acted on automatically')}</small>
                       )}
                     </div>
+                  )}
+                  {pollSnapshot && (
+                    <section className="wa-poll" aria-label={tr('استطلاع', 'Poll')}>
+                      <div className="wa-poll-header">
+                        <strong dir="auto">{pollSnapshot.question}</strong>
+                        <span className={'wa-poll-state is-' + pollSnapshot.state}>
+                          {pollSnapshot.state === 'open' ? tr('مفتوح', 'Open') : pollSnapshot.state === 'closed' ? tr('مقفول', 'Closed') : tr('منتهي', 'Expired')}
+                        </span>
+                      </div>
+                      <div className="wa-poll-meta">
+                        <span>{tr(`${pollSnapshot.totalVoters} مصوّت`, `${pollSnapshot.totalVoters} voters`)}</span>
+                        {pollSnapshot.selectableCount > 1 && <span>{tr(`اختر لحد ${pollSnapshot.selectableCount}`, `Choose up to ${pollSnapshot.selectableCount}`)}</span>}
+                        {pollSnapshot.state === 'open' && pollSnapshot.expiresAt && (
+                          <span>{tr('ينتهي', 'Ends')} {messageTime(pollSnapshot.expiresAt, language)}</span>
+                        )}
+                      </div>
+                      <div className="wa-poll-options">
+                        {pollSnapshot.tallies.map((tally) => {
+                          const percent = pollPercent(tally.votes, pollSnapshot.totalVoters);
+                          const leading = pollLeading.includes(tally.index);
+                          return (
+                            <div key={tally.index} className={'wa-poll-option' + (leading ? ' is-leading' : '')}>
+                              <span className="wa-poll-fill" style={{ width: `${percent}%` }} aria-hidden="true" />
+                              <span className="wa-poll-option-name" dir="auto">{tally.name}</span>
+                              <span className="wa-poll-option-count"><bdi dir="ltr">{tally.votes}</bdi> · <bdi dir="ltr">{percent}%</bdi></span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {isOutbound && pollSnapshot.state === 'open' && pollMessageId && (
+                        <button
+                          type="button"
+                          className="wa-poll-close"
+                          disabled={closingPollId === pollMessageId}
+                          onClick={() => void closePoll(message)}
+                        >
+                          {closingPollId === pollMessageId ? tr('جاري القفل', 'Closing') : tr('قفل الاستطلاع', 'Close poll')}
+                        </button>
+                      )}
+                    </section>
                   )}
                   {isOutbound && message.deliveryState && (
                     <div className={'wa-delivery-status is-' + message.deliveryState} role={message.deliveryState === 'uncertain' ? 'alert' : 'status'}>
@@ -680,6 +748,9 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
       </form>
       {canComposeInteractive(chat.id, chat.isGroup, interactiveEnabled) && (
         <InteractiveComposer key={chat.id} chatId={chat.id} />
+      )}
+      {canComposePoll(chat.id, chat.isGroup, pollEnabled) && (
+        <PollComposer key={'poll-' + chat.id} chatId={chat.id} />
       )}
       {showManageModal && (
         <div

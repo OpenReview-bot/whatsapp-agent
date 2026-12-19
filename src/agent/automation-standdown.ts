@@ -149,6 +149,7 @@ export function planStandDown(message: ChatMessage, result: TurnResult, signal: 
     incomingMessageId: message.id,
     incomingText,
     proposedReply: base.replyText,
+    ...(base.poll ? { poll: base.poll } : {}),
     sendAsVoiceNote: base.sendAsVoiceNote,
     reasoning: base.reasoning,
     confidence: base.confidence,

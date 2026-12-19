@@ -288,12 +288,13 @@ const sendIntentsSweep: TableSweepDef = {
         skippedRows++;
         continue;
       }
-      const reclaimed = payload.text !== '' || payload.stickerBase64 !== undefined || payload.template !== undefined || payload.mediaUrl !== undefined || payload.interactive !== undefined || payload.status !== undefined;
+      const reclaimed = payload.text !== '' || payload.stickerBase64 !== undefined || payload.template !== undefined || payload.mediaUrl !== undefined || payload.interactive !== undefined || payload.status !== undefined || payload.poll !== undefined;
       payload.text = '';
       delete payload.stickerBase64;
       delete payload.template;
       delete payload.mediaUrl;
       delete payload.interactive;
+      delete payload.poll;
       delete payload.transportAccountId;
       delete payload.status;
       payload.retentionEmptiedAt = now;

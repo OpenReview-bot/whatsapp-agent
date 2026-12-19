@@ -1,4 +1,5 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
+import { validatePollPayload, type PollPayload } from '../../../src/domain/poll-message';
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
 import type { AgentDecision, AgentDraft, BroadcastApprovalMode, BroadcastAudienceFilter, BroadcastCampaignSummary, BroadcastRecipient, BroadcastRichContent, BroadcastTransport, CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactDossier, ContactStage, ContextBudgetStatus, ConversationFold, ConversationLifecycleEvent, ConversationStatus, EligibleBroadcastContact, FablePatchApplyResponse, FablePatchDocumentDto, FablePatchGenerateResponse, FablePatchMode, FablePatchPreviewResponse, FablePatchSchemaResponse, FablePatchSnapshotSummary, MetaTemplateSummary, MetaTemplateSyncState, ModeratorPersona, OutboundHealth, PolicyConfig, StatusPostKind, StatusPostSummary, StatusPostView, SystemStatus, VerificationDecisionView, VerificationStats, WorkspaceCleanResult, WorkspaceStats } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
@@ -759,6 +760,38 @@ export const api = {
       body: JSON.stringify({ payload: validated.value })
     });
     return handleResponse(res, 'Failed to send interactive prompt', responseContracts.sendInteractive);
+  },
+
+  /** #497: sends a native poll (direct chats and groups; Baileys transport only). */
+  async sendPoll(chatId: string, payload: PollPayload, mutationId: string) {
+    const validated = validatePollPayload(payload);
+    if (!validated.ok || !mutationId.trim()) throw new ApiError('Invalid poll', 400);
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/poll`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': mutationId },
+      redirect: 'error',
+      body: JSON.stringify({ payload: validated.value })
+    });
+    return handleResponse(res, 'Failed to send poll', responseContracts.sendPoll);
+  },
+
+  async listPolls(chatId: string, limit = 20) {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/polls?limit=${limit}`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to list polls', responseContracts.polls);
+  },
+
+  async getPollResults(chatId: string, pollMessageId: string) {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/polls/${encodeURIComponent(pollMessageId)}`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to load poll results', responseContracts.pollResults);
+  },
+
+  async closePoll(chatId: string, pollMessageId: string) {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/polls/${encodeURIComponent(pollMessageId)}/close`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    return handleResponse(res, 'Failed to close poll', responseContracts.closePoll);
   },
 
   /** #418: sends reply buttons/a list; deliveryMode says native choices vs numbered-text fallback. */

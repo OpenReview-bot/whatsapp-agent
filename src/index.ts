@@ -2,7 +2,7 @@ import { serveStatic } from 'hono/bun';
 import { compress } from 'hono/compress';
 import { createCapabilities, registerCapabilityRoutes } from './agent/capabilities-api';
 import type { SalesFollowUpContactResolver } from './sales/follow-up-routing';
-import { runInboundAutomations } from './crm/inbound-automations';
+import { runInboundAutomations, runPollAutomations } from './crm/inbound-automations';
 import { isRecord } from './domain/sqlite-values';
 import { classifySendState, shouldStandDown, summarizeAutomationDispatches } from './agent/automation-standdown';
 import type { AutomationReplyDispatch } from './domain/types';
@@ -53,6 +53,8 @@ import { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
 import { validateInteractivePayload } from './domain/interactive-message';
+import { validatePollPayload } from './domain/poll-message';
+import { mapPollVoteHashes } from './domain/poll-vote-crypto';
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
@@ -62,13 +64,14 @@ import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import {
   mapBaileysPairingState, mapBaileysReceipt, mapInteractiveSelection, mapMessageDeleted, mapMessageEdited, mapMetaStatusEvent, mapMetaTemplateEvent, mapOutboundBudgetEvent,
+  mapPollClosed, mapPollVoted,
   type CatalogEmission, type CatalogSource,
 } from './domain/event-catalog';
 import { CallHandler } from './agent/call-handler';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT } from './domain/assistant-settings';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { assertTrustedProxyRequiresToken } from './server/host-pinning';
-import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
+import { WhatsAppSocketClient, type WhatsAppPollVoteEvent, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
 import { describeEgressProxy, resolveEgressProxyConfig } from './transport/egress-proxy';
 import { MuteWatchdog } from './transport/mute-watchdog';
 import { isWhatsAppServiceChat } from './transport/service-chats';
@@ -235,7 +238,10 @@ export async function createFableWhatsAppAgent(options: {
     customerStateFloor: options.salesCustomerStateFloor ?? process.env.AGENT_SALES_CUSTOMER_STATE_FLOOR === '1',
     customerTurns: (chatId, beforeTimestamp) => memoryStore.getMessages(chatId, 20, beforeTimestamp - 1)
       .filter((m) => !m.isFromMe && m.text.trim().length > 0)
-      .map((m) => ({ id: m.id, text: m.text, at: m.timestamp }))
+      .map((m) => ({ id: m.id, text: m.text, at: m.timestamp })),
+    // #497: the polls.results tool reads the durable poll store.
+    pollResults: (chatId, pollMessageId) => memoryStore.getPollStore().getResults(chatId, pollMessageId),
+    pollList: (chatId, limit) => memoryStore.getPollStore().listPolls(chatId, limit)
   });
   // #463: keep the conversion ledger current for the brand this runtime captures attribution
   // for, then deliver what is due. The sender exists only when the owner's ad-account values
@@ -584,6 +590,24 @@ export async function createFableWhatsAppAgent(options: {
                 sse.broadcast('chat_updated', { chatId: targetChatId });
               });
             },
+            sendPoll: async (targetChatId, payload) => {
+              const sendIntents = deferredServices.sendIntents;
+              if (!sendIntents) return;
+              const replyIdx = ++autoReplyIndex;
+              await rateLimiter.enqueue(targetChatId, async () => {
+                await sendIntents.sendPoll({
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:automation-poll:${replyIdx}`,
+                  sourceRevision: 1,
+                  actionKind: 'poll',
+                  chatId: targetChatId,
+                  text: payload.question,
+                  poll: payload,
+                  policyRevision: moderatorAgent.getPolicy().version
+                });
+                sse.broadcast('chat_updated', { chatId: targetChatId });
+              });
+            },
             sendText: async (targetChatId, text) => {
               const sendIntents = deferredServices.sendIntents;
               if (!sendIntents) return { disposition: 'failed' as const, state: 'unavailable' };
@@ -772,6 +796,32 @@ export async function createFableWhatsAppAgent(options: {
                   return;
                 }
                 logEvent('warn', 'interactive_prompt_dropped', { reason: 'final reply text broke Meta caps; sending text' });
+              }
+
+              // #497: an offered poll goes out as a native poll (Baileys).
+              // Without a poll transport the decision degrades to its text
+              // rendering instead of failing the turn.
+              if (result.decision.poll) {
+                const validated = validatePollPayload({ ...result.decision.poll, question: replyText });
+                if (validated.ok && sendIntents.pollAvailable) {
+                  const pollResult = await sendIntents.sendPoll({
+                    sourceKind: 'autopilot',
+                    sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:poll`,
+                    sourceRevision: 1,
+                    actionKind: 'poll',
+                    chatId: fusedMsg.chatId,
+                    text: validated.value.question,
+                    poll: validated.value,
+                    replyToMessageId: fusedMsg.id,
+                    policyRevision: moderatorAgent.getPolicy().version
+                  });
+                  if (!['accepted', 'delivered', 'read'].includes(pollResult.intent.state)) {
+                    logEvent('warn', 'poll_delivery_pending', { state: pollResult.intent.state });
+                  }
+                  sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+                  return;
+                }
+                logEvent('warn', 'poll_prompt_dropped', { reason: validated.ok ? 'poll transport unavailable; sending text' : 'final reply text broke poll caps; sending text' });
               }
 
               // 2. Decide between Voice Note (PTT) vs Split Text Bubbles
@@ -1100,6 +1150,10 @@ export async function createFableWhatsAppAgent(options: {
     // its response job commit together; historical and self traffic is stored
     // without a job, exactly as before.
     let eligible = !msg.isFromMe && !delivery?.historical && !fromWhatsAppService;
+    // #497: an inbound poll is a deterministic surface, not a conversational
+    // turn — it is stored and rendered, and its votes (not the creation)
+    // drive automations. No moderator job is created for it.
+    if (msg.type === 'poll') eligible = false;
     if (eligible && transportMode === 'baileys') {
       const ownPhone = whatsappClient?.getState().connectedUser?.phone;
       if (ownPhone && msg.chatId.startsWith(ownPhone)) eligible = false;
@@ -1261,6 +1315,140 @@ export async function createFableWhatsAppAgent(options: {
     enabled: () => moderatorAgent.getPersona().linkPreviews !== false,
     transport: transportMode === 'meta-cloud' ? 'meta' : 'baileys',
   });
+  // #497: poll lifecycle — votes become deterministic intent (catalog
+  // event + automations + live tally), never a moderator turn. Expiry is
+  // swept on the same cadence as held drafts; vote-time expiry inside the
+  // store makes a missed tick harmless.
+  const runPollAutomationActions = async (
+    chatId: string,
+    event: 'poll_vote' | 'poll_closed',
+    pollSelection?: Parameters<typeof runPollAutomations>[0]['pollSelection'],
+    pollResults?: Parameters<typeof runPollAutomations>[0]['pollResults'],
+  ): Promise<void> => {
+    const crmStore = memoryStore.getCrmStore();
+    if (!crmStore.listAutomations().some((rule) => rule.enabled)) return;
+    let autoReplyIndex = 0;
+    try {
+      await runPollAutomations({
+        crmStore,
+        memoryStore,
+        chatId,
+        event,
+        pollSelection,
+        pollResults,
+        sendText: async (targetChatId, text) => {
+          const sendIntents = deferredServices.sendIntents;
+          if (!sendIntents) return { disposition: 'failed' as const, state: 'unavailable' };
+          const replyIdx = ++autoReplyIndex;
+          let dispatch: AutomationReplyDispatch = { disposition: 'unknown', state: 'dispatch_incomplete' };
+          await rateLimiter.enqueue(targetChatId, async () => {
+            const sent = await sendIntents.sendText({
+              sourceKind: 'autopilot',
+              sourceId: `${chatId}:${pollSelection?.pollMessageId ?? pollResults?.pollMessageId ?? 'poll'}:poll-automation:${replyIdx}`,
+              sourceRevision: 1,
+              actionKind: 'text',
+              chatId: targetChatId,
+              text,
+              policyRevision: moderatorAgent.getPolicy().version
+            });
+            dispatch = { disposition: classifySendState(sent.intent.state), intentId: sent.intent.id, state: sent.intent.state };
+            sse.broadcast('chat_updated', { chatId: targetChatId });
+          });
+          return dispatch;
+        },
+        sendPoll: async (targetChatId, payload) => {
+          const sendIntents = deferredServices.sendIntents;
+          if (!sendIntents) return;
+          const replyIdx = ++autoReplyIndex;
+          await rateLimiter.enqueue(targetChatId, async () => {
+            await sendIntents.sendPoll({
+              sourceKind: 'autopilot',
+              sourceId: `${chatId}:${pollSelection?.pollMessageId ?? pollResults?.pollMessageId ?? 'poll'}:poll-automation-poll:${replyIdx}`,
+              sourceRevision: 1,
+              actionKind: 'poll',
+              chatId: targetChatId,
+              text: payload.question,
+              poll: payload,
+              policyRevision: moderatorAgent.getPolicy().version
+            });
+            sse.broadcast('chat_updated', { chatId: targetChatId });
+          });
+        },
+      });
+    } catch (err) {
+      logEvent('warn', 'poll_automation_failed', { error: describeError(err) });
+    }
+  };
+
+  const handlePollVote = (event: WhatsAppPollVoteEvent): void => {
+    try {
+      const pollStore = memoryStore.getPollStore();
+      const context = pollStore.getPollDecryptionContext(event.chatId, event.pollMessageId);
+      if (!context) {
+        // Unknown poll or missing secret: count it when the poll is known,
+        // never invent a tally for a poll we cannot verify.
+        if (pollStore.getResults(event.chatId, event.pollMessageId)) {
+          pollStore.noteUndecryptable(event.chatId, event.pollMessageId);
+        } else {
+          logEvent('warn', 'poll_vote_unknown_poll', { chat: hashChatId(event.chatId) });
+        }
+        return;
+      }
+      const mapping = mapPollVoteHashes(context.options, context.selectableCount, event.selectedHashes);
+      if (!mapping.ok) {
+        pollStore.noteInvalid(event.chatId, event.pollMessageId);
+        logEvent('warn', 'poll_vote_invalid', { reason: mapping.reason });
+        return;
+      }
+      const wasOpen = pollStore.getResults(event.chatId, event.pollMessageId)?.state === 'open';
+      const selection = pollStore.recordVote({
+        chatId: event.chatId,
+        pollMessageId: event.pollMessageId,
+        voterJid: event.voterJid,
+        selectedIndexes: mapping.indexes,
+        votedAtMs: event.votedAtMs,
+        nowMs: Date.now(),
+      });
+      const results = pollStore.getResults(event.chatId, event.pollMessageId);
+      if (results) sse.broadcast('poll_updated', { chatId: event.chatId, pollMessageId: event.pollMessageId, results });
+      if (selection.status === 'applied') {
+        emitCatalog(mapPollVoted(event.chatId, selection), 'baileys');
+        void runPollAutomationActions(event.chatId, 'poll_vote', selection, results);
+      }
+      if (wasOpen && results?.state === 'expired') {
+        emitCatalog(mapPollClosed({
+          chatId: event.chatId, pollMessageId: event.pollMessageId, reason: 'expired',
+          totalVoters: results.totalVoters,
+          tallies: results.options.map((option) => ({ index: option.index, votes: option.votes })),
+          closedAt: results.closedAt,
+        }), 'baileys');
+        void runPollAutomationActions(event.chatId, 'poll_closed', undefined, results);
+      }
+    } catch (err) {
+      logEvent('warn', 'poll_vote_handle_failed', { error: describeError(err) });
+    }
+  };
+
+  const expirePolls = () => {
+    try {
+      const expired = memoryStore.getPollStore().expireDue(Date.now());
+      for (const results of expired) {
+        sse.broadcast('poll_updated', { chatId: results.chatId, pollMessageId: results.pollMessageId, results });
+        emitCatalog(mapPollClosed({
+          chatId: results.chatId, pollMessageId: results.pollMessageId, reason: 'expired',
+          totalVoters: results.totalVoters,
+          tallies: results.options.map((option) => ({ index: option.index, votes: option.votes })),
+          closedAt: results.closedAt,
+        }), 'baileys');
+        void runPollAutomationActions(results.chatId, 'poll_closed', undefined, results);
+      }
+    } catch (err) {
+      logEvent('warn', 'poll_expiry_failed', { error: describeError(err) });
+    }
+  };
+  expirePolls();
+  const pollExpiryTimer = setInterval(expirePolls, 60_000);
+  pollExpiryTimer.unref();
 
   // WA-023: the Baileys wrapper exists only for the Baileys transport. Meta mode never
   // constructs it, in any profile.
@@ -1390,6 +1578,35 @@ export async function createFableWhatsAppAgent(options: {
     // #499: per-viewer receipts on our own Status posts.
     onStatusReceipt: (event) => {
       deferredServices.statusService?.onStatusReceipt(event);
+    },
+    // #497: poll wiring — register creations durably, decrypt votes with
+    // the stored secret, and turn applied votes into deterministic intent.
+    onPollMessage: (event) => {
+      try {
+        memoryStore.getPollStore().registerPoll({
+          chatId: event.chatId,
+          pollMessageId: event.pollMessageId,
+          creatorJid: event.creatorJid,
+          payload: event.payload,
+          ...(event.messageSecret ? { messageSecret: event.messageSecret } : {}),
+          source: 'inbound',
+          createdAt: event.timestampMs,
+        });
+      } catch (err) {
+        logEvent('warn', 'poll_register_failed', { error: describeError(err) });
+      }
+    },
+    onPollVote: handlePollVote,
+    onPollVoteUndecryptable: ({ chatId, pollMessageId }) => {
+      try {
+        memoryStore.getPollStore().noteUndecryptable(chatId, pollMessageId);
+      } catch (err) {
+        logEvent('warn', 'poll_undecryptable_note_failed', { error: describeError(err) });
+      }
+    },
+    pollDecryptionContext: async (chatId, pollMessageId) => {
+      const context = memoryStore.getPollStore().getPollDecryptionContext(chatId, pollMessageId);
+      return context ? { creatorJid: context.creatorJid, secret: context.secret } : null;
     },
     onTeamProviderMessage: event => {
       try {
@@ -1829,6 +2046,14 @@ export async function createFableWhatsAppAgent(options: {
         return metaClient.sendInteractive({ to, payload, lastInboundAtMs: recent?.timestamp ?? 0 });
       }
     } : undefined,
+    // #497: native polls ride the Baileys socket; Meta-only deployments
+    // leave this unset and poll sends refuse with the capability reason.
+    pollTransport: whatsappClient ? {
+      send: (chatId, payload) => {
+        if (!whatsappClient) throw new Error('WhatsApp client unavailable');
+        return whatsappClient.sendPoll(chatId, payload);
+      }
+    } : undefined,
     sendTemplate: metaClient ? (request) => metaClient.sendTemplate(request) : undefined,
     // #499: Baileys-only status dispatch; absent on Meta Cloud so status
     // intents fail terminally with the honest adapter reason. The budget
@@ -2196,6 +2421,9 @@ export async function createFableWhatsAppAgent(options: {
       }
     } : undefined,
     registerRuntimeReadMcp: options.registerRuntimeReadMcp,
+    onPollClosed: (results) => {
+      void runPollAutomationActions(results.chatId, 'poll_closed', undefined, results);
+    },
     memoryStore,
     whatsappClient,
     moderatorAgent,

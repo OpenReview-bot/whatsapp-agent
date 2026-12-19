@@ -8,6 +8,7 @@ import type { RecipientBinding } from '../identity/contact-directory';
 import { isTeamSendProvenance, isTeamTextInput, teamApprovalDigest,
   type TeamDeliveryVerifier, type TeamSendProvenance } from '../agent/team-coordinator/delivery';
 import { resolveInteractiveTap, validateInteractivePayload, type InteractivePayload, type InteractiveSelection, type InteractiveTap } from './interactive-message';
+import { validatePollPayload, type PollPayload } from './poll-message';
 import { checkOutboundUrl } from '../security/ssrf-guard';
 
 /** #464: an image intent carries one public https URL; the bytes are fetched under the SSRF guard at dispatch. */
@@ -73,8 +74,8 @@ const isPacingRecord = (value: unknown): value is PacingRecord => {
     Array.isArray(value.bubbles) && value.bubbles.length <= 32 &&
     value.bubbles.every((bubble: unknown) => isRecord(bubble) && isPacingInt(bubble.typingMs, 0) && isPacingInt(bubble.gapMs, 0));
 };
-export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive' | 'status';
-const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive', 'status'];
+export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive' | 'status' | 'poll';
+const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive', 'status', 'poll'];
 
 /** #499: the one chat a status intent may address. */
 export const STATUS_BROADCAST_JID = 'status@broadcast';
@@ -168,6 +169,8 @@ export interface SendIntentInput {
   interactive?: InteractivePayload;
   /** #499: status post shape for 'status' intents (chatId status@broadcast). */
   status?: SendStatusPayload;
+  /** #497: native poll carried by a 'poll' intent; text holds the question. */
+  poll?: PollPayload;
   /**
    * #492: marks a text intent that carries a numbered interactive prompt
    * (Baileys fallback), so prompt lifecycle events survive retries/restarts.
@@ -343,6 +346,10 @@ const payloadHash = (input: SendIntentInput): string => {
     const validated = validateInteractivePayload(input.interactive);
     parts.push(validated.ok ? validated.value : null, input.transportAccountId ?? null);
   }
+  if (input.actionKind === 'poll') {
+    const validated = validatePollPayload(input.poll);
+    parts.push(validated.ok ? validated.value : null);
+  }
   if (input.interactiveFallback) parts.push(input.interactiveFallback);
   if (input.sendClass) parts.push(input.sendClass);
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -501,7 +508,7 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds, pacing, afterIntentId, sendClass, status } = data;
+    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds, pacing, afterIntentId, sendClass, status, poll } = data;
     // #459: the prompt stamp is audit metadata; a malformed one invalidates the payload
     // rather than silently dropping the audit trail.
     const promptStampInvalid =
@@ -524,6 +531,13 @@ export class SendLedger {
           typeof transportAccountId !== 'string' || !/^\d{5,20}$/.test(transportAccountId)
         : interactive !== undefined || transportAccountId !== undefined))
       : interactive !== undefined || transportAccountId !== undefined;
+    const validatedPoll = actionKind === 'poll' && payloadRedactedAt === undefined
+      ? validatePollPayload(poll) : undefined;
+    const invalidPoll = actionKind === 'poll'
+      ? (sourceKind === 'team' || (payloadRedactedAt === undefined
+        ? !validatedPoll?.ok || validatedPoll.value.question !== text
+        : poll !== undefined))
+      : poll !== undefined;
     const stickerInvalid = actionKind === 'sticker'
       ? sourceKind !== 'ui' || (payloadRedactedAt === undefined ? !decodeStickerBase64(stickerBase64) : stickerBase64 !== undefined)
       : stickerBase64 !== undefined;
@@ -544,6 +558,8 @@ export class SendLedger {
         (stickerBase64 !== undefined && typeof stickerBase64 !== 'string') ||
         stickerInvalid || invalidInteractive ||
         reactionInvalid || statusInvalid ||
+        stickerInvalid || invalidInteractive || invalidPoll ||
+        reactionInvalid ||
         (actionKind === 'image' ? (payloadRedactedAt === undefined ? !isValidImageMediaUrl(mediaUrl) : mediaUrl !== undefined) : mediaUrl !== undefined) ||
         (answeredIngress !== undefined && (sourceKind !== 'autopilot' ||
           (actionKind !== 'text' && actionKind !== 'voice' && actionKind !== 'image' && actionKind !== 'interactive') ||
@@ -576,6 +592,7 @@ export class SendLedger {
       replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility,
       ...(validatedInteractive?.ok && typeof transportAccountId === 'string'
         ? { interactive: validatedInteractive.value, transportAccountId } : {}),
+      ...(validatedPoll?.ok ? { poll: validatedPoll.value } : {}),
       ...(isInteractiveFallback(interactiveFallback) ? { interactiveFallback } : {}),
       ...(sendClass === 'reply' || sendClass === 'initiated' ? { sendClass } : {}),
       ...(isValidStatusPayload(status) ? { status } : {}),
@@ -747,6 +764,15 @@ export class SendLedger {
     } else if (input.interactive !== undefined || input.transportAccountId !== undefined) {
       throw new Error('Interactive data requires an interactive intent');
     }
+    const pollResult = input.actionKind === 'poll' ? validatePollPayload(input.poll) : undefined;
+    if (input.actionKind === 'poll') {
+      if (input.sourceKind === 'team' || !pollResult?.ok || pollResult.value.question !== input.text ||
+          !/^\d{5,20}@s\.whatsapp\.net$/.test(input.chatId) && !/^[0-9A-Za-z._:-]+@g\.us$/.test(input.chatId)) {
+        throw new Error('Poll requires a validated payload and a direct or group chat');
+      }
+    } else if (input.poll !== undefined) {
+      throw new Error('Poll data requires a poll intent');
+    }
     if (input.interactiveFallback !== undefined &&
         (input.actionKind !== 'text' || !isInteractiveFallback(input.interactiveFallback))) {
       throw new Error('Interactive fallback marker requires a text intent with a valid prompt shape');
@@ -787,6 +813,7 @@ export class SendLedger {
         recipientBinding: input.recipientBinding,
         ...(interactiveResult?.ok ? { interactive: interactiveResult.value, transportAccountId: input.transportAccountId } : {}),
         ...(input.actionKind === 'status' ? { status: input.status } : {}),
+        ...(pollResult?.ok ? { poll: pollResult.value } : {}),
         ...(input.interactiveFallback ? { interactiveFallback: input.interactiveFallback } : {}),
         ...(input.promptHash ? { promptHash: input.promptHash } : {}),
         ...(input.promptVersionIds ? { promptVersionIds: input.promptVersionIds } : {}),
