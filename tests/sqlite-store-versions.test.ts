@@ -65,7 +65,7 @@ const SHARED: Array<[string, (db: Database) => unknown]> = [
 ];
 
 /** Stores that have moved past their baseline; every other store is at version 1. */
-const CURRENT_VERSION: Readonly<Record<string, number>> = { 'sales.predictive': 2, crm: 3, 'sales.catalog': 3, 'memory.inbound_jobs': 2, 'identity.contacts': 2, 'sales.orders': 2, 'executive.consensus': 2 };
+const CURRENT_VERSION: Readonly<Record<string, number>> = { 'sales.predictive': 2, crm: 3, 'sales.catalog': 3, 'memory.inbound_jobs': 3, 'identity.contacts': 2, 'sales.orders': 2, 'executive.consensus': 2 };
 
 const dirs: string[] = [];
 afterEach(() => {
