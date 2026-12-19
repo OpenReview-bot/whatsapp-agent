@@ -12,6 +12,7 @@ after(async () => { await vite.close(); });
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
 const { ExecutiveRoomPanel } = await vite.ssrLoadModule('/src/components/team-coordinator/ExecutiveRoomPanel.tsx');
 const { MemoryLibraryPanel } = await vite.ssrLoadModule('/src/components/team-coordinator/MemoryLibraryPanel.tsx');
+const { parseContract, parseContractHistory, contractFormOf, validateContractForm } = await vite.ssrLoadModule('/src/components/team-coordinator/contract-form.ts');
 
 function render(Component, props, language = 'en') {
   return renderToStaticMarkup(createElement(LocaleProvider, { initial: language }, createElement(Component, props)));
@@ -55,4 +56,47 @@ await test('MemoryLibraryPanel renders scoped attributed memory records with rev
   });
   assert.match(markup, /Finance must review pricing before delivery/);
   assert.match(markup, /Revoke/i);
+});
+
+await test('#304 the CEO panel keeps the whole contract instead of dropping it', () => {
+  const stored = {
+    deliverable: 'final deck PDF in the shared folder',
+    doneWhen: ['all 12 slides filled', 'numbers match finance'],
+    dueAt: 1900000020000,
+    authority: 'needs_ceo_approval',
+    scopeNotes: 'budget up to 5,000 EGP',
+    checkInEveryMinutes: 90,
+    verifier: { rosterMemberId: 'member-1' },
+    criticality: 'high',
+    revision: 3,
+  };
+  assert.deepEqual(parseContract(stored), stored);
+  // A partial contract reads as absent, mirroring the store.
+  assert.equal(parseContract({ ...stored, doneWhen: [] }), null);
+  assert.equal(parseContract({ ...stored, verifier: 'nobody' }), null);
+  assert.equal(parseContract(null), null);
+
+  const form = contractFormOf(stored);
+  assert.equal(form.verifier, 'member:member-1');
+  assert.deepEqual(form.doneWhen, ['all 12 slides filled', 'numbers match finance', '']);
+  const checked = validateContractForm(form);
+  assert.equal(checked.ok, true);
+  assert.equal(checked.contract.dueAt, 1900000020000);
+  assert.deepEqual(checked.contract.verifier, { rosterMemberId: 'member-1' });
+
+  assert.equal(validateContractForm({ ...form, deliverable: ' ' }).ok, false);
+  assert.equal(validateContractForm({ ...form, doneWhen: ['', '', ''] }).ok, false);
+  assert.equal(validateContractForm({ ...form, checkInEveryMinutes: '4' }).ok, false);
+  assert.equal(validateContractForm({ ...form, checkInEveryMinutes: '' }).contract.checkInEveryMinutes, null);
+});
+
+await test('#304 the panel parses the contract audit trail for the history list', () => {
+  const entries = parseContractHistory([
+    { revision: 2, previousRevision: 1, actor: 'panel', changedFields: ['dueAt', 7], createdAt: 5000 },
+    { revision: 'x', createdAt: 4000 },
+    { revision: 1, previousRevision: 0, actor: 'capture', changedFields: ['deliverable'], createdAt: 1000 },
+  ]);
+  assert.equal(entries.length, 2);
+  assert.deepEqual(entries[0].changedFields, ['dueAt']);
+  assert.equal(entries[1].actor, 'capture');
 });

@@ -476,6 +476,14 @@ export function createApiServer(deps: ApiDependencies): Hono {
       return pipeline.listRadarBrandIds()
         .flatMap((brandId) => pipeline.listActiveRadarAlerts(brandId))
         .toSorted((a, b) => b.severityScore - a.severityScore || a.chatId.localeCompare(b.chatId));
+    },
+    // #304 remainder: contract edits fan out through the same catalog outbox as every other event.
+    (emission) => {
+      try {
+        deps.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source: 'crm' });
+      } catch (err) {
+        logEvent('warn', 'catalog_event_emit_failed', { event: emission.event, error: describeErrorDetail(err) });
+      }
     }
   );
   registerTeamCoordinatorRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorDigest);

@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 140,
-      "toolListJsonBytes": 62388,
+      "toolListJsonBytes": 62556,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -256,7 +256,7 @@
         "funnelEngine"
       ],
       "count": 141,
-      "toolListJsonBytes": 63021,
+      "toolListJsonBytes": 63189,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -410,7 +410,7 @@
         "funnelEngine"
       ],
       "count": 141,
-      "toolListJsonBytes": 63021,
+      "toolListJsonBytes": 63189,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -562,7 +562,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 140,
-      "toolListJsonBytes": 62388,
+      "toolListJsonBytes": 62556,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -713,7 +713,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 140,
-      "toolListJsonBytes": 62388,
+      "toolListJsonBytes": 62556,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -2164,7 +2164,9 @@
                   "presence.updated",
                   "call.received",
                   "deal.at_risk",
-                  "deal.risk_resolved"
+                  "deal.risk_resolved",
+                  "executive.contract_updated",
+                  "executive.task_escalated"
                 ]
               },
               "description": "Subscribed catalog event names (see whatsapp_list_webhooks catalog for descriptions and payload fields)"
@@ -6436,7 +6438,9 @@
                 "presence.updated",
                 "call.received",
                 "deal.at_risk",
-                "deal.risk_resolved"
+                "deal.risk_resolved",
+                "executive.contract_updated",
+                "executive.task_escalated"
               ],
               "description": "Optional catalog event to sample"
             }
@@ -7044,7 +7048,9 @@
                   "presence.updated",
                   "call.received",
                   "deal.at_risk",
-                  "deal.risk_resolved"
+                  "deal.risk_resolved",
+                  "executive.contract_updated",
+                  "executive.task_escalated"
                 ]
               },
               "description": "New subscribed catalog event names"

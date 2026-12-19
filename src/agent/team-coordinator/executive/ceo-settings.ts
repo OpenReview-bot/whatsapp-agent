@@ -19,6 +19,7 @@ import {
 } from './reply-triage';
 import { openDatabase } from '../../../persistence/sqlite/datastore';
 import { dataFilePath } from '../../../persistence/sqlite/data-files';
+import { applyContractPolicy, changedContractFields, validateDelegationContract } from './contract-policy';
 
 export type ExecutiveExecutionMode = 'approval' | 'direct';
 /** Every state a follow-up thread can hold. One list, so the row mapper cannot drift from the type. */
@@ -162,6 +163,27 @@ export interface DelegationContract {
   revision: number;
 }
 
+/** #304 remainder: one audited contract write. The snapshot is the contract as stored. */
+export interface ContractAuditEntry {
+  id: number;
+  threadId: string;
+  chatId: string;
+  taskKey: string;
+  revision: number;
+  previousRevision: number;
+  actor: 'capture' | 'panel';
+  changedFields: string[];
+  contract: DelegationContract;
+  createdAt: number;
+}
+
+/** #304 remainder: what a panel contract edit did. */
+export type ContractEditResult =
+  | { kind: 'updated'; thread: CeoFollowUpThread; revision: number; previousRevision: number; changedFields: string[] }
+  | { kind: 'conflict'; currentRevision: number }
+  | { kind: 'invalid'; error: string }
+  | { kind: 'not_found' };
+
 /** #304: what happened to a completion claim the CEO answered. */
 export type CompletionSettlement =
   | { kind: 'settled'; thread: CeoFollowUpThread }
@@ -202,6 +224,8 @@ export interface CeoFollowUpThread {
   ceoAckAt: number | null;
   /** #304: the delegation contract, when the CEO stated one. Absent means today's free-text behaviour. */
   contract?: DelegationContract | null;
+  /** #304 remainder: the contract revision the employee was last briefed on; behind the contract means one update briefing is owed. */
+  contractBriefedRevision?: number | null;
   /** #307: the CEO priority this task serves; null when the task is untagged. */
   priorityId?: string | null;
   createdAt: number;
@@ -548,6 +572,9 @@ export class CeoExecutiveSettingsStore {
       { version: 16, name: 'mediation_ask_peer', up: (db) => {
         addColumnIfMissing(db, 'ceo_executive_settings', 'mediation_ask_peer', 'mediation_ask_peer INTEGER NOT NULL DEFAULT 1');
       } },
+      // #304 remainder: contract edits are audited, and the thread records which revision the
+      // employee was last briefed on so an edit owes exactly one update briefing (AC4).
+      { version: 17, name: 'contract_audit_and_briefing', up: (db) => this.addContractAuditAndBriefing(db) },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
     this.reminders = new CeoReminderStore(this.db);
@@ -609,6 +636,26 @@ export class CeoExecutiveSettingsStore {
   /** #304: the contract revision a completion claim answered. */
   private addCompletionClaimRevisionColumn(db: Database): void {
     addColumnIfMissing(db, 'ceo_followup_threads', 'completion_claim_revision', 'completion_claim_revision INTEGER');
+  }
+
+  /** #304 remainder: the contract audit trail, and the last revision the employee was briefed on. */
+  private addContractAuditAndBriefing(db: Database): void {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS ceo_contract_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        thread_id TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        task_key TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        previous_revision INTEGER NOT NULL,
+        actor TEXT NOT NULL CHECK (actor IN ('capture', 'panel')),
+        changed_fields TEXT NOT NULL,
+        contract_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS idx_ceo_contract_audit_thread ON ceo_contract_audit(thread_id, id DESC);
+    `);
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_briefed_revision', 'contract_briefed_revision INTEGER');
   }
 
   /** #295: the structured brief behind a mediation, as nullable columns so old rows are unchanged. */
@@ -1445,6 +1492,10 @@ export class CeoExecutiveSettingsStore {
         contract: input.contract
       }, now);
       if (!this.setDelegationContract(task.id, input.contract, now)?.contract) throw new Error('Delegation contract not stored');
+      // The employee already read this revision: direct mode sent it as its own message, and
+      // approval mode carried it inside the draft the CEO approved.
+      const stored = this.getFollowUpThread(task.id);
+      if (stored?.contract) this.markContractBriefed(task.id, stored.contract.revision, now);
       recorded = this.getFollowUpThread(task.id);
     }).immediate();
     return recorded;
@@ -1452,7 +1503,8 @@ export class CeoExecutiveSettingsStore {
 
   /**
    * #304: records the contract for a thread. A revision is bumped on every write, because a reply
-   * matched against the previous revision is answering an older promise.
+   * matched against the previous revision is answering an older promise. The criticality floor
+   * applies here, in the single write path, and every write lands in the audit trail.
    */
   setDelegationContract(idOrChatId: string, contract: DelegationContract, now = Date.now()): CeoFollowUpThread | undefined {
     const existing = this.getFollowUpThread(idOrChatId);
@@ -1461,13 +1513,28 @@ export class CeoExecutiveSettingsStore {
         contract.doneWhen.length > 3 || contract.doneWhen.some((entry) => !entry.trim() || entry.length > 200)) {
       throw new Error('A contract requires a deliverable and one to three criteria');
     }
-    const updated = this.db.prepare(`
-      UPDATE ceo_followup_threads
-      SET contract_deliverable = ?, contract_done_when = ?, contract_due_at = ?, contract_authority = ?,
-          contract_scope_notes = ?, contract_checkin_minutes = ?, contract_verifier = ?, contract_criticality = ?,
-          contract_revision = COALESCE(contract_revision, 0) + 1, updated_at = ?
-      WHERE id = ? AND COALESCE(contract_revision, 0) >= 0 AND COALESCE(contract_revision, 0) < 9007199254740991
-    `).run(
+    const applied = applyContractPolicy(contract);
+    let written = false;
+    this.db.transaction(() => {
+      const updated = this.writeContractColumns(existing.id, applied, null, now);
+      if (!updated) return;
+      written = true;
+      this.recordContractAudit(existing, applied, 'capture', now);
+    }).immediate();
+    return written ? this.getFollowUpThread(existing.id) : undefined;
+  }
+
+  /** Writes the contract columns and bumps the revision; expectedRevision fences panel edits. */
+  private writeContractColumns(
+    threadId: string,
+    contract: DelegationContract,
+    expectedRevision: number | null,
+    now: number,
+  ): boolean {
+    const fence = expectedRevision === null
+      ? 'AND COALESCE(contract_revision, 0) >= 0 AND COALESCE(contract_revision, 0) < 9007199254740991'
+      : 'AND COALESCE(contract_revision, 0) = ?';
+    const params: Array<string | number | null> = [
       contract.deliverable,
       JSON.stringify(contract.doneWhen),
       contract.dueAt,
@@ -1477,9 +1544,155 @@ export class CeoExecutiveSettingsStore {
       JSON.stringify(contract.verifier),
       contract.criticality,
       now,
-      existing.id
+      threadId,
+    ];
+    if (expectedRevision !== null) params.push(expectedRevision);
+    const updated = this.db.prepare(`
+      UPDATE ceo_followup_threads
+      SET contract_deliverable = ?, contract_done_when = ?, contract_due_at = ?, contract_authority = ?,
+          contract_scope_notes = ?, contract_checkin_minutes = ?, contract_verifier = ?, contract_criticality = ?,
+          contract_revision = COALESCE(contract_revision, 0) + 1, updated_at = ?
+      WHERE id = ? ${fence}
+    `).run(...params);
+    return updated.changes === 1;
+  }
+
+  /** One audit row per contract write, in the caller's transaction: no write without its record. */
+  private recordContractAudit(
+    thread: CeoFollowUpThread,
+    applied: DelegationContract,
+    actor: 'capture' | 'panel',
+    now: number,
+  ): void {
+    // Read the revision the write actually stored, so the audit never disagrees with the row.
+    const storedRevision = this.db.query<{ contract_revision: number | null }, [string]>(
+      'SELECT contract_revision FROM ceo_followup_threads WHERE id = ?'
+    ).get(thread.id)?.contract_revision ?? (thread.contract?.revision ?? 0) + 1;
+    const previousRevision = storedRevision - 1;
+    const stored: DelegationContract = { ...applied, revision: storedRevision };
+    this.db.prepare(`
+      INSERT INTO ceo_contract_audit (thread_id, chat_id, task_key, revision, previous_revision, actor, changed_fields, contract_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      thread.id, thread.chatId, thread.taskKey, stored.revision, previousRevision, actor,
+      JSON.stringify(changedContractFields(thread.contract ?? null, stored)),
+      JSON.stringify(stored), now,
     );
-    return updated.changes === 1 ? this.getFollowUpThread(existing.id) : undefined;
+  }
+
+  /**
+   * #304 remainder: the panel's contract edit. Validated strictly, fenced by the revision the
+   * editor saw, audited in the same transaction, and a cadence change reschedules the next look
+   * of a pending thread so the new cadence applies now, not after the old interval.
+   */
+  editDelegationContract(
+    idOrChatId: string,
+    input: unknown,
+    expectedRevision: number,
+    now = Date.now(),
+  ): ContractEditResult {
+    const existing = this.getFollowUpThread(idOrChatId);
+    if (!existing) return { kind: 'not_found' };
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+      return { kind: 'invalid', error: 'expectedRevision must be a non-negative integer' };
+    }
+    const validation = validateDelegationContract(input);
+    if (!validation.ok) return { kind: 'invalid', error: validation.error };
+    const currentRevision = existing.contract?.revision ?? 0;
+    if (expectedRevision !== currentRevision) return { kind: 'conflict', currentRevision };
+    const applied = applyContractPolicy({ ...validation.contract, revision: currentRevision });
+    if (typeof applied.verifier === 'object') {
+      const memberId = applied.verifier.rosterMemberId;
+      if (!this.listRoster(true).some((member) => member.id === memberId)) {
+        return { kind: 'invalid', error: 'verifier roster member not found' };
+      }
+    }
+    const changedFields = changedContractFields(existing.contract ?? null, applied);
+    let written = false;
+    this.db.transaction(() => {
+      if (!this.writeContractColumns(existing.id, applied, expectedRevision, now)) return;
+      written = true;
+      this.recordContractAudit(existing, applied, 'panel', now);
+      if (changedFields.includes('checkInEveryMinutes') && existing.status === 'active' &&
+          existing.state === 'pending' && existing.nextNudgeAt !== null) {
+        const nextNudgeAt = now + firstIntervalMinutes(this.getSettings(), applied) * 60_000;
+        this.db.prepare('UPDATE ceo_followup_threads SET next_nudge_at = ? WHERE id = ?').run(nextNudgeAt, existing.id);
+      }
+    }).immediate();
+    if (!written) {
+      return { kind: 'conflict', currentRevision: this.getFollowUpThread(existing.id)?.contract?.revision ?? currentRevision };
+    }
+    const thread = this.getFollowUpThread(existing.id);
+    if (!thread?.contract) return { kind: 'not_found' };
+    return {
+      kind: 'updated',
+      thread,
+      revision: thread.contract.revision,
+      previousRevision: currentRevision,
+      changedFields,
+    };
+  }
+
+  /** #304 remainder: the contract's audit trail for one thread, newest first. */
+  listContractHistory(threadId: string, limit = 20): ContractAuditEntry[] {
+    const bounded = Math.max(1, Math.min(100, Math.floor(limit) || 20));
+    const rows = this.db.query(
+      'SELECT * FROM ceo_contract_audit WHERE thread_id = ? ORDER BY id DESC LIMIT ?'
+    ).all(threadId, bounded);
+    return rows.flatMap((row) => {
+      if (!isRecord(row) || typeof row.thread_id !== 'string' || typeof row.contract_json !== 'string') return [];
+      const contract = readStoredContract(row.contract_json);
+      if (!contract) return [];
+      let changedFields: string[] = [];
+      if (typeof row.changed_fields === 'string') {
+        try {
+          const parsed: unknown = JSON.parse(row.changed_fields);
+          if (Array.isArray(parsed)) changedFields = parsed.filter((entry): entry is string => typeof entry === 'string');
+        } catch {
+          changedFields = [];
+        }
+      }
+      return [{
+        id: typeof row.id === 'number' ? row.id : 0,
+        threadId: row.thread_id,
+        chatId: typeof row.chat_id === 'string' ? row.chat_id : '',
+        taskKey: typeof row.task_key === 'string' ? row.task_key : '',
+        revision: typeof row.revision === 'number' ? row.revision : contract.revision,
+        previousRevision: typeof row.previous_revision === 'number' ? row.previous_revision : 0,
+        actor: row.actor === 'panel' ? 'panel' as const : 'capture' as const,
+        changedFields,
+        contract,
+        createdAt: typeof row.created_at === 'number' ? row.created_at : 0,
+      }];
+    });
+  }
+
+  /**
+   * #304 remainder (AC4): active threads whose contract moved past the revision the employee
+   * was briefed on. Escalated and verification-pending threads wait: the CEO is handling those
+   * personally, and the briefing lands when the thread returns to ordinary follow-up.
+   */
+  listThreadsNeedingContractBriefing(limit = 10): CeoFollowUpThread[] {
+    const bounded = Math.max(1, Math.min(50, Math.floor(limit) || 10));
+    const rows = this.db.query(
+      `SELECT * FROM ceo_followup_threads
+       WHERE status = 'active' AND contract_revision IS NOT NULL
+         AND COALESCE(contract_briefed_revision, 0) < contract_revision
+         AND state IN ('pending', 'eta_committed', 'blocked')
+       ORDER BY updated_at ASC LIMIT ?`
+    ).all(bounded);
+    return rows.flatMap((row) => {
+      const mapped = this.mapFollowUpRow(row);
+      return mapped?.contract ? [mapped] : [];
+    });
+  }
+
+  /** Records that the employee was briefed on this revision; a stale mark never lands. */
+  markContractBriefed(threadId: string, revision: number, now = Date.now()): boolean {
+    const updated = this.db.prepare(
+      'UPDATE ceo_followup_threads SET contract_briefed_revision = ?, updated_at = ? WHERE id = ? AND contract_revision = ?'
+    ).run(revision, now, threadId, revision);
+    return updated.changes === 1;
   }
 
   /**
@@ -1501,13 +1714,15 @@ export class CeoExecutiveSettingsStore {
    * #302: the nudge loop's own query. It returns every active thread whose next look is due, with no
    * row cap, so older due work cannot be hidden behind newer rows. A thread waiting on its check-in
    * answer carries no next nudge and is included on purpose: its window still has to be evaluated.
+   * #304 remainder: a thread whose contract deadline has passed is due at once, nudge schedule or not.
    */
   listDueFollowUps(now: number): CeoFollowUpThread[] {
     const rows = this.db.query(
       `SELECT * FROM ceo_followup_threads
-       WHERE status = 'active' AND ((next_nudge_at IS NOT NULL AND next_nudge_at <= ?) OR check_in_sent_at IS NOT NULL)
+       WHERE status = 'active' AND ((next_nudge_at IS NOT NULL AND next_nudge_at <= ?) OR check_in_sent_at IS NOT NULL
+         OR (contract_due_at IS NOT NULL AND contract_due_at < ?))
        ORDER BY next_nudge_at IS NULL, next_nudge_at ASC, updated_at ASC`
-    ).all(now);
+    ).all(now, now);
     return rows.flatMap((row) => {
       const mapped = this.mapFollowUpRow(row);
       return mapped ? [mapped] : [];
@@ -1577,6 +1792,7 @@ export class CeoExecutiveSettingsStore {
       completedAt: typeof row.completed_at === 'number' ? row.completed_at : null,
       ceoAckAt: typeof row.ceo_ack_at === 'number' ? row.ceo_ack_at : null,
       contract: readContract(row),
+      contractBriefedRevision: typeof row.contract_briefed_revision === 'number' ? row.contract_briefed_revision : null,
       priorityId: typeof row.priority_id === 'string' ? row.priority_id : null,
       completionClaimRevision: typeof row.completion_claim_revision === 'number' ? row.completion_claim_revision : null,
       createdAt: typeof row.created_at === 'number' ? row.created_at : 0,

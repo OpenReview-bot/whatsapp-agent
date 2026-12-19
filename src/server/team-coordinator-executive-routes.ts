@@ -9,6 +9,7 @@ import type { ExecutiveRoomBindingStore } from '../agent/team-coordinator/execut
 import type { MemoryCurator } from '../agent/team-coordinator/learning/curator';
 import type { ExecutiveMemoryRepository } from '../agent/team-coordinator/learning/repository';
 import { MAX_MEDIATION_MIN_WAIT_MINUTES, MAX_ROSTER_CONTEXT, normalizePhoneDigits, type CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
+import { mapContractUpdated, type CatalogEmission } from '../domain/event-catalog';
 import type { RadarAlertRecord } from '../sales/pipeline-store';
 import { isRecord } from '../domain/sqlite-values';
 import { MAX_PREFERENCE_LENGTH } from '../agent/team-coordinator/executive/owner-preferences';
@@ -80,6 +81,8 @@ export function registerCeoExecutiveSettingsRoutes(
   store?: CeoExecutiveSettingsStore,
   /** #465 remainder: active radar alerts for the CEO dashboard snapshot. */
   radarAlerts?: () => RadarAlertRecord[],
+  /** #304 remainder: catalog fanout for contract edits (metadata only). */
+  emitCatalog?: (emission: CatalogEmission) => void,
 ): void {
   const guard = async (c: Context): Promise<Response | undefined> => {
     if (!await isVerifiedOwner(c)) return c.json({ error: 'unauthorized' }, 401);
@@ -402,6 +405,54 @@ export function registerCeoExecutiveSettingsRoutes(
       return c.json({ error: 'followup_not_escalated' }, 409);
     }
     return c.json({ thread: store.getFollowUpThread(thread.id), activeThreads: store.listFollowUpThreads() }, 200);
+  });
+
+  // #304 remainder: the CEO edits a delegation contract from the panel. The store validates,
+  // fences by the revision the editor saw, audits, and reschedules; the route only maps outcomes.
+  app.put(`${PREFIX}/followups/:chatId/contract`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    const body: unknown = await c.req.json().catch(() => undefined);
+    if (!isRecord(body) || typeof body.expectedRevision !== 'number' || !isRecord(body.contract)) {
+      return c.json({ error: 'invalid_request' }, 400);
+    }
+    const thread = store.getFollowUpThread(c.req.param('chatId'));
+    if (!thread) return c.json({ error: 'not_found' }, 404);
+    const result = store.editDelegationContract(thread.id, body.contract, body.expectedRevision);
+    if (result.kind === 'not_found') return c.json({ error: 'not_found' }, 404);
+    if (result.kind === 'invalid') return c.json({ error: result.error }, 400);
+    if (result.kind === 'conflict') {
+      return c.json({ error: 'contract_revision_conflict', currentRevision: result.currentRevision }, 409);
+    }
+    const contract = result.thread.contract;
+    if (contract) {
+      emitCatalog?.(mapContractUpdated({
+        chatId: result.thread.chatId,
+        taskKey: result.thread.taskKey,
+        revision: result.revision,
+        previousRevision: result.previousRevision,
+        changedFields: result.changedFields,
+        criticality: contract.criticality,
+        authority: contract.authority,
+      }));
+    }
+    return c.json({
+      thread: result.thread,
+      revision: result.revision,
+      previousRevision: result.previousRevision,
+      changedFields: result.changedFields,
+      activeThreads: store.listFollowUpThreads(),
+    }, 200);
+  });
+
+  // #304 remainder: the contract audit trail the panel renders under the editor.
+  app.get(`${PREFIX}/followups/:chatId/contract-history`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    c.header('Cache-Control', 'no-store');
+    const thread = store.getFollowUpThread(c.req.param('chatId'));
+    if (!thread) return c.json({ error: 'not_found' }, 404);
+    return c.json({ history: store.listContractHistory(thread.id) }, 200);
   });
 
   app.get(`${PREFIX}/conflicts`, async (c) => {
