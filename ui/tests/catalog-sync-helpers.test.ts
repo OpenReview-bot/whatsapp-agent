@@ -7,6 +7,7 @@ import {
   mappingRows,
   photoIssues,
   providerNeedsApiCredentials,
+  safePhotoUrl,
   validatePhotoUrls,
 } from '../src/components/catalog-sync-helpers';
 import type { CatalogSyncHealthDto, FeedPlanDto, SalesCatalogItemDto } from '../src/api/client';
@@ -90,6 +91,14 @@ describe('#464 catalog sync helpers', () => {
     expect(confirmedSwingIds(plan, new Set())).toEqual([]);
     expect(confirmedSwingIds(plan, new Set([confirmationId]))).toEqual([confirmationId]);
     expect(confirmedSwingIds(plan, new Set(['b'.repeat(64)]))).toEqual([]);
+  });
+
+  it('only renders https photo URLs (CodeQL js/xss-through-dom)', () => {
+    expect(safePhotoUrl('https://x.example/p.jpg')).toBe('https://x.example/p.jpg');
+    expect(safePhotoUrl('javascript:alert(1)')).toBeUndefined();
+    expect(safePhotoUrl('data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==')).toBeUndefined();
+    expect(safePhotoUrl('http://x.example/p.jpg')).toBeUndefined();
+    expect(safePhotoUrl('not a url')).toBeUndefined();
   });
 
   it('knows which providers need API credentials and orders lifecycle steps', () => {
