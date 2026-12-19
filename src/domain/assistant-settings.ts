@@ -1,6 +1,7 @@
 import { isRecord } from './sqlite-values';
 import { POLICY_RULE_INTENTS } from './moderator-intents';
 import { isConstitution } from './constitution';
+import { validateBusinessLocations, validateShareableContactCards } from './shareable-sources';
 import type { CustomerKnowledgeSource, DisclosurePolicy, ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
 
 const bounded = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
@@ -75,6 +76,8 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'callFallbackCooldownMinutes': return numeric(v,0,CALL_FALLBACK_COOLDOWN_MAX_MINUTES) && Number.isInteger(v);
       case 'linkPreviews': return typeof v === 'boolean';
       case 'minTypingDelayMs': case 'maxTypingDelayMs': return numeric(v,0,60000) && Number.isInteger(v);
+      case 'businessLocations': return validateBusinessLocations(v).ok;
+      case 'shareableContactCards': return validateShareableContactCards(v).ok;
       default: return false;
     }
   });

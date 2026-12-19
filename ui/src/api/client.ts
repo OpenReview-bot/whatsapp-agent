@@ -761,6 +761,30 @@ export const api = {
     return handleResponse(res, 'Failed to send contact card', responseContracts.sendLocationContact);
   },
 
+  /** #622: send a configured location/card by id; the payload stays server-side. */
+  async sendShareableSource(chatId: string, kind: 'location' | 'contact', sourceId: string, mutationId: string) {
+    const res = await fetch(`${BASE_URL}/shareable-sources/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': mutationId },
+      body: JSON.stringify({ chatId, kind, sourceId })
+    });
+    return handleResponse(res, 'Failed to send shareable source', responseContracts.sendShareable);
+  },
+
+  async getShareAudit() {
+    const res = await fetch(`${BASE_URL}/shareable-sources/audit`);
+    return handleResponse(res, 'Failed to fetch share audit', responseContracts.shareAudit);
+  },
+
+  async materializeShareCard(contactId: string, fields: string[], extras: { organization?: string; title?: string; email?: string; url?: string }) {
+    const res = await fetch(`${BASE_URL}/shareable-sources/cards/from-contact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contactId, fields, extras })
+    });
+    return handleResponse(res, 'Failed to build shareable card', responseContracts.shareCardMaterialized);
+  },
+
   /** #418: sends reply buttons/a list; deliveryMode says native choices vs numbered-text fallback. */
   async sendInteractiveMessage(chatId: string, interactive: InteractivePayload, replyToMessageId?: string, clientMutationId?: string): Promise<{ success: boolean; message?: ChatMessage; state: string; intentId: string; deliveryMode?: 'interactive' | 'text_fallback' }> {
     const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/interactive`, {

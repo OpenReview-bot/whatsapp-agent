@@ -7,6 +7,9 @@ import {
   validateContactCardPayload, validateLocationPayload,
   type ContactCardPayload, type LocationPayload,
 } from '../domain/location-contact-message';
+import {
+  parseShareSelection, type ShareSelection, type ShareSourceMetadata,
+} from '../domain/shareable-sources';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -219,4 +222,66 @@ export function registerOperationalHarnessTools(
       },
     });
   }
+}
+
+/**
+ * #622: moderator-facing share tools. Selection is by configured source id
+ * only — the schemas accept no coordinates or card fields, so an agent can
+ * never invent a payload. Sends ride the send ledger like every other send.
+ */
+export function registerShareableSourceTools(
+  registry: ToolRegistry,
+  brandId: string,
+  deps: {
+    listSources: () => ShareSourceMetadata[];
+    sendShare: (chatId: string, selection: ShareSelection) => Promise<unknown>;
+  }
+): void {
+  registry.register(brandId, {
+    name: 'shareable.list_sources',
+    kind: 'read',
+    // Business locations/cards the owner designated for customers; labels only.
+    customerLane: 'public_catalog',
+    scope: 'whatsapp:read',
+    description: 'List the owner-configured locations and contact cards that may be shared with customers (ids and labels only, never coordinates or phone numbers).',
+    parameters: { type: 'OBJECT', properties: {} },
+    validate: (value): value is Record<string, never> =>
+      isRecord(value) && Object.keys(value).length === 0,
+    execute: async () => ({ sources: deps.listSources() }),
+  });
+
+  const shareTool = (kind: 'location' | 'contact') => {
+    registry.register(brandId, {
+      name: kind === 'location' ? 'whatsapp.send_shareable_location' : 'whatsapp.send_shareable_contact',
+      kind: 'write',
+      // A customer-lane write: held for owner preview like every other write (#447).
+      customerLane: 'approval',
+      scope: 'whatsapp:write',
+      description: kind === 'location'
+        ? 'Send an owner-configured business location to a chat by source id (from shareable.list_sources). Coordinates come from settings, never from the caller.'
+        : 'Send an owner-configured contact card to a chat by source id (from shareable.list_sources). Card fields come from settings, never from the caller.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          chatId: { type: 'STRING' },
+          sourceId: { type: 'STRING' },
+        },
+        required: ['chatId', 'sourceId'],
+      },
+      validate: (value): value is { chatId: string; sourceId: string } =>
+        isRecord(value) &&
+        Object.keys(value).every((key) => key === 'chatId' || key === 'sourceId') &&
+        typeof value.chatId === 'string' &&
+        value.chatId.trim().length > 0 &&
+        parseShareSelection({ kind, sourceId: value.sourceId }) !== undefined,
+      execute: async (input) => {
+        const selection = parseShareSelection({ kind, sourceId: input.sourceId });
+        if (!selection) throw new Error('Invalid share source id');
+        await deps.sendShare(input.chatId, selection);
+        return { sent: true, chatId: input.chatId, sourceId: selection.sourceId };
+      },
+    });
+  };
+  shareTool('location');
+  shareTool('contact');
 }

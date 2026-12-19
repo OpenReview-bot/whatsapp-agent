@@ -1,6 +1,8 @@
 import { OwnerAgenda } from '../agenda/owner-agenda';
 import { isRecord } from './sqlite-values';
 import { isNativeChoiceReceipt } from './interactive-message';
+import { validateContactCardPayload, validateLocationPayload } from './location-contact-message';
+import { parseShareSelection } from './shareable-sources';
 import { EXECUTIVE_DRAFT_PURPOSES, type ClaimGateTrace } from './types';
 import type { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -324,6 +326,21 @@ function decodeMessage(value: unknown): ChatMessage {
     deletedAt: row.deleted_at === undefined || row.deleted_at === null ? undefined : numberColumn(row, 'deleted_at')
   };
   if (isNativeChoiceReceipt(choice) && supportsNativeChoice(message)) message.nativeChoice = choice;
+  // #622: typed shareable payloads ride beside the summary text; a stored
+  // payload that no longer validates is dropped, never surfaced.
+  const location = validateLocationPayload(parseJson(optionalText(row, 'location_json')));
+  if (location.ok) message.location = location.value;
+  const storedCards = parseJson(optionalText(row, 'contact_json'));
+  if (Array.isArray(storedCards)) {
+    const cards = storedCards.flatMap((entry) => {
+      const validated = validateContactCardPayload(entry);
+      return validated.ok ? [validated.value] : [];
+    });
+    if (cards.length > 0) {
+      message.contact = cards[0];
+      if (cards.length > 1) message.sharedContacts = cards;
+    }
+  }
   return message;
 }
 
@@ -362,7 +379,8 @@ function decodeDraft(value: unknown): AgentDraft {
     executive: decodeExecutiveOrigin(parseJson(optionalText(row, 'executive'))),
     claimGate: decodeClaimGate(parseJson(optionalText(row, 'claim_gate'))),
     ruleTrace: decodeRuleTrace(parseJson(optionalText(row, 'rule_trace'))),
-    promptStamp: decodePromptStamp(parseJson(optionalText(row, 'prompt_stamp')))
+    promptStamp: decodePromptStamp(parseJson(optionalText(row, 'prompt_stamp'))),
+    shareSelection: parseShareSelection(parseJson(optionalText(row, 'share_selection')))
   };
 }
 
@@ -684,6 +702,13 @@ export class SqliteStore {
         db.run(`CREATE INDEX IF NOT EXISTS idx_chats_unread_activity ON chats(unread_count DESC, COALESCE(last_timestamp, 0) DESC, id);`);
         db.run(`CREATE INDEX IF NOT EXISTS idx_chats_group_activity ON chats(is_group, COALESCE(last_timestamp, 0) DESC, id);`);
       } },
+      // #622: share drafts carry their configured source id across restarts,
+      // and inbound pins/cards keep their typed payloads beside the summary.
+      { version: 11, name: 'shareable_sources', up: (db) => {
+        addColumnIfMissing(db, 'drafts', 'share_selection', 'share_selection TEXT');
+        addColumnIfMissing(db, 'messages', 'location_json', 'location_json TEXT');
+        addColumnIfMissing(db, 'messages', 'contact_json', 'contact_json TEXT');
+      } },
     ]);
   }
 
@@ -758,6 +783,9 @@ export class SqliteStore {
     addColumnIfMissing(this.db, 'drafts', 'claim_gate', 'claim_gate TEXT');
     addColumnIfMissing(this.db, 'drafts', 'rule_trace', 'rule_trace TEXT');
     addColumnIfMissing(this.db, 'drafts', 'prompt_stamp', 'prompt_stamp TEXT');
+    addColumnIfMissing(this.db, 'drafts', 'share_selection', 'share_selection TEXT');
+    addColumnIfMissing(this.db, 'messages', 'location_json', 'location_json TEXT');
+    addColumnIfMissing(this.db, 'messages', 'contact_json', 'contact_json TEXT');
     this.db.run(`
       CREATE TABLE IF NOT EXISTS rule_traces (
         inbound_message_id TEXT PRIMARY KEY,
@@ -1365,10 +1393,12 @@ export class SqliteStore {
     const stmt = this.db.prepare(`
       INSERT INTO messages (
         id, chat_id, sender, sender_name, text, timestamp, is_from_me,
-        type, reply_to_id, quoted_json, reactions_json, transcription, status, native_choice_json
+        type, reply_to_id, quoted_json, reactions_json, transcription, status, native_choice_json,
+        location_json, contact_json
       ) VALUES (
         $id, $chat_id, $sender, $sender_name, $text, $timestamp, $is_from_me,
-        $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $native_choice_json
+        $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $native_choice_json,
+        $location_json, $contact_json
       )
       ON CONFLICT(id) DO UPDATE SET
         reactions_json = excluded.reactions_json,
@@ -1391,6 +1421,12 @@ export class SqliteStore {
       $transcription: msg.transcription ?? null,
       $status: messageStatus ?? null,
       $native_choice_json: msg.nativeChoice ? JSON.stringify(msg.nativeChoice) : null,
+      $location_json: msg.location && validateLocationPayload(msg.location).ok ? JSON.stringify(msg.location) : null,
+      $contact_json: (() => {
+        const cards = (msg.sharedContacts ?? (msg.contact ? [msg.contact] : []))
+          .filter((card) => validateContactCardPayload(card).ok);
+        return cards.length > 0 ? JSON.stringify(cards) : null;
+      })(),
     });
 
     // #495: an edit/delete that beat its original here applies now, so the
@@ -1848,8 +1884,8 @@ export class SqliteStore {
   // --- Drafts ---
   saveDraft(draft: AgentDraft) {
     const stmt = this.db.prepare(`
-      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate, rule_trace, prompt_stamp)
-      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate, $rule_trace, $prompt_stamp)
+      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive, expires_at, hold, claim_gate, rule_trace, prompt_stamp, share_selection)
+      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive, $expires_at, $hold, $claim_gate, $rule_trace, $prompt_stamp, $share_selection)
       ON CONFLICT(id) DO UPDATE SET
         proposed_reply = excluded.proposed_reply,
         status = excluded.status,
@@ -1858,7 +1894,8 @@ export class SqliteStore {
         hold = excluded.hold,
         claim_gate = excluded.claim_gate,
         rule_trace = excluded.rule_trace,
-        prompt_stamp = excluded.prompt_stamp;
+        prompt_stamp = excluded.prompt_stamp,
+        share_selection = excluded.share_selection;
     `);
 
     stmt.run({
@@ -1877,7 +1914,8 @@ export class SqliteStore {
       $hold: draft.hold ? JSON.stringify(draft.hold) : null,
       $claim_gate: draft.claimGate ? JSON.stringify(draft.claimGate) : null,
       $rule_trace: draft.ruleTrace ? JSON.stringify(draft.ruleTrace) : null,
-      $prompt_stamp: draft.promptStamp ? JSON.stringify(draft.promptStamp) : null
+      $prompt_stamp: draft.promptStamp ? JSON.stringify(draft.promptStamp) : null,
+      $share_selection: draft.shareSelection ? JSON.stringify(draft.shareSelection) : null
     });
   }
 

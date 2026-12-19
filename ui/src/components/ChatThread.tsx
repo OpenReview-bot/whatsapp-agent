@@ -7,6 +7,7 @@ import { InteractiveComposer } from './InteractiveComposer';
 import { canComposeInteractive } from '../lib/interactive-composer';
 import { LocationContactComposer } from './LocationContactComposer';
 import { canComposeLocationContact } from '../lib/location-contact-composer';
+import { mapsLink } from '../lib/shareable-sources';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
 import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus, ConversationStatus, GroupPolicy } from '../api/types';
 import { api } from '../api/client';
@@ -527,21 +528,29 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                         <strong dir="auto">{message.location?.name || tr('موقع', 'Location')}</strong>
                         {message.location?.address && <span dir="auto">{message.location.address}</span>}
                         {message.location && <small dir="ltr">{message.location.latitude}, {message.location.longitude}</small>}
+                        {message.location && (
+                          <a href={mapsLink(message.location.latitude, message.location.longitude)} target="_blank" rel="noreferrer">
+                            {tr('فتح في الخرائط', 'Open in Maps')}
+                          </a>
+                        )}
                       </div>
                     </div>
                   )}
-                  {message.deletedAt === undefined && message.type === 'contact' && (
-                    <div className="wa-contact-note">
+                  {message.deletedAt === undefined && message.type === 'contact' && (message.sharedContacts ?? (message.contact ? [message.contact] : [undefined])).map((card, cardIndex) => (
+                    <div className="wa-contact-note" key={card ? `${card.displayName}-${cardIndex}` : 'card'}>
                       <ContactRound size={17} aria-hidden="true" />
                       <div>
-                        <strong dir="auto">{message.contact?.displayName || tr('بطاقة تواصل', 'Contact card')}</strong>
-                        {message.contact?.organization && <span dir="auto">{message.contact.organization}</span>}
-                        {message.contact?.phones.map((phone) => (
+                        <strong dir="auto">{card?.displayName || tr('بطاقة تواصل', 'Contact card')}</strong>
+                        {card?.organization && <span dir="auto">{card.organization}</span>}
+                        {card?.phones.map((phone) => (
                           <small key={phone.waId} dir="ltr">{phone.phone}</small>
+                        ))}
+                        {card?.emails?.map((email) => (
+                          <small key={email} dir="ltr">{email}</small>
                         ))}
                       </div>
                     </div>
-                  )}
+                  ))}
                   {message.interactive && (
                     <div className="wa-interactive-choices" aria-label={tr('الاختيارات المعروضة', 'Offered choices')}>
                       {message.interactive.kind === 'buttons'

@@ -6,6 +6,7 @@ import {
   buildMetaContactsMessage, buildMetaLocationMessage, validateContactCardPayload, validateLocationPayload,
   type ContactCardPayload, type LocationPayload,
 } from '../domain/location-contact-message';
+import { parseMetaShareable } from '../domain/shareable-sources';
 import { isMetaTemplateName } from '../domain/meta-template-name';
 import { canonicalizePhoneDigits } from '../crm/phone';
 import { checkOutboundUrl } from '../security/ssrf-guard';
@@ -107,6 +108,11 @@ export type MetaCloudWebhookEvent =
     attribution?: CtwaAttribution }
   | { kind: 'interactive_reply'; chatId: string; nativeMessageId: string; timestampMs: number;
     quotedMessageId: string; tap: InteractiveTap }
+  // #622: inbound location pins and contact cards, typed by the shared
+  // validators; an invalid payload stays a shareable event without one.
+  | { kind: 'inbound_shareable'; chatId: string; nativeMessageId: string; timestampMs: number;
+    location?: LocationPayload; contacts?: ContactCardPayload[];
+    replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string; attribution?: CtwaAttribution }
   // WA-024: structurally valid content the transport does not support is surfaced
   // explicitly instead of being silently dropped.
   | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string }
@@ -397,8 +403,17 @@ function parseMessage(rawMessage: unknown, events: MetaCloudWebhookEvent[], drop
   const attribution = ctwa ? { attribution: ctwa } : {};
   const tap = messageType === 'interactive' && quoted.quotedMessageId
     ? parseMetaInteractiveTap(message) : null;
+  const shareable = parseMetaShareable(messageType, message);
   const messageChatId = `${canonicalizePhoneDigits(messageFrom) ?? messageFrom}@s.whatsapp.net`;
-  if (tap && quoted.quotedMessageId) {
+  if (shareable) {
+    events.push({
+      kind: 'inbound_shareable', chatId: messageChatId,
+      nativeMessageId: messageId, timestampMs,
+      ...(shareable.kind === 'location' && shareable.location ? { location: shareable.location } : {}),
+      ...(shareable.kind === 'contact' ? { contacts: shareable.contacts } : {}),
+      ...(replyContext ? { replyContext } : {}), ...quoted, ...attribution
+    });
+  } else if (tap && quoted.quotedMessageId) {
     events.push({
       kind: 'interactive_reply', chatId: messageChatId,
       nativeMessageId: messageId, timestampMs, quotedMessageId: quoted.quotedMessageId, tap

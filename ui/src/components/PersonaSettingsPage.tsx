@@ -12,6 +12,7 @@ import { FablePatchPanel } from './FablePatchPanel';
 import { LearningCompactionPanel } from './LearningCompactionPanel';
 import { FastDecisionPanel } from './FastDecisionPanel';
 import { PromptVersionsPanel } from './PromptVersionsPanel';
+import { ShareableSourcesSettings } from './ShareableSourcesSettings';
 
 type SettingsSection = 'general' | 'assistant' | 'models' | 'patches' | 'data';
 
@@ -563,6 +564,12 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     <button type="button" className="wa-ps-button wa-ps-button-outline" disabled={persona.rules.length>=100} onClick={()=>{setRuleKeys(keys=>[...keys,crypto.randomUUID()]);setField('rules',[...persona.rules,'']);}}>{tr('إضافة قاعدة','Add rule')}</button>
                     </div>
                   </section>
+                  <ShareableSourcesSettings
+                    locations={persona.businessLocations ?? []}
+                    cards={persona.shareableContactCards ?? []}
+                    onLocationsChange={(businessLocations) => setField('businessLocations', businessLocations)}
+                    onCardsChange={(shareableContactCards) => setField('shareableContactCards', shareableContactCards)}
+                  />
                   <LearningCompactionPanel />
                 </>
               ) : active === 'models' ? (

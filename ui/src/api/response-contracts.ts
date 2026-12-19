@@ -211,6 +211,7 @@ const chatMessage = fields({
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
   lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
   interactive: optional(interactivePayload), location: optional(locationPayload), contact: optional(contactPayload),
+  sharedContacts: optional(array(contactPayload)),
   interactiveSelection: optional(interactiveSelection),
   nativeChoice: optional(isNativeChoiceReceipt), ruleTrace: optional(ruleTrace),
 });
@@ -268,6 +269,7 @@ const agentDraft = fields({
   expiresAt: optionalNumber, hold: optional(draftHold),
   modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall), claimGate: optional(claimGateTrace), ruleTrace: optional(ruleTrace),
   interactive: optional(interactivePayload),
+  shareSelection: optional(fields({ kind: oneOf('location', 'contact'), sourceId: string })),
 });
 const dossier = fields({
   chatId: string, name: string, phone: optionalString,
@@ -281,6 +283,12 @@ const persona = fields({
   maxTypingDelayMs: number, voiceName: optionalString, reactions: optional(oneOf('on', 'off')),
   callAutoReject: optional(boolean), callFallbackText: optionalString, callFallbackCooldownMinutes: optionalNumber,
   linkPreviews: optional(boolean),
+  businessLocations: optional(array(fields({ id: string, label: string, enabled: boolean, location: locationPayload }))),
+  shareableContactCards: optional(array(fields({
+    id: string, label: string, enabled: boolean, card: contactPayload,
+    sourceContactId: optionalString,
+    sharedFields: optional(array(oneOf('name', 'phone', 'organization', 'title', 'email', 'url', 'address'))),
+  }))),
   voiceProfiles: optional(array(fields({id:string,name:string,voice:string,model:oneOf("gemini-3.8-flash-tts","gemini-3.8-flash-lite-tts"),style:string,enabled:boolean}))),
 });
 const policy = fields({
@@ -434,6 +442,22 @@ const promptVersionSummary = fields({
 
 /** #498: location/contact owner sends answer with the same receipt shape. */
 const sendLocationContact: ResponseContract<ContractOutput<typeof interactiveSendShape>> = sendInteractive;
+
+/** #622: share sends answer with the same receipt plus the source id. */
+const shareSendShape = fields({
+  success: boolean,
+  state: string,
+  intentId: string,
+  message: optional(chatMessage),
+  sourceId: string,
+  needsReconciliation: boolean,
+});
+const sendShareable: ResponseContract<ContractOutput<typeof shareSendShape>> = (
+  value,
+): value is ContractOutput<typeof shareSendShape> => shareSendShape(value)
+  && value.intentId.trim().length > 0
+  && value.success === ['accepted', 'delivered', 'read'].includes(value.state)
+  && value.needsReconciliation === (value.state === 'uncertain');
 export const responseContracts = {
   promptVersions: fields({
     scopeId: string,
@@ -504,6 +528,17 @@ export const responseContracts = {
   chatMessages: fields({ messages: array(chatMessage) }),
   sendInteractive,
   sendLocationContact,
+  sendShareable,
+  shareAudit: fields({
+    sends: array(fields({
+      intentId: string, kind: oneOf('location', 'contact'), sourceId: string,
+      chatId: string, state: string, createdAt: number,
+    })),
+  }),
+  shareCardMaterialized: fields({
+    card: contactPayload, sourceContactId: string,
+    sharedFields: array(oneOf('name', 'phone', 'organization', 'title', 'email', 'url', 'address')),
+  }),
   sendMessage: fields({ success: boolean, message: optional(chatMessage), state: string, intentId: string }),
   sendIntent: fields({ success: boolean, state: string, intentId: string }),
   success: fields({ success: boolean }),

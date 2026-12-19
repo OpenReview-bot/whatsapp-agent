@@ -617,6 +617,91 @@ export class SendLedger {
     });
   }
 
+  /**
+   * #622: recent moderator/operator share sends for the settings audit. The
+   * configured source id rides in the intent source id (`…:share:<id>…`);
+   * rows carry metadata only, never coordinates or card fields.
+   */
+  listShareSends(limit = 50): Array<{
+    intentId: string; kind: 'location' | 'contact'; sourceId: string;
+    chatId: string; state: string; createdAt: number;
+  }> {
+    const bounded = Math.max(1, Math.min(200, Math.floor(limit) || 50));
+    const rows = this.db.prepare(`
+      SELECT id, action_kind, source_id, chat_id, state, created_at FROM send_intents
+      WHERE action_kind IN ('location', 'contact') AND source_id LIKE '%:share:%'
+      ORDER BY created_at DESC, id DESC LIMIT ?
+    `).all(bounded).map(readRow);
+    return rows.map((row) => {
+      const sourceId = readText(row, 'source_id');
+      const marker = sourceId.indexOf(':share:');
+      const tail = marker === -1 ? '' : sourceId.slice(marker + ':share:'.length);
+      return {
+        intentId: readText(row, 'id'),
+        kind: row.action_kind === 'contact' ? 'contact' as const : 'location' as const,
+        sourceId: tail.split(':')[0] ?? '',
+        chatId: readText(row, 'chat_id'),
+        state: readText(row, 'state'),
+        createdAt: readNumber(row, 'created_at'),
+      };
+    });
+  }
+
+  /**
+   * #622: atomically claims a pending share draft and creates its location/
+   * contact intent (source id = draft id) plus the accompanying text intent
+   * when the owner kept one. Mirrors approveDraft's claim semantics.
+   */
+  approveShareDraft(
+    draftId: string,
+    share: {
+      actionKind: 'location' | 'contact';
+      location?: LocationPayload;
+      contact?: ContactCardPayload;
+      summaryText: string;
+      accompanyingText?: string;
+    },
+    policyRevision: number, now = Date.now(), recipientBinding?: RecipientBinding,
+  ): { created: boolean; intent?: SendIntent; intents?: SendIntent[] } {
+    return this.atomic(() => {
+      const result = this.db.prepare('SELECT id, chat_id, incoming_message_id, status, expires_at FROM drafts WHERE id=?').get(draftId);
+      if (result === null) return { created: false };
+      const row = readRow(result);
+      const expiresAt = row.expires_at;
+      if (readText(row, 'status') === 'pending' && typeof expiresAt === 'number' && expiresAt <= now) {
+        this.db.prepare(`UPDATE drafts SET status='expired' WHERE id=? AND status='pending'`).run(draftId);
+        return { created: false };
+      }
+      const identity: SendIntentInput = {
+        sourceKind: 'draft', sourceId: draftId, sourceRevision: 1,
+        actionKind: share.actionKind, chatId: readText(row, 'chat_id'),
+        text: share.summaryText, replyToMessageId: readText(row, 'incoming_message_id'), policyRevision,
+        recipientBinding,
+        ...(share.location ? { location: share.location } : {}),
+        ...(share.contact ? { contact: share.contact } : {}),
+      };
+      if (readText(row, 'status') !== 'pending') {
+        return { created: false, intent: this.getBySource(identity) };
+      }
+      const updated = this.db.prepare(`
+        UPDATE drafts SET status='approved' WHERE id=? AND status='pending'
+      `).run(draftId);
+      if (updated.changes !== 1) return { created: false, intent: this.getBySource(identity) };
+      const accompanying = share.accompanyingText?.trim();
+      if (!accompanying) {
+        const intent = this.insertIntent(identity, now);
+        return { created: true, intent, intents: [intent] };
+      }
+      const batchId = randomUUID();
+      const shareIntent = this.insertIntent(identity, now, { batchId, batchOrdinal: 0 });
+      const textIntent = this.insertIntent({
+        sourceKind: 'draft', sourceId: `${draftId}:share-text`, sourceRevision: 1,
+        actionKind: 'text', chatId: identity.chatId, text: accompanying, policyRevision, recipientBinding,
+      }, now, { batchId, batchOrdinal: 1 });
+      return { created: true, intent: shareIntent, intents: [shareIntent, textIntent] };
+    });
+  }
+
   getBySource(input: Pick<SendIntentInput, 'sourceKind' | 'sourceId' | 'sourceRevision' | 'actionKind'>): SendIntent | undefined {
     const row = this.db.prepare(`
       SELECT * FROM send_intents WHERE source_kind=? AND source_id=? AND source_revision=? AND action_kind=? LIMIT 1

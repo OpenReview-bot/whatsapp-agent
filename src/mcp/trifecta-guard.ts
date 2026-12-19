@@ -138,6 +138,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_list_quick_replies': { tier: 'read' },
   'whatsapp_list_sales_catalog': { tier: 'read' },
   'whatsapp_list_sales_orders': { tier: 'read' },
+  'whatsapp_list_shareable_sources': { tier: 'read' },
   'whatsapp_list_tags': { tier: 'read' },
   'whatsapp_list_webhook_alerts': { tier: 'read' },
   'whatsapp_list_webhooks': { tier: 'read' },
@@ -176,6 +177,8 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_send_message': { tier: 'exfil' },
   'whatsapp_send_poll': { tier: 'exfil' },
   'whatsapp_send_reaction': { tier: 'mutate' },
+  'whatsapp_send_shareable_contact': { tier: 'exfil' },
+  'whatsapp_send_shareable_location': { tier: 'exfil' },
   'whatsapp_set_chat_mode': { tier: 'mutate' },
   'whatsapp_set_chat_style': { tier: 'mutate' },
   'whatsapp_set_conversation_status': { tier: 'mutate' },
@@ -284,7 +287,9 @@ const SEND_TOOLS = new Set([
   'whatsapp_chat_initiate',
   'whatsapp_send_poll',
   'whatsapp_send_location',
-  'whatsapp_send_contact'
+  'whatsapp_send_contact',
+  'whatsapp_send_shareable_location',
+  'whatsapp_send_shareable_contact'
 ]);
 
 function sendPayloadText(args: Record<string, unknown>): string {

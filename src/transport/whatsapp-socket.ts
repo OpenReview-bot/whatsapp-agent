@@ -26,8 +26,10 @@ import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
 import {
   buildBaileysContactsContent, buildBaileysLocationContent,
+  renderContactSummary, renderLocationSummary,
   type ContactCardPayload, type LocationPayload,
 } from '../domain/location-contact-message';
+import { parseBaileysShareable } from '../domain/shareable-sources';
 import { resolveDataPath } from '../domain/data-dir';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
@@ -1425,6 +1427,8 @@ export class WhatsAppSocketClient {
         logEvent('warn', 'whatsapp_media_capture_failed', { kind: type });
       }
     };
+    let inboundLocation: LocationPayload | undefined = undefined;
+    let inboundContacts: ContactCardPayload[] | undefined = undefined;
 
     if (message.conversation) {
       text = message.conversation;
@@ -1478,6 +1482,19 @@ export class WhatsAppSocketClient {
         ? `📄 ${message.documentMessage.caption}`
         : `📄 [ملف: ${message.documentMessage.fileName || 'مستند'}]`;
       await captureMedia(message.documentMessage.mimetype || 'application/octet-stream', message.documentMessage.fileName || 'document');
+    } else if (message.locationMessage || message.contactMessage || message.contactsArrayMessage) {
+      // #622: pins and cards parse into typed payloads with the outbound
+      // summary text; an invalid payload keeps a generic marker, never a drop.
+      const shareable = parseBaileysShareable(message);
+      if (shareable?.kind === 'location') {
+        type = 'location';
+        inboundLocation = shareable.location;
+        text = shareable.location ? renderLocationSummary(shareable.location) : '📍 [موقع]';
+      } else if (shareable?.kind === 'contact') {
+        type = 'contact';
+        inboundContacts = shareable.contacts;
+        text = shareable.contacts[0] ? renderContactSummary(shareable.contacts[0]) : '👤 [بطاقة تواصل]';
+      }
     }
 
     // Do NOT generate phantom bubbles for empty / unsupported messages
@@ -1490,7 +1507,10 @@ export class WhatsAppSocketClient {
       message.imageMessage?.contextInfo ||
       message.videoMessage?.contextInfo ||
       message.audioMessage?.contextInfo ||
-      message.documentMessage?.contextInfo;
+      message.documentMessage?.contextInfo ||
+      message.locationMessage?.contextInfo ||
+      message.contactMessage?.contextInfo ||
+      message.contactsArrayMessage?.contextInfo;
 
     const replyToId = contextInfo?.stanzaId || undefined;
     let quotedMessage: ChatMessage['quotedMessage'] = undefined;
@@ -1529,6 +1549,15 @@ export class WhatsAppSocketClient {
         } else if (qMsg.documentMessage) {
           quotedText = `📄 ${qMsg.documentMessage.fileName || 'مستند'}`;
           quotedType = 'document';
+        } else if (qMsg.locationMessage || qMsg.contactMessage || qMsg.contactsArrayMessage) {
+          const quotedShareable = parseBaileysShareable(qMsg);
+          if (quotedShareable?.kind === 'location') {
+            quotedText = quotedShareable.location ? renderLocationSummary(quotedShareable.location) : '📍 موقع';
+            quotedType = 'location';
+          } else if (quotedShareable?.kind === 'contact') {
+            quotedText = quotedShareable.contacts[0] ? renderContactSummary(quotedShareable.contacts[0]) : '👤 بطاقة تواصل';
+            quotedType = 'contact';
+          }
         }
       }
 
@@ -1558,6 +1587,9 @@ export class WhatsAppSocketClient {
       quotedMessage,
       ...(mentionsMe ? { mentionsMe } : {}),
       ...(quotesMe ? { quotesMe } : {}),
+      ...(inboundLocation ? { location: inboundLocation } : {}),
+      ...(inboundContacts?.[0] ? { contact: inboundContacts[0] } : {}),
+      ...(inboundContacts && inboundContacts.length > 1 ? { sharedContacts: inboundContacts } : {}),
       status: isFromMe ? (mapWhatsAppMessageStatus(raw.status) ?? 'sent') : 'delivered'
     };
     if (chatId.endsWith('@lid')) {
