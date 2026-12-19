@@ -176,6 +176,8 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
   const [timeZoneInput, setTimeZoneInput] = useState('');
   const [messageLocale, setMessageLocale] = useState<ExecutiveMessageLocale>('ar-EG');
   const [notifyPolicy, setNotifyPolicy] = useState<NotifyPolicy>('important');
+  // #305: auto-accept for low-criticality completion claims; 'off' keeps every claim waiting.
+  const [claimAutoAccept, setClaimAutoAccept] = useState<'off' | '24' | '48' | '72' | '168'>('off');
   const [templateInputs, setTemplateInputs] = useState<Record<ExecutiveTemplateKey, string>>(
     { nudge1: '', nudge2: '', nudge3: '', escalation: '' }
   );
@@ -294,6 +296,10 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     // #268: message language and the owner's rewritten nudges.
     if ((!patch || 'messageLocale' in patch) && isMessageLocale(data.messageLocale)) setMessageLocale(data.messageLocale);
     if ((!patch || 'notifyPolicy' in patch) && isNotifyPolicy(data.notifyPolicy)) setNotifyPolicy(data.notifyPolicy);
+    if (!patch || 'claimAutoAcceptHours' in patch) {
+      const hours = data.claimAutoAcceptHours;
+      setClaimAutoAccept(hours === 24 ? '24' : hours === 48 ? '48' : hours === 72 ? '72' : hours === 168 ? '168' : 'off');
+    }
     if (!patch || 'messageTemplates' in patch) {
       const stored = isRecord(data.messageTemplates) ? data.messageTemplates : {};
       setTemplateInputs({
@@ -370,7 +376,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
   const handleMessagesSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!templatesValid) return;
-    void persistSettings({ messageLocale, messageTemplates: templateInputs, notifyPolicy });
+    void persistSettings({ messageLocale, messageTemplates: templateInputs, notifyPolicy, claimAutoAcceptHours: claimAutoAccept === 'off' ? null : Number(claimAutoAccept) });
   };
   const templateLabels: Record<ExecutiveTemplateKey, string> = {
     nudge1: tr('التذكير الأول', 'First reminder'),
@@ -680,6 +686,17 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
           <select value={notifyPolicy} onChange={(e) => { if (isNotifyPolicy(e.target.value)) setNotifyPolicy(e.target.value); }} disabled={saving} className="min-h-10 w-full max-w-xl rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm">
             {NOTIFY_POLICIES.map((policy) => <option key={policy} value={policy}>{notifyPolicyLabels[policy]}</option>)}
           </select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span>{tr('قبول تلقائي لإنجاز المهام منخفضة الأهمية بدون مراجعة', 'Auto-accept low-criticality completions without review')}</span>
+          <select value={claimAutoAccept} onChange={(e) => { const value = e.target.value; if (value === 'off' || value === '24' || value === '48' || value === '72' || value === '168') setClaimAutoAccept(value); }} disabled={saving} className="min-h-10 w-full max-w-xl rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm">
+            <option value="off">{tr('مقفل: كل إنجاز يستنى مراجعتك', 'Off: every completion waits for your review')}</option>
+            <option value="24">{tr('بعد 24 ساعة بدون اعتراض', 'After 24 hours without objection')}</option>
+            <option value="48">{tr('بعد 48 ساعة بدون اعتراض', 'After 48 hours without objection')}</option>
+            <option value="72">{tr('بعد 72 ساعة بدون اعتراض', 'After 72 hours without objection')}</option>
+            <option value="168">{tr('بعد أسبوع بدون اعتراض', 'After a week without objection')}</option>
+          </select>
+          <span className="text-[var(--wa-text-muted)]">{tr('المهام العادية والمهمة تستنى مراجعتك دايماً، والملخص بيعلّم اللي اتقبل بدون مراجعة.', 'Normal and high-criticality tasks always wait for your review, and the digest marks anything accepted without review.')}</span>
         </label>
         {TEMPLATE_KEYS.map((key) => (
           <label key={key} className="flex flex-col gap-1 text-sm">

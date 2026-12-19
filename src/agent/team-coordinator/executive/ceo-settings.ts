@@ -59,7 +59,49 @@ export interface CeoExecutiveSettings {
    * turning it off restores the older behaviour of escalating straight away.
    */
   mediationAskPeer: boolean;
+  /**
+   * #305: hours a low-criticality completion claim may wait before it is accepted without review.
+   * Null (the default, settled 2026-12-12) keeps auto-accept off: every "done" waits for the verifier.
+   */
+  claimAutoAcceptHours: number | null;
+  /** #305: hours an unanswered claim waits before the verifier is reminded. */
+  claimStaleRemindHours: number;
+  /** #305: hours before the reminder escalates. */
+  claimStaleEscalateHours: number;
+  /** #305: hours before an unanswered claim parks back into follow-up. */
+  claimStaleParkHours: number;
   updatedAt: number;
+}
+
+/** #305: the longest auto-accept wait an owner can set (30 days). */
+export const MAX_CLAIM_AUTO_ACCEPT_HOURS = 30 * 24;
+/** #305: the longest stale-claim threshold an owner can set (90 days). */
+export const MAX_CLAIM_STALE_HOURS = 90 * 24;
+const isClaimAutoAcceptHours = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_CLAIM_AUTO_ACCEPT_HOURS;
+const isClaimStaleHours = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_CLAIM_STALE_HOURS;
+
+/** #305: one completion claim's audit record; the thread keeps only the live reference. */
+export interface CompletionClaimRecord {
+  ref: string;
+  threadId: string;
+  chatId: string;
+  taskKey: string;
+  messageId: string;
+  /** Privacy-filtered at record time: kinds only, links only under the owner's "all" policy. */
+  evidence: { files: string[]; links: string[]; messagesSinceStart: number };
+  contractRevision: number | null;
+  criticality: 'low' | 'normal' | 'high';
+  claimedAt: number;
+  decision: 'pending' | 'approved' | 'rejected' | 'auto_accepted' | 'superseded' | 'expired_parked';
+  verifiedBy: string | null;
+  verifiedAt: number | null;
+  reason: string | null;
+  staleStage: 'none' | 'reminded' | 'escalated' | 'parked';
+  staleStageAt: number | null;
+  /** The earlier claim this one finishes, when a partial report withdrew it. */
+  remainderOfRef: string | null;
 }
 
 /** #306: the stored outcome of one employee reply; it never holds the reply's text. */
@@ -548,6 +590,10 @@ export class CeoExecutiveSettingsStore {
       { version: 16, name: 'mediation_ask_peer', up: (db) => {
         addColumnIfMissing(db, 'ceo_executive_settings', 'mediation_ask_peer', 'mediation_ask_peer INTEGER NOT NULL DEFAULT 1');
       } },
+      // #305 remainder: the completion_claims audit table and the owner's auto-accept / stale-claim
+      // settings. Auto-accept stays off (NULL) until the owner sets it; a claim already waiting
+      // when this lands gets its audit row from the thread's live reference.
+      { version: 17, name: 'completion_claims_audit', up: (db) => this.addCompletionClaimsAudit(db) },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
     this.reminders = new CeoReminderStore(this.db);
@@ -619,6 +665,47 @@ export class CeoExecutiveSettingsStore {
     if (table.length === 0) return;
     addColumnIfMissing(db, 'team_conflicts', 'brief_json', 'brief_json TEXT');
     addColumnIfMissing(db, 'team_conflicts', 'brief_stage', 'brief_stage TEXT');
+  }
+
+  /** #305 remainder: the claim audit table, its settings, and a backfill for claims already waiting. */
+  private addCompletionClaimsAudit(db: Database): void {
+    addColumnIfMissing(db, 'ceo_executive_settings', 'claim_auto_accept_hours', 'claim_auto_accept_hours INTEGER');
+    addColumnIfMissing(db, 'ceo_executive_settings', 'claim_stale_remind_hours', 'claim_stale_remind_hours INTEGER NOT NULL DEFAULT 24');
+    addColumnIfMissing(db, 'ceo_executive_settings', 'claim_stale_escalate_hours', 'claim_stale_escalate_hours INTEGER NOT NULL DEFAULT 72');
+    addColumnIfMissing(db, 'ceo_executive_settings', 'claim_stale_park_hours', 'claim_stale_park_hours INTEGER NOT NULL DEFAULT 168');
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS ceo_completion_claims (
+        ref TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        task_key TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        evidence_json TEXT NOT NULL DEFAULT '{"files":[],"links":[],"messagesSinceStart":0}',
+        contract_revision INTEGER,
+        criticality TEXT NOT NULL DEFAULT 'normal' CHECK (criticality IN ('low', 'normal', 'high')),
+        claimed_at INTEGER NOT NULL,
+        decision TEXT NOT NULL DEFAULT 'pending' CHECK (decision IN ('pending', 'approved', 'rejected', 'auto_accepted', 'superseded', 'expired_parked')),
+        verified_by TEXT,
+        verified_at INTEGER,
+        reason TEXT,
+        stale_stage TEXT NOT NULL DEFAULT 'none' CHECK (stale_stage IN ('none', 'reminded', 'escalated', 'parked')),
+        stale_stage_at INTEGER,
+        remainder_of_ref TEXT,
+        superseded_by_progress INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS idx_ceo_completion_claims_thread ON ceo_completion_claims(thread_id, claimed_at);
+      CREATE INDEX IF NOT EXISTS idx_ceo_completion_claims_open ON ceo_completion_claims(decision, claimed_at) WHERE decision = 'pending';
+    `);
+    const threadsTable = db.query<{ name: string }, []>('PRAGMA table_info(ceo_followup_threads)').all();
+    if (threadsTable.length === 0) return;
+    db.exec(`
+      INSERT OR IGNORE INTO ceo_completion_claims (ref, thread_id, chat_id, task_key, message_id, contract_revision, criticality, claimed_at)
+      SELECT completion_claim_ref, id, chat_id, task_key, 'legacy', completion_claim_revision,
+             CASE WHEN contract_criticality IN ('low', 'high') THEN contract_criticality ELSE 'normal' END,
+             updated_at
+      FROM ceo_followup_threads
+      WHERE completion_claim_ref IS NOT NULL AND state = 'awaiting_verification' AND status = 'active';
+    `);
   }
 
   /** #289: every due nudge records the one decision taken, so the CEO can see why one never arrived. */
@@ -852,7 +939,8 @@ export class CeoExecutiveSettingsStore {
         `SELECT ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
                 nudge_intervals_json, digest_times_json, last_digest_slot, last_digest_at, time_zone,
                 message_locale, message_templates_json, notify_policy, mediation_min_wait_minutes,
-                mediation_ask_peer, updated_at
+                mediation_ask_peer, claim_auto_accept_hours, claim_stale_remind_hours,
+                claim_stale_escalate_hours, claim_stale_park_hours, updated_at
          FROM ceo_executive_settings WHERE id = 1`
       )
       .get();
@@ -873,6 +961,10 @@ export class CeoExecutiveSettingsStore {
         notifyPolicy: DEFAULT_NOTIFY_POLICY,
         mediationMinWaitMinutes: 0,
         mediationAskPeer: true,
+        claimAutoAcceptHours: null,
+        claimStaleRemindHours: 24,
+        claimStaleEscalateHours: 72,
+        claimStaleParkHours: 168,
         updatedAt: 0,
       };
     }
@@ -892,6 +984,11 @@ export class CeoExecutiveSettingsStore {
       notifyPolicy: isNotifyPolicy(row.notify_policy) ? row.notify_policy : DEFAULT_NOTIFY_POLICY,
       mediationMinWaitMinutes: isMinWait(row.mediation_min_wait_minutes) ? row.mediation_min_wait_minutes : 0,
       mediationAskPeer: row.mediation_ask_peer !== 0,
+      // #305: an unreadable stored auto-accept value fails closed to off, never to a guess.
+      claimAutoAcceptHours: isClaimAutoAcceptHours(row.claim_auto_accept_hours) ? row.claim_auto_accept_hours : null,
+      claimStaleRemindHours: isClaimStaleHours(row.claim_stale_remind_hours) ? row.claim_stale_remind_hours : 24,
+      claimStaleEscalateHours: isClaimStaleHours(row.claim_stale_escalate_hours) ? row.claim_stale_escalate_hours : 72,
+      claimStaleParkHours: isClaimStaleHours(row.claim_stale_park_hours) ? row.claim_stale_park_hours : 168,
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
     };
   }
@@ -912,6 +1009,10 @@ export class CeoExecutiveSettingsStore {
     notifyPolicy?: string;
     mediationMinWaitMinutes?: number;
     mediationAskPeer?: boolean;
+    claimAutoAcceptHours?: number | null;
+    claimStaleRemindHours?: number;
+    claimStaleEscalateHours?: number;
+    claimStaleParkHours?: number;
   }, now = Date.now()): CeoExecutiveSettings {
     const current = this.getSettings();
     let nextPhone = current.ceoPhone;
@@ -972,6 +1073,21 @@ export class CeoExecutiveSettingsStore {
     }
     let nextTemplates = current.messageTemplates;
     const nextAskPeer = input.mediationAskPeer ?? current.mediationAskPeer;
+    // #305: auto-accept is opt-in hours or off; the stale ladder must ascend or a rung is unreachable.
+    let nextAutoAcceptHours = current.claimAutoAcceptHours;
+    if (input.claimAutoAcceptHours !== undefined) {
+      if (input.claimAutoAcceptHours !== null && !isClaimAutoAcceptHours(input.claimAutoAcceptHours)) {
+        throw new Error(`Invalid claim auto-accept hours (expected whole hours from 1 to ${MAX_CLAIM_AUTO_ACCEPT_HOURS}, or null for off)`);
+      }
+      nextAutoAcceptHours = input.claimAutoAcceptHours;
+    }
+    const nextStaleRemind = input.claimStaleRemindHours ?? current.claimStaleRemindHours;
+    const nextStaleEscalate = input.claimStaleEscalateHours ?? current.claimStaleEscalateHours;
+    const nextStalePark = input.claimStaleParkHours ?? current.claimStaleParkHours;
+    if (!isClaimStaleHours(nextStaleRemind) || !isClaimStaleHours(nextStaleEscalate) || !isClaimStaleHours(nextStalePark) ||
+        !(nextStaleRemind < nextStaleEscalate && nextStaleEscalate < nextStalePark)) {
+      throw new Error(`Invalid claim stale thresholds (expected ascending whole hours from 1 to ${MAX_CLAIM_STALE_HOURS}: remind < escalate < park)`);
+    }
     if (input.messageTemplates !== undefined) {
       const checked = validateTemplateOverrides(input.messageTemplates);
       if (!checked.ok) throw new Error(checked.error);
@@ -984,9 +1100,10 @@ export class CeoExecutiveSettingsStore {
           id, ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
           nudge_intervals_json, digest_times_json, last_digest_slot, last_digest_at, time_zone,
           message_locale, message_templates_json, notify_policy, mediation_min_wait_minutes,
-          mediation_ask_peer, updated_at
+          mediation_ask_peer, claim_auto_accept_hours, claim_stale_remind_hours,
+          claim_stale_escalate_hours, claim_stale_park_hours, updated_at
         )
-        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           ceo_phone = excluded.ceo_phone,
           execution_mode = excluded.execution_mode,
@@ -1003,6 +1120,10 @@ export class CeoExecutiveSettingsStore {
           notify_policy = excluded.notify_policy,
           mediation_min_wait_minutes = excluded.mediation_min_wait_minutes,
           mediation_ask_peer = excluded.mediation_ask_peer,
+          claim_auto_accept_hours = excluded.claim_auto_accept_hours,
+          claim_stale_remind_hours = excluded.claim_stale_remind_hours,
+          claim_stale_escalate_hours = excluded.claim_stale_escalate_hours,
+          claim_stale_park_hours = excluded.claim_stale_park_hours,
           updated_at = excluded.updated_at
       `)
       .run(
@@ -1021,6 +1142,10 @@ export class CeoExecutiveSettingsStore {
         nextNotifyPolicy,
         nextMinWait,
         nextAskPeer ? 1 : 0,
+        nextAutoAcceptHours,
+        nextStaleRemind,
+        nextStaleEscalate,
+        nextStalePark,
         now
       );
     return this.getSettings();
@@ -1291,7 +1416,7 @@ export class CeoExecutiveSettingsStore {
     return this.createFollowUpTask(input, now);
   }
 
-  settleCompletionClaim(input: { ref: string; ceoChatId: string; sender: string; approve: boolean }, now: number): CompletionSettlement {
+  settleCompletionClaim(input: { ref: string; ceoChatId: string; sender: string; approve: boolean; reason?: string | null }, now: number): CompletionSettlement {
     let outcome: CompletionSettlement = { kind: 'unmatched' };
     this.db.transaction(() => {
       if (!/^\d+(?::\d+)?@s\.whatsapp\.net$/.test(input.sender) ||
@@ -1315,11 +1440,193 @@ export class CeoExecutiveSettingsStore {
       }
       const firstInterval = firstIntervalMinutes(this.getSettings(), thread.contract) * 60_000;
       const settled = this.updateFollowUpThreadState(thread.id, input.approve
-        ? { status: 'completed', state: 'completed', nextNudgeAt: null, etaAt: null }
-        : { state: 'replied', nextNudgeAt: now + firstInterval }, now);
-      if (settled) outcome = { kind: 'settled', thread: settled };
+        ? { status: 'completed', state: 'completed', nextNudgeAt: null, etaAt: null, completionSettled: true }
+        : { state: 'replied', nextNudgeAt: now + firstInterval, completionSettled: true }, now);
+      if (settled) {
+        // #305: the decision lands on the claim's audit row in the same transaction as the state.
+        this.decideCompletionClaimAudit(input.ref, input.approve ? 'approved' : 'rejected', input.sender, now, input.reason ?? null);
+        outcome = { kind: 'settled', thread: settled };
+      }
     }).immediate();
     return outcome;
+  }
+
+  /** #305: opens the audit row for a claim; a claim that finishes a withdrawn partial links it. */
+  recordCompletionClaim(input: {
+    ref: string; threadId: string; chatId: string; taskKey: string; messageId: string;
+    evidence: { files: string[]; links: string[]; messagesSinceStart: number };
+    contractRevision: number | null; criticality: 'low' | 'normal' | 'high'; remainderOfRef?: string | null;
+  }, now: number): void {
+    const remainderOfRef = input.remainderOfRef !== undefined ? input.remainderOfRef : (() => {
+      const prior = this.db.query(
+        `SELECT ref FROM ceo_completion_claims
+         WHERE thread_id = ? AND decision = 'superseded' AND superseded_by_progress = 1
+         ORDER BY claimed_at DESC LIMIT 1`
+      ).get(input.threadId);
+      return isRecord(prior) && typeof prior.ref === 'string' ? prior.ref : null;
+    })();
+    this.db.prepare(`
+      INSERT OR IGNORE INTO ceo_completion_claims
+        (ref, thread_id, chat_id, task_key, message_id, evidence_json, contract_revision, criticality, claimed_at, remainder_of_ref)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      input.ref, input.threadId, input.chatId, input.taskKey, input.messageId,
+      JSON.stringify(input.evidence), input.contractRevision, input.criticality, now, remainderOfRef
+    );
+  }
+
+  getCompletionClaim(ref: string): CompletionClaimRecord | null {
+    const row = this.db.query('SELECT * FROM ceo_completion_claims WHERE ref = ?').get(ref);
+    return this.mapCompletionClaimRow(row);
+  }
+
+  listCompletionClaims(threadId: string): CompletionClaimRecord[] {
+    return this.db.query('SELECT * FROM ceo_completion_claims WHERE thread_id = ? ORDER BY claimed_at ASC, ref ASC')
+      .all(threadId)
+      .flatMap((row) => {
+        const mapped = this.mapCompletionClaimRow(row);
+        return mapped ? [mapped] : [];
+      });
+  }
+
+  /** #305: claims still waiting on a verifier whose thread is still awaiting verification. */
+  listOpenCompletionClaims(): CompletionClaimRecord[] {
+    return this.db.query(`
+      SELECT c.* FROM ceo_completion_claims c
+      JOIN ceo_followup_threads t ON t.id = c.thread_id
+      WHERE c.decision = 'pending' AND t.status = 'active' AND t.state = 'awaiting_verification'
+        AND t.completion_claim_ref = c.ref
+      ORDER BY c.claimed_at ASC
+    `).all().flatMap((row) => {
+      const mapped = this.mapCompletionClaimRow(row);
+      return mapped ? [mapped] : [];
+    });
+  }
+
+  /** The newest claim decision for a thread, for digest marking; null when no claim was ever made. */
+  completionDecisionForThread(threadId: string): CompletionClaimRecord | null {
+    const row = this.db.query('SELECT * FROM ceo_completion_claims WHERE thread_id = ? ORDER BY claimed_at DESC, ref DESC LIMIT 1').get(threadId);
+    return this.mapCompletionClaimRow(row);
+  }
+
+  /** #305: records a stale-ladder rung once; a decided claim never advances. */
+  advanceCompletionClaimStale(ref: string, stage: 'reminded' | 'escalated' | 'parked', now: number): void {
+    this.db.prepare(`UPDATE ceo_completion_claims SET stale_stage = ?, stale_stage_at = ? WHERE ref = ? AND decision = 'pending'`)
+      .run(stage, now, ref);
+  }
+
+  /**
+   * #305: settles a claim without review under the owner's auto-accept setting. The same revision
+   * fence as a manual approval applies, and only an explicitly low-criticality claim can settle.
+   */
+  autoAcceptCompletionClaim(ref: string, now: number): CompletionSettlement {
+    let outcome: CompletionSettlement = { kind: 'unmatched' };
+    this.db.transaction(() => {
+      const settings = this.getSettings();
+      if (settings.claimAutoAcceptHours === null) return;
+      const claim = this.getCompletionClaim(ref);
+      if (!claim || claim.decision !== 'pending' || claim.criticality !== 'low') return;
+      if (now - claim.claimedAt < settings.claimAutoAcceptHours * 3_600_000) return;
+      const thread = this.getFollowUpThread(claim.threadId);
+      if (!thread || thread.status !== 'active' || thread.state !== 'awaiting_verification' || thread.completionClaimRef !== ref) return;
+      const row = this.db.query('SELECT * FROM ceo_followup_threads WHERE id = ?').get(thread.id);
+      if (!isRecord(row)) return;
+      const currentRevision = readVerifiedContractRevision(row);
+      const unreadableContract = currentRevision === null && hasPersistedContract(row);
+      if (unreadableContract || claim.contractRevision !== currentRevision) {
+        outcome = { kind: 'stale', thread, claimedRevision: claim.contractRevision, currentRevision };
+        return;
+      }
+      const settled = this.updateFollowUpThreadState(thread.id, { status: 'completed', state: 'completed', nextNudgeAt: null, etaAt: null, completionSettled: true }, now);
+      if (settled) {
+        this.decideCompletionClaimAudit(ref, 'auto_accepted', 'auto_accept', now, null);
+        outcome = { kind: 'settled', thread: settled };
+      }
+    }).immediate();
+    return outcome;
+  }
+
+  /**
+   * #305: the ladder's last rung. The claim expires unreviewed, the task returns to follow-up with
+   * a fresh look scheduled, and nothing is accepted — the safe parked state is never silent.
+   */
+  parkCompletionClaim(ref: string, now: number): CompletionSettlement {
+    let outcome: CompletionSettlement = { kind: 'unmatched' };
+    this.db.transaction(() => {
+      const claim = this.getCompletionClaim(ref);
+      if (!claim || claim.decision !== 'pending') return;
+      const thread = this.getFollowUpThread(claim.threadId);
+      if (!thread || thread.status !== 'active' || thread.state !== 'awaiting_verification' || thread.completionClaimRef !== ref) return;
+      const firstInterval = firstIntervalMinutes(this.getSettings(), thread.contract) * 60_000;
+      const settled = this.updateFollowUpThreadState(thread.id, { state: 'replied', nextNudgeAt: now + firstInterval, completionSettled: true }, now);
+      if (settled) {
+        this.db.prepare(`UPDATE ceo_completion_claims SET decision = 'expired_parked', stale_stage = 'parked', stale_stage_at = ? WHERE ref = ? AND decision = 'pending'`)
+          .run(now, ref);
+        outcome = { kind: 'settled', thread: settled };
+      }
+    }).immediate();
+    return outcome;
+  }
+
+  /** #305: a completion the owner records directly still leaves its audit row. */
+  recordManualCompletion(threadId: string, now: number): void {
+    const thread = this.getFollowUpThread(threadId);
+    if (!thread) return;
+    this.db.prepare(`
+      INSERT OR IGNORE INTO ceo_completion_claims
+        (ref, thread_id, chat_id, task_key, message_id, contract_revision, criticality, claimed_at, decision, verified_by, verified_at)
+      VALUES (?, ?, ?, ?, 'manual', ?, ?, ?, 'approved', 'owner', ?)
+    `).run(
+      crypto.randomUUID(), thread.id, thread.chatId, thread.taskKey,
+      thread.contract?.revision ?? null, thread.contract?.criticality ?? 'normal', now, now
+    );
+  }
+
+  private decideCompletionClaimAudit(
+    ref: string, decision: 'approved' | 'rejected' | 'auto_accepted', verifiedBy: string, now: number, reason: string | null
+  ): void {
+    this.db.prepare(`UPDATE ceo_completion_claims SET decision = ?, verified_by = ?, verified_at = ?, reason = ? WHERE ref = ? AND decision = 'pending'`)
+      .run(decision, verifiedBy, now, reason, ref);
+  }
+
+  private mapCompletionClaimRow(row: unknown): CompletionClaimRecord | null {
+    if (!isRecord(row) || typeof row.ref !== 'string' || typeof row.thread_id !== 'string') return null;
+    const decision: CompletionClaimRecord['decision'] =
+      row.decision === 'approved' || row.decision === 'rejected' || row.decision === 'auto_accepted' ||
+      row.decision === 'superseded' || row.decision === 'expired_parked' ? row.decision : 'pending';
+    const staleStage: CompletionClaimRecord['staleStage'] =
+      row.stale_stage === 'reminded' || row.stale_stage === 'escalated' || row.stale_stage === 'parked' ? row.stale_stage : 'none';
+    let evidence: CompletionClaimRecord['evidence'] = { files: [], links: [], messagesSinceStart: 0 };
+    if (typeof row.evidence_json === 'string') {
+      try {
+        const parsed: unknown = JSON.parse(row.evidence_json);
+        if (isRecord(parsed)) {
+          evidence = {
+            files: Array.isArray(parsed.files) ? parsed.files.filter((f): f is string => typeof f === 'string') : [],
+            links: Array.isArray(parsed.links) ? parsed.links.filter((l): l is string => typeof l === 'string') : [],
+            messagesSinceStart: typeof parsed.messagesSinceStart === 'number' ? parsed.messagesSinceStart : 0,
+          };
+        }
+      } catch { /* a claim with unreadable evidence still audits its decision */ }
+    }
+    return {
+      ref: row.ref,
+      threadId: row.thread_id,
+      chatId: typeof row.chat_id === 'string' ? row.chat_id : '',
+      taskKey: typeof row.task_key === 'string' ? row.task_key : '',
+      messageId: typeof row.message_id === 'string' ? row.message_id : '',
+      evidence,
+      contractRevision: typeof row.contract_revision === 'number' ? row.contract_revision : null,
+      criticality: row.criticality === 'low' || row.criticality === 'high' ? row.criticality : 'normal',
+      claimedAt: typeof row.claimed_at === 'number' ? row.claimed_at : 0,
+      decision,
+      verifiedBy: typeof row.verified_by === 'string' ? row.verified_by : null,
+      verifiedAt: typeof row.verified_at === 'number' ? row.verified_at : null,
+      reason: typeof row.reason === 'string' ? row.reason : null,
+      staleStage,
+      staleStageAt: typeof row.stale_stage_at === 'number' ? row.stale_stage_at : null,
+      remainderOfRef: typeof row.remainder_of_ref === 'string' ? row.remainder_of_ref : null,
+    };
   }
 
   updateFollowUpThreadState(idOrChatId: string, patch: {
@@ -1335,6 +1642,12 @@ export class CeoExecutiveSettingsStore {
     completionClaimRef?: string | null;
     completionClaimRevision?: number | null;
     completionSource?: Omit<ReplyRoutingRecord, 'createdAt' | 'messagedCeo'>;
+    /** #305: privacy-filtered evidence recorded on the claim's audit row. */
+    completionEvidence?: { files: string[]; links: string[]; messagesSinceStart: number };
+    /** #305: the open claim is being withdrawn because the employee reported partial progress. */
+    completionSupersededByProgress?: boolean;
+    /** #305: this transition settles the claim; the caller stamps its decision in the same transaction. */
+    completionSettled?: boolean;
     checkInSentAt?: number | null;
     missedCommitments?: number;
     deliveryFailureCount?: number;
@@ -1404,6 +1717,25 @@ export class CeoExecutiveSettingsStore {
         lastEmployeeReplyAt, checkInSentAt, missedCommitments, deliveryFailureCount, lastDeliveryError,
         completedAt, ceoAckAt, completionClaimRef, completionClaimRevision, now, existing.id
       );
+      // #305: the claim audit moves with the thread state in this transaction. A replaced or
+      // withdrawn open claim is superseded, never erased; a new claim opens its audit row.
+      const priorRef = existing.completionClaimRef ?? null;
+      if (priorRef !== null && priorRef !== completionClaimRef && !patch.completionSettled) {
+        this.db.prepare(`UPDATE ceo_completion_claims SET decision = 'superseded', superseded_by_progress = ? WHERE ref = ? AND decision = 'pending'`)
+          .run(patch.completionSupersededByProgress ? 1 : 0, priorRef);
+      }
+      if (completionClaimRef !== null && completionClaimRef !== priorRef && patch.completionSource) {
+        this.recordCompletionClaim({
+          ref: completionClaimRef,
+          threadId: existing.id,
+          chatId: existing.chatId,
+          taskKey: existing.taskKey,
+          messageId: patch.completionSource.messageId,
+          evidence: patch.completionEvidence ?? { files: [], links: [], messagesSinceStart: 0 },
+          contractRevision: completionClaimRevision,
+          criticality: existing.contract?.criticality ?? 'normal',
+        }, now);
+      }
       applied = true;
       if (status === 'completed' && existing.status !== 'completed' && existing.nextNudgeAt !== null) {
         this.recordFollowUpDisposition({
