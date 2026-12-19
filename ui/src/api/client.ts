@@ -1,5 +1,5 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
-import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
+import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, MessageContextResult, MessageSearchPage, MessageSearchQuery, VoiceProfile } from './types';
 import type { CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
@@ -703,6 +703,36 @@ export const api = {
   async getMessages(chatId: string, options?: { signal?: AbortSignal }): Promise<{ messages: ChatMessage[] }> {
     const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/messages`, { signal: options?.signal });
     return handleResponse(res, 'Failed to fetch messages', responseContracts.chatMessages);
+  },
+
+  /** #578: cross-chat message search. Read-only; never marks chats read. */
+  async searchMessages(query: MessageSearchQuery, options?: { signal?: AbortSignal }): Promise<MessageSearchPage> {
+    const qs = new URLSearchParams();
+    if (query.q) qs.set('q', query.q);
+    if (query.matchMode) qs.set('matchMode', query.matchMode);
+    if (query.chatId) qs.set('chatId', query.chatId);
+    if (query.senderJid) qs.set('senderJid', query.senderJid);
+    if (query.senderPhone) qs.set('senderPhone', query.senderPhone);
+    if (query.after !== undefined) qs.set('after', String(query.after));
+    if (query.before !== undefined) qs.set('before', String(query.before));
+    if (query.direction) qs.set('direction', query.direction);
+    if (query.type) qs.set('type', query.type);
+    if (query.hasMedia !== undefined) qs.set('hasMedia', query.hasMedia ? '1' : '0');
+    if (query.limit !== undefined) qs.set('limit', String(query.limit));
+    if (query.cursor) qs.set('cursor', query.cursor);
+    const res = await fetch(`${BASE_URL}/messages/search?${qs.toString()}`, { signal: options?.signal, cache: 'no-store' });
+    return handleResponse(res, 'Failed to search messages', responseContracts.messageSearch);
+  },
+
+  /** #578: the messages surrounding one message, by id alone. */
+  async getMessageContext(messageId: string, options?: { chatId?: string; before?: number; after?: number; signal?: AbortSignal }): Promise<MessageContextResult> {
+    const qs = new URLSearchParams();
+    if (options?.chatId) qs.set('chatId', options.chatId);
+    if (options?.before !== undefined) qs.set('before', String(options.before));
+    if (options?.after !== undefined) qs.set('after', String(options.after));
+    const suffix = qs.toString();
+    const res = await fetch(`${BASE_URL}/messages/${encodeURIComponent(messageId)}/context${suffix ? `?${suffix}` : ''}`, { signal: options?.signal, cache: 'no-store' });
+    return handleResponse(res, 'Failed to fetch message context', responseContracts.messageContext);
   },
 
   async listCalls(limit = 10): Promise<{ calls: CallRecord[]; total: number; limit: number; offset: number }> {

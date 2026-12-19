@@ -1,4 +1,4 @@
-import type { InteractivePayload } from './types';
+import type { InteractivePayload, MessageSearchHit } from './types';
 import { isNativeChoiceReceipt } from '../../../src/domain/interactive-message';
 
 export type ResponseContract<T> = (value: unknown) => value is T;
@@ -197,6 +197,26 @@ const chatMessage = fields({
   lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
   interactive: optional(interactivePayload), interactiveSelection: optional(interactiveSelection),
   nativeChoice: optional(isNativeChoiceReceipt), ruleTrace: optional(ruleTrace),
+});
+
+// #578: search hits nest a context window of hits, so the contract is recursive.
+const messageSearchHit: ResponseContract<MessageSearchHit> = fields({
+  messageId: string, id: string, chatId: string, chatName: optionalString,
+  senderJid: string, sender: string, from: string, senderName: string,
+  nameSource: oneOf('owner', 'dossier', 'chat', 'push_name', 'phone', 'jid'),
+  provenance: fields({ origin: oneOf('customer', 'owner', 'agent', 'system'), chatId: string, messageId: string }),
+  timestamp: string, timestampMs: number, isFromMe: boolean,
+  type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call'),
+  text: string, transcription: optionalString, mediaAvailable: boolean,
+  media: optional(fields({ kind: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call'), messageId: string, chatId: string })),
+  quotedMessageId: optionalString, reactions: optional(strings),
+  status: optional(oneOf('pending', 'sent', 'delivered', 'read')),
+  edited: boolean, deleted: boolean, historical: boolean,
+  isAnchor: optional((value): value is true => value === true),
+  context: optional(fields({
+    messages: array((value): value is MessageSearchHit => messageSearchHit(value)),
+    hasMoreBefore: boolean, hasMoreAfter: boolean,
+  })),
 });
 
 const chatSummary = fields({
@@ -484,6 +504,20 @@ export const responseContracts = {
     })),
   }),
   chatMessages: fields({ messages: array(chatMessage) }),
+  messageSearch: fields({
+    hits: array(messageSearchHit),
+    nextCursor: nullable(string),
+    hasMore: boolean,
+    limit: number,
+    queryTokens: array(string),
+    index: oneOf('fts5'),
+  }),
+  messageContext: fields({
+    anchor: messageSearchHit,
+    messages: array(messageSearchHit),
+    hasMoreBefore: boolean,
+    hasMoreAfter: boolean,
+  }),
   sendInteractive,
   sendMessage: fields({ success: boolean, message: optional(chatMessage), state: string, intentId: string }),
   sendIntent: fields({ success: boolean, state: string, intentId: string }),

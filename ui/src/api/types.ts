@@ -64,6 +64,67 @@ export interface ChatMessage {
   ruleTrace?: DecisionRuleTrace;
 }
 
+/** #578: one cross-chat search hit, shaped by the server search core. */
+export interface MessageSearchHit {
+  messageId: string;
+  id: string;
+  chatId: string;
+  chatName?: string;
+  senderJid: string;
+  sender: string;
+  from: string;
+  senderName: string;
+  nameSource: 'owner' | 'dossier' | 'chat' | 'push_name' | 'phone' | 'jid';
+  provenance: { origin: 'customer' | 'owner' | 'agent' | 'system'; chatId: string; messageId: string };
+  timestamp: string;
+  timestampMs: number;
+  isFromMe: boolean;
+  type: ChatMessage['type'];
+  text: string;
+  transcription?: string;
+  mediaAvailable: boolean;
+  media?: { kind: ChatMessage['type']; messageId: string; chatId: string };
+  quotedMessageId?: string;
+  reactions?: string[];
+  status?: ChatMessage['status'];
+  edited: boolean;
+  deleted: boolean;
+  historical: boolean;
+  isAnchor?: true;
+  context?: { messages: MessageSearchHit[]; hasMoreBefore: boolean; hasMoreAfter: boolean };
+}
+
+export interface MessageSearchPage {
+  hits: MessageSearchHit[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  limit: number;
+  queryTokens: string[];
+  index: 'fts5';
+}
+
+export interface MessageContextResult {
+  anchor: MessageSearchHit;
+  messages: MessageSearchHit[];
+  hasMoreBefore: boolean;
+  hasMoreAfter: boolean;
+}
+
+export interface MessageSearchQuery {
+  q?: string;
+  matchMode?: 'all' | 'any';
+  chatId?: string;
+  senderJid?: string;
+  senderPhone?: string;
+  after?: number;
+  before?: number;
+  direction?: 'incoming' | 'outgoing';
+  type?: ChatMessage['type'];
+  hasMedia?: boolean;
+  limit?: number;
+  cursor?: string;
+}
+
 /** #419: conversation lifecycle status, independent of agentMode. */
 export type ConversationStatus = 'open' | 'pending' | 'resolved';
 export type FirstResponseKind = 'human' | 'agent' | 'unknown';
