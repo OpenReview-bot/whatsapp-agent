@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 142,
+      "toolListJsonBytes": 63021,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -19,6 +19,8 @@
         "whatsapp_call_external_mcp_tool",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
+        "whatsapp_chatwoot_redrive_dead",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_clean_workspace",
@@ -158,11 +160,12 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 69,
-      "toolListJsonBytes": 25604,
+      "count": 70,
+      "toolListJsonBytes": 25920,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_context_find",
@@ -255,8 +258,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 141,
-      "toolListJsonBytes": 63021,
+      "count": 143,
+      "toolListJsonBytes": 63654,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -267,6 +270,8 @@
         "whatsapp_call_external_mcp_tool",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
+        "whatsapp_chatwoot_redrive_dead",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_clean_workspace",
@@ -409,8 +414,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 141,
-      "toolListJsonBytes": 63021,
+      "count": 143,
+      "toolListJsonBytes": 63654,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -421,6 +426,8 @@
         "whatsapp_call_external_mcp_tool",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
+        "whatsapp_chatwoot_redrive_dead",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_clean_workspace",
@@ -561,8 +568,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 142,
+      "toolListJsonBytes": 63021,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -573,6 +580,8 @@
         "whatsapp_call_external_mcp_tool",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
+        "whatsapp_chatwoot_redrive_dead",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_clean_workspace",
@@ -712,8 +721,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 142,
+      "toolListJsonBytes": 63021,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -724,6 +733,8 @@
         "whatsapp_call_external_mcp_tool",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
+        "whatsapp_chatwoot_redrive_dead",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_clean_workspace",
@@ -1276,6 +1287,67 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_chatwoot_redrive_dead",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_chatwoot_redrive_dead",
+        "description": "Redrive every dead-lettered Chatwoot mirror delivery (#504) under its original idempotency key. Fix the bridge configuration first; redriven rows retry on the normal ladder.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_chatwoot_status",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_chatwoot_status",
+        "description": "Read the Chatwoot bridge status (#504): enabled/configured state, mirror health (pending/failed/dead counts), pause reason, and last sync. Secrets are env-only and never returned.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -7168,6 +7240,8 @@
       "whatsapp_call_external_mcp_tool",
       "whatsapp_catalog_sync_health",
       "whatsapp_chat_initiate",
+      "whatsapp_chatwoot_redrive_dead",
+      "whatsapp_chatwoot_status",
       "whatsapp_check_reply_window",
       "whatsapp_check_temporal_freshness",
       "whatsapp_clean_workspace",
@@ -7308,6 +7382,7 @@
       "whatsapp_approve_draft",
       "whatsapp_assign_conversation",
       "whatsapp_chat_initiate",
+      "whatsapp_chatwoot_redrive_dead",
       "whatsapp_clean_workspace",
       "whatsapp_compact_learning",
       "whatsapp_compress_context_now",

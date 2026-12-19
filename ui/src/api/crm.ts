@@ -408,4 +408,100 @@ export const crmApi = {
       (v): v is { webhook: WebhookEndpointDto; probe: WebhookDeliveryDto | null } => hasObjectProp(v, 'webhook'),
       { method: 'POST' },
     ),
+
+  // #504: Chatwoot bridge operator surfaces. Secrets stay server-side
+  // (env-only); the client only ever sees presence booleans.
+  chatwootStatus: () =>
+    crmJson('/api/integrations/chatwoot', (v): v is { status: ChatwootStatusDto } => hasObjectProp(v, 'status')),
+
+  saveChatwootSettings: (settings: ChatwootSettingsDto) =>
+    crmJson(
+      '/api/integrations/chatwoot/settings',
+      (v): v is { status: ChatwootStatusDto } => hasObjectProp(v, 'status'),
+      { method: 'PUT', body: JSON.stringify(settings) },
+    ),
+
+  testChatwoot: () =>
+    crmJson(
+      '/api/integrations/chatwoot/test',
+      (v): v is { ok: boolean; error?: string; status: ChatwootStatusDto } => record(v) && typeof v.ok === 'boolean',
+      { method: 'POST' },
+    ),
+
+  drainChatwoot: () =>
+    crmJson(
+      '/api/integrations/chatwoot/drain',
+      (v): v is { summary: ChatwootDrainSummaryDto; status: ChatwootStatusDto } => hasObjectProp(v, 'summary'),
+      { method: 'POST' },
+    ),
+
+  listChatwootDeliveries: () =>
+    crmJson('/api/integrations/chatwoot/deliveries', (v): v is { deliveries: ChatwootDeliveryDto[] } => hasArrayProp(v, 'deliveries')),
+
+  redriveChatwootDelivery: (id: string) =>
+    crmJson(
+      `/api/integrations/chatwoot/deliveries/${encodeURIComponent(id)}/redrive`,
+      (v): v is { delivery: ChatwootDeliveryDto } => hasObjectProp(v, 'delivery'),
+      { method: 'POST' },
+    ),
+
+  redriveChatwootDead: () =>
+    crmJson(
+      '/api/integrations/chatwoot/redrive-dead',
+      (v): v is { redriven: number; status: ChatwootStatusDto } => record(v) && typeof v.redriven === 'number',
+      { method: 'POST' },
+    ),
 };
+
+export interface ChatwootSettingsDto {
+  enabled: boolean;
+  baseUrl: string;
+  accountId: number;
+  inboxId: number;
+}
+
+export interface ChatwootHealthDto {
+  pending: number;
+  failed: number;
+  dead: number;
+  delivered: number;
+  mappings: number;
+  lastSyncAt?: number;
+  pausedReason?: string;
+  lastError?: string;
+}
+
+export interface ChatwootStatusDto {
+  enabled: boolean;
+  configured: boolean;
+  tokenPresent: boolean;
+  webhookSecretPresent: boolean;
+  replyBackEnabled: boolean;
+  pausedReason?: string;
+  lastError?: string;
+  lastSyncAt?: number;
+  settings: ChatwootSettingsDto;
+  health: ChatwootHealthDto;
+}
+
+export interface ChatwootDeliveryDto {
+  id: string;
+  event: string;
+  chatId: string;
+  state: 'pending' | 'failed' | 'delivered' | 'dead';
+  attemptCount: number;
+  nextAttemptAt?: number;
+  lastError?: string;
+  enqueuedAt: number;
+  deliveredAt?: number;
+  updatedAt: number;
+}
+
+export interface ChatwootDrainSummaryDto {
+  attempted: number;
+  delivered: number;
+  failed: number;
+  dead: number;
+  expired: number;
+  skipped?: string;
+}

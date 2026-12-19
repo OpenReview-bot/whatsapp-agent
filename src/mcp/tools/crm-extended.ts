@@ -3,6 +3,8 @@ import { normalizeApiScopes } from '../../crm/api-keys';
 import { interpolateTemplate } from '../../crm/automation-engine';
 import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from '../../crm/webhook-dispatcher';
 import { CATALOG_EVENT_NAMES, catalogSampleData, isCatalogEvent, publicEventCatalog } from '../../domain/event-catalog';
+import { ChatwootBridge } from '../../integrations/chatwoot/chatwoot-bridge';
+import { chatwootEnvConfig } from '../../integrations/chatwoot/chatwoot-types';
 import {
   canonicalizeChatId,
   type McpToolDefinition,
@@ -490,6 +492,37 @@ export const crmExtendedTools: McpToolDefinition[] = [
     handler: async (args, ctx) => {
       const id = requiredString(args.id, 'id');
       return { success: ctx.memoryStore.getCrmStore().revokeApiKey(id), id };
+    },
+  },
+  {
+    name: 'whatsapp_chatwoot_status',
+    description: 'Read the Chatwoot bridge status (#504): enabled/configured state, mirror health (pending/failed/dead counts), pause reason, and last sync. Secrets are env-only and never returned.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const env = chatwootEnvConfig();
+      const bridge = new ChatwootBridge({
+        store: ctx.memoryStore.getChatwootStore(),
+        apiToken: env.apiToken,
+        webhookSecret: env.webhookSecret,
+        contactName: () => undefined,
+        getDelivery: () => undefined,
+        setChatMode: () => undefined,
+        expireHeldDrafts: () => [],
+      });
+      return { status: bridge.status() };
+    },
+  },
+  {
+    name: 'whatsapp_chatwoot_redrive_dead',
+    description: 'Redrive every dead-lettered Chatwoot mirror delivery (#504) under its original idempotency key. Fix the bridge configuration first; redriven rows retry on the normal ladder.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const store = ctx.memoryStore.getChatwootStore();
+      return { redriven: store.redriveAllDead(), health: store.health() };
     },
   },
 ];

@@ -77,6 +77,8 @@ import { cleanWorkspaceData } from './workspace-cleaner';
 import { registerBroadcastRoutes } from './broadcast-routes';
 import { registerOwnerIdentityReview, type OwnerIdentityReview } from './owner-identity-review';
 import { registerCrmRoutes } from '../crm/crm-routes';
+import { registerChatwootRoutes } from '../integrations/chatwoot/chatwoot-routes';
+import type { ChatwootBridge } from '../integrations/chatwoot/chatwoot-bridge';
 import { IDEMPOTENCY_RESERVATION_MS, IDEMPOTENCY_TTL_MS, normalizeIdempotencyKey } from '../domain/idempotency-receipts';
 import { respondIdempotent, runIdempotent } from './idempotency';
 import { BroadcastComposer } from '../agent/broadcast-composer';
@@ -250,6 +252,8 @@ export interface ApiDependencies {
   rsiOrchestrator?: RsiCycleOrchestrator;
   jepaWorldModel?: JepaWorldModel;
   sendIntents?: SendIntentService;
+  /** #504: Chatwoot bridge; routes register only when the runtime wires it. */
+  chatwootBridge?: ChatwootBridge;
   diagnostics?: DiagnosticsCore;
   transportMode?: 'baileys' | 'meta-cloud';
   webhookReplay?: WebhookReplayService;
@@ -2840,6 +2844,15 @@ export function createApiServer(deps: ApiDependencies): Hono {
       getDelivery,
       idempotency,
       ownerScope,
+    });
+  }
+
+  // #504: Chatwoot bridge operator surfaces + reply-back webhook.
+  if (deps.chatwootBridge && typeof deps.memoryStore?.getChatwootStore === 'function') {
+    registerChatwootRoutes(app, {
+      bridge: deps.chatwootBridge,
+      store: deps.memoryStore.getChatwootStore(),
+      isOwner: isVerifiedDashboardOwner,
     });
   }
 

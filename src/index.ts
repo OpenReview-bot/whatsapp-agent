@@ -42,6 +42,8 @@ import { pacingDelays, planPacing } from './domain/pacing-plan';
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
+import { ChatwootBridge } from './integrations/chatwoot/chatwoot-bridge';
+import { chatwootEnvConfig } from './integrations/chatwoot/chatwoot-types';
 import { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
@@ -1514,6 +1516,27 @@ export async function createFableWhatsAppAgent(options: {
   });
   deferredServices.sendIntents = sendIntents;
 
+  // #504: Chatwoot bridge — mirror rides the catalog's durable sink so a
+  // mirror row commits atomically with the webhook outbox rows; reply-back
+  // sends through the same SendIntentService as every human send. Secrets
+  // are env-only; with none configured the bridge stays inert.
+  const chatwootEnv = chatwootEnvConfig(process.env);
+  const chatwootBridge = new ChatwootBridge({
+    store: memoryStore.getChatwootStore(),
+    apiToken: chatwootEnv.apiToken,
+    webhookSecret: chatwootEnv.webhookSecret,
+    contactName: (chatId) => memoryStore.getDossier(chatId)?.name,
+    getDelivery: () => sendIntents,
+    setChatMode: (chatId, mode) => memoryStore.setChatMode(chatId, mode),
+    expireHeldDrafts: (chatId) => {
+      const expired = memoryStore.expireHeldDraftsForChat(chatId);
+      for (const draftId of expired) sse.broadcast('draft_updated', { draftId, status: 'expired' });
+      return expired;
+    },
+    onMirrorDead: (delivery) => sse.broadcast('chatwoot_mirror_dead', { deliveryId: delivery.id, event: delivery.event }),
+  });
+  memoryStore.getCrmStore().onCatalogEventDurable = (envelope) => chatwootBridge.enqueueCatalogEvent(envelope);
+
   // #500: call handling composes the call log, the send ledger, and the
   // transport's reject. Baileys-only: Meta Cloud exposes no call events
   // (see the call-handling capability row), so no handler exists there.
@@ -1751,6 +1774,7 @@ export async function createFableWhatsAppAgent(options: {
     whatsappClient,
     moderatorAgent,
     sendIntents,
+    chatwootBridge,
     diagnostics,
     retention: retentionScheduler,
     sse,
@@ -1852,6 +1876,27 @@ export async function createFableWhatsAppAgent(options: {
     return webhookDrain;
   };
 
+  // #504: Chatwoot mirror drain on the same cadence as webhook deliveries;
+  // a Chatwoot outage retries on the ladder without touching WhatsApp turns.
+  let chatwootDrain: Promise<void> | undefined;
+  let chatwootDrainStopping = false;
+  const drainChatwoot = () => {
+    if (chatwootDrain || chatwootDrainStopping) return;
+    chatwootDrain = chatwootBridge
+      .drain({ shouldContinue: () => !chatwootDrainStopping })
+      .then(() => undefined)
+      .catch((error) => logEvent('warn', 'chatwoot_mirror_drain_failed', { error: describeError(error) }))
+      .finally(() => { chatwootDrain = undefined; });
+  };
+  drainChatwoot();
+  const chatwootDrainTimer = setInterval(drainChatwoot, 30_000);
+  chatwootDrainTimer.unref();
+  const stopChatwootDrain = () => {
+    chatwootDrainStopping = true;
+    clearInterval(chatwootDrainTimer);
+    return chatwootDrain;
+  };
+
   let deliveryRetryTimer: ReturnType<typeof setInterval> | undefined;
   if (options.autoConnect) {
     // Crash-between-ack recovery: rows accepted before a restart replay now.
@@ -1869,6 +1914,7 @@ export async function createFableWhatsAppAgent(options: {
   const shutdown = async () => {
     muteWatchdog.stop();
     const webhookDrainFinished = stopWebhookDrain();
+    void stopChatwootDrain();
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
     clearInterval(inboundRecoveryTimer);
     clearInterval(heldDraftExpiryTimer);

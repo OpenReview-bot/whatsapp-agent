@@ -21,6 +21,7 @@ import { InboundJobLedger, type InboundJob, type InboundMessageOptions } from '.
 import { BroadcastStore } from './broadcast-store';
 import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
+import { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
 import { CallLogStore } from './call-log-store';
 import { scrubCredentials } from './learning-memory';
@@ -434,6 +435,7 @@ export class SqliteStore {
   private broadcastStore: BroadcastStore;
   private metaTemplateStore: MetaTemplateStore;
   private crmStore: CrmStore;
+  private chatwootStore: ChatwootStore;
   private fastDecisionStore: FastDecisionStore;
   private idempotencyReceipts: IdempotencyReceiptStore;
   private callLogStore: CallLogStore;
@@ -465,6 +467,7 @@ export class SqliteStore {
       this.broadcastStore = new BroadcastStore(this.db, options.brandId);
       this.metaTemplateStore = new MetaTemplateStore(this.db);
       this.crmStore = new CrmStore(this.db, options.brandId);
+      this.chatwootStore = new ChatwootStore(this.db, options.brandId);
       this.fastDecisionStore = new FastDecisionStore(this.db);
       this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
       this.callLogStore = new CallLogStore(this.db);
@@ -1661,6 +1664,11 @@ export class SqliteStore {
 
   getCrmStore(): CrmStore {
     return this.crmStore;
+  }
+
+  /** #504: Chatwoot bridge state on the shared connection (durable-sink atomicity). */
+  getChatwootStore(): ChatwootStore {
+    return this.chatwootStore;
   }
 
   /** #456: Jev fast-decision observations + lifecycle state. */
