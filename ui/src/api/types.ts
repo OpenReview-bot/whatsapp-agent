@@ -424,6 +424,7 @@ export interface ModeratorPersona {
   callAutoReject?: boolean;
   callFallbackText?: string;
   callFallbackCooldownMinutes?: number;
+  linkPreviews?: boolean;
 }
 
 export interface DisclosurePolicy {

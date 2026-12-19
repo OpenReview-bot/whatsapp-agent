@@ -12,6 +12,7 @@ import type { DiagnosticsCore, DiagnosticStage, DiagnosticOutcome, ReceiptState 
 import { MessageSplitter } from './message-splitter';
 import { canonicalizeParticipantJid, phoneVariantChatIds } from '../crm/phone';
 import { describeError, logEvent } from '../observability/safe-log';
+import type { LinkPreviewOutcome, ResolvedLinkPreview } from '../agent/link-preview';
 import { metaRetryDecision, type MetaErrorExplanation } from '../transport/meta-error';
 import { MetaCloudNotSentError, MetaCloudTransportError } from '../transport/meta-cloud-api';
 
@@ -37,7 +38,14 @@ export interface SendResult {
 type SendText = (
   chatId: string,
   text: string,
-  options?: { replyToMessageId?: string; simulatedDelayMs?: number }
+  options?: {
+    replyToMessageId?: string;
+    simulatedDelayMs?: number;
+    /** #503: resolved preview, or explicit null so the transport never fetches its own. */
+    linkPreview?: ResolvedLinkPreview | null;
+    /** #503: Meta transport only — Meta generates the preview server-side. */
+    previewUrl?: boolean;
+  }
 ) => Promise<{ messageId: string }>;
 
 type SendReaction = (chatId: string, targetMessageId: string, emoji: string) => Promise<{ messageId: string }>;
@@ -124,6 +132,8 @@ export class SendIntentService {
     diagnostics?: DiagnosticsCore;
     sendText: SendText;
     prepareText?: (intent: SendIntent, inboundId: string) => Promise<void>;
+    /** #503: bounded preview resolution; any failure degrades to a plain text send. */
+    prepareLinkPreview?: (text: string) => Promise<LinkPreviewOutcome>;
     prepareVoice?: (text: string, chatId: string) => Promise<Buffer | Uint8Array>;
     sendVoice?: SendVoice;
     prepareImage?: (mediaUrl: string, chatId: string) => Promise<PreparedImage>;
@@ -579,7 +589,14 @@ export class SendIntentService {
         const inboundId = intent.sourceKind === 'autopilot' && intent.batchId
           ? ledger.batchFirst(intent.id)?.replyToMessageId : undefined;
         const preparedText = Boolean(inboundId && this.options.prepareText);
+        // #503: start the bounded preview resolution now so it overlaps the
+        // typing preparation below instead of adding its budget after it.
+        const previewPromise = this.options.prepareLinkPreview
+          ? this.options.prepareLinkPreview(intent.text)
+            .catch((): LinkPreviewOutcome => ({ kind: 'skipped', reason: 'fetch_failed' }))
+          : undefined;
         if (inboundId && this.options.prepareText) await this.options.prepareText(intent, inboundId);
+        const previewOutcome = previewPromise ? await previewPromise : undefined;
         if (this.hasNewerInbound(intent)) {
           const stopped = ledger.supersedePreparing(intent.id, attempt.id);
           if (stopped) this.notify(stopped);
@@ -593,7 +610,9 @@ export class SendIntentService {
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendText(destination, intent.text, {
           replyToMessageId: intent.replyToMessageId,
-          simulatedDelayMs: preparedText ? undefined : intent.simulatedDelayMs
+          simulatedDelayMs: preparedText ? undefined : intent.simulatedDelayMs,
+          linkPreview: previewOutcome?.kind === 'attached' ? previewOutcome.preview : null,
+          previewUrl: previewOutcome?.kind === 'meta_preview' ? true : undefined
         });
       }
       if (!sent.messageId) throw new Error('Transport acceptance did not include a native message ID');
