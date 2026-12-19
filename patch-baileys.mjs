@@ -2,6 +2,11 @@
  * Patches @whiskeysockets/baileys connection payload fields for WhatsApp protocol compatibility.
  * 1. passive: true -> false (causes device_removed and "تعذر تسجيل الدخول" on mobile)
  * 2. remove lidDbMigrated (unrecognized field rejected by WhatsApp)
+ * 3. FL-057 offline drain guard: since 7.2.x upstream loops OFFLINE_BATCH_SIZE
+ *    batches until the CB:ib,,offline end marker, so the old one-shot
+ *    dynamic-count rewrite is gone. Instead of rewriting, verify the drain
+ *    loop is present and fail loudly if a future bump removes it, so the
+ *    offline queue can never silently truncate at one batch again.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -16,7 +21,7 @@ const baileysPkgDir = join(installRoot, 'node_modules', '@whiskeysockets', 'bail
 const baileys = join(baileysPkgDir, 'lib');
 
 // The patch payload targets a specific Baileys protocol surface (package.json pins
-// ^7.0.0-rc14). A silent patch against a different major version can produce a
+// ^7.2.4). A silent patch against a different major version can produce a
 // half-patched client, so fail loudly and force a deliberate re-pin instead.
 const PINNED_FAMILY = /^7\./;
 let baileysVersion = null;
@@ -72,34 +77,39 @@ try {
   );
 
   const socketPath = join(baileys, 'Socket/socket.js');
-  let socketOriginal = null;
+  let socketSource;
   try {
-    socketOriginal = readFileSync(socketPath, 'utf8');
+    socketSource = readFileSync(socketPath, 'utf8');
   } catch (err) {
     if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') {
-      socketOriginal = null;
-    } else {
-      throw err;
+      throw new Error('offline drain guard: Socket/socket.js not found', { cause: err });
     }
+    throw err;
   }
-  let offlineBatch = null;
-  if (socketOriginal !== null) {
-    offlineBatch = patch(
-      socketOriginal,
-      /content:\s*\[\{\s*tag:\s*'offline_batch',\s*attrs:\s*\{\s*count:\s*'100'\s*\}\s*\}\]/g,
-      "content: [{ tag: 'offline_batch', attrs: { count: String(Math.max(100, Number(getBinaryNodeChild(node, 'offline_preview')?.attrs?.count) || 100)) } }]",
-      /offline_batch.*offline_preview/,
-      'offline_batch dynamic count'
-    );
+  // FL-057: the queue drains fully only when batches repeat until the
+  // offline end marker. Accept the upstream 7.2.x loop (requestOfflineBatch
+  // re-armed per arriving offline stanza, stopped by CB:ib,,offline) or the
+  // legacy dynamic-count patch on a downgraded tree; reject the pre-7.2
+  // one-shot count:'100' shape that truncated the queue. Keep these markers
+  // in sync with verifyOfflineDrain in src/doctor.ts.
+  const upstreamLoop =
+    /requestOfflineBatch/.test(socketSource) &&
+    /noteOfflineStanza\(frame\)/.test(socketSource) &&
+    /offlineCatchUpActive/.test(socketSource) &&
+    /CB:ib,,offline_preview/.test(socketSource) &&
+    /CB:ib,,offline'/.test(socketSource);
+  const legacyDynamicCount = /offline_batch.*offline_preview/.test(socketSource);
+  if (!upstreamLoop && !legacyDynamicCount) {
+    throw new Error('offline drain guard: full-drain loop not found (FL-057)');
   }
+  const drainStatus = upstreamLoop
+    ? 'ok: offline drain loop (upstream 7.2.x, FL-057)'
+    : 'ok: offline drain dynamic count (legacy patch, FL-057)';
 
   if (lid.source !== original) writeFileSync(path, lid.source, 'utf8');
   console.log('  ' + passive.status);
   console.log('  ' + lid.status);
-  if (offlineBatch !== null) {
-    if (offlineBatch.source !== socketOriginal) writeFileSync(socketPath, offlineBatch.source, 'utf8');
-    console.log('  ' + offlineBatch.status);
-  }
+  console.log('  ' + drainStatus);
 
   console.log('[Fable Agent] Baileys patch complete.');
 } catch (err) {

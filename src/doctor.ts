@@ -79,6 +79,24 @@ export function verifyBaileysPatch(validatorSource: string): boolean {
   return passivePatched && lidRemoved && !lidStillPresent;
 }
 
+/**
+ * FL-057: the offline queue must drain fully. Since Baileys 7.2.x upstream
+ * loops OFFLINE_BATCH_SIZE batches until the CB:ib,,offline end marker, so
+ * the runtime check verifies that loop (or the legacy dynamic-count patch
+ * on a downgraded tree) instead of a rewritten count. Keep these markers
+ * in sync with the drain guard in patch-baileys.mjs.
+ */
+export function verifyOfflineDrain(socketSource: string): boolean {
+  const upstreamLoop =
+    /requestOfflineBatch/.test(socketSource) &&
+    /noteOfflineStanza\(frame\)/.test(socketSource) &&
+    /offlineCatchUpActive/.test(socketSource) &&
+    /CB:ib,,offline_preview/.test(socketSource) &&
+    /CB:ib,,offline'/.test(socketSource);
+  const legacyDynamicCount = /offline_batch.*offline_preview/.test(socketSource);
+  return upstreamLoop || legacyDynamicCount;
+}
+
 export interface DoctorReport {
   checks: DoctorCheck[];
   failures: number;
