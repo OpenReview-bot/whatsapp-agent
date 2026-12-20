@@ -9,6 +9,8 @@ export type SSEEventType =
   | CatalogEventName
   | 'state_change'
   | 'new_message'
+  // #504: a live-location anchor pin moved; the cockpit replaces it by id.
+  | 'message_updated'
   | 'message_status'
   | 'message_delivery_failed'
   | 'meta_phone_health_transition'

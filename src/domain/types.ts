@@ -1,5 +1,5 @@
 import type { InteractivePayload, InteractiveSelection, NativeChoiceReceipt } from './interactive-message';
-import type { ContactCardPayload, LocationPayload } from './location-contact-message';
+import type { ContactCardPayload, LiveLocationPayload, LocationPayload } from './location-contact-message';
 import type { BusinessLocationSource, ShareSelection, ShareableContactCardSource } from './shareable-sources';
 import type { CustomerTurnState } from './customer-state';
 import type { ChatListSort } from './chat-list-query';
@@ -78,7 +78,7 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isFromMe: boolean;
-  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'sticker' | 'other' | 'call' | 'location' | 'contact';
+  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'sticker' | 'other' | 'call' | 'location' | 'contact' | 'live-location';
   mediaUrl?: string;
   mediaBuffer?: Buffer | Uint8Array;
   /** #504: inbound media descriptor captured with the bytes (bridge staging). */
@@ -120,6 +120,13 @@ export interface ChatMessage {
   contact?: ContactCardPayload;
   /** #622: every card an inbound contacts-array carried; `contact` is the first. */
   sharedContacts?: ContactCardPayload[];
+  /**
+   * #504: cards the inbound parser dropped (invalid or past the cap).
+   * Transient ingest fact for the mirror's honesty note; not persisted.
+   */
+  droppedContactCards?: number;
+  /** #504: live-share state on the anchor message; updates fold into it. */
+  liveLocation?: LiveLocationPayload;
   /** #321: on an outbound reply, the rule trace of the turn that produced it. */
   ruleTrace?: DecisionRuleTrace;
   /** #418: inbound tap resolution, when the customer answered a prompt by tapping. */

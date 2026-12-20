@@ -16,6 +16,24 @@ import { useLocale, type Language } from '../locale-context';
 import { ContextCompressionModal } from './ContextCompressionModal';
 import { useModalDismiss } from '../hooks/useModalDismiss';
 
+/**
+ * #504: live-share status with honest staleness — a share past its
+ * window reads as ended even when the final update never arrived.
+ */
+function liveLocationStatus(
+  live: NonNullable<ChatMessage['liveLocation']>,
+  tr: (ar: string, en: string) => string,
+): string {
+  const now = Date.now();
+  const ended = live.endedAt !== undefined
+    || (live.durationSeconds !== undefined && now > live.startedAt + live.durationSeconds * 1000);
+  const ageMin = Math.max(0, Math.round((now - live.updatedAt) / 60_000));
+  const age = ageMin < 1 ? tr('الآن', 'just now') : tr(`قبل ${ageMin} دقيقة`, `${ageMin} min ago`);
+  return ended
+    ? tr(`انتهى · آخر موقع معروف ${age}`, `Ended · last known position ${age}`)
+    : tr(`مباشر · آخر تحديث ${age}`, `Live · updated ${age}`);
+}
+
 interface ChatThreadProps {
   chat?: ChatSummary;
   messages: ChatMessage[];
@@ -520,7 +538,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                   </>}
                   {message.deletedAt === undefined && message.type === 'document' && <div className="wa-document-note"><FileText size={20} /><span>{tr('مستند مرفق', 'Attached document')}</span></div>}
                   {message.deletedAt === undefined && (message.type==='image'||message.type==='video')&&!message.mediaUrl&&<div className="wa-media-placeholder">{message.type==='image'?<Image size={24}/>:<Video size={24}/>}<div><strong>{message.type==='image'?tr('صورة','Image'):tr('فيديو','Video')}</strong><small>{tr('المعاينة غير متاحة','Preview unavailable')}</small></div></div>}
-                  {message.deletedAt === undefined && message.type !== 'audio' && !(message.type === 'location' && message.location) && !(message.type === 'contact' && message.contact) && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.interactive ? message.interactive.body : message.text)}</p>}
+                  {message.deletedAt === undefined && message.type !== 'audio' && !(message.type === 'location' && message.location) && !(message.type === 'contact' && message.contact) && !(message.type === 'live-location' && message.liveLocation) && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.interactive ? message.interactive.body : message.text)}</p>}
                   {message.deletedAt === undefined && message.type === 'location' && (
                     <div className="wa-location-note">
                       <MapPin size={17} aria-hidden="true" />
@@ -530,6 +548,24 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
                         {message.location && <small dir="ltr">{message.location.latitude}, {message.location.longitude}</small>}
                         {message.location && (
                           <a href={mapsLink(message.location.latitude, message.location.longitude)} target="_blank" rel="noreferrer">
+                            {tr('فتح في الخرائط', 'Open in Maps')}
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {message.deletedAt === undefined && message.type === 'live-location' && (
+                    <div className="wa-location-note">
+                      <MapPin size={17} aria-hidden="true" />
+                      <div>
+                        <strong dir="auto">{tr('موقع مباشر', 'Live location')}</strong>
+                        {message.liveLocation?.caption && <span dir="auto">{message.liveLocation.caption}</span>}
+                        {message.liveLocation && <small dir="ltr">{message.liveLocation.latitude}, {message.liveLocation.longitude}</small>}
+                        {message.liveLocation && (
+                          <span dir="auto">{liveLocationStatus(message.liveLocation, tr)}</span>
+                        )}
+                        {message.liveLocation && (
+                          <a href={mapsLink(message.liveLocation.latitude, message.liveLocation.longitude)} target="_blank" rel="noreferrer">
                             {tr('فتح في الخرائط', 'Open in Maps')}
                           </a>
                         )}

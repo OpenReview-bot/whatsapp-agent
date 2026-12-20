@@ -1,7 +1,7 @@
 import { OwnerAgenda } from '../agenda/owner-agenda';
 import { isRecord } from './sqlite-values';
 import { isNativeChoiceReceipt } from './interactive-message';
-import { validateContactCardPayload, validateLocationPayload } from './location-contact-message';
+import { validateContactCardPayload, validateLiveLocationPayload, validateLocationPayload } from './location-contact-message';
 import { parseShareSelection } from './shareable-sources';
 import { EXECUTIVE_DRAFT_PURPOSES, type ClaimGateTrace } from './types';
 import type { Database } from 'bun:sqlite';
@@ -314,7 +314,7 @@ function decodeMessage(value: unknown): ChatMessage {
     text: textColumn(row, 'text'),
     timestamp: numberColumn(row, 'timestamp'),
     isFromMe: Boolean(numberColumn(row, 'is_from_me')),
-    type: row.type === null ? 'text' : enumColumn(row, 'type', 'text', 'audio', 'image', 'video', 'document', 'sticker', 'other', 'call', 'location', 'contact'),
+    type: row.type === null ? 'text' : enumColumn(row, 'type', 'text', 'audio', 'image', 'video', 'document', 'sticker', 'other', 'call', 'location', 'contact', 'live-location'),
     replyToId: optionalText(row, 'reply_to_id'),
     quotedMessage: isQuotedMessage(quote) ? quote : undefined,
     reactions: stringArray(parseJson(optionalText(row, 'reactions_json'))),
@@ -338,6 +338,8 @@ function decodeMessage(value: unknown): ChatMessage {
   // payload that no longer validates is dropped, never surfaced.
   const location = validateLocationPayload(parseJson(optionalText(row, 'location_json')));
   if (location.ok) message.location = location.value;
+  const live = validateLiveLocationPayload(parseJson(optionalText(row, 'live_location_json')));
+  if (live.ok) message.liveLocation = live.value;
   const storedCards = parseJson(optionalText(row, 'contact_json'));
   if (Array.isArray(storedCards)) {
     const cards = storedCards.flatMap((entry) => {
@@ -726,6 +728,11 @@ export class SqliteStore {
         addColumnIfMissing(db, 'messages', 'location_json', 'location_json TEXT');
         addColumnIfMissing(db, 'messages', 'contact_json', 'contact_json TEXT');
       } },
+      // #504: live-location shares keep their sequenced session state on
+      // the anchor message, beside the static pin payload.
+      { version: 13, name: 'live_location', up: (db) => {
+        addColumnIfMissing(db, 'messages', 'live_location_json', 'live_location_json TEXT');
+      } },
     ]);
   }
 
@@ -803,6 +810,7 @@ export class SqliteStore {
     addColumnIfMissing(this.db, 'drafts', 'share_selection', 'share_selection TEXT');
     addColumnIfMissing(this.db, 'messages', 'location_json', 'location_json TEXT');
     addColumnIfMissing(this.db, 'messages', 'contact_json', 'contact_json TEXT');
+    addColumnIfMissing(this.db, 'messages', 'live_location_json', 'live_location_json TEXT');
     this.db.run(`
       CREATE TABLE IF NOT EXISTS rule_traces (
         inbound_message_id TEXT PRIMARY KEY,
@@ -1412,12 +1420,12 @@ export class SqliteStore {
         id, chat_id, sender, sender_name, text, timestamp, is_from_me,
         type, reply_to_id, quoted_json, reactions_json, transcription, status, native_choice_json,
         media_kind, media_mimetype, media_file_name, media_size_bytes, duration_seconds, waveform_present,
-        location_json, contact_json
+        location_json, contact_json, live_location_json
       ) VALUES (
         $id, $chat_id, $sender, $sender_name, $text, $timestamp, $is_from_me,
         $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $native_choice_json,
         $media_kind, $media_mimetype, $media_file_name, $media_size_bytes, $duration_seconds, $waveform_present,
-        $location_json, $contact_json
+        $location_json, $contact_json, $live_location_json
       )
       ON CONFLICT(id) DO UPDATE SET
         reactions_json = excluded.reactions_json,
@@ -1428,7 +1436,10 @@ export class SqliteStore {
         media_file_name = COALESCE(excluded.media_file_name, messages.media_file_name),
         media_size_bytes = COALESCE(excluded.media_size_bytes, messages.media_size_bytes),
         duration_seconds = COALESCE(excluded.duration_seconds, messages.duration_seconds),
-        waveform_present = COALESCE(excluded.waveform_present, messages.waveform_present);
+        waveform_present = COALESCE(excluded.waveform_present, messages.waveform_present),
+        location_json = COALESCE(excluded.location_json, messages.location_json),
+        contact_json = COALESCE(excluded.contact_json, messages.contact_json),
+        live_location_json = COALESCE(excluded.live_location_json, messages.live_location_json);
     `);
 
     stmt.run({
@@ -1458,6 +1469,8 @@ export class SqliteStore {
           .filter((card) => validateContactCardPayload(card).ok);
         return cards.length > 0 ? JSON.stringify(cards) : null;
       })(),
+      $live_location_json: msg.liveLocation && validateLiveLocationPayload(msg.liveLocation).ok
+        ? JSON.stringify(msg.liveLocation) : null,
     });
 
     // #495: an edit/delete that beat its original here applies now, so the
@@ -1746,6 +1759,61 @@ export class SqliteStore {
   getMessage(chatId: string, messageId: string): ChatMessage | undefined {
     const row = this.db.query('SELECT * FROM messages WHERE chat_id = ? AND id = ?;').get(chatId, messageId);
     return row === null ? undefined : decodeMessage(row);
+  }
+
+  /**
+   * #504: fold one live-location update into the sender's anchor pin.
+   * The anchor is the sender's latest live message in the chat; an
+   * update with a higher sequence moves it in place (one updating
+   * bubble, never a flood of rows), a lower or repeated sequence is
+   * stale and writes nothing, and a settled anchor frees the sender
+   * to start a new share. `start` means the caller persists `msg` as
+   * the new anchor through the normal inbound path.
+   */
+  applyLiveLocationUpdate(msg: ChatMessage): {
+    outcome: 'start' | 'update' | 'stale' | 'end';
+    anchorId?: string;
+    message?: ChatMessage;
+  } {
+    const update = msg.liveLocation;
+    if (!update || !validateLiveLocationPayload(update).ok) return { outcome: 'stale' };
+    const rows = this.db.query(
+      "SELECT * FROM messages WHERE chat_id = ? AND sender = ? AND type = 'live-location' ORDER BY timestamp DESC LIMIT 5;",
+    ).all(msg.chatId, msg.sender);
+    const anchor = rows.map(decodeMessage).find((candidate) => candidate.liveLocation);
+    const active = anchor?.liveLocation && anchor.liveLocation.endedAt === undefined ? anchor : undefined;
+    if (!active?.liveLocation) {
+      // A settlement replay against an already-settled share is stale,
+      // not a new share; anything else starts fresh.
+      if (update.endedAt !== undefined && anchor?.liveLocation?.endedAt !== undefined) {
+        return { outcome: 'stale', anchorId: anchor.id };
+      }
+      return { outcome: 'start' };
+    }
+    if (update.sequenceNumber <= active.liveLocation.sequenceNumber) {
+      return { outcome: 'stale', anchorId: active.id };
+    }
+    const merged = {
+      ...update,
+      startedAt: active.liveLocation.startedAt,
+      ...(update.durationSeconds === undefined && active.liveLocation.durationSeconds !== undefined
+        ? { durationSeconds: active.liveLocation.durationSeconds }
+        : {}),
+    };
+    if (!validateLiveLocationPayload(merged).ok) return { outcome: 'stale', anchorId: active.id };
+    this.db.run(
+      'UPDATE messages SET live_location_json = ? WHERE chat_id = ? AND id = ?;',
+      [JSON.stringify(merged), msg.chatId, active.id],
+    );
+    this.db.run(
+      'UPDATE chats SET last_timestamp = MAX(COALESCE(last_timestamp, 0), ?) WHERE id = ?;',
+      [msg.timestamp, msg.chatId],
+    );
+    return {
+      outcome: merged.endedAt !== undefined ? 'end' : 'update',
+      anchorId: active.id,
+      message: this.getMessage(msg.chatId, active.id),
+    };
   }
 
   addReaction(chatId: string, messageId: string, emoji: string) {

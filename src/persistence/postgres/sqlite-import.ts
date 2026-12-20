@@ -26,7 +26,7 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'conversation_lifecycle_events',
     ['id','chat_id','kind','from_status','to_status','assignee','actor','created_at'], ['id'], true),
   table('main', 'messages',
-    ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status','edited_at','edit_count','deleted_at','media_kind','media_mimetype','media_file_name','media_size_bytes','duration_seconds','waveform_present','location_json','contact_json'], ['id'], true),
+    ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status','edited_at','edit_count','deleted_at','media_kind','media_mimetype','media_file_name','media_size_bytes','duration_seconds','waveform_present','location_json','contact_json','live_location_json'], ['id'], true),
   table('main', 'message_edits',
     ['id','chat_id','message_id','kind','previous_text','new_text','actor','edited_at','created_at'], ['id'], true),
   table('main', 'contact_dossiers',
@@ -103,7 +103,13 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'chatwoot_media_stage',
     ['id','brand_id','chat_id','wa_message_id','kind','mime_type','file_name','bytes','byte_size','created_at','expires_at'], ['id']),
   table('main', 'chatwoot_sync_audit',
-    ['id','brand_id','chat_id','kind','origin','detail','created_at'], ['id'])
+    ['id','brand_id','chat_id','kind','origin','detail','created_at'], ['id']),
+  // #504 remainder: live mirror sessions migrate so ordering and the
+  // rate bound survive the cutover mid-share.
+  table('main', 'chatwoot_live_sessions',
+    ['brand_id','chat_id','sender_id','sender_name','anchor_wa_message_id','last_sequence','mirrored_latitude','mirrored_longitude',
+      'last_latitude','last_longitude','last_mirrored_at','last_update_at','started_at','expires_at','ended_at','updated_at'],
+    ['brand_id','chat_id','sender_id'])
 ];
 
 export interface ImportManifest {
@@ -185,7 +191,8 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   chatwoot_outbox: ['attempt_count','next_attempt_at','claim_until','enqueued_at','delivered_at','updated_at'],
   chatwoot_inbound: ['conversation_id','chatwoot_message_id','received_at','processed_at'],
   chatwoot_media_stage: ['byte_size','created_at','expires_at'],
-  chatwoot_sync_audit: ['created_at']
+  chatwoot_sync_audit: ['created_at'],
+  chatwoot_live_sessions: ['last_sequence','mirrored_latitude','mirrored_longitude','last_latitude','last_longitude','last_mirrored_at','last_update_at','started_at','expires_at','ended_at','updated_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -237,6 +244,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'message_edits' && existing.size === 0 && isPreEditDeleteSource(db)) return;
   if (spec.table.startsWith('chatwoot_') && existing.size === 0 && isPreChatwootSource(db)) return;
   if ((spec.table === 'chatwoot_media_stage' || spec.table === 'chatwoot_sync_audit') && existing.size === 0 && isPreChatwootDepthSource(db)) return;
+  if (spec.table === 'chatwoot_live_sessions' && existing.size === 0 && isPreChatwootLiveSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : CHATWOOT_DEPTH_DEFAULTS[spec.table]?.[col];
@@ -316,6 +324,16 @@ function isPreChatwootDepthSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 2;
 }
+function isPreChatwootLiveSource(db: Database): boolean {
+  // Live sessions arrive with chatwoot schema version 4; an earlier
+  // recorded version without the table is a pre-live source, not damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'chatwoot'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 4;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -339,6 +357,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'message_edits' && !found.has(expected) && isPreEditDeleteSource(db)) continue;
     if (expected.startsWith('chatwoot_') && !found.has(expected) && isPreChatwootSource(db)) continue;
     if ((expected === 'chatwoot_media_stage' || expected === 'chatwoot_sync_audit') && !found.has(expected) && isPreChatwootDepthSource(db)) continue;
+    if (expected === 'chatwoot_live_sessions' && !found.has(expected) && isPreChatwootLiveSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

@@ -466,3 +466,188 @@ export function renderContactSummary(payload: ContactCardPayload): string {
   const first = payload.phones[0];
   return first ? `[Contact: ${payload.displayName} · ${first.phone}]` : `[Contact: ${payload.displayName}]`;
 }
+
+// --- Live location (#504 remainder) ----------------------------------------
+
+/**
+ * One Baileys live-location update as parsed at the transport boundary.
+ * `sequenceNumber` orders updates inside one share; `final` marks the
+ * settlement update WhatsApp sends when sharing stops (or the
+ * `finalLiveLocation` a history sync carries). Coordinates validate
+ * through the same bounds as static pins.
+ */
+export interface LiveLocationUpdate {
+  latitude: number;
+  longitude: number;
+  caption?: string;
+  accuracyInMeters?: number;
+  speedInMps?: number;
+  sequenceNumber: number;
+  /** Seconds since the share started, as reported by the sender. */
+  timeOffsetSeconds?: number;
+  /** Total sharing window the sender picked, when the transport reports it. */
+  durationSeconds?: number;
+  final?: boolean;
+}
+
+/**
+ * The persisted live-share state beside the anchor message: the latest
+ * accepted update plus the session clock the cockpit renders staleness
+ * from. `endedAt` settles the share; absent means still sharing (the
+ * UI additionally treats a share past `startedAt + durationSeconds`
+ * as ended, so a lost final update never renders as live forever).
+ */
+export interface LiveLocationPayload {
+  latitude: number;
+  longitude: number;
+  caption?: string;
+  accuracyInMeters?: number;
+  speedInMps?: number;
+  sequenceNumber: number;
+  timeOffsetSeconds?: number;
+  durationSeconds?: number;
+  startedAt: number;
+  updatedAt: number;
+  endedAt?: number;
+}
+
+export const LIVE_LOCATION_LIMITS = {
+  captionMax: 300,
+  accuracyMaxMeters: 1_000_000,
+  speedMaxMps: 1_000,
+  /** A week of seconds: far past WhatsApp's 8h share cap, still bounded. */
+  offsetMaxSeconds: 604_800,
+  durationMaxSeconds: 86_400,
+} as const;
+
+export type LiveLocationUpdateValidationResult =
+  | { ok: true; value: LiveLocationUpdate }
+  | { ok: false; errors: LocationContactValidationError[] };
+
+export type LiveLocationValidationResult =
+  | { ok: true; value: LiveLocationPayload }
+  | { ok: false; errors: LocationContactValidationError[] };
+
+function liveFields(v: Validator, input: Record<string, unknown>): Omit<LiveLocationUpdate, 'final'> | undefined {
+  const latitude = input.latitude;
+  const longitude = input.longitude;
+  if (typeof latitude !== 'number' || !Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+    v.fail('latitude', 'must be a finite number between -90 and 90');
+  }
+  if (typeof longitude !== 'number' || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+    v.fail('longitude', 'must be a finite number between -180 and 180');
+  }
+  const sequenceNumber = input.sequenceNumber;
+  if (typeof sequenceNumber !== 'number' || !Number.isSafeInteger(sequenceNumber) || sequenceNumber < 0) {
+    v.fail('sequenceNumber', 'must be a non-negative safe integer');
+  }
+  const caption = v.text(input.caption, 'caption', LIVE_LOCATION_LIMITS.captionMax, false);
+  let accuracyInMeters: number | undefined;
+  if (input.accuracyInMeters !== undefined) {
+    if (typeof input.accuracyInMeters !== 'number' || !Number.isFinite(input.accuracyInMeters)
+      || input.accuracyInMeters < 0 || input.accuracyInMeters > LIVE_LOCATION_LIMITS.accuracyMaxMeters) {
+      v.fail('accuracyInMeters', `must be a finite number between 0 and ${LIVE_LOCATION_LIMITS.accuracyMaxMeters}`);
+    } else accuracyInMeters = input.accuracyInMeters;
+  }
+  let speedInMps: number | undefined;
+  if (input.speedInMps !== undefined) {
+    if (typeof input.speedInMps !== 'number' || !Number.isFinite(input.speedInMps)
+      || input.speedInMps < 0 || input.speedInMps > LIVE_LOCATION_LIMITS.speedMaxMps) {
+      v.fail('speedInMps', `must be a finite number between 0 and ${LIVE_LOCATION_LIMITS.speedMaxMps}`);
+    } else speedInMps = input.speedInMps;
+  }
+  let timeOffsetSeconds: number | undefined;
+  if (input.timeOffsetSeconds !== undefined) {
+    if (typeof input.timeOffsetSeconds !== 'number' || !Number.isSafeInteger(input.timeOffsetSeconds)
+      || input.timeOffsetSeconds < 0 || input.timeOffsetSeconds > LIVE_LOCATION_LIMITS.offsetMaxSeconds) {
+      v.fail('timeOffsetSeconds', `must be an integer between 0 and ${LIVE_LOCATION_LIMITS.offsetMaxSeconds}`);
+    } else timeOffsetSeconds = input.timeOffsetSeconds;
+  }
+  let durationSeconds: number | undefined;
+  if (input.durationSeconds !== undefined) {
+    if (typeof input.durationSeconds !== 'number' || !Number.isSafeInteger(input.durationSeconds)
+      || input.durationSeconds < 1 || input.durationSeconds > LIVE_LOCATION_LIMITS.durationMaxSeconds) {
+      v.fail('durationSeconds', `must be an integer between 1 and ${LIVE_LOCATION_LIMITS.durationMaxSeconds}`);
+    } else durationSeconds = input.durationSeconds;
+  }
+  if (v.errors.length > 0 || typeof latitude !== 'number' || typeof longitude !== 'number' || typeof sequenceNumber !== 'number') {
+    return undefined;
+  }
+  return {
+    latitude, longitude, sequenceNumber,
+    ...(caption ? { caption } : {}),
+    ...(accuracyInMeters !== undefined ? { accuracyInMeters } : {}),
+    ...(speedInMps !== undefined ? { speedInMps } : {}),
+    ...(timeOffsetSeconds !== undefined ? { timeOffsetSeconds } : {}),
+    ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+  };
+}
+
+export function validateLiveLocationUpdate(input: unknown): LiveLocationUpdateValidationResult {
+  const v = new Validator();
+  if (!isRecord(input)) {
+    return { ok: false, errors: [{ field: 'liveLocation', message: 'must be an object with latitude, longitude and sequenceNumber' }] };
+  }
+  v.unknownKeys(input, ['latitude', 'longitude', 'caption', 'accuracyInMeters', 'speedInMps', 'sequenceNumber', 'timeOffsetSeconds', 'durationSeconds', 'final'], '');
+  const fields = liveFields(v, input);
+  if (input.final !== undefined && typeof input.final !== 'boolean') {
+    v.fail('final', 'must be a boolean when present');
+  }
+  if (!fields || v.errors.length > 0) return { ok: false, errors: v.errors };
+  return { ok: true, value: { ...fields, ...(input.final === true ? { final: true } : {}) } };
+}
+
+export function validateLiveLocationPayload(input: unknown): LiveLocationValidationResult {
+  const v = new Validator();
+  if (!isRecord(input)) {
+    return { ok: false, errors: [{ field: 'liveLocation', message: 'must be an object with latitude, longitude and sequenceNumber' }] };
+  }
+  v.unknownKeys(input, ['latitude', 'longitude', 'caption', 'accuracyInMeters', 'speedInMps', 'sequenceNumber', 'timeOffsetSeconds', 'durationSeconds', 'startedAt', 'updatedAt', 'endedAt'], '');
+  const fields = liveFields(v, input);
+  const epoch = (value: unknown, field: string, required: boolean): number | undefined => {
+    if (value === undefined) {
+      if (required) v.fail(field, 'is required');
+      return undefined;
+    }
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+      v.fail(field, 'must be a positive epoch-millisecond integer');
+      return undefined;
+    }
+    return value;
+  };
+  const startedAt = epoch(input.startedAt, 'startedAt', true);
+  const updatedAt = epoch(input.updatedAt, 'updatedAt', true);
+  const endedAt = epoch(input.endedAt, 'endedAt', false);
+  if (startedAt !== undefined && updatedAt !== undefined && updatedAt < startedAt) {
+    v.fail('updatedAt', 'must not precede startedAt');
+  }
+  if (endedAt !== undefined && updatedAt !== undefined && endedAt < updatedAt) {
+    v.fail('endedAt', 'must not precede updatedAt');
+  }
+  if (!fields || startedAt === undefined || updatedAt === undefined || v.errors.length > 0) {
+    return { ok: false, errors: v.errors };
+  }
+  return { ok: true, value: { ...fields, startedAt, updatedAt, ...(endedAt !== undefined ? { endedAt } : {}) } };
+}
+
+/**
+ * Chat-history summary for a live share. Coordinates stay out of the
+ * text: the pin moves, so the payload beside the message is the only
+ * position truth; the caption is the sender's own words.
+ */
+export function renderLiveLocationSummary(update: Pick<LiveLocationUpdate, 'caption'>): string {
+  return update.caption ? `[Live location: ${update.caption}]` : '[Live location shared]';
+}
+
+/** Great-circle distance in metres; the mirror's moved-enough test. */
+export function haversineMeters(
+  a: { latitude: number; longitude: number },
+  b: { latitude: number; longitude: number },
+): number {
+  const rad = Math.PI / 180;
+  const dLat = (b.latitude - a.latitude) * rad;
+  const dLng = (b.longitude - a.longitude) * rad;
+  const s = Math.sin(dLat / 2) ** 2
+    + Math.cos(a.latitude * rad) * Math.cos(b.latitude * rad) * Math.sin(dLng / 2) ** 2;
+  return 6_371_000 * 2 * Math.asin(Math.min(1, Math.sqrt(s)));
+}

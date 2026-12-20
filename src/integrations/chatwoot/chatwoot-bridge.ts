@@ -12,7 +12,10 @@ import {
   type ChatwootAttachment, type ChatwootSettings, type ChatwootWebhookEvent,
 } from './chatwoot-types';
 import { decodeImageBase64, decodeStickerBase64, fetchGuardedImage } from '../../agent/media-bounds';
-import { validateLocationPayload, type LocationPayload } from '../../domain/location-contact-message';
+import {
+  buildVCard, haversineMeters, validateContactCardPayload, validateLiveLocationUpdate, validateLocationPayload,
+  type ContactCardPayload, type LiveLocationUpdate, type LocationPayload,
+} from '../../domain/location-contact-message';
 import type { MediaDescriptor } from '../../media/media-store';
 
 /**
@@ -108,10 +111,21 @@ type MirrorInstruction =
   | { kind: 'message'; direction: 'incoming' | 'outgoing'; text: string; waMessageId?: string; attachment?: MirrorAttachment; template?: boolean }
   | { kind: 'reaction'; direction: 'incoming' | 'outgoing'; emoji: string; removed?: boolean; waMessageId?: string; targetWaMessageId?: string; senderName?: string }
   | { kind: 'location'; direction: 'incoming' | 'outgoing'; waMessageId?: string; latitude?: number; longitude?: number; name?: string; address?: string; hasName?: boolean; hasAddress?: boolean; text?: string; invalid?: boolean; senderName?: string }
+  | { kind: 'contact-card'; direction: 'incoming'; waMessageId?: string; cards?: ContactCardPayload[]; droppedCount?: number; text?: string; invalid?: boolean; senderName?: string }
+  | { kind: 'live-location'; direction: 'incoming'; phase: 'start' | 'update' | 'end'; waMessageId?: string; sequenceNumber?: number; latitude?: number; longitude?: number; caption?: string; accuracyInMeters?: number; speedInMps?: number; durationSeconds?: number; startedAt?: number; updatedAt?: number; expired?: boolean; inactive?: boolean; text?: string; invalid?: boolean; senderName?: string }
   | { kind: 'status'; status: 'open' | 'resolved' | 'pending' }
   | { kind: 'labels' }
   | { kind: 'assignment'; assignee: string | null }
   | { kind: 'ensure' };
+
+/** #504 live mirroring bounds: updates mirror at most once a minute... */
+const LIVE_MIN_INTERVAL_MS = 60_000;
+/** ...when the pin moved at least this far from the last mirrored one... */
+const LIVE_MIN_MOVE_M = 25;
+/** ...or as a heartbeat once this long passed without a mirrored update. */
+const LIVE_HEARTBEAT_MS = 300_000;
+/** A share silent this long settles as ended (lost final update). */
+const LIVE_INACTIVITY_END_MS = 1_800_000;
 
 const STAGEABLE_MEDIA_KINDS = new Set(['image', 'audio', 'video', 'document', 'voice', 'sticker']);
 
@@ -155,6 +169,41 @@ function attachmentFileName(attachment: ChatwootAttachment, mediaKind: string): 
   if (safe && safe.includes('.')) return safe;
   const fallback = mediaKind === 'audio' ? 'voice-note.ogg' : mediaKind === 'video' ? 'video.mp4' : 'attachment.bin';
   return safe ? `${safe}${fallback.slice(fallback.lastIndexOf('.'))}` : fallback;
+}
+
+/** Structured agent-facing lines for one validated contact card. */
+function contactCardLines(card: ContactCardPayload, index: number, total: number): string[] {
+  const lines = [total > 1 ? `Contact card ${index + 1} of ${total}: ${card.displayName}` : `Contact card: ${card.displayName}`];
+  for (const phone of card.phones) {
+    lines.push(phone.type ? `Phone (${phone.type}): ${phone.phone}` : `Phone: ${phone.phone}`);
+  }
+  if (card.organization) lines.push(`Organization: ${card.organization}`);
+  if (card.title) lines.push(`Title: ${card.title}`);
+  for (const email of card.emails ?? []) lines.push(`Email: ${email}`);
+  if (card.url) lines.push(`Website: ${card.url}`);
+  if (card.address) {
+    const parts = [card.address.street, card.address.city, card.address.region, card.address.postalCode, card.address.country]
+      .filter((part): part is string => Boolean(part));
+    if (parts.length > 0) lines.push(`Address: ${parts.join(', ')}`);
+  }
+  return lines;
+}
+
+/** Honest position age for live mirrors: how old the pin is at delivery. */
+function liveAgeLabel(ageMs: number): string {
+  const seconds = Math.floor(ageMs / 1000);
+  if (seconds < 45) return 'just now';
+  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))} min ago`;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.round((seconds % 3600) / 60);
+  return minutes > 0 ? `${hours}h ${minutes}m ago` : `${hours}h ago`;
+}
+
+/** Sharing-window label for live starts (900 → "15 min", 28800 → "8 h"). */
+function liveDurationLabel(durationSeconds: number): string {
+  if (durationSeconds < 3600) return `${Math.max(1, Math.round(durationSeconds / 60))} min`;
+  const hours = durationSeconds / 3600;
+  return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} h`;
 }
 
 /** The inbox a chat's conversation belongs to: recorded custody wins. */
@@ -301,6 +350,197 @@ export class ChatwootBridge {
     }, now);
   }
 
+  /**
+   * #504 inbound cards: stage a customer's validated contact cards at
+   * ingest, before the message.received emission. Only fields the
+   * #498 validator accepts ever stage — the raw vCard (with any extra
+   * properties it carried) never crosses into the mirror. Cards that
+   * fail validation count into the honesty note; when none validate,
+   * nothing stages and the catalog fallback mirrors the blocked note.
+   * Card mirroring is structured content, not media: staging does not
+   * require mediaMirror (the .vcf attachment does, at delivery).
+   */
+  stageInboundContactCards(
+    input: { chatId: string; waMessageId: string; contacts: ContactCardPayload[]; droppedCount?: number; senderName?: string },
+    now = Date.now(),
+  ): boolean {
+    const settings = this.settings();
+    if (!settings.enabled || !this.settingsComplete(settings)) return false;
+    const chatKind = chatwootChatKind(input.chatId);
+    if (!chatKind || !chatwootKindEnabled(settings, chatKind)) return false;
+    const cards: ContactCardPayload[] = [];
+    for (const candidate of input.contacts.slice(0, 10)) {
+      const validated = validateContactCardPayload(candidate);
+      if (validated.ok) cards.push(validated.value);
+    }
+    if (cards.length === 0) return false;
+    const droppedCount = (input.droppedCount ?? 0) + (input.contacts.length - cards.length);
+    return this.deps.store.enqueueOutbox({
+      idempotencyKey: stableKey(['contact.received', input.chatId, input.waMessageId]),
+      event: 'message.received', chatId: input.chatId,
+      payload: {
+        kind: 'contact-card', direction: 'incoming', waMessageId: input.waMessageId, cards,
+        ...(droppedCount > 0 ? { droppedCount } : {}),
+        ...(input.senderName ? { senderName: input.senderName } : {}),
+      } satisfies MirrorInstruction,
+    }, now);
+  }
+
+  /**
+   * #504 live location: stage one sequenced update against the
+   * sender's mirror session. The session (persisted in the store)
+   * enforces ordering — a sequence at or below the last accepted one
+   * drops as stale — and the bounded update rate: an update mirrors
+   * only when a minute passed and the pin moved, or as a five-minute
+   * heartbeat; anything else coalesces into the session state. A
+   * final update settles the share. Returns false when nothing
+   * staged (bridge off, invalid coordinates, or a stale update);
+   * coalesced updates return true — they were accepted into state.
+   */
+  stageLiveLocationUpdate(
+    input: { chatId: string; waMessageId: string; senderId: string; senderName?: string; live: LiveLocationUpdate; updatedAt: number },
+    now = Date.now(),
+  ): boolean {
+    const settings = this.settings();
+    if (!settings.enabled || !settings.mediaMirror || !this.settingsComplete(settings)) return false;
+    const chatKind = chatwootChatKind(input.chatId);
+    if (!chatKind || !chatwootKindEnabled(settings, chatKind)) return false;
+    const store = this.deps.store;
+    const validated = validateLiveLocationUpdate(input.live);
+    const session = store.getLiveSession(input.chatId, input.senderId);
+    const active = session && session.endedAt === undefined ? session : undefined;
+    if (!validated.ok) {
+      // A start with bad coordinates is the catalog fallback's honest
+      // note; a bad update mid-share is audited here so it never hides.
+      if (active) {
+        store.recordAudit({ chatId: input.chatId, kind: 'live-location', origin: 'whatsapp', detail: 'blocked:invalid_live_location' }, now);
+      }
+      return false;
+    }
+    const live = validated.value;
+    const expiresAt = live.durationSeconds !== undefined
+      ? (active?.startedAt ?? input.updatedAt) + live.durationSeconds * 1000
+      : active?.expiresAt;
+    const basePayload = {
+      kind: 'live-location' as const, direction: 'incoming' as const, waMessageId: active?.anchorWaMessageId ?? input.waMessageId,
+      sequenceNumber: live.sequenceNumber, latitude: live.latitude, longitude: live.longitude,
+      ...(live.caption ? { caption: live.caption } : {}),
+      ...(live.accuracyInMeters !== undefined ? { accuracyInMeters: live.accuracyInMeters } : {}),
+      ...(live.speedInMps !== undefined ? { speedInMps: live.speedInMps } : {}),
+      ...(live.durationSeconds !== undefined ? { durationSeconds: live.durationSeconds } : {}),
+      startedAt: active?.startedAt ?? input.updatedAt, updatedAt: input.updatedAt,
+      ...(input.senderName ? { senderName: input.senderName } : {}),
+    };
+
+    if (!active) {
+      // New share (or a settlement replay): a final with no active
+      // session and a settled one on record is stale, not a new pin.
+      if (live.final && session?.endedAt !== undefined) {
+        store.recordAudit({ chatId: input.chatId, kind: 'live-location', origin: 'whatsapp', detail: 'stale:live_update' }, now);
+        return false;
+      }
+      store.upsertLiveSession({
+        chatId: input.chatId, senderId: input.senderId,
+        ...(input.senderName ? { senderName: input.senderName } : {}),
+        anchorWaMessageId: input.waMessageId,
+        lastSequence: live.sequenceNumber,
+        mirroredLatitude: live.latitude, mirroredLongitude: live.longitude,
+        lastLatitude: live.latitude, lastLongitude: live.longitude,
+        lastMirroredAt: now, lastUpdateAt: input.updatedAt, startedAt: input.updatedAt,
+        ...(expiresAt !== undefined ? { expiresAt } : {}),
+        ...(live.final ? { endedAt: input.updatedAt } : {}),
+      }, now);
+      store.enqueueOutbox({
+        idempotencyKey: stableKey(['live.received', input.chatId, input.waMessageId]),
+        event: 'message.received', chatId: input.chatId,
+        payload: { ...basePayload, phase: 'start' } satisfies MirrorInstruction,
+      }, now);
+      if (live.final) {
+        store.enqueueOutbox({
+          idempotencyKey: stableKey(['live.end', input.chatId, input.waMessageId]),
+          event: 'message.received', chatId: input.chatId,
+          payload: { ...basePayload, phase: 'end' } satisfies MirrorInstruction,
+        }, now);
+      }
+      return true;
+    }
+
+    if (live.sequenceNumber <= active.lastSequence) {
+      store.recordAudit({ chatId: input.chatId, kind: 'live-location', origin: 'whatsapp', detail: 'stale:live_update' }, now);
+      return false;
+    }
+
+    const anchor = active.anchorWaMessageId;
+    if (live.final) {
+      store.upsertLiveSession({
+        ...active, lastSequence: live.sequenceNumber,
+        mirroredLatitude: live.latitude, mirroredLongitude: live.longitude,
+        lastLatitude: live.latitude, lastLongitude: live.longitude,
+        lastMirroredAt: now, lastUpdateAt: input.updatedAt, endedAt: input.updatedAt,
+        ...(expiresAt !== undefined ? { expiresAt } : {}),
+      }, now);
+      store.enqueueOutbox({
+        idempotencyKey: stableKey(['live.end', input.chatId, anchor]),
+        event: 'message.received', chatId: input.chatId,
+        payload: { ...basePayload, phase: 'end' } satisfies MirrorInstruction,
+      }, now);
+      return true;
+    }
+
+    const sinceMirrored = now - active.lastMirroredAt;
+    const moved = haversineMeters(
+      { latitude: active.mirroredLatitude, longitude: active.mirroredLongitude },
+      { latitude: live.latitude, longitude: live.longitude },
+    );
+    const mirrorWorthy = sinceMirrored >= LIVE_HEARTBEAT_MS
+      || (sinceMirrored >= LIVE_MIN_INTERVAL_MS && moved >= LIVE_MIN_MOVE_M);
+    store.upsertLiveSession({
+      ...active, lastSequence: live.sequenceNumber,
+      lastLatitude: live.latitude, lastLongitude: live.longitude,
+      lastUpdateAt: input.updatedAt,
+      ...(mirrorWorthy
+        ? { mirroredLatitude: live.latitude, mirroredLongitude: live.longitude, lastMirroredAt: now }
+        : {}),
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+    }, now);
+    if (!mirrorWorthy) {
+      store.recordAudit({ chatId: input.chatId, kind: 'live-location', origin: 'whatsapp', detail: 'coalesced:live_update' }, now);
+      return true;
+    }
+    store.enqueueOutbox({
+      idempotencyKey: stableKey(['live.update', input.chatId, anchor, String(live.sequenceNumber)]),
+      event: 'message.received', chatId: input.chatId,
+      payload: { ...basePayload, phase: 'update' } satisfies MirrorInstruction,
+    }, now);
+    return true;
+  }
+
+  /**
+   * #504 live settlement sweep: shares whose window elapsed — or that
+   * went silent past the inactivity bound without a final update —
+   * settle with their last known position, so an agent never reads a
+   * dead pin as live. Runs inside drain beside the snooze sweep.
+   */
+  private sweepLiveSessions(now: number): void {
+    const store = this.deps.store;
+    for (const session of store.listExpirableLiveSessions(now, now - LIVE_INACTIVITY_END_MS)) {
+      const expired = session.expiresAt !== undefined && session.expiresAt <= now;
+      store.upsertLiveSession({ ...session, endedAt: now }, now);
+      store.enqueueOutbox({
+        idempotencyKey: stableKey(['live.end', session.chatId, session.anchorWaMessageId]),
+        event: 'message.received', chatId: session.chatId,
+        payload: {
+          kind: 'live-location', direction: 'incoming', phase: 'end',
+          waMessageId: session.anchorWaMessageId, sequenceNumber: session.lastSequence,
+          latitude: session.lastLatitude, longitude: session.lastLongitude,
+          startedAt: session.startedAt, updatedAt: session.lastUpdateAt, expired,
+          ...(expired ? {} : { inactive: true }),
+          ...(session.senderName ? { senderName: session.senderName } : {}),
+        } satisfies MirrorInstruction,
+      }, now);
+    }
+  }
+
   private stageMediaBytes(
     input: { chatId: string; waMessageId: string; kind: string; mimeType: string; fileName: string; bytes: Uint8Array },
     now: number,
@@ -359,6 +599,37 @@ export class ChatwootBridge {
               kind: 'location', direction: 'incoming', text: content,
               ...(messageId ? { waMessageId: messageId } : {}),
               ...(data.hasLocation === true ? {} : { invalid: true }),
+              ...(str(data.senderName) ? { senderName: str(data.senderName) } : {}),
+            } satisfies MirrorInstruction,
+          }, now);
+          return;
+        }
+        // #504 inbound cards: same staging contract as pins — the
+        // staged structured payload wins on the shared key; this
+        // fallback carries the summary text and the validity fact.
+        if (messageType === 'contact') {
+          store.enqueueOutbox({
+            idempotencyKey: stableKey(['contact.received', chatId, messageId ?? hashText(`${envelope.occurredAt}:${content}`)]),
+            event: envelope.event, chatId,
+            payload: {
+              kind: 'contact-card', direction: 'incoming', text: content,
+              ...(messageId ? { waMessageId: messageId } : {}),
+              ...(data.hasContactCard === true ? {} : { invalid: true }),
+              ...(str(data.senderName) ? { senderName: str(data.senderName) } : {}),
+            } satisfies MirrorInstruction,
+          }, now);
+          return;
+        }
+        // #504 live starts: only the start rides the catalog; updates
+        // and settlements stage directly against the mirror session.
+        if (messageType === 'live-location') {
+          store.enqueueOutbox({
+            idempotencyKey: stableKey(['live.received', chatId, messageId ?? hashText(`${envelope.occurredAt}:${content}`)]),
+            event: envelope.event, chatId,
+            payload: {
+              kind: 'live-location', direction: 'incoming', phase: 'start', text: content,
+              ...(messageId ? { waMessageId: messageId } : {}),
+              ...(data.hasLiveLocation === true ? {} : { invalid: true }),
               ...(str(data.senderName) ? { senderName: str(data.senderName) } : {}),
             } satisfies MirrorInstruction,
           }, now);
@@ -624,10 +895,13 @@ export class ChatwootBridge {
     const payload = delivery.payload;
     const kind = payload.kind;
 
-    if (kind === 'message' || kind === 'reaction' || kind === 'location') {
+    if (kind === 'message' || kind === 'reaction' || kind === 'location' || kind === 'contact-card'
+      || (kind === 'live-location' && payload.phase === 'start')) {
       const waMessageId = str(payload.waMessageId);
       // Delivery-time dedupe: covers the reply-back race where the
-      // mapping lands between enqueue and drain.
+      // mapping lands between enqueue and drain. Live updates and
+      // settlements share the anchor id with the mapped start, so
+      // only the start dedupes — their idempotency keys are per-phase.
       if (waMessageId && store.findByWaMessageId(waMessageId)) {
         store.settleDelivered(delivery.id, token, now);
         return 'delivered';
@@ -800,6 +1074,165 @@ export class ChatwootBridge {
       return 'delivered';
     }
 
+    if (kind === 'contact-card') {
+      // #504 inbound cards: the structured mirror. Validated fields
+      // render as labeled lines agents can act on, and a regenerated
+      // .vcf (built from those same fields, never the raw card) rides
+      // as the attachment when media mirroring is on. A card whose
+      // fields failed validation mirrors an honest note instead.
+      if (mapping.lastStatus === 'resolved' || mapping.snoozeUntil !== undefined) {
+        const reopened = await client.toggleStatus(conversationId, 'open');
+        if (!reopened.ok) return this.settleFailure(delivery, reopened, now, random);
+        mapping = store.upsertMapping(delivery.chatId, { lastStatus: 'open', statusOrigin: 'whatsapp', snoozeUntil: null }, now);
+      }
+      const rawCards = Array.isArray(payload.cards) ? payload.cards : [];
+      const cards = rawCards.flatMap((candidate) => {
+        const validated = validateContactCardPayload(candidate);
+        return validated.ok ? [validated.value] : [];
+      });
+      const invalid = payload.invalid === true || (rawCards.length > 0 && cards.length === 0);
+      const groupPrefix = chatwootChatKind(delivery.chatId) === 'group'
+        ? `[${(str(payload.senderName) ?? 'Participant').slice(0, 80)}] `
+        : '';
+      const cardWaId = str(payload.waMessageId);
+      if (invalid) {
+        const created = await client.createMessage(conversationId, {
+          content: `${groupPrefix}👤 Contact card shared on WhatsApp, but its details could not be validated.`,
+          messageType: 'incoming', sourceId: cardWaId,
+        });
+        if (!created.ok) return this.settleFailure(delivery, created, now, random);
+        if (cardWaId) store.recordMessageMapping(cardWaId, created.data.id, delivery.chatId, 'mirror', now);
+        store.recordAudit({ chatId: delivery.chatId, kind: 'contact', origin: 'whatsapp', detail: 'blocked:invalid_contact_card' }, now);
+        store.settleDelivered(delivery.id, token, now);
+        store.markSynced(now);
+        return 'delivered';
+      }
+      let content: string;
+      let upload: { bytes: Uint8Array; fileName: string; mimeType: string } | undefined;
+      if (cards.length > 0) {
+        const lines = cards.flatMap((card, index) => [
+          ...(index > 0 ? [''] : []),
+          ...contactCardLines(card, index, cards.length),
+        ]);
+        const dropped = typeof payload.droppedCount === 'number' && payload.droppedCount > 0
+          ? Math.trunc(payload.droppedCount) : 0;
+        if (dropped > 0) lines.push(`Note: ${dropped} shared card(s) could not be validated and were not mirrored.`);
+        content = `${groupPrefix}${lines.join('\n')}`;
+        if (settings.mediaMirror) {
+          upload = {
+            bytes: new TextEncoder().encode(cards.map((card) => buildVCard(card)).join('\r\n')),
+            fileName: 'contact-card.vcf', mimeType: 'text/vcard',
+          };
+        } else {
+          content = `${content}\n[contact-card file not attached: media mirroring is off]`;
+        }
+      } else {
+        // Catalog-only fallback: the summary text the catalog carried.
+        content = str(payload.text) ?? `${groupPrefix}👤 Contact card shared on WhatsApp.`;
+      }
+      let created = upload
+        ? await client.createMessageWithAttachment(conversationId, { content, messageType: 'incoming', sourceId: cardWaId, attachment: upload })
+        : await client.createMessage(conversationId, { content, messageType: 'incoming', sourceId: cardWaId });
+      if (!created.ok && upload && created.failureClass === 'permanent' && created.status !== 404) {
+        // Chatwoot refused the file itself: the structured fields
+        // still mirror as text, with the refusal named.
+        created = await client.createMessage(conversationId, {
+          content: `${content}\n[contact-card file not attached: Chatwoot refused the upload]`,
+          messageType: 'incoming', sourceId: cardWaId,
+        });
+      }
+      if (!created.ok) return this.settleFailure(delivery, created, now, random);
+      if (cardWaId) store.recordMessageMapping(cardWaId, created.data.id, delivery.chatId, 'mirror', now);
+      store.recordAudit({ chatId: delivery.chatId, kind: 'contact', origin: 'whatsapp', detail: 'mirrored:inbound_contact_card' }, now);
+      store.settleDelivered(delivery.id, token, now);
+      store.markSynced(now);
+      return 'delivered';
+    }
+
+    if (kind === 'live-location') {
+      // #504 live shares: start / bounded update / settlement, each an
+      // incoming message carrying the position as of its update time —
+      // agents always see how old the pin is, and a settled share says
+      // so instead of leaving a dead pin looking live.
+      const phase = payload.phase === 'update' ? 'update' : payload.phase === 'end' ? 'end' : 'start';
+      if (phase === 'start' && (mapping.lastStatus === 'resolved' || mapping.snoozeUntil !== undefined)) {
+        const reopened = await client.toggleStatus(conversationId, 'open');
+        if (!reopened.ok) return this.settleFailure(delivery, reopened, now, random);
+        mapping = store.upsertMapping(delivery.chatId, { lastStatus: 'open', statusOrigin: 'whatsapp', snoozeUntil: null }, now);
+      }
+      const latitude = typeof payload.latitude === 'number' && Number.isFinite(payload.latitude) ? payload.latitude : undefined;
+      const longitude = typeof payload.longitude === 'number' && Number.isFinite(payload.longitude) ? payload.longitude : undefined;
+      const coordsValid = latitude !== undefined && longitude !== undefined
+        && validateLocationPayload({ latitude, longitude }).ok;
+      const invalid = payload.invalid === true
+        || (latitude !== undefined && longitude !== undefined && !coordsValid);
+      const groupPrefix = chatwootChatKind(delivery.chatId) === 'group'
+        ? `[${(str(payload.senderName) ?? 'Participant').slice(0, 80)}] `
+        : '';
+      const liveWaId = str(payload.waMessageId);
+      const updatedAt = typeof payload.updatedAt === 'number' && Number.isFinite(payload.updatedAt) ? payload.updatedAt : now;
+      const ageMs = Math.max(0, now - updatedAt);
+      const age = liveAgeLabel(ageMs);
+      const clock = new Date(updatedAt).toISOString().slice(11, 19);
+      const staleWarning = ageMs > LIVE_HEARTBEAT_MS || payload.inactive === true
+        ? 'This position may be stale.'
+        : undefined;
+      let content: string;
+      if (invalid) {
+        content = `${groupPrefix}📍 Live location shared on WhatsApp, but its coordinates could not be validated.`;
+      } else if (!coordsValid) {
+        content = str(payload.text) ?? `${groupPrefix}📍 Live location shared on WhatsApp.`;
+      } else {
+        const pin = [
+          `Coordinates: ${latitude}, ${longitude}`,
+          `https://maps.google.com/?q=${latitude},${longitude}`,
+        ];
+        const extras = [
+          ...(str(payload.caption) ? [`Caption: ${str(payload.caption)}`] : []),
+          ...(typeof payload.accuracyInMeters === 'number' ? [`Accuracy: ±${Math.round(payload.accuracyInMeters)} m`] : []),
+          ...(typeof payload.speedInMps === 'number' ? [`Speed: ${payload.speedInMps.toFixed(1)} m/s`] : []),
+        ];
+        if (phase === 'start') {
+          content = `${groupPrefix}${[
+            '📍 Live location shared on WhatsApp.',
+            ...pin, ...extras,
+            ...(typeof payload.durationSeconds === 'number' ? [`Sharing for about ${liveDurationLabel(payload.durationSeconds)}.`] : []),
+            'Position updates will follow here as it moves.',
+          ].join('\n')}`;
+        } else if (phase === 'update') {
+          content = `${groupPrefix}${[
+            `📍 Live location update — position as of ${clock} UTC (${age}).`,
+            ...pin, ...extras,
+            ...(staleWarning ? [staleWarning] : []),
+          ].join('\n')}`;
+        } else {
+          const header = payload.expired === true
+            ? '📍 Live location ended — the sharing window elapsed.'
+            : payload.inactive === true
+              ? '📍 Live location ended — no further updates were received.'
+              : '📍 Live location ended on WhatsApp.';
+          content = `${groupPrefix}${[
+            header,
+            `Last known position as of ${clock} UTC (${age}).`,
+            ...pin, ...extras,
+            ...(staleWarning ? [staleWarning] : []),
+          ].join('\n')}`;
+        }
+      }
+      const created = await client.createMessage(conversationId, {
+        content, messageType: 'incoming', sourceId: liveWaId,
+      });
+      if (!created.ok) return this.settleFailure(delivery, created, now, random);
+      if (phase === 'start' && liveWaId) store.recordMessageMapping(liveWaId, created.data.id, delivery.chatId, 'mirror', now);
+      store.recordAudit({
+        chatId: delivery.chatId, kind: 'live-location', origin: 'whatsapp',
+        detail: invalid ? 'blocked:invalid_live_location' : `mirrored:live_${phase}`,
+      }, now);
+      store.settleDelivered(delivery.id, token, now);
+      store.markSynced(now);
+      return 'delivered';
+    }
+
     if (kind !== 'message') {
       return this.settleFailure(delivery, { ok: false, error: `Unknown mirror instruction: ${String(kind)}`, failureClass: 'permanent' }, now, random);
     }
@@ -915,6 +1348,7 @@ export class ChatwootBridge {
     this.deps.store.pruneInbound(now);
     this.deps.store.expireStagedMedia(now);
     await this.sweepSnoozes(client, settings, now);
+    this.sweepLiveSessions(now);
     const limit = Math.min(Math.max(1, opts.limit ?? 20), 100);
     for (let i = 0; i < limit && (opts.shouldContinue?.() ?? true); i += 1) {
       const delivery = this.deps.store.claimDue(now);

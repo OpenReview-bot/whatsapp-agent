@@ -181,6 +181,12 @@ const contactPayload = fields({
     postalCode: optionalString, country: optionalString,
   })),
 });
+const liveLocationPayload = fields({
+  latitude: number, longitude: number, caption: optionalString,
+  accuracyInMeters: optionalNumber, speedInMps: optionalNumber,
+  sequenceNumber: number, timeOffsetSeconds: optionalNumber, durationSeconds: optionalNumber,
+  startedAt: number, updatedAt: number, endedAt: optionalNumber,
+});
 const interactiveSelection = fields({
   status: oneOf('matched', 'unknown_selection', 'stale_prompt', 'expired_prompt', 'no_prompt'),
   tapKind: oneOf('button_reply', 'list_reply', 'template_button', 'text_fallback'),
@@ -204,14 +210,14 @@ const ruleTrace = fields({
 });
 const chatMessage = fields({
   id: string, chatId: string, sender: string, senderName: optionalString, text: string,
-  timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call', 'location', 'contact'),
+  timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call', 'location', 'contact', 'live-location'),
   mediaUrl: optionalString, transcription: optionalString, replyToId: optionalString,
   quotedMessage: optional(quotedMessage), reactions: optional(strings),
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')), sendIntentId: optionalString,
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
   lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
   interactive: optional(interactivePayload), location: optional(locationPayload), contact: optional(contactPayload),
-  sharedContacts: optional(array(contactPayload)),
+  sharedContacts: optional(array(contactPayload)), liveLocation: optional(liveLocationPayload),
   interactiveSelection: optional(interactiveSelection),
   nativeChoice: optional(isNativeChoiceReceipt), ruleTrace: optional(ruleTrace),
 });

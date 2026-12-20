@@ -26,8 +26,8 @@ import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
 import {
   buildBaileysContactsContent, buildBaileysLocationContent,
-  renderContactSummary, renderLocationSummary,
-  type ContactCardPayload, type LocationPayload,
+  renderContactSummary, renderLiveLocationSummary, renderLocationSummary,
+  type ContactCardPayload, type LiveLocationPayload, type LocationPayload,
 } from '../domain/location-contact-message';
 import { parseBaileysShareable } from '../domain/shareable-sources';
 import { resolveDataPath } from '../domain/data-dir';
@@ -1437,6 +1437,8 @@ export class WhatsAppSocketClient {
     let waveform: number[] | undefined = undefined;
     let inboundLocation: LocationPayload | undefined = undefined;
     let inboundContacts: ContactCardPayload[] | undefined = undefined;
+    let inboundDroppedCards = 0;
+    let inboundLive: LiveLocationPayload | undefined = undefined;
 
     if (message.conversation) {
       text = message.conversation;
@@ -1525,17 +1527,36 @@ export class WhatsAppSocketClient {
       mediaSizeBytes = Number.isFinite(stickerBytes) && stickerBytes > 0 ? stickerBytes : undefined;
       text = '🏷️ [ملصق]';
       await captureMedia(mediaMimetype, 'sticker.webp');
-    } else if (message.locationMessage || message.contactMessage || message.contactsArrayMessage) {
+    } else if (message.locationMessage || message.liveLocationMessage || message.contactMessage || message.contactsArrayMessage) {
       // #622: pins and cards parse into typed payloads with the outbound
       // summary text; an invalid payload keeps a generic marker, never a drop.
-      const shareable = parseBaileysShareable(message);
+      // #504: live shares parse into sequenced updates; the store folds
+      // them into the sender's anchor pin.
+      const shareable = parseBaileysShareable(message, {
+        durationSeconds: typeof raw.duration === 'number' ? raw.duration : undefined,
+        finalLiveLocation: raw.finalLiveLocation ?? undefined,
+      });
       if (shareable?.kind === 'location') {
         type = 'location';
         inboundLocation = shareable.location;
         text = shareable.location ? renderLocationSummary(shareable.location) : '📍 [موقع]';
+      } else if (shareable?.kind === 'live-location') {
+        type = 'live-location';
+        if (shareable.live) {
+          const ts = Number(raw.messageTimestamp || Math.floor(Date.now() / 1000)) * 1000;
+          const { final, ...update } = shareable.live;
+          inboundLive = {
+            ...update, startedAt: ts, updatedAt: ts,
+            ...(final ? { endedAt: ts } : {}),
+          };
+          text = renderLiveLocationSummary(shareable.live);
+        } else {
+          text = '📍 [موقع مباشر]';
+        }
       } else if (shareable?.kind === 'contact') {
         type = 'contact';
         inboundContacts = shareable.contacts;
+        inboundDroppedCards = shareable.droppedCount;
         text = shareable.contacts[0] ? renderContactSummary(shareable.contacts[0]) : '👤 [بطاقة تواصل]';
       }
     }
@@ -1553,6 +1574,7 @@ export class WhatsAppSocketClient {
       message.documentMessage?.contextInfo ||
       message.stickerMessage?.contextInfo ||
       message.locationMessage?.contextInfo ||
+      message.liveLocationMessage?.contextInfo ||
       message.contactMessage?.contextInfo ||
       message.contactsArrayMessage?.contextInfo;
 
@@ -1596,11 +1618,14 @@ export class WhatsAppSocketClient {
         } else if (qMsg.stickerMessage) {
           quotedText = '🏷️ ملصق';
           quotedType = 'sticker';
-        } else if (qMsg.locationMessage || qMsg.contactMessage || qMsg.contactsArrayMessage) {
+        } else if (qMsg.locationMessage || qMsg.liveLocationMessage || qMsg.contactMessage || qMsg.contactsArrayMessage) {
           const quotedShareable = parseBaileysShareable(qMsg);
           if (quotedShareable?.kind === 'location') {
             quotedText = quotedShareable.location ? renderLocationSummary(quotedShareable.location) : '📍 موقع';
             quotedType = 'location';
+          } else if (quotedShareable?.kind === 'live-location') {
+            quotedText = quotedShareable.live ? renderLiveLocationSummary(quotedShareable.live) : '📍 موقع مباشر';
+            quotedType = 'live-location';
           } else if (quotedShareable?.kind === 'contact') {
             quotedText = quotedShareable.contacts[0] ? renderContactSummary(quotedShareable.contacts[0]) : '👤 بطاقة تواصل';
             quotedType = 'contact';
@@ -1644,6 +1669,8 @@ export class WhatsAppSocketClient {
       ...(inboundLocation ? { location: inboundLocation } : {}),
       ...(inboundContacts?.[0] ? { contact: inboundContacts[0] } : {}),
       ...(inboundContacts && inboundContacts.length > 1 ? { sharedContacts: inboundContacts } : {}),
+      ...(inboundDroppedCards > 0 ? { droppedContactCards: inboundDroppedCards } : {}),
+      ...(inboundLive ? { liveLocation: inboundLive } : {}),
       status: isFromMe ? (mapWhatsAppMessageStatus(raw.status) ?? 'sent') : 'delivered'
     };
     if (chatId.endsWith('@lid')) {

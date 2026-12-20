@@ -1747,7 +1747,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     agentMode: AgentMode,
     dryRun: boolean
   ): { decision: AgentDecision; draftCreated?: AgentDraft; shouldSendImmediately: boolean } | undefined {
-    if (message.type === 'location' || message.type === 'contact') return undefined;
+    if (message.type === 'location' || message.type === 'contact' || message.type === 'live-location') return undefined;
     const detected = detectShareRequest(inboundText);
     if (!detected.location && !detected.contact) return undefined;
 

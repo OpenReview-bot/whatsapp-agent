@@ -192,7 +192,7 @@ describe('#622 inbound shareable parsing', () => {
     });
     expect(array?.kind).toBe('contact');
     if (array?.kind === 'contact') expect(array.contacts).toHaveLength(2);
-    expect(parseBaileysShareable({ contactMessage: { displayName: 'X', vcard: 'garbage' } })).toEqual({ kind: 'contact', contacts: [] });
+    expect(parseBaileysShareable({ contactMessage: { displayName: 'X', vcard: 'garbage' } })).toEqual({ kind: 'contact', contacts: [], droppedCount: 1 });
   });
 
   it('parses vCards linearly with folded lines and bounded size', () => {

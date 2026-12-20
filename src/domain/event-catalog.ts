@@ -48,7 +48,7 @@ export const EVENT_CATALOG = [
   {
     name: 'message.received', version: 1, sources: ['baileys', 'meta-cloud'],
     description: 'A live inbound customer message was persisted.',
-    fields: [chat, { ...messageIdField, required: false }, { name: 'text', type: 'string' }, { name: 'messageType', type: 'string' }, { name: 'timestamp', type: 'number' }, { name: 'mediaKind', type: 'string' }, { name: 'mediaMimeType', type: 'string' }, { name: 'mediaFileName', type: 'string' }, { name: 'senderId', type: 'string' }, { name: 'senderName', type: 'string' }, { name: 'hasLocation', type: 'boolean' }],
+    fields: [chat, { ...messageIdField, required: false }, { name: 'text', type: 'string' }, { name: 'messageType', type: 'string' }, { name: 'timestamp', type: 'number' }, { name: 'mediaKind', type: 'string' }, { name: 'mediaMimeType', type: 'string' }, { name: 'mediaFileName', type: 'string' }, { name: 'senderId', type: 'string' }, { name: 'senderName', type: 'string' }, { name: 'hasLocation', type: 'boolean' }, { name: 'hasContactCard', type: 'boolean' }, { name: 'contactCardCount', type: 'number' }, { name: 'hasLiveLocation', type: 'boolean' }],
     sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'wamid.sample', text: 'Hello', messageType: 'text', timestamp: 1700000000000 },
   },
   {

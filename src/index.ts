@@ -52,7 +52,7 @@ import { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
 import { validateInteractivePayload } from './domain/interactive-message';
-import { renderContactSummary, renderLocationSummary } from './domain/location-contact-message';
+import { renderContactSummary, renderLocationSummary, type LiveLocationUpdate } from './domain/location-contact-message';
 import { resolveSharePayload, shareSourceMetadata } from './domain/shareable-sources';
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
@@ -103,6 +103,21 @@ import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
 import { McpClientManager } from './mcp/client-manager';
 import { DATA_DIRECTORIES, dataFilePath, DATA_FILES } from './persistence/sqlite/data-files';
+
+/** #504: the bridge-facing update shape of a live message's payload. */
+function liveUpdateOf(msg: ChatMessage): LiveLocationUpdate | undefined {
+  const live = msg.liveLocation;
+  if (!live) return undefined;
+  return {
+    latitude: live.latitude, longitude: live.longitude, sequenceNumber: live.sequenceNumber,
+    ...(live.caption ? { caption: live.caption } : {}),
+    ...(live.accuracyInMeters !== undefined ? { accuracyInMeters: live.accuracyInMeters } : {}),
+    ...(live.speedInMps !== undefined ? { speedInMps: live.speedInMps } : {}),
+    ...(live.timeOffsetSeconds !== undefined ? { timeOffsetSeconds: live.timeOffsetSeconds } : {}),
+    ...(live.durationSeconds !== undefined ? { durationSeconds: live.durationSeconds } : {}),
+    ...(live.endedAt !== undefined ? { final: true } : {}),
+  };
+}
 
 export async function createFableWhatsAppAgent(options: {
   port?: number;
@@ -1049,6 +1064,29 @@ export async function createFableWhatsAppAgent(options: {
       )) return;
     }
 
+    // #504 live location: updates fold into the sender's anchor pin.
+    // Only a share start is a conversational message (persist, job,
+    // catalog below); an update moves the pin, stages the bounded
+    // mirror update, and never spawns a moderator turn per GPS tick.
+    if (msg.type === 'live-location' && msg.liveLocation) {
+      const folded = memoryStore.applyLiveLocationUpdate(msg);
+      if (folded.outcome !== 'start') {
+        const live = liveUpdateOf(msg);
+        if (live && !msg.isFromMe && delivery?.historical !== true && delivery?.replayed !== true) {
+          chatwootBridge.stageLiveLocationUpdate({
+            chatId: msg.chatId, waMessageId: msg.id, senderId: msg.sender,
+            ...(msg.senderName ? { senderName: msg.senderName } : {}),
+            live, updatedAt: msg.timestamp,
+          });
+        }
+        if (folded.message && delivery?.historical !== true) {
+          sse.broadcast('message_updated', folded.message);
+          sse.broadcast('chat_updated', { chatId: msg.chatId });
+        }
+        return;
+      }
+    }
+
     // WhatsApp's own service account (welcome and security notices) is stored so the owner
     // sees it, but it is not a customer: no reply job, broadcast tracking or follow-up.
     const fromWhatsAppService = isWhatsAppServiceChat(msg.chatId);
@@ -1129,6 +1167,25 @@ export async function createFableWhatsAppAgent(options: {
             ...(msg.senderName ? { senderName: msg.senderName } : {}),
           });
         }
+        // #504 inbound cards + live starts: same staging order — the
+        // validated payloads enqueue before the emission, whose
+        // metadata-only facts dedupe against them.
+        if (msg.contact || msg.sharedContacts) {
+          chatwootBridge.stageInboundContactCards({
+            chatId: msg.chatId, waMessageId: msg.id,
+            contacts: msg.sharedContacts ?? (msg.contact ? [msg.contact] : []),
+            ...(msg.droppedContactCards ? { droppedCount: msg.droppedContactCards } : {}),
+            ...(msg.senderName ? { senderName: msg.senderName } : {}),
+          });
+        }
+        const liveStart = liveUpdateOf(msg);
+        if (liveStart) {
+          chatwootBridge.stageLiveLocationUpdate({
+            chatId: msg.chatId, waMessageId: msg.id, senderId: msg.sender,
+            ...(msg.senderName ? { senderName: msg.senderName } : {}),
+            live: liveStart, updatedAt: msg.timestamp,
+          });
+        }
         const mediaKind = msg.mediaKind ?? (msg.type && msg.type !== 'text' ? msg.type : undefined);
         if (mediaKind && msg.mediaBuffer && msg.mediaBuffer.byteLength > 0) {
           chatwootBridge.stageInboundMedia({
@@ -1149,6 +1206,10 @@ export async function createFableWhatsAppAgent(options: {
             ...(msg.sender && msg.sender !== msg.chatId ? { senderId: msg.sender } : {}),
             ...(msg.senderName ? { senderName: msg.senderName } : {}),
             ...(msg.location ? { hasLocation: true } : {}),
+            ...(msg.contact || msg.sharedContacts
+              ? { hasContactCard: true, contactCardCount: (msg.sharedContacts ?? [msg.contact]).length }
+              : {}),
+            ...(msg.liveLocation ? { hasLiveLocation: true } : {}),
           },
         }, catalogSource);
         if (wasNewContact) {
@@ -1566,6 +1627,7 @@ export async function createFableWhatsAppAgent(options: {
         ...(event.location ? { location: event.location } : {}),
         ...(firstCard ? { contact: firstCard } : {}),
         ...(event.contacts && event.contacts.length > 1 ? { sharedContacts: event.contacts } : {}),
+        ...(event.droppedContactCards ? { droppedContactCards: event.droppedContactCards } : {}),
         ...(event.quotedMessageId ? { replyToId: event.quotedMessageId } : {})
       }, {
         historical: false,

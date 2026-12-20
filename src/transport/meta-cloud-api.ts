@@ -125,7 +125,7 @@ export type MetaCloudWebhookEvent =
   // #622: inbound location pins and contact cards, typed by the shared
   // validators; an invalid payload stays a shareable event without one.
   | { kind: 'inbound_shareable'; chatId: string; nativeMessageId: string; timestampMs: number;
-    location?: LocationPayload; contacts?: ContactCardPayload[];
+    location?: LocationPayload; contacts?: ContactCardPayload[]; droppedContactCards?: number;
     replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string; attribution?: CtwaAttribution }
   // WA-024: structurally valid content the transport does not support is surfaced
   // explicitly instead of being silently dropped.
@@ -464,6 +464,7 @@ function parseMessage(rawMessage: unknown, events: MetaCloudWebhookEvent[], drop
       nativeMessageId: messageId, timestampMs,
       ...(shareable.kind === 'location' && shareable.location ? { location: shareable.location } : {}),
       ...(shareable.kind === 'contact' ? { contacts: shareable.contacts } : {}),
+      ...(shareable.kind === 'contact' && shareable.droppedCount > 0 ? { droppedContactCards: shareable.droppedCount } : {}),
       ...(replyContext ? { replyContext } : {}), ...quoted, ...attribution
     });
   } else if (tap && quoted.quotedMessageId) {

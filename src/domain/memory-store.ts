@@ -617,6 +617,11 @@ export class MemoryStore {
     return this.sqlite.saveInboundMessageWithJob(msg, options);
   }
 
+  /** #504: fold a live-location update into the sender's anchor pin. */
+  applyLiveLocationUpdate(msg: ChatMessage) {
+    return this.sqlite.applyLiveLocationUpdate(msg);
+  }
+
   deleteChat(chatId: string): boolean {
     return this.sqlite.deleteChat(chatId);
   }

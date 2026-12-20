@@ -7,8 +7,8 @@
  * outbound summary contract: no raw coordinates in logs or catalog events.
  */
 import {
-  validateContactCardPayload, validateLocationPayload,
-  type ContactCardPayload, type LocationPayload,
+  validateContactCardPayload, validateLiveLocationUpdate, validateLocationPayload,
+  type ContactCardPayload, type LiveLocationUpdate, type LocationPayload,
 } from './location-contact-message';
 import { normalizeAlif, normalizeTaaMarbuta, normalizeYaa, removeDiacritics, removeTatweel } from './arabic-normalizer';
 
@@ -346,7 +346,8 @@ export function shareTextsFor(inboundText: string, language: string): ShareTexts
 
 export type InboundShareable =
   | { kind: 'location'; location?: LocationPayload }
-  | { kind: 'contact'; contacts: ContactCardPayload[] };
+  | { kind: 'contact'; contacts: ContactCardPayload[]; droppedCount: number }
+  | { kind: 'live-location'; live?: LiveLocationUpdate };
 
 const VCARD_MAX_BYTES = 8192;
 const VCARD_MAX_CARDS = 10;
@@ -363,8 +364,50 @@ function vcardParams(line: string): Map<string, string> {
   for (const part of head.split(';').slice(1)) {
     const eq = part.indexOf('=');
     if (eq > 0) params.set(part.slice(0, eq).trim().toUpperCase(), part.slice(eq + 1).trim().toUpperCase());
+    // vCard 3.0 bare params (TEL;CELL:) are type values without a key.
+    else if (part.trim() && !params.has('TYPE')) params.set('TYPE', part.trim().toUpperCase());
   }
   return params;
+}
+
+/**
+ * Linear vCard text unescaping (FL-086): `\,` `\;` `\\` lose the
+ * backslash, `\n` becomes a space (the validator rejects control
+ * characters, and a display name has no business carrying one).
+ */
+function unescapeVCardText(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const char = value[i] ?? '';
+    if (char === '\\' && i + 1 < value.length) {
+      const next = value[i + 1] ?? '';
+      out += next === 'n' || next === 'N' ? ' ' : next;
+      i += 1;
+    } else {
+      out += char;
+    }
+  }
+  return out;
+}
+
+/** Splits a structured vCard value on unescaped separators, unescaping each part. */
+function splitVCardParts(value: string, separator: string): string[] {
+  const parts: string[] = [];
+  let current = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const char = value[i] ?? '';
+    if (char === '\\' && i + 1 < value.length) {
+      current += char + (value[i + 1] ?? '');
+      i += 1;
+    } else if (char === separator) {
+      parts.push(unescapeVCardText(current));
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+  parts.push(unescapeVCardText(current));
+  return parts;
 }
 
 /** Linear vCard reader for inbound cards; the #621 validator has the last word. */
@@ -383,29 +426,37 @@ export function parseVCard(raw: string): ContactCardPayload | undefined {
   const candidate: Record<string, unknown> = { displayName: '', phones };
   const emails: string[] = [];
   for (const line of lines) {
-    const name = line.slice(0, line.search(/[:;]/) === -1 ? line.length : line.search(/[:;]/)).trim().toUpperCase();
+    const rawName = line.slice(0, line.search(/[:;]/) === -1 ? line.length : line.search(/[:;]/)).trim().toUpperCase();
+    // Grouped properties (item1.TEL) carry the group before the name.
+    const name = rawName.slice(rawName.lastIndexOf('.') + 1);
     const value = vcardValue(line);
     if (!value) continue;
-    if (name === 'FN') candidate.displayName = value;
+    if (name === 'FN') candidate.displayName = unescapeVCardText(value);
     else if (name === 'N') {
-      const [last = '', first = ''] = value.split(';');
+      const [last = '', first = ''] = splitVCardParts(value, ';');
       if (first) candidate.firstName = first;
       if (last) candidate.lastName = last;
     } else if (name === 'TEL') {
       const params = vcardParams(line);
       const type = params.get('TYPE');
-      phones.push({ phone: value, ...(type ? { type: type.split(',')[0] } : {}) });
-    } else if (name === 'EMAIL') emails.push(value);
-    else if (name === 'ORG') candidate.organization = value.split(';')[0];
-    else if (name === 'TITLE') candidate.title = value;
+      const phone = value.toLowerCase().startsWith('tel:') ? value.slice(4) : value;
+      phones.push({ phone, ...(type ? { type: type.split(',')[0] } : {}) });
+    } else if (name === 'EMAIL') emails.push(unescapeVCardText(value));
+    else if (name === 'ORG') candidate.organization = splitVCardParts(value, ';')[0];
+    else if (name === 'TITLE') candidate.title = unescapeVCardText(value);
     else if (name === 'URL') candidate.url = value;
     else if (name === 'ADR') {
-      const [, , street = '', city = '', region = '', postalCode = '', country = ''] = value.split(';');
+      const [, , street = '', city = '', region = '', postalCode = '', country = ''] = splitVCardParts(value, ';');
       candidate.address = {
         ...(street ? { street } : {}), ...(city ? { city } : {}), ...(region ? { region } : {}),
         ...(postalCode ? { postalCode } : {}), ...(country ? { country } : {}),
       };
     }
+    // Every other property (BDAY, NOTE, PHOTO, …) is dropped here: the
+    // mirror carries validated card fields only, never raw vCard PII.
+  }
+  if (candidate.displayName === '' && (candidate.firstName || candidate.lastName)) {
+    candidate.displayName = [candidate.firstName, candidate.lastName].filter(Boolean).join(' ');
   }
   if (emails.length > 0) candidate.emails = emails;
   const validated = validateContactCardPayload(candidate);
@@ -422,29 +473,103 @@ function baileysLocation(message: Record<string, unknown>): LocationPayload | un
   return validated.ok ? validated.value : undefined;
 }
 
-function baileysContacts(entries: unknown): ContactCardPayload[] {
-  if (!Array.isArray(entries)) return [];
+function baileysContacts(entries: unknown): { contacts: ContactCardPayload[]; droppedCount: number } {
+  if (!Array.isArray(entries)) return { contacts: [], droppedCount: 0 };
   const cards: ContactCardPayload[] = [];
   for (const entry of entries.slice(0, VCARD_MAX_CARDS)) {
     if (!isRecord(entry) || typeof entry.vcard !== 'string') continue;
     const card = parseVCard(entry.vcard);
     if (card) cards.push(card);
   }
-  return cards;
+  // Cards past the cap and cards that failed validation both count as
+  // dropped: the mirror note names the shortfall instead of hiding it.
+  return { contacts: cards, droppedCount: entries.length - cards.length };
 }
 
-/** Baileys locationMessage / contactMessage / contactsArrayMessage → typed shareable. */
-export function parseBaileysShareable(message: unknown): InboundShareable | undefined {
+/** Baileys sequence numbers arrive as numbers, Longs, or plain {low, high}. */
+function sequenceNumberOf(value: unknown): number | undefined {
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string' && value.length <= 16 && /^\d+$/.test(value)) return Number(value);
+  if (isRecord(value)) {
+    const toNumber = value.toNumber;
+    if (typeof toNumber === 'function') {
+      try {
+        const n: unknown = toNumber.call(value);
+        return typeof n === 'number' ? n : undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    if (typeof value.low === 'number' && typeof value.high === 'number') {
+      return value.high * 4_294_967_296 + (value.low >>> 0);
+    }
+  }
+  return undefined;
+}
+
+function wholeSeconds(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : undefined;
+}
+
+function optionalTrimmedText(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+function optionalFiniteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** Envelope facts Baileys carries beside the message body. */
+export interface BaileysShareableEnvelope {
+  /** WebMessageInfo.duration: the live-share window in seconds. */
+  durationSeconds?: number;
+  /** WebMessageInfo.finalLiveLocation: the settlement position. */
+  finalLiveLocation?: unknown;
+}
+
+function baileysLiveUpdate(
+  message: Record<string, unknown>,
+  envelope: BaileysShareableEnvelope | undefined,
+): LiveLocationUpdate | undefined {
+  const finalRaw = isRecord(envelope?.finalLiveLocation) ? envelope.finalLiveLocation : undefined;
+  const source = finalRaw ?? message;
+  const caption = optionalTrimmedText(source.caption) ?? optionalTrimmedText(message.caption);
+  const accuracyInMeters = optionalFiniteNumber(source.accuracyInMeters);
+  const speedInMps = optionalFiniteNumber(source.speedInMps);
+  const validated = validateLiveLocationUpdate({
+    latitude: source.degreesLatitude,
+    longitude: source.degreesLongitude,
+    sequenceNumber: sequenceNumberOf(source.sequenceNumber) ?? sequenceNumberOf(message.sequenceNumber),
+    ...(caption ? { caption } : {}),
+    ...(accuracyInMeters !== undefined ? { accuracyInMeters } : {}),
+    ...(speedInMps !== undefined ? { speedInMps } : {}),
+    ...(wholeSeconds(source.timeOffset) ?? wholeSeconds(message.timeOffset)) !== undefined
+      ? { timeOffsetSeconds: wholeSeconds(source.timeOffset) ?? wholeSeconds(message.timeOffset) }
+      : {},
+    ...(wholeSeconds(envelope?.durationSeconds) !== undefined
+      ? { durationSeconds: wholeSeconds(envelope?.durationSeconds) }
+      : {}),
+    ...(finalRaw ? { final: true } : {}),
+  });
+  return validated.ok ? validated.value : undefined;
+}
+
+/** Baileys locationMessage / liveLocationMessage / contactMessage / contactsArrayMessage → typed shareable. */
+export function parseBaileysShareable(message: unknown, envelope?: BaileysShareableEnvelope): InboundShareable | undefined {
   if (!isRecord(message)) return undefined;
   if (isRecord(message.locationMessage)) {
     const location = baileysLocation(message.locationMessage);
     return { kind: 'location', ...(location ? { location } : {}) };
   }
+  if (isRecord(message.liveLocationMessage)) {
+    const live = baileysLiveUpdate(message.liveLocationMessage, envelope);
+    return { kind: 'live-location', ...(live ? { live } : {}) };
+  }
   if (isRecord(message.contactMessage)) {
-    return { kind: 'contact', contacts: baileysContacts([message.contactMessage]) };
+    return { kind: 'contact', ...baileysContacts([message.contactMessage]) };
   }
   if (isRecord(message.contactsArrayMessage)) {
-    return { kind: 'contact', contacts: baileysContacts(message.contactsArrayMessage.contacts) };
+    return { kind: 'contact', ...baileysContacts(message.contactsArrayMessage.contacts) };
   }
   return undefined;
 }
@@ -498,12 +623,12 @@ export function parseMetaShareable(messageType: string, message: unknown): Inbou
     return { kind: 'location', ...(validated.ok ? { location: validated.value } : {}) };
   }
   if (messageType === 'contacts') {
-    const entries = Array.isArray(message.contacts) ? message.contacts.slice(0, VCARD_MAX_CARDS) : [];
-    const contacts = entries.flatMap((entry) => {
+    const all = Array.isArray(message.contacts) ? message.contacts : [];
+    const contacts = all.slice(0, VCARD_MAX_CARDS).flatMap((entry) => {
       const card = metaContact(entry);
       return card ? [card] : [];
     });
-    return { kind: 'contact', contacts };
+    return { kind: 'contact', contacts, droppedCount: all.length - contacts.length };
   }
   return undefined;
 }

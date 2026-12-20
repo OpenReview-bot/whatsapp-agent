@@ -481,6 +481,18 @@ export function DashboardCockpit() {
       }
     });
 
+    // #504: a live-location anchor pin moved — replace it in place.
+    eventSource.addEventListener('message_updated', (e: MessageEvent) => {
+      try {
+        const updated = readEvent(e);
+        if (!updated || !isChatMessage(updated)) return;
+        if (selectedChatIdRef.current !== updated.chatId) return;
+        setMessages((prev) => prev.map((message) => (message.id === updated.id ? updated : message)));
+      } catch {
+        console.debug('[Dashboard] Ignored malformed event');
+      }
+    });
+
     eventSource.addEventListener('message_status', (e: MessageEvent) => {
       try {
         const payload = readEvent(e);

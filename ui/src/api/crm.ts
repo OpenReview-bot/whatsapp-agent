@@ -539,6 +539,13 @@ export interface ChatwootSyncDto {
   locationsMirrored: number;
   inboundLocationsMirrored: number;
   inboundLocationsBlocked: number;
+  inboundContactCardsMirrored: number;
+  inboundContactCardsBlocked: number;
+  liveUpdatesMirrored: number;
+  liveLocationsEnded: number;
+  liveUpdatesCoalesced: number;
+  liveUpdatesStale: number;
+  inboundLiveBlocked: number;
   templatesMirrored: number;
   snoozesExpired: number;
 }
@@ -546,7 +553,7 @@ export interface ChatwootSyncDto {
 export interface ChatwootAuditDto {
   id: string;
   chatId: string;
-  kind: 'labels' | 'assignment' | 'status' | 'media' | 'reaction' | 'template' | 'snooze' | 'route' | 'location';
+  kind: 'labels' | 'assignment' | 'status' | 'media' | 'reaction' | 'template' | 'snooze' | 'route' | 'location' | 'contact' | 'live-location';
   origin: 'whatsapp' | 'chatwoot';
   detail: string;
   createdAt: number;
