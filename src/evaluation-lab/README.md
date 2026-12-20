@@ -34,6 +34,14 @@ Recordings are JSON objects shaped like:
 
 For failure scenarios use `{"kind":"timeout"}` or `{"kind":"error","code":"offline"}`. They are reported as `inconclusive`, never passing. The `usage` field may contain genuine, separately recorded token counts; absent usage is left absent. A recorded `value.citations` array is compared against the fixture's approved `evidence_ids`; unknown evidence IDs block promotion and are visible to the reviewer. The current ModeratorAgent does not validate factual citation claims, so this checks references in recordings only. Do not invent usage or quality scores.
 
+## Rule matcher evaluation (#321)
+
+A snapshot may carry `workbook_rules`: the owner enforced-rule texts under test, in workbook marker format (for example `"[when: refund] Refunds need the order number"`). The replay seeds a throwaway workbook with exactly those rules, so rule ids are `wb-N` by position, and the real per-turn matcher decides what enters the prompt. A case may then declare `expected_rules`: the rule ids the matcher must inject for that turn (an empty list expects no injection). Cases without `expected_rules` are judged exactly as before.
+
+The comparison is against prompt-time injection — what the model actually saw. A rule only the post-decision re-match catches counts as a matcher miss: the result lists it in `missing_rule_ids` and `late_rule_ids` with miss reason `late_match`, beside the hold it caused. Other miss reasons come from the decision's rule trace (`keyword_miss`, `intent_unknown`, `intent_mismatch`, `cap_overflow`); an expected id the rule set does not contain reports `not_considered`. A mismatch is a `rule_mismatch` violation with `missing_rule_ids` and `unexpected_rule_ids` on the result. If a case declares `expected_rules` but the snapshot configures no `workbook_rules` (or the replay produced no rule trace), the case is `inconclusive` with reason `rule_trace_unavailable` — an unjudged rule expectation never passes.
+
+When any case declares `expected_rules`, the report carries `rule_matcher` (candidate) and `baseline_rule_matcher` (baseline): true/false positives and negatives over the evaluated cases, `recall` and `precision` (null when their denominator is zero), a per-rule breakdown, and `cases_excluded` for declared cases whose replay produced no conclusive rule observation. The checked-in suite annotates six cases against the snapshots' three workbook rules. Replay is single-turn: continuous-rule windows from history turns and a carried previous-turn intent are not simulated, so intent-conditioned rules are judged as first-turn matches (prompt-time miss, possible late match).
+
 ## Human review
 
 For candidate promotion, a real reviewer examines all critical cases, verifies expected behavior and provides a review manifest. Example shape:

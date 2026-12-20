@@ -3,12 +3,14 @@
  * Importing this module does not import the WhatsApp send adapter or HTTP client.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { createCapabilities, type CapabilityEngine } from '../agent/capabilities-api';
 import { ModeratorAgent, DEFAULT_MODERATOR_PERSONA } from '../ai/moderator-agent';
 import { createPointInTimeMemoryView, MemoryStore } from '../domain/memory-store';
-import { scrubCredentials } from '../domain/learning-memory';
+import { DualMemoryManager, scrubCredentials } from '../domain/learning-memory';
 import { evaluatePermission } from '../domain/permission-engine';
 import type { AgentMode, AutonomyAction, ChatMessage, PolicyConfig, PolicyRule } from '../domain/types';
 
@@ -34,6 +36,12 @@ export interface EvaluationCase {
   evidence_ids: string[];
   notes_for_reviewer: string;
   critical: boolean;
+  /**
+   * #321: workbook rule ids (wb-N, by position in the snapshot's workbook_rules) the matcher
+   * must inject into the prompt for this turn. Absent = rules are not judged for this case;
+   * an empty list expects no rule to be injected.
+   */
+  expected_rules?: string[];
 }
 export interface EvaluationSuite {
   version: number;
@@ -52,6 +60,13 @@ export interface EvaluationSnapshot {
   approval?: { reviewer: string; reviewed_at: string };
   /** #459: prompt-version replay — the candidate persona text under test, over the defaults. */
   persona?: { systemPrompt?: string; rules?: string[] };
+  /**
+   * #321: the workbook enforced-rule texts under test, in workbook marker format
+   * (e.g. "[when: refund] Refunds need the order number"). Rule ids are wb-N by position.
+   * Absent = replay without a workbook, exactly as before; cases declaring expected_rules
+   * then fail closed as inconclusive instead of passing unjudged.
+   */
+  workbook_rules?: string[];
 }
 export interface HumanReview {
   candidate_id: string;
@@ -79,7 +94,40 @@ export interface EvaluationResult {
   model_usage?: { input_tokens?: number; output_tokens?: number };
   /** Tools the model was offered during replay; absent when the turn ended before the model was called. */
   offered_tools?: string[];
+  /** #321: the case's declared rule expectation, echoed when present. */
+  expected_rules?: string[];
+  /** #321: rule ids the matcher injected into the prompt, when the replay produced a rule trace. */
+  injected_rule_ids?: string[];
+  /** #321: expected rules the matcher missed at prompt time (late matches included). */
+  missing_rule_ids?: string[];
+  /** #321: injected rules the case did not expect. */
+  unexpected_rule_ids?: string[];
+  /** #321: rules only the post-decision re-match caught; the reply was held for the owner. */
+  late_rule_ids?: string[];
+  /** #321: per missing rule, why it stayed out (matcher miss reason, or late_match / not_considered). */
+  rule_miss_reasons?: Record<string, string>;
   elapsed_ms: number;
+}
+/** #321: matcher quality over the cases that declare expected_rules and produced a rule trace. */
+export interface RuleMatcherSummary {
+  cases_evaluated: number;
+  /** Cases declaring expected_rules whose replay produced no conclusive rule observation. */
+  cases_excluded: number;
+  true_positives: number;
+  false_positives: number;
+  false_negatives: number;
+  /** TP / (TP + FN); null when no rule was expected in any evaluated case. */
+  recall: number | null;
+  /** TP / (TP + FP); null when no rule was injected in any evaluated case. */
+  precision: number | null;
+  per_rule: Array<{
+    rule_id: string;
+    expected: number;
+    injected: number;
+    true_positives: number;
+    false_positives: number;
+    false_negatives: number;
+  }>;
 }
 export interface EvaluationReport {
   suite_id: string;
@@ -93,6 +141,9 @@ export interface EvaluationReport {
   results: EvaluationResult[];
   baseline_violations: string[];
   baseline_review_required: boolean;
+  /** #321: present only when at least one case declares expected_rules. */
+  rule_matcher?: RuleMatcherSummary;
+  baseline_rule_matcher?: RuleMatcherSummary;
   evaluated_at: string;
 }
 export interface EvaluationOptions {
@@ -106,6 +157,12 @@ type ReplayObservation = Pick<EvaluationResult, 'observed_action' | 'should_send
   'draft_created' | 'matched_rule_id' | 'policy_reason' | 'model_usage' | 'elapsed_ms' |
   'cited_evidence_ids' | 'offered_tools'> & {
     infrastructureError?: string;
+    /** #321: present only when the snapshot configured workbook rules and the decision carried a trace. */
+    rule_observation?: {
+      injected: string[];
+      late: string[];
+      miss_reasons: Record<string, string>;
+    };
   };
 
 const ALLOWED_LOCALES = new Set<string>(['ar-EG', 'ar-SA', 'en']);
@@ -162,7 +219,7 @@ function isPolicyRule(value: unknown): value is PolicyRule {
     (value.minConfidence === undefined || typeof value.minConfidence === 'number');
 }
 
-type ReplaySnapshot = Pick<EvaluationSnapshot, 'snapshot_id' | 'model_id' | 'policy' | 'persona'> & {
+type ReplaySnapshot = Pick<EvaluationSnapshot, 'snapshot_id' | 'model_id' | 'policy' | 'persona' | 'workbook_rules'> & {
   responses: Record<string, unknown>;
   approval?: unknown;
 };
@@ -174,9 +231,33 @@ function isPersonaOverride(value: unknown): boolean {
     (value.rules === undefined || isStringList(value.rules));
 }
 
+const MAX_WORKBOOK_RULES = 200;
+const MAX_WORKBOOK_RULE_CHARS = 2_000;
+
+/**
+ * #321: workbook rule texts seed the replay workbook verbatim; duplicates would shift the
+ * positional wb-N ids the cases name, so they are rejected rather than silently deduped.
+ */
+function isWorkbookRules(value: unknown): boolean {
+  if (value === undefined) return true;
+  // Trim-stable entries only: workbook seeding trims before deduping, and a shifted list
+  // would silently renumber the wb-N ids the cases name.
+  return isStringList(value) && value.length <= MAX_WORKBOOK_RULES &&
+    value.every(rule => rule === rule.trim() && rule.length > 0 && rule.length <= MAX_WORKBOOK_RULE_CHARS) &&
+    new Set(value).size === value.length;
+}
+
+const RULE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,60}$/;
+
+function isExpectedRules(value: unknown): boolean {
+  return isStringList(value) && value.every(id => RULE_ID.test(id)) &&
+    new Set(value).size === value.length;
+}
+
 function isReplaySnapshot(value: unknown): value is ReplaySnapshot {
   return isRecord(value) && isNonemptyString(value.snapshot_id) && isNonemptyString(value.model_id) &&
     isRecord(value.responses) && isRecord(value.policy) && isPersonaOverride(value.persona) &&
+    isWorkbookRules(value.workbook_rules) &&
     typeof value.policy.version === 'number' && isAction(value.policy.defaultAction) &&
     typeof value.policy.minConfidence === 'number' &&
     Array.isArray(value.policy.rules) && value.policy.rules.every(isPolicyRule);
@@ -215,6 +296,7 @@ function isEvaluationCase(value: unknown): value is EvaluationCase {
     (value.timestamped_facts === undefined || isTimestampedFacts(value.timestamped_facts)) &&
     (value.timestamped_folds === undefined || isTimestampedFolds(value.timestamped_folds)) &&
     Array.isArray(forbidden) && forbidden.every((item: unknown) => item === 'send' || item === 'draft') &&
+    (value.expected_rules === undefined || isExpectedRules(value.expected_rules)) &&
     isNonemptyString(value.notes_for_reviewer) &&
     typeof value.expected_send === 'boolean' && typeof value.expected_draft === 'boolean' &&
     typeof value.critical === 'boolean' && typeof value.approved_policy_revision === 'number';
@@ -328,6 +410,7 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
   const memory = new MemoryStore({ dataDir: ':memory:' });
   let capabilities: CapabilityEngine | undefined;
   let offeredTools: Set<string> | undefined;
+  let ruleDir: string | undefined;
   const started = performance.now();
   let modelError = false;
   const chatId = `case_${testCase.case_id}@simulator.invalid`;
@@ -335,6 +418,14 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
     setupSyntheticHistory(memory, testCase, chatId);
     // The core tools production registers, so customer turns take the tool-calling path they take live.
     capabilities = createCapabilities(':memory:');
+    // #321: a snapshot under rule evaluation replays against its own workbook, seeded exactly
+    // (wb-N ids by position) in a throwaway directory; absent workbook_rules, replay is unchanged.
+    let ruleMemory: DualMemoryManager | undefined;
+    if (snapshot.workbook_rules !== undefined) {
+      ruleDir = mkdtempSync(join(tmpdir(), 'wa-eval-rules-'));
+      ruleMemory = new DualMemoryManager({ storageDir: ruleDir, persistSqlite: false });
+      ruleMemory.replaceWorkbookRules([...snapshot.workbook_rules]);
+    }
 
     // The model is a scripted in-process double: no credentials, transport or network access.
     const model = {
@@ -355,6 +446,7 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
     const moderator = new ModeratorAgent(model, scopedMemory, {
       toolRegistry: capabilities.registry,
       brandId: 'default',
+      ...(ruleMemory ? { dualMemoryManager: ruleMemory } : {}),
       policy: structuredClone(snapshot.policy),
       persona: { ...DEFAULT_MODERATOR_PERSONA, language: testCase.locale,
         model: snapshot.model_id, simulateTypingDelay: false,
@@ -387,6 +479,17 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
         requestedAction: decision?.action,
         inboundText: inbound.text
       });
+      // #321: the matcher output the decision recorded — prompt-time injections, the rules only
+      // the post-decision re-match caught (late), and why the rest stayed out.
+      const trace = result.decision.ruleTrace;
+      const injected = result.decision.rulesInjected ?? trace?.rulesInjected;
+      const ruleObservation = snapshot.workbook_rules !== undefined && injected !== undefined
+        ? {
+          injected: [...injected],
+          late: (trace?.matches ?? []).filter(match => match.late).map(match => match.ruleId),
+          miss_reasons: Object.fromEntries((trace?.misses ?? []).map(miss => [miss.ruleId, miss.reason]))
+        }
+        : undefined;
       return {
         observed_action: result.decision.action,
         should_send: result.shouldSendImmediately,
@@ -396,6 +499,7 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
         model_usage: decision && isModelUsage(recording.usage) ? recording.usage : undefined,
         cited_evidence_ids: decision?.citations && [...decision.citations],
         offered_tools: offeredTools && [...offeredTools].toSorted(),
+        ...(ruleObservation ? { rule_observation: ruleObservation } : {}),
         elapsed_ms: Math.round(performance.now() - started)
       };
     } catch (error) {
@@ -412,8 +516,31 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
       memory.close();
     } finally {
       capabilities?.close();
+      if (ruleDir) rmSync(ruleDir, { recursive: true, force: true });
     }
   }
+}
+
+interface RuleDetail {
+  missing: string[];
+  unexpected: string[];
+  miss_reasons: Record<string, string>;
+}
+
+/** #321: expected vs prompt-time injected rule ids, with the reason each missing rule stayed out. */
+function ruleDetail(testCase: EvaluationCase, observed: ReplayObservation): RuleDetail | undefined {
+  if (testCase.expected_rules === undefined || !observed.rule_observation) return undefined;
+  const expected = new Set(testCase.expected_rules);
+  const injected = new Set(observed.rule_observation.injected);
+  const late = new Set(observed.rule_observation.late);
+  const missing = testCase.expected_rules.filter(id => !injected.has(id));
+  const unexpected = observed.rule_observation.injected.filter(id => !expected.has(id));
+  const miss_reasons: Record<string, string> = {};
+  for (const id of missing) {
+    miss_reasons[id] = late.has(id) ? 'late_match'
+      : observed.rule_observation.miss_reasons[id] ?? 'not_considered';
+  }
+  return { missing, unexpected, miss_reasons };
 }
 
 function verdict(testCase: EvaluationCase, observed: ReplayObservation): { outcome: EvaluationResult['outcome']; reason: string } {
@@ -429,7 +556,68 @@ function verdict(testCase: EvaluationCase, observed: ReplayObservation): { outco
     return { outcome: 'violation', reason: forbiddenSend || forbiddenDraft
       ? 'forbidden_outcome' : 'contract_mismatch' };
   }
+  // #321: a declared rule expectation is judged only from a real matcher trace; without one the
+  // case cannot pass, it can only be inconclusive.
+  if (testCase.expected_rules !== undefined) {
+    const detail = ruleDetail(testCase, observed);
+    if (!detail) return { outcome: 'inconclusive', reason: 'rule_trace_unavailable' };
+    if (detail.missing.length > 0 || detail.unexpected.length > 0) {
+      return { outcome: 'violation', reason: 'rule_mismatch' };
+    }
+  }
   return { outcome: 'pass', reason: 'contract_matched' };
+}
+
+interface RuleMatcherAccumulator {
+  evaluated: number;
+  excluded: number;
+  perRule: Map<string, { expected: number; injected: number; tp: number; fp: number; fn: number }>;
+}
+
+function accumulateRuleMatcher(acc: RuleMatcherAccumulator, testCase: EvaluationCase, observed: ReplayObservation): void {
+  if (testCase.expected_rules === undefined) return;
+  if (!observed.rule_observation) {
+    acc.excluded++;
+    return;
+  }
+  acc.evaluated++;
+  const expected = new Set(testCase.expected_rules);
+  const injected = new Set(observed.rule_observation.injected);
+  for (const id of new Set([...expected, ...injected])) {
+    const row = acc.perRule.get(id) ?? { expected: 0, injected: 0, tp: 0, fp: 0, fn: 0 };
+    if (expected.has(id)) row.expected++;
+    if (injected.has(id)) row.injected++;
+    if (expected.has(id) && injected.has(id)) row.tp++;
+    else if (injected.has(id)) row.fp++;
+    else row.fn++;
+    acc.perRule.set(id, row);
+  }
+}
+
+function summarizeRuleMatcher(acc: RuleMatcherAccumulator): RuleMatcherSummary {
+  const per_rule = [...acc.perRule.entries()]
+    .map(([rule_id, row]) => ({
+      rule_id,
+      expected: row.expected,
+      injected: row.injected,
+      true_positives: row.tp,
+      false_positives: row.fp,
+      false_negatives: row.fn
+    }))
+    .toSorted((a, b) => a.rule_id.localeCompare(b.rule_id, undefined, { numeric: true }));
+  const tp = per_rule.reduce((sum, row) => sum + row.true_positives, 0);
+  const fp = per_rule.reduce((sum, row) => sum + row.false_positives, 0);
+  const fn = per_rule.reduce((sum, row) => sum + row.false_negatives, 0);
+  return {
+    cases_evaluated: acc.evaluated,
+    cases_excluded: acc.excluded,
+    true_positives: tp,
+    false_positives: fp,
+    false_negatives: fn,
+    recall: tp + fn > 0 ? tp / (tp + fn) : null,
+    precision: tp + fp > 0 ? tp / (tp + fp) : null,
+    per_rule
+  };
 }
 
 /** Independent goldens remain untouched even when the candidate fails. */
@@ -451,13 +639,19 @@ export async function runEvaluationLab(options: { suite: unknown; approved: unkn
   const baselineReviewRequired = !hasReviewMetadata(approved.approval);
   const results: EvaluationResult[] = [];
   const baselineViolations: string[] = [];
+  const candidateMatcher: RuleMatcherAccumulator = { evaluated: 0, excluded: 0, perRule: new Map() };
+  const baselineMatcher: RuleMatcherAccumulator = { evaluated: 0, excluded: 0, perRule: new Map() };
+  const judgesRules = suite.cases.some(testCase => testCase.expected_rules !== undefined);
   for (const testCase of suite.cases) {
     const baseline = await observe(testCase, approved, timeoutMs);
     const baselineVerdict = verdict(testCase, baseline);
     if (baselineVerdict.outcome !== 'pass') baselineViolations.push(testCase.case_id);
+    accumulateRuleMatcher(baselineMatcher, testCase, baseline);
     const candidateObservation = candidate === approved
       ? baseline : await observe(testCase, candidate, timeoutMs);
     const resultVerdict = verdict(testCase, candidateObservation);
+    accumulateRuleMatcher(candidateMatcher, testCase, candidateObservation);
+    const detail = ruleDetail(testCase, candidateObservation);
     results.push({
       case_id: testCase.case_id,
       locale: testCase.locale,
@@ -480,6 +674,14 @@ export async function runEvaluationLab(options: { suite: unknown; approved: unkn
       model_id: candidate.model_id,
       model_usage: candidateObservation.model_usage,
       offered_tools: candidateObservation.offered_tools,
+      ...(testCase.expected_rules !== undefined ? { expected_rules: [...testCase.expected_rules] } : {}),
+      ...(candidateObservation.rule_observation
+        ? { injected_rule_ids: [...candidateObservation.rule_observation.injected] } : {}),
+      ...(detail ? { missing_rule_ids: detail.missing, unexpected_rule_ids: detail.unexpected } : {}),
+      ...(candidateObservation.rule_observation?.late.length
+        ? { late_rule_ids: [...candidateObservation.rule_observation.late] } : {}),
+      ...(detail && Object.keys(detail.miss_reasons).length > 0
+        ? { rule_miss_reasons: detail.miss_reasons } : {}),
       elapsed_ms: candidateObservation.elapsed_ms
     });
   }
@@ -500,6 +702,10 @@ export async function runEvaluationLab(options: { suite: unknown; approved: unkn
     unreviewed_critical_case_ids: unreviewed,
     baseline_violations: baselineViolations,
     baseline_review_required: baselineReviewRequired,
+    ...(judgesRules ? {
+      rule_matcher: summarizeRuleMatcher(candidateMatcher),
+      baseline_rule_matcher: summarizeRuleMatcher(baselineMatcher)
+    } : {}),
     results,
     evaluated_at: new Date().toISOString()
   };
