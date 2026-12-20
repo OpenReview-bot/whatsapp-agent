@@ -1779,8 +1779,14 @@ export async function createFableWhatsAppAgent(options: {
       }
       return metaClient.sendContacts({ to: chatId, payload, replyToMessageId: sendOptions?.replyToMessageId, lastInboundAtMs: lastInboundAtMs(chatId) });
     },
-    sendSticker: transportMode === 'baileys' && whatsappClient      ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
-      : undefined,
+    sendSticker: metaClient
+      ? (chatId, bytes, sendOptions) => metaClient.sendSticker({
+        to: chatId, bytes, replyToMessageId: sendOptions?.replyToMessageId,
+        lastInboundAtMs: lastInboundAtMs(chatId),
+      })
+      : transportMode === 'baileys' && whatsappClient
+        ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
+        : undefined,
     // Send the exact inspected bytes. Catalog URL images stay Baileys-only;
     // #584 media-ref images upload by media ID on Meta.
     prepareImage: transportMode === 'baileys' && whatsappClient ? (mediaUrl) => fetchGuardedImage(mediaUrl) : undefined,
