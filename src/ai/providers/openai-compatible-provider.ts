@@ -40,6 +40,7 @@ const OPENAI_COMPATIBLE_CAPABILITIES: LlmCapabilities = {
   groundedSearch: false,
   thinking: false,
   audioTranscription: false,
+  draftGeneration: true,
 };
 
 const MAX_RESPONSE_BYTES = 4_000_000;
@@ -244,6 +245,7 @@ export function fromOpenAiChatResponse(payload: unknown): LlmGenerateResult {
   if (!text && typeof message.refusal === 'string') text = message.refusal;
   const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls.map(parseToolCall) : [];
   const result: LlmGenerateResult = { text, toolCalls };
+  if (typeof payload.model === 'string' && payload.model) result.modelId = payload.model;
   if (isRecord(payload.usage)) {
     const usage: { promptTokens?: number; candidatesTokens?: number } = {};
     if (typeof payload.usage.prompt_tokens === 'number') usage.promptTokens = payload.usage.prompt_tokens;
@@ -279,7 +281,9 @@ export class OpenAiCompatibleProvider implements LlmProvider {
 
   async generate(messages: LlmMessage[], options: LlmGenerateOptions = {}): Promise<LlmGenerateResult> {
     assertLlmCapabilities(this.id, this.capabilities, messages, options);
-    const unified = this.unifiedModel?.()?.trim();
+    // A pinned exactModel call names its model contractually; the Settings
+    // unified model never overrides it.
+    const unified = options.exactModel ? undefined : this.unifiedModel?.()?.trim();
     // The Settings model wins only inside this provider's configured catalog;
     // a persona model from another provider's era never reaches the wire.
     const model = unified && llmKnownModelIds(this.models).includes(unified)

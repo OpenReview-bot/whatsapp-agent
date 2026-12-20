@@ -84,6 +84,15 @@ export interface LlmGenerateOptions {
   deadlineMs?: number;
   signal?: AbortSignal;
   thinking?: LlmThinkingConfig;
+  /**
+   * Pinned single-shot generation (#258 slice 4, the draft slot): the
+   * adapter must call `model` verbatim — no Settings unified-model
+   * override, no internal fallback to another model — and report the
+   * model that actually answered in `LlmGenerateResult.modelId`. Requires
+   * the `draftGeneration` capability and an explicit `model`; an adapter
+   * that cannot honor the pin refuses instead of substituting.
+   */
+  exactModel?: boolean;
 }
 
 export interface LlmUsage {
@@ -100,6 +109,13 @@ export interface LlmGenerateResult {
   text: string;
   toolCalls: LlmToolCall[];
   usage?: LlmUsage;
+  /**
+   * The model identity the provider reports for this response (Gemini
+   * `modelVersion`, OpenAI-compatible `model`, Claude `model`). Absent when
+   * the provider does not report one; pinned callers fail closed on absence
+   * rather than assuming the requested model answered.
+   */
+  modelId?: string;
   /** Present when the provider returned grounding metadata for a grounded request. */
   grounding?: { citations: LlmGroundingCitation[] };
 }
@@ -117,6 +133,12 @@ export interface LlmCapabilities {
    * its availability from this flag instead of guessing.
    */
   audioTranscription: boolean;
+  /**
+   * Honors `exactModel` pinned single-shot generation and reports the
+   * answering model identity (#258 slice 4). The draft slot derives its
+   * provider-backed availability from this flag.
+   */
+  draftGeneration: boolean;
 }
 
 export type LlmCapability = keyof LlmCapabilities;
@@ -142,6 +164,8 @@ export function assertLlmCapabilities(
   messages: readonly LlmMessage[],
   options: LlmGenerateOptions,
 ): void {
+  if (options.exactModel && !capabilities.draftGeneration) throw new LlmCapabilityError(provider, 'draftGeneration');
+  if (options.exactModel && !options.model?.trim()) throw new Error(`LLM provider '${provider}' cannot honor exactModel without an explicit model to pin`);
   if (options.groundedSearch && !capabilities.groundedSearch) throw new LlmCapabilityError(provider, 'groundedSearch');
   if (options.tools?.length && !capabilities.toolCalling) throw new LlmCapabilityError(provider, 'toolCalling');
   if (options.responseSchema && !capabilities.jsonSchema) throw new LlmCapabilityError(provider, 'jsonSchema');

@@ -8,6 +8,7 @@ import { createCapabilities, registerCapabilityRoutes } from '../src/agent/capab
 import { WebScout } from '../src/agent/web-scout';
 import { createWebSearchProvider } from '../src/ai/providers/web-search';
 import { createUnavailableTranscription, createUnavailableTts } from '../src/ai/providers/speech';
+import { createUnavailableDraft } from '../src/ai/providers/draft';
 import { createFakeLlmProvider } from '../src/ai/providers/fake-provider';
 import {
   CAPABILITY_CONTRACT_VERSION, CAPABILITY_DECLARATIONS, describeCapabilities, negotiateCapabilityContract,
@@ -80,7 +81,7 @@ describe('capability contract negotiation (#208)', () => {
       // #258: a scout whose WebSearch slot is unavailable reports web_scout
       // unavailable instead of claiming grounded search it cannot perform.
       const unavailableScout = new WebScout(createWebSearchProvider(createFakeLlmProvider(async () => ({ text: 'x', toolCalls: [] }), {
-        capabilities: { toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: false, audioTranscription: false },
+        capabilities: { toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: false, audioTranscription: false, draftGeneration: true },
       })));
       const unavailable = await app({ ...full, webScout: unavailableScout }).request('/api/agent/capabilities');
       const { capabilities: degraded }: typeof body = await unavailable.json();
@@ -106,6 +107,15 @@ describe('capability contract negotiation (#208)', () => {
       expect(speechless.find((item) => item.id === 'voice_transcription')).toEqual({ id: 'voice_transcription', version: 1, available: false, missing: ['voiceTranscription'] });
       expect(speechless.find((item) => item.id === 'voice_synthesis')).toEqual({ id: 'voice_synthesis', version: 1, available: false, missing: ['voiceSynthesis'] });
       expect(speechless.find((item) => item.id === 'knowledge')?.available).toBe(true);
+
+      // #258 slice 4: objective drafting negotiates from the draft slot.
+      expect(body.capabilities.find((item) => item.id === 'objective_draft')?.available).toBe(true);
+      const noDraft = await app({
+        ...full,
+        draft: createUnavailableDraft('provider cannot pin draft generation'),
+      }).request('/api/agent/capabilities');
+      const draftlessBody: { capabilities: Array<{ id: string; version: number; available: boolean; missing: string[] }> } = await noDraft.json();
+      expect(draftlessBody.capabilities.find((item) => item.id === 'objective_draft')).toEqual({ id: 'objective_draft', version: 1, available: false, missing: ['draftGeneration'] });
 
       expect((await request('/api/agent/capabilities', { 'x-agent-contract-version': '2' })).status).toBe(409);
       expect((await request('/api/agent/capabilities', { 'x-agent-contract-version': 'nope' })).status).toBe(400);

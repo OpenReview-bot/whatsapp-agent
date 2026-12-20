@@ -181,7 +181,7 @@ describe('OpenAI-compatible configuration fails closed (#258)', () => {
     expect(resolveLlmProviderConfig({ LLM_PROVIDER: 'openai-compatible', ...BASE_ENV }).providerId).toBe('openai-compatible');
     const provider = createLlmProvider({ LLM_PROVIDER: 'openai-compatible', ...BASE_ENV });
     expect(provider.id).toBe('openai-compatible');
-    expect(provider.capabilities).toEqual({ toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: false, audioTranscription: false });
+    expect(provider.capabilities).toEqual({ toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: false, audioTranscription: false, draftGeneration: true });
     expect(() => resolveLlmProviderConfig({ LLM_PROVIDER: 'openai' })).toThrow(/openai-compatible/);
     expect(() => createLlmProvider({ LLM_PROVIDER: 'openai-compatible' })).toThrow(/OPENAI_COMPATIBLE_BASE_URL/);
   });
@@ -477,7 +477,7 @@ describe('capability-gated callers (#258)', () => {
       return { text: '{}', toolCalls: [] };
     }, {
       id: 'openai-compatible',
-      capabilities: { toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: false, audioTranscription: false },
+      capabilities: { toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: false, audioTranscription: false, draftGeneration: true },
       models: resolveOpenAiCompatibleProviderModels(resolveOpenAiCompatibleConfig(BASE_ENV)),
     });
     const dir = testDataDir('reflection-openai');

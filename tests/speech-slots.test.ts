@@ -18,7 +18,7 @@ import { VoiceSynthesizer } from '../src/ai/voice-synthesizer';
  */
 const noAudio: LlmCapabilities = {
   toolCalling: true, jsonSchema: true, multimodal: true,
-  groundedSearch: false, thinking: true, audioTranscription: false,
+  groundedSearch: false, thinking: true, audioTranscription: false, draftGeneration: true,
 };
 
 describe('Transcription slot (#258 slice 3)', () => {

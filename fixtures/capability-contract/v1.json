@@ -8,6 +8,7 @@
     { "id": "documents", "version": 1, "requires": ["documents", "knowledge"] },
     { "id": "knowledge", "version": 1, "requires": ["knowledge"] },
     { "id": "voice_transcription", "version": 1, "requires": ["voiceTranscription"] },
-    { "id": "voice_synthesis", "version": 1, "requires": ["voiceSynthesis"] }
+    { "id": "voice_synthesis", "version": 1, "requires": ["voiceSynthesis"] },
+    { "id": "objective_draft", "version": 1, "requires": ["draftGeneration"] }
   ]
 }

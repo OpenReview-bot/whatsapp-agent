@@ -43,6 +43,7 @@ const CLAUDE_CAPABILITIES: LlmCapabilities = {
   groundedSearch: false,
   thinking: true,
   audioTranscription: false,
+  draftGeneration: true,
 };
 
 const MAX_RESPONSE_BYTES = 4_000_000;
@@ -337,6 +338,7 @@ export function fromClaudeMessagesResponse(payload: unknown): LlmGenerateResult 
     }
   }
   const result: LlmGenerateResult = { text: structuredText ?? texts.join(''), toolCalls };
+  if (typeof payload.model === 'string' && payload.model) result.modelId = payload.model;
   if (isRecord(payload.usage)) {
     const usage: { promptTokens?: number; candidatesTokens?: number } = {};
     if (typeof payload.usage.input_tokens === 'number') usage.promptTokens = payload.usage.input_tokens;
@@ -376,7 +378,9 @@ export class ClaudeProvider implements LlmProvider {
 
   async generate(messages: LlmMessage[], options: LlmGenerateOptions = {}): Promise<LlmGenerateResult> {
     assertLlmCapabilities(this.id, this.capabilities, messages, options);
-    const unified = this.unifiedModel?.()?.trim();
+    // A pinned exactModel call names its model contractually; the Settings
+    // unified model never overrides it.
+    const unified = options.exactModel ? undefined : this.unifiedModel?.()?.trim();
     // The Settings model wins only inside this provider's configured catalog;
     // a persona model from another provider's era never reaches the wire.
     const model = unified && llmKnownModelIds(this.models).includes(unified)

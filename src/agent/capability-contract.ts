@@ -9,7 +9,7 @@
 export const CAPABILITY_CONTRACT_VERSION = 1;
 
 /** One capability the runtime can offer, and the dependencies it needs to be usable. */
-export type CapabilityDependency = 'salesAgent' | 'planner' | 'registry' | 'operator' | 'webScout' | 'documents' | 'knowledge' | 'voiceTranscription' | 'voiceSynthesis';
+export type CapabilityDependency = 'salesAgent' | 'planner' | 'registry' | 'operator' | 'webScout' | 'documents' | 'knowledge' | 'voiceTranscription' | 'voiceSynthesis' | 'draftGeneration';
 
 export interface CapabilityDeclaration {
   id: string;
@@ -30,6 +30,9 @@ export const CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   // only when the corresponding capability slot can actually do the work.
   { id: 'voice_transcription', version: 1, requires: ['voiceTranscription'] },
   { id: 'voice_synthesis', version: 1, requires: ['voiceSynthesis'] },
+  // #258 slice 4: objective drafting negotiates the same way — present only
+  // when the draft slot can honor its pinned single-shot contract.
+  { id: 'objective_draft', version: 1, requires: ['draftGeneration'] },
 ];
 
 export interface CapabilityAvailability {

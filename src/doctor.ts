@@ -1,4 +1,5 @@
-import { resolveGeminiProviderConfig, resolveLlmProviderConfig } from './ai/provider-config';
+import { createLlmProvider, resolveGeminiProviderConfig, resolveLlmProviderConfig } from './ai/provider-config';
+import { createDraftProvider } from './ai/providers/draft';
 import { resolveRetentionPolicy } from './persistence/retention-policy';
 import { formatMessagingLimit, metaNextActionText, type MetaPhoneHealth } from './transport/meta-error';
 import { MetaCloudTransportError } from './transport/meta-cloud-api';
@@ -274,6 +275,20 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
       add(ttsKeyless
         ? { id: 'speech-tts', section: 'live', level: 'warn', label: 'Voice synthesis unavailable: GEMINI_PROVIDER=api_key without GEMINI_API_KEY', detail: 'Voice replies are disabled until Google TTS credentials are configured; the LLM provider selection does not provide text-to-speech.' }
         : { id: 'speech-tts', section: 'live', level: 'pass', label: 'Voice synthesis available (Google TTS credential route configured)' });
+      // #258 slice 4: the draft slot is derived from the selected provider's
+      // draftGeneration capability; an unavailable slot warns with its reason.
+      let draftCheck: { available: boolean; label: string; detail?: string };
+      try {
+        const draftSlot = createDraftProvider({ provider: createLlmProvider(probes.env) });
+        draftCheck = draftSlot.available
+          ? { available: true, label: `Objective drafting available (${draftSlot.id}, model ${draftSlot.modelId ?? 'pinned'})` }
+          : { available: false, label: 'Objective drafting unavailable', detail: draftSlot.unavailableReason };
+      } catch (err) {
+        draftCheck = { available: false, label: 'Objective drafting unavailable', detail: printable(err instanceof Error ? err.message : String(err)) };
+      }
+      add(draftCheck.available
+        ? { id: 'draft-generation', section: 'live', level: 'pass', label: draftCheck.label }
+        : { id: 'draft-generation', section: 'live', level: 'warn', label: draftCheck.label, detail: draftCheck.detail });
     }
     if (!openaiCompatible && !claude) {
     // WA-AUDIT-01: an explicit GEMINI_PROVIDER is validated with the runtime's own resolver.

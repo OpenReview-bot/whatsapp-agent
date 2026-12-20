@@ -373,7 +373,7 @@ describe('Claude response and error handling (#258 slice 3)', () => {
     expect(provider.id).toBe('claude');
     expect(provider.capabilities).toEqual({
       toolCalling: true, jsonSchema: true, multimodal: true,
-      groundedSearch: false, thinking: true, audioTranscription: false,
+      groundedSearch: false, thinking: true, audioTranscription: false, draftGeneration: true,
     });
   });
 });

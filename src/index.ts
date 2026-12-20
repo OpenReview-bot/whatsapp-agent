@@ -37,6 +37,7 @@ import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-ag
 import { AiUsageLedger } from './ai/usage-ledger';
 import { selectVoiceProfile } from './ai/voice-synthesizer';
 import { createTranscriptionProvider, createTtsProvider } from './ai/providers/speech';
+import { createDraftProvider } from './ai/providers/draft';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
 import { deliverBubbles } from './domain/bubble-delivery';
@@ -200,6 +201,11 @@ export async function createFableWhatsAppAgent(options: {
   const voiceSynthesizer = runtimeProfile.voiceEnabled ? createTtsProvider({geminiProvider: modelProvider.provider, geminiApiKey: process.env.GEMINI_API_KEY}) : undefined;
   const transcriptionSlot = createTranscriptionProvider(llmProvider);
   logEvent('info', 'speech_slots_selected', { transcription: transcriptionSlot.id, transcriptionAvailable: transcriptionSlot.available, tts: voiceSynthesizer?.id ?? 'disabled', ttsAvailable: voiceSynthesizer?.available ?? false });
+  // #258 slice 4: the objective-draft slot follows the provider selection —
+  // pinned single-shot drafting when the provider can honor it, an honest
+  // unavailable slot otherwise.
+  const draftSlot = createDraftProvider({ provider: llmProvider });
+  logEvent('info', 'draft_slot_selected', { draft: draftSlot.id, draftAvailable: draftSlot.available, draftModel: draftSlot.modelId ?? 'none' });
   const recipientDirectory = transportMode === 'meta-cloud'
     ? new ContactIdentityDirectory({
       dbPath: dataFilePath('contactIdentity', dataDir)
@@ -1958,6 +1964,7 @@ export async function createFableWhatsAppAgent(options: {
       supportedModels: llmProvider.models.catalog.map((m) => ({ id: m.id, name: m.name })),
       webSearch: (() => { const slot = createWebSearchProvider(llmProvider); return { available: slot.available, provider: slot.id }; })(),
       transcription: { available: transcriptionSlot.available, provider: transcriptionSlot.id },
+      draft: { available: draftSlot.available, provider: draftSlot.id },
       tts: { available: voiceSynthesizer?.available ?? false, provider: voiceSynthesizer?.id ?? 'unavailable' },
     },
     funnelEngine,

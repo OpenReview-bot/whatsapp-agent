@@ -210,14 +210,14 @@ describe('LlmProvider conformance: multimodal and grounded search (#258)', () =>
 
   it('refuses grounded search with a typed capability error when the provider lacks it', async () => {
     const provider = createFakeLlmProvider(async () => ({ text: 'ungrounded', toolCalls: [] }), {
-      capabilities: { toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: true, audioTranscription: true },
+      capabilities: { toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: true, audioTranscription: true, draftGeneration: true },
     });
     await expectCapabilityRejection(provider.generate([userTextMessage('latest?')], { groundedSearch: true }));
   });
 
   it('refuses tools, schema, thinking and media the provider does not support', async () => {
     const provider = createFakeLlmProvider(async () => ({ text: 'x', toolCalls: [] }), {
-      capabilities: { toolCalling: false, jsonSchema: false, multimodal: false, groundedSearch: false, thinking: false, audioTranscription: false },
+      capabilities: { toolCalling: false, jsonSchema: false, multimodal: false, groundedSearch: false, thinking: false, audioTranscription: false, draftGeneration: false },
     });
     await expectCapabilityRejection(provider.generate([userTextMessage('x')], { tools: [{ name: 't', description: 'd' }] }));
     await expectCapabilityRejection(provider.generate([userTextMessage('x')], { responseSchema: { type: 'OBJECT' } }));
@@ -324,7 +324,7 @@ describe('Gemini adapter goldens: the Gemini path is byte-identical (#258)', () 
   it('keeps model selection, fallback chains and thinking levels identical to the pre-#258 logic', () => {
     const { provider } = scriptedGeminiProvider(() => ({ text: 'ok' }));
     expect(provider.id).toBe('gemini');
-    expect(provider.capabilities).toEqual({ toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: true, thinking: true, audioTranscription: true });
+    expect(provider.capabilities).toEqual({ toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: true, thinking: true, audioTranscription: true, draftGeneration: true });
     expect(provider.models.tiers).toEqual({ trivial: 'gemini-3.8-flash', standard: 'gemini-3.8-flash', complex: 'gemini-4-argon' });
     expect(provider.models.defaultModel).toBe('gemini-4-argon');
     expect(provider.models.bypassModel).toBe('gemini-3.8-flash');
@@ -649,5 +649,55 @@ describe('LlmProvider conformance: Claude adapter (#258 slice 3)', () => {
     let caught: unknown;
     try { await pending; } catch (err) { caught = err; }
     expect(classifyLlmError(caught)).toBe('aborted');
+  });
+});
+
+describe('LlmProvider conformance: exactModel pinned generation (#258 slice 4)', () => {
+  it('Gemini forwards the pin to the client and surfaces the reported model identity', async () => {
+    const { provider, calls } = scriptedGeminiProvider(() => ({ text: '{}', modelVersion: 'gemini-4-argon' }));
+    const result = await provider.generate([userTextMessage('draft')], { model: 'gemini-4-argon', exactModel: true, temperature: 0 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.options.exactModel).toBe(true);
+    expect(calls[0]?.options.model).toBe('gemini-4-argon');
+    expect(result.modelId).toBe('gemini-4-argon');
+  });
+
+  it('OpenAI-compatible ignores the unified model under a pin and reports the answering model', async () => {
+    const { provider, bodies } = scriptedOpenAiProvider(() => new Response(JSON.stringify({
+      model: 'compat-backup',
+      choices: [{ index: 0, message: { role: 'assistant', content: '{}' }, finish_reason: 'stop' }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    provider.setUnifiedModel(() => 'compat-main');
+    const result = await provider.generate([userTextMessage('draft')], { model: 'compat-backup', exactModel: true });
+    expect(bodies[0]?.model).toBe('compat-backup');
+    expect(result.modelId).toBe('compat-backup');
+  });
+
+  it('Claude ignores the unified model under a pin and reports the answering model', async () => {
+    const { provider, bodies } = scriptedClaudeProvider(() => new Response(JSON.stringify({
+      model: 'claude-backup',
+      content: [{ type: 'text', text: '{}' }],
+      stop_reason: 'end_turn',
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    provider.setUnifiedModel(() => 'claude-main');
+    const result = await provider.generate([userTextMessage('draft')], { model: 'claude-backup', exactModel: true });
+    expect(bodies[0]?.model).toBe('claude-backup');
+    expect(result.modelId).toBe('claude-backup');
+  });
+
+  it('a provider without draftGeneration refuses a pinned call with a typed capability error', async () => {
+    const provider = createFakeLlmProvider(async () => ({ text: '{}', toolCalls: [] }), {
+      capabilities: { toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: true, thinking: true, audioTranscription: true, draftGeneration: false },
+    });
+    await expectCapabilityRejection(provider.generate([userTextMessage('draft')], { model: 'x', exactModel: true }));
+  });
+
+  it('a pinned call without a model to pin is refused, never defaulted', async () => {
+    const { provider, calls } = scriptedGeminiProvider(() => ({ text: '{}' }));
+    let caught: unknown;
+    try { await provider.generate([userTextMessage('draft')], { exactModel: true }); } catch (err) { caught = err; }
+    expect(caught).toBeInstanceOf(Error);
+    if (caught instanceof Error) expect(caught.message).toMatch(/exactModel/);
+    expect(calls).toHaveLength(0);
   });
 });

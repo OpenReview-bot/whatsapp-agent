@@ -135,11 +135,13 @@ const llmProvider = fields({
     groundedSearch: boolean,
     thinking: boolean,
     audioTranscription: boolean,
+    draftGeneration: boolean,
   }),
   supportedModels: array(fields({ id: string, name: string })),
   webSearch: optional(fields({ available: boolean, provider: string })),
   transcription: optional(fields({ available: boolean, provider: string })),
   tts: optional(fields({ available: boolean, provider: string })),
+  draft: optional(fields({ available: boolean, provider: string })),
 });
 
 const pairingStatus = fields({

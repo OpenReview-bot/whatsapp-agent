@@ -41,6 +41,7 @@ const GEMINI_CAPABILITIES: LlmCapabilities = {
   groundedSearch: true,
   thinking: true,
   audioTranscription: true,
+  draftGeneration: true,
 };
 
 function toGeminiPart(part: LlmContentPart): ContentPart {
@@ -84,6 +85,7 @@ export function toGeminiOptions(options: LlmGenerateOptions): GeminiGenerateOpti
   if (options.maxOutputTokens !== undefined) gemini.maxOutputTokens = options.maxOutputTokens;
   if (options.responseMimeType !== undefined) gemini.responseMimeType = options.responseMimeType;
   if (options.responseSchema !== undefined) gemini.responseSchema = options.responseSchema;
+  if (options.exactModel) gemini.exactModel = true;
   if (options.deadlineMs !== undefined) gemini.deadlineMs = options.deadlineMs;
   if (options.signal !== undefined) gemini.signal = options.signal;
   if (options.thinking) {
@@ -105,6 +107,7 @@ export function fromGeminiResult(result: GeminiResult): LlmGenerateResult {
   });
   const neutral: LlmGenerateResult = { text: result.text, toolCalls };
   if (result.usage !== undefined) neutral.usage = result.usage;
+  if (result.modelVersion !== undefined) neutral.modelId = result.modelVersion;
   if (result.groundingMetadata !== undefined) {
     neutral.grounding = {
       citations: (result.groundingMetadata.groundingChunks ?? []).map((chunk) => {

@@ -29,6 +29,7 @@ export function createFakeLlmProvider(
     groundedSearch: true,
     thinking: true,
     audioTranscription: true,
+    draftGeneration: true,
   };
   const models = overrides.models ?? resolveGeminiProviderModels({});
   return {

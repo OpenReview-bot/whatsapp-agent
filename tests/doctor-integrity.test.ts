@@ -78,3 +78,21 @@ describe('WA-011 doctor verification integrity', () => {
     expect(store.verifyWriteCommit()).toBe(true);
   });
 });
+
+describe('draft slot doctor check (#258 slice 4)', () => {
+  it('passes when the selected provider can honor pinned draft generation', async () => {
+    const report = await runDoctor(baseProbes({ env: { LLM_PROVIDER: 'gemini' } }));
+    const check = report.checks.find((c) => c.id === 'draft-generation');
+    expect(check?.level).toBe('pass');
+    expect(check?.label).toContain('gemini-draft');
+  });
+
+  it('warns with the reason when the provider configuration cannot build the slot', async () => {
+    const report = await runDoctor(baseProbes({
+      env: { LLM_PROVIDER: 'gemini', GEMINI_PROVIDER: 'api_key' },
+    }));
+    const check = report.checks.find((c) => c.id === 'draft-generation');
+    expect(check?.level).toBe('warn');
+    expect(check?.detail).toBeTruthy();
+  });
+});

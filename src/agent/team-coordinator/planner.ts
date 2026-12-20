@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { DraftModelRequest, DraftModelResponse, ObjectiveDraftModel } from '../../ai/providers/draft';
 import { scrubCredentials } from '../../domain/credential-scrubber';
 import { isRecord } from '../../domain/sqlite-values';
 import { logEvent } from '../../observability/safe-log';
@@ -95,27 +96,12 @@ export class ObjectiveDraftInputError extends Error {
   }
 }
 
-export interface DraftModelRequest {
-  modelId: string;
-  inputJson: string;
-  systemInstruction: string;
-  responseFormat: 'json';
-  temperature: 0;
-  maxOutputTokens: number;
-  deadlineMs: number;
-  signal: AbortSignal;
-}
-
-interface DraftModelResponse {
-  text: string;
-  actualModelId: string;
-  functionCalls?: readonly unknown[];
-}
-
-export interface ObjectiveDraftModel {
-  /** An approved adapter must honor the deadline, make no fallback calls, and report the actual model identity. */
-  generateOnce(request: DraftModelRequest): Promise<DraftModelResponse>;
-}
+/**
+ * The draft model contract lives with the draft capability slot
+ * (`src/ai/providers/draft.ts`, #258 slice 4); re-exported here for the
+ * planner's existing callers.
+ */
+export type { DraftModelRequest, DraftModelResponse, ObjectiveDraftModel };
 
 interface PlannerOptions {
   readonly modelId: string;

@@ -95,6 +95,7 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `ANTHROPIC_ROUTER_TRIVIAL_MODEL` | string | | Trivial-tier routing model for the Claude provider (defaults to `ANTHROPIC_MODEL`) |
 | `ANTHROPIC_ROUTER_STANDARD_MODEL` | string | | Standard-tier routing model for the Claude provider (defaults to `ANTHROPIC_MODEL`) |
 | `ANTHROPIC_ROUTER_COMPLEX_MODEL` | string | | Complex-tier routing model for the Claude provider (defaults to `ANTHROPIC_MODEL`) |
+| `CHANGELOG_AI_MODEL` | string | | Build-time changelog enrichment model; must belong to the selected `LLM_PROVIDER` (unset uses its default model; without credentials the changelog stays deterministic) |
 | `GEMINI_PROVIDER` | string | vertex | Gemini credential mode: `vertex`: gcloud/Vertex AI only (local default). `api_key`: `GEMINI_API_KEY` only, no gcloud needed (default in the Docker image). `auto`: gcloud first, then the key |
 | `GEMINI_API_KEY` | string | | Gemini Developer API key; required when `GEMINI_PROVIDER=api_key` |
 | `GOOGLE_CLOUD_PROJECT` | string | | Google Cloud project ID for Vertex AI |

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { DraftModelRequest } from '../../src/agent/team-coordinator/planner';
-import { VertexDraftAdapter, type VertexDraftAdapterOptions } from '../../src/agent/team-coordinator/vertex-draft-adapter';
+import { VertexDraftAdapter, type VertexDraftAdapterOptions } from '../../src/ai/providers/vertex-draft';
 
 const modelId = 'gemini-synthetic-001';
 const token = ['synthetic', 'bearer', 'never-live'].join('-');

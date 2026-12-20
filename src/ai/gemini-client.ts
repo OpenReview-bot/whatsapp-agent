@@ -15,6 +15,13 @@ export interface GeminiGenerateOptions {
    * caller cancellation. Per-request timeout is min(60s, remaining deadline). */
   deadlineMs?: number;
   signal?: AbortSignal;
+  /**
+   * Pinned single-shot call (#258 slice 4): use `model` verbatim — the
+   * Settings unified-model override and the 404/429 model fallback chain
+   * are both skipped, so the answering model is the requested one or the
+   * call fails. The result carries the response's `modelVersion`.
+   */
+  exactModel?: boolean;
   thinkingConfig?: {
     thinkingLevel?: 'HIGH' | 'LOW' | 'MEDIUM';
     thinkingBudget?: number;
@@ -68,6 +75,7 @@ export function functionCallTurn(calls: readonly GeminiFunctionCall[]): ChatCont
 
 interface GeminiApiResponse {
   error?: { message?: string };
+  modelVersion?: string;
   candidates?: Array<{
     content?: { parts?: GeminiApiCandidatePart[] };
     groundingMetadata?: {
@@ -235,11 +243,14 @@ export class GeminiClient {
     groundingMetadata?: { groundingChunks?: Array<{ web?: { uri?: string; title?: string } }> };
     functionCalls?: GeminiFunctionCall[];
     usage?: { promptTokens?: number; candidatesTokens?: number };
+    /** Model identity reported by the API response (`modelVersion`), when present. */
+    modelVersion?: string;
   }> {
     const auth = await this.ensureAuth();
     // The owner's Settings model answers every conversation (customers, team, CEO) whatever
     // model a caller asked for. A thinking level chosen for another model is dropped with it.
-    const unified = this.unifiedModel?.()?.trim();
+    // A pinned exactModel call is the one exception: it names its model contractually.
+    const unified = options.exactModel ? undefined : this.unifiedModel?.()?.trim();
     const model = unified || options.model || 'gemini-4-argon';
     const thinkingConfig = unified && options.model && options.model !== unified ? undefined : options.thinkingConfig;
 
@@ -312,8 +323,9 @@ export class GeminiClient {
 
     // Fall back when the model is not available (404) on either endpoint, e.g. a model the
     // Developer API has retired for new keys, or when Vertex rate-limits it (429). Auth failures
-    // (401/403) never switch models.
-    if (!apiResult.ok && (apiResult.status === 404 || (apiResult.status === 429 && auth.type === 'vertex'))) {
+    // (401/403) never switch models. A pinned exactModel call never switches either: the
+    // failure surfaces instead of an answer from a different model.
+    if (!options.exactModel && !apiResult.ok && (apiResult.status === 404 || (apiResult.status === 429 && auth.type === 'vertex'))) {
       let fallbackModel = 'gemini-3.8-flash';
       if (model.includes('carbon')) {
         fallbackModel = 'gemini-4-argon';
@@ -363,6 +375,12 @@ export class GeminiClient {
         }
       : undefined;
 
-    return { text: textPart, usage, groundingMetadata: candidate?.groundingMetadata, functionCalls };
+    return {
+      text: textPart,
+      usage,
+      groundingMetadata: candidate?.groundingMetadata,
+      functionCalls,
+      ...(typeof data.modelVersion === 'string' && data.modelVersion ? { modelVersion: data.modelVersion } : {}),
+    };
   }
 }
