@@ -63,6 +63,10 @@ export interface DoctorProbes {
   } | undefined;
   /** #494: tunnels to the WhatsApp endpoint through the configured egress proxy; only consulted in baileys mode with a valid proxy config. */
   egressProxyProbe?: (config: EgressProxyConfig) => Promise<EgressProxyProbeResult>;
+  /** #258 slice 12: per-owner consented-roster partitions; undefined when the coordinator host store is unavailable. */
+  consentedRosterOwners?: () => Array<{
+    ownerId: string; projects: number; enrolledMembers: number; auditRows: number;
+  }> | undefined;
   /** #417: synced Meta template lifecycle summary; undefined when storage is unavailable. */
   metaTemplateHealth?: () => {
     lastSyncAt?: number;
@@ -332,6 +336,24 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
       add(draftCheck.available
         ? { id: 'draft-generation', section: 'live', level: 'pass', label: draftCheck.label }
         : { id: 'draft-generation', section: 'live', level: 'warn', label: draftCheck.label, detail: draftCheck.detail });
+      // #258 slice 12: roster partitions are reported per owner. Doctor
+      // reads storage only, so it reports enrolled members per owner and
+      // never claims live consent (verified at draft time).
+      if (probes.consentedRosterOwners) {
+        try {
+          const owners = probes.consentedRosterOwners();
+          if (owners === undefined) {
+            add({ id: 'consented-roster', section: 'live', level: 'warn', label: 'Consented-roster partitions unavailable', detail: 'The Team Coordinator host store could not be read; draft assignees stay unresolved until it is available.' });
+          } else if (owners.length === 0) {
+            add({ id: 'consented-roster', section: 'live', level: 'warn', label: 'No consented-roster owner partitions', detail: 'No project owner authority exists yet; provision the Team Coordinator host to enable consented draft assignees.' });
+          } else {
+            const perOwner = owners.map(owner => `${owner.ownerId.slice(0, 8)}…: ${owner.projects} project(s), ${owner.enrolledMembers} enrolled member(s), ${owner.auditRows} consent-check audit row(s)`).join('; ');
+            add({ id: 'consented-roster', section: 'live', level: 'pass', label: `Consented rosters partitioned across ${owners.length} owner(s)`, detail: `${perOwner}. Live consent is verified at draft time inside each owner's partition.` });
+          }
+        } catch (err) {
+          add({ id: 'consented-roster', section: 'live', level: 'warn', label: 'Consented-roster partitions unavailable', detail: printable(err instanceof Error ? err.message : String(err)) });
+        }
+      }
     }
     if (!openaiCompatible && !claude) {
     // WA-AUDIT-01: an explicit GEMINI_PROVIDER is validated with the runtime's own resolver.

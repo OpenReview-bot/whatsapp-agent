@@ -1,7 +1,9 @@
 import type { Database } from 'bun:sqlite';
 import { isRecord, sqliteTransaction } from '../../domain/sqlite-values';
 import { runMigrations } from '../../persistence/sqlite/migrations';
-import { assigneeReasonForRefusal, type ConsentedRosterSource } from './consented-roster';
+import {
+  assigneeReasonForRefusal, type ConsentedRosterScope, type ConsentedRosterSource,
+} from './consented-roster';
 import { isTeamCoordinatorId } from './contracts';
 import { projectDraftForReview, type DraftReviewProjection } from './draft-review-projection';
 import type { AssigneeReason } from './planner';
@@ -100,7 +102,7 @@ export class DraftAssigneeAssignments {
       if (!artifact.review.tasks.some(task => task.key === scope.taskKey)) throw new DraftAssignmentUnavailable();
       let consentGeneration: number | null = null;
       if (assigneeId !== null) {
-        const [verdict] = roster.verifyAssignees(full, [assigneeId], this.db, 'owner_assignment');
+        const [verdict] = roster.verifyAssignees(this.rosterScope(full), [assigneeId], this.db, 'owner_assignment');
         if (!verdict?.consented) {
           refused = { scope: full, memberId: assigneeId, reason: verdict?.reason ?? 'consent_unverified' };
           throw new AssigneeNotConsented(assigneeId, refused.reason);
@@ -121,7 +123,7 @@ export class DraftAssigneeAssignments {
     } catch (error) {
       if (refused) {
         try {
-          roster.recordConsentAudit(refused.scope,
+          roster.recordConsentAudit(this.rosterScope(refused.scope),
             [{ memberId: refused.memberId, consented: false, reason: refused.reason, consentGeneration: null }],
             'owner_assignment');
         } catch {
@@ -146,6 +148,11 @@ export class DraftAssigneeAssignments {
     } catch {
       return undefined;
     }
+  }
+
+  /** #258 slice 12: consent checks run in this owner's roster partition only. */
+  private rosterScope(scope: Scope): ConsentedRosterScope {
+    return { workspaceId: scope.workspaceId, projectId: scope.projectId, ownerId: scope.actorId };
   }
 
   private scopeOrUndefined(projectId: string): Scope | undefined {
@@ -215,7 +222,7 @@ export class DraftAssigneeAssignments {
       if (effective) candidateIds.add(effective);
     }
     const verdicts = new Map(
-      roster.verifyAssignees(scope, [...candidateIds], this.db, 'assignment_resolution')
+      roster.verifyAssignees(this.rosterScope(scope), [...candidateIds], this.db, 'assignment_resolution')
         .map(verdict => [verdict.memberId, verdict]),
     );
     const assignments: ResolvedDraftTaskAssignment[] = [];

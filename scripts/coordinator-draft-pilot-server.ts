@@ -52,7 +52,7 @@ export function createCoordinatorDraftPilotApp(token: string) {
       }),
     },
   });
-  const workflow = new TeamDraftWorkflow(db, owner, planner, (scope, prepared, connection) =>
+  const workflow = new TeamDraftWorkflow(db, planner, (scope, prepared, connection) =>
     connection === db && connection.inTransaction && scopeMatches(scope) && prepared.project.zone === project.zone
     && prepared.allowedPersonIds.length === 0);
 

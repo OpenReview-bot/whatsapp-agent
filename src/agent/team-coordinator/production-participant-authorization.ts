@@ -61,6 +61,14 @@ export class ProductionParticipantAuthorization implements ConsentedRosterSource
    context TEXT NOT NULL CHECK (context IN ('draft_admission','draft_release','owner_assignment','assignment_resolution','roster_read')),
    checked_at INTEGER NOT NULL) STRICT`);
   this.db.run('CREATE INDEX IF NOT EXISTS tc_consent_check_audit_scope ON tc_consent_check_audit(workspace_id, project_id, id)');
+  }},{version:3,name:'consent_check_audit_owner_partition',up:()=>{
+  // #258 slice 12: consent checks are partitioned by owner so one owner's
+  // audit never surfaces in another owner's scope. Pre-partition rows belong
+  // to the installation's dashboard owner.
+  this.db.run('ALTER TABLE tc_consent_check_audit ADD COLUMN owner_id TEXT');
+  this.db.run(`UPDATE tc_consent_check_audit SET owner_id=(
+   SELECT owner_actor_id FROM tc_host_installation WHERE singleton=1) WHERE owner_id IS NULL`);
+  this.db.run('CREATE INDEX IF NOT EXISTS tc_consent_check_audit_owner ON tc_consent_check_audit(workspace_id, project_id, owner_id, id)');
   }}]);
   this.directory=new ContactIdentityDirectory({dbPath:identityPath,verifyEvidence:claim=>{
    const active=this.activeIdentityProof;
@@ -159,10 +167,17 @@ export class ProductionParticipantAuthorization implements ConsentedRosterSource
    }),nextCursor:rows.length>20?rows[19]?.member_id??null:null};
   });
  }
+ /** #258 slice 12: the requesting owner must hold project authority; consent evidence is only read inside that owner's partition. */
+ private ownerAuthorized(scope:ConsentedRosterScope):boolean{
+  if(scope.workspaceId!==this.owner.workspaceId)return false;
+  return this.db.query(`SELECT 1 FROM tc_host_project_authority
+   WHERE workspace_id=? AND project_id=? AND actor_id=? AND role='owner' AND revoked_at IS NULL`)
+   .get(scope.workspaceId,scope.projectId,scope.ownerId)!==null;
+ }
  private insertConsentAudit(scope:ConsentedRosterScope,verdicts:readonly AssigneeVerdict[],context:ConsentCheckContext):void{
   const checkedAt=Date.now();
-  const insert=this.db.query('INSERT INTO tc_consent_check_audit(workspace_id,project_id,member_id,verdict,reason,context,checked_at) VALUES (?,?,?,?,?,?,?)');
-  for(const verdict of verdicts)insert.run(scope.workspaceId,scope.projectId,verdict.memberId,verdict.consented?'consented':'refused',verdict.reason,context,checkedAt);
+  const insert=this.db.query('INSERT INTO tc_consent_check_audit(workspace_id,project_id,member_id,verdict,reason,context,checked_at,owner_id) VALUES (?,?,?,?,?,?,?,?)');
+  for(const verdict of verdicts)insert.run(scope.workspaceId,scope.projectId,verdict.memberId,verdict.consented?'consented':'refused',verdict.reason,context,checkedAt,scope.ownerId);
  }
  private verdictFor(scope:ConsentedRosterScope,memberId:string):AssigneeVerdict{
   const reason=this.participantReason(scope,memberId);
@@ -173,7 +188,11 @@ export class ProductionParticipantAuthorization implements ConsentedRosterSource
  verifyAssignees(scope:ConsentedRosterScope,memberIds:readonly string[],db:Database,context:ConsentCheckContext):AssigneeVerdict[]{
   if(db!==this.db)throw Error('consent_check_database_mismatch');
   if(scope.workspaceId!==this.owner.workspaceId)return memberIds.map(memberId=>({memberId,consented:false,reason:'consent_unverified',consentGeneration:null}));
-  const verdicts=memberIds.map(memberId=>this.verdictFor(scope,memberId));
+  // Cross-owner checks refuse without reading the other owner's evidence;
+  // the refusal is audited only in the requesting owner's partition.
+  const verdicts=this.ownerAuthorized(scope)
+   ?memberIds.map(memberId=>this.verdictFor(scope,memberId))
+   :memberIds.map(memberId=>({memberId,consented:false,reason:'consent_unverified',consentGeneration:null}));
   if(db.inTransaction)this.insertConsentAudit(scope,verdicts,context);
   else sqliteTransaction(db,'immediate',()=>this.insertConsentAudit(scope,verdicts,context));
   return verdicts;
@@ -183,11 +202,11 @@ export class ProductionParticipantAuthorization implements ConsentedRosterSource
   sqliteTransaction(this.db,'immediate',()=>this.insertConsentAudit(scope,verdicts,context));
  }
  consentAudit(scope:ConsentedRosterScope,afterId=0):{items:ConsentAuditEntry[];nextCursor:number|null}{
-  if(scope.workspaceId!==this.owner.workspaceId)return {items:[],nextCursor:null};
-  const rows=this.db.query<{id:number;member_id:string;verdict:string;reason:string|null;context:ConsentCheckContext;checked_at:number},[string,string,number]>(
-   'SELECT id,member_id,verdict,reason,context,checked_at FROM tc_consent_check_audit WHERE workspace_id=? AND project_id=? AND id>? ORDER BY id LIMIT 51')
-   .all(scope.workspaceId,scope.projectId,afterId);
-  const items=rows.slice(0,50).map(row=>({memberId:row.member_id,verdict:row.verdict==='consented'?'consented' as const:'refused' as const,reason:row.reason,context:row.context,checkedAt:row.checked_at}));
+  if(!this.ownerAuthorized(scope))return {items:[],nextCursor:null};
+  const rows=this.db.query<{id:number;member_id:string;verdict:string;reason:string|null;context:ConsentCheckContext;checked_at:number;owner_id:string},[string,string,string,number]>(
+   'SELECT id,member_id,verdict,reason,context,checked_at,owner_id FROM tc_consent_check_audit WHERE workspace_id=? AND project_id=? AND owner_id=? AND id>? ORDER BY id LIMIT 51')
+   .all(scope.workspaceId,scope.projectId,scope.ownerId,afterId);
+  const items=rows.slice(0,50).map(row=>({memberId:row.member_id,verdict:row.verdict==='consented'?'consented' as const:'refused' as const,reason:row.reason,context:row.context,checkedAt:row.checked_at,ownerId:row.owner_id}));
   return {items,nextCursor:rows.length>50?rows[49]?.id??null:null};
  }
  private plannerDisplayName(displayName:string|null,memberId:string):string{
@@ -197,7 +216,7 @@ export class ProductionParticipantAuthorization implements ConsentedRosterSource
  /** Consented-only people for the draft planner, verified and audited at admission time. */
  assignablePeople(scope:ConsentedRosterScope,db:Database):{id:string;displayName:string}[]{
   if(db!==this.db)throw Error('consent_check_database_mismatch');
-  if(scope.workspaceId!==this.owner.workspaceId||!this.policy())return [];
+  if(!this.ownerAuthorized(scope)||!this.policy())return [];
   const rows=this.db.query<{member_id:string;display_name:string|null},[string,string]>(`
    SELECT e.member_id, r.display_name FROM tc_enrollments e
    LEFT JOIN tc_contact_consent_evidence c ON c.receipt_id=e.consent_ref AND c.workspace_id=e.workspace_id AND c.project_id=e.project_id
@@ -223,7 +242,7 @@ export class ProductionParticipantAuthorization implements ConsentedRosterSource
  roster(scope:ConsentedRosterScope,after:string):{items:ConsentedRosterEntry[];nextCursor:string|null}|undefined{
   if(scope.workspaceId!==this.owner.workspaceId)return undefined;
   return sqliteTransaction(this.db,'deferred',()=>{
-   if(!this.host.canReadProject({...this.owner,projectId:scope.projectId},this.db))return undefined;
+   if(!this.ownerAuthorized(scope))return undefined;
    // policy() constructs the onboarding service, whose migrations own the
    // contact-enrollment tables; before any account binds they may not exist.
    const policy=this.policy();
@@ -249,12 +268,12 @@ export class ProductionParticipantAuthorization implements ConsentedRosterSource
     ...members.map(row=>{
      const reason=this.participantReason(scope,row.member_id);
      const member=policy?.readEnrollment(scope,row.member_id);
-     return {memberId:row.member_id,enrollmentId:null,displayName:row.display_name??row.member_id,
+     return {ownerId:scope.ownerId,memberId:row.member_id,enrollmentId:null,displayName:row.display_name??row.member_id,
       consentState:this.consentStateFor(reason),assignable:reason===null,reason,
       consentGeneration:member?.consentGeneration??null,revision:row.revision};
     }),
     ...requests.map(row=>({
-     memberId:null,enrollmentId:row.enrollment_id,displayName:row.display_name,
+     ownerId:scope.ownerId,memberId:null,enrollmentId:row.enrollment_id,displayName:row.display_name,
      consentState:(row.status==='pending_consent'?'pending_consent':row.status==='declined'?'declined':row.status==='revoked'?'revoked':'consent_unverified') as ConsentState,
      assignable:false,reason:row.status==='pending_consent'?'pending_consent':row.status,consentGeneration:null,revision:null,
     })),
@@ -264,15 +283,20 @@ export class ProductionParticipantAuthorization implements ConsentedRosterSource
    return {items,nextCursor:entries.length>50&&last?(last.memberId??last.enrollmentId):null};
   });
  }
- summary():{available:boolean;consentedMembers:number}{
-  const available=this.policy()!==undefined&&this.readyAccount()!==undefined;
-  if(!available)return {available:false,consentedMembers:0};
-  const rows=this.db.query<{project_id:string;member_id:string},[string]>(`
+ summary(scope:{workspaceId:string;ownerId:string}):{available:boolean;consentedMembers:number;ownerId:string}{
+  const ownsProject=scope.workspaceId===this.owner.workspaceId&&this.db.query(
+   `SELECT 1 FROM tc_host_project_authority WHERE workspace_id=? AND actor_id=? AND role='owner' AND revoked_at IS NULL LIMIT 1`)
+   .get(scope.workspaceId,scope.ownerId)!==null;
+  const available=ownsProject&&this.policy()!==undefined&&this.readyAccount()!==undefined;
+  if(!available)return {available:false,consentedMembers:0,ownerId:scope.ownerId};
+  const rows=this.db.query<{project_id:string;member_id:string},[string,string]>(`
    SELECT e.project_id, e.member_id FROM tc_enrollments e
+   JOIN tc_host_project_authority a ON a.workspace_id=e.workspace_id AND a.project_id=e.project_id
+    AND a.actor_id=? AND a.role='owner' AND a.revoked_at IS NULL
    WHERE e.workspace_id=? AND e.active=1 AND e.revision=(SELECT MAX(v.revision) FROM tc_enrollments v WHERE v.workspace_id=e.workspace_id AND v.project_id=e.project_id AND v.member_id=e.member_id)
-   LIMIT 500`).all(this.owner.workspaceId);
-  const consentedMembers=rows.filter(row=>this.participantReason({workspaceId:this.owner.workspaceId,projectId:row.project_id},row.member_id)===null).length;
-  return {available:true,consentedMembers};
+   LIMIT 500`).all(scope.ownerId,scope.workspaceId);
+  const consentedMembers=rows.filter(row=>this.participantReason({workspaceId:scope.workspaceId,projectId:row.project_id},row.member_id)===null).length;
+  return {available:true,consentedMembers,ownerId:scope.ownerId};
  }
  canIssueGrant=(input:GrantCommand,db:Database):boolean=>
   db===this.db&&db.inTransaction&&input.mode==='shadow'&&input.approvedInstructionIds.length===0&&
@@ -378,4 +402,39 @@ export class ProductionParticipantAuthorization implements ConsentedRosterSource
   });
  }
  close(){this.directory.close();}
+}
+
+export interface ConsentedRosterOwnerSummary {
+ readonly ownerId:string;
+ readonly workspaceId:string;
+ readonly projects:number;
+ /** Active enrolled members in this owner's projects; live consent is verified at draft time, not here. */
+ readonly enrolledMembers:number;
+ /** Consent-check audit rows recorded under this owner's partition. */
+ readonly auditRows:number;
+}
+
+/**
+ * #258 slice 12 doctor/status read: per-owner roster partitions straight
+ * from storage, without constructing the live authorization (no provider
+ * account needed). Counts enrolled members only — doctor never claims live
+ * consent it did not verify.
+ */
+export function readConsentedRosterOwnerSummaries(db:Database):ConsentedRosterOwnerSummary[]{
+ const hasTable=(name:string)=>db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)!==null;
+ if(!hasTable('tc_host_project_authority'))return [];
+ const owners=db.query<{workspace_id:string;actor_id:string;projects:number},[]>(
+  `SELECT workspace_id, actor_id, COUNT(*) AS projects FROM tc_host_project_authority
+   WHERE role='owner' AND revoked_at IS NULL GROUP BY workspace_id, actor_id ORDER BY actor_id LIMIT 100`).all();
+ return owners.map(owner=>{
+  const enrolledMembers=hasTable('tc_enrollments')?db.query<{n:number},[string,string]>(
+   `SELECT COUNT(*) AS n FROM tc_enrollments e
+    JOIN tc_host_project_authority a ON a.workspace_id=e.workspace_id AND a.project_id=e.project_id
+     AND a.actor_id=? AND a.role='owner' AND a.revoked_at IS NULL
+    WHERE e.workspace_id=? AND e.active=1 AND e.revision=(SELECT MAX(v.revision) FROM tc_enrollments v WHERE v.workspace_id=e.workspace_id AND v.project_id=e.project_id AND v.member_id=e.member_id)`)
+   .get(owner.actor_id,owner.workspace_id)?.n??0:0;
+  const auditRows=hasTable('tc_consent_check_audit')?db.query<{n:number},[string]>(
+   'SELECT COUNT(*) AS n FROM tc_consent_check_audit WHERE owner_id=?').get(owner.actor_id)?.n??0:0;
+  return {ownerId:owner.actor_id,workspaceId:owner.workspace_id,projects:owner.projects,enrolledMembers,auditRows};
+ });
 }

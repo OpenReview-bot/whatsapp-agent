@@ -19,6 +19,11 @@ export interface TeamCoordinatorDraftAssignmentRoutes {
   readonly assignments: DraftAssigneeAssignments;
 }
 
+/** #258 slice 12: roster reads run in the session owner's partition. */
+function rosterScope(scope: OwnerProject) {
+  return { workspaceId: scope.workspaceId, projectId: scope.projectId, ownerId: scope.actorId };
+}
+
 const ROSTER_PATH = '/api/team-coordinator/v1/consented-roster';
 const ASSIGNMENTS_PATH = '/api/team-coordinator/v1/objectives/draft-assignments';
 const AUDIT_PATH = '/api/team-coordinator/v1/consent-audit';
@@ -102,7 +107,7 @@ export function registerTeamCoordinatorDraftAssignmentRoutes(
       return c.json({ error: 'INVALID_TEAM_ROSTER_QUERY' }, 400);
     }
     try {
-      const page = config.roster.roster(parsed.scope, after ?? '');
+      const page = config.roster.roster(rosterScope(parsed.scope), after ?? '');
       return page ? c.json(page) : c.json({ error: 'TEAM_ROSTER_NOT_FOUND' }, 404);
     } catch {
       return c.json({ error: 'TEAM_ROSTER_UNAVAILABLE' }, 503);
@@ -123,7 +128,7 @@ export function registerTeamCoordinatorDraftAssignmentRoutes(
       const readable = sqliteTransaction(config.database, 'deferred', () =>
         Object.is(config.canReadProject(parsed.scope, config.database), true));
       if (!readable) return c.json({ error: 'TEAM_ROSTER_NOT_FOUND' }, 404);
-      return c.json(config.roster.consentAudit(parsed.scope, after));
+      return c.json(config.roster.consentAudit(rosterScope(parsed.scope), after));
     } catch {
       return c.json({ error: 'TEAM_ROSTER_UNAVAILABLE' }, 503);
     }

@@ -14,7 +14,9 @@ import { RECYCLE_WINDOW_MS, evaluateMuteSignal } from './transport/mute-signal';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { McpClientManager } from './mcp/client-manager';
 import { collectSchemaStatus, formatSchemaStatus } from './persistence/sqlite/db-status';
-import { DATA_DIRECTORIES } from './persistence/sqlite/data-files';
+import { DATA_DIRECTORIES, dataFilePath } from './persistence/sqlite/data-files';
+import { readConsentedRosterOwnerSummaries } from './agent/team-coordinator/production-participant-authorization';
+import { openReadOnlyDatabase } from './persistence/sqlite/datastore';
 import { createBackup, restoreBackup } from './persistence/backup';
 import { supportedSchemaVersions } from './persistence/supported-versions';
 import { eraseContact, exportContact, scrubLearningMirror } from './persistence/data-subject/data-subject';
@@ -78,6 +80,19 @@ async function doctor(flags: string[]) {
     },
     // #258 slice 6: live Vertex draft mount token-exchange probe (real transport; the supplier bounds it).
     vertexDraftFetch: (url, init) => fetch(url, init),
+    // #258 slice 12: per-owner consented-roster partitions from the host store.
+    consentedRosterOwners: () => {
+      try {
+        const db = openReadOnlyDatabase(dataFilePath('main', dataDir));
+        try {
+          return readConsentedRosterOwnerSummaries(db);
+        } finally {
+          db.close();
+        }
+      } catch {
+        return undefined;
+      }
+    },
     uiBuilt: () => existsSync('./ui/dist/index.html'),
     gcloudAuthenticated: async () => {
       // Same path GeminiClient uses: active gcloud account token plus a project. Bounded so a stuck helper cannot hang the doctor.

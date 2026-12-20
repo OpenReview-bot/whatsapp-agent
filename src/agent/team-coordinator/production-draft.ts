@@ -1,7 +1,7 @@
 import type { DraftProvider } from '../../ai/providers/draft';
 import { isValidTimeZone } from '../../domain/zoned-time';
 import { sqliteTransaction } from '../../domain/sqlite-values';
-import type { AssigneeVerdict, ConsentedRosterSource } from './consented-roster';
+import type { AssigneeVerdict, ConsentedRosterScope, ConsentedRosterSource } from './consented-roster';
 import { TeamDraftWorkflow, type DraftAvailability } from './draft-workflow';
 import { ObjectiveDraftPlanner, type TrustedObjectiveDraftContext } from './planner';
 import type { ProductionTeamCoordinatorHost } from './production-host';
@@ -22,6 +22,11 @@ type OwnerProject = Readonly<{ workspaceId: string; actorId: string; projectId: 
  * re-verifies every admitted person inside the receipt transaction, so
  * consent revoked during the model wait holds the draft instead of naming
  * someone who no longer consents.
+ *
+ * #258 slice 12: admission and release fencing run inside the requesting
+ * owner's roster partition. Any owner holding project authority may draft;
+ * the roster only ever admits that owner's consented members, and the
+ * release re-verification cannot borrow another owner's consent evidence.
  */
 export interface ProductionDraftMount {
   readonly workflow: TeamDraftWorkflow;
@@ -40,6 +45,10 @@ export function resolveDraftZone(configured: string | null | undefined): string 
   if (configured && isValidTimeZone(configured)) return configured;
   const processZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return processZone && isValidTimeZone(processZone) ? processZone : 'UTC';
+}
+
+function rosterScope(scope: OwnerProject): ConsentedRosterScope {
+  return { workspaceId: scope.workspaceId, projectId: scope.projectId, ownerId: scope.actorId };
 }
 
 function slotAvailability(draft: DraftProvider): DraftAvailability {
@@ -73,7 +82,7 @@ export function createProductionDraftMount(options: {
   // A refused release rolls its receipt transaction back, taking the audit
   // rows with it; refused verdicts are re-recorded once the transaction has
   // unwound so a held draft still leaves consent evidence behind.
-  const pendingRefusalAudits: { scope: OwnerProject; verdicts: AssigneeVerdict[] }[] = [];
+  const pendingRefusalAudits: { scope: ConsentedRosterScope; verdicts: AssigneeVerdict[] }[] = [];
   const flushRefusalAudits = () => {
     if (!roster) return;
     for (const pending of pendingRefusalAudits.splice(0)) {
@@ -85,30 +94,30 @@ export function createProductionDraftMount(options: {
       }
     }
   };
-  const workflow = new TeamDraftWorkflow(host.database, owner, planner,
+  const workflow = new TeamDraftWorkflow(host.database, planner,
     (scope, prepared, db) => {
-      if (!Object.is(host.canReadProject(scope, db), true) || prepared.project.zone !== resolveZone()) return false;
+      if (!Object.is(host.hasProjectAuthority(scope, db), true) || prepared.project.zone !== resolveZone()) return false;
       if (!roster || prepared.allowedPersonIds.length === 0) return true;
-      const verdicts = roster.verifyAssignees(scope, prepared.allowedPersonIds, db, 'draft_release');
+      const verdicts = roster.verifyAssignees(rosterScope(scope), prepared.allowedPersonIds, db, 'draft_release');
       if (verdicts.every(verdict => verdict.consented)) return true;
-      pendingRefusalAudits.push({ scope, verdicts: verdicts.filter(verdict => !verdict.consented) });
+      pendingRefusalAudits.push({ scope: rosterScope(scope), verdicts: verdicts.filter(verdict => !verdict.consented) });
       queueMicrotask(flushRefusalAudits);
       return false;
     },
     () => slotAvailability(draft));
   const resolveCurrentProject = (scope: OwnerProject): TrustedObjectiveDraftContext | undefined => {
     flushRefusalAudits();
-    if (scope.workspaceId !== owner.workspaceId || scope.actorId !== owner.actorId) return undefined;
+    if (scope.workspaceId !== owner.workspaceId) return undefined;
     try {
       const facts = sqliteTransaction(host.database, roster ? 'immediate' : 'deferred', () => {
-        if (!Object.is(host.canReadProject(scope, host.database), true)
+        if (!Object.is(host.hasProjectAuthority(scope, host.database), true)
           || host.database.query('SELECT 1 FROM tc_projects WHERE workspace_id=? AND project_id=?')
             .get(scope.workspaceId, scope.projectId) === null) return undefined;
-        return { allowedPeople: roster ? roster.assignablePeople(scope, host.database) : [] };
+        return { allowedPeople: roster ? roster.assignablePeople(rosterScope(scope), host.database) : [] };
       });
       if (!facts) return undefined;
       return {
-        principal: { role: 'owner', id: owner.actorId, workspaceId: owner.workspaceId },
+        principal: { role: 'owner', id: scope.actorId, workspaceId: scope.workspaceId },
         project: { id: scope.projectId, workspaceId: scope.workspaceId, zone: resolveZone() },
         allowedPeople: facts.allowedPeople,
       };

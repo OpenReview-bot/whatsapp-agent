@@ -93,8 +93,8 @@ await test('preview offers only consented members in the assignment picker and n
     assignments: [{ taskKey: 'collect', assigneeId: null, source: 'owner', reason: 'consent_revoked' }],
   };
   const roster = [
-    { memberId, enrollmentId: null, displayName: 'Consented Member', consentState: 'consented', assignable: true, reason: null, consentGeneration: 1, revision: 1 },
-    { memberId: null, enrollmentId: id(8), displayName: 'Pending Person', consentState: 'pending_consent', assignable: false, reason: 'pending_consent', consentGeneration: null, revision: null },
+    { ownerId: id(9), memberId, enrollmentId: null, displayName: 'Consented Member', consentState: 'consented', assignable: true, reason: null, consentGeneration: 1, revision: 1 },
+    { ownerId: id(9), memberId: null, enrollmentId: id(8), displayName: 'Pending Person', consentState: 'pending_consent', assignable: false, reason: 'pending_consent', consentGeneration: null, revision: null },
   ];
   const preview = render(CoordinatorDraftPreview, { artifact: wire.artifact, assignments, roster, onAssign: () => {} });
   assert.match(preview, /The assignee withdrew consent/);

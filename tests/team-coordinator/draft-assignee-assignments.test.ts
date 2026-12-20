@@ -39,6 +39,7 @@ class FakeRoster implements ConsentedRosterSource {
   roster(_scope: unknown, _after: string): { items: ConsentedRosterEntry[]; nextCursor: string | null } {
     return {
       items: [...this.people].map(([memberId, p]) => ({
+        ownerId: '00000000-0000-4000-8000-000000000001',
         memberId, enrollmentId: null, displayName: p.displayName,
         consentState: p.consented ? 'consented' as const : 'revoked' as const,
         assignable: p.consented, reason: p.reason, consentGeneration: p.consented ? 1 : null, revision: 1,
@@ -50,7 +51,7 @@ class FakeRoster implements ConsentedRosterSource {
     for (const verdict of verdicts) this.audits.push({ memberId: verdict.memberId, verdict: verdict.consented ? 'consented' : 'refused', context });
   }
   consentAudit() { return { items: [], nextCursor: null }; }
-  summary() { return { available: true, consentedMembers: this.assignablePeople().length }; }
+  summary(scope: { workspaceId: string; ownerId: string }) { return { available: true, consentedMembers: this.assignablePeople().length, ownerId: scope.ownerId }; }
 }
 
 function provisionedHost() {

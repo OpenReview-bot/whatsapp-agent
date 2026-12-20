@@ -52,7 +52,7 @@ const canRead=(candidate:{workspaceId:string;actorId:string;projectId:string},co
 const runtime:TeamPolicyRuntime={now,policyRevision:2,projectMode:'copilot',chatMode:'autopilot',usedActions:0,paused:false,risk:'standard',
 delivery:{transport:'meta-cloud',transportAccountId:authority.transportAccountId,releaseApproved:true,recipientOptIn:true,humanEscalation:true,initiating:false,lastInboundAt:now-100,approvedTemplate:false}};
 const planner=new ObjectiveDraftPlanner({modelId:'synthetic-browser',model:{generateOnce:async()=>({actualModelId:'synthetic-browser',text:JSON.stringify({objective:'QA draft review',tasks:[{key:'review',title:'Review QA deliverable',assigneeId:null,criteria:['Verify fixture'],deadline:'none'}],dependencies:[],questions:[]})})}});
-const workflow=new TeamDraftWorkflow(db,owner,planner,(candidate,_facts,connection)=>canRead(candidate,connection));
+const workflow=new TeamDraftWorkflow(db,planner,(candidate,_facts,connection)=>canRead(candidate,connection));
 
 if(projectMode){
   repo.createProject(scope.workspaceId,scope.projectId);

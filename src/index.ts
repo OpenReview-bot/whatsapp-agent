@@ -2032,7 +2032,11 @@ export async function createFableWhatsAppAgent(options: {
           } : {}),
           // #258 slice 11: whether draft assignees can resolve from the
           // consented roster, and how many members currently consent.
-          consentedRoster: participantAuthorization?.summary() ?? { available: false, consentedMembers: 0 },
+          // #258 slice 12: counted inside the dashboard owner's partition.
+          consentedRoster: host?.dashboardOwner
+            ? participantAuthorization?.summary({ workspaceId: host.dashboardOwner.workspaceId, ownerId: host.dashboardOwner.actorId })
+              ?? { available: false, consentedMembers: 0, ownerId: host.dashboardOwner.actorId }
+            : { available: false, consentedMembers: 0, ownerId: '' },
         };
       },
       // #258 slice 9: stored-voice support and the designed voices the

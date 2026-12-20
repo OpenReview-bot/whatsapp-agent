@@ -31,6 +31,24 @@ describe('doctor', () => {
     expect(out).not.toContain('Ready to start');
   });
 
+  it('reports consented-roster partitions per owner without claiming live consent (#258 slice 12)', async () => {
+    const r = await runDoctor(base({
+      consentedRosterOwners: () => [
+        { ownerId: 'aaaaaaaa-0000-4000-8000-000000000001', projects: 2, enrolledMembers: 3, auditRows: 7 },
+        { ownerId: 'bbbbbbbb-0000-4000-8000-000000000002', projects: 1, enrolledMembers: 0, auditRows: 1 },
+      ],
+    }));
+    const check = r.checks.find((c) => c.id === 'consented-roster');
+    expect(check?.level).toBe('pass');
+    expect(check?.label).toContain('2 owner(s)');
+    expect(check?.detail).toContain('3 enrolled member(s)');
+    expect(check?.detail).toContain('verified at draft time');
+    const unavailable = await runDoctor(base({ consentedRosterOwners: () => undefined }));
+    expect(unavailable.checks.find((c) => c.id === 'consented-roster')?.level).toBe('warn');
+    const absent = await runDoctor(base());
+    expect(absent.checks.find((c) => c.id === 'consented-roster')).toBeUndefined();
+  });
+
   it('accepts gcloud ADC when no key is set', async () => {
     const r = await runDoctor(base({ env: {}, gcloudAuthenticated: async () => true }));
     expect(r.exitCode).toBe(0);

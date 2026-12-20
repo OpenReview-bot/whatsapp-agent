@@ -17,6 +17,8 @@ export type ConsentState =
   | 'provider_unavailable';
 
 export interface ConsentedRosterEntry {
+  /** Owner partition this entry was read under (#258 slice 12). */
+  readonly ownerId: string;
   /** Policy member id once consent evidence enrolled the person; null for request-only records. */
   readonly memberId: string | null;
   readonly enrollmentId: string | null;
@@ -49,11 +51,32 @@ export interface ConsentAuditEntry {
   readonly reason: string | null;
   readonly context: ConsentCheckContext;
   readonly checkedAt: number;
+  /** Owner partition the check was recorded under (#258 slice 12). */
+  readonly ownerId: string;
 }
 
+/**
+ * #258 slice 12: every roster read and consent check is scoped to one owner
+ * of one project. The authority must hold project authority for
+ * (workspaceId, projectId, ownerId); consent evidence and audit rows are
+ * partitioned by that owner, so one owner's roster never surfaces in
+ * another owner's scope.
+ */
 export interface ConsentedRosterScope {
   readonly workspaceId: string;
   readonly projectId: string;
+  readonly ownerId: string;
+}
+
+export interface ConsentedRosterOwnerScope {
+  readonly workspaceId: string;
+  readonly ownerId: string;
+}
+
+export interface ConsentedRosterSummary {
+  readonly available: boolean;
+  readonly consentedMembers: number;
+  readonly ownerId: string;
 }
 
 /**
@@ -75,7 +98,8 @@ export interface ConsentedRosterSource {
   /** Persists verdicts whose original transaction rolled back (a held draft release). */
   recordConsentAudit(scope: ConsentedRosterScope, verdicts: readonly AssigneeVerdict[], context: ConsentCheckContext): void;
   consentAudit(scope: ConsentedRosterScope, afterId?: number): { items: ConsentAuditEntry[]; nextCursor: number | null };
-  summary(): { available: boolean; consentedMembers: number };
+  /** Per-owner status: counts only members in projects this owner holds authority over. */
+  summary(scope: ConsentedRosterOwnerScope): ConsentedRosterSummary;
 }
 
 /** Maps a refusal reason onto the draft task's assignee reason vocabulary. */

@@ -378,8 +378,9 @@ export function createTeamCoordinatorDraftClient(sendDraft: ReadFetch = (url, in
 
 export const teamCoordinatorDraftApi = createTeamCoordinatorDraftClient();
 
-/** #258 slice 11: consented-roster reads and owner draft assignments. */
+/** #258 slice 11: consented-roster reads and owner draft assignments. Slice 12: entries carry their owner partition. */
 const rosterEntry = exact({
+  ownerId: uuid,
   memberId: nullable(uuid), enrollmentId: nullable(uuid), displayName: draftText(200),
   consentState: oneOf('consented', 'pending_consent', 'declined', 'revoked', 'consent_unverified', 'identity_changed', 'provider_unavailable'),
   assignable: boolean, reason: nullable(draftText(64)), consentGeneration: nullable(integer), revision: nullable(integer),

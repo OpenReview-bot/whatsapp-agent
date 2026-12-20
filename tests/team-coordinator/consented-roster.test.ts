@@ -72,7 +72,7 @@ function consentMember(auth: ProductionParticipantAuthorization, host: Productio
 test('roster lists pending requests as unassignable and consented members as assignable', () => {
   const { host, owner, project, folder } = provisionedHost();
   const auth = authorization(host, folder);
-  const scope = { workspaceId: owner.workspaceId, projectId: project.id };
+  const scope = { workspaceId: owner.workspaceId, projectId: project.id, ownerId: owner.actorId };
   const onboarding = new ContactOnboardingService(host.database);
   const pending = onboarding.proposeEnrollment({
     workspaceId: owner.workspaceId, projectId: project.id, displayName: 'Pending Person',
@@ -96,7 +96,7 @@ test('roster lists pending requests as unassignable and consented members as ass
 test('revoked consent removes assignability and every check lands in the consent audit', () => {
   const { host, owner, project, folder } = provisionedHost();
   const auth = authorization(host, folder);
-  const scope = { workspaceId: owner.workspaceId, projectId: project.id };
+  const scope = { workspaceId: owner.workspaceId, projectId: project.id, ownerId: owner.actorId };
   const { enrollmentId, memberId } = consentMember(auth, host, project.id);
   const granted = auth.verifyAssignees(scope, [memberId], host.database, 'draft_admission');
   expect(granted).toEqual([expect.objectContaining({ memberId, consented: true, reason: null })]);
@@ -139,7 +139,7 @@ class FakeRoster implements ConsentedRosterSource {
     for (const verdict of verdicts) this.audits.push({ memberId: verdict.memberId, verdict: verdict.consented ? 'consented' : 'refused', context });
   }
   consentAudit() { return { items: [], nextCursor: null }; }
-  summary() { return { available: true, consentedMembers: this.assignablePeople().length }; }
+  summary(scope: { workspaceId: string; ownerId: string }) { return { available: true, consentedMembers: this.assignablePeople().length, ownerId: scope.ownerId }; }
 }
 
 async function mountedDraft(
