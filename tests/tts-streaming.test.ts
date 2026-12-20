@@ -444,7 +444,7 @@ describe('OpenAI-compatible streaming synthesis (#258 slice 8)', () => {
     expect(calls.length).toBe(0);
   });
 
-  it('transcodes a streamed WAV to real Ogg Opus through ffmpeg', async () => {
+  it.skipIf(!Bun.which('ffmpeg'))('transcodes a streamed WAV to real Ogg Opus through ffmpeg', async () => {
     const wav = wavFixture(Array.from({ length: 4800 }, (_, i) => Math.round(8000 * Math.sin(i / 10))));
     const provider = new OpenAiCompatibleTtsProvider(
       resolveOpenAiTtsConfig({ ...baseEnv, OPENAI_COMPATIBLE_TTS_FORMAT: 'wav' }),
@@ -482,7 +482,7 @@ describe('OpenAI-compatible streaming synthesis (#258 slice 8)', () => {
 });
 
 describe('progressive ffmpeg transcode (#258 slice 8)', () => {
-  it('transcodes PCM pieces as they arrive and reports first audio', async () => {
+  it.skipIf(!Bun.which('ffmpeg'))('transcodes PCM pieces as they arrive and reports first audio', async () => {
     const wav = wavFixture(Array.from({ length: 4800 }, (_, i) => Math.round(8000 * Math.sin(i / 10))));
     const pcm = pcmOf(wav);
     let firstAudioMs: number | undefined;
@@ -502,7 +502,7 @@ describe('progressive ffmpeg transcode (#258 slice 8)', () => {
     expect(firstAudioMs).toBeDefined();
   });
 
-  it('kills the transcode and throws when the source fails mid-stream', async () => {
+  it.skipIf(!Bun.which('ffmpeg'))('kills the transcode and throws when the source fails mid-stream', async () => {
     await rejects(
       transcodeStreamToOggOpus(failingPieces(), { input: 'pcm', sampleRate: 24000, channels: 1 }),
       /source died/,
