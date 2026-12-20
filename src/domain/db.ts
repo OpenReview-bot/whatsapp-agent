@@ -48,7 +48,7 @@ import {
   mostAttentiveStatus,
   parseConversationStatus
 } from './conversation-lifecycle';
-import { describeErrorDetail, logEvent } from '../observability/safe-log';
+import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { dataFilePath } from '../persistence/sqlite/data-files';
 import type { ResolvedRetentionPolicy } from '../persistence/retention-policy';
@@ -251,6 +251,38 @@ export type AssignConversationResult =
   | { ok: true; chat: ChatSummary; changed: boolean }
   | { ok: false; reason: 'not_found' | 'invalid_assignee' };
 
+/** #495: one audit row per applied edit/delete; prior text lives here only, never in model context. */
+export interface MessageEditRecord {
+  id: string;
+  chatId: string;
+  messageId: string;
+  kind: 'edit' | 'delete';
+  previousText: string;
+  newText?: string;
+  actor?: string;
+  editedAt: number;
+  createdAt: number;
+}
+
+export interface MessageCorrectionResult {
+  applied: boolean;
+  /** True when the original is unknown yet and the correction waits in the bounded buffer. */
+  buffered?: boolean;
+  message?: ChatMessage;
+  previousText?: string;
+}
+
+interface PendingCorrection {
+  kind: 'edit' | 'delete';
+  text?: string;
+  at: number;
+  actor?: string;
+  fromMe?: boolean;
+}
+
+/** Chat-list preview for a tombstoned latest message; carries no retracted content. */
+export const DELETED_MESSAGE_PREVIEW = '🚫 [رسالة محذوفة]';
+
 function supportsNativeChoice(message: Pick<ChatMessage, 'chatId' | 'sender' | 'isFromMe' | 'type' | 'replyToId'>): boolean {
   return !message.isFromMe && message.type === 'text' && Boolean(message.replyToId)
     && message.chatId === message.sender && /^\d{5,20}@s\.whatsapp\.net$/.test(message.chatId);
@@ -273,7 +305,11 @@ function decodeMessage(value: unknown): ChatMessage {
     quotedMessage: isQuotedMessage(quote) ? quote : undefined,
     reactions: stringArray(parseJson(optionalText(row, 'reactions_json'))),
     transcription: optionalText(row, 'transcription'),
-    status: row.status === null ? undefined : enumColumn(row, 'status', 'pending', 'sent', 'delivered', 'read')
+    status: row.status === null ? undefined : enumColumn(row, 'status', 'pending', 'sent', 'delivered', 'read'),
+    // #495: correction state; absent on rows read before the migration ran.
+    editedAt: row.edited_at === undefined || row.edited_at === null ? undefined : numberColumn(row, 'edited_at'),
+    editCount: row.edit_count === undefined || row.edit_count === null ? undefined : numberColumn(row, 'edit_count'),
+    deletedAt: row.deleted_at === undefined || row.deleted_at === null ? undefined : numberColumn(row, 'deleted_at')
   };
   if (isNativeChoiceReceipt(choice) && supportsNativeChoice(message)) message.nativeChoice = choice;
   return message;
@@ -458,6 +494,8 @@ export class SqliteStore {
   private idempotencyReceipts: IdempotencyReceiptStore;
   private callLogStore: CallLogStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
+  /** #495: edits/deletes that arrived before their original message (bounded like pendingStatuses). */
+  private pendingCorrections = new Map<string, PendingCorrection>();
 
   constructor(options: SqliteStoreOptions = {}) {
     this.dbPath = options.dbPath ?? dataFilePath('main');
@@ -577,6 +615,29 @@ export class SqliteStore {
       // #459: the prompt versions that produced a draft, so an approved send keeps its audit trail.
       { version: 8, name: 'draft_prompt_stamp', up: (db) => {
         addColumnIfMissing(db, 'drafts', 'prompt_stamp', 'prompt_stamp TEXT');
+      } },
+      // #495: message edit/delete awareness. The live row carries the
+      // corrected text (or a tombstone); every superseded text is retained
+      // in message_edits for audit and as-of reconstruction, never for the
+      // model. Mirrors PostgreSQL migration 009.
+      { version: 9, name: 'message_edit_delete', up: (db) => {
+        addColumnIfMissing(db, 'messages', 'edited_at', 'edited_at INTEGER');
+        addColumnIfMissing(db, 'messages', 'edit_count', 'edit_count INTEGER NOT NULL DEFAULT 0');
+        addColumnIfMissing(db, 'messages', 'deleted_at', 'deleted_at INTEGER');
+        db.run(`
+          CREATE TABLE IF NOT EXISTS message_edits (
+            id TEXT PRIMARY KEY,
+            chat_id TEXT NOT NULL,
+            message_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            previous_text TEXT NOT NULL,
+            new_text TEXT,
+            actor TEXT,
+            edited_at INTEGER NOT NULL,
+            created_at INTEGER NOT NULL
+          );
+        `);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_message_edits_message ON message_edits(chat_id, message_id, edited_at);`);
       } },
     ]);
   }
@@ -1073,7 +1134,11 @@ export class SqliteStore {
   }
 
   // --- Messages ---
-  saveMessage(msg: ChatMessage, trackLifecycle = false): { reopened: boolean; firstInboundClaimed: boolean } {
+  saveMessage(msg: ChatMessage, trackLifecycle = false): {
+    reopened: boolean; firstInboundClaimed: boolean;
+    /** #495: a buffered edit/delete that landed on this save, for event emission. */
+    correction?: { kind: 'edit' | 'delete'; message: ChatMessage; previousText?: string };
+  } {
     if (!msg.text?.trim() && msg.type === 'text') return { reopened: false, firstInboundClaimed: false };
     if (msg.text === '[رسالة]') return { reopened: false, firstInboundClaimed: false };
 
@@ -1119,6 +1184,10 @@ export class SqliteStore {
       $native_choice_json: msg.nativeChoice ? JSON.stringify(msg.nativeChoice) : null,
     });
 
+    // #495: an edit/delete that beat its original here applies now, so the
+    // stored row, the chat preview, and every later read start corrected.
+    const correction = this.applyBufferedCorrection(msg);
+
     // Automatically update or create chat summary
     const formattedPhone = phoneFromChatId(msg.chatId);
     const existing = this.getChat(msg.chatId);
@@ -1128,6 +1197,7 @@ export class SqliteStore {
       : (existing?.name || formattedPhone || msg.chatId);
 
     const unread = (!msg.isFromMe ? (existing?.unreadCount ?? 0) + 1 : 0);
+    const storedText = correction?.message.text ?? msg.text;
 
     this.saveChat({
       id: msg.chatId,
@@ -1136,15 +1206,188 @@ export class SqliteStore {
       unreadCount: unread,
       isGroup: msg.chatId.endsWith('@g.us'),
       agentMode: existing?.agentMode ?? 'autopilot',
-      lastMessage: msg.text || (msg.type === 'audio' ? '🎵 [رسالة صوتية]' : `[${msg.type}]`),
+      lastMessage: correction?.message.deletedAt !== undefined
+        ? DELETED_MESSAGE_PREVIEW
+        : storedText || (msg.type === 'audio' ? '🎵 [رسالة صوتية]' : `[${msg.type}]`),
       lastTimestamp: msg.timestamp
     });
 
-    if (!trackLifecycle || msg.isFromMe) return { reopened: false, firstInboundClaimed: false };
+    if (!trackLifecycle || msg.isFromMe) return { reopened: false, firstInboundClaimed: false, correction };
     // The live inbound wrapper commits the message, lifecycle audit, webhook and job together.
     const firstInboundClaimed = this.claimFirstInbound(msg.chatId, msg.timestamp);
     const reopened = this.reopenResolvedConversation(msg.chatId, msg.timestamp, undefined, msg.id);
-    return { reopened, firstInboundClaimed };
+    return { reopened, firstInboundClaimed, correction };
+  }
+
+  /** #495: only the original sender (or the owner's own phone) may correct a message. */
+  private correctionActorMatches(existing: ChatMessage, actor?: string, fromMe?: boolean): boolean {
+    if (existing.isFromMe) return fromMe === true;
+    if (fromMe === true) return false;
+    return actor === undefined || actor === existing.sender;
+  }
+
+  private bufferCorrection(chatId: string, messageId: string, correction: PendingCorrection): void {
+    const key = `${chatId}::${messageId}`;
+    const held = this.pendingCorrections.get(key);
+    // A delete outranks an earlier edit; a later correction outranks an earlier one.
+    if (!held || correction.at >= held.at || (correction.kind === 'delete' && held.kind === 'edit')) {
+      this.pendingCorrections.set(key, correction);
+    }
+    if (this.pendingCorrections.size > 256) {
+      const oldest = this.pendingCorrections.keys().next().value;
+      if (oldest) this.pendingCorrections.delete(oldest);
+    }
+  }
+
+  private applyBufferedCorrection(msg: ChatMessage): { kind: 'edit' | 'delete'; message: ChatMessage; previousText?: string } | undefined {
+    const key = `${msg.chatId}::${msg.id}`;
+    const held = this.pendingCorrections.get(key);
+    if (!held) return undefined;
+    this.pendingCorrections.delete(key);
+    if (!this.correctionActorMatches(msg, held.actor, held.fromMe)) {
+      logEvent('warn', 'message_correction_actor_mismatch', { chat: hashChatId(msg.chatId), kind: held.kind });
+      return undefined;
+    }
+    const result = held.kind === 'edit'
+      ? this.applyMessageEdit(msg.chatId, msg.id, { text: held.text ?? '', editedAt: held.at, actor: held.actor, fromMe: held.fromMe })
+      : this.applyMessageDelete(msg.chatId, msg.id, { deletedAt: held.at, actor: held.actor, fromMe: held.fromMe });
+    return result.applied && result.message
+      ? { kind: held.kind, message: result.message, previousText: result.previousText }
+      : undefined;
+  }
+
+  private refreshChatPreview(chatId: string): void {
+    const row = this.db.query(
+      'SELECT * FROM messages WHERE chat_id = ? ORDER BY timestamp DESC, rowid DESC LIMIT 1;'
+    ).get(chatId);
+    if (row === null) return;
+    const latest = decodeMessage(row);
+    const preview = latest.deletedAt !== undefined
+      ? DELETED_MESSAGE_PREVIEW
+      : latest.text || (latest.type === 'audio' ? '🎵 [رسالة صوتية]' : `[${latest.type}]`);
+    this.db.run('UPDATE chats SET last_message = ?, last_timestamp = ? WHERE id = ?;', [preview, latest.timestamp, chatId]);
+  }
+
+  private recordMessageEdit(record: Omit<MessageEditRecord, 'id' | 'createdAt'>): void {
+    this.db.run(
+      `INSERT INTO message_edits (id, chat_id, message_id, kind, previous_text, new_text, actor, edited_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      [crypto.randomUUID(), record.chatId, record.messageId, record.kind, record.previousText,
+        record.newText ?? null, record.actor ?? null, record.editedAt, Date.now()],
+    );
+  }
+
+  /**
+   * #495: apply a sender edit. The corrected text replaces the live row;
+   * the superseded text is retained in the audit trail only. Unknown ids
+   * buffer (bounded) until the original lands; a deleted message can
+   * never be edited back to life.
+   */
+  applyMessageEdit(
+    chatId: string, messageId: string,
+    input: { text: string; editedAt: number; actor?: string; fromMe?: boolean },
+  ): MessageCorrectionResult {
+    let result: MessageCorrectionResult = { applied: false };
+    this.withLifecycleTxn(() => {
+      const existing = this.getMessage(chatId, messageId);
+      if (!existing) {
+        this.bufferCorrection(chatId, messageId, { kind: 'edit', text: input.text, at: input.editedAt, actor: input.actor, fromMe: input.fromMe });
+        result = { applied: false, buffered: true };
+        return;
+      }
+      if (existing.deletedAt !== undefined) return;
+      if (!this.correctionActorMatches(existing, input.actor, input.fromMe)) {
+        logEvent('warn', 'message_correction_actor_mismatch', { chat: hashChatId(chatId), kind: 'edit' });
+        return;
+      }
+      if (existing.text === input.text && existing.editedAt !== undefined) return;
+      const previousText = existing.transcription ?? existing.text;
+      this.recordMessageEdit({
+        chatId, messageId, kind: 'edit', previousText, newText: input.text,
+        actor: input.fromMe ? 'me' : input.actor, editedAt: input.editedAt,
+      });
+      this.db.run(
+        'UPDATE messages SET text = ?, edited_at = ?, edit_count = edit_count + 1 WHERE chat_id = ? AND id = ?;',
+        [input.text, input.editedAt, chatId, messageId],
+      );
+      this.refreshChatPreview(chatId);
+      result = { applied: true, message: this.getMessage(chatId, messageId), previousText };
+    });
+    return result;
+  }
+
+  /**
+   * #495: apply a sender delete ("delete for everyone"). The live row
+   * becomes a tombstone with no content; the original text is retained
+   * in the audit trail only.
+   */
+  applyMessageDelete(
+    chatId: string, messageId: string,
+    input: { deletedAt: number; actor?: string; fromMe?: boolean },
+  ): MessageCorrectionResult {
+    let result: MessageCorrectionResult = { applied: false };
+    this.withLifecycleTxn(() => {
+      const existing = this.getMessage(chatId, messageId);
+      if (!existing) {
+        this.bufferCorrection(chatId, messageId, { kind: 'delete', at: input.deletedAt, actor: input.actor, fromMe: input.fromMe });
+        result = { applied: false, buffered: true };
+        return;
+      }
+      if (existing.deletedAt !== undefined) return;
+      if (!this.correctionActorMatches(existing, input.actor, input.fromMe)) {
+        logEvent('warn', 'message_correction_actor_mismatch', { chat: hashChatId(chatId), kind: 'delete' });
+        return;
+      }
+      const previousText = existing.transcription ?? existing.text;
+      this.recordMessageEdit({
+        chatId, messageId, kind: 'delete', previousText,
+        actor: input.fromMe ? 'me' : input.actor, editedAt: input.deletedAt,
+      });
+      this.db.run(
+        'UPDATE messages SET text = ?, transcription = NULL, deleted_at = ? WHERE chat_id = ? AND id = ?;',
+        ['', input.deletedAt, chatId, messageId],
+      );
+      this.refreshChatPreview(chatId);
+      result = { applied: true, message: this.getMessage(chatId, messageId), previousText };
+    });
+    return result;
+  }
+
+  /** #495: the audit trail for one message, oldest first. Owner/audit surface only. */
+  getMessageEditHistory(chatId: string, messageId: string): MessageEditRecord[] {
+    const rows = this.db.query(
+      'SELECT * FROM message_edits WHERE chat_id = ? AND message_id = ? ORDER BY edited_at ASC, created_at ASC, rowid ASC;'
+    ).all(chatId, messageId);
+    return rows.map((value) => {
+      const row = sqliteRow(value);
+      return {
+        id: textColumn(row, 'id'),
+        chatId: textColumn(row, 'chat_id'),
+        messageId: textColumn(row, 'message_id'),
+        kind: enumColumn(row, 'kind', 'edit', 'delete'),
+        previousText: textColumn(row, 'previous_text'),
+        newText: optionalText(row, 'new_text'),
+        actor: optionalText(row, 'actor'),
+        editedAt: numberColumn(row, 'edited_at'),
+        createdAt: numberColumn(row, 'created_at'),
+      };
+    });
+  }
+
+  /**
+   * #495: expire pending drafts whose answered message was corrected —
+   * drafts answering it directly and drafts answering a message that
+   * quotes it (their context carried the stale text).
+   */
+  expireDraftsForAnsweredMessage(chatId: string, messageId: string): string[] {
+    const rows = this.db.query(`
+      UPDATE drafts SET status = 'expired'
+      WHERE status = 'pending' AND chat_id = ?
+        AND (incoming_message_id = ?
+          OR incoming_message_id IN (SELECT id FROM messages WHERE chat_id = ? AND reply_to_id = ?))
+      RETURNING id;
+    `).all(chatId, messageId, chatId, messageId);
+    return rows.map((row) => textColumn(sqliteRow(row), 'id'));
   }
 
   updateMessageStatus(chatId: string, messageId: string, status: NonNullable<ChatMessage['status']>): ChatMessage['status'] | undefined {
@@ -1175,7 +1418,53 @@ export class SqliteStore {
       : this.db.query(
           'SELECT * FROM messages WHERE chat_id = ? ORDER BY timestamp DESC LIMIT ?;'
         ).all(chatId, limit);
-    return rows.toReversed().map(decodeMessage);
+    const messages = rows.toReversed().map(decodeMessage);
+    // #495: an as-of read reconstructs each message's text as it stood at
+    // the cutoff, walking the audit trail; live reads show current truth.
+    return hasCutoff ? this.reconstructMessagesAsOf(chatId, messages, asOfTimestamp) : messages;
+  }
+
+  private reconstructMessagesAsOf(chatId: string, messages: ChatMessage[], asOf: number): ChatMessage[] {
+    const corrected = messages.filter((message) => message.editedAt !== undefined || message.deletedAt !== undefined);
+    if (corrected.length === 0) return messages;
+    const placeholders = corrected.map(() => '?').join(', ');
+    const rows = this.db.query(
+      `SELECT * FROM message_edits WHERE chat_id = ? AND message_id IN (${placeholders}) ORDER BY edited_at ASC, created_at ASC, rowid ASC;`
+    ).all(chatId, ...corrected.map((message) => message.id));
+    const byMessage = new Map<string, MessageEditRecord[]>();
+    for (const value of rows) {
+      const row = sqliteRow(value);
+      const record: MessageEditRecord = {
+        id: textColumn(row, 'id'), chatId, messageId: textColumn(row, 'message_id'),
+        kind: enumColumn(row, 'kind', 'edit', 'delete'),
+        previousText: textColumn(row, 'previous_text'), newText: optionalText(row, 'new_text'),
+        actor: optionalText(row, 'actor'), editedAt: numberColumn(row, 'edited_at'),
+        createdAt: numberColumn(row, 'created_at'),
+      };
+      const list = byMessage.get(record.messageId) ?? [];
+      list.push(record);
+      byMessage.set(record.messageId, list);
+    }
+    return messages.map((message) => {
+      const history = byMessage.get(message.id);
+      if (!history || history.length === 0) return message;
+      const applied = history.filter((record) => record.editedAt <= asOf);
+      if (applied.length === 0) {
+        return { ...message, text: history[0]?.previousText ?? message.text, editedAt: undefined, editCount: 0, deletedAt: undefined };
+      }
+      const edits = applied.filter((record) => record.kind === 'edit');
+      const last = applied.at(-1);
+      if (last?.kind === 'delete') {
+        return {
+          ...message, text: '', transcription: undefined, deletedAt: last.editedAt,
+          editedAt: edits.at(-1)?.editedAt, editCount: edits.length,
+        };
+      }
+      return {
+        ...message, text: last?.newText ?? message.text, deletedAt: undefined,
+        editedAt: last?.editedAt, editCount: edits.length,
+      };
+    });
   }
 
   getMessage(chatId: string, messageId: string): ChatMessage | undefined {
@@ -1739,7 +2028,10 @@ export class SqliteStore {
     msg: ChatMessage,
     options: InboundMessageOptions,
     now = Date.now()
-  ): { message?: ChatMessage; job?: InboundJob; created: boolean; isNew: boolean; reopened: boolean; firstInboundClaimed: boolean } {
+  ): {
+    message?: ChatMessage; job?: InboundJob; created: boolean; isNew: boolean; reopened: boolean; firstInboundClaimed: boolean;
+    correction?: { kind: 'edit' | 'delete'; message: ChatMessage; previousText?: string };
+  } {
     const persist = () => {
       // A replayed delivery must not re-run saveMessage (it would bump the
       // chat unread counter and broadcast state the original delivery set).
@@ -1778,6 +2070,7 @@ export class SqliteStore {
     const transaction = this.db.transaction(() => {
       this.deleteAgendaReservations(chatId);
       this.db.prepare('DELETE FROM messages WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM message_edits WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_folds WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM drafts WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM contact_dossiers WHERE chat_id = ?').run(chatId);
@@ -1812,7 +2105,7 @@ export class SqliteStore {
         ['contact_dossiers', 'chat_id'], ['contact_memories', 'jid'], ['learning_reflections', 'chat_id'],
         ['chat_pre_resolved_context', 'chat_id'], ['predictive_scores', 'chat_id'],
         ['experience_trajectories', 'chat_id'], ['crm_contact_tags', 'chat_id'], ['broadcast_opt_outs', 'chat_id'],
-        ['conversation_lifecycle_events', 'chat_id'],
+        ['conversation_lifecycle_events', 'chat_id'], ['message_edits', 'chat_id'],
       ];
       for (const [table, column] of moves) {
         if (!tables.has(table)) continue;
@@ -2063,6 +2356,7 @@ export class SqliteStore {
         throw new ConversationWorkPendingError();
       }
       this.db.prepare('DELETE FROM messages WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM message_edits WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_folds WHERE chat_id = ?').run(chatId);
       // #419: a cleared thread starts a fresh lifecycle measurement; mode and assignee stay.
       this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
@@ -2088,6 +2382,7 @@ export class SqliteStore {
       if (this.db.query("SELECT 1 FROM inbound_jobs WHERE state IN ('pending', 'claimed') LIMIT 1").get()) {
         throw new ConversationWorkPendingError();
       }
+      this.db.prepare('DELETE FROM message_edits').run();
       const msgRes = this.db.prepare('DELETE FROM messages').run();
       this.db.prepare('DELETE FROM conversation_folds').run();
       this.db.prepare('DELETE FROM conversation_lifecycle_events').run();
@@ -2229,6 +2524,7 @@ export class SqliteStore {
 
     const transaction = this.db.transaction(() => {
       if (this.deleteAgendaReservations()) clearedTables.push('agenda_reservations');
+      this.db.prepare('DELETE FROM message_edits;').run();
       this.db.prepare('DELETE FROM messages;').run();
       this.db.prepare('DELETE FROM conversation_folds;').run();
       this.db.prepare('DELETE FROM drafts;').run();

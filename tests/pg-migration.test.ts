@@ -35,9 +35,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(24);
+    expect(SQLITE_TABLES).toHaveLength(25);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(24);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(25);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -49,7 +49,7 @@ describe('PostgreSQL migration contract', () => {
 
   test('requires explicit brand ownership for legacy chat tables', () => {
     expect(SQLITE_TABLES.filter(t => t.addLegacyBrand).map(t => t.table).toSorted())
-      .toEqual(['call_log', 'chats', 'contact_dossiers', 'conversation_lifecycle_events', 'drafts', 'messages', 'rule_traces', 'webhook_archive', 'webhook_archive_contacts']);
+      .toEqual(['call_log', 'chats', 'contact_dossiers', 'conversation_lifecycle_events', 'drafts', 'message_edits', 'messages', 'rule_traces', 'webhook_archive', 'webhook_archive_contacts']);
     fixture(root => {
       expect(() => inspectSqliteSources({ dataDir: root, legacyBrand: '' })).toThrow(/brand/i);
     });
@@ -468,6 +468,97 @@ test('a pre-#500 source without a call log imports as empty, but a recorded vers
     preCall.close();
     const manifest = inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' });
     expect(manifest.tables.find(t => t.table === 'call_log')?.count).toBe(0);
+  });
+});
+
+test('offline import carries the edit/delete audit trail so corrections survive cutover (#495)', async () => {
+  await asyncFixture(async root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    store.saveMessage({
+      id: 'm-pg-1', chatId: '201@s.whatsapp.net', sender: '201@s.whatsapp.net',
+      text: 'first wording', timestamp: 1_760_000_000_000, isFromMe: false, type: 'text',
+    });
+    store.applyMessageEdit('201@s.whatsapp.net', 'm-pg-1', {
+      text: 'corrected wording', editedAt: 1_760_000_060_000, actor: '201@s.whatsapp.net',
+    });
+    store.close();
+    const historical = new Database(join(data, 'fable_whatsapp.db'));
+    historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+    historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+    for (const name of [
+      'send_intent_events', 'send_attempts', 'send_intents',
+      'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+      'learning_states', 'learning_reflections',
+      'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+      'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+      'meta_templates', 'meta_template_sync_state',
+      'memory_graph_versions', 'memory_exclusive_relations',
+      'memory_relationships', 'memory_entities', 'enterprise_memories',
+      'kg_edges', 'kg_entities', 'entity_aspects',
+      'predictive_scores', 'chat_pre_resolved_context',
+      'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+      'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+      'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+      'memory_embeddings',
+      'fast_decision_observations', 'fast_decision_task_states',
+    ]) {
+      historical.run(`DROP TABLE IF EXISTS ${name}`);
+    }
+    historical.close();
+    const pg = new FakePg();
+    const result = await importSqliteToPostgres({ dataDir: data, legacyBrand: 'shop-1', apply: true, client: pg });
+    expect(result.applied).toBe(true);
+    const edits = pg.tables.get('message_edits') ?? [];
+    expect(edits).toHaveLength(1);
+    expect(edits[0]?.kind).toBe('edit');
+    expect(edits[0]?.previous_text).toBe('first wording');
+    expect(edits[0]?.brand_id).toBe('shop-1');
+    const messages = pg.tables.get('messages') ?? [];
+    expect(messages[0]?.text).toBe('corrected wording');
+    expect(messages[0]?.edit_count).toBe(1);
+  });
+});
+
+test('a pre-#495 source without the audit table imports as empty, but version 8 without it fails (#495)', () => {
+  fixture(root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    store.close();
+    const historical = new Database(join(data, 'fable_whatsapp.db'));
+    historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+    historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+    for (const name of [
+      'send_intent_events', 'send_attempts', 'send_intents',
+      'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+      'learning_states', 'learning_reflections',
+      'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+      'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+      'meta_templates', 'meta_template_sync_state',
+      'memory_graph_versions', 'memory_exclusive_relations',
+      'memory_relationships', 'memory_entities', 'enterprise_memories',
+      'kg_edges', 'kg_entities', 'entity_aspects',
+      'predictive_scores', 'chat_pre_resolved_context',
+      'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+      'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+      'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+      'memory_embeddings',
+      'fast_decision_observations', 'fast_decision_task_states',
+    ]) {
+      historical.run(`DROP TABLE IF EXISTS ${name}`);
+    }
+    // Damage: memory.core version 8 is recorded but its audit table is gone.
+    historical.run('DROP TABLE message_edits');
+    historical.close();
+    expect(() => inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' })).toThrow(/Missing expected SQLite table/);
+    // A genuine pre-#495 source records version 7 and has no audit table.
+    const pre495 = new Database(join(data, 'fable_whatsapp.db'));
+    pre495.run("DELETE FROM schema_migrations WHERE store = 'memory.core' AND version = 8");
+    pre495.close();
+    const manifest = inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' });
+    expect(manifest.tables.find(t => t.table === 'message_edits')?.count).toBe(0);
   });
 });
 

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { WAMessage } from '@whiskeysockets/baileys';
 import { FakeSocketEvents } from './fixtures/fake-socket-events';
-import { WhatsAppSocketClient, type WhatsAppSocketPort } from '../src/transport/whatsapp-socket';
+import { WhatsAppSocketClient, type WhatsAppMessageEditEvent, type WhatsAppSocketPort } from '../src/transport/whatsapp-socket';
 import type { ChatMessage } from '../src/domain/types';
 
 // #262: three things the owner would notice if they broke. A lid-addressed message has to become the
@@ -46,9 +46,11 @@ function makeClient(options: { lidMapping?: (jid: string) => Promise<string | nu
   const sockets: FakeSocket[] = [];
   const sessionDir = mkdtempSync(join(tmpdir(), 'wa-canon-'));
   const received: ChatMessage[] = [];
+  const edits: WhatsAppMessageEditEvent[] = [];
   const client = new WhatsAppSocketClient({
     sessionDir,
     onMessage: (message) => { received.push(message); },
+    onMessageEdit: (event) => { edits.push(event); },
     socketFactory: () => {
       const sock = new FakeSocket(registeredCreds, options.lidMapping);
       sockets.push(sock);
@@ -71,7 +73,7 @@ function makeClient(options: { lidMapping?: (jid: string) => Promise<string | nu
     versionProvider: async () => ({ version: [2, 3000, 0] }),
     reconnectDelays: { baseMs: 5, maxMs: 20 }
   });
-  return { client, sockets, received, cleanup: () => rmSync(sessionDir, { recursive: true, force: true }) };
+  return { client, sockets, received, edits, cleanup: () => rmSync(sessionDir, { recursive: true, force: true }) };
 }
 
 async function started(options: Parameters<typeof makeClient>[0] = {}) {
@@ -145,13 +147,16 @@ describe('a wrapped message is read through its wrapper (#262)', () => {
     }
   });
 
-  it('reads the new text of an edited message', async () => {
-    const { sock, received, client, cleanup } = await started();
+  it('reads the new text of an edited message as a correction, not a new bubble (#495)', async () => {
+    const { sock, received, edits, client, cleanup } = await started();
     try {
       await deliver(sock, { remoteJid: PHONE }, {
         editedMessage: { message: { protocolMessage: { editedMessage: { conversation: 'corrected' } } } }
       });
-      expect(received.at(-1)?.text).toBe('corrected');
+      // The corrected text arrives as an edit of the original message id;
+      // it must not mint a second bubble the way the pre-#495 unwrap did.
+      expect(edits.at(-1)).toMatchObject({ messageId: 'in-1', text: 'corrected' });
+      expect(received).toHaveLength(0);
     } finally {
       await client.disconnect();
       cleanup();
