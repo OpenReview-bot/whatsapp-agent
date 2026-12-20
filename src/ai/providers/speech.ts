@@ -159,6 +159,15 @@ export interface TtsProvider {
    * durable record the caller persists with the voice profile.
    */
   createDesignedVoice?(name: string, description: string, baseVoice: string | undefined, consent: DesignedVoiceConsentAttestation): Promise<DesignedVoiceRecord>;
+  /**
+   * #258 slice 10: provider-side deletion, present only when the
+   * provider has a deletion contract (Google Voices API `delete`).
+   * Resolves 'deleted' or 'already_absent'; failures throw typed so a
+   * local tombstone never overstates the provider outcome.
+   */
+  deleteDesignedVoice?(providerVoiceId: string): Promise<'deleted' | 'already_absent'>;
+  /** Provider-side presence check (Google Voices API `get`), when supported. */
+  getDesignedVoiceState?(providerVoiceId: string): Promise<'present' | 'absent'>;
   /** Why designed voices refuse, when the implementation cannot store them. */
   readonly designedVoiceUnavailableReason?: string;
 }

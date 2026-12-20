@@ -322,7 +322,7 @@ export interface SystemStatus {
     webSearch?: { available: boolean; provider: string };
     /** #258 slice 3: speech slot availability for the active provider. */
     transcription?: { available: boolean; provider: string };
-    tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; designedVoices?: number };
+    tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; designedVoices?: number; designedVoiceLifecycle?: { active: number; consentRevoked: number; deleted: number; providerDeleteFailed: number } };
     /** #258 slice 4: objective-draft slot availability; slice 6 adds the Vertex mount health when mounted. */
     draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean };
   };
@@ -428,6 +428,17 @@ export interface DesignedVoiceRecord {
   createdBy: 'owner' | 'mcp';
   createdAt: string;
   consent: { attested: true; statement: 'synthetic-voice-design-v1'; attestedAt: string };
+  /** #258 slice 10: lifecycle tombstone; absent means active. */
+  lifecycle?: {
+    state: 'consent_revoked' | 'deleted' | 'provider_delete_failed';
+    updatedAt: string;
+    updatedBy: 'owner' | 'mcp';
+    providerDeleteStatus?: 'deleted' | 'already_absent' | 'failed' | 'unsupported';
+    providerDeleteError?: string;
+    erasurePending?: true;
+  };
+  /** #258 slice 10: usage audit (successful syntheses only). */
+  usage?: { synthesisCount: number; lastUsedAt?: string };
 }
 
 export interface VoiceProfile {

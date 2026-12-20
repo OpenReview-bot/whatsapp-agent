@@ -555,6 +555,34 @@ export interface DesignedVoiceRecord {
     statement: 'synthetic-voice-design-v1';
     attestedAt: string;
   };
+  /**
+   * #258 slice 10: lifecycle tombstone. Absent means active. A revoked
+   * or deleted voice stays on the (disabled) profile so the owner can
+   * see what happened and retry a failed provider deletion; synthesis
+   * refuses every non-active state fail-closed.
+   */
+  lifecycle?: DesignedVoiceLifecycle;
+  /** #258 slice 10: usage audit — successful syntheses only. */
+  usage?: DesignedVoiceUsage;
+}
+
+export type DesignedVoiceLifecycleState = 'active' | 'consent_revoked' | 'deleted' | 'provider_delete_failed';
+
+export interface DesignedVoiceLifecycle {
+  state: Exclude<DesignedVoiceLifecycleState, 'active'>;
+  updatedAt: string;
+  updatedBy: 'owner' | 'mcp';
+  /** Provider-side deletion outcome, when a deletion was attempted. */
+  providerDeleteStatus?: 'deleted' | 'already_absent' | 'failed' | 'unsupported';
+  /** Bounded machine-readable failure detail (never provider prose). */
+  providerDeleteError?: string;
+  /** True when an erasure removed local data but provider deletion is still owed. */
+  erasurePending?: true;
+}
+
+export interface DesignedVoiceUsage {
+  synthesisCount: number;
+  lastUsedAt?: string;
 }
 
 export interface VoiceProfile {

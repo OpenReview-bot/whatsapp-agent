@@ -1,6 +1,6 @@
 import { consultCustomerGrounding, type CustomerGroundingStore } from '../domain/knowledge-grounding';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT, decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
-import { assertDesignedVoiceProfilesSavable } from '../domain/designed-voices';
+import { assertDesignedVoiceProfilesSavable, DesignedVoiceError, recordDesignedVoiceUse, revokeDesignedVoiceConsent, tombstoneDesignedVoice, type DesignedVoiceTombstoneOutcome } from '../domain/designed-voices';
 import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBlock, injectedRules, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
@@ -12,7 +12,7 @@ import type { BudgetPolicyStore } from './budget-policy-store';
 import type { AiUsageLedger } from './usage-ledger';
 import { planReplyBubbles } from '../domain/reply-pacing';
 import type { MemoryStore } from '../domain/memory-store';
-import type { AgentDecision, AgentDraft, AgentMode, AutonomyAction, ChatMessage, ModeratorPersona, PolicyConfig } from '../domain/types';
+import type { AgentDecision, AgentDraft, AgentMode, AutonomyAction, ChatMessage, DesignedVoiceRecord, ModeratorPersona, PolicyConfig, VoiceProfile } from '../domain/types';
 import { llmKnownModelIds, userTextMessage, type LlmProvider } from './providers/llm-provider';
 import { GEMINI_DEFAULT_MODEL } from './providers/gemini-models';
 import { formatWhatsAppMessage } from '../domain/whatsapp-formatter';
@@ -357,6 +357,87 @@ export class ModeratorAgent {
 
   updatePersona(updates: Partial<ModeratorPersona>) {
     this.updateSettings({persona:updates});
+  }
+
+  /**
+   * #258 slice 10: designed-voice lifecycle mutations. Each write runs
+   * the designed-voice save gate (matching consented record; non-active
+   * tombstones only on disabled profiles) before persisting.
+   */
+  findDesignedVoiceProfile(providerVoiceId: string): VoiceProfile | undefined {
+    return this.persona.voiceProfiles?.find((profile) => profile.designed?.providerVoiceId === providerVoiceId);
+  }
+
+  private requireDesignedVoiceProfile(providerVoiceId: string): VoiceProfile & { designed: DesignedVoiceRecord } {
+    const profile = this.findDesignedVoiceProfile(providerVoiceId);
+    if (!profile?.designed) {
+      throw new DesignedVoiceError('unowned_voice', `Designed voice '${providerVoiceId}' has no stored designed-voice record in this workspace.`);
+    }
+    return { ...profile, designed: profile.designed };
+  }
+
+  /**
+   * Lifecycle writes persist directly (not through the settings-patch
+   * decoder): revoking or deleting the only enabled profile must still
+   * succeed — selection then falls back to the legacy voice name — while
+   * the designed-voice save gate still guards every write.
+   */
+  private persistVoiceProfiles(profiles: VoiceProfile[]): void {
+    assertDesignedVoiceProfilesSavable(profiles);
+    const persona = { ...this.persona, voiceProfiles: profiles };
+    this.memoryStore.saveAssistantSettings(this.brandId ?? 'default', { persona, policy: this.policy });
+    this.personaConfigured = true;
+    this.persona = persona;
+  }
+
+  private replaceVoiceProfile(updated: VoiceProfile): VoiceProfile {
+    const profiles = (this.persona.voiceProfiles ?? []).map((profile) => profile.id === updated.id ? updated : profile);
+    this.persistVoiceProfiles(profiles);
+    return updated;
+  }
+
+  /** Consent revocation: tombstone the record and disable the profile. */
+  revokeDesignedVoiceConsent(providerVoiceId: string, by: DesignedVoiceRecord['createdBy']): VoiceProfile {
+    const profile = this.requireDesignedVoiceProfile(providerVoiceId);
+    return this.replaceVoiceProfile({
+      ...profile,
+      enabled: false,
+      designed: revokeDesignedVoiceConsent(profile.designed, by),
+    });
+  }
+
+  /**
+   * Deletion tombstone (or full erasure): the profile is disabled and
+   * carries the honest provider outcome; a confirmed erasure removes
+   * the profile entirely so no designed-voice data remains locally.
+   */
+  applyDesignedVoiceTombstone(providerVoiceId: string, outcome: DesignedVoiceTombstoneOutcome): { local: 'tombstoned' | 'erased'; profile?: VoiceProfile } {
+    const profile = this.requireDesignedVoiceProfile(providerVoiceId);
+    const confirmed = outcome.provider === 'deleted' || outcome.provider === 'already_absent';
+    if (outcome.erase && confirmed) {
+      const profiles = (this.persona.voiceProfiles ?? []).filter((candidate) => candidate.id !== profile.id);
+      this.persistVoiceProfiles(profiles);
+      return { local: 'erased' };
+    }
+    const updated = this.replaceVoiceProfile({
+      ...profile,
+      enabled: false,
+      designed: tombstoneDesignedVoice(profile.designed, outcome),
+    });
+    return { local: 'tombstoned', profile: updated };
+  }
+
+  /** Local rename; the provider-side display name has no update method. */
+  renameDesignedVoiceProfile(providerVoiceId: string, name: string): VoiceProfile {
+    const profile = this.requireDesignedVoiceProfile(providerVoiceId);
+    return this.replaceVoiceProfile({ ...profile, name });
+  }
+
+  /** Usage audit: one successful synthesis with this designed voice. */
+  recordDesignedVoiceUse(providerVoiceId: string): void {
+    const profile = this.findDesignedVoiceProfile(providerVoiceId);
+    if (!profile?.designed) return;
+    this.replaceVoiceProfile({ ...profile, designed: recordDesignedVoiceUse(profile.designed) });
   }
 
   /** False only while setup is required and the owner has never saved the assistant settings. */

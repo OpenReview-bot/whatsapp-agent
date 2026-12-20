@@ -1,4 +1,11 @@
 import { decodeAssistantSettings } from '../../domain/assistant-settings';
+import { isDesignedVoiceId } from '../../domain/designed-voices';
+import {
+  deleteDesignedVoiceLifecycle,
+  listDesignedVoices,
+  renameDesignedVoiceLifecycle,
+  revokeDesignedVoiceLifecycle,
+} from '../../ai/designed-voice-lifecycle';
 import { RECYCLE_WINDOW_MS } from '../../transport/mute-signal';
 import type { ChatMessage } from '../../domain/types';
 import {
@@ -116,6 +123,80 @@ export const settingsTools: McpToolDefinition[] = [
       }
       const designed = await synth.createDesignedVoice(name, description, baseVoice, { attested: true, createdBy: 'mcp' });
       return { success: true, voiceId: designed.providerVoiceId, designed };
+    },
+  },
+  {
+    name: 'whatsapp_list_designed_voices',
+    description: 'List stored designed voices with lifecycle state (active, consent_revoked, deleted, provider_delete_failed), provider deletion outcome, and usage audit (synthesis count, last used).',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => ({ voices: listDesignedVoices({ agent: ctx.moderatorAgent }) }),
+  },
+  {
+    name: 'whatsapp_revoke_designed_voice_consent',
+    description: 'Revoke the consent attestation of a stored designed voice. The voice becomes immediately unspeakable (fail-closed) and its profile is disabled; the provider-side voice still exists until deleted.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        voiceId: { type: 'string', description: 'Designed voice id (voice_…)' },
+      },
+      required: ['voiceId'],
+    },
+    handler: async (args, ctx) => {
+      const voiceId = requiredString(args.voiceId, 'voiceId').trim();
+      if (!isDesignedVoiceId(voiceId)) throw new Error('voiceId must be a designed voice id (voice_…)');
+      const outcome = revokeDesignedVoiceLifecycle({ agent: ctx.moderatorAgent }, voiceId, 'mcp');
+      return { success: true, voiceId: outcome.voiceId, state: outcome.state, profile: outcome.profile };
+    },
+  },
+  {
+    name: 'whatsapp_delete_designed_voice',
+    description: 'Delete a stored designed voice: provider-side where the provider has a deletion contract (Google), with an honest local tombstone either way — the voice stops speaking immediately. With erase=true the local profile is removed entirely once provider deletion is confirmed; until then erasure stays visibly pending and retryable.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        voiceId: { type: 'string', description: 'Designed voice id (voice_…)' },
+        erase: { type: 'boolean', description: 'Erase all local designed-voice data once provider deletion is confirmed (default: false, keep the audit tombstone)' },
+      },
+      required: ['voiceId'],
+    },
+    handler: async (args, ctx) => {
+      const voiceId = requiredString(args.voiceId, 'voiceId').trim();
+      if (!isDesignedVoiceId(voiceId)) throw new Error('voiceId must be a designed voice id (voice_…)');
+      const erase = optionalBoolean(args.erase, 'erase') ?? false;
+      const outcome = await deleteDesignedVoiceLifecycle(
+        { agent: ctx.moderatorAgent, tts: ctx.voiceSynthesizer },
+        voiceId,
+        { by: 'mcp', erase },
+      );
+      return { success: true, ...outcome };
+    },
+  },
+  {
+    name: 'whatsapp_rename_designed_voice',
+    description: 'Rename a stored designed voice profile. The provider Voices API has no update method, so the provider-side display name is immutable; the rename applies to the workspace voice profile and says so.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, idempotentHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        voiceId: { type: 'string', description: 'Designed voice id (voice_…)' },
+        name: { type: 'string', description: 'New profile name (1-120 chars)' },
+      },
+      required: ['voiceId', 'name'],
+    },
+    handler: async (args, ctx) => {
+      const voiceId = requiredString(args.voiceId, 'voiceId').trim();
+      if (!isDesignedVoiceId(voiceId)) throw new Error('voiceId must be a designed voice id (voice_…)');
+      const name = requiredString(args.name, 'name').trim();
+      if (!name || name.length > 120) throw new Error('name must be 1-120 characters');
+      const outcome = renameDesignedVoiceLifecycle({ agent: ctx.moderatorAgent }, voiceId, name);
+      return { success: true, ...outcome };
     },
   },
   {

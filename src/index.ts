@@ -38,6 +38,7 @@ import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-ag
 import { AiUsageLedger } from './ai/usage-ledger';
 import { selectVoiceProfile } from './ai/voice-synthesizer';
 import { createTranscriptionProvider, createTtsProviderFromEnv } from './ai/providers/speech';
+import { withDesignedVoiceUsageAudit } from './ai/designed-voice-lifecycle';
 import { createHostDraftProvider } from './ai/providers/vertex-draft-host';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
@@ -201,7 +202,14 @@ export async function createFableWhatsAppAgent(options: {
   // slot the API surfaces as 503 with the reason. Slice 7: TTS_PROVIDER
   // may select the OpenAI-compatible speech endpoint instead; the slot
   // builder is the one construction path every root shares.
-  const voiceSynthesizer = runtimeProfile.voiceEnabled ? createTtsProviderFromEnv(process.env) : undefined;
+  // #258 slice 10: every synthesis path (replies, broadcasts, previews,
+  // capability tools) records designed-voice usage through one wrapper;
+  // the agent reference resolves lazily because the agent is built below.
+  const moderatorAgentHolder: { agent?: ModeratorAgent } = {};
+  const rawVoiceSynthesizer = runtimeProfile.voiceEnabled ? createTtsProviderFromEnv(process.env) : undefined;
+  const voiceSynthesizer = rawVoiceSynthesizer
+    ? withDesignedVoiceUsageAudit(rawVoiceSynthesizer, { recordDesignedVoiceUse: (id) => moderatorAgentHolder.agent?.recordDesignedVoiceUse(id) })
+    : undefined;
   const transcriptionSlot = createTranscriptionProvider(llmProvider);
   logEvent('info', 'speech_slots_selected', { transcription: transcriptionSlot.id, transcriptionAvailable: transcriptionSlot.available, tts: voiceSynthesizer?.id ?? 'disabled', ttsAvailable: voiceSynthesizer?.available ?? false });
   // #258 slice 4: the objective-draft slot follows the provider selection —
@@ -386,6 +394,7 @@ export async function createFableWhatsAppAgent(options: {
       channelConnected: Boolean(metaClient) || whatsappClient?.getState().state === 'connected',
     }),
   });
+  moderatorAgentHolder.agent = moderatorAgent;
 
   capabilities.salesAgent?.setGroundingSettingsProvider(() => moderatorAgent.getPersona());
 
@@ -2012,7 +2021,7 @@ export async function createFableWhatsAppAgent(options: {
       // #258 slice 9: stored-voice support and the designed voices the
       // persona actually owns (consented records), so Settings can tell
       // "provider cannot serve them" apart from "none created yet".
-      tts: { available: voiceSynthesizer?.available ?? false, provider: voiceSynthesizer?.id ?? 'unavailable', streaming: voiceSynthesizer?.streamingSynthesis ?? false, storedVoices: voiceSynthesizer?.storedVoices ?? false, designedVoices: (moderatorAgent.getPersona().voiceProfiles ?? []).filter((profile) => profile.designed).length },
+      tts: { available: voiceSynthesizer?.available ?? false, provider: voiceSynthesizer?.id ?? 'unavailable', streaming: voiceSynthesizer?.streamingSynthesis ?? false, storedVoices: voiceSynthesizer?.storedVoices ?? false, designedVoices: (moderatorAgent.getPersona().voiceProfiles ?? []).filter((profile) => profile.designed).length, designedVoiceLifecycle: (() => { const states = { active: 0, consentRevoked: 0, deleted: 0, providerDeleteFailed: 0 }; for (const profile of moderatorAgent.getPersona().voiceProfiles ?? []) { if (!profile.designed) continue; const state = profile.designed.lifecycle?.state ?? 'active'; if (state === 'active') states.active++; else if (state === 'consent_revoked') states.consentRevoked++; else if (state === 'deleted') states.deleted++; else states.providerDeleteFailed++; } return states; })() },
     },
     funnelEngine,
     usageLedger: promptUsageLedger,

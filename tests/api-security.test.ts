@@ -275,6 +275,52 @@ test('designed voices need consent at creation, ownership at preview, and a reco
   expect(deps.moderatorAgent.getPersona().voiceProfiles?.[0]?.designed?.providerVoiceId).toBe('voice_owned');
 });
 
+test('designed-voice lifecycle: revoke stops speech, delete tombstones honestly, erase removes (#258 slice 10)', async () => {
+  const deps = createTestDeps();
+  let deleteStatus = 200;
+  const synth = new VoiceSynthesizer({
+    streaming:false,
+    authProvider:async()=>({token:'fixture',project:'fixture'}),
+    transcode:async(input)=>input,
+    fetcher:async(url)=> url.includes(':delete')
+      ? new Response(null,{status:deleteStatus})
+      : Response.json({candidates:[{content:{parts:[{inlineData:{data:Buffer.alloc(44).toString('base64')}}]}}]}),
+  });
+  const app = createApiServer({...deps,voiceSynthesizer:synth});
+  const designedRecord = {provider:'google',providerVoiceId:'voice_owned',createdBy:'owner',createdAt:'2026-12-20T00:00:00.000Z',consent:{attested:true,statement:'synthetic-voice-design-v1',attestedAt:'2026-12-20T00:00:00.000Z'}};
+  const ownedProfile = {id:'d1',name:'Designed',voice:'voice_owned',model:'gemini-3.8-flash-tts',style:'warm',enabled:true,designed:designedRecord};
+  const preset = {id:'p1',name:'Preset',voice:'Kore',model:'gemini-3.8-flash-tts',style:'',enabled:true};
+  const put = (voiceProfiles: unknown) => app.request('/api/persona',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({persona:{voiceProfiles}})});
+  expect((await put([ownedProfile, preset])).status).toBe(200);
+  // List surface carries state and usage.
+  const listed = await app.request('/api/persona/voice-design');
+  expect(listed.status).toBe(200);
+  expect((await listed.json()).voices).toEqual([expect.objectContaining({voiceId:'voice_owned',state:'active',synthesisCount:0})]);
+  // Unknown ids refuse typed on every lifecycle verb.
+  expect((await app.request('/api/persona/voice-design/voice_nope/revoke',{method:'POST'})).status).toBe(404);
+  expect((await app.request('/api/persona/voice-design/voice_nope',{method:'DELETE'})).status).toBe(404);
+  // Revoke: profile disabled, preview refuses typed consent_revoked.
+  const revoked = await app.request('/api/persona/voice-design/voice_owned/revoke',{method:'POST'});
+  expect(revoked.status).toBe(200);
+  expect((await revoked.json()).state).toBe('consent_revoked');
+  const revokedProfile = deps.moderatorAgent.getPersona().voiceProfiles?.find((p)=>p.voice==='voice_owned');
+  expect(revokedProfile?.enabled).toBe(false);
+  const preview = await app.request('/api/persona/voice-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'Hello',profile:revokedProfile})});
+  expect(preview.status).toBe(403);
+  expect((await preview.json()).code).toBe('consent_revoked');
+  // Provider delete failure: HTTP 200 with the honest pending state.
+  deleteStatus = 500;
+  const failed = await app.request('/api/persona/voice-design/voice_owned',{method:'DELETE'});
+  expect(failed.status).toBe(200);
+  expect((await failed.json())).toMatchObject({state:'provider_delete_failed',provider:'failed'});
+  // Retry succeeds; erase then removes the profile entirely.
+  deleteStatus = 200;
+  const erased = await app.request('/api/persona/voice-design/voice_owned?erase=true',{method:'DELETE'});
+  expect(erased.status).toBe(200);
+  expect((await erased.json())).toMatchObject({state:'deleted',local:'erased',erasurePending:false});
+  expect(deps.moderatorAgent.getPersona().voiceProfiles?.some((p)=>p.voice==='voice_owned')).toBe(false);
+});
+
 test('AI voiceprint generates a preset and prompt without creating a cloud voice or activating it', async () => {
   const deps = createTestDeps();
   const synth = new VoiceSynthesizer();

@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 145 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 149 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
@@ -170,7 +170,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 146 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -219,6 +219,10 @@ The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_update_persona_settings` | `persona?: object`, `policy?: object` | Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, reactions, policy.defaultAction, policy.minConfidence, policy.rules). |
 | `whatsapp_design_voice_ai` | `description: string` | Generate an AI voice design plan (voice prompt, style, and parameters) from a natural-language description. |
 | `whatsapp_create_designed_voice` | `name: string`, `description: string`, `baseVoice?: string`, `consentAttested: boolean` | Create a stored designed voice via the configured voice synthesizer (#258 slice 9). `consentAttested` must be `true` — the voice is a synthetic design from a written profile, not a clone of a real person without their consent. Returns the durable designed-voice record to persist with the voice profile; designed voices refuse typed on providers without stored-voice support. |
+| `whatsapp_list_designed_voices` | — | List stored designed voices with lifecycle state and usage audit (#258 slice 10). |
+| `whatsapp_revoke_designed_voice_consent` | `voiceId: string` | Revoke a designed voice's consent attestation; the voice becomes immediately unspeakable and its profile is disabled (#258 slice 10). |
+| `whatsapp_delete_designed_voice` | `voiceId: string`, `erase?: boolean` | Delete a designed voice provider-side (Google) with an honest local tombstone; `erase` removes the local profile once provider deletion is confirmed (#258 slice 10). |
+| `whatsapp_rename_designed_voice` | `voiceId: string`, `name: string` | Rename a designed voice profile locally; the provider display name has no update method (#258 slice 10). |
 | `whatsapp_connect_whatsapp` | `pairingPhoneNumber?: string`, `refresh?: boolean` | Initiate WhatsApp pairing or reconnection (QR code or phone pairing code). |
 | `whatsapp_disconnect_whatsapp` | `clearSession?: boolean` | Disconnect the active WhatsApp session and optionally clear saved auth credentials. |
 | `whatsapp_get_runtime_capabilities` | *(none)* | Inspect runtime profile, transport mode, enabled capability matrix, and persisted delivery diagnostics. |

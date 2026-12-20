@@ -221,6 +221,10 @@ Agent autonomy modes, multi-model fallback thresholds, voice synthesizer profile
 | :--- | :--- | :--- | :--- |
 | `whatsapp_connect_whatsapp` | Initiate WhatsApp pairing or reconnection (QR code or phone pairing code). | pairingPhoneNumber, refresh | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_create_designed_voice` | Create a custom designed voice profile via the configured voice synthesizer. | **name***, **description***, baseVoice | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_designed_voices` | List stored designed voices with lifecycle state and usage audit. | — | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_revoke_designed_voice_consent` | Revoke a designed voice's consent attestation (immediately unspeakable). | **voiceId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_delete_designed_voice` | Delete a designed voice provider-side with an honest local tombstone; optional full erasure. | **voiceId***, erase | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_rename_designed_voice` | Rename a designed voice profile locally (provider name is immutable). | **voiceId***, **name*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_design_voice_ai` | Generate an AI voice design plan (voice prompt, style, and parameters) from a natural-language description. | **description*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_disconnect_whatsapp` | Disconnect the active WhatsApp session and optionally clear saved auth credentials. | clearSession | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_persona_settings` | Get full AI persona, model, system prompt, rules, voice profiles, typing delays, and autonomy policy settings. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
@@ -241,9 +245,9 @@ An external MCP client session combines three properties that together enable pr
 
 Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mutate`, and the classification is advertised to MCP hosts as `readOnlyHint` / `destructiveHint` annotations:
 
-- **read** (76 tools): returns data, no side effects. Results pass through the framing serializer.
+- **read** (77 tools): returns data, no side effects. Results pass through the framing serializer.
 - **exfil** (13 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_poll`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`.
-- **mutate** (67 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
+- **mutate** (70 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
 
 An unclassified tool is refused fail-closed. The contract test asserts every advertised tool is classified, so adding a tool without a tier fails CI instead of silently bypassing the gate.
 

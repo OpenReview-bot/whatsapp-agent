@@ -27,6 +27,9 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
   const [designError,setDesignError] = useState('');
   const [designNotice,setDesignNotice] = useState('');
   const [consentAttested,setConsentAttested] = useState(false);
+  const [lifecyclePending,setLifecyclePending] = useState(false);
+  const [lifecycleError,setLifecycleError] = useState('');
+  const [lifecycleNotice,setLifecycleNotice] = useState('');
   const mounted = useRef(false);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
   const request = useRef<AbortController|null>(null);
@@ -84,9 +87,30 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
       if(mounted.current)setAiError(e instanceof Error?e.message:tr('تعذر إنشاء الصوت','Could not create voice'));
     } finally {onDesignBusy(false);if(mounted.current)setAiPending(false);}
   };
+  // #258 slice 10: lifecycle actions hit the server immediately (they
+  // change provider-side state), then adopt the refreshed persona.
+  const lifecycle = async (action: 'revoke' | 'delete' | 'erase') => {
+    if (!selected?.designed || lifecyclePending) return;
+    invalidate(); onDesignBusy(true); setLifecyclePending(true); setLifecycleError(''); setLifecycleNotice('');
+    try {
+      const result = await api.designedVoiceLifecycle(selected.designed.providerVoiceId, action);
+      if (!mounted.current) return;
+      onChange(result.profiles);
+      const state = typeof result.outcome.state === 'string' ? result.outcome.state : '';
+      setLifecycleNotice(state === 'provider_delete_failed'
+        ? tr('الصوت متوقف محليًا الآن، لكن حذف المزود لم يكتمل بعد — أعد المحاولة لاحقًا.','The voice is stopped locally now, but provider deletion is still pending — retry later.')
+        : action === 'revoke'
+          ? tr('تم سحب إقرار الموافقة؛ الصوت لن يتكلم بعد الآن.','Consent revoked; this voice will no longer speak.')
+          : action === 'erase'
+            ? tr('تم محو الصوت محليًا ولدى المزود.','The voice was erased locally and at the provider.')
+            : tr('تم حذف الصوت لدى المزود.','The voice was deleted at the provider.'));
+    } catch (e) {
+      if (mounted.current) setLifecycleError(e instanceof Error ? e.message : tr('تعذر تنفيذ إجراء دورة الحياة','Lifecycle action failed'));
+    } finally { onDesignBusy(false); if (mounted.current) setLifecyclePending(false); }
+  };
   const designedId = selected ? /^voice_[A-Za-z0-9_-]{1,154}$/.test(selected.voice) : false;
   const designedRecordMissing = Boolean(selected && designedId && selected.designed?.providerVoiceId!==selected.voice);
-  const valid = Boolean(selected?.name.trim() && /^[A-Za-z][A-Za-z0-9_-]*$/.test(selected.voice) && !designedRecordMissing);
+  const valid = Boolean(selected?.name.trim() && /^[A-Za-z][A-Za-z0-9_-]*$/.test(selected.voice) && !designedRecordMissing && !selected?.designed?.lifecycle);
   return <section className="wa-ps-card wa-voice-studio">
     <div className="wa-ps-card-head"><div><h2>{tr('الرسائل الصوتية','Voice notes')}</h2><p>{tr('أنشئ أصواتًا باسمها وأسلوبها، واستمع إليها قبل الحفظ.','Create named voice profiles and listen before saving.')}</p></div><Headphones size={20}/></div>
     <div className="wa-ps-section-body">
@@ -129,6 +153,17 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
         </select></label>
         {!presetVoice&&<label className="wa-ps-field"><span>{tr('معرّف صوت مخصص','Custom voice ID')}</span><input aria-label={tr('معرّف صوت مخصص','Custom voice ID')} dir="ltr" maxLength={160} value={selected.voice} onChange={event=>edit({voice:event.target.value})} placeholder="voice_…"/><small>{tr('أدخل معرّف الصوت من Google Cloud أو أنشئ صوتًا أدناه.','Enter a Google Cloud voice ID or create a voice below.')}</small></label>}
         {selected.designed&&selected.designed.providerVoiceId===selected.voice&&<p className="wa-ps-context-note">{tr('صوت مصمم مخزّن','Stored designed voice')} · Google · {new Date(selected.designed.createdAt).toLocaleDateString()} · {tr('إقرار الموافقة مسجّل','consent attestation recorded')}</p>}
+        {selected.designed&&selected.designed.providerVoiceId===selected.voice&&<div className="wa-voice-design-actions">
+          <p className="wa-ps-context-note">{tr('الحالة','State')}: {selected.designed.lifecycle ? selected.designed.lifecycle.state : 'active'} · {tr('مرات الاستخدام','Syntheses')}: {selected.designed.usage?.synthesisCount ?? 0}{selected.designed.usage?.lastUsedAt ? ` · ${tr('آخر استخدام','Last used')}: ${new Date(selected.designed.usage.lastUsedAt).toLocaleString()}` : ''}{selected.designed.lifecycle?.providerDeleteStatus ? ` · ${tr('حذف المزود','Provider deletion')}: ${selected.designed.lifecycle.providerDeleteStatus}` : ''}{selected.designed.lifecycle?.erasurePending ? ` · ${tr('المحو لدى المزود معلّق','Provider erasure pending')}` : ''}</p>
+          <p className="wa-ps-context-note">{tr('إعادة التسمية تتم محليًا في ملف الصوت؛ اسم المزود لا يقبل التعديل. سحب الموافقة يوقف الصوت فورًا دون حذف المزود.','Rename applies to the workspace profile; the provider display name cannot be updated. Revoking consent stops the voice immediately without deleting it at the provider.')}</p>
+          <div className="wa-voice-design-actions">
+            {!selected.designed.lifecycle&&<button type="button" className="wa-ps-button wa-ps-button-outline" disabled={lifecyclePending} onClick={()=>void lifecycle('revoke')}>{tr('سحب إقرار الموافقة','Revoke consent')}</button>}
+            {selected.designed.lifecycle?.state!=='deleted'&&<button type="button" className="wa-ps-button wa-ps-button-outline" disabled={lifecyclePending} onClick={()=>void lifecycle('delete')}>{selected.designed.lifecycle?.state==='provider_delete_failed' ? tr('إعادة محاولة الحذف','Retry deletion') : tr('حذف الصوت لدى المزود','Delete voice at provider')}</button>}
+            {selected.designed.lifecycle?.state!=='deleted'&&<button type="button" className="wa-ps-button wa-ps-button-outline" disabled={lifecyclePending} onClick={()=>void lifecycle('erase')}>{tr('محو كامل','Erase completely')}</button>}
+          </div>
+          {lifecycleError&&<p role="alert" className="wa-ps-error">{lifecycleError}</p>}
+          {lifecycleNotice&&<output className="wa-ps-context-note">{lifecycleNotice}</output>}
+        </div>}
         {designedRecordMissing&&<div className="wa-voice-design-actions"><label className="wa-ps-switch-row" aria-label={tr('إقرار الموافقة على الصوت المصمم','Designed voice consent attestation')}><span><strong>{tr('إقرار الموافقة','Consent attestation')}</strong><small>{tr('أؤكد أن هذا الصوت مصمم اصطناعيًا من وصف مكتوب ولا يقلّد شخصًا حقيقيًا دون إذنه. بدون الإقرار يُرفض الصوت ولا يُحفظ.','I attest this voice is a synthetic design from a written profile and does not clone a real person without their consent. Without the attestation the voice is refused and cannot be saved.')}</small></span><input type="checkbox" checked={consentAttested} onChange={event=>setConsentAttested(event.target.checked)}/></label><button type="button" className="wa-ps-button wa-ps-button-outline" disabled={!consentAttested} onClick={()=>{const stamp=new Date().toISOString();edit({designed:{provider:'google',providerVoiceId:selected.voice,createdBy:'owner',createdAt:stamp,consent:{attested:true,statement:'synthetic-voice-design-v1',attestedAt:stamp}}});setConsentAttested(false);}}>{tr('تسجيل الإقرار لهذا الصوت','Record attestation for this voice')}</button></div>}
         <details className="wa-voice-design">
           <summary>{tr('اختياري: إنشاء صوت سحابي مخصص','Optional: create or remix a custom cloud voice')} <small>Preview</small></summary>

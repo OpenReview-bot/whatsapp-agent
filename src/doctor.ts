@@ -296,7 +296,7 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
           const ttsKeyless = geminiRoute === 'api_key' && !probes.env.GEMINI_API_KEY?.trim();
           add(ttsKeyless
             ? { id: 'speech-tts', section: 'live', level: 'warn', label: 'Voice synthesis unavailable: GEMINI_PROVIDER=api_key without GEMINI_API_KEY', detail: 'Voice replies are disabled until Google TTS credentials are configured (or select TTS_PROVIDER=openai-compatible); the LLM provider selection does not provide text-to-speech.' }
-            : { id: 'speech-tts', section: 'live', level: 'pass', label: `Voice synthesis available (Google TTS credential route configured, streaming synthesis ${ttsSelection.streaming ? 'on' : 'off'}, stored designed voices supported with consent attestation)` });
+            : { id: 'speech-tts', section: 'live', level: 'pass', label: `Voice synthesis available (Google TTS credential route configured, streaming synthesis ${ttsSelection.streaming ? 'on' : 'off'}, stored designed voices supported with consent attestation and provider-side deletion lifecycle)` });
         }
       } catch (err) {
         add({ id: 'speech-tts', section: 'live', level: 'fail', label: 'TTS provider configuration is invalid', detail: printable(err instanceof Error ? err.message : String(err)) });

@@ -3,6 +3,7 @@ import {
   assertDesignedVoiceConsent,
   assertDesignedVoiceUsable,
   buildDesignedVoiceRecord,
+  designedVoiceState,
   isDesignedVoiceId,
   type DesignedVoiceConsentAttestation,
 } from '../domain/designed-voices';
@@ -43,7 +44,11 @@ export function cleanTextForSpeech(text: string): string {
 }
 
 export function selectVoiceProfile(persona: ModeratorPersona, chatId: string): VoiceProfile | string | undefined {
-  const active = persona.voiceProfiles?.filter(profile => profile.enabled) ?? [];
+  // #258 slice 10: a revoked/deleted designed voice is never selected,
+  // even if a stale enabled flag survived — selection fails closed to
+  // the remaining profiles instead of picking a voice that must refuse.
+  const active = persona.voiceProfiles?.filter(profile => profile.enabled
+    && (!profile.designed || designedVoiceState(profile.designed) === 'active')) ?? [];
   if (!active.length) return persona.voiceName;
   // Stable pseudo-random distribution: a contact hears the same voice on successive turns.
   const sorted = active.toSorted((a,b)=>a.id.localeCompare(b.id));
@@ -53,6 +58,11 @@ export function selectVoiceProfile(persona: ModeratorPersona, chatId: string): V
 
 export class VoiceCreationError extends Error {
   constructor(readonly status: number) { super('Google Cloud voice creation failed (' + status + ')'); }
+}
+
+/** #258 slice 10: provider-side deletion failed; carries only the status. */
+export class VoiceDeletionError extends Error {
+  constructor(readonly status: number) { super('Google Cloud voice deletion failed (' + status + ')'); }
 }
 
 class GeminiTtsError extends Error {
@@ -223,6 +233,44 @@ export class VoiceSynthesizer {
       throw new Error('Voice creation returned no valid stored voice ID');
     }
     return buildDesignedVoiceRecord(result.id, consent.createdBy);
+  }
+
+  /**
+   * #258 slice 10: deletes a stored voice provider-side via the Voices
+   * API `delete` method (custom verb on the voice resource). A 404 is
+   * an honest 'already_absent' — the desired end state already holds;
+   * every other failure throws typed so the local tombstone can say
+   * provider deletion is still pending instead of claiming success.
+   */
+  async deleteDesignedVoice(providerVoiceId: string): Promise<'deleted' | 'already_absent'> {
+    if (!isDesignedVoiceId(providerVoiceId)) throw new VoiceDeletionError(400);
+    const { token, project } = await this.getAuth();
+    const response = await this.fetcher(
+      'https://aiplatform.googleapis.com/v1/projects/' + encodeURIComponent(project) + '/locations/global/voices/' + encodeURIComponent(providerVoiceId) + ':delete',
+      {
+        method: 'DELETE', signal: AbortSignal.timeout(60000),
+        headers: { 'Authorization': 'Bearer ' + token },
+      },
+    );
+    if (response.ok) return 'deleted';
+    if (response.status === 404) return 'already_absent';
+    throw new VoiceDeletionError(response.status);
+  }
+
+  /** Provider-side presence via the Voices API `get` method. */
+  async getDesignedVoiceState(providerVoiceId: string): Promise<'present' | 'absent'> {
+    if (!isDesignedVoiceId(providerVoiceId)) throw new VoiceDeletionError(400);
+    const { token, project } = await this.getAuth();
+    const response = await this.fetcher(
+      'https://aiplatform.googleapis.com/v1/projects/' + encodeURIComponent(project) + '/locations/global/voices/' + encodeURIComponent(providerVoiceId) + ':get',
+      {
+        method: 'GET', signal: AbortSignal.timeout(60000),
+        headers: { 'Authorization': 'Bearer ' + token },
+      },
+    );
+    if (response.ok) return 'present';
+    if (response.status === 404) return 'absent';
+    throw new VoiceDeletionError(response.status);
   }
 
   /** Transcodes synthesized audio to WhatsApp Ogg Opus via the shared media pipeline. */

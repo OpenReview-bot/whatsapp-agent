@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 144,
-      "toolListJsonBytes": 71594,
+      "count": 148,
+      "toolListJsonBytes": 73647,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -44,6 +44,7 @@
         "whatsapp_delete_automation",
         "whatsapp_delete_brand_source",
         "whatsapp_delete_chat",
+        "whatsapp_delete_designed_voice",
         "whatsapp_delete_quick_reply",
         "whatsapp_delete_sales_product",
         "whatsapp_delete_tag",
@@ -92,6 +93,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
@@ -116,12 +118,14 @@
         "whatsapp_recompute_predictive_scores",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_designed_voice",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
+        "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
@@ -162,8 +166,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 72,
-      "toolListJsonBytes": 31883,
+      "count": 73,
+      "toolListJsonBytes": 32206,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -212,6 +216,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
@@ -262,8 +267,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 145,
-      "toolListJsonBytes": 72398,
+      "count": 149,
+      "toolListJsonBytes": 74451,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -299,6 +304,7 @@
         "whatsapp_delete_automation",
         "whatsapp_delete_brand_source",
         "whatsapp_delete_chat",
+        "whatsapp_delete_designed_voice",
         "whatsapp_delete_quick_reply",
         "whatsapp_delete_sales_product",
         "whatsapp_delete_tag",
@@ -348,6 +354,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
@@ -372,12 +379,14 @@
         "whatsapp_recompute_predictive_scores",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_designed_voice",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
+        "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
@@ -420,8 +429,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 145,
-      "toolListJsonBytes": 72398,
+      "count": 149,
+      "toolListJsonBytes": 74451,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -457,6 +466,7 @@
         "whatsapp_delete_automation",
         "whatsapp_delete_brand_source",
         "whatsapp_delete_chat",
+        "whatsapp_delete_designed_voice",
         "whatsapp_delete_quick_reply",
         "whatsapp_delete_sales_product",
         "whatsapp_delete_tag",
@@ -506,6 +516,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
@@ -530,12 +541,14 @@
         "whatsapp_recompute_predictive_scores",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_designed_voice",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
+        "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
@@ -576,8 +589,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 144,
-      "toolListJsonBytes": 71594,
+      "count": 148,
+      "toolListJsonBytes": 73647,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -613,6 +626,7 @@
         "whatsapp_delete_automation",
         "whatsapp_delete_brand_source",
         "whatsapp_delete_chat",
+        "whatsapp_delete_designed_voice",
         "whatsapp_delete_quick_reply",
         "whatsapp_delete_sales_product",
         "whatsapp_delete_tag",
@@ -661,6 +675,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
@@ -685,12 +700,14 @@
         "whatsapp_recompute_predictive_scores",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_designed_voice",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
+        "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
@@ -731,8 +748,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 144,
-      "toolListJsonBytes": 71594,
+      "count": 148,
+      "toolListJsonBytes": 73647,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -768,6 +785,7 @@
         "whatsapp_delete_automation",
         "whatsapp_delete_brand_source",
         "whatsapp_delete_chat",
+        "whatsapp_delete_designed_voice",
         "whatsapp_delete_quick_reply",
         "whatsapp_delete_sales_product",
         "whatsapp_delete_tag",
@@ -816,6 +834,7 @@
         "whatsapp_list_catalog_feed_sources",
         "whatsapp_list_chats",
         "whatsapp_list_crm_contacts",
+        "whatsapp_list_designed_voices",
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
@@ -840,12 +859,14 @@
         "whatsapp_recompute_predictive_scores",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
+        "whatsapp_rename_designed_voice",
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
+        "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
         "whatsapp_search_chat_memory",
@@ -2510,6 +2531,50 @@
           },
           "required": [
             "chatId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_delete_designed_voice",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "moderatorAgent",
+          "voiceSynthesizer"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_delete_designed_voice",
+        "description": "Delete a stored designed voice: provider-side where the provider has a deletion contract (Google), with an honest local tombstone either way — the voice stops speaking immediately. With erase=true the local profile is removed entirely once provider deletion is confirmed; until then erasure stays visibly pending and retryable.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "voiceId": {
+              "type": "string",
+              "description": "Designed voice id (voice_…)"
+            },
+            "erase": {
+              "type": "boolean",
+              "description": "Erase all local designed-voice data once provider deletion is confirmed (default: false, keep the audit tombstone)"
+            }
+          },
+          "required": [
+            "voiceId"
           ]
         },
         "annotations": {
@@ -4533,6 +4598,37 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_list_designed_voices",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "moderatorAgent"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_list_designed_voices",
+        "description": "List stored designed voices with lifecycle state (active, consent_revoked, deleted, provider_delete_failed), provider deletion outcome, and usage audit (synthesis count, last used).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_drafts",
       "source": {
         "path": "src/mcp/tools/chats-extended.ts",
@@ -5536,6 +5632,50 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_rename_designed_voice",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "moderatorAgent"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_rename_designed_voice",
+        "description": "Rename a stored designed voice profile. The provider Voices API has no update method, so the provider-side display name is immutable; the rename applies to the workspace voice profile and says so.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "voiceId": {
+              "type": "string",
+              "description": "Designed voice id (voice_…)"
+            },
+            "name": {
+              "type": "string",
+              "description": "New profile name (1-120 chars)"
+            }
+          },
+          "required": [
+            "voiceId",
+            "name"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_render_quick_reply",
       "source": {
         "path": "src/mcp/tools/crm-extended.ts",
@@ -5787,6 +5927,44 @@
           },
           "required": [
             "intentId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_revoke_designed_voice_consent",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "moderatorAgent"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_revoke_designed_voice_consent",
+        "description": "Revoke the consent attestation of a stored designed voice. The voice becomes immediately unspeakable (fail-closed) and its profile is disabled; the provider-side voice still exists until deleted.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "voiceId": {
+              "type": "string",
+              "description": "Designed voice id (voice_…)"
+            }
+          },
+          "required": [
+            "voiceId"
           ]
         },
         "annotations": {
@@ -7662,6 +7840,7 @@
       "whatsapp_delete_automation",
       "whatsapp_delete_brand_source",
       "whatsapp_delete_chat",
+      "whatsapp_delete_designed_voice",
       "whatsapp_delete_quick_reply",
       "whatsapp_delete_sales_product",
       "whatsapp_delete_tag",
@@ -7711,6 +7890,7 @@
       "whatsapp_list_catalog_feed_sources",
       "whatsapp_list_chats",
       "whatsapp_list_crm_contacts",
+      "whatsapp_list_designed_voices",
       "whatsapp_list_drafts",
       "whatsapp_list_external_mcp",
       "whatsapp_list_funnel_methods",
@@ -7735,12 +7915,14 @@
       "whatsapp_recompute_predictive_scores",
       "whatsapp_redrive_webhook_delivery",
       "whatsapp_reject_draft",
+      "whatsapp_rename_designed_voice",
       "whatsapp_render_quick_reply",
       "whatsapp_reset_funnel_circuit_breaker",
       "whatsapp_reset_workspace",
       "whatsapp_resume_webhook",
       "whatsapp_retrieve_brand_knowledge",
       "whatsapp_retry_send_intent",
+      "whatsapp_revoke_designed_voice_consent",
       "whatsapp_rollback_rsi_generation",
       "whatsapp_run_agent_plan",
       "whatsapp_search_chat_memory",
@@ -7805,9 +7987,11 @@
       "whatsapp_recompute_predictive_scores",
       "whatsapp_redrive_webhook_delivery",
       "whatsapp_reject_draft",
+      "whatsapp_rename_designed_voice",
       "whatsapp_reset_funnel_circuit_breaker",
       "whatsapp_resume_webhook",
       "whatsapp_retry_send_intent",
+      "whatsapp_revoke_designed_voice_consent",
       "whatsapp_run_agent_plan",
       "whatsapp_send_reaction",
       "whatsapp_set_chat_mode",

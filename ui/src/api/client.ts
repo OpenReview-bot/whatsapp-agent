@@ -854,6 +854,35 @@ export const api = {
     return {voiceId:body.voiceId,designed:body.designed};
   },
 
+  /** #258 slice 10: lifecycle mutations return the refreshed persona. */
+  async designedVoiceLifecycle(voiceId: string, action: 'revoke' | 'delete' | 'erase' | 'rename', name?: string): Promise<{profiles: VoiceProfile[]; outcome: Record<string, unknown>}> {
+    const path = BASE_URL + '/persona/voice-design/' + encodeURIComponent(voiceId);
+    const init: RequestInit = action === 'revoke'
+      ? { method: 'POST' }
+      : action === 'rename'
+        ? { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }
+        : { method: 'DELETE' };
+    const res = await fetch(action === 'revoke' ? path + '/revoke' : action === 'erase' ? path + '?erase=true' : path, init);
+    const body: unknown = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Designed voice lifecycle action failed', res.status);
+    if (!record(body) || !record(body.persona) || !Array.isArray(body.persona.voiceProfiles)) throw new ApiError('Designed voice lifecycle returned an invalid persona');
+    const profiles: VoiceProfile[] = [];
+    for (const candidate of body.persona.voiceProfiles) {
+      if (!record(candidate) || typeof candidate.id !== 'string' || typeof candidate.name !== 'string'
+        || typeof candidate.voice !== 'string' || typeof candidate.style !== 'string' || typeof candidate.enabled !== 'boolean'
+        || (candidate.model !== 'gemini-3.8-flash-tts' && candidate.model !== 'gemini-3.8-flash-lite-tts')
+        || (candidate.designed !== undefined && !isDesignedVoiceRecord(candidate.designed))) {
+        throw new ApiError('Designed voice lifecycle returned an invalid voice profile');
+      }
+      profiles.push({
+        id: candidate.id, name: candidate.name, voice: candidate.voice, model: candidate.model,
+        style: candidate.style, enabled: candidate.enabled,
+        ...(candidate.designed !== undefined ? { designed: candidate.designed } : {}),
+      });
+    }
+    return { profiles, outcome: body };
+  },
+
   async designVoiceWithAI(description: string): Promise<{voice:string;name:string;style:string}> {
     const res = await fetch(BASE_URL + '/persona/voice-design/ai', {
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({description})

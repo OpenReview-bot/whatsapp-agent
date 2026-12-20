@@ -18,7 +18,8 @@ import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import { selectVoiceProfile, VoiceCreationError } from '../ai/voice-synthesizer';
 import { TtsUnavailableError, type TtsProvider } from '../ai/providers/speech';
-import { DesignedVoiceError } from '../domain/designed-voices';
+import { DesignedVoiceError, isDesignedVoiceId } from '../domain/designed-voices';
+import { deleteDesignedVoiceLifecycle, listDesignedVoices, renameDesignedVoiceLifecycle, revokeDesignedVoiceLifecycle } from '../ai/designed-voice-lifecycle';
 import type { MemoryStore } from '../domain/memory-store';
 import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
@@ -284,7 +285,7 @@ export interface ApiDependencies {
   safeguardAudits?: ToolSafeguardAuditLedger;
   secretProposals?: SecretProposalStore;
   /** #258: active LLM provider facts for the status surface. */
-  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string }; transcription?: { available: boolean; provider: string }; tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; designedVoices?: number }; draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean } };
+  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string }; transcription?: { available: boolean; provider: string }; tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; designedVoices?: number; designedVoiceLifecycle?: { active: number; consentRevoked: number; deleted: number; providerDeleteFailed: number } }; draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean } };
   trafficRadar?: AiTrafficRadar;
   capabilities?: CapabilityEngine;
   salesPipeline?: SalesPipelineStore;
@@ -2266,6 +2267,67 @@ export function createApiServer(deps: ApiDependencies): Hono {
       }
       return c.json({error:'Voice creation could not be confirmed. Check Google Cloud access and stored voices before retrying.'},502);
     } finally { voicePreviewPending = false; }
+  });
+
+  // #258 slice 10: designed-voice lifecycle — list with state + usage,
+  // consent revocation (immediately unspeakable), provider-side
+  // deletion/erasure with honest tombstones, and local rename (the
+  // Voices API has no update method). Every mutation returns the
+  // refreshed persona so Settings never renders stale lifecycle state.
+  app.get('/api/persona/voice-design', (c) => {
+    return c.json({ voices: listDesignedVoices({ agent: deps.moderatorAgent }) });
+  });
+
+  app.post('/api/persona/voice-design/:voiceId/revoke', (c) => {
+    const voiceId = c.req.param('voiceId');
+    if (!isDesignedVoiceId(voiceId)) return c.json({error:'Invalid designed voice id'},400);
+    try {
+      const outcome = revokeDesignedVoiceLifecycle({ agent: deps.moderatorAgent }, voiceId, 'owner');
+      return c.json({ success: true, ...outcome, persona: deps.moderatorAgent.getPersona() });
+    } catch (error) {
+      if (error instanceof DesignedVoiceError) return c.json({error:error.message,code:error.code},404);
+      return c.json({error:'Could not revoke the designed voice consent'},500);
+    }
+  });
+
+  app.delete('/api/persona/voice-design/:voiceId', async (c) => {
+    const voiceId = c.req.param('voiceId');
+    if (!isDesignedVoiceId(voiceId)) return c.json({error:'Invalid designed voice id'},400);
+    const erase = c.req.query('erase') === 'true';
+    if (voicePreviewPending) return c.json({error:'A voice operation is already running'},429);
+    voicePreviewPending = true;
+    try {
+      const outcome = await deleteDesignedVoiceLifecycle(
+        { agent: deps.moderatorAgent, tts: deps.voiceSynthesizer },
+        voiceId,
+        { by: 'owner', erase },
+      );
+      // A provider-delete failure is a successful local tombstone with
+      // an honest pending state, not an HTTP error.
+      return c.json({ success: true, ...outcome, persona: deps.moderatorAgent.getPersona() });
+    } catch (error) {
+      if (error instanceof DesignedVoiceError) return c.json({error:error.message,code:error.code},404);
+      return c.json({error:'Could not delete the designed voice'},500);
+    } finally { voicePreviewPending = false; }
+  });
+
+  app.patch('/api/persona/voice-design/:voiceId', async (c) => {
+    const voiceId = c.req.param('voiceId');
+    if (!isDesignedVoiceId(voiceId)) return c.json({error:'Invalid designed voice id'},400);
+    let body: unknown;
+    try { body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, 4096)); }
+    catch (err) { return c.json({error:'Invalid rename request'},err instanceof MediaTooLargeError ? 413 : 400); }
+    if (!body || typeof body !== 'object' || !('name' in body) ||
+      typeof body.name !== 'string' || !body.name.trim() || body.name.length > 120) {
+      return c.json({error:'Invalid voice name'},400);
+    }
+    try {
+      const outcome = renameDesignedVoiceLifecycle({ agent: deps.moderatorAgent }, voiceId, body.name.trim());
+      return c.json({ success: true, ...outcome, persona: deps.moderatorAgent.getPersona() });
+    } catch (error) {
+      if (error instanceof DesignedVoiceError) return c.json({error:error.message,code:error.code},404);
+      return c.json({error:'Could not rename the designed voice'},500);
+    }
   });
 
   app.post('/api/persona/voice-design/ai', async (c) => {
