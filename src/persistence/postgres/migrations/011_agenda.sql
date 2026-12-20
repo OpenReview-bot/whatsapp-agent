@@ -68,3 +68,44 @@ CREATE TABLE IF NOT EXISTS wa_agent.agenda_waitlist (
   PRIMARY KEY (brand_id, id)
 );
 CREATE INDEX IF NOT EXISTS idx_wa_agenda_waitlist_queue ON wa_agent.agenda_waitlist (brand_id, service_id, provider_id, status, urgency DESC, created_at_ms ASC);
+CREATE TABLE IF NOT EXISTS wa_agent.agenda_reminder_transports (
+  brand_id TEXT NOT NULL PRIMARY KEY,
+  config TEXT NOT NULL,
+  updated_at_ms BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS wa_agent.agenda_reminder_contacts (
+  brand_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  email TEXT,
+  sms_phone TEXT,
+  locale TEXT CHECK (locale IN ('ar', 'en')),
+  updated_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (brand_id, contact_id)
+);
+CREATE TABLE IF NOT EXISTS wa_agent.agenda_reminder_suppressions (
+  brand_id TEXT NOT NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+  address TEXT NOT NULL,
+  reason TEXT,
+  created_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (brand_id, channel, address)
+);
+CREATE TABLE IF NOT EXISTS wa_agent.agenda_reminder_deliveries (
+  brand_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  reservation_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+  lead_min BIGINT NOT NULL CHECK (lead_min BETWEEN 5 AND 10080),
+  start_ms BIGINT NOT NULL,
+  address TEXT,
+  state TEXT NOT NULL CHECK (state IN
+    ('pending', 'sent', 'failed', 'dead', 'suppressed', 'unconfigured', 'no_address', 'skipped_cancelled', 'missed')),
+  attempts BIGINT NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  next_attempt_ms BIGINT,
+  last_error TEXT,
+  created_at_ms BIGINT NOT NULL,
+  updated_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (brand_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_wa_agenda_reminder_due ON wa_agent.agenda_reminder_deliveries (brand_id, state, next_attempt_ms) WHERE state IN ('pending', 'failed');

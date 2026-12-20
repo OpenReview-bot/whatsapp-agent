@@ -116,6 +116,24 @@ async function doctor(flags: string[]) {
         store.close();
       }
     },
+    // #461: reminder channel readiness (env-name resolution only).
+    checkReminderChannels: async () => {
+      const brandId = process.env.AGENT_AUTOPILOT_BRAND_ID?.trim();
+      if (!brandId || process.env.WA_OWNER_AGENDA_ENABLED !== '1') return null;
+      const store = new MemoryStore({ dataDir, brandId });
+      try {
+        const agenda = store.createOwnerAgenda(brandId, () => false);
+        const status = agenda.reminderStatus();
+        return {
+          emailConfigured: status.emailConfigured,
+          smsConfigured: status.smsConfigured,
+          servicesEnabled: agenda.listSchedules().filter(s =>
+            s.reminderChannels && (s.reminderChannels.email || s.reminderChannels.sms)).length,
+        };
+      } finally {
+        store.close();
+      }
+    },
     metaTemplateHealth: () => {
       const store = new MemoryStore({ dataDir });
       try {

@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 151 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 155 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
@@ -138,7 +138,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 147 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 153 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -151,6 +151,10 @@ The MCP server exposes 147 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_cancel_appointment` | `appointmentId: string` | Cancel an appointment, delete its external calendar event, and offer the freed slot to the waitlist. |
 | `whatsapp_join_waitlist` | `serviceId: string`, `providerId: string`, `contactId: string`, `earliestMs: number`, `latestMs: number`, `urgency?: number`, `consent: boolean` | Join a consenting known contact to the appointment waitlist; promotion is urgency-first with time-boxed offers. |
 | `whatsapp_list_appointments` | `fromMs: number`, `toMs: number` | List appointments overlapping a time range with calendar sync state. |
+| `whatsapp_get_reminder_channels` | — | Read email/SMS reminder channel state: per-service enablement and lead minutes, transport readiness (env-var names only), and delivery counts by honest state. |
+| `whatsapp_set_reminder_channels` | `serviceId?: string`, `providerId?: string`, `reminderChannels?: object`, `transports?: object` | Configure per-service email/SMS reminders and brand transports by env-var name; sends fail closed as unconfigured until the named vars resolve. |
+| `whatsapp_list_reminder_deliveries` | `limit?: number` | List audited email/SMS reminder deliveries (sent, failed, dead, suppressed, unconfigured, no_address, missed) with attempt counts and failure codes. |
+| `whatsapp_manage_reminder_suppression` | `action: string`, `channel?: string`, `address?: string`, `reason?: string`, `contactId?: string`, `email?: string`, `smsPhone?: string`, `locale?: string` | Record or lift an email/SMS opt-out for an address, or set a contact's reminder addresses and locale. |
 | `whatsapp_get_messages` | `chatId: string`, `limit?: number`, `format?: 'structured' \| 'compact'`, `tokenBudget?: number`, `asOf?: number \| string` | Retrieve conversation history with provenance-tagged, sender-resolved message rendering; compact format renders one framed line per message. Edited messages carry `edited`/`editedAt`/`editCount` with the corrected text (compact: `[edited edits=n]`); deleted messages render as tombstones (`deleted`/`deletedAt`, compact: `[deleted]`) with text, transcription, and media affordance withheld. `asOf` (epoch ms or ISO 8601) reads state as of that instant, marked `historical`, without marking the chat read. |
 | `whatsapp_search_chat_memory` | `chatId: string`, `query: string`, `limit?: number`, `format?: 'structured' \| 'compact'`, `tokenBudget?: number` | Search a single WhatsApp chat in raw messages and summarized historical folds, rendered through the same provenance-tagged layer as `whatsapp_get_messages`. |
 | `whatsapp_search_enterprise_memory` | `scopeId: string`, `query: string`, `scope?: string`, `limit?: number` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. |

@@ -72,13 +72,55 @@ test('agenda MCP surface exposes booking tools with read/write split', () => {
     'whatsapp_book_appointment',
     'whatsapp_cancel_appointment',
     'whatsapp_find_free_slots',
+    'whatsapp_get_reminder_channels',
     'whatsapp_join_waitlist',
     'whatsapp_list_appointments',
+    'whatsapp_list_reminder_deliveries',
+    'whatsapp_manage_reminder_suppression',
     'whatsapp_reschedule_appointment',
+    'whatsapp_set_reminder_channels',
   ]);
   expect(agendaTools.find(t => t.name === 'whatsapp_find_free_slots')?.readOnly).toBe(true);
   expect(agendaTools.find(t => t.name === 'whatsapp_list_appointments')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_get_reminder_channels')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_list_reminder_deliveries')?.readOnly).toBe(true);
   expect(agendaTools.find(t => t.name === 'whatsapp_book_appointment')?.readOnly).toBeFalsy();
+  expect(agendaTools.find(t => t.name === 'whatsapp_set_reminder_channels')?.readOnly).toBeFalsy();
+});
+
+test('reminder channel tools round-trip config, contacts, and suppressions', async () => {
+  const client = await connect(agendaFixture());
+  try {
+    const before = await call(client, 'whatsapp_get_reminder_channels');
+    expect(before.isError).toBe(false);
+    expect(before.json?.emailConfigured).toBe(false);
+    const set = await call(client, 'whatsapp_set_reminder_channels', {
+      serviceId: 'consult', providerId: 'p1',
+      reminderChannels: { leadMinutes: [1440, 60], email: true, sms: true },
+      transports: {
+        smtp: { hostEnv: 'WA_REM_SMTP_HOST', secure: 'starttls', fromEnv: 'WA_REM_SMTP_FROM' },
+        smsWebhook: { urlEnv: 'WA_REM_SMS_URL', secretEnv: 'WA_REM_SMS_SECRET' },
+      },
+    });
+    expect(set.isError).toBe(false);
+    const badSecret = await call(client, 'whatsapp_set_reminder_channels', {
+      transports: { smtp: { hostEnv: 'not-an-env-name', secure: 'tls', fromEnv: 'WA_REM_SMTP_FROM' }, smsWebhook: null },
+    });
+    expect(badSecret.isError).toBe(true);
+    const contact = await call(client, 'whatsapp_manage_reminder_suppression', {
+      action: 'set_contact', contactId: KNOWN, email: 'person@example.test', locale: 'ar',
+    });
+    expect(contact.isError).toBe(false);
+    const suppressed = await call(client, 'whatsapp_manage_reminder_suppression', {
+      action: 'suppress', channel: 'email', address: 'Person@Example.test', reason: 'unsubscribe',
+    });
+    expect(suppressed.isError).toBe(false);
+    const deliveries = await call(client, 'whatsapp_list_reminder_deliveries', { limit: 10 });
+    expect(deliveries.isError).toBe(false);
+    expect(deliveries.json?.deliveries).toEqual([]);
+  } finally {
+    await client.close();
+  }
 });
 
 test('find_free_slots and book_appointment run check+hold+confirm in one call', async () => {

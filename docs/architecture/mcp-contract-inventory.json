@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 150,
-      "toolListJsonBytes": 76001,
+      "count": 154,
+      "toolListJsonBytes": 79448,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -74,6 +74,7 @@
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
+        "whatsapp_get_reminder_channels",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -102,6 +103,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
+        "whatsapp_list_reminder_deliveries",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
@@ -109,6 +111,7 @@
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
+        "whatsapp_manage_reminder_suppression",
         "whatsapp_memory_consolidate",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -140,6 +143,7 @@
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_reminder_channels",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_store_event_log",
@@ -168,8 +172,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 74,
-      "toolListJsonBytes": 33585,
+      "count": 76,
+      "toolListJsonBytes": 34644,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -201,6 +205,7 @@
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
+        "whatsapp_get_reminder_channels",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -225,6 +230,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
+        "whatsapp_list_reminder_deliveries",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
@@ -270,8 +276,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 151,
-      "toolListJsonBytes": 76805,
+      "count": 155,
+      "toolListJsonBytes": 80252,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -338,6 +344,7 @@
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
+        "whatsapp_get_reminder_channels",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -366,6 +373,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
+        "whatsapp_list_reminder_deliveries",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
@@ -373,6 +381,7 @@
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
+        "whatsapp_manage_reminder_suppression",
         "whatsapp_memory_consolidate",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -404,6 +413,7 @@
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_reminder_channels",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_store_event_log",
@@ -434,8 +444,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 151,
-      "toolListJsonBytes": 76805,
+      "count": 155,
+      "toolListJsonBytes": 80252,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -502,6 +512,7 @@
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
+        "whatsapp_get_reminder_channels",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -530,6 +541,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
+        "whatsapp_list_reminder_deliveries",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
@@ -537,6 +549,7 @@
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
+        "whatsapp_manage_reminder_suppression",
         "whatsapp_memory_consolidate",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -568,6 +581,7 @@
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_reminder_channels",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_store_event_log",
@@ -596,8 +610,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 150,
-      "toolListJsonBytes": 76001,
+      "count": 154,
+      "toolListJsonBytes": 79448,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -663,6 +677,7 @@
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
+        "whatsapp_get_reminder_channels",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -691,6 +706,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
+        "whatsapp_list_reminder_deliveries",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
@@ -698,6 +714,7 @@
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
+        "whatsapp_manage_reminder_suppression",
         "whatsapp_memory_consolidate",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -729,6 +746,7 @@
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_reminder_channels",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_store_event_log",
@@ -757,8 +775,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 150,
-      "toolListJsonBytes": 76001,
+      "count": 154,
+      "toolListJsonBytes": 79448,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -824,6 +842,7 @@
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_predictive_scores",
         "whatsapp_get_radar_alerts",
+        "whatsapp_get_reminder_channels",
         "whatsapp_get_rsi_status",
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
@@ -852,6 +871,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
+        "whatsapp_list_reminder_deliveries",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
@@ -859,6 +879,7 @@
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
+        "whatsapp_manage_reminder_suppression",
         "whatsapp_memory_consolidate",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -890,6 +911,7 @@
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_reminder_channels",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_store_event_log",
@@ -3850,6 +3872,39 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_get_reminder_channels",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_reminder_channels",
+        "description": "Read the appointment reminder channel state: per-service email/SMS enablement and lead minutes (WhatsApp reminders are always on via the proactive path), transport readiness (SMTP/SMS webhook configured by env-var name only — values are never returned), delivery counts by honest state (sent, failed, dead, suppressed, unconfigured, no_address, missed), and the suppression count.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_get_rsi_status",
       "source": {
         "path": "src/mcp/tools/learning.ts",
@@ -4986,6 +5041,44 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_list_reminder_deliveries",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_list_reminder_deliveries",
+        "description": "List audited email/SMS reminder deliveries with honest states (pending, sent, failed with retry time, dead, suppressed, unconfigured, no_address, skipped_cancelled, missed), attempt counts, and typed failure codes. WhatsApp reminders are tracked by the proactive opportunity states, not this ledger.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "number",
+              "description": "Max deliveries to return (default 100, max 500)"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_sales_catalog",
       "source": {
         "path": "src/mcp/tools/sales.ts",
@@ -5265,6 +5358,74 @@
         },
         "annotations": {
           "readOnlyHint": false,
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_manage_reminder_suppression",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_manage_reminder_suppression",
+        "description": "Record or lift an email/SMS reminder opt-out for one address (email address or phone number). Suppressed addresses are never sent to, on any service; a contact who opted out of engagement entirely is suppressed on both channels automatically. Also sets a contact's reminder addresses (email, SMS phone override, locale) when contactId is given.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "description": "suppress | unsuppress | set_contact"
+            },
+            "channel": {
+              "type": "string",
+              "description": "email | sms (suppress/unsuppress)"
+            },
+            "address": {
+              "type": "string",
+              "description": "Email address or phone number (suppress/unsuppress)"
+            },
+            "reason": {
+              "type": "string",
+              "description": "Optional opt-out reason (suppress)"
+            },
+            "contactId": {
+              "type": "string",
+              "description": "Known direct contact chat id (set_contact)"
+            },
+            "email": {
+              "type": "string",
+              "description": "Contact email for reminders, or null to clear (set_contact)"
+            },
+            "smsPhone": {
+              "type": "string",
+              "description": "Contact SMS number override, or null for the WhatsApp number (set_contact)"
+            },
+            "locale": {
+              "type": "string",
+              "description": "ar | en reminder copy locale, or null to follow the chat (set_contact)"
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        "annotations": {
           "destructiveHint": false
         }
       },
@@ -6848,6 +7009,55 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_set_reminder_channels",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_set_reminder_channels",
+        "description": "Configure email/SMS appointment reminders. Set reminderChannels on a service schedule (leadMinutes 1-3 values between 5 and 10080, email/sms booleans; null restores WhatsApp-only) and/or the brand transports (SMTP and SMS webhook referenced by env-var NAME only — secret values are refused). Sends fail closed as unconfigured until the named env vars resolve; every attempt is audited in the delivery ledger.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "serviceId": {
+              "type": "string",
+              "description": "Service id (required with reminderChannels)"
+            },
+            "providerId": {
+              "type": "string",
+              "description": "Provider id (required with reminderChannels)"
+            },
+            "reminderChannels": {
+              "type": "object",
+              "description": "Per-service channels: { leadMinutes: number[], email: boolean, sms: boolean } or null for WhatsApp-only"
+            },
+            "transports": {
+              "type": "object",
+              "description": "Brand transports by env-var name: { smtp: { hostEnv, portEnv?, secure: tls|starttls|plain, userEnv?, passEnv?, fromEnv } | null, smsWebhook: { urlEnv, secretEnv } | null }"
+            }
+          }
+        },
+        "annotations": {
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_simulate_reply",
       "source": {
         "path": "src/mcp/tools/settings.ts",
@@ -8032,6 +8242,7 @@
       "whatsapp_get_pipeline_intelligence",
       "whatsapp_get_predictive_scores",
       "whatsapp_get_radar_alerts",
+      "whatsapp_get_reminder_channels",
       "whatsapp_get_rsi_status",
       "whatsapp_get_runtime_capabilities",
       "whatsapp_get_sales_config",
@@ -8060,6 +8271,7 @@
       "whatsapp_list_funnel_methods",
       "whatsapp_list_meta_templates",
       "whatsapp_list_quick_replies",
+      "whatsapp_list_reminder_deliveries",
       "whatsapp_list_sales_catalog",
       "whatsapp_list_sales_orders",
       "whatsapp_list_tags",
@@ -8067,6 +8279,7 @@
       "whatsapp_list_webhooks",
       "whatsapp_manage_contact_tags",
       "whatsapp_manage_memory",
+      "whatsapp_manage_reminder_suppression",
       "whatsapp_memory_consolidate",
       "whatsapp_memory_history",
       "whatsapp_memory_search_federated",
@@ -8098,6 +8311,7 @@
       "whatsapp_set_chat_style",
       "whatsapp_set_conversation_status",
       "whatsapp_set_fast_decision_state",
+      "whatsapp_set_reminder_channels",
       "whatsapp_simulate_reply",
       "whatsapp_simulate_sales",
       "whatsapp_store_event_log",
@@ -8147,6 +8361,7 @@
       "whatsapp_join_waitlist",
       "whatsapp_manage_contact_tags",
       "whatsapp_manage_memory",
+      "whatsapp_manage_reminder_suppression",
       "whatsapp_memory_consolidate",
       "whatsapp_plan_catalog_feed",
       "whatsapp_recompute_predictive_scores",
@@ -8162,6 +8377,7 @@
       "whatsapp_set_chat_style",
       "whatsapp_set_conversation_status",
       "whatsapp_set_fast_decision_state",
+      "whatsapp_set_reminder_channels",
       "whatsapp_sync_meta_templates",
       "whatsapp_task_switch",
       "whatsapp_team_consensus",
@@ -9015,6 +9231,48 @@
         ]
       },
       {
+        "tool": "whatsapp_get_reminder_channels",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_reminder_channels",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_reminder_channels",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_reminder_channels",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_reminder_channels",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_reminder_channels",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_get_rsi_status",
         "mode": "standalone-managed",
         "absentServices": [
@@ -9420,6 +9678,48 @@
         ]
       },
       {
+        "tool": "whatsapp_list_reminder_deliveries",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_deliveries",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_deliveries",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_deliveries",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_deliveries",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_deliveries",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_list_sales_catalog",
         "mode": "standalone-managed",
         "absentServices": [
@@ -9501,6 +9801,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_manage_reminder_suppression",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_manage_reminder_suppression",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_manage_reminder_suppression",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_manage_reminder_suppression",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_manage_reminder_suppression",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
         ]
       },
       {
@@ -9830,6 +10165,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "dualMemoryManager"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_reminder_channels",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_reminder_channels",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_reminder_channels",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_reminder_channels",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_reminder_channels",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
         ]
       },
       {

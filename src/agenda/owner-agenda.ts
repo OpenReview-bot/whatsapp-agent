@@ -25,6 +25,17 @@ import {
   type DayWindow, type SlotSearchResult,
 } from './slot-engine';
 import { AgendaWaitlist, type WaitlistEntry } from './waitlist';
+import {
+  parseReminderChannels, parseReminderTransports, renderReminderText, renderTestText,
+  resolveSmtp, resolveSmsWebhook, sendSmtpMail, sendSmsWebhook, normalizePhone,
+  type ReminderChannel, type ReminderChannels, type ReminderLocale, type ReminderTransports,
+  type SmtpSocketFactory,
+} from './reminder-channels';
+import {
+  ReminderStore, REMINDER_MAX_ATTEMPTS, REMINDER_RETRY_LADDER_MS,
+  type ReminderContact, type ReminderDelivery, type ReminderSuppression,
+} from './reminder-deliveries';
+import type { DnsLookup, GuardedSender } from '../security/ssrf-guard';
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -42,6 +53,8 @@ type ScheduleInput = Omit<AvailabilityRule, 'id' | 'brandId'> & {
   serviceId: string; durationMin: number;
   /** Person-filter override for this service; null inherits the binding filter. */
   personFilter: PersonFilter | null;
+  /** Optional email/SMS reminder channels (#461); null = WhatsApp reminder only. */
+  reminderChannels: ReminderChannels | null;
 };
 
 export interface AgendaEvent {
@@ -53,6 +66,17 @@ export interface OwnerAgendaDeps {
   calendarFactory?: CalendarFactory;
   /** Injectable OAuth acquisition transport/env for tests; production defaults resolve env names at call time. */
   oauth?: Pick<OAuthAcquisitionDeps, 'env' | 'fetchFn' | 'random'>;
+  /** Env map for reminder transport env-name resolution (tests inject fixtures). */
+  env?: Record<string, string | undefined>;
+  /** Injectable SMTP socket factory for tests; production uses node:net/tls. */
+  smtpSocketFactory?: SmtpSocketFactory;
+  /** Injectable SMS webhook sender/DNS for tests; production uses the SSRF-guarded pinned sender. */
+  smsSender?: GuardedSender;
+  smsLookup?: DnsLookup;
+  /** Global engagement opt-out: suppresses email/SMS reminders too (parity). */
+  isContactOptedOut?: (chatId: string) => boolean;
+  /** Contact language for reminder copy when no per-contact locale is set. */
+  contactLocale?: (chatId: string) => ReminderLocale;
   onAgendaEvent?: (event: AgendaEvent) => void;
   salesPipeline?: {
     getDeal: (brandId: string, chatId: string) => SalesDealState | null;
@@ -77,6 +101,12 @@ export interface AgendaTickSummary {
   noShows: number;
   syncRetried: number;
   syncStillFailing: number;
+  /** Email/SMS reminder deliveries sent this tick (#461). */
+  remindersSent: number;
+  /** Reminder deliveries that failed this tick (retryable or dead). */
+  remindersFailed: number;
+  /** Reminder deliveries settled without sending (suppressed/unconfigured/no_address/missed/skipped). */
+  remindersSettled: number;
 }
 
 function id(value: unknown): value is string {
@@ -111,7 +141,8 @@ function weekly(value: unknown): value is Record<number, DayWindow[]> {
 
 function schedule(value: unknown): ScheduleInput | null {
   if (!isRecord(value) || !keys(value, ['serviceId', 'providerId', 'durationMin', 'timeZone', 'weekly', 'exceptions',
-    'slotStepMin', 'bufferBeforeMin', 'bufferAfterMin', 'minLeadMin', 'horizonDays', 'personFilter'])) return null;
+    'slotStepMin', 'bufferBeforeMin', 'bufferAfterMin', 'minLeadMin', 'horizonDays', 'personFilter',
+    'reminderChannels'])) return null;
   const { serviceId, providerId, durationMin, timeZone, slotStepMin, bufferBeforeMin,
     bufferAfterMin, minLeadMin, horizonDays, weekly: week, exceptions } = value;
   if (!id(serviceId) || !id(providerId) || !int(durationMin, 5, 480) ||
@@ -124,8 +155,13 @@ function schedule(value: unknown): ScheduleInput | null {
   const personFilter = value.personFilter === undefined || value.personFilter === null
     ? null : parsePersonFilter(value.personFilter);
   if (value.personFilter !== undefined && value.personFilter !== null && personFilter === null) return null;
+  // Reminder channels: absent/null keeps the WhatsApp-only default; a
+  // present config must parse whole or the schedule is refused.
+  const reminderChannels = parseReminderChannels(value.reminderChannels);
+  if (!reminderChannels.ok) return null;
   return { serviceId, providerId, durationMin, timeZone, weekly: week, exceptions, slotStepMin,
-    bufferBeforeMin, bufferAfterMin, minLeadMin, horizonDays, personFilter };
+    bufferBeforeMin, bufferAfterMin, minLeadMin, horizonDays, personFilter,
+    reminderChannels: reminderChannels.value };
 }
 
 /**
@@ -145,6 +181,7 @@ export class OwnerAgenda {
   private readonly reservations: AgendaReservations;
   private readonly bindings: CalendarBindings;
   private readonly waitlist: AgendaWaitlist;
+  private readonly reminders: ReminderStore;
   private readonly calendarFactory: CalendarFactory;
   private readonly listingCaches = new Map<string, CalendarListingCache>();
   private acquisition: OAuthAcquisition | null = null;
@@ -159,6 +196,7 @@ export class OwnerAgenda {
     this.reservations = new AgendaReservations(db);
     this.bindings = new CalendarBindings(db);
     this.waitlist = new AgendaWaitlist(db);
+    this.reminders = new ReminderStore(db);
     this.calendarFactory = deps.calendarFactory ?? defaultCalendarFactory();
     runMigrations(db, 'agenda.owner_schedules', [{
       version: 1, name: 'owner_schedules', up: () => db.exec(`
@@ -556,10 +594,200 @@ export class OwnerAgenda {
       if (settled.syncState !== 'synced') syncStillFailing++;
     }
     const promoted = await this.promote(new Set(lapsed.map(entry => entry.id)));
+    const reminderCounts = await this.dispatchReminders(nowMs);
     return {
       holdsExpired: expired.length, offersLapsed: lapsed.length, promoted,
-      noShows, syncRetried, syncStillFailing,
+      noShows, syncRetried, syncStillFailing, ...reminderCounts,
     };
+  }
+
+  /**
+   * Email/SMS reminder dispatch (#461): create due delivery rows for
+   * confirmed reservations whose service enabled a channel, then attempt
+   * due rows with suppression, transport, and retry semantics. WhatsApp
+   * reminders stay on the proactive/follow-up path; these channels are
+   * additional and owner-enabled per service.
+   */
+  private async dispatchReminders(nowMs: number): Promise<{
+    remindersSent: number; remindersFailed: number; remindersSettled: number;
+  }> {
+    const counts = { remindersSent: 0, remindersFailed: 0, remindersSettled: 0 };
+    const schedules = this.listSchedules().filter(s =>
+      s.reminderChannels && (s.reminderChannels.email || s.reminderChannels.sms));
+    if (schedules.length > 0) {
+      const maxLeadMs = Math.max(...schedules.flatMap(s => s.reminderChannels?.leadMinutes ?? [])) * MIN;
+      const upcoming = this.reservations.listUpcoming(this.brandId, nowMs, nowMs + maxLeadMs, 200);
+      for (const reservation of upcoming) {
+        const config = schedules.find(s =>
+          s.serviceId === reservation.serviceId && s.providerId === reservation.providerId);
+        const channels = config?.reminderChannels;
+        if (!channels) continue;
+        for (const lead of channels.leadMinutes) {
+          if (reservation.startMs - lead * MIN > nowMs) continue;
+          if (channels.email) {
+            this.reminders.ensureDelivery(this.brandId, {
+              reservationId: reservation.id, contactId: reservation.contactId,
+              channel: 'email', leadMinutes: lead, startMs: reservation.startMs,
+            }, nowMs);
+          }
+          if (channels.sms) {
+            this.reminders.ensureDelivery(this.brandId, {
+              reservationId: reservation.id, contactId: reservation.contactId,
+              channel: 'sms', leadMinutes: lead, startMs: reservation.startMs,
+            }, nowMs);
+          }
+        }
+      }
+    }
+    for (const delivery of this.reminders.listDue(this.brandId, nowMs, 20)) {
+      const outcome = await this.attemptReminder(delivery, nowMs);
+      if (outcome === 'sent') counts.remindersSent++;
+      else if (outcome === 'failed' || outcome === 'dead') counts.remindersFailed++;
+      else counts.remindersSettled++;
+    }
+    return counts;
+  }
+
+  private async attemptReminder(
+    delivery: ReminderDelivery, nowMs: number,
+  ): Promise<ReminderDelivery['state']> {
+    const settle = (state: ReminderDelivery['state'], address: string | null, lastError: string | null) => {
+      this.reminders.recordOutcome(this.brandId, delivery.id,
+        { state, address, countAttempt: false, nextAttemptMs: null, lastError }, nowMs);
+      return state;
+    };
+    const reservation = this.reservations.get(this.brandId, delivery.reservationId);
+    if (!reservation || reservation.status !== 'confirmed' || reservation.startMs !== delivery.startMs) {
+      return settle('skipped_cancelled', delivery.address, 'reservation_changed');
+    }
+    if (nowMs >= reservation.startMs) return settle('missed', delivery.address, 'window_passed');
+    const contact = this.reminders.getContact(this.brandId, delivery.contactId);
+    const address = delivery.channel === 'email'
+      ? contact?.email ?? null
+      : contact?.smsPhone ?? normalizePhone(delivery.contactId);
+    if (!address) return settle('no_address', null, 'no_address_on_file');
+    // Suppression parity: a global engagement opt-out and per-channel
+    // email/SMS opt-outs both block the send before any transport runs.
+    if (this.deps.isContactOptedOut?.(delivery.contactId)) {
+      return settle('suppressed', address, 'contact_opted_out');
+    }
+    if (this.reminders.isSuppressed(this.brandId, delivery.channel, address)) {
+      return settle('suppressed', address, 'address_suppressed');
+    }
+    const env = this.deps.env ?? process.env;
+    const transports = this.reminders.getTransports(this.brandId);
+    const serviceSchedule = this.readSchedule(reservation.serviceId, reservation.providerId);
+    const locale: ReminderLocale = contact?.locale ?? this.deps.contactLocale?.(delivery.contactId) ?? 'en';
+    const { subject, text } = renderReminderText({
+      serviceId: reservation.serviceId, startMs: reservation.startMs,
+      timeZone: serviceSchedule?.timeZone ?? 'UTC',
+      meetingUrl: reservation.meetingState === 'created' ? reservation.meetingUrl : null,
+      nowMs, locale,
+    });
+    let result: { ok: true; code: 'sent' } | { ok: false; permanent: boolean; code: string };
+    if (delivery.channel === 'email') {
+      const smtp = transports.smtp ? resolveSmtp(transports.smtp, env) : null;
+      if (!smtp) return settle('unconfigured', address, 'smtp_unconfigured');
+      result = await sendSmtpMail(smtp, { to: address, subject, text }, this.deps.smtpSocketFactory);
+    } else {
+      const webhook = transports.smsWebhook ? resolveSmsWebhook(transports.smsWebhook, env) : null;
+      if (!webhook) return settle('unconfigured', address, 'sms_unconfigured');
+      result = await sendSmsWebhook(webhook, {
+        to: address, text, reservationId: reservation.id, locale, leadMinutes: delivery.leadMinutes,
+      }, { senderImpl: this.deps.smsSender, lookupImpl: this.deps.smsLookup, nowMs });
+    }
+    if (result.ok) {
+      this.reminders.recordOutcome(this.brandId, delivery.id,
+        { state: 'sent', address, countAttempt: true, nextAttemptMs: null, lastError: null }, nowMs);
+      return 'sent';
+    }
+    const attempts = delivery.attempts + 1;
+    if (result.permanent || attempts >= REMINDER_MAX_ATTEMPTS) {
+      this.reminders.recordOutcome(this.brandId, delivery.id,
+        { state: 'dead', address, countAttempt: true, nextAttemptMs: null, lastError: result.code }, nowMs);
+      return 'dead';
+    }
+    const delay = REMINDER_RETRY_LADDER_MS[attempts - 1] ?? REMINDER_RETRY_LADDER_MS[REMINDER_RETRY_LADDER_MS.length - 1] ?? 0;
+    this.reminders.recordOutcome(this.brandId, delivery.id,
+      { state: 'failed', address, countAttempt: true, nextAttemptMs: nowMs + delay, lastError: result.code }, nowMs);
+    return 'failed';
+  }
+
+  // --- reminder channel surfaces (REST/MCP/UI share these) -------------------
+
+  configureReminderTransports(value: unknown): boolean {
+    const parsed = parseReminderTransports(value);
+    if (!parsed.ok) return false;
+    this.reminders.setTransports(this.brandId, parsed.value, this.now());
+    return true;
+  }
+
+  reminderTransports(): ReminderTransports {
+    return this.reminders.getTransports(this.brandId);
+  }
+
+  /** Transport readiness without secret material: env names + resolved presence. */
+  reminderStatus() {
+    const env = this.deps.env ?? process.env;
+    const transports = this.reminders.getTransports(this.brandId);
+    return {
+      transports,
+      emailConfigured: transports.smtp !== null && resolveSmtp(transports.smtp, env) !== null,
+      smsConfigured: transports.smsWebhook !== null && resolveSmsWebhook(transports.smsWebhook, env) !== null,
+      deliveryCounts: this.reminders.countsByState(this.brandId),
+      suppressions: this.reminders.listSuppressions(this.brandId).length,
+    };
+  }
+
+  setReminderContact(contactId: string, input: {
+    email: string | null; smsPhone: string | null; locale: ReminderLocale | null;
+  }): boolean {
+    if (!DIRECT_CHAT.test(contactId) || !this.isKnownContact(contactId)) return false;
+    return this.reminders.setContact(this.brandId, { contactId, ...input }, this.now());
+  }
+
+  reminderContact(contactId: string): ReminderContact | null {
+    return this.reminders.getContact(this.brandId, contactId);
+  }
+
+  suppressReminderAddress(channel: ReminderChannel, address: unknown, reason?: string): boolean {
+    return this.reminders.suppress(this.brandId, channel, address, reason ?? null, this.now());
+  }
+
+  unsuppressReminderAddress(channel: ReminderChannel, address: unknown): boolean {
+    return this.reminders.unsuppress(this.brandId, channel, address);
+  }
+
+  listReminderSuppressions(): ReminderSuppression[] {
+    return this.reminders.listSuppressions(this.brandId);
+  }
+
+  listReminderDeliveries(limit = 100): ReminderDelivery[] {
+    return this.reminders.listDeliveries(this.brandId, limit);
+  }
+
+  /** Owner test send: proves a transport end-to-end; suppression still applies. */
+  async testReminder(channel: ReminderChannel, address: unknown): Promise<{ sent: boolean; code: string }> {
+    const normalized = this.reminders.normalizeAddress(channel, address);
+    if (!normalized) return { sent: false, code: 'invalid_address' };
+    if (this.reminders.isSuppressed(this.brandId, channel, normalized)) {
+      return { sent: false, code: 'address_suppressed' };
+    }
+    const env = this.deps.env ?? process.env;
+    const transports = this.reminders.getTransports(this.brandId);
+    const { subject, text } = renderTestText('en');
+    if (channel === 'email') {
+      const smtp = transports.smtp ? resolveSmtp(transports.smtp, env) : null;
+      if (!smtp) return { sent: false, code: 'smtp_unconfigured' };
+      const result = await sendSmtpMail(smtp, { to: normalized, subject, text }, this.deps.smtpSocketFactory);
+      return { sent: result.ok, code: result.code };
+    }
+    const webhook = transports.smsWebhook ? resolveSmsWebhook(transports.smsWebhook, env) : null;
+    if (!webhook) return { sent: false, code: 'sms_unconfigured' };
+    const result = await sendSmsWebhook(webhook, {
+      to: normalized, text, reservationId: 'test', locale: 'en', leadMinutes: 0,
+    }, { senderImpl: this.deps.smsSender, lookupImpl: this.deps.smsLookup, nowMs: this.now() });
+    return { sent: result.ok, code: result.code };
   }
 
   status() {
@@ -571,8 +799,9 @@ export class OwnerAgenda {
       bindings: this.bindings.list(this.brandId),
       schedules: this.listSchedules().map(s => ({
         serviceId: s.serviceId, providerId: s.providerId, durationMin: s.durationMin, timeZone: s.timeZone,
-        personFilter: s.personFilter,
+        personFilter: s.personFilter, reminderChannels: s.reminderChannels,
       })),
+      reminders: this.reminderStatus(),
       counts: {
         held: upcoming.filter(a => a.status === 'held').length,
         confirmed: upcoming.filter(a => a.status === 'confirmed').length,
@@ -831,4 +1060,62 @@ export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwne
   app.get('/api/agenda/waitlist', (c) => c.json({ entries: agenda.listWaitlist() }));
   app.post('/api/agenda/waitlist/:id/leave', (c) =>
     agenda.leaveWaitlist(c.req.param('id')) ? c.json({ left: true }) : c.json({ error: 'Waitlist entry unavailable' }, 409));
+  // Email/SMS reminder channels (#461): owner-only via the gate above.
+  // Transport config carries env-var names only; delivery rows are the audit.
+  app.put('/api/agenda/reminders/transports', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    return agenda.configureReminderTransports(body)
+      ? c.json({ saved: true }) : c.json({ error: 'Invalid reminder transports' }, 400);
+  });
+  app.get('/api/agenda/reminders/status', (c) => c.json(agenda.reminderStatus()));
+  app.get('/api/agenda/reminders/deliveries', (c) => c.json({ deliveries: agenda.listReminderDeliveries() }));
+  app.put('/api/agenda/reminders/contacts', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || !keys(body, ['contactId', 'email', 'smsPhone', 'locale']) ||
+        typeof body.contactId !== 'string' ||
+        (body.email !== null && typeof body.email !== 'string') ||
+        (body.smsPhone !== null && typeof body.smsPhone !== 'string') ||
+        (body.locale !== null && body.locale !== 'ar' && body.locale !== 'en')) {
+      return c.json({ error: 'Invalid reminder contact' }, 400);
+    }
+    const saved = agenda.setReminderContact(body.contactId, {
+      email: body.email, smsPhone: body.smsPhone, locale: body.locale,
+    });
+    return saved ? c.json({ saved: true }) : c.json({ error: 'Reminder contact refused' }, 409);
+  });
+  app.get('/api/agenda/reminders/contacts', (c) => {
+    const contactId = c.req.query('contactId') ?? '';
+    if (!DIRECT_CHAT.test(contactId)) return c.json({ error: 'Invalid contact' }, 400);
+    return c.json({ contact: agenda.reminderContact(contactId) });
+  });
+  app.post('/api/agenda/reminders/suppressions', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || !keys(body, ['channel', 'address', 'reason']) ||
+        (body.channel !== 'email' && body.channel !== 'sms') ||
+        typeof body.address !== 'string' ||
+        (body.reason !== undefined && typeof body.reason !== 'string')) {
+      return c.json({ error: 'Invalid suppression' }, 400);
+    }
+    const saved = agenda.suppressReminderAddress(body.channel, body.address, body.reason);
+    return saved ? c.json({ suppressed: true }, 201) : c.json({ error: 'Suppression refused' }, 409);
+  });
+  app.get('/api/agenda/reminders/suppressions', (c) =>
+    c.json({ suppressions: agenda.listReminderSuppressions() }));
+  app.delete('/api/agenda/reminders/suppressions', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || !keys(body, ['channel', 'address']) ||
+        (body.channel !== 'email' && body.channel !== 'sms') || typeof body.address !== 'string') {
+      return c.json({ error: 'Invalid suppression' }, 400);
+    }
+    return agenda.unsuppressReminderAddress(body.channel, body.address)
+      ? c.json({ removed: true }) : c.json({ error: 'No suppression' }, 404);
+  });
+  app.post('/api/agenda/reminders/test', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || !keys(body, ['channel', 'address']) ||
+        (body.channel !== 'email' && body.channel !== 'sms') || typeof body.address !== 'string') {
+      return c.json({ error: 'Invalid test request' }, 400);
+    }
+    return c.json(await agenda.testReminder(body.channel, body.address));
+  });
 }

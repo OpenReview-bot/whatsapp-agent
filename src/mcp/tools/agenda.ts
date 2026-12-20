@@ -158,6 +158,122 @@ export const agendaTools: McpToolDefinition[] = [
     },
   },
   {
+    name: 'whatsapp_get_reminder_channels',
+    description: 'Read the appointment reminder channel state: per-service email/SMS enablement and lead minutes (WhatsApp reminders are always on via the proactive path), transport readiness (SMTP/SMS webhook configured by env-var name only — values are never returned), delivery counts by honest state (sent, failed, dead, suppressed, unconfigured, no_address, missed), and the suppression count.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      return {
+        schedules: agenda.listSchedules().map(s => ({
+          serviceId: s.serviceId, providerId: s.providerId, reminderChannels: s.reminderChannels,
+        })),
+        ...agenda.reminderStatus(),
+      };
+    },
+  },
+  {
+    name: 'whatsapp_set_reminder_channels',
+    description: 'Configure email/SMS appointment reminders. Set reminderChannels on a service schedule (leadMinutes 1-3 values between 5 and 10080, email/sms booleans; null restores WhatsApp-only) and/or the brand transports (SMTP and SMS webhook referenced by env-var NAME only — secret values are refused). Sends fail closed as unconfigured until the named env vars resolve; every attempt is audited in the delivery ledger.',
+    annotations: { destructiveHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        serviceId: { type: 'string', description: 'Service id (required with reminderChannels)' },
+        providerId: { type: 'string', description: 'Provider id (required with reminderChannels)' },
+        reminderChannels: {
+          type: 'object',
+          description: 'Per-service channels: { leadMinutes: number[], email: boolean, sms: boolean } or null for WhatsApp-only',
+        },
+        transports: {
+          type: 'object',
+          description: 'Brand transports by env-var name: { smtp: { hostEnv, portEnv?, secure: tls|starttls|plain, userEnv?, passEnv?, fromEnv } | null, smsWebhook: { urlEnv, secretEnv } | null }',
+        },
+      },
+    },
+    handler: async (args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      if (args.transports !== undefined && !agenda.configureReminderTransports(args.transports)) {
+        throw new Error('Invalid reminder transports (env-var names only; SMTP credentials are all-or-none)');
+      }
+      if (args.reminderChannels !== undefined) {
+        const serviceId = requiredString(args.serviceId, 'serviceId');
+        const providerId = requiredString(args.providerId, 'providerId');
+        const current = agenda.listSchedules().find(s => s.serviceId === serviceId && s.providerId === providerId);
+        if (!current) throw new Error('No published schedule for service/provider');
+        if (!agenda.configure({ ...current, reminderChannels: args.reminderChannels })) {
+          throw new Error('Invalid reminderChannels (leadMinutes 5-10080, max 3, unique; a channel needs at least one lead)');
+        }
+      }
+      return agenda.reminderStatus();
+    },
+  },
+  {
+    name: 'whatsapp_list_reminder_deliveries',
+    description: 'List audited email/SMS reminder deliveries with honest states (pending, sent, failed with retry time, dead, suppressed, unconfigured, no_address, skipped_cancelled, missed), attempt counts, and typed failure codes. WhatsApp reminders are tracked by the proactive opportunity states, not this ledger.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', description: 'Max deliveries to return (default 100, max 500)' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      const limit = optionalNumber(args.limit, 'limit');
+      return { deliveries: agenda.listReminderDeliveries(limit ?? 100) };
+    },
+  },
+  {
+    name: 'whatsapp_manage_reminder_suppression',
+    description: 'Record or lift an email/SMS reminder opt-out for one address (email address or phone number). Suppressed addresses are never sent to, on any service; a contact who opted out of engagement entirely is suppressed on both channels automatically. Also sets a contact\'s reminder addresses (email, SMS phone override, locale) when contactId is given.',
+    annotations: { destructiveHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', description: 'suppress | unsuppress | set_contact' },
+        channel: { type: 'string', description: 'email | sms (suppress/unsuppress)' },
+        address: { type: 'string', description: 'Email address or phone number (suppress/unsuppress)' },
+        reason: { type: 'string', description: 'Optional opt-out reason (suppress)' },
+        contactId: { type: 'string', description: 'Known direct contact chat id (set_contact)' },
+        email: { type: 'string', description: 'Contact email for reminders, or null to clear (set_contact)' },
+        smsPhone: { type: 'string', description: 'Contact SMS number override, or null for the WhatsApp number (set_contact)' },
+        locale: { type: 'string', description: 'ar | en reminder copy locale, or null to follow the chat (set_contact)' },
+      },
+      required: ['action'],
+    },
+    handler: async (args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      const action = requiredString(args.action, 'action');
+      if (action === 'set_contact') {
+        const contactId = requiredString(args.contactId, 'contactId');
+        const email = args.email === null || args.email === undefined ? null : requiredString(args.email, 'email');
+        const smsPhone = args.smsPhone === null || args.smsPhone === undefined ? null : requiredString(args.smsPhone, 'smsPhone');
+        const locale = args.locale === null || args.locale === undefined ? null : requiredString(args.locale, 'locale');
+        if (locale !== null && locale !== 'ar' && locale !== 'en') throw new Error('locale must be ar or en');
+        if (!agenda.setReminderContact(contactId, { email, smsPhone, locale })) {
+          throw new Error('Reminder contact refused (known direct contact and valid addresses required)');
+        }
+        return { contact: agenda.reminderContact(contactId) };
+      }
+      const channel = requiredString(args.channel, 'channel');
+      if (channel !== 'email' && channel !== 'sms') throw new Error('channel must be email or sms');
+      const address = requiredString(args.address, 'address');
+      if (action === 'suppress') {
+        const reason = args.reason === undefined ? undefined : requiredString(args.reason, 'reason');
+        if (!agenda.suppressReminderAddress(channel, address, reason)) throw new Error('Invalid address for channel');
+        return { suppressions: agenda.listReminderSuppressions() };
+      }
+      if (action === 'unsuppress') {
+        if (!agenda.unsuppressReminderAddress(channel, address)) throw new Error('No suppression for address');
+        return { suppressions: agenda.listReminderSuppressions() };
+      }
+      throw new Error('action must be suppress, unsuppress, or set_contact');
+    },
+  },
+  {
     name: 'whatsapp_list_appointments',
     description: 'List appointments (held, confirmed, attended, no_show) overlapping a time range, with calendar sync state and Meet/Teams meeting link state (meetingUrl when meetingState is created). Times are epoch milliseconds.',
     readOnly: true,

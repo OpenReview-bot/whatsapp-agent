@@ -10,6 +10,59 @@ export interface AgendaPersonFilterDto {
   persons: string[];
 }
 
+export interface AgendaReminderChannelsDto {
+  leadMinutes: number[];
+  email: boolean;
+  sms: boolean;
+}
+
+/** Parse the lead-minutes text field ("1440, 60") into the wire list (server re-validates). */
+export function reminderLeadsFromText(text: string): number[] {
+  return text.split(/[\s,;]+/u).map(entry => entry.trim()).filter(entry => entry.length > 0)
+    .map(entry => Number(entry)).filter(entry => Number.isSafeInteger(entry));
+}
+
+export interface AgendaReminderTransportsDto {
+  smtp: {
+    hostEnv: string; portEnv: string | null; secure: 'tls' | 'starttls' | 'plain';
+    userEnv: string | null; passEnv: string | null; fromEnv: string;
+  } | null;
+  smsWebhook: { urlEnv: string; secretEnv: string } | null;
+}
+
+export interface AgendaReminderStatusDto {
+  transports: AgendaReminderTransportsDto;
+  emailConfigured: boolean;
+  smsConfigured: boolean;
+  deliveryCounts: Record<string, number>;
+  suppressions: number;
+}
+
+export type AgendaReminderDeliveryState =
+  | 'pending' | 'sent' | 'failed' | 'dead' | 'suppressed'
+  | 'unconfigured' | 'no_address' | 'skipped_cancelled' | 'missed';
+
+export interface AgendaReminderDeliveryDto {
+  id: string;
+  reservationId: string;
+  contactId: string;
+  channel: 'email' | 'sms';
+  leadMinutes: number;
+  startMs: number;
+  address: string | null;
+  state: AgendaReminderDeliveryState;
+  attempts: number;
+  nextAttemptMs: number | null;
+  lastError: string | null;
+}
+
+export interface AgendaReminderSuppressionDto {
+  channel: 'email' | 'sms';
+  address: string;
+  reason: string | null;
+  createdAtMs: number;
+}
+
 /** Parse the persons textarea into the wire list (server re-validates). */
 export function personFilterPersonsFromText(text: string): string[] {
   return text.split(/[\n,;]+/u).map(entry => entry.trim()).filter(entry => entry.length > 0);
@@ -29,6 +82,8 @@ export interface AgendaScheduleDto {
   horizonDays: number;
   /** Person-filter override for this service; null inherits the binding filter. */
   personFilter: AgendaPersonFilterDto | null;
+  /** Optional email/SMS reminder channels; null = WhatsApp reminder only. */
+  reminderChannels: AgendaReminderChannelsDto | null;
 }
 
 export interface AgendaSlotDto {
@@ -129,7 +184,9 @@ export interface AgendaStatusDto {
   schedules: Array<{
     serviceId: string; providerId: string; durationMin: number; timeZone: string;
     personFilter: AgendaPersonFilterDto | null;
+    reminderChannels: AgendaReminderChannelsDto | null;
   }>;
+  reminders: AgendaReminderStatusDto;
   counts: {
     held: number; confirmed: number; attended: number; noShows: number;
     waitlistWaiting: number; waitlistOffered: number; syncPending: number;
@@ -218,4 +275,33 @@ export const agendaApi = {
     agendaJson<AgendaOAuthResultDto>('/api/agenda/calendar/oauth/complete',
       (v): v is AgendaOAuthResultDto => isRecordOf(v) && typeof v.refreshToken === 'string' && isRecordOf(v.health),
       post(input)),
+  saveSchedule: (schedule: AgendaScheduleDto) =>
+    agendaJson<{ saved: boolean }>('/api/agenda/schedule',
+      (v): v is { saved: boolean } => isRecordOf(v) && v.saved === true,
+      { method: 'PUT', body: JSON.stringify(schedule) }),
+  reminderStatus: () =>
+    agendaJson<AgendaReminderStatusDto>('/api/agenda/reminders/status',
+      (v): v is AgendaReminderStatusDto => isRecordOf(v) && isRecordOf(v.transports) && isRecordOf(v.deliveryCounts)),
+  saveReminderTransports: (transports: AgendaReminderTransportsDto) =>
+    agendaJson<{ saved: boolean }>('/api/agenda/reminders/transports',
+      (v): v is { saved: boolean } => isRecordOf(v) && v.saved === true,
+      { method: 'PUT', body: JSON.stringify(transports) }),
+  reminderDeliveries: () =>
+    agendaJson<{ deliveries: AgendaReminderDeliveryDto[] }>('/api/agenda/reminders/deliveries',
+      (v): v is { deliveries: AgendaReminderDeliveryDto[] } => isRecordOf(v) && Array.isArray(v.deliveries)),
+  reminderSuppressions: () =>
+    agendaJson<{ suppressions: AgendaReminderSuppressionDto[] }>('/api/agenda/reminders/suppressions',
+      (v): v is { suppressions: AgendaReminderSuppressionDto[] } => isRecordOf(v) && Array.isArray(v.suppressions)),
+  suppressReminder: (channel: 'email' | 'sms', address: string, reason?: string) =>
+    agendaJson<{ suppressed: boolean }>('/api/agenda/reminders/suppressions',
+      (v): v is { suppressed: boolean } => isRecordOf(v) && v.suppressed === true,
+      post({ channel, address, ...(reason ? { reason } : {}) })),
+  unsuppressReminder: (channel: 'email' | 'sms', address: string) =>
+    agendaJson<{ removed: boolean }>('/api/agenda/reminders/suppressions',
+      (v): v is { removed: boolean } => isRecordOf(v) && v.removed === true,
+      { method: 'DELETE', body: JSON.stringify({ channel, address }) }),
+  testReminder: (channel: 'email' | 'sms', address: string) =>
+    agendaJson<{ sent: boolean; code: string }>('/api/agenda/reminders/test',
+      (v): v is { sent: boolean; code: string } => isRecordOf(v) && typeof v.sent === 'boolean',
+      post({ channel, address })),
 };

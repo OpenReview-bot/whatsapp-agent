@@ -1894,6 +1894,13 @@ export async function createFableWhatsAppAgent(options: {
       return transportMode !== 'meta-cloud' || recipientDirectory?.resolve({ brandId, jid })?.kind === 'direct';
     }, {
       salesPipeline: capabilities.salesPipeline,
+      // #461 reminder channels: global engagement opt-out suppresses
+      // email/SMS too; copy locale follows the chat's Arabic signal.
+      isContactOptedOut: (jid) => capabilities.followups.isOptedOut(brandId, jid),
+      contactLocale: (jid) => {
+        const chat = memoryStore.getChat(jid);
+        return /\p{Script=Arabic}/u.test(`${chat?.name ?? ''} ${chat?.lastMessage ?? ''}`) ? 'ar' : 'en';
+      },
       onAgendaEvent: (event) => sse.broadcast('agenda_updated', {
         type: event.type, appointmentId: event.appointment.id,
         status: event.appointment.status, startMs: event.appointment.startMs,

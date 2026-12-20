@@ -4,8 +4,12 @@ import {
   Copy, KeyRound, RefreshCw, UserX, Video, X,
 } from 'lucide-react';
 import {
-  agendaApi, personFilterPersonsFromText, type AgendaAppointmentDto, type AgendaBindingDto, type AgendaBindingHealthDto,
-  type AgendaOAuthResultDto, type AgendaPersonFilterDto, type AgendaScheduleDto, type AgendaSlotDto,
+  agendaApi, personFilterPersonsFromText, reminderLeadsFromText,
+  type AgendaAppointmentDto, type AgendaBindingDto, type AgendaBindingHealthDto,
+  type AgendaOAuthResultDto, type AgendaPersonFilterDto, type AgendaReminderChannelsDto,
+  type AgendaReminderDeliveryDto, type AgendaReminderDeliveryState, type AgendaReminderStatusDto,
+  type AgendaReminderSuppressionDto, type AgendaReminderTransportsDto,
+  type AgendaScheduleDto, type AgendaSlotDto,
   type AgendaStatusDto, type AgendaWaitlistEntryDto,
 } from '../api/agenda';
 import { ApiError } from '../api/client';
@@ -275,6 +279,250 @@ export function PersonFilterFields(props: {
   );
 }
 
+function isReminderChannelChoice(value: string): value is 'email' | 'sms' {
+  return value === 'email' || value === 'sms';
+}
+
+function isSmtpSecureChoice(value: string): value is 'tls' | 'starttls' | 'plain' {
+  return value === 'tls' || value === 'starttls' || value === 'plain';
+}
+
+function isReminderDeliveryState(value: string): value is AgendaReminderDeliveryState {
+  return value in REMINDER_STATE_LABELS;
+}
+
+const REMINDER_STATE_LABELS: Record<AgendaReminderDeliveryState, [string, string]> = {
+  pending: ['قيد الانتظار', 'Pending'],
+  sent: ['تم الإرسال', 'Sent'],
+  failed: ['فشل — ستعاد المحاولة', 'Failed — will retry'],
+  dead: ['فشل نهائي', 'Failed permanently'],
+  suppressed: ['موقوف (إلغاء اشتراك)', 'Suppressed (opted out)'],
+  unconfigured: ['القناة غير مهيأة', 'Channel unconfigured'],
+  no_address: ['لا يوجد عنوان', 'No address on file'],
+  skipped_cancelled: ['تخطي (ألغي الحجز)', 'Skipped (booking changed)'],
+  missed: ['فات الموعد', 'Missed window'],
+};
+
+/**
+ * Email/SMS reminder channels (#461 remainder): per-service enablement beside
+ * the default WhatsApp reminder, env-name transport config, the audited
+ * delivery ledger, and opt-out suppressions. A delivery that cannot send
+ * records its honest state instead of dropping silently.
+ */
+export function ReminderChannelsPanel(props: {
+  channels: AgendaReminderChannelsDto | null;
+  status: AgendaReminderStatusDto | null;
+  deliveries: AgendaReminderDeliveryDto[];
+  suppressions: AgendaReminderSuppressionDto[];
+  onSaveChannels: (channels: AgendaReminderChannelsDto | null) => void;
+  onSaveTransports: (transports: AgendaReminderTransportsDto) => void;
+  onSuppress: (channel: 'email' | 'sms', address: string) => void;
+  onUnsuppress: (channel: 'email' | 'sms', address: string) => void;
+  onTest: (channel: 'email' | 'sms', address: string) => void;
+}) {
+  const { tr } = useLocale();
+  const [emailOn, setEmailOn] = useState(props.channels?.email ?? false);
+  const [smsOn, setSmsOn] = useState(props.channels?.sms ?? false);
+  const [leadsText, setLeadsText] = useState((props.channels?.leadMinutes ?? [1440, 60]).join(', '));
+  const smtp = props.status?.transports.smtp;
+  const smsHook = props.status?.transports.smsWebhook;
+  const [smtpForm, setSmtpForm] = useState<{
+    hostEnv: string; portEnv: string; secure: 'tls' | 'starttls' | 'plain';
+    userEnv: string; passEnv: string; fromEnv: string;
+  }>({
+    hostEnv: smtp?.hostEnv ?? '', portEnv: smtp?.portEnv ?? '',
+    secure: smtp?.secure ?? 'starttls',
+    userEnv: smtp?.userEnv ?? '', passEnv: smtp?.passEnv ?? '', fromEnv: smtp?.fromEnv ?? '',
+  });
+  const [smsForm, setSmsForm] = useState({ urlEnv: smsHook?.urlEnv ?? '', secretEnv: smsHook?.secretEnv ?? '' });
+  const [suppressForm, setSuppressForm] = useState({ channel: 'email' as 'email' | 'sms', address: '' });
+  const [testForm, setTestForm] = useState({ channel: 'email' as 'email' | 'sms', address: '' });
+  const counts = props.status?.deliveryCounts ?? {};
+  const countText = Object.entries(counts)
+    .map(([state, count]) => `${count} ${tr(...(isReminderDeliveryState(state)
+      ? REMINDER_STATE_LABELS[state] : [state, state] as [string, string]))}`)
+    .join(' · ');
+  return (
+    <section className="wa-agenda-panel" aria-label={tr('قنوات تذكير البريد والرسائل', 'Email and SMS reminder channels')}>
+      <h3>{tr('تذكيرات البريد والرسائل النصية', 'Email & SMS reminders')}</h3>
+      <p className="wa-agent-hint">
+        {tr('تذكير واتساب يعمل دائمًا. البريد والرسائل النصية قنوات إضافية اختيارية لكل خدمة؛ أي تذكير لا يمكن إرساله يُسجَّل بحالته الصريحة بدل أن يضيع بصمت.',
+          'The WhatsApp reminder always runs. Email and SMS are optional extra channels per service; a reminder that cannot send records its honest state instead of dropping silently.')}
+        {props.status && ` ${tr('البريد', 'Email')}: ${props.status.emailConfigured
+          ? tr('مهيأ', 'configured') : tr('غير مهيأ', 'not configured')} · SMS: ${props.status.smsConfigured
+          ? tr('مهيأة', 'configured') : tr('غير مهيأة', 'not configured')}.`}
+        {countText && ` ${countText}.`}
+      </p>
+      <form
+        className="wa-agenda-form"
+        onSubmit={event => {
+          event.preventDefault();
+          props.onSaveChannels(emailOn || smsOn
+            ? { leadMinutes: reminderLeadsFromText(leadsText), email: emailOn, sms: smsOn }
+            : null);
+        }}
+      >
+        <label className="wa-agenda-check">
+          <input type="checkbox" checked={emailOn} onChange={event => setEmailOn(event.target.checked)} />
+          {tr('تذكير بالبريد الإلكتروني', 'Email reminders')}
+        </label>
+        <label className="wa-agenda-check">
+          <input type="checkbox" checked={smsOn} onChange={event => setSmsOn(event.target.checked)} />
+          {tr('تذكير برسالة نصية SMS', 'SMS reminders')}
+        </label>
+        {(emailOn || smsOn) && (
+          <label>
+            {tr('قبل الموعد بـ (دقائق، حتى ٣ قيم)', 'Minutes before start (up to 3 values)')}
+            <input value={leadsText} dir="ltr" placeholder="1440, 60"
+              onChange={event => setLeadsText(event.target.value)} />
+          </label>
+        )}
+        <button type="submit" className="wa-primary-button">{tr('حفظ قنوات الخدمة', 'Save service channels')}</button>
+      </form>
+      <form
+        className="wa-agenda-form"
+        onSubmit={event => {
+          event.preventDefault();
+          props.onSaveTransports({
+            smtp: smtpForm.hostEnv.trim() ? {
+              hostEnv: smtpForm.hostEnv.trim(), portEnv: smtpForm.portEnv.trim() || null,
+              secure: smtpForm.secure,
+              userEnv: smtpForm.userEnv.trim() || null, passEnv: smtpForm.passEnv.trim() || null,
+              fromEnv: smtpForm.fromEnv.trim(),
+            } : null,
+            smsWebhook: smsForm.urlEnv.trim() ? {
+              urlEnv: smsForm.urlEnv.trim(), secretEnv: smsForm.secretEnv.trim(),
+            } : null,
+          });
+        }}
+      >
+        <label>
+          {tr('متغير مضيف SMTP', 'SMTP host env-var')}
+          <input value={smtpForm.hostEnv} dir="ltr" placeholder="WA_REMINDER_SMTP_HOST"
+            onChange={event => setSmtpForm({ ...smtpForm, hostEnv: event.target.value })} />
+        </label>
+        <label>
+          {tr('متغير منفذ SMTP (اختياري)', 'SMTP port env-var (optional)')}
+          <input value={smtpForm.portEnv} dir="ltr" placeholder="WA_REMINDER_SMTP_PORT"
+            onChange={event => setSmtpForm({ ...smtpForm, portEnv: event.target.value })} />
+        </label>
+        <label>
+          {tr('وضع التشفير', 'TLS mode')}
+          <select value={smtpForm.secure} onChange={event => {
+            if (isSmtpSecureChoice(event.target.value)) {
+              setSmtpForm({ ...smtpForm, secure: event.target.value });
+            }
+          }}>
+            <option value="starttls">STARTTLS</option>
+            <option value="tls">TLS</option>
+            <option value="plain">{tr('بدون تشفير', 'Plain')}</option>
+          </select>
+        </label>
+        <label>
+          {tr('متغير مستخدم SMTP', 'SMTP user env-var')}
+          <input value={smtpForm.userEnv} dir="ltr" placeholder="WA_REMINDER_SMTP_USER"
+            onChange={event => setSmtpForm({ ...smtpForm, userEnv: event.target.value })} />
+        </label>
+        <label>
+          {tr('متغير كلمة مرور SMTP', 'SMTP password env-var')}
+          <input value={smtpForm.passEnv} dir="ltr" placeholder="WA_REMINDER_SMTP_PASS"
+            onChange={event => setSmtpForm({ ...smtpForm, passEnv: event.target.value })} />
+        </label>
+        <label>
+          {tr('متغير عنوان المرسل', 'From-address env-var')}
+          <input value={smtpForm.fromEnv} dir="ltr" placeholder="WA_REMINDER_SMTP_FROM"
+            onChange={event => setSmtpForm({ ...smtpForm, fromEnv: event.target.value })} />
+        </label>
+        <label>
+          {tr('متغير رابط ويب هوك SMS', 'SMS webhook URL env-var')}
+          <input value={smsForm.urlEnv} dir="ltr" placeholder="WA_REMINDER_SMS_URL"
+            onChange={event => setSmsForm({ ...smsForm, urlEnv: event.target.value })} />
+        </label>
+        <label>
+          {tr('متغير سر توقيع SMS', 'SMS signing-secret env-var')}
+          <input value={smsForm.secretEnv} dir="ltr" placeholder="WA_REMINDER_SMS_SECRET"
+            onChange={event => setSmsForm({ ...smsForm, secretEnv: event.target.value })} />
+        </label>
+        <button type="submit" className="wa-primary-button">{tr('حفظ إعدادات النقل', 'Save transports')}</button>
+      </form>
+      <form
+        className="wa-agenda-form"
+        onSubmit={event => {
+          event.preventDefault();
+          if (testForm.address.trim()) props.onTest(testForm.channel, testForm.address.trim());
+        }}
+      >
+        <label>
+          {tr('قناة الاختبار', 'Test channel')}
+          <select value={testForm.channel} onChange={event => {
+            if (isReminderChannelChoice(event.target.value)) {
+              setTestForm({ ...testForm, channel: event.target.value });
+            }
+          }}>
+            <option value="email">{tr('بريد', 'Email')}</option>
+            <option value="sms">SMS</option>
+          </select>
+        </label>
+        <label>
+          {tr('عنوان الاختبار', 'Test address')}
+          <input value={testForm.address} dir="ltr"
+            onChange={event => setTestForm({ ...testForm, address: event.target.value })} />
+        </label>
+        <button type="submit" className="wa-secondary-button">{tr('إرسال رسالة اختبار', 'Send test')}</button>
+      </form>
+      {props.deliveries.length > 0 && (
+        <div aria-label={tr('سجل التوصيل', 'Delivery ledger')}>
+          {props.deliveries.slice(-8).map(delivery => (
+            <div key={delivery.id} className="wa-agenda-row">
+              <span>
+                {delivery.channel === 'email' ? tr('بريد', 'Email') : 'SMS'} ·{' '}
+                {tr(...REMINDER_STATE_LABELS[delivery.state])} ·{' '}
+                {delivery.leadMinutes} {tr('دقيقة قبل', 'min before')}
+                {delivery.attempts > 1 && ` · ${delivery.attempts} ${tr('محاولات', 'attempts')}`}
+                {delivery.lastError && ` · ${delivery.lastError}`}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      <form
+        className="wa-agenda-form"
+        onSubmit={event => {
+          event.preventDefault();
+          if (suppressForm.address.trim()) props.onSuppress(suppressForm.channel, suppressForm.address.trim());
+        }}
+      >
+        <label>
+          {tr('قناة الإيقاف', 'Suppression channel')}
+          <select value={suppressForm.channel} onChange={event => {
+            if (isReminderChannelChoice(event.target.value)) {
+              setSuppressForm({ ...suppressForm, channel: event.target.value });
+            }
+          }}>
+            <option value="email">{tr('بريد', 'Email')}</option>
+            <option value="sms">SMS</option>
+          </select>
+        </label>
+        <label>
+          {tr('عنوان ألغى الاشتراك', 'Opted-out address')}
+          <input value={suppressForm.address} dir="ltr"
+            onChange={event => setSuppressForm({ ...suppressForm, address: event.target.value })} />
+        </label>
+        <button type="submit" className="wa-secondary-button">{tr('إيقاف العنوان', 'Suppress address')}</button>
+      </form>
+      {props.suppressions.map(suppression => (
+        <div key={`${suppression.channel}:${suppression.address}`} className="wa-agenda-row">
+          <span dir="ltr">{suppression.channel} · {suppression.address}</span>
+          <button type="button" className="wa-agenda-mini"
+            onClick={() => props.onUnsuppress(suppression.channel, suppression.address)}>
+            {tr('رفع الإيقاف', 'Unsuppress')}
+          </button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 /**
  * Refresh token shown exactly once after OAuth acquisition (#461 remainder).
  * The server never stores it; the owner copies it into the named env var.
@@ -338,6 +586,9 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
   });
   const [slotsPersonFilter, setSlotsPersonFilter] = useState<AgendaPersonFilterDto>({ enabled: false, persons: [] });
   const [bindingHealth, setBindingHealth] = useState<AgendaBindingHealthDto[]>([]);
+  const [reminderStatus, setReminderStatus] = useState<AgendaReminderStatusDto | null>(null);
+  const [reminderDeliveries, setReminderDeliveries] = useState<AgendaReminderDeliveryDto[]>([]);
+  const [reminderSuppressions, setReminderSuppressions] = useState<AgendaReminderSuppressionDto[]>([]);
   const [oauthResult, setOauthResult] = useState<AgendaOAuthResultDto | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -371,6 +622,15 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
     setWaitlist(waitlistResult.entries);
   }, []);
 
+  const loadReminders = useCallback(async () => {
+    const [statusResult, deliveriesResult, suppressionsResult] = await Promise.all([
+      agendaApi.reminderStatus(), agendaApi.reminderDeliveries(), agendaApi.reminderSuppressions(),
+    ]);
+    setReminderStatus(statusResult);
+    setReminderDeliveries(deliveriesResult.deliveries);
+    setReminderSuppressions(suppressionsResult.suppressions);
+  }, []);
+
   useEffect(() => {
     let active = true;
     const load = async () => {
@@ -385,6 +645,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
           const weekKey = mondayOf(dateKeyInZone(Date.now(), first.timeZone));
           setWeekStartKey(weekKey);
           await loadWeek(first, weekKey);
+          await loadReminders();
         }
       } catch (err) {
         if (active) setError(describeError(err));
@@ -396,7 +657,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
     return () => {
       active = false;
     };
-  }, [describeError, loadWeek]);
+  }, [describeError, loadReminders, loadWeek]);
 
   // OAuth callback (#461 remainder): the provider redirects back to /agenda
   // with ?code&state (or ?error&state). Strip the params from the URL first
@@ -462,10 +723,11 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
       await loadWeek(schedule, weekStartKey);
       setStatus(await agendaApi.status());
       setBindingHealth((await agendaApi.calendarHealth()).health);
+      await loadReminders();
     } catch (err) {
       setError(describeError(err));
     }
-  }, [describeError, loadWeek, schedule, weekStartKey]);
+  }, [describeError, loadReminders, loadWeek, schedule, weekStartKey]);
 
   const moveWeek = (days: number) => {
     if (!schedule) return;
@@ -764,6 +1026,34 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
               </form>
             </section>
           </div>
+
+          <ReminderChannelsPanel
+            key={`${schedule.serviceId}:${schedule.providerId}:${JSON.stringify(schedule.reminderChannels)}`}
+            channels={schedule.reminderChannels}
+            status={reminderStatus}
+            deliveries={reminderDeliveries}
+            suppressions={reminderSuppressions}
+            onSaveChannels={channels => void (async () => {
+              try {
+                await agendaApi.saveSchedule({ ...schedule, reminderChannels: channels });
+                setSchedules((await agendaApi.schedules()).schedules);
+                setNotice(tr('حُفظت قنوات التذكير لهذه الخدمة.', 'Reminder channels saved for this service.'));
+              } catch (err) {
+                setError(describeError(err));
+              }
+            })()}
+            onSaveTransports={transports => void agendaApi.saveReminderTransports(transports)
+              .then(() => loadReminders()).catch(err => setError(describeError(err)))}
+            onSuppress={(channel, address) => void agendaApi.suppressReminder(channel, address)
+              .then(() => loadReminders()).catch(err => setError(describeError(err)))}
+            onUnsuppress={(channel, address) => void agendaApi.unsuppressReminder(channel, address)
+              .then(() => loadReminders()).catch(err => setError(describeError(err)))}
+            onTest={(channel, address) => void agendaApi.testReminder(channel, address)
+              .then(result => setNotice(result.sent
+                ? tr('أُرسلت رسالة الاختبار بنجاح.', 'Test message sent.')
+                : `${tr('فشل الاختبار', 'Test failed')}: ${result.code}`))
+              .catch(err => setError(describeError(err)))}
+          />
         </>
       )}
     </section>

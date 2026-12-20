@@ -42,6 +42,10 @@ export interface DoctorProbes {
   checkCalendarBindings?: () => Promise<Array<{
     providerId: string; kind: string; mode: string; state: string; detail: string;
   }>>;
+  /** #461: reminder channel readiness (env-name resolution + enabled services); never carries secret values. */
+  checkReminderChannels?: () => Promise<{
+    emailConfigured: boolean; smsConfigured: boolean; servicesEnabled: number;
+  } | null>;
   /** #452: local database and per-table sizes for the retention size warning. */
   storageSize?: () => StorageSizeProbe;
   /** #413: reads Meta phone quality + messaging tier; only consulted in meta-cloud mode with complete variables. */
@@ -448,6 +452,21 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         }
       } catch (err) {
         add({ id: 'calendar-bindings', section: 'live', level: 'warn', label: 'Calendar binding check failed', detail: printable(err instanceof Error ? err.message : String(err)) });
+      }
+    }
+
+    if (probes.checkReminderChannels) {
+      try {
+        const reminders = await probes.checkReminderChannels();
+        if (reminders && reminders.servicesEnabled > 0) {
+          if (reminders.emailConfigured || reminders.smsConfigured) {
+            add({ id: 'reminder-channels', section: 'live', level: 'pass', label: `Reminder channels ready (email ${reminders.emailConfigured ? 'configured' : 'off'}, SMS ${reminders.smsConfigured ? 'configured' : 'off'}, ${reminders.servicesEnabled} service(s) enabled)` });
+          } else {
+            add({ id: 'reminder-channels', section: 'live', level: 'warn', label: 'Reminder channels enabled on a service but no transport resolves — deliveries will record unconfigured', detail: 'Set the env vars named in the reminder transport config' });
+          }
+        }
+      } catch (err) {
+        add({ id: 'reminder-channels', section: 'live', level: 'warn', label: 'Reminder channel check failed', detail: printable(err instanceof Error ? err.message : String(err)) });
       }
     }
   }
