@@ -1,6 +1,6 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
-import type { CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, GroupAuditDto, GroupJoinDecisionDto, GroupJoinRequestsDto, GroupMetadataDto, GroupParticipantOutcomeDto, GroupSettingsPatchDto, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
+import type { CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, GroupAuditDto, GroupJoinDecisionDto, GroupJoinPolicyDto, GroupJoinPolicyUpdateDto, GroupJoinRequestsDto, GroupMetadataDto, GroupParticipantOutcomeDto, GroupSettingsPatchDto, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 
 /** #501 slice 2: a group mutation either executed or waits on owner confirmation. */
 export interface GroupMutationResult {
@@ -824,6 +824,24 @@ export const api = {
       body: JSON.stringify({ action, participants }),
     });
     return handleResponse(res, 'Failed to decide group join requests', responseContracts.groupJoinDecision);
+  },
+
+  // #501 slice 4: the join-request auto-policy editor surface.
+  async getGroupJoinPolicy(groupId: string): Promise<{ policy: GroupJoinPolicyDto }> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/join-policy`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to fetch group join policy', responseContracts.groupJoinPolicy);
+  },
+
+  async updateGroupJoinPolicy(
+    groupId: string,
+    patch: Partial<Omit<GroupJoinPolicyDto, 'groupId' | 'revision' | 'updatedAt' | 'updatedBy'>>,
+  ): Promise<GroupJoinPolicyUpdateDto> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/join-policy`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    return handleResponse(res, 'Failed to save group join policy', responseContracts.groupJoinPolicyUpdate);
   },
 
   async sendMessage(chatId: string, text: string, replyToMessageId?: string, clientMutationId?: string): Promise<{ success: boolean; message?: ChatMessage; state: string; intentId: string }> {

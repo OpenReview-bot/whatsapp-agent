@@ -258,8 +258,8 @@ whose denial is exercised by a test.
 ### group-store
 
 - Owner: `src/domain/group-store.ts`
-- Scope key today: Group metadata snapshots, invite audit, action audit, destructive-action approvals, and the join-request queue keyed by group JID inside the single process data directory; no account column.
-- Migration risk: medium — Group JIDs are account-relative (the same group seen from two numbers carries different self roles and invite generations); multiplexing needs an account key on group_metadata/group_invite_audit/group_admin_audit/group_action_approvals/group_join_requests or one data directory per account.
+- Scope key today: Group metadata snapshots, invite audit, action audit, destructive-action approvals, the join-request queue, and join auto-policies keyed by group JID inside the single process data directory; no account column.
+- Migration risk: medium — Group JIDs are account-relative (the same group seen from two numbers carries different self roles and invite generations); multiplexing needs an account key on group_metadata/group_invite_audit/group_admin_audit/group_action_approvals/group_join_requests/group_join_policies or one data directory per account.
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ## How to extend

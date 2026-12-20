@@ -1,4 +1,8 @@
-import { GroupAdminError, type GroupAdminService } from '../../agent/group-admin-service';
+import {
+  GroupAdminError,
+  type GroupAdminService,
+  type GroupJoinPolicyPatch,
+} from '../../agent/group-admin-service';
 import {
   GROUP_JOIN_REQUEST_ACTIONS,
   GROUP_PARTICIPANT_ACTIONS,
@@ -60,6 +64,32 @@ function joinRequestActionArg(args: Record<string, unknown>): GroupJoinRequestAc
   const found = GROUP_JOIN_REQUEST_ACTIONS.find((candidate) => candidate === action);
   if (!found) throw new Error('action must be approve or reject');
   return found;
+}
+
+// #501 slice 4: policy list args accept JIDs or bare phone numbers (like
+// participants); the service re-validates the merged policy fail-closed.
+function policyListArg(args: Record<string, unknown>, field: 'allowlist' | 'denylist'): string[] | undefined {
+  const raw = args[field];
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length > 200) {
+    throw new Error(`${field} must be an array of at most 200 JIDs`);
+  }
+  return raw.map((entry, index) => {
+    if (typeof entry !== 'string' || entry.trim().length === 0 || entry.length > 64) {
+      throw new Error(`${field}[${index}] must be a JID string`);
+    }
+    return entry.trim();
+  });
+}
+
+function policyMethodsArg(args: Record<string, unknown>): string[] | undefined {
+  const raw = args.approveMethods;
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) throw new Error('approveMethods must be an array of request methods');
+  return raw.map((entry, index) => {
+    if (typeof entry !== 'string') throw new Error(`approveMethods[${index}] must be a string`);
+    return entry;
+  });
 }
 
 function confirmationArg(args: Record<string, unknown>): string | undefined {
@@ -400,6 +430,74 @@ export const groupTools: McpToolDefinition[] = [
         groupIdArg(args), joinRequestActionArg(args), participants, { source: 'mcp' },
       );
       return { results: result.results, requests: result.requests, pendingCount: result.pendingCount };
+    },
+  },
+  {
+    name: 'whatsapp_group_join_policy_get',
+    description: 'Read a WhatsApp group\'s join-request auto-policy: enabled flag, auto-approve mode (none/allowlist/all), denylist rejection, allowlist and denylist JIDs, approved request methods, hourly auto-decision cap, approval delay, and the policy revision. Policies are OFF by default; a group with no saved policy reads as disabled. Requires this number to be a group admin.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'Group id ending in @g.us' },
+      },
+      required: ['groupId'],
+    },
+    handler: async (args, ctx) => {
+      const service = groupAdmin(ctx);
+      return { policy: await service.getJoinPolicy(groupIdArg(args)) };
+    },
+  },
+  {
+    name: 'whatsapp_group_join_policy_update',
+    description: 'Save a WhatsApp group\'s join-request auto-policy (admin-only). Auto decisions run on queue ingestion (poll and join-request events) and immediately on save: denylisted requesters auto-reject first, opted-out requesters are never auto-approved, and every auto decision rides the same generation-fenced claim as a manual decision. Fields left out keep their saved values; a patch that changes nothing, lists a JID on both lists, or exceeds bounds (200 list entries, 1-120 auto decisions/hour, delay up to 24h) is refused. Returns the saved policy with its new revision plus how many pending requests it decided on save.',
+    annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'Group id ending in @g.us' },
+        enabled: { type: 'boolean', description: 'Master switch; policies are off until enabled' },
+        autoApprove: { type: 'string', enum: ['none', 'allowlist', 'all'], description: 'Auto-approve nobody, allowlisted requesters, or every requester that passes the guards' },
+        autoRejectDenylist: { type: 'boolean', description: 'Auto-reject denylisted requesters (checked before any approval)' },
+        allowlist: { type: 'array', items: { type: 'string' }, description: 'Up to 200 JIDs or phone numbers eligible for auto-approve' },
+        denylist: { type: 'array', items: { type: 'string' }, description: 'Up to 200 JIDs or phone numbers to auto-reject' },
+        approveMethods: { type: 'array', items: { type: 'string', enum: ['invite_link', 'linked_group_join', 'non_admin_add'] }, description: 'Request methods eligible for auto-approve' },
+        maxAutoDecisionsPerHour: { type: 'number', description: 'Hourly auto-decision budget, 1-120 (default 20)' },
+        autoApproveDelayMs: { type: 'number', description: 'Minimum request age before auto-approve, 0 to 86400000 ms' },
+      },
+      required: ['groupId'],
+    },
+    handler: async (args, ctx) => {
+      const service = groupAdmin(ctx);
+      const patch: GroupJoinPolicyPatch = {};
+      const enabled = optionalBoolean(args.enabled, 'enabled');
+      if (enabled !== undefined) patch.enabled = enabled;
+      const autoApprove = optionalString(args.autoApprove, 'autoApprove');
+      if (autoApprove !== undefined) {
+        if (autoApprove !== 'none' && autoApprove !== 'allowlist' && autoApprove !== 'all') {
+          throw new Error('autoApprove must be none, allowlist, or all');
+        }
+        patch.autoApprove = autoApprove;
+      }
+      const autoRejectDenylist = optionalBoolean(args.autoRejectDenylist, 'autoRejectDenylist');
+      if (autoRejectDenylist !== undefined) patch.autoRejectDenylist = autoRejectDenylist;
+      const allowlist = policyListArg(args, 'allowlist');
+      if (allowlist !== undefined) patch.allowlist = await canonicalParticipants(ctx, allowlist);
+      const denylist = policyListArg(args, 'denylist');
+      if (denylist !== undefined) patch.denylist = await canonicalParticipants(ctx, denylist);
+      const approveMethods = policyMethodsArg(args);
+      if (approveMethods !== undefined) patch.approveMethods = approveMethods;
+      const maxPerHour = optionalNumber(args.maxAutoDecisionsPerHour, 'maxAutoDecisionsPerHour');
+      if (maxPerHour !== undefined) patch.maxAutoDecisionsPerHour = maxPerHour;
+      const delay = optionalNumber(args.autoApproveDelayMs, 'autoApproveDelayMs');
+      if (delay !== undefined) patch.autoApproveDelayMs = delay;
+      try {
+        return await service.updateJoinPolicy(groupIdArg(args), patch, 'mcp');
+      } catch (error) {
+        if (error instanceof GroupAdminError) throw new Error(`${error.code}: ${error.message}`, { cause: error });
+        throw error;
+      }
     },
   },
 ];

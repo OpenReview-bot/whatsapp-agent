@@ -1535,6 +1535,67 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
   });
 
+  // #501 slice 4: the owner-configured join-request auto-policy. Reads and
+  // writes are admin-only in the service; validation is fail-closed there
+  // too (invalid_policy → 400). List entries may be bare phone numbers.
+  app.get('/api/groups/:groupId/join-policy', async (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    try {
+      const policy = await groupAdmin.getJoinPolicy(c.req.param('groupId'));
+      c.header('Cache-Control', 'no-store');
+      return c.json({ policy });
+    } catch (error) {
+      return groupError(c, error);
+    }
+  });
+
+  app.put('/api/groups/:groupId/join-policy', async (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    const { tooLarge, body } = await readFunnelJson(c, 65_536);
+    if (tooLarge) return c.json({ error: 'Request body too large' }, 413);
+    if (!body) return c.json({ error: 'policy fields are required', code: 'invalid_policy' }, 400);
+    try {
+      const canonicalList = async (value: unknown): Promise<string[] | undefined> => {
+        if (value === undefined) return undefined;
+        if (!Array.isArray(value)) return undefined;
+        const list: string[] = [];
+        for (const entry of value) {
+          if (typeof entry !== 'string') return undefined;
+          list.push(deps.whatsappClient?.canonicalizeJid && !entry.endsWith('@lid')
+            ? await deps.whatsappClient.canonicalizeJid(entry)
+            : entry);
+        }
+        return list;
+      };
+      const allowlist = await canonicalList(body.allowlist);
+      const denylist = await canonicalList(body.denylist);
+      if ((body.allowlist !== undefined && allowlist === undefined)
+        || (body.denylist !== undefined && denylist === undefined)) {
+        return c.json({ error: 'allowlist and denylist must be arrays of JID strings', code: 'invalid_policy' }, 400);
+      }
+      const result = await groupAdmin.updateJoinPolicy(c.req.param('groupId'), {
+        ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
+        ...(body.autoApprove === 'none' || body.autoApprove === 'allowlist' || body.autoApprove === 'all'
+          ? { autoApprove: body.autoApprove } : {}),
+        ...(typeof body.autoRejectDenylist === 'boolean' ? { autoRejectDenylist: body.autoRejectDenylist } : {}),
+        ...(allowlist !== undefined ? { allowlist } : {}),
+        ...(denylist !== undefined ? { denylist } : {}),
+        ...(Array.isArray(body.approveMethods)
+          ? { approveMethods: body.approveMethods.filter((entry): entry is string => typeof entry === 'string') }
+          : {}),
+        ...(typeof body.maxAutoDecisionsPerHour === 'number'
+          ? { maxAutoDecisionsPerHour: body.maxAutoDecisionsPerHour } : {}),
+        ...(typeof body.autoApproveDelayMs === 'number' ? { autoApproveDelayMs: body.autoApproveDelayMs } : {}),
+      }, 'ui');
+      c.header('Cache-Control', 'no-store');
+      return c.json(result);
+    } catch (error) {
+      return groupError(c, error);
+    }
+  });
+
   app.get('/api/predictive/scores', (c) => {
     const scores = deps.memoryStore.getPredictiveScoreStore().list('default', 200);
     const hotLeads = scores.filter((s) => s.classification === 'hot_lead').length;

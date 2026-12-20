@@ -512,11 +512,36 @@ export const responseContracts = {
       source: oneOf('poll', 'event'), generation: number,
       requestedAt: number, firstSeenAt: number, lastSeenAt: number,
       decidedAt: optionalNumber,
-      decisionAction: optional(oneOf('approve', 'reject')),
+      decisionAction: optional(oneOf('approve', 'reject')), decidedBy: optional(oneOf('owner', 'policy')),
       lastError: optionalString,
       claimAction: optional(oneOf('approve', 'reject')), claimedAt: optionalNumber,
     })),
     pendingCount: number, refreshed: boolean, newCount: number, resolvedCount: number,
+    autoApproved: number, autoRejected: number,
+  }),
+  // #501 slice 4: the join-request auto-policy and its save outcome.
+  groupJoinPolicy: fields({
+    policy: fields({
+      groupId: string, enabled: boolean,
+      autoApprove: oneOf('none', 'allowlist', 'all'),
+      autoRejectDenylist: boolean,
+      allowlist: strings, denylist: strings,
+      approveMethods: array(oneOf('invite_link', 'linked_group_join', 'non_admin_add')),
+      maxAutoDecisionsPerHour: number, autoApproveDelayMs: number,
+      revision: number, updatedAt: number, updatedBy: optionalString,
+    }),
+  }),
+  groupJoinPolicyUpdate: fields({
+    policy: fields({
+      groupId: string, enabled: boolean,
+      autoApprove: oneOf('none', 'allowlist', 'all'),
+      autoRejectDenylist: boolean,
+      allowlist: strings, denylist: strings,
+      approveMethods: array(oneOf('invite_link', 'linked_group_join', 'non_admin_add')),
+      maxAutoDecisionsPerHour: number, autoApproveDelayMs: number,
+      revision: number, updatedAt: number, updatedBy: optionalString,
+    }),
+    changedFields: strings, autoApproved: number, autoRejected: number, pendingCount: number,
   }),
   groupJoinDecision: fields({
     results: array(fields({
@@ -529,7 +554,7 @@ export const responseContracts = {
       source: oneOf('poll', 'event'), generation: number,
       requestedAt: number, firstSeenAt: number, lastSeenAt: number,
       decidedAt: optionalNumber,
-      decisionAction: optional(oneOf('approve', 'reject')),
+      decisionAction: optional(oneOf('approve', 'reject')), decidedBy: optional(oneOf('owner', 'policy')),
       lastError: optionalString,
       claimAction: optional(oneOf('approve', 'reject')), claimedAt: optionalNumber,
     })),

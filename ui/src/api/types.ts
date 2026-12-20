@@ -467,6 +467,7 @@ export interface GroupJoinRequestDto {
   lastSeenAt: number;
   decidedAt?: number;
   decisionAction?: 'approve' | 'reject';
+  decidedBy?: 'owner' | 'policy';
   lastError?: string;
 }
 
@@ -476,6 +477,32 @@ export interface GroupJoinRequestsDto {
   refreshed: boolean;
   newCount: number;
   resolvedCount: number;
+  autoApproved: number;
+  autoRejected: number;
+}
+
+/** #501 slice 4: the owner-configured join-request auto-policy. */
+export interface GroupJoinPolicyDto {
+  groupId: string;
+  enabled: boolean;
+  autoApprove: 'none' | 'allowlist' | 'all';
+  autoRejectDenylist: boolean;
+  allowlist: string[];
+  denylist: string[];
+  approveMethods: Array<'invite_link' | 'linked_group_join' | 'non_admin_add'>;
+  maxAutoDecisionsPerHour: number;
+  autoApproveDelayMs: number;
+  revision: number;
+  updatedAt: number;
+  updatedBy?: string;
+}
+
+export interface GroupJoinPolicyUpdateDto {
+  policy: GroupJoinPolicyDto;
+  changedFields: string[];
+  autoApproved: number;
+  autoRejected: number;
+  pendingCount: number;
 }
 
 export interface GroupJoinDecisionDto {

@@ -32,7 +32,7 @@ const BAILEYS_FEATURES: TransportFeatureRow[] = [
   { feature: 'voice-notes', supported: true, reason: 'Baileys voice-note upload pipeline' },
   { feature: 'inbound-media', supported: true, reason: 'Baileys parses and downloads media messages' },
   { feature: 'group-messaging', supported: true, reason: 'Baileys group addressing' },
-  { feature: 'group-admin', supported: true, reason: 'Baileys group metadata, invite lifecycle, participant and settings management, and the join-request approval queue (groupMetadata, groupCreate, groupParticipantsUpdate, groupSettingUpdate, groupLeave, groupRequestParticipantsList, groupRequestParticipantsUpdate)' },
+  { feature: 'group-admin', supported: true, reason: 'Baileys group metadata, invite lifecycle, participant and settings management, the join-request approval queue, and owner-configured join auto-policies (groupMetadata, groupCreate, groupParticipantsUpdate, groupSettingUpdate, groupLeave, groupRequestParticipantsList, groupRequestParticipantsUpdate)' },
   { feature: 'interactive', supported: false, reason: 'Native owner reply prompts require Meta Cloud; Baileys sends numbered text' },
   { feature: 'call-handling', supported: true, reason: 'Baileys call events with rejectCall for auto-reject and the call log' },
   { feature: 'message-edit-awareness', supported: true, reason: 'Baileys MESSAGE_EDIT and REVOKE protocol events correct stored history and replan replies' }

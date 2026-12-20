@@ -463,6 +463,9 @@ function planFile(db: Database, file: DataFileHandle, contact: ContactKeys, keyS
     const jsonTargets: Array<{ table: string; column: string; scrub: (json: string) => string | undefined }> = [
       { table: 'group_admin_audit', column: 'targets_json', scrub: (json) => scrubJidArray(json, keySet, contact.digits) },
       { table: 'group_action_approvals', column: 'payload_json', scrub: (json) => scrubApprovalPayload(json, keySet, contact.digits) },
+      // #501 slice 4: policy allowlist/denylist JSON names contacts the same way.
+      { table: 'group_join_policies', column: 'approve_allowlist_json', scrub: (json) => scrubJidArray(json, keySet, contact.digits) },
+      { table: 'group_join_policies', column: 'reject_denylist_json', scrub: (json) => scrubJidArray(json, keySet, contact.digits) },
     ];
     for (const target of jsonTargets) {
       if (table !== target.table || !columnNames(db, table).has(target.column)) continue;

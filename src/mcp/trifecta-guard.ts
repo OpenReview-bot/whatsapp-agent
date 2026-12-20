@@ -122,6 +122,8 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_group_invite_get': { tier: 'read' },
   'whatsapp_group_invite_revoke': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_group_invite_send': { tier: 'exfil' },
+  'whatsapp_group_join_policy_get': { tier: 'read' },
+  'whatsapp_group_join_policy_update': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_group_join_request_decide': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_group_join_requests': { tier: 'read' },
   'whatsapp_group_leave': { tier: 'mutate', gateWhenTainted: true },

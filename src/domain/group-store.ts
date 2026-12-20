@@ -206,7 +206,8 @@ const TABLE_SQL_V2 = `
 export type GroupAdminAction =
   | 'create' | 'participants_add' | 'participants_remove' | 'participants_promote' | 'participants_demote'
   | 'subject' | 'description' | 'picture' | 'settings' | 'leave'
-  | 'join_approve' | 'join_reject' | 'join_requests_refresh';
+  | 'join_approve' | 'join_reject' | 'join_requests_refresh'
+  | 'join_policy_update' | 'join_auto_approve' | 'join_auto_reject' | 'join_policy_eval';
 
 export interface GroupAdminAudit {
   id: number;
@@ -222,6 +223,7 @@ const ADMIN_ACTIONS: readonly GroupAdminAction[] = [
   'create', 'participants_add', 'participants_remove', 'participants_promote', 'participants_demote',
   'subject', 'description', 'picture', 'settings', 'leave',
   'join_approve', 'join_reject', 'join_requests_refresh',
+  'join_policy_update', 'join_auto_approve', 'join_auto_reject', 'join_policy_eval',
 ];
 
 // #501 slice 3: the durable join-request queue. One row per (group,
@@ -269,6 +271,8 @@ export interface GroupJoinRequestRecord {
   lastSeenAt: number;
   decidedAt?: number;
   decisionAction?: GroupJoinRequestAction;
+  /** #501 slice 4: who decided — the owner manually, or an auto-policy. */
+  decidedBy?: 'owner' | 'policy';
   lastError?: string;
   claimAction?: GroupJoinRequestAction;
   claimedAt?: number;
@@ -294,6 +298,7 @@ function decodeJoinRequest(row: unknown): GroupJoinRequestRecord {
   const method = joinRequestMethodValue(readNullableSqliteText(record, 'method'));
   const decidedAt = readNullableSqliteNumber(record, 'decided_at');
   const decisionAction = readNullableSqliteText(record, 'decision_action');
+  const decidedBy = readNullableSqliteText(record, 'decided_by');
   const lastError = readNullableSqliteText(record, 'last_error');
   const claimAction = readNullableSqliteText(record, 'claim_action');
   const claimedAt = readNullableSqliteNumber(record, 'claimed_at');
@@ -310,9 +315,78 @@ function decodeJoinRequest(row: unknown): GroupJoinRequestRecord {
     lastSeenAt: readSqliteNumber(record, 'last_seen_at'),
     ...(decidedAt !== null ? { decidedAt } : {}),
     ...(decisionAction === 'approve' || decisionAction === 'reject' ? { decisionAction } : {}),
+    ...(decidedBy === 'owner' || decidedBy === 'policy' ? { decidedBy } : {}),
     ...(lastError !== null ? { lastError } : {}),
     ...(claimAction === 'approve' || claimAction === 'reject' ? { claimAction } : {}),
     ...(claimedAt !== null ? { claimedAt } : {}),
+  };
+}
+
+// #501 slice 4: owner-configured join-request auto-policies. One row per
+// group; absence means the default policy (disabled). The revision bumps on
+// every save and rides the audit detail of every auto decision, so a
+// decision can always be traced to the exact policy that produced it.
+// group_join_requests gains decided_by so the hourly auto-decision budget
+// counts durable policy decisions, never audit rows that may prune.
+const TABLE_SQL_V4 = `
+  CREATE TABLE IF NOT EXISTS group_join_policies (
+    group_id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    auto_approve TEXT NOT NULL DEFAULT 'none',
+    auto_reject_denylist INTEGER NOT NULL DEFAULT 0,
+    approve_allowlist_json TEXT NOT NULL DEFAULT '[]',
+    reject_denylist_json TEXT NOT NULL DEFAULT '[]',
+    approve_methods_json TEXT NOT NULL DEFAULT '[]',
+    max_auto_decisions_per_hour INTEGER NOT NULL DEFAULT 20,
+    auto_approve_delay_ms INTEGER NOT NULL DEFAULT 0,
+    revision INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    updated_by TEXT
+  );
+  ALTER TABLE group_join_requests ADD COLUMN decided_by TEXT;
+`;
+
+export type GroupJoinAutoApprove = 'none' | 'allowlist' | 'all';
+
+export interface GroupJoinPolicyRecord {
+  groupId: string;
+  enabled: boolean;
+  autoApprove: GroupJoinAutoApprove;
+  autoRejectDenylist: boolean;
+  allowlist: string[];
+  denylist: string[];
+  approveMethods: GroupJoinRequestMethod[];
+  maxAutoDecisionsPerHour: number;
+  autoApproveDelayMs: number;
+  revision: number;
+  updatedAt: number;
+  updatedBy?: string;
+}
+
+export const MAX_POLICY_LIST_ENTRIES = 200;
+export const MAX_AUTO_DECISIONS_PER_HOUR = 120;
+export const MAX_AUTO_APPROVE_DELAY_MS = 24 * 60 * 60 * 1000;
+
+const AUTO_APPROVE_MODES: readonly GroupJoinAutoApprove[] = ['none', 'allowlist', 'all'];
+
+function decodePolicy(groupId: string, row: unknown): GroupJoinPolicyRecord {
+  const record = readSqliteRow(row);
+  const updatedBy = readNullableSqliteText(record, 'updated_by');
+  return {
+    groupId,
+    enabled: readSqliteNumber(record, 'enabled') === 1,
+    autoApprove: readChoice(record.auto_approve, AUTO_APPROVE_MODES, 'join auto-approve mode'),
+    autoRejectDenylist: readSqliteNumber(record, 'auto_reject_denylist') === 1,
+    allowlist: decodeTargets(readSqliteText(record, 'approve_allowlist_json')),
+    denylist: decodeTargets(readSqliteText(record, 'reject_denylist_json')),
+    approveMethods: decodeTargets(readSqliteText(record, 'approve_methods_json'))
+      .filter((entry): entry is GroupJoinRequestMethod =>
+        JOIN_REQUEST_METHOD_VALUES.some((candidate) => candidate === entry)),
+    maxAutoDecisionsPerHour: readSqliteNumber(record, 'max_auto_decisions_per_hour'),
+    autoApproveDelayMs: readSqliteNumber(record, 'auto_approve_delay_ms'),
+    revision: readSqliteNumber(record, 'revision'),
+    updatedAt: readSqliteNumber(record, 'updated_at'),
+    ...(updatedBy !== null ? { updatedBy } : {}),
   };
 }
 
@@ -333,6 +407,7 @@ export class GroupStore {
       { version: 1, name: 'baseline', up: () => { db.exec(TABLE_SQL); } },
       { version: 2, name: 'admin-actions', up: () => { db.exec(TABLE_SQL_V2); } },
       { version: 3, name: 'join-requests', up: () => { db.exec(TABLE_SQL_V3); } },
+      { version: 4, name: 'join-auto-policies', up: () => { db.exec(TABLE_SQL_V4); } },
     ]);
   }
 
@@ -584,7 +659,7 @@ export class GroupStore {
             UPDATE group_join_requests
             SET status = 'pending', source = 'poll', generation = generation + 1,
               method = ?, requested_at = ?, first_seen_at = ?, last_seen_at = ?,
-              decided_at = NULL, decision_action = NULL, last_error = NULL,
+              decided_at = NULL, decision_action = NULL, decided_by = NULL, last_error = NULL,
               claim_action = NULL, claim_generation = NULL, claimed_at = NULL
             WHERE group_id = ? AND participant_jid = ?
           `).run(entry.method ?? null, entry.requestedAt, now, now, groupId, entry.jid);
@@ -641,7 +716,7 @@ export class GroupStore {
             SET status = 'pending', source = 'event', generation = generation + 1,
               participant_lid = COALESCE(?, participant_lid), method = ?,
               requested_at = ?, first_seen_at = ?, last_seen_at = ?,
-              decided_at = NULL, decision_action = NULL, last_error = NULL,
+              decided_at = NULL, decision_action = NULL, decided_by = NULL, last_error = NULL,
               claim_action = NULL, claim_generation = NULL, claimed_at = NULL
             WHERE group_id = ? AND participant_jid = ?
           `).run(
@@ -745,17 +820,18 @@ export class GroupStore {
     jids: readonly string[],
     action: GroupJoinRequestAction,
     now: number,
+    decidedBy: 'owner' | 'policy' = 'owner',
   ): string[] {
     const status: GroupJoinRequestStatus = action === 'approve' ? 'approved' : 'rejected';
     const finalized: string[] = [];
     for (const jid of jids) {
       const updated = this.db.prepare(`
         UPDATE group_join_requests
-        SET status = ?, decided_at = ?, decision_action = ?, last_error = NULL,
+        SET status = ?, decided_at = ?, decision_action = ?, decided_by = ?, last_error = NULL,
           claim_action = NULL, claim_generation = NULL, claimed_at = NULL
         WHERE group_id = ? AND participant_jid = ? AND status = 'pending'
           AND claim_action = ? AND claim_generation = generation
-      `).run(status, now, action, groupId, jid, action);
+      `).run(status, now, action, decidedBy, groupId, jid, action);
       if (updated.changes === 1) finalized.push(jid);
     }
     if (finalized.length > 0) this.pruneResolvedJoinRequests(groupId);
@@ -772,6 +848,69 @@ export class GroupStore {
         WHERE group_id = ? AND participant_jid = ? AND status = 'pending'
       `).run(lastError?.slice(0, 60) ?? null, groupId, jid);
     }
+  }
+
+  // #501 slice 4: the per-group auto-policy. Absence is the default policy:
+  // disabled, no auto-approve, no denylist rejection — automation only ever
+  // starts from an explicit owner save.
+
+  getJoinPolicy(groupId: string): GroupJoinPolicyRecord {
+    const row = this.db.prepare(
+      'SELECT * FROM group_join_policies WHERE group_id = ?',
+    ).get(groupId);
+    if (row === null) {
+      return {
+        groupId,
+        enabled: false,
+        autoApprove: 'none',
+        autoRejectDenylist: false,
+        allowlist: [],
+        denylist: [],
+        approveMethods: [...JOIN_REQUEST_METHOD_VALUES],
+        maxAutoDecisionsPerHour: 20,
+        autoApproveDelayMs: 0,
+        revision: 0,
+        updatedAt: 0,
+      };
+    }
+    return decodePolicy(groupId, row);
+  }
+
+  /** Stores one validated policy; the revision always advances. */
+  saveJoinPolicy(policy: GroupJoinPolicyRecord, now: number, updatedBy: string): GroupJoinPolicyRecord {
+    this.db.prepare(`
+      INSERT INTO group_join_policies (
+        group_id, enabled, auto_approve, auto_reject_denylist,
+        approve_allowlist_json, reject_denylist_json, approve_methods_json,
+        max_auto_decisions_per_hour, auto_approve_delay_ms, revision, updated_at, updated_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(group_id) DO UPDATE SET
+        enabled = excluded.enabled, auto_approve = excluded.auto_approve,
+        auto_reject_denylist = excluded.auto_reject_denylist,
+        approve_allowlist_json = excluded.approve_allowlist_json,
+        reject_denylist_json = excluded.reject_denylist_json,
+        approve_methods_json = excluded.approve_methods_json,
+        max_auto_decisions_per_hour = excluded.max_auto_decisions_per_hour,
+        auto_approve_delay_ms = excluded.auto_approve_delay_ms,
+        revision = excluded.revision, updated_at = excluded.updated_at,
+        updated_by = excluded.updated_by
+    `).run(
+      policy.groupId, policy.enabled ? 1 : 0, policy.autoApprove,
+      policy.autoRejectDenylist ? 1 : 0,
+      JSON.stringify(policy.allowlist), JSON.stringify(policy.denylist),
+      JSON.stringify(policy.approveMethods),
+      policy.maxAutoDecisionsPerHour, policy.autoApproveDelayMs,
+      policy.revision + 1, now, updatedBy,
+    );
+    return this.getJoinPolicy(policy.groupId);
+  }
+
+  /** Durable policy decisions inside the window — the hourly budget's evidence. */
+  countAutoDecisions(groupId: string, sinceMs: number): number {
+    const row = readSqliteRow(this.db.prepare(
+      "SELECT COUNT(*) AS c FROM group_join_requests WHERE group_id = ? AND decided_by = 'policy' AND decided_at >= ?",
+    ).get(groupId, sinceMs));
+    return readSqliteNumber(row, 'c');
   }
 
   private pruneResolvedJoinRequests(groupId: string): void {

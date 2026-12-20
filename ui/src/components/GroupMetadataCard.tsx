@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ImagePlus, Link2, Lock, LogOut, Megaphone, ShieldCheck, Timer, UserCheck, UserMinus, UserPlus, Users } from 'lucide-react';
 import { api, ApiError, type GroupMutationResult } from '../api/client';
-import type { GroupAuditDto, GroupJoinRequestDto, GroupMetadataDto } from '../api/types';
+import type { GroupAuditDto, GroupJoinPolicyDto, GroupJoinRequestDto, GroupMetadataDto } from '../api/types';
 import { useLocale } from '../locale-context';
 import { confirmDialog } from './confirm';
 
@@ -40,6 +40,11 @@ function shortJid(jid: string): string {
   return jid.split('@')[0] ?? jid;
 }
 
+/** #501 slice 4: one JID per line (commas tolerated) in the policy list drafts. */
+function parsePolicyListDraft(draft: string): string[] {
+  return draft.split(/[\n,]/).map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+}
+
 export function GroupMetadataCard({ groupId }: { groupId: string }) {
   const { tr, language } = useLocale();
   // Keyed by groupId: a result for another group renders as loading, so the
@@ -53,13 +58,38 @@ export function GroupMetadataCard({ groupId }: { groupId: string }) {
   const [audit, setAudit] = useState<GroupAuditDto[]>([]);
   // #501 slice 3: pending join requests; null until the first queue load.
   const [joinRequests, setJoinRequests] = useState<GroupJoinRequestDto[] | null>(null);
+  // #501 slice 4: the auto-policy draft; null until the first policy load.
+  const [policy, setPolicy] = useState<GroupJoinPolicyDto | null>(null);
+  const [allowlistDraft, setAllowlistDraft] = useState('');
+  const [denylistDraft, setDenylistDraft] = useState('');
+  const [delayMinutesDraft, setDelayMinutesDraft] = useState('0');
+  const [maxPerHourDraft, setMaxPerHourDraft] = useState('20');
 
   const loadJoinRequests = useCallback(async (refresh: boolean) => {
     try {
       const queue = await api.getGroupJoinRequests(groupId, refresh);
       setJoinRequests(queue.requests);
+      if (refresh && (queue.autoApproved > 0 || queue.autoRejected > 0)) {
+        setNote(tr(
+          `السياسة قررت تلقائيًا: ${queue.autoApproved} موافقة، ${queue.autoRejected} رفض.`,
+          `Policy auto-decided: ${queue.autoApproved} approved, ${queue.autoRejected} rejected.`,
+        ));
+      }
     } catch {
       setJoinRequests((current) => current ?? []);
+    }
+  }, [groupId, tr]);
+
+  const loadJoinPolicy = useCallback(async () => {
+    try {
+      const { policy: loaded } = await api.getGroupJoinPolicy(groupId);
+      setPolicy(loaded);
+      setAllowlistDraft(loaded.allowlist.join('\n'));
+      setDenylistDraft(loaded.denylist.join('\n'));
+      setDelayMinutesDraft(String(Math.round(loaded.autoApproveDelayMs / 60000)));
+      setMaxPerHourDraft(String(loaded.maxAutoDecisionsPerHour));
+    } catch {
+      setPolicy((current) => current);
     }
   }, [groupId]);
 
@@ -73,6 +103,7 @@ export function GroupMetadataCard({ groupId }: { groupId: string }) {
       setAudit(auditResult.audit);
       if (group.selfRole === 'admin' || group.selfRole === 'superadmin') {
         await loadJoinRequests(false);
+        await loadJoinPolicy();
       }
     } catch (error) {
       if (signal?.aborted) return;
@@ -81,7 +112,7 @@ export function GroupMetadataCard({ groupId }: { groupId: string }) {
         state: error instanceof ApiError && error.status === 501 ? { kind: 'unavailable' } : { kind: 'error' },
       });
     }
-  }, [groupId, loadJoinRequests]);
+  }, [groupId, loadJoinRequests, loadJoinPolicy]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -95,6 +126,7 @@ export function GroupMetadataCard({ groupId }: { groupId: string }) {
         setAudit(auditResult.audit);
         if (group.selfRole === 'admin' || group.selfRole === 'superadmin') {
           await loadJoinRequests(false);
+          await loadJoinPolicy();
         }
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -106,7 +138,7 @@ export function GroupMetadataCard({ groupId }: { groupId: string }) {
     };
     void loadGroup();
     return () => controller.abort();
-  }, [groupId, loadJoinRequests]);
+  }, [groupId, loadJoinRequests, loadJoinPolicy]);
 
   const state: CardState | null = result?.groupId === groupId ? result.state : null;
 
@@ -163,6 +195,42 @@ export function GroupMetadataCard({ groupId }: { groupId: string }) {
           ? tr('تمت الموافقة على الطلب.', 'Join request approved.')
           : tr('تم رفض الطلب.', 'Join request rejected.'));
       if (action === 'approve' && failed.length === 0) await load();
+      const auditResult = await api.getGroupAudit(groupId, 5).catch(() => ({ audit: [] as GroupAuditDto[] }));
+      setAudit(auditResult.audit);
+    } catch (error) {
+      setNote(error instanceof ApiError ? error.message : tr('حصلت مشكلة، جرّب تاني.', 'Something went wrong, try again.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // #501 slice 4: save the auto-policy draft; the server validates
+  // fail-closed and evaluates the pending queue under the new policy.
+  const saveJoinPolicy = async () => {
+    if (!policy) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const saved = await api.updateGroupJoinPolicy(groupId, {
+        enabled: policy.enabled,
+        autoApprove: policy.autoApprove,
+        autoRejectDenylist: policy.autoRejectDenylist,
+        allowlist: parsePolicyListDraft(allowlistDraft),
+        denylist: parsePolicyListDraft(denylistDraft),
+        approveMethods: policy.approveMethods,
+        maxAutoDecisionsPerHour: Number(maxPerHourDraft),
+        autoApproveDelayMs: Number(delayMinutesDraft) * 60000,
+      });
+      setPolicy(saved.policy);
+      setAllowlistDraft(saved.policy.allowlist.join('\n'));
+      setDenylistDraft(saved.policy.denylist.join('\n'));
+      setDelayMinutesDraft(String(Math.round(saved.policy.autoApproveDelayMs / 60000)));
+      setMaxPerHourDraft(String(saved.policy.maxAutoDecisionsPerHour));
+      await loadJoinRequests(false);
+      setNote(tr(
+        `اتحفظت السياسة (نسخة ${saved.policy.revision}) واتقرر تلقائيًا: ${saved.autoApproved} موافقة، ${saved.autoRejected} رفض.`,
+        `Policy saved (revision ${saved.policy.revision}); auto-decided: ${saved.autoApproved} approved, ${saved.autoRejected} rejected.`,
+      ));
       const auditResult = await api.getGroupAudit(groupId, 5).catch(() => ({ audit: [] as GroupAuditDto[] }));
       setAudit(auditResult.audit);
     } catch (error) {
@@ -384,6 +452,116 @@ export function GroupMetadataCard({ groupId }: { groupId: string }) {
                   </li>
                 ))}
               </ul>
+              {policy && (
+                <fieldset className="wa-group-join-policy">
+                  <legend>
+                    {tr(`سياسة القرار التلقائي (نسخة ${policy.revision})`, `Auto-decision policy (revision ${policy.revision})`)}
+                  </legend>
+                  <div className="wa-group-action-row">
+                    <button
+                      type="button"
+                      className={`wa-group-toggle${policy.enabled ? ' is-on' : ''}`}
+                      aria-pressed={policy.enabled}
+                      disabled={busy}
+                      onClick={() => setPolicy({ ...policy, enabled: !policy.enabled })}
+                    >
+                      {tr('تفعيل السياسة', 'Policy enabled')}
+                    </button>
+                    <label className="wa-group-ephemeral">
+                      <span>{tr('موافقة تلقائية', 'Auto-approve')}</span>
+                      <select
+                        value={policy.autoApprove}
+                        disabled={busy}
+                        onChange={(event) => setPolicy({
+                          ...policy,
+                          autoApprove: event.target.value === 'all' ? 'all'
+                            : event.target.value === 'allowlist' ? 'allowlist' : 'none',
+                        })}
+                      >
+                        <option value="none">{tr('مقفولة', 'Off')}</option>
+                        <option value="allowlist">{tr('قائمة السماح بس', 'Allowlist only')}</option>
+                        <option value="all">{tr('الكل (مع الحراس)', 'Everyone (guarded)')}</option>
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      className={`wa-group-toggle${policy.autoRejectDenylist ? ' is-on' : ''}`}
+                      aria-pressed={policy.autoRejectDenylist}
+                      disabled={busy}
+                      onClick={() => setPolicy({ ...policy, autoRejectDenylist: !policy.autoRejectDenylist })}
+                    >
+                      {tr('رفض قائمة الحظر', 'Reject denylist')}
+                    </button>
+                  </div>
+                  <fieldset className="wa-group-action-row">
+                    <legend className="sr-only">{tr('طرق طلب مسموحة للموافقة', 'Request methods eligible for auto-approve')}</legend>
+                    {([
+                      ['invite_link', tr('رابط دعوة', 'Invite link')],
+                      ['non_admin_add', tr('إضافة عضو', 'Member add')],
+                      ['linked_group_join', tr('مجموعة مرتبطة', 'Linked group')],
+                    ] as const).map(([method, label]) => (
+                      <button
+                        key={method}
+                        type="button"
+                        className={`wa-group-toggle${policy.approveMethods.includes(method) ? ' is-on' : ''}`}
+                        aria-pressed={policy.approveMethods.includes(method)}
+                        disabled={busy}
+                        onClick={() => setPolicy({
+                          ...policy,
+                          approveMethods: policy.approveMethods.includes(method)
+                            ? policy.approveMethods.filter((entry) => entry !== method)
+                            : [...policy.approveMethods, method],
+                        })}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </fieldset>
+                  <label className="wa-group-action-row">
+                    <span>{tr('قائمة السماح (JID في كل سطر)', 'Allowlist (one JID per line)')}</span>
+                    <textarea
+                      value={allowlistDraft}
+                      rows={3}
+                      disabled={busy}
+                      onChange={(event) => setAllowlistDraft(event.target.value)}
+                    />
+                  </label>
+                  <label className="wa-group-action-row">
+                    <span>{tr('قائمة الحظر (JID في كل سطر)', 'Denylist (one JID per line)')}</span>
+                    <textarea
+                      value={denylistDraft}
+                      rows={3}
+                      disabled={busy}
+                      onChange={(event) => setDenylistDraft(event.target.value)}
+                    />
+                  </label>
+                  <div className="wa-group-action-row">
+                    <label className="wa-group-ephemeral">
+                      <span>{tr('أقصى قرارات/ساعة', 'Max decisions/hour')}</span>
+                      <input
+                        type="number" min={1} max={120} value={maxPerHourDraft} disabled={busy}
+                        onChange={(event) => setMaxPerHourDraft(event.target.value)}
+                      />
+                    </label>
+                    <label className="wa-group-ephemeral">
+                      <span>{tr('تأخير الموافقة (دقائق)', 'Approval delay (minutes)')}</span>
+                      <input
+                        type="number" min={0} max={1440} value={delayMinutesDraft} disabled={busy}
+                        onChange={(event) => setDelayMinutesDraft(event.target.value)}
+                      />
+                    </label>
+                    <button type="button" disabled={busy} onClick={() => void saveJoinPolicy()}>
+                      {tr('حفظ السياسة', 'Save policy')}
+                    </button>
+                  </div>
+                  <p className="wa-group-card-note">
+                    {tr(
+                      'اللي انسحب من رسايل الرقم ده عمره ما بيتم الموافقة عليه تلقائيًا، وقائمة الحظر بتترفض قبل أي موافقة.',
+                      'Opted-out requesters are never auto-approved, and the denylist is rejected before any approval.',
+                    )}
+                  </p>
+                </fieldset>
+              )}
             </div>
           )}
 

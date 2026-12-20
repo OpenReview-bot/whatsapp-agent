@@ -100,8 +100,14 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // generations, and decision claims survive the cutover.
   table('main', 'group_join_requests',
     ['group_id','participant_jid','participant_lid','method','status','source','generation',
-      'requested_at','first_seen_at','last_seen_at','decided_at','decision_action','last_error',
-      'claim_action','claim_generation','claimed_at'], ['group_id','participant_jid'], true)
+      'requested_at','first_seen_at','last_seen_at','decided_at','decision_action','decided_by','last_error',
+      'claim_action','claim_generation','claimed_at'], ['group_id','participant_jid'], true),
+  // #501 slice 4: auto-policies migrate too, so an enabled policy (and its
+  // revision) keeps governing the queue after the cutover.
+  table('main', 'group_join_policies',
+    ['group_id','enabled','auto_approve','auto_reject_denylist','approve_allowlist_json',
+      'reject_denylist_json','approve_methods_json','max_auto_decisions_per_hour',
+      'auto_approve_delay_ms','revision','updated_at','updated_by'], ['group_id'], true)
 ];
 
 export interface ImportManifest {
@@ -176,7 +182,8 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   group_invite_audit: ['id','created_at'],
   group_admin_audit: ['id','created_at'],
   group_action_approvals: ['created_at','expires_at','consumed_at'],
-  group_join_requests: ['generation','requested_at','first_seen_at','last_seen_at','decided_at','claim_generation','claimed_at']
+  group_join_requests: ['generation','requested_at','first_seen_at','last_seen_at','decided_at','claim_generation','claimed_at'],
+  group_join_policies: ['enabled','auto_reject_denylist','max_auto_decisions_per_hour','auto_approve_delay_ms','revision','updated_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -218,6 +225,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if ((spec.table === 'group_metadata' || spec.table === 'group_invite_audit') && existing.size === 0 && isPreGroupAdminSource(db)) return;
   if ((spec.table === 'group_admin_audit' || spec.table === 'group_action_approvals') && existing.size === 0 && isPreGroupAdminActionsSource(db)) return;
   if (spec.table === 'group_join_requests' && existing.size === 0 && isPreGroupJoinRequestsSource(db)) return;
+  if (spec.table === 'group_join_policies' && existing.size === 0 && isPreGroupJoinPoliciesSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -303,6 +311,14 @@ function isPreGroupJoinRequestsSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'groups.admin' AND version >= 3").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+function isPreGroupJoinPoliciesSource(db: Database): boolean {
+  // A slice-1/2/3 source recorded groups.admin below v4 but never opened the
+  // slice-4 policy table; a recorded v4 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'groups.admin' AND version >= 4").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -327,6 +343,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if ((expected === 'group_metadata' || expected === 'group_invite_audit') && !found.has(expected) && isPreGroupAdminSource(db)) continue;
     if ((expected === 'group_admin_audit' || expected === 'group_action_approvals') && !found.has(expected) && isPreGroupAdminActionsSource(db)) continue;
     if (expected === 'group_join_requests' && !found.has(expected) && isPreGroupJoinRequestsSource(db)) continue;
+    if (expected === 'group_join_policies' && !found.has(expected) && isPreGroupJoinPoliciesSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

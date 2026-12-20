@@ -350,29 +350,39 @@ export const EVENT_CATALOG = [
   },
   {
     name: 'group.join_request_approved', version: 1, sources: ['baileys'],
-    description: 'Pending join requests were approved through the group-admin queue. Counts only — requester JIDs are never event data.',
+    description: 'Pending join requests were approved through the group-admin queue, manually by the owner or by an owner-configured auto-policy (actor policy). Counts only — requester JIDs are never event data.',
     fields: [
       chat,
       { name: 'requested', type: 'number', required: true },
       { name: 'succeeded', type: 'number', required: true },
       { name: 'failed', type: 'number', required: true },
       { name: 'pendingCount', type: 'number' },
-      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external', 'policy'] },
     ],
     sample: { chatId: '120363000000000001@g.us', requested: 2, succeeded: 2, failed: 0, pendingCount: 1, actor: 'owner' },
   },
   {
     name: 'group.join_request_rejected', version: 1, sources: ['baileys'],
-    description: 'Pending join requests were rejected through the group-admin queue. Counts only — requester JIDs are never event data.',
+    description: 'Pending join requests were rejected through the group-admin queue, manually by the owner or by an owner-configured auto-policy (actor policy). Counts only — requester JIDs are never event data.',
     fields: [
       chat,
       { name: 'requested', type: 'number', required: true },
       { name: 'succeeded', type: 'number', required: true },
       { name: 'failed', type: 'number', required: true },
       { name: 'pendingCount', type: 'number' },
-      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external', 'policy'] },
     ],
     sample: { chatId: '120363000000000001@g.us', requested: 1, succeeded: 1, failed: 0, pendingCount: 0, actor: 'owner' },
+  },
+  {
+    name: 'group.join_policy_changed', version: 1, sources: ['baileys'],
+    description: 'A group join-request auto-policy was saved by the owner. Changed field names and the new policy revision only — allowlist and denylist JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'changedFields', type: 'array', required: true },
+      { name: 'revision', type: 'number', required: true },
+    ],
+    sample: { chatId: '120363000000000001@g.us', changedFields: ['enabled', 'allowlist'], revision: 3 },
   },
   {
     name: 'deal.at_risk', version: 1, sources: ['crm'],
@@ -1017,7 +1027,7 @@ export interface GroupJoinRequestDecidedLike {
   succeeded: number;
   failed: number;
   pendingCount?: number;
-  actor?: 'owner' | 'external';
+  actor?: 'owner' | 'external' | 'policy';
 }
 
 /** #501 slice 3: decisions announce counts only, like participant mutations. */
@@ -1031,6 +1041,24 @@ export function mapGroupJoinRequestDecided(input: GroupJoinRequestDecidedLike): 
       failed: input.failed,
       ...(input.pendingCount !== undefined ? { pendingCount: input.pendingCount } : {}),
       actor: input.actor ?? 'owner',
+    },
+  };
+}
+
+export interface GroupJoinPolicyChangedLike {
+  groupId: string;
+  changedFields: string[];
+  revision: number;
+}
+
+/** #501 slice 4: policy saves announce field names + revision only — list JIDs stay in the policy store. */
+export function mapGroupJoinPolicyChanged(input: GroupJoinPolicyChangedLike): CatalogEmission {
+  return {
+    event: 'group.join_policy_changed',
+    data: {
+      chatId: input.groupId,
+      changedFields: input.changedFields,
+      revision: input.revision,
     },
   };
 }
