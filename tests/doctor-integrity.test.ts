@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { runDoctor, verifyBaileysPatch, type DoctorProbes } from '../src/doctor';
+import { runDoctor, verifyBaileysPatch, verifyOfflineDrain, type DoctorProbes } from '../src/doctor';
 import { MemoryStore } from '../src/domain/memory-store';
 
 function baseProbes(overrides: Partial<DoctorProbes> = {}): DoctorProbes {
@@ -55,6 +55,22 @@ describe('WA-011 doctor verification integrity', () => {
     expect(verifyBaileysPatch(unpatched)).toBe(false);
     expect(verifyBaileysPatch(halfPatched)).toBe(false);
     expect(verifyBaileysPatch(fullyPatched)).toBe(true);
+  });
+
+  it('verifyOfflineDrain requires the full upstream drain loop, not a one-shot batch (FL-057)', () => {
+    const loop = [
+      'let offlineCatchUpActive = false;',
+      'const handleFrame = (frame) => { noteOfflineStanza(frame); };',
+      'const requestOfflineBatch = async () => {};',
+      "ws.on('CB:ib,,offline_preview', async () => { offlineCatchUpActive = true; });",
+      "ws.on('CB:ib,,offline', () => { offlineCatchUpActive = false; });"
+    ].join('\n');
+    const oneShot = "content: [{ tag: 'offline_batch', attrs: { count: '100' } }]";
+    const legacyPatched = "content: [{ tag: 'offline_batch', attrs: { count: String(Math.max(100, Number(getBinaryNodeChild(node, 'offline_preview')?.attrs?.count) || 100)) } }]";
+    expect(verifyOfflineDrain(loop)).toBe(true);
+    expect(verifyOfflineDrain(oneShot)).toBe(false);
+    expect(verifyOfflineDrain(legacyPatched)).toBe(true);
+    expect(verifyOfflineDrain('')).toBe(false);
   });
 
   it('MemoryStore exposes a real write-commit probe', () => {

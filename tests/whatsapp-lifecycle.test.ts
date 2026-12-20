@@ -680,6 +680,18 @@ function makeFixture(version: string, validator: string): string {
   writeFileSync(join(dir, 'node_modules', '@whiskeysockets', 'baileys', 'package.json'),
     JSON.stringify({ name: '@whiskeysockets/baileys', version }));
   writeFileSync(join(libDir, 'validate-connection.js'), validator);
+  // 7.2.x Socket/socket.js shape: the FL-057 drain guard in patch-baileys.mjs
+  // requires the upstream batch loop (or the legacy dynamic-count patch).
+  const socketDir = join(dir, 'node_modules', '@whiskeysockets', 'baileys', 'lib', 'Socket');
+  mkdirSync(socketDir, { recursive: true });
+  writeFileSync(join(socketDir, 'socket.js'), [
+    'let offlineCatchUpActive = false;',
+    'const handleFrame = (frame) => { noteOfflineStanza(frame); };',
+    'const requestOfflineBatch = async () => {};',
+    "ws.on('CB:ib,,offline_preview', async () => { offlineCatchUpActive = true; });",
+    "ws.on('CB:ib,,offline', () => { offlineCatchUpActive = false; });",
+    ''
+  ].join('\n'));
   return dir;
 }
 
@@ -701,7 +713,7 @@ describe('WA-014 patch-baileys compatibility guard', () => {
   }
 
   it('is idempotent across two runs on a supported version', async () => {
-    const dir = makeFixture('7.0.0-rc14', UNPATCHED);
+    const dir = makeFixture('7.2.4', UNPATCHED);
     const first = await runPatch(dir);
     expect(first.code).toBe(0);
     const second = await runPatch(dir);
@@ -719,7 +731,7 @@ describe('WA-014 patch-baileys compatibility guard', () => {
   });
 
   it('fails loudly when the patch target is missing', async () => {
-    const dir = makeFixture('7.0.0-rc14', 'const x = { unrelated: true };');
+    const dir = makeFixture('7.2.4', 'const x = { unrelated: true };');
     const result = await runPatch(dir);
     expect(result.code).not.toBe(0);
   });
