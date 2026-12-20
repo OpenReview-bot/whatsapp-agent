@@ -107,7 +107,7 @@ interface MirrorAttachment {
 type MirrorInstruction =
   | { kind: 'message'; direction: 'incoming' | 'outgoing'; text: string; waMessageId?: string; attachment?: MirrorAttachment; template?: boolean }
   | { kind: 'reaction'; direction: 'incoming' | 'outgoing'; emoji: string; removed?: boolean; waMessageId?: string; targetWaMessageId?: string; senderName?: string }
-  | { kind: 'location'; direction: 'outgoing'; waMessageId?: string; latitude?: number; longitude?: number; name?: string; address?: string; hasName?: boolean; hasAddress?: boolean }
+  | { kind: 'location'; direction: 'incoming' | 'outgoing'; waMessageId?: string; latitude?: number; longitude?: number; name?: string; address?: string; hasName?: boolean; hasAddress?: boolean; text?: string; invalid?: boolean; senderName?: string }
   | { kind: 'status'; status: 'open' | 'resolved' | 'pending' }
   | { kind: 'labels' }
   | { kind: 'assignment'; assignee: string | null }
@@ -269,6 +269,38 @@ export class ChatwootBridge {
     }, now);
   }
 
+  /**
+   * #504 inbound pins: stage a customer's validated location payload at
+   * ingest, before the message.received emission — the inbound twin of
+   * stageOutboundLocation. Coordinates never ride the catalog (it
+   * carries only the hasLocation fact), so the exact payload enqueues
+   * here and the catalog fallback dedupes on the shared key. Invalid
+   * coordinates never stage: the fallback mirrors an honest note.
+   */
+  stageInboundLocation(
+    input: { chatId: string; waMessageId: string; location: LocationPayload; senderName?: string },
+    now = Date.now(),
+  ): boolean {
+    const settings = this.settings();
+    if (!settings.enabled || !settings.mediaMirror || !this.settingsComplete(settings)) return false;
+    const chatKind = chatwootChatKind(input.chatId);
+    if (!chatKind || !chatwootKindEnabled(settings, chatKind)) return false;
+    const validated = validateLocationPayload(input.location);
+    if (!validated.ok) return false;
+    const location = validated.value;
+    return this.deps.store.enqueueOutbox({
+      idempotencyKey: stableKey(['location.received', input.chatId, input.waMessageId]),
+      event: 'message.received', chatId: input.chatId,
+      payload: {
+        kind: 'location', direction: 'incoming', waMessageId: input.waMessageId,
+        latitude: location.latitude, longitude: location.longitude,
+        ...(location.name ? { name: location.name } : {}),
+        ...(location.address ? { address: location.address } : {}),
+        ...(input.senderName ? { senderName: input.senderName } : {}),
+      } satisfies MirrorInstruction,
+    }, now);
+  }
+
   private stageMediaBytes(
     input: { chatId: string; waMessageId: string; kind: string; mimeType: string; fileName: string; bytes: Uint8Array },
     now: number,
@@ -312,6 +344,25 @@ export class ChatwootBridge {
         if (chatKind === 'group') {
           const senderName = str(data.senderName) ?? str(data.senderId)?.replace(/@.*$/, '') ?? 'Participant';
           content = `[${senderName.slice(0, 80)}] ${content}`;
+        }
+        // #504 inbound pins: a location message mirrors through the
+        // location instruction, never as a bare summary beside it. The
+        // staged payload (coordinates) wins on the shared key; this
+        // fallback carries the summary text and the validity fact —
+        // hasLocation absent means the pin's coordinates failed
+        // validation at ingest and the mirror must say so honestly.
+        if (messageType === 'location') {
+          store.enqueueOutbox({
+            idempotencyKey: stableKey(['location.received', chatId, messageId ?? hashText(`${envelope.occurredAt}:${content}`)]),
+            event: envelope.event, chatId,
+            payload: {
+              kind: 'location', direction: 'incoming', text: content,
+              ...(messageId ? { waMessageId: messageId } : {}),
+              ...(data.hasLocation === true ? {} : { invalid: true }),
+              ...(str(data.senderName) ? { senderName: str(data.senderName) } : {}),
+            } satisfies MirrorInstruction,
+          }, now);
+          return;
         }
         const key = stableKey(['message.received', chatId, messageId ?? hashText(`${envelope.occurredAt}:${content}`)]);
         const mediaKind = str(data.mediaKind);
@@ -697,30 +748,53 @@ export class ChatwootBridge {
     }
 
     if (kind === 'location') {
-      // #504 remainder: an outbound pin mirrors as an outgoing message
-      // carrying the staged coordinates and a maps link agents can open.
-      // The catalog-only fallback (no staged payload) says a pin was
-      // sent without inventing coordinates it never received.
+      // #504: a pin mirrors as a message carrying the staged
+      // coordinates and a maps link agents can open — outgoing for our
+      // sends, incoming for a customer's pin. The catalog-only fallback
+      // (no staged payload) never invents coordinates: outbound it
+      // says a pin was sent, inbound it mirrors the summary text, and
+      // an inbound pin whose coordinates failed validation mirrors an
+      // honest note instead of silence.
+      const incoming = payload.direction === 'incoming';
+      if (incoming && (mapping.lastStatus === 'resolved' || mapping.snoozeUntil !== undefined)) {
+        const reopened = await client.toggleStatus(conversationId, 'open');
+        if (!reopened.ok) return this.settleFailure(delivery, reopened, now, random);
+        mapping = store.upsertMapping(delivery.chatId, { lastStatus: 'open', statusOrigin: 'whatsapp', snoozeUntil: null }, now);
+      }
       const latitude = typeof payload.latitude === 'number' && Number.isFinite(payload.latitude) ? payload.latitude : undefined;
       const longitude = typeof payload.longitude === 'number' && Number.isFinite(payload.longitude) ? payload.longitude : undefined;
       const name = str(payload.name);
       const address = str(payload.address);
-      const content = latitude !== undefined && longitude !== undefined
+      const invalid = incoming && payload.invalid === true;
+      const groupPrefix = incoming && chatwootChatKind(delivery.chatId) === 'group'
+        ? `[${(str(payload.senderName) ?? 'Participant').slice(0, 80)}] `
+        : '';
+      const pinLines = latitude !== undefined && longitude !== undefined
         ? [
           name ? `Location: ${name}` : 'Location pin',
           ...(address ? [address] : []),
           `Coordinates: ${latitude}, ${longitude}`,
           `https://maps.google.com/?q=${latitude},${longitude}`,
         ].join('\n')
-        : `Location pin sent on WhatsApp${payload.hasName === true || payload.hasAddress === true ? ' (name/address attached on WhatsApp)' : ''}.`;
+        : undefined;
+      const content = pinLines !== undefined
+        ? `${groupPrefix}${pinLines}`
+        : invalid
+          ? `${groupPrefix}📍 Location pin shared on WhatsApp, but its coordinates could not be validated.`
+          : incoming
+            ? (str(payload.text) ?? `${groupPrefix}📍 Location pin shared on WhatsApp.`)
+            : `Location pin sent on WhatsApp${payload.hasName === true || payload.hasAddress === true ? ' (name/address attached on WhatsApp)' : ''}.`;
       const locationWaId = str(payload.waMessageId);
       const created = await client.createMessage(conversationId, {
-        content, messageType: 'outgoing', sourceId: locationWaId,
+        content, messageType: incoming ? 'incoming' : 'outgoing', sourceId: locationWaId,
       });
       if (!created.ok) return this.settleFailure(delivery, created, now, random);
       if (locationWaId) store.recordMessageMapping(locationWaId, created.data.id, delivery.chatId, 'mirror', now);
-      if (created.data.senderId !== undefined) store.setBotSenderId(created.data.senderId, now);
-      store.recordAudit({ chatId: delivery.chatId, kind: 'location', origin: 'whatsapp', detail: 'mirrored:location' }, now);
+      if (!incoming && created.data.senderId !== undefined) store.setBotSenderId(created.data.senderId, now);
+      store.recordAudit({
+        chatId: delivery.chatId, kind: 'location', origin: 'whatsapp',
+        detail: invalid ? 'blocked:invalid_location' : incoming ? 'mirrored:inbound_location' : 'mirrored:location',
+      }, now);
       store.settleDelivered(delivery.id, token, now);
       store.markSynced(now);
       return 'delivered';

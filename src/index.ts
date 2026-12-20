@@ -1120,6 +1120,15 @@ export async function createFableWhatsAppAgent(options: {
         // #504: stage captured media bytes for the Chatwoot mirror before
         // the catalog emission enqueues its instruction (bytes never ride
         // the catalog itself — only the descriptor does).
+        // #504 inbound pins: stage the validated payload before the
+        // emission, same order as media bytes — coordinates never ride
+        // the catalog, only the hasLocation fact does.
+        if (msg.location) {
+          chatwootBridge.stageInboundLocation({
+            chatId: msg.chatId, waMessageId: msg.id, location: msg.location,
+            ...(msg.senderName ? { senderName: msg.senderName } : {}),
+          });
+        }
         const mediaKind = msg.mediaKind ?? (msg.type && msg.type !== 'text' ? msg.type : undefined);
         if (mediaKind && msg.mediaBuffer && msg.mediaBuffer.byteLength > 0) {
           chatwootBridge.stageInboundMedia({
@@ -1139,6 +1148,7 @@ export async function createFableWhatsAppAgent(options: {
             // #504 final: group mirrors attribute messages to their sender.
             ...(msg.sender && msg.sender !== msg.chatId ? { senderId: msg.sender } : {}),
             ...(msg.senderName ? { senderName: msg.senderName } : {}),
+            ...(msg.location ? { hasLocation: true } : {}),
           },
         }, catalogSource);
         if (wasNewContact) {

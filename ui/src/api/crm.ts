@@ -537,6 +537,8 @@ export interface ChatwootSyncDto {
   reactionsMirrored: number;
   reactionRemovalsMirrored: number;
   locationsMirrored: number;
+  inboundLocationsMirrored: number;
+  inboundLocationsBlocked: number;
   templatesMirrored: number;
   snoozesExpired: number;
 }

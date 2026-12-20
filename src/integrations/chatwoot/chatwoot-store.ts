@@ -67,6 +67,9 @@ export interface ChatwootSyncCounts {
   /** #504 remainder counters. */
   reactionRemovalsMirrored: number;
   locationsMirrored: number;
+  /** #504 inbound-pin counters: customer pins mirrored / held for invalid coordinates. */
+  inboundLocationsMirrored: number;
+  inboundLocationsBlocked: number;
   templatesMirrored: number;
   snoozesExpired: number;
 }
@@ -645,13 +648,14 @@ export class ChatwootStore {
 
   syncCounts(): ChatwootSyncCounts {
     const rows = this.db
-      .query<{ kind: string; detail: string; n: number }, [string]>(
-        'SELECT kind, detail, COUNT(*) AS n FROM chatwoot_sync_audit WHERE brand_id = ? GROUP BY kind, detail',
+      .query<{ kind: string; detail: string; origin: string; n: number }, [string]>(
+        'SELECT kind, detail, origin, COUNT(*) AS n FROM chatwoot_sync_audit WHERE brand_id = ? GROUP BY kind, detail, origin',
       )
       .all(this.brandId);
     const counts: ChatwootSyncCounts = {
       labelsSynced: 0, assignmentsSynced: 0, statusSynced: 0, mediaMirrored: 0, mediaFailed: 0, unmappedAssignments: 0,
-      reactionsMirrored: 0, reactionRemovalsMirrored: 0, locationsMirrored: 0, templatesMirrored: 0, snoozesExpired: 0,
+      reactionsMirrored: 0, reactionRemovalsMirrored: 0, locationsMirrored: 0,
+      inboundLocationsMirrored: 0, inboundLocationsBlocked: 0, templatesMirrored: 0, snoozesExpired: 0,
     };
     for (const row of rows) {
       if (row.kind === 'labels' && row.detail.startsWith('applied')) counts.labelsSynced += row.n;
@@ -662,7 +666,9 @@ export class ChatwootStore {
       else if (row.kind === 'media' && (row.detail.startsWith('failed') || row.detail.startsWith('unavailable') || row.detail.startsWith('unsupported') || row.detail.startsWith('blocked'))) counts.mediaFailed += row.n;
       else if (row.kind === 'reaction' && row.detail === 'mirrored:reaction_removed') counts.reactionRemovalsMirrored += row.n;
       else if (row.kind === 'reaction' && row.detail.startsWith('mirrored')) counts.reactionsMirrored += row.n;
-      else if (row.kind === 'location' && row.detail.startsWith('mirrored')) counts.locationsMirrored += row.n;
+      else if (row.kind === 'location' && row.detail === 'mirrored:inbound_location') counts.inboundLocationsMirrored += row.n;
+      else if (row.kind === 'location' && row.origin === 'whatsapp' && row.detail === 'blocked:invalid_location') counts.inboundLocationsBlocked += row.n;
+      else if (row.kind === 'location' && row.detail === 'mirrored:location') counts.locationsMirrored += row.n;
       else if (row.kind === 'template' && row.detail.startsWith('mirrored')) counts.templatesMirrored += row.n;
       else if (row.kind === 'snooze' && row.detail === 'snooze_expired') counts.snoozesExpired += row.n;
     }
