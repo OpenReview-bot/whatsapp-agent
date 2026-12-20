@@ -1,0 +1,70 @@
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createServer } from 'vite';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const vite = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom' });
+after(() => vite.close());
+const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
+const { AgendaWeekGrid } = await vite.ssrLoadModule('/src/components/AgendaPage.tsx');
+const render = (language, props) => renderToStaticMarkup(
+  React.createElement(LocaleProvider, { initial: language }, React.createElement(AgendaWeekGrid, props)));
+
+// Monday 2026-12-21, schedule timezone UTC.
+const SLOT = Date.parse('2026-12-21T09:00:00Z');
+const baseProps = {
+  weekStartKey: '2026-12-21',
+  timeZone: 'UTC',
+  slots: [
+    { startMs: SLOT, endMs: SLOT + 30 * 60_000, providerId: 'p1', timeZone: 'UTC' },
+    { startMs: SLOT + 60 * 60_000, endMs: SLOT + 90 * 60_000, providerId: 'p1', timeZone: 'UTC' },
+  ],
+  appointments: [{
+    id: 'appt-1', brandId: 'b1', providerId: 'p1', serviceId: 'consult',
+    contactId: '201234567890@s.whatsapp.net', startMs: SLOT + 120 * 60_000,
+    endMs: SLOT + 150 * 60_000, status: 'confirmed', syncState: 'synced',
+    externalEventId: 'wa123', syncAttempts: 0, outcomeAtMs: null,
+  }],
+  slotsStatus: 'ok',
+  calendarState: 'verified',
+};
+
+await test('#461 agenda week grid renders slots and draggable appointment chips', () => {
+  const html = render('en', baseProps);
+  assert.match(html, /wa-agenda-grid/);
+  assert.match(html, /09:00/);
+  assert.match(html, /wa-agenda-chip is-confirmed/);
+  assert.match(html, /draggable="true"/);
+  assert.match(html, /201234567890/);
+  assert.match(html, /verified against the external calendar/);
+});
+
+await test('#461 agenda grid fails closed visibly when the calendar is stale', () => {
+  const html = render('en', { ...baseProps, slots: [], slotsStatus: 'sync_stale', calendarState: 'stale' });
+  assert.match(html, /could not be verified/);
+  assert.doesNotMatch(html, /wa-agenda-slot/);
+});
+
+await test('#461 agenda grid renders in Arabic with outcome actions for past confirmations', () => {
+  const now = Date.now();
+  const todayKey = new Date(now).toISOString().slice(0, 10);
+  const weekday = new Date(`${todayKey}T00:00:00Z`).getUTCDay();
+  const mondayKey = new Date(Date.parse(`${todayKey}T00:00:00Z`) - ((weekday + 6) % 7) * 86_400_000)
+    .toISOString().slice(0, 10);
+  const past = {
+    ...baseProps,
+    weekStartKey: mondayKey,
+    appointments: [{
+      ...baseProps.appointments[0],
+      startMs: now - 60 * 60_000,
+      endMs: now - 30 * 60_000,
+    }],
+  };
+  const html = render('ar', past);
+  assert.match(html, /حضر/);
+  assert.match(html, /لم يحضر/);
+  assert.match(html, /إلغاء/);
+});

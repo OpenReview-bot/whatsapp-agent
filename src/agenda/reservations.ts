@@ -18,13 +18,23 @@ export interface ReservationInput {
   holdExpiresAtMs: number;
 }
 
+export type ReservationStatus = 'held' | 'confirmed' | 'cancelled' | 'expired' | 'attended' | 'no_show';
+export type ReservationSyncState = 'none' | 'synced' | 'write_failed' | 'move_failed' | 'delete_failed';
+
 export interface AgendaReservation extends ReservationInput {
-  status: 'held' | 'confirmed' | 'cancelled' | 'expired';
+  status: ReservationStatus;
+  /** External-calendar mirror state (#461); 'none' = no write-back attempted. */
+  syncState: ReservationSyncState;
+  externalEventId: string | null;
+  syncAttempts: number;
+  outcomeAtMs: number | null;
 }
 
 const SELECT = `id, brand_id AS brandId, provider_id AS providerId,
   service_id AS serviceId, contact_id AS contactId, start_ms AS startMs, end_ms AS endMs,
-  before_min AS bufferBeforeMin, after_min AS bufferAfterMin, expires_ms AS holdExpiresAtMs, status`;
+  before_min AS bufferBeforeMin, after_min AS bufferAfterMin, expires_ms AS holdExpiresAtMs, status,
+  sync_state AS syncState, external_event_id AS externalEventId,
+  sync_attempts AS syncAttempts, outcome_at_ms AS outcomeAtMs`;
 
 function validTime(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE;
@@ -63,6 +73,47 @@ export class AgendaReservations {
         CREATE INDEX IF NOT EXISTS idx_agenda_hold_expiry
           ON agenda_reservations(brand_id, expires_ms)
           WHERE status = 'held';
+      `),
+    }, {
+      // #461: outcome statuses (attended/no_show) need a wider CHECK, and the
+      // calendar mirror needs durable sync state; rebuild preserves v1 rows.
+      version: 2, name: 'outcomes_and_calendar_sync', up: () => db.exec(`
+        CREATE TABLE agenda_reservations_v2 (
+          brand_id TEXT NOT NULL,
+          id TEXT NOT NULL,
+          provider_id TEXT NOT NULL,
+          service_id TEXT NOT NULL,
+          contact_id TEXT NOT NULL,
+          start_ms INTEGER NOT NULL,
+          end_ms INTEGER NOT NULL CHECK(end_ms > start_ms),
+          before_min INTEGER NOT NULL CHECK(before_min BETWEEN 0 AND 240),
+          after_min INTEGER NOT NULL CHECK(after_min BETWEEN 0 AND 240),
+          blocked_start_ms INTEGER GENERATED ALWAYS AS (start_ms - before_min * 60000) STORED,
+          blocked_end_ms INTEGER GENERATED ALWAYS AS (end_ms + after_min * 60000) STORED,
+          expires_ms INTEGER NOT NULL,
+          status TEXT NOT NULL CHECK(status IN ('held', 'confirmed', 'cancelled', 'expired', 'attended', 'no_show')),
+          sync_state TEXT NOT NULL DEFAULT 'none'
+            CHECK(sync_state IN ('none', 'synced', 'write_failed', 'move_failed', 'delete_failed')),
+          external_event_id TEXT,
+          sync_attempts INTEGER NOT NULL DEFAULT 0 CHECK(sync_attempts >= 0),
+          outcome_at_ms INTEGER,
+          PRIMARY KEY (brand_id, id)
+        ) STRICT;
+        INSERT INTO agenda_reservations_v2
+          (brand_id,id,provider_id,service_id,contact_id,start_ms,end_ms,before_min,after_min,expires_ms,status)
+          SELECT brand_id,id,provider_id,service_id,contact_id,start_ms,end_ms,before_min,after_min,expires_ms,status
+          FROM agenda_reservations;
+        DROP TABLE agenda_reservations;
+        ALTER TABLE agenda_reservations_v2 RENAME TO agenda_reservations;
+        CREATE INDEX idx_agenda_reserved_time
+          ON agenda_reservations(brand_id, provider_id, blocked_start_ms)
+          WHERE status IN ('held', 'confirmed');
+        CREATE INDEX idx_agenda_hold_expiry
+          ON agenda_reservations(brand_id, expires_ms)
+          WHERE status = 'held';
+        CREATE INDEX idx_agenda_sync_pending
+          ON agenda_reservations(brand_id, sync_state)
+          WHERE sync_state IN ('write_failed', 'move_failed', 'delete_failed');
       `),
     }]);
   }
@@ -151,6 +202,87 @@ export class AgendaReservations {
       `, [status, brand, id, now, status]);
       return changed.changes === 1 ? this.get(brand, id) : undefined;
     });
+  }
+
+  /** Appointments overlapping a range for agenda surfaces; terminal rows excluded. */
+  listRange(brand: string, fromMs: number, toMs: number, limit = 200): AgendaReservation[] {
+    if (!validTime(fromMs) || !validTime(toMs) || toMs < fromMs) return [];
+    const bounded = Math.min(Math.max(Math.round(limit), 1), 500);
+    return this.db.query<AgendaReservation, [string, number, number, number]>(`
+      SELECT ${SELECT} FROM agenda_reservations
+      WHERE brand_id=? AND status IN ('held','confirmed','attended','no_show')
+        AND end_ms>? AND start_ms<?
+      ORDER BY start_ms ASC LIMIT ?
+    `).all(brand, fromMs, toMs, bounded);
+  }
+
+  /** Recent no-shows, newest first — the reactivation detector's input. */
+  listNoShows(brand: string, fromMs: number, toMs: number, limit = 50): AgendaReservation[] {
+    if (!validTime(fromMs) || !validTime(toMs) || toMs < fromMs) return [];
+    const bounded = Math.min(Math.max(Math.round(limit), 1), 200);
+    return this.db.query<AgendaReservation, [string, number, number, number]>(`
+      SELECT ${SELECT} FROM agenda_reservations
+      WHERE brand_id=? AND status='no_show' AND outcome_at_ms>? AND outcome_at_ms<=?
+      ORDER BY outcome_at_ms DESC LIMIT ?
+    `).all(brand, fromMs, toMs, bounded);
+  }
+
+  /** Confirmed appointments whose end has passed without an outcome. */
+  listUnresolvedPast(brand: string, now: number, limit = 50): AgendaReservation[] {
+    if (!validTime(now)) return [];
+    const bounded = Math.min(Math.max(Math.round(limit), 1), 200);
+    return this.db.query<AgendaReservation, [string, number, number]>(`
+      SELECT ${SELECT} FROM agenda_reservations
+      WHERE brand_id=? AND status='confirmed' AND end_ms<=?
+      ORDER BY end_ms ASC LIMIT ?
+    `).all(brand, now, bounded);
+  }
+
+  /** Rows whose calendar mirror still owes a write, oldest attempt first. */
+  listSyncPending(brand: string, maxAttempts: number, limit = 10): AgendaReservation[] {
+    const bounded = Math.min(Math.max(Math.round(limit), 1), 50);
+    return this.db.query<AgendaReservation, [string, number, number]>(`
+      SELECT ${SELECT} FROM agenda_reservations
+      WHERE brand_id=? AND sync_state IN ('write_failed','move_failed','delete_failed')
+        AND sync_attempts<?
+      ORDER BY start_ms ASC LIMIT ?
+    `).all(brand, maxAttempts, bounded);
+  }
+
+  /** Proactively expire every lapsed hold; returns the rows that changed. */
+  expireAll(brand: string, now: number): AgendaReservation[] {
+    if (!validTime(now)) return [];
+    return this.atomic(() => {
+      const lapsed = this.db.query<AgendaReservation, [string, number]>(`
+        SELECT ${SELECT} FROM agenda_reservations
+        WHERE brand_id=? AND status='held' AND expires_ms<=? ORDER BY expires_ms ASC
+      `).all(brand, now);
+      if (lapsed.length > 0) this.expire(brand, now);
+      for (const row of lapsed) row.status = 'expired';
+      return lapsed;
+    });
+  }
+
+  /** Record attendance exactly once: only a confirmed appointment can resolve. */
+  recordOutcome(brand: string, id: string, outcome: 'attended' | 'no_show', now: number): AgendaReservation | undefined {
+    if (!validTime(now)) return undefined;
+    return this.atomic(() => {
+      const changed = this.db.run(`
+        UPDATE agenda_reservations SET status=?, outcome_at_ms=?
+        WHERE brand_id=? AND id=? AND status='confirmed' AND start_ms<=?
+      `, [outcome, now, brand, id, now]);
+      return changed.changes === 1 ? this.get(brand, id) : undefined;
+    });
+  }
+
+  setSync(brand: string, id: string, syncState: ReservationSyncState,
+    externalEventId: string | null, countAttempt: boolean): AgendaReservation | undefined {
+    const changed = this.db.run(`
+      UPDATE agenda_reservations SET sync_state=?, external_event_id=?,
+        sync_attempts=sync_attempts+?
+      WHERE brand_id=? AND id=?
+    `, [syncState, externalEventId, countAttempt ? 1 : 0, brand, id]);
+    return changed.changes === 1 ? this.get(brand, id) : undefined;
   }
 
   move(brand: string, id: string, startMs: number, now: number): AgendaReservation | undefined {

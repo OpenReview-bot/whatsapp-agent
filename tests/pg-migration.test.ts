@@ -35,9 +35,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(25);
+    expect(SQLITE_TABLES).toHaveLength(29);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(25);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(29);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -364,7 +364,7 @@ class FakePg {
   }
 }
 
-test('offline import verifies all 24 tables and records a single successful fingerprint', async () => {
+test('offline import verifies all 28 tables and records a single successful fingerprint', async () => {
   await asyncFixture(async root => {
     const db = new Database(join(root, 'agent-quality.sqlite'));
     db.run('CREATE TABLE agent_evaluations(brand_id TEXT,scenario_id TEXT,intent TEXT,resolved INTEGER,supported INTEGER,missing_source TEXT,question_hash TEXT,created_at INTEGER)');
@@ -427,6 +427,66 @@ test('offline import carries the call log so call history survives cutover (#500
     expect(calls[0]?.call_id).toBe('call-pg-1');
     expect(calls[0]?.status).toBe('timeout');
     expect(calls[0]?.brand_id).toBe('shop-1');
+  });
+});
+
+test('offline import carries the agenda so bookings survive cutover (#461)', async () => {
+  await asyncFixture(async root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    store.saveChat({ id: '201234567890@s.whatsapp.net', name: 'Booker', unreadCount: 0, isGroup: false, agentMode: 'autopilot' });
+    const agenda = store.createOwnerAgenda('shop-1', () => true);
+    const monday = Date.parse('2026-12-21T08:00:00Z');
+    expect(agenda.configure({
+      serviceId: 'consult', providerId: 'p1', durationMin: 30, timeZone: 'UTC',
+      weekly: { 1: [{ start: '09:00', end: '12:00' }] }, exceptions: [],
+      slotStepMin: 30, bufferBeforeMin: 0, bufferAfterMin: 0, minLeadMin: 0, horizonDays: 7,
+    })).toBe(true);
+    expect(agenda.configureCalendar({
+      providerId: 'p1', kind: 'google', calendarId: 'owner@example.com', tokenEnv: 'WA_CAL_TOKEN', writeEnabled: true,
+    })).toBe(true);
+    const held = agenda.hold({ serviceId: 'consult', providerId: 'p1', contactId: '201234567890@s.whatsapp.net', startMs: monday + 3_600_000 });
+    if (!held) throw new Error('expected hold');
+    expect(agenda.confirm(held.id)?.status).toBe('confirmed');
+    expect(agenda.joinWaitlist({
+      serviceId: 'consult', providerId: 'p1', contactId: '201234567890@s.whatsapp.net',
+      earliestMs: monday, latestMs: monday + 7_200_000, urgency: 1, consent: true,
+    })?.status).toBe('waiting');
+    store.close();
+    const historical = new Database(join(data, 'fable_whatsapp.db'));
+    historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+    historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+    for (const name of [
+      'send_intent_events', 'send_attempts', 'send_intents',
+      'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+      'learning_states', 'learning_reflections',
+      'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+      'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+      'meta_templates', 'meta_template_sync_state',
+      'memory_graph_versions', 'memory_exclusive_relations',
+      'memory_relationships', 'memory_entities', 'enterprise_memories',
+      'kg_edges', 'kg_entities', 'entity_aspects',
+      'predictive_scores', 'chat_pre_resolved_context',
+      'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+      'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+      'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+      'memory_embeddings',
+      'fast_decision_observations', 'fast_decision_task_states'
+    ]) {
+      historical.run(`DROP TABLE IF EXISTS ${name}`);
+    }
+    historical.close();
+    const pg = new FakePg();
+    const result = await importSqliteToPostgres({ dataDir: data, legacyBrand: 'shop-1', apply: true, client: pg });
+    expect(result.applied).toBe(true);
+    const reservations = pg.tables.get('agenda_reservations') ?? [];
+    expect(reservations).toHaveLength(1);
+    expect(reservations[0]?.id).toBe(held.id);
+    expect(reservations[0]?.status).toBe('confirmed');
+    expect(pg.tables.get('agenda_calendar_bindings')?.[0]?.token_env).toBe('WA_CAL_TOKEN');
+    expect(pg.tables.get('agenda_waitlist')).toHaveLength(1);
+    expect(pg.tables.get('agenda_owner_schedules')).toHaveLength(1);
   });
 });
 

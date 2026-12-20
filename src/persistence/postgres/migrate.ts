@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 10;
+const VERSION = 11;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -25,6 +25,7 @@ const RULE_TRACES_SQL = readFileSync(new URL('./migrations/008_rule_traces.sql',
 const CHAT_LIST_DISCOVERY_SQL = readFileSync(new URL('./migrations/009_chat_list_discovery.sql', import.meta.url), 'utf8');
 
 const MESSAGE_EDIT_DELETE_SQL = readFileSync(new URL('./migrations/009_message_edit_delete.sql', import.meta.url), 'utf8');
+const AGENDA_SQL = readFileSync(new URL('./migrations/011_agenda.sql', import.meta.url), 'utf8');
 
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
   // The versioned DDL deliberately has no procedural blocks or embedded semicolons.
@@ -47,6 +48,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(RULE_TRACES_SQL),
     ...getMigrationStatements(MESSAGE_EDIT_DELETE_SQL),
     ...getMigrationStatements(CHAT_LIST_DISCOVERY_SQL),
+    ...getMigrationStatements(AGENDA_SQL),
   ];
 }
 
@@ -129,6 +131,12 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(10)) {
       for (const stmt of getMigrationStatements(CHAT_LIST_DISCOVERY_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [10, Date.now()]);
+      applied = true;
+    }
+    // Version 11 adds the appointment agenda tables (issue #461).
+    if (!versions.includes(11)) {
+      for (const stmt of getMigrationStatements(AGENDA_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [11, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

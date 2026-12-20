@@ -1,0 +1,152 @@
+import { ApiError } from './client';
+import { record, type ResponseContract } from './response-contracts';
+
+// #461: agenda API client. All mutations go through the verified server
+// paths; a 503 calendar_unverified surfaces as ApiError with that code so
+// the UI can say "owner confirms" instead of pretending the slot is free.
+
+export interface AgendaScheduleDto {
+  serviceId: string;
+  providerId: string;
+  durationMin: number;
+  timeZone: string;
+  weekly: Record<string, Array<{ start: string; end: string }>>;
+  exceptions: Array<{ dateKey: string; kind: 'block' | 'extra'; start?: string; end?: string }>;
+  slotStepMin: number;
+  bufferBeforeMin: number;
+  bufferAfterMin: number;
+  minLeadMin: number;
+  horizonDays: number;
+}
+
+export interface AgendaSlotDto {
+  startMs: number;
+  endMs: number;
+  providerId: string;
+  timeZone: string;
+}
+
+export interface AgendaSlotsDto {
+  status: 'ok' | 'no_hours_published' | 'no_slots' | 'sync_stale';
+  slots: AgendaSlotDto[];
+  timeZone: string | null;
+  calendar: 'none' | 'verified' | 'stale';
+}
+
+export type AgendaAppointmentStatus = 'held' | 'confirmed' | 'cancelled' | 'expired' | 'attended' | 'no_show';
+
+export interface AgendaAppointmentDto {
+  id: string;
+  brandId: string;
+  providerId: string;
+  serviceId: string;
+  contactId: string;
+  startMs: number;
+  endMs: number;
+  status: AgendaAppointmentStatus;
+  syncState: 'none' | 'synced' | 'write_failed' | 'move_failed' | 'delete_failed';
+  externalEventId: string | null;
+  syncAttempts: number;
+  outcomeAtMs: number | null;
+}
+
+export interface AgendaWaitlistEntryDto {
+  id: string;
+  serviceId: string;
+  providerId: string;
+  contactId: string;
+  earliestMs: number;
+  latestMs: number;
+  urgency: number;
+  status: 'waiting' | 'offered' | 'accepted' | 'expired' | 'left';
+  offerAppointmentId: string | null;
+  offerExpiresAtMs: number | null;
+  offersMissed: number;
+  createdAtMs: number;
+}
+
+export interface AgendaBindingDto {
+  providerId: string;
+  kind: 'google' | 'microsoft';
+  calendarId: string;
+  tokenEnv: string;
+  writeEnabled: boolean;
+  updatedAtMs: number;
+}
+
+export interface AgendaStatusDto {
+  brandId: string;
+  bindings: AgendaBindingDto[];
+  schedules: Array<{ serviceId: string; providerId: string; durationMin: number; timeZone: string }>;
+  counts: {
+    held: number; confirmed: number; attended: number; noShows: number;
+    waitlistWaiting: number; waitlistOffered: number; syncPending: number;
+  };
+}
+
+const isRecordOf = (value: unknown): value is Record<string, unknown> => record(value);
+
+async function agendaJson<T>(path: string, matches: ResponseContract<T>, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  const res = await fetch(path, { credentials: 'include', cache: 'no-store', ...init, headers });
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    const msg = isRecordOf(body) && typeof body.error === 'string' ? body.error : `Agenda request failed (${res.status})`;
+    throw new ApiError(msg, res.status);
+  }
+  if (!matches(body)) throw new ApiError('Invalid agenda JSON response', res.status);
+  return body;
+}
+
+const post = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
+
+export const agendaApi = {
+  status: () => agendaJson<AgendaStatusDto>('/api/agenda/status',
+    (v): v is AgendaStatusDto => isRecordOf(v) && Array.isArray(v.bindings) && isRecordOf(v.counts)),
+  schedules: () => agendaJson<{ schedules: AgendaScheduleDto[] }>('/api/agenda/schedules',
+    (v): v is { schedules: AgendaScheduleDto[] } => isRecordOf(v) && Array.isArray(v.schedules)),
+  slots: (serviceId: string, providerId: string, fromMs: number, toMs: number) =>
+    agendaJson<AgendaSlotsDto>('/api/agenda/slots',
+      (v): v is AgendaSlotsDto => isRecordOf(v) && Array.isArray(v.slots) && typeof v.status === 'string',
+      post({ serviceId, providerId, fromMs, toMs })),
+  appointments: (fromMs: number, toMs: number) =>
+    agendaJson<{ appointments: AgendaAppointmentDto[] }>(
+      `/api/agenda/appointments?fromMs=${fromMs}&toMs=${toMs}`,
+      (v): v is { appointments: AgendaAppointmentDto[] } => isRecordOf(v) && Array.isArray(v.appointments)),
+  hold: (serviceId: string, providerId: string, contactId: string, startMs: number) =>
+    agendaJson<{ appointment: AgendaAppointmentDto }>('/api/agenda/hold',
+      (v): v is { appointment: AgendaAppointmentDto } => isRecordOf(v) && isRecordOf(v.appointment),
+      post({ serviceId, providerId, contactId, startMs })),
+  confirm: (id: string) =>
+    agendaJson<{ appointment: AgendaAppointmentDto }>(`/api/agenda/appointments/${encodeURIComponent(id)}/confirm`,
+      (v): v is { appointment: AgendaAppointmentDto } => isRecordOf(v) && isRecordOf(v.appointment), post({})),
+  cancel: (id: string) =>
+    agendaJson<{ appointment: AgendaAppointmentDto }>(`/api/agenda/appointments/${encodeURIComponent(id)}/cancel`,
+      (v): v is { appointment: AgendaAppointmentDto } => isRecordOf(v) && isRecordOf(v.appointment), post({})),
+  reschedule: (id: string, startMs: number) =>
+    agendaJson<{ appointment: AgendaAppointmentDto }>(`/api/agenda/appointments/${encodeURIComponent(id)}/reschedule`,
+      (v): v is { appointment: AgendaAppointmentDto } => isRecordOf(v) && isRecordOf(v.appointment), post({ startMs })),
+  outcome: (id: string, outcome: 'attended' | 'no_show') =>
+    agendaJson<{ appointment: AgendaAppointmentDto }>(`/api/agenda/appointments/${encodeURIComponent(id)}/outcome`,
+      (v): v is { appointment: AgendaAppointmentDto } => isRecordOf(v) && isRecordOf(v.appointment), post({ outcome })),
+  waitlist: () =>
+    agendaJson<{ entries: AgendaWaitlistEntryDto[] }>('/api/agenda/waitlist',
+      (v): v is { entries: AgendaWaitlistEntryDto[] } => isRecordOf(v) && Array.isArray(v.entries)),
+  joinWaitlist: (input: {
+    serviceId: string; providerId: string; contactId: string;
+    earliestMs: number; latestMs: number; urgency: number; consent: boolean;
+  }) =>
+    agendaJson<{ entry: AgendaWaitlistEntryDto }>('/api/agenda/waitlist',
+      (v): v is { entry: AgendaWaitlistEntryDto } => isRecordOf(v) && isRecordOf(v.entry), post(input)),
+  leaveWaitlist: (id: string) =>
+    agendaJson<{ left: boolean }>(`/api/agenda/waitlist/${encodeURIComponent(id)}/leave`,
+      (v): v is { left: boolean } => isRecordOf(v) && v.left === true, post({})),
+  saveBinding: (binding: { providerId: string; kind: 'google' | 'microsoft'; calendarId: string; tokenEnv: string; writeEnabled: boolean }) =>
+    agendaJson<{ saved: boolean }>('/api/agenda/calendar',
+      (v): v is { saved: boolean } => isRecordOf(v) && v.saved === true,
+      { method: 'PUT', body: JSON.stringify(binding) }),
+  removeBinding: (providerId: string) =>
+    agendaJson<{ removed: boolean }>(`/api/agenda/calendar?providerId=${encodeURIComponent(providerId)}`,
+      (v): v is { removed: boolean } => isRecordOf(v) && v.removed === true, { method: 'DELETE' }),
+};

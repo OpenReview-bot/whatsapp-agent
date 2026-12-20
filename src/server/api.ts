@@ -2991,6 +2991,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     rsiOrchestrator: deps.rsiOrchestrator,
     jepaWorldModel: deps.jepaWorldModel,
     broadcastOrchestrator: deps.broadcastOrchestrator,
+    ownerAgenda: deps.ownerAgenda,
     ceoSettings: deps.ceoSettings,
     capabilities: deps.capabilities,
     diagnostics: deps.diagnostics,

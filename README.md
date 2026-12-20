@@ -15,7 +15,8 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 145 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 151 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
@@ -137,13 +138,19 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 147 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
 |---|---|---|
 | `whatsapp_list_chats` | `query?: string`, `sortBy?: 'last_active' \| 'name' \| 'unread'`, `cursor?: string`, `limit?: number`, `includeLastMessage?: boolean`, `isGroup?: boolean`, `tag?: string`, `stage?: string`, `unreadOnly?: boolean`, `status?: string`, `assignee?: string`, `unassigned?: boolean`, `needsAttention?: boolean` | Discover chats by Arabic-normalized name/contact/phone/JID query with keyset cursor pagination; rows carry lifecycle state, CRM contact summaries, and framed last-message excerpts. |
 | `whatsapp_list_calls` | `chatId?: string`, `status?: string`, `limit?: number`, `offset?: number` | List inbound WhatsApp calls from the call log (newest first) with lifecycle status, video/group flags, auto-reject outcome, and fallback-text outcome. |
+| `whatsapp_find_free_slots` | `serviceId: string`, `providerId: string`, `fromMs: number`, `toMs: number` | Find verified free appointment slots for a service/provider; returns sync_stale with no slots when the bound external calendar cannot be verified. |
+| `whatsapp_book_appointment` | `serviceId: string`, `providerId: string`, `contactId: string`, `startMs: number` | Book a known direct contact in one call: fresh calendar verification, time-boxed hold, confirmation, and idempotent calendar write-back. |
+| `whatsapp_reschedule_appointment` | `appointmentId: string`, `startMs: number` | Move a held or confirmed appointment with fresh calendar verification; the freed slot is offered to the waitlist. |
+| `whatsapp_cancel_appointment` | `appointmentId: string` | Cancel an appointment, delete its external calendar event, and offer the freed slot to the waitlist. |
+| `whatsapp_join_waitlist` | `serviceId: string`, `providerId: string`, `contactId: string`, `earliestMs: number`, `latestMs: number`, `urgency?: number`, `consent: boolean` | Join a consenting known contact to the appointment waitlist; promotion is urgency-first with time-boxed offers. |
+| `whatsapp_list_appointments` | `fromMs: number`, `toMs: number` | List appointments overlapping a time range with calendar sync state. |
 | `whatsapp_get_messages` | `chatId: string`, `limit?: number`, `format?: 'structured' \| 'compact'`, `tokenBudget?: number`, `asOf?: number \| string` | Retrieve conversation history with provenance-tagged, sender-resolved message rendering; compact format renders one framed line per message. Edited messages carry `edited`/`editedAt`/`editCount` with the corrected text (compact: `[edited edits=n]`); deleted messages render as tombstones (`deleted`/`deletedAt`, compact: `[deleted]`) with text, transcription, and media affordance withheld. `asOf` (epoch ms or ISO 8601) reads state as of that instant, marked `historical`, without marking the chat read. |
 | `whatsapp_search_chat_memory` | `chatId: string`, `query: string`, `limit?: number`, `format?: 'structured' \| 'compact'`, `tokenBudget?: number` | Search a single WhatsApp chat in raw messages and summarized historical folds, rendered through the same provenance-tagged layer as `whatsapp_get_messages`. |
 | `whatsapp_search_enterprise_memory` | `scopeId: string`, `query: string`, `scope?: string`, `limit?: number` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. |

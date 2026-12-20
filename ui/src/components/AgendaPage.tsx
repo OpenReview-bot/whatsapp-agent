@@ -1,0 +1,481 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  CalendarClock, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3,
+  RefreshCw, UserX, X,
+} from 'lucide-react';
+import {
+  agendaApi, type AgendaAppointmentDto, type AgendaBindingDto,
+  type AgendaScheduleDto, type AgendaSlotDto, type AgendaStatusDto,
+  type AgendaWaitlistEntryDto,
+} from '../api/agenda';
+import { ApiError } from '../api/client';
+import { useLocale } from '../locale-context';
+
+const DAY_MS = 86_400_000;
+
+function dateKeyInZone(ms: number, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date(ms));
+  const get = (type: string) => parts.find(p => p.type === type)?.value ?? '01';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+function shiftDateKey(dateKey: string, days: number): string {
+  return new Date(Date.parse(`${dateKey}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+function mondayOf(dateKey: string): string {
+  const weekday = new Date(`${dateKey}T00:00:00Z`).getUTCDay();
+  return shiftDateKey(dateKey, -((weekday + 6) % 7));
+}
+
+function timeInZone(ms: number, timeZone: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(new Date(ms));
+}
+
+function dayLabel(dateKey: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
+    .format(new Date(`${dateKey}T00:00:00Z`));
+}
+
+export interface AgendaWeekGridProps {
+  weekStartKey: string;
+  timeZone: string;
+  slots: AgendaSlotDto[];
+  appointments: AgendaAppointmentDto[];
+  slotsStatus: string;
+  calendarState: 'none' | 'verified' | 'stale';
+  onBookSlot?: (slot: AgendaSlotDto) => void;
+  onReschedule?: (appointmentId: string, startMs: number) => void;
+  onCancel?: (appointmentId: string) => void;
+  onOutcome?: (appointmentId: string, outcome: 'attended' | 'no_show') => void;
+}
+
+/**
+ * Week grid in the schedule timezone: free slots as bookable pills,
+ * appointments as draggable chips (drop on a slot reschedules). Rendering is
+ * pure over props so SSR tests cover the grid without the API.
+ */
+export function AgendaWeekGrid(props: AgendaWeekGridProps) {
+  const { tr, language } = useLocale();
+  const locale = language === 'ar' ? 'ar-EG' : 'en-GB';
+  const [dragId, setDragId] = useState<string | null>(null);
+  const days = useMemo(
+    () => Array.from({ length: 7 }, (_, i) => shiftDateKey(props.weekStartKey, i)),
+    [props.weekStartKey]);
+  const slotsByDay = useMemo(() => {
+    const map = new Map<string, AgendaSlotDto[]>();
+    for (const slot of props.slots) {
+      const key = dateKeyInZone(slot.startMs, props.timeZone);
+      map.set(key, [...(map.get(key) ?? []), slot]);
+    }
+    return map;
+  }, [props.slots, props.timeZone]);
+  const appointmentsByDay = useMemo(() => {
+    const map = new Map<string, AgendaAppointmentDto[]>();
+    for (const appointment of props.appointments) {
+      const key = dateKeyInZone(appointment.startMs, props.timeZone);
+      map.set(key, [...(map.get(key) ?? []), appointment]);
+    }
+    return map;
+  }, [props.appointments, props.timeZone]);
+
+  const statusLabel = (appointment: AgendaAppointmentDto): string => {
+    switch (appointment.status) {
+      case 'held': return tr('محجوز مؤقتًا', 'Held');
+      case 'confirmed': return tr('مؤكد', 'Confirmed');
+      case 'attended': return tr('حضر', 'Attended');
+      case 'no_show': return tr('لم يحضر', 'No-show');
+      default: return appointment.status;
+    }
+  };
+
+  return (
+    <div className="wa-agenda-grid-wrap">
+      {props.slotsStatus === 'sync_stale' && (
+        <p className="wa-agenda-banner" role="alert">
+          {tr('تعذّر التحقق من التقويم الخارجي — لن تُعرض مواعيد حتى يعود الاتصال، والحجوزات تحتاج تأكيد المالك.',
+            'External calendar could not be verified — no slots are offered until it recovers; bookings need owner confirmation.')}
+        </p>
+      )}
+      {props.slotsStatus === 'no_hours_published' && (
+        <p className="wa-agenda-banner">
+          {tr('لا توجد ساعات عمل منشورة لهذه الخدمة بعد.', 'No working hours are published for this service yet.')}
+        </p>
+      )}
+      <div className="wa-agenda-grid" aria-label={tr('شبكة مواعيد الأسبوع', 'Weekly agenda grid')}>
+        {days.map(day => (
+          <div key={day} className="wa-agenda-day">
+            <div className="wa-agenda-day-head">{dayLabel(day, locale)}</div>
+            {(appointmentsByDay.get(day) ?? []).map(appointment => (
+              <div
+                key={appointment.id}
+                className={`wa-agenda-chip is-${appointment.status}`}
+                draggable={appointment.status === 'confirmed' || appointment.status === 'held'}
+                onDragStart={() => setDragId(appointment.id)}
+                onDragEnd={() => setDragId(null)}
+              >
+                <span className="wa-agenda-chip-time">
+                  <Clock3 size={12} /> {timeInZone(appointment.startMs, props.timeZone, locale)}
+                </span>
+                <span className="wa-agenda-chip-meta">
+                  {statusLabel(appointment)} · {appointment.contactId.replace('@s.whatsapp.net', '')}
+                  {appointment.syncState !== 'none' && appointment.syncState !== 'synced' &&
+                    ` · ${tr('مزامنة معلّقة', 'sync pending')}`}
+                </span>
+                <span className="wa-agenda-chip-actions">
+                  {appointment.status === 'confirmed' && appointment.startMs <= Date.now() && (
+                    <>
+                      <button type="button" className="wa-agenda-mini" onClick={() => props.onOutcome?.(appointment.id, 'attended')}>
+                        <Check size={12} /> {tr('حضر', 'Attended')}
+                      </button>
+                      <button type="button" className="wa-agenda-mini" onClick={() => props.onOutcome?.(appointment.id, 'no_show')}>
+                        <UserX size={12} /> {tr('لم يحضر', 'No-show')}
+                      </button>
+                    </>
+                  )}
+                  {(appointment.status === 'confirmed' || appointment.status === 'held') && (
+                    <button type="button" className="wa-agenda-mini" onClick={() => props.onCancel?.(appointment.id)}>
+                      <X size={12} /> {tr('إلغاء', 'Cancel')}
+                    </button>
+                  )}
+                </span>
+              </div>
+            ))}
+            {(slotsByDay.get(day) ?? []).map(slot => (
+              <button
+                key={slot.startMs}
+                type="button"
+                className="wa-agenda-slot"
+                onClick={() => props.onBookSlot?.(slot)}
+                onDragOver={event => { if (dragId) event.preventDefault(); }}
+                onDrop={event => {
+                  event.preventDefault();
+                  if (dragId) props.onReschedule?.(dragId, slot.startMs);
+                  setDragId(null);
+                }}
+              >
+                {timeInZone(slot.startMs, props.timeZone, locale)}
+              </button>
+            ))}
+            {(slotsByDay.get(day) ?? []).length === 0 && (appointmentsByDay.get(day) ?? []).length === 0 && (
+              <span className="wa-agenda-empty">{tr('لا مواعيد', 'No slots')}</span>
+            )}
+          </div>
+        ))}
+      </div>
+      <p className="wa-agenda-hint">
+        {props.calendarState === 'verified'
+          ? tr('المواعيد متحقق منها مقابل التقويم الخارجي. اسحب حجزًا إلى موعد آخر لإعادة الجدولة.',
+            'Slots are verified against the external calendar. Drag a booking onto another slot to reschedule.')
+          : tr('اسحب حجزًا إلى موعد آخر لإعادة الجدولة.', 'Drag a booking onto another slot to reschedule.')}
+      </p>
+    </div>
+  );
+}
+
+export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => void; initialContactId?: string }) {
+  const { tr } = useLocale();
+  const [status, setStatus] = useState<AgendaStatusDto | null>(null);
+  const [schedules, setSchedules] = useState<AgendaScheduleDto[]>([]);
+  const [selected, setSelected] = useState<string>('');
+  const [weekStartKey, setWeekStartKey] = useState<string>('');
+  const [slots, setSlots] = useState<AgendaSlotDto[]>([]);
+  const [slotsStatus, setSlotsStatus] = useState('ok');
+  const [calendarState, setCalendarState] = useState<'none' | 'verified' | 'stale'>('none');
+  const [appointments, setAppointments] = useState<AgendaAppointmentDto[]>([]);
+  const [waitlist, setWaitlist] = useState<AgendaWaitlistEntryDto[]>([]);
+  const [contactId, setContactId] = useState(initialContactId);
+  const [consent, setConsent] = useState(false);
+  const [urgency, setUrgency] = useState(0);
+  const [bindingForm, setBindingForm] = useState({ kind: 'google' as 'google' | 'microsoft', calendarId: '', tokenEnv: '', writeEnabled: true });
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  const schedule = useMemo(
+    () => schedules.find(s => `${s.serviceId}:${s.providerId}` === selected) ?? schedules[0],
+    [schedules, selected]);
+
+  const describeError = useCallback((err: unknown): string => {
+    if (err instanceof ApiError && err.message === 'calendar_unverified') {
+      return tr('تعذّر التحقق من التقويم الخارجي — يحتاج الحجز تأكيد المالك يدويًا.',
+        'Calendar availability could not be verified — this booking needs manual owner confirmation.');
+    }
+    return err instanceof Error ? err.message : tr('حدث خطأ غير متوقع', 'Unexpected error');
+  }, [tr]);
+
+  const loadWeek = useCallback(async (active: AgendaScheduleDto, weekKey: string) => {
+    const fromMs = Date.parse(`${weekKey}T00:00:00Z`) - 2 * DAY_MS;
+    const toMs = fromMs + 11 * DAY_MS;
+    const [slotsResult, appointmentsResult, waitlistResult] = await Promise.all([
+      agendaApi.slots(active.serviceId, active.providerId, fromMs, Math.min(toMs, fromMs + 7 * DAY_MS)),
+      agendaApi.appointments(fromMs, toMs),
+      agendaApi.waitlist(),
+    ]);
+    setSlots(slotsResult.slots);
+    setSlotsStatus(slotsResult.status);
+    setCalendarState(slotsResult.calendar);
+    setAppointments(appointmentsResult.appointments.filter(a => a.providerId === active.providerId));
+    setWaitlist(waitlistResult.entries);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const [statusResult, schedulesResult] = await Promise.all([agendaApi.status(), agendaApi.schedules()]);
+        if (!active) return;
+        setStatus(statusResult);
+        setSchedules(schedulesResult.schedules);
+        const first = schedulesResult.schedules[0];
+        if (first) {
+          setSelected(`${first.serviceId}:${first.providerId}`);
+          const weekKey = mondayOf(dateKeyInZone(Date.now(), first.timeZone));
+          setWeekStartKey(weekKey);
+          await loadWeek(first, weekKey);
+        }
+      } catch (err) {
+        if (active) setError(describeError(err));
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [describeError, loadWeek]);
+
+  const refresh = useCallback(async () => {
+    if (!schedule || !weekStartKey) return;
+    setError('');
+    try {
+      await loadWeek(schedule, weekStartKey);
+      setStatus(await agendaApi.status());
+    } catch (err) {
+      setError(describeError(err));
+    }
+  }, [describeError, loadWeek, schedule, weekStartKey]);
+
+  const moveWeek = (days: number) => {
+    if (!schedule) return;
+    const next = shiftDateKey(weekStartKey, days);
+    setWeekStartKey(next);
+    void loadWeek(schedule, next).catch(err => setError(describeError(err)));
+  };
+
+  const bookSlot = async (slot: AgendaSlotDto) => {
+    if (!schedule) return;
+    const contact = contactId.trim();
+    if (!contact) {
+      setError(tr('أدخل رقم جهة الاتصال (بصيغة واتساب) قبل الحجز.', 'Enter the contact WhatsApp id before booking.'));
+      return;
+    }
+    setError('');
+    setNotice('');
+    try {
+      const held = await agendaApi.hold(schedule.serviceId, schedule.providerId, contact, slot.startMs);
+      await agendaApi.confirm(held.appointment.id);
+      setNotice(tr('تم تأكيد الحجز.', 'Booking confirmed.'));
+      await refresh();
+    } catch (err) {
+      setError(describeError(err));
+    }
+  };
+
+  const binding: AgendaBindingDto | undefined = status?.bindings.find(b => b.providerId === schedule?.providerId);
+
+  return (
+    <section className="wa-agenda-page" aria-label={tr('الأجندة والحجوزات', 'Agenda and bookings')}>
+      <header className="wa-agenda-header">
+        <h2><CalendarDays size={18} /> {tr('الأجندة والحجوزات', 'Agenda & bookings')}</h2>
+        <span className="wa-agenda-header-actions">
+          <button type="button" className="wa-secondary-button" onClick={() => void refresh()}>
+            <RefreshCw size={14} /> {tr('تحديث', 'Refresh')}
+          </button>
+          <button type="button" className="wa-secondary-button" onClick={onClose}>{tr('إغلاق', 'Close')}</button>
+        </span>
+      </header>
+
+      {loading && <p className="wa-agent-hint">{tr('جارٍ تحميل الأجندة...', 'Loading agenda...')}</p>}
+      {error && <p className="wa-inline-error" role="alert">{error}</p>}
+      {notice && <output className="wa-agenda-notice">{notice}</output>}
+
+      {!loading && schedules.length === 0 && (
+        <p className="wa-agent-hint">
+          {tr('لا توجد خدمات مجدولة بعد. انشر ساعات العمل عبر واجهة الأجندة لتبدأ الحجوزات.',
+            'No services are scheduled yet. Publish working hours through the agenda API to start booking.')}
+        </p>
+      )}
+
+      {schedule && (
+        <>
+          <div className="wa-agenda-controls">
+            <label>
+              {tr('الخدمة', 'Service')}
+              <select
+                value={`${schedule.serviceId}:${schedule.providerId}`}
+                onChange={event => {
+                  setSelected(event.target.value);
+                  const next = schedules.find(s => `${s.serviceId}:${s.providerId}` === event.target.value);
+                  if (next) {
+                    const weekKey = mondayOf(dateKeyInZone(Date.now(), next.timeZone));
+                    setWeekStartKey(weekKey);
+                    void loadWeek(next, weekKey).catch(err => setError(describeError(err)));
+                  }
+                }}
+              >
+                {schedules.map(s => (
+                  <option key={`${s.serviceId}:${s.providerId}`} value={`${s.serviceId}:${s.providerId}`}>
+                    {s.serviceId} · {s.providerId} · {s.timeZone}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="wa-agenda-week-nav">
+              <button type="button" className="wa-secondary-button" onClick={() => moveWeek(-7)}>
+                <ChevronLeft size={14} /> {tr('الأسبوع السابق', 'Previous week')}
+              </button>
+              <button type="button" className="wa-secondary-button" onClick={() => moveWeek(7)}>
+                {tr('الأسبوع التالي', 'Next week')} <ChevronRight size={14} />
+              </button>
+            </span>
+            <label>
+              {tr('جهة الاتصال للحجز', 'Booking contact')}
+              <input
+                value={contactId}
+                onChange={event => setContactId(event.target.value)}
+                placeholder="201234567890@s.whatsapp.net"
+                dir="ltr"
+              />
+            </label>
+          </div>
+
+          <AgendaWeekGrid
+            weekStartKey={weekStartKey}
+            timeZone={schedule.timeZone}
+            slots={slots}
+            appointments={appointments}
+            slotsStatus={slotsStatus}
+            calendarState={calendarState}
+            onBookSlot={slot => void bookSlot(slot)}
+            onReschedule={(id, startMs) => void agendaApi.reschedule(id, startMs)
+              .then(() => refresh()).catch(err => setError(describeError(err)))}
+            onCancel={id => void agendaApi.cancel(id)
+              .then(() => refresh()).catch(err => setError(describeError(err)))}
+            onOutcome={(id, outcome) => void agendaApi.outcome(id, outcome)
+              .then(() => refresh()).catch(err => setError(describeError(err)))}
+          />
+
+          <div className="wa-agenda-columns">
+            <section className="wa-agenda-panel" aria-label={tr('قائمة الانتظار', 'Waitlist')}>
+              <h3><CalendarClock size={15} /> {tr('قائمة الانتظار', 'Waitlist')}</h3>
+              {waitlist.length === 0 && <p className="wa-agent-hint">{tr('لا أحد في الانتظار.', 'Nobody is waiting.')}</p>}
+              {waitlist.map(entry => (
+                <div key={entry.id} className="wa-agenda-row">
+                  <span>
+                    {entry.contactId.replace('@s.whatsapp.net', '')} · {entry.status === 'offered'
+                      ? tr('عُرض عليه موعد', 'Offered a slot') : tr('في الانتظار', 'Waiting')}
+                    {entry.urgency > 0 && ` · ${tr('أولوية', 'urgency')} ${entry.urgency}`}
+                  </span>
+                  <button type="button" className="wa-agenda-mini" onClick={() => void agendaApi.leaveWaitlist(entry.id)
+                    .then(() => refresh()).catch(err => setError(describeError(err)))}>
+                    {tr('إزالة', 'Remove')}
+                  </button>
+                </div>
+              ))}
+              <form
+                className="wa-agenda-form"
+                onSubmit={event => {
+                  event.preventDefault();
+                  void agendaApi.joinWaitlist({
+                    serviceId: schedule.serviceId, providerId: schedule.providerId,
+                    contactId: contactId.trim(), earliestMs: Date.now(),
+                    latestMs: Date.now() + 14 * DAY_MS, urgency, consent,
+                  }).then(() => refresh()).catch(err => setError(describeError(err)));
+                }}
+              >
+                <label>
+                  {tr('الأولوية', 'Urgency')}
+                  <select value={urgency} onChange={event => setUrgency(Number(event.target.value))}>
+                    {[0, 1, 2, 3].map(tier => <option key={tier} value={tier}>{tier}</option>)}
+                  </select>
+                </label>
+                <label className="wa-agenda-check">
+                  <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
+                  {tr('وافقت جهة الاتصال على تلقي عروض المواعيد المتحررة', 'The contact consented to freed-slot offers')}
+                </label>
+                <button type="submit" className="wa-primary-button" disabled={!consent}>
+                  {tr('إضافة للانتظار', 'Join waitlist')}
+                </button>
+              </form>
+            </section>
+
+            <section className="wa-agenda-panel" aria-label={tr('ربط التقويم الخارجي', 'External calendar binding')}>
+              <h3>{tr('التقويم الخارجي', 'External calendar')}</h3>
+              {binding ? (
+                <p className="wa-agent-hint">
+                  {binding.kind} · {binding.calendarId || tr('التقويم الافتراضي', 'default calendar')} ·{' '}
+                  {tr('متغير الرمز', 'token variable')} <code dir="ltr">{binding.tokenEnv}</code>
+                  {status && status.counts.syncPending > 0 &&
+                    ` · ${status.counts.syncPending} ${tr('مزامنة معلّقة', 'sync writes pending')}`}
+                </p>
+              ) : (
+                <p className="wa-agent-hint">
+                  {tr('غير مرتبط — الحجوزات محلية فقط ولا تتحقق من تقويم خارجي.',
+                    'Not bound — bookings are local-only and never check an external calendar.')}
+                </p>
+              )}
+              <form
+                className="wa-agenda-form"
+                onSubmit={event => {
+                  event.preventDefault();
+                  void agendaApi.saveBinding({ providerId: schedule.providerId, ...bindingForm })
+                    .then(() => refresh()).catch(err => setError(describeError(err)));
+                }}
+              >
+                <label>
+                  {tr('المزود', 'Provider')}
+                  <select value={bindingForm.kind} onChange={event =>
+                    setBindingForm({ ...bindingForm, kind: event.target.value === 'microsoft' ? 'microsoft' : 'google' })}>
+                    <option value="google">Google</option>
+                    <option value="microsoft">Microsoft</option>
+                  </select>
+                </label>
+                <label>
+                  {tr('معرّف التقويم (Google)', 'Calendar id (Google)')}
+                  <input value={bindingForm.calendarId} dir="ltr"
+                    onChange={event => setBindingForm({ ...bindingForm, calendarId: event.target.value })} />
+                </label>
+                <label>
+                  {tr('اسم متغير البيئة للرمز', 'Token env-var name')}
+                  <input value={bindingForm.tokenEnv} dir="ltr" placeholder="WA_CALENDAR_TOKEN"
+                    onChange={event => setBindingForm({ ...bindingForm, tokenEnv: event.target.value })} />
+                </label>
+                <label className="wa-agenda-check">
+                  <input type="checkbox" checked={bindingForm.writeEnabled}
+                    onChange={event => setBindingForm({ ...bindingForm, writeEnabled: event.target.checked })} />
+                  {tr('كتابة الحجوزات المؤكدة في التقويم', 'Write confirmed bookings to the calendar')}
+                </label>
+                <span className="wa-agenda-form-actions">
+                  <button type="submit" className="wa-primary-button">{tr('حفظ الربط', 'Save binding')}</button>
+                  {binding && (
+                    <button type="button" className="wa-secondary-button" onClick={() =>
+                      void agendaApi.removeBinding(schedule.providerId)
+                        .then(() => refresh()).catch(err => setError(describeError(err)))}>
+                      {tr('فصل التقويم', 'Unbind')}
+                    </button>
+                  )}
+                </span>
+              </form>
+            </section>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

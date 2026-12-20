@@ -1,4 +1,4 @@
-import type { AgendaReservation, AgendaReservations } from '../agenda/reservations';
+import type { AgendaReservation } from '../agenda/reservations';
 import {
   buildOwnerMorningBrief,
   formatOwnerMorningBriefText,
@@ -53,6 +53,7 @@ const APPROVED_VARIANTS: Readonly<Record<OpportunityKind, readonly string[]>> = 
   stalled_stage: ['default', 'next_step_nudge'],
   ghosting_risk: ['default', 'low_pressure_reopen'],
   reservation_upcoming: ['default', 'confirm_or_reschedule'],
+  reservation_no_show: ['default', 'rebook_offer'],
   post_purchase: ['default', 'feedback_check'],
   commitment_due: ['default', 'promise_followup'],
 };
@@ -68,7 +69,10 @@ export class ProactiveCoordinator {
       proposals?: Pick<ProposalStore, 'listProposals'>;
       salesPipeline?: Pick<SalesPipelineStore, 'listPipeline'>;
       ordersStore?: Pick<SalesOrdersStore, 'listOrders'>;
-      agendaReservations?: Pick<AgendaReservations, 'listUpcoming'>;
+      agendaReservations?: {
+        listUpcoming: (brand: string, fromMs: number, toMs: number, limit?: number) => AgendaReservation[];
+        listNoShows: (brand: string, fromMs: number, toMs: number, limit?: number) => AgendaReservation[];
+      };
       followups?: Pick<FollowUpStore, 'schedule' | 'isOptedOut'>;
       worldModel?: JepaWorldModel;
       isExcludedChat?: (chatId: string) => boolean;
@@ -105,6 +109,8 @@ export class ProactiveCoordinator {
     const orders = this.deps.ordersStore?.listOrders(brandId, { limit: 100 }) ?? [];
     const reservations: AgendaReservation[] =
       this.deps.agendaReservations?.listUpcoming(brandId, now, now + 24 * 60 * 60_000, 100) ?? [];
+    const noShows: AgendaReservation[] =
+      this.deps.agendaReservations?.listNoShows(brandId, now - 7 * 24 * 60 * 60_000, now, 100) ?? [];
     const commitments = store.listDueCommitments(brandId, now, 100);
 
     const candidates = detectProactiveOpportunities({
@@ -113,6 +119,7 @@ export class ProactiveCoordinator {
       proposals,
       deals,
       reservations,
+      noShows,
       orders,
       commitments,
       chatsById,

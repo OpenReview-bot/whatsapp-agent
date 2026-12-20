@@ -1892,8 +1892,25 @@ export async function createFableWhatsAppAgent(options: {
       const phone = jid.split('@')[0];
       if (ceoSettings.listRoster(true).some(member => member.phone.replace(/\D/g, '') === phone)) return false;
       return transportMode !== 'meta-cloud' || recipientDirectory?.resolve({ brandId, jid })?.kind === 'direct';
+    }, {
+      salesPipeline: capabilities.salesPipeline,
+      onAgendaEvent: (event) => sse.broadcast('agenda_updated', {
+        type: event.type, appointmentId: event.appointment.id,
+        status: event.appointment.status, startMs: event.appointment.startMs,
+      }),
     })
     : undefined;
+  // #461: hold expiry, waitlist promotion, no-show marking and calendar
+  // write-back retries run on a 60s tick instead of lazy on-access expiry.
+  let agendaTickTimer: ReturnType<typeof setInterval> | undefined;
+  if (ownerAgenda && options.autoConnect) {
+    agendaTickTimer = setInterval(() => {
+      void ownerAgenda.tick().catch((error) => {
+        logEvent('warn', 'agenda_tick_failed', { error: describeError(error) });
+      });
+    }, 60_000);
+    agendaTickTimer.unref();
+  }
 
   const proactiveCoordinator = new ProactiveCoordinator({
     brandId: learningBrandId,
@@ -1902,6 +1919,7 @@ export async function createFableWhatsAppAgent(options: {
     proposals: capabilities.proposals,
     salesPipeline: capabilities.salesPipeline,
     ordersStore: capabilities.salesOrders,
+    agendaReservations: ownerAgenda,
     followups: capabilities.followups,
     worldModel: jepaWorldModel,
     publishSse: (event, data) => sse.broadcast(event, data),
@@ -2078,6 +2096,7 @@ export async function createFableWhatsAppAgent(options: {
     retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();
     proactiveCoordinator.stop();
+    if (agendaTickTimer) clearInterval(agendaTickTimer);
     proactiveAbort?.abort();
     // WA-008: drain and retry outstanding learning-state writes before closing stores.
     await dualMemoryManager.flushPendingWrites();
@@ -2119,6 +2138,7 @@ export async function createFableWhatsAppAgent(options: {
     retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();
     proactiveCoordinator.stop();
+    if (agendaTickTimer) clearInterval(agendaTickTimer);
     proactiveAbort?.abort();
   });
   const unregBurst = defaultLifecycle.register('burst_queue', 'drain_queues', async () => {

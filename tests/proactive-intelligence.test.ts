@@ -118,6 +118,10 @@ describe('Proactive Intelligence & Commitment Tracker', () => {
           bufferAfterMin: 0,
           holdExpiresAtMs: now + hour,
           status: 'confirmed',
+          syncState: 'none',
+          externalEventId: null,
+          syncAttempts: 0,
+          outcomeAtMs: null,
         },
       ],
       orders: [

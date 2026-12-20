@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 138 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 151 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -231,6 +231,19 @@ Agent autonomy modes, multi-model fallback thresholds, voice synthesizer profile
 | `whatsapp_update_persona_settings` | Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off\|first_message\|always_signature, text, identityQuestion: answer_honestly\|handoff_to_human}, reactions: on\|off, policy.defaultAction, policy.minConfidence, policy.rules). | persona, policy | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
 
+### Appointment Agenda & Booking (6 tools)
+
+Verified free-slot search, one-call booking (fresh calendar check, hold, confirm, idempotent calendar write-back), reschedule/cancel, consent-gated waitlist joins, and appointment listing over the owner agenda (#461). Booking tools fail closed with a calendar-unverified error when the bound external calendar cannot be verified.
+
+| Tool Name | Description | Key Parameters | Observed Modes |
+| :--- | :--- | :--- | :--- |
+| `whatsapp_find_free_slots` | Find verified free appointment slots for a service/provider; sync_stale with no slots when the external calendar cannot be verified. | **serviceId***, **providerId***, **fromMs***, **toMs*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_book_appointment` | Book a known direct contact in one call: fresh calendar verification, hold, confirm, calendar write-back. | **serviceId***, **providerId***, **contactId***, **startMs*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_reschedule_appointment` | Move a held/confirmed appointment with fresh verification; the freed slot is offered to the waitlist. | **appointmentId***, **startMs*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_cancel_appointment` | Cancel an appointment, delete its calendar event, and offer the freed slot to the waitlist. | **appointmentId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_join_waitlist` | Join a consenting known contact to the waitlist (urgency-first promotion, time-boxed offers). | **serviceId***, **providerId***, **contactId***, **earliestMs***, **latestMs***, urgency, **consent*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_appointments` | List appointments overlapping a range with calendar sync state. | **fromMs***, **toMs*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+
 ---
 
 ## Lethal-Trifecta Hardening (#581)
@@ -241,9 +254,9 @@ An external MCP client session combines three properties that together enable pr
 
 Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mutate`, and the classification is advertised to MCP hosts as `readOnlyHint` / `destructiveHint` annotations:
 
-- **read** (76 tools): returns data, no side effects. Results pass through the framing serializer.
+- **read** (78 tools): returns data, no side effects. Results pass through the framing serializer.
 - **exfil** (13 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_poll`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`.
-- **mutate** (67 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
+- **mutate** (71 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
 
 An unclassified tool is refused fail-closed. The contract test asserts every advertised tool is classified, so adding a tool without a tier fails CI instead of silently bypassing the gate.
 

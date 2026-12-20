@@ -81,8 +81,28 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #321: per-turn rule traces migrate with the main store so the dashboard
   // keeps showing which rules produced each sent reply after the cutover.
   table('main', 'rule_traces',
-    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true)
+    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true),
+  // #461: the appointment agenda migrates with the main store so bookings,
+  // waitlist offers, and calendar mirror state survive the cutover. The
+  // blocked_* columns are generated on both sides and never copied.
+  table('main', 'agenda_owner_schedules',
+    ['brand_id','service_id','provider_id','config'], ['brand_id','service_id','provider_id']),
+  table('main', 'agenda_reservations',
+    ['brand_id','id','provider_id','service_id','contact_id','start_ms','end_ms','before_min','after_min',
+      'expires_ms','status','sync_state','external_event_id','sync_attempts','outcome_at_ms'],
+    ['brand_id','id']),
+  table('main', 'agenda_calendar_bindings',
+    ['brand_id','provider_id','kind','calendar_id','token_env','write_enabled','updated_at_ms'],
+    ['brand_id','provider_id']),
+  table('main', 'agenda_waitlist',
+    ['brand_id','id','service_id','provider_id','contact_id','earliest_ms','latest_ms','urgency','status',
+      'offer_appointment_id','offer_expires_ms','offers_missed','created_at_ms','updated_at_ms'],
+    ['brand_id','id'])
 ];
+
+const AGENDA_TABLES = new Set([
+  'agenda_owner_schedules', 'agenda_reservations', 'agenda_calendar_bindings', 'agenda_waitlist',
+]);
 
 export interface ImportManifest {
   dataDir: string;
@@ -190,6 +210,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'call_log' && existing.size === 0 && isPreCallLogSource(db)) return;
   if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
   if (spec.table === 'message_edits' && existing.size === 0 && isPreEditDeleteSource(db)) return;
+  if (AGENDA_TABLES.has(spec.table) && existing.size === 0 && isPreAgendaSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -250,6 +271,15 @@ function isPreEditDeleteSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 9;
 }
+function isPreAgendaSource(db: Database): boolean {
+  // The agenda tables exist only after the owner agenda first ran; a source
+  // with no agenda.* schema version record predates it, while a recorded
+  // version without its table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store LIKE 'agenda.%'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -271,6 +301,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'call_log' && !found.has(expected) && isPreCallLogSource(db)) continue;
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
     if (expected === 'message_edits' && !found.has(expected) && isPreEditDeleteSource(db)) continue;
+    if (AGENDA_TABLES.has(expected) && !found.has(expected) && isPreAgendaSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

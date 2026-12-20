@@ -1,0 +1,62 @@
+-- Version 11. Appointment agenda (#461): schedules, reservations with outcome
+-- and calendar-sync state, per-provider calendar bindings (token env-var
+-- names only, never values), and the consent-gated waitlist. Mirrors the
+-- SQLite agenda.* migrations so a cutover keeps bookings, offers, and the
+-- external-calendar mirror state.
+CREATE TABLE IF NOT EXISTS wa_agent.agenda_owner_schedules (
+  brand_id TEXT NOT NULL,
+  service_id TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  config TEXT NOT NULL,
+  PRIMARY KEY (brand_id, service_id, provider_id)
+);
+CREATE TABLE IF NOT EXISTS wa_agent.agenda_reservations (
+  brand_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  service_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  start_ms BIGINT NOT NULL,
+  end_ms BIGINT NOT NULL CHECK (end_ms > start_ms),
+  before_min BIGINT NOT NULL CHECK (before_min BETWEEN 0 AND 240),
+  after_min BIGINT NOT NULL CHECK (after_min BETWEEN 0 AND 240),
+  blocked_start_ms BIGINT GENERATED ALWAYS AS (start_ms - before_min * 60000) STORED,
+  blocked_end_ms BIGINT GENERATED ALWAYS AS (end_ms + after_min * 60000) STORED,
+  expires_ms BIGINT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('held', 'confirmed', 'cancelled', 'expired', 'attended', 'no_show')),
+  sync_state TEXT NOT NULL DEFAULT 'none' CHECK (sync_state IN ('none', 'synced', 'write_failed', 'move_failed', 'delete_failed')),
+  external_event_id TEXT,
+  sync_attempts BIGINT NOT NULL DEFAULT 0 CHECK (sync_attempts >= 0),
+  outcome_at_ms BIGINT,
+  PRIMARY KEY (brand_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_wa_agenda_reserved_time ON wa_agent.agenda_reservations (brand_id, provider_id, blocked_start_ms) WHERE status IN ('held', 'confirmed');
+CREATE INDEX IF NOT EXISTS idx_wa_agenda_sync_pending ON wa_agent.agenda_reservations (brand_id, sync_state) WHERE sync_state IN ('write_failed', 'move_failed', 'delete_failed');
+CREATE TABLE IF NOT EXISTS wa_agent.agenda_calendar_bindings (
+  brand_id TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('google', 'microsoft')),
+  calendar_id TEXT NOT NULL,
+  token_env TEXT NOT NULL,
+  write_enabled BIGINT NOT NULL DEFAULT 1 CHECK (write_enabled IN (0, 1)),
+  updated_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (brand_id, provider_id)
+);
+CREATE TABLE IF NOT EXISTS wa_agent.agenda_waitlist (
+  brand_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  service_id TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  earliest_ms BIGINT NOT NULL,
+  latest_ms BIGINT NOT NULL CHECK (latest_ms > earliest_ms),
+  urgency BIGINT NOT NULL DEFAULT 0 CHECK (urgency BETWEEN 0 AND 3),
+  status TEXT NOT NULL CHECK (status IN ('waiting', 'offered', 'accepted', 'expired', 'left')),
+  offer_appointment_id TEXT,
+  offer_expires_ms BIGINT,
+  offers_missed BIGINT NOT NULL DEFAULT 0 CHECK (offers_missed >= 0),
+  created_at_ms BIGINT NOT NULL,
+  updated_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (brand_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_wa_agenda_waitlist_queue ON wa_agent.agenda_waitlist (brand_id, service_id, provider_id, status, urgency DESC, created_at_ms ASC);
