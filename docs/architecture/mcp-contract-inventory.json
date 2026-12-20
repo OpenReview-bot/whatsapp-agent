@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 144,
-      "toolListJsonBytes": 71178,
+      "toolListJsonBytes": 71594,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -263,7 +263,7 @@
         "funnelEngine"
       ],
       "count": 145,
-      "toolListJsonBytes": 71982,
+      "toolListJsonBytes": 72398,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -421,7 +421,7 @@
         "funnelEngine"
       ],
       "count": 145,
-      "toolListJsonBytes": 71982,
+      "toolListJsonBytes": 72398,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -577,7 +577,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 144,
-      "toolListJsonBytes": 71178,
+      "toolListJsonBytes": 71594,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -732,7 +732,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 144,
-      "toolListJsonBytes": 71178,
+      "toolListJsonBytes": 71594,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -2087,7 +2087,7 @@
       },
       "schema": {
         "name": "whatsapp_create_designed_voice",
-        "description": "Create a custom designed voice profile via the configured voice synthesizer.",
+        "description": "Create a stored designed voice via the configured voice synthesizer. Requires a consent attestation that the voice is a synthetic design from a written profile, not a clone of a real person without their consent. Returns the durable designed-voice record to persist with the voice profile.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2102,11 +2102,16 @@
             "baseVoice": {
               "type": "string",
               "description": "Optional base voice identifier"
+            },
+            "consentAttested": {
+              "type": "boolean",
+              "description": "Must be true: attests the voice is a synthetic design from a written profile and does not clone a real person without their consent"
             }
           },
           "required": [
             "name",
-            "description"
+            "description",
+            "consentAttested"
           ]
         },
         "annotations": {

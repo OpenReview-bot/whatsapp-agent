@@ -159,7 +159,9 @@ it('sends profile style separately, preserves tags and voice IDs, and never chan
     }
   });
   await rejects(synth.synthesizeVoice('أهلاً <short pause> بيك', {
-    id:'test',name:'Egyptian',voice:'voice_ExampleID',model:'gemini-3.8-flash-lite-tts',style:'warm, measured',enabled:true
+    id:'test',name:'Egyptian',voice:'voice_ExampleID',model:'gemini-3.8-flash-lite-tts',style:'warm, measured',enabled:true,
+    // Slice 9: a designed voice speaks only with its consented record.
+    designed:{provider:'google',providerVoiceId:'voice_ExampleID',createdBy:'owner',createdAt:'2026-12-20T00:00:00.000Z',consent:{attested:true,statement:'synthetic-voice-design-v1',attestedAt:'2026-12-20T00:00:00.000Z'}}
   }), /503/);
   // Slice 8: the streaming attempt and its buffered same-model retry both
   // carry the profile identity; neither falls back to Chirp.
@@ -193,9 +195,10 @@ it('creates a stored designed or remixed voice using the documented Voices API a
       return requests.length < 3 ? Response.json({id:'voice_test-id'}) : new Response(null,{status:503});
     }
   });
-  expect(await synth.createDesignedVoice('Ahmed','An Egyptian Arabic voice')).toBe('voice_test-id');
-  expect(await synth.createDesignedVoice('Ahmed','Lower pitch','Kore')).toBe('voice_test-id');
-  await rejects(synth.createDesignedVoice('Ahmed','Calm'),/503/);
+  const consent = { attested: true as const, createdBy: 'owner' as const };
+  expect((await synth.createDesignedVoice('Ahmed','An Egyptian Arabic voice',undefined,consent)).providerVoiceId).toBe('voice_test-id');
+  expect((await synth.createDesignedVoice('Ahmed','Lower pitch','Kore',consent)).providerVoiceId).toBe('voice_test-id');
+  await rejects(synth.createDesignedVoice('Ahmed','Calm',undefined,consent),/503/);
   expect(requests).toHaveLength(3);
   expect(requests[0]).toEqual({url:'https://aiplatform.googleapis.com/v1beta1/projects/test-project/locations/global/voices',body:{store:true,voice:{type:'VOICE_TYPE_PROMPTED',displayName:'Ahmed',prompted:{input:'An Egyptian Arabic voice'}}}});
   expect(requests[1]?.body).toMatchObject({voice:{prompted:{input:'Lower pitch',baseVoice:'Kore'}}});

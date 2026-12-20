@@ -1,5 +1,6 @@
 import { consultCustomerGrounding, type CustomerGroundingStore } from '../domain/knowledge-grounding';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT, decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
+import { assertDesignedVoiceProfilesSavable } from '../domain/designed-voices';
 import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBlock, injectedRules, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
@@ -380,6 +381,16 @@ export class ModeratorAgent {
     // #258: the Settings model must belong to the active provider; a model
     // from another provider's catalog is refused at save time, not at the
     // first customer turn.
+    // #258 slice 9: a designed voice saves only with its matching
+    // consented ownership record; legacy pre-contract profiles load but
+    // cannot re-save the designed voice until the owner attests it.
+    if (updates.persona?.voiceProfiles !== undefined) {
+      try {
+        assertDesignedVoiceProfilesSavable(updates.persona.voiceProfiles);
+      } catch (err) {
+        throw new TypeError(err instanceof Error ? err.message : 'Invalid designed voice profile', { cause: err });
+      }
+    }
     if (updates.persona?.model !== undefined) {
       const knownModels = llmKnownModelIds(this.provider.models);
       if (knownModels.length > 0 && !knownModels.includes(persona.model)) {

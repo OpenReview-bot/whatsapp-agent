@@ -603,7 +603,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     {llmProviderInfo?.draft && (<div className="wa-ps-detail-row"><span>{tr('صياغة الأهداف', 'Objective drafting')}</span><strong>{llmProviderInfo.draft.available ? (llmProviderInfo.draft.implementation === 'vertex-rest' ? tr(`متاح عبر Vertex (${llmProviderInfo.draft.location ?? 'global'})`, `Available via Vertex (${llmProviderInfo.draft.location ?? 'global'})`) : tr('متاح', 'Available')) : tr('غير متاح مع المزود الحالي', 'Unavailable with the current provider')}</strong></div>)}
                     </div>
                   </section>
-                  <VoiceNotesSettings onDesignBusy={setVoiceDesignBusy} key={voiceReset} profiles={persona.voiceProfiles ?? []} legacyVoice={persona.voiceName} ttsProvider={llmProviderInfo?.tts?.provider} ttsStreaming={llmProviderInfo?.tts?.streaming} onChange={profiles=>setField('voiceProfiles', profiles)} onLegacyChange={voice=>setField('voiceName',voice)} />
+                  <VoiceNotesSettings onDesignBusy={setVoiceDesignBusy} key={voiceReset} profiles={persona.voiceProfiles ?? []} legacyVoice={persona.voiceName} ttsProvider={llmProviderInfo?.tts?.provider} ttsStreaming={llmProviderInfo?.tts?.streaming} ttsStoredVoices={llmProviderInfo?.tts?.storedVoices} ttsDesignedVoices={llmProviderInfo?.tts?.designedVoices} onChange={profiles=>setField('voiceProfiles', profiles)} onLegacyChange={voice=>setField('voiceName',voice)} />
                   <FastDecisionPanel />
                   <PromptVersionsPanel />
                   <section className="wa-ps-card">

@@ -90,8 +90,9 @@ describe('TTS slot (#258 slice 3)', () => {
     id: 'google-tts',
     available: true,
     streamingSynthesis: true,
+    storedVoices: true,
     async synthesizeVoice(text: string) { return Buffer.from(`audio:${text}`); },
-    async createDesignedVoice() { return 'voice_fixture'; },
+    async createDesignedVoice() { return { provider: 'google' as const, providerVoiceId: 'voice_fixture', createdBy: 'owner' as const, createdAt: '2026-12-20T00:00:00.000Z', consent: { attested: true as const, statement: 'synthetic-voice-design-v1' as const, attestedAt: '2026-12-20T00:00:00.000Z' } }; },
   };
 
   it('is unavailable with a typed refusal when the Google credential route has no key', async () => {
@@ -109,7 +110,7 @@ describe('TTS slot (#258 slice 3)', () => {
     expect(slot.available).toBe(true);
     expect(slot.id).toBe('google-tts');
     expect((await slot.synthesizeVoice('مرحبا')).toString()).toBe('audio:مرحبا');
-    expect(await slot.createDesignedVoice?.('name', 'desc')).toBe('voice_fixture');
+    expect((await slot.createDesignedVoice?.('name', 'desc', undefined, { attested: true, createdBy: 'owner' }))?.providerVoiceId).toBe('voice_fixture');
 
     const vertex = createTtsProvider({ geminiProvider: 'vertex', createGoogleTts: () => fakeGoogle });
     expect(vertex.available).toBe(true);

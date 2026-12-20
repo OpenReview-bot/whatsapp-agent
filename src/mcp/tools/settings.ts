@@ -85,7 +85,7 @@ export const settingsTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_create_designed_voice',
-    description: 'Create a custom designed voice profile via the configured voice synthesizer.',
+    description: 'Create a stored designed voice via the configured voice synthesizer. Requires a consent attestation that the voice is a synthetic design from a written profile, not a clone of a real person without their consent. Returns the durable designed-voice record to persist with the voice profile.',
     readOnly: false,
     annotations: { readOnlyHint: false },
     inputSchema: {
@@ -94,8 +94,9 @@ export const settingsTools: McpToolDefinition[] = [
         name: { type: 'string', description: 'Voice name (1-120 chars)' },
         description: { type: 'string', description: 'Voice design prompt/description (1-1000 chars)' },
         baseVoice: { type: 'string', description: 'Optional base voice identifier' },
+        consentAttested: { type: 'boolean', description: 'Must be true: attests the voice is a synthetic design from a written profile and does not clone a real person without their consent' },
       },
-      required: ['name', 'description'],
+      required: ['name', 'description', 'consentAttested'],
     },
     handler: async (args, ctx) => {
       const synth = requireService(ctx.voiceSynthesizer, 'Voice synthesizer');
@@ -110,8 +111,11 @@ export const settingsTools: McpToolDefinition[] = [
       if (baseVoice !== undefined && !/^[A-Za-z][A-Za-z0-9_-]{0,159}$/.test(baseVoice)) {
         throw new Error('baseVoice has invalid format');
       }
-      const voiceId = await synth.createDesignedVoice(name, description, baseVoice);
-      return { success: true, voiceId };
+      if (args.consentAttested !== true) {
+        throw new Error('consentAttested must be true: creating a designed voice requires a consent attestation that the voice is a synthetic design from a written profile and does not clone a real person without their consent');
+      }
+      const designed = await synth.createDesignedVoice(name, description, baseVoice, { attested: true, createdBy: 'mcp' });
+      return { success: true, voiceId: designed.providerVoiceId, designed };
     },
   },
   {

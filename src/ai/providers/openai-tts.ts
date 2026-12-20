@@ -1,3 +1,4 @@
+import { assertDesignedVoiceUsable } from '../../domain/designed-voices';
 import type { VoiceProfile } from '../../domain/types';
 import {
   isOggContainer,
@@ -304,8 +305,10 @@ export class OpenAiCompatibleTtsProvider implements TtsProvider {
   readonly id = 'openai-compatible-tts';
   readonly available = true;
   readonly streamingSynthesis: boolean;
+  /** #258 slice 9: the speech endpoint has no stored-voice contract. */
+  readonly storedVoices = false;
   readonly designedVoiceUnavailableReason =
-    'Designed voices are a Google TTS capability; the OpenAI-compatible speech endpoint serves its configured voice catalog only.';
+    'Designed voices are stored voices served by Google TTS; the OpenAI-compatible speech endpoint serves its configured voice catalog only and refuses designed voices instead of substituting another voice.';
   private readonly transport: OpenAiTtsTransport;
   private readonly transcode: OpusTranscoder;
   private readonly transcodeStream: StreamOpusTranscoder;
@@ -574,9 +577,14 @@ export class OpenAiCompatibleTtsProvider implements TtsProvider {
     if (!cleanedText) {
       throw new Error('No synthesizable text after cleaning');
     }
+    const profile = typeof voiceNameOverride === 'object' ? voiceNameOverride : undefined;
+    // #258 slice 9: a designed voice refuses typed here — the catalog
+    // fallback below must never silently substitute the default voice
+    // for a stored designed voice this endpoint cannot serve.
+    const requestedVoice = (typeof voiceNameOverride === 'string' ? voiceNameOverride : profile?.voice)?.trim();
+    if (requestedVoice) assertDesignedVoiceUsable(requestedVoice, profile, this.id);
     const voice = this.resolveVoice(voiceNameOverride);
     const model = this.resolveModel(voiceNameOverride);
-    const profile = typeof voiceNameOverride === 'object' ? voiceNameOverride : undefined;
     const instructions = profile?.style.trim() ? profile.style.trim() : undefined;
     const chunks = chunkSpeechText(cleanedText, this.config.maxInputChars);
     if (this.config.streaming) {

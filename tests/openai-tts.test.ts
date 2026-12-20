@@ -214,6 +214,7 @@ describe('TTS slot selection (#258 slice 7)', () => {
       id: 'openai-compatible-tts',
       available: true,
       streamingSynthesis: false,
+      storedVoices: false,
       async synthesizeVoice(text: string) { return Buffer.from(`audio:${text}`); },
     };
     const slot = createTtsProvider({

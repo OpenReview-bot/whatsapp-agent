@@ -540,6 +540,23 @@ export interface PolicyConfig {
   rules: PolicyRule[];
 }
 
+/**
+ * #258 slice 9: durable record for a stored designed voice. The consent
+ * attestation states the voice is a synthetic design from a written
+ * profile, not a clone of a real person made without their consent.
+ */
+export interface DesignedVoiceRecord {
+  provider: 'google';
+  providerVoiceId: string;
+  createdBy: 'owner' | 'mcp';
+  createdAt: string;
+  consent: {
+    attested: true;
+    statement: 'synthetic-voice-design-v1';
+    attestedAt: string;
+  };
+}
+
 export interface VoiceProfile {
   id: string;
   name: string;
@@ -547,6 +564,8 @@ export interface VoiceProfile {
   model: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts';
   style: string;
   enabled: boolean;
+  /** Present when `voice` is a stored designed voice (`voice_…`). */
+  designed?: DesignedVoiceRecord;
 }
 
 export type KnowledgeMode = 'search' | 'direct_read';

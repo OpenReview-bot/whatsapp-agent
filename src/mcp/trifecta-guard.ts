@@ -70,7 +70,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_create_api_key': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_create_automation': { tier: 'mutate' },
   'whatsapp_create_broadcast': { tier: 'exfil' },
-  'whatsapp_create_designed_voice': { tier: 'mutate' },
+  'whatsapp_create_designed_voice': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_create_quick_reply': { tier: 'mutate' },
   'whatsapp_create_tag': { tier: 'mutate' },
   'whatsapp_create_webhook': { tier: 'mutate', gateWhenTainted: true },

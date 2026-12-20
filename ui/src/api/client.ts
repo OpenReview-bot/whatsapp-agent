@@ -1,6 +1,15 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
-import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
+import type { CompactionDecision, CompactionOutcome, CompactionProposal, DesignedVoiceRecord, GroupPolicy, VoiceProfile } from './types';
 import type { CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
+
+/** #258 slice 9: a designed voice is only usable with its consented record. */
+function isDesignedVoiceRecord(value: unknown): value is DesignedVoiceRecord {
+  if (!record(value) || value.provider !== 'google' || typeof value.providerVoiceId !== 'string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(value.providerVoiceId)) return false;
+  if (value.createdBy !== 'owner' && value.createdBy !== 'mcp') return false;
+  if (typeof value.createdAt !== 'string' || Number.isNaN(Date.parse(value.createdAt))) return false;
+  const consent = value.consent;
+  return record(consent) && consent.attested === true && consent.statement === 'synthetic-voice-design-v1' && typeof consent.attestedAt === 'string' && !Number.isNaN(Date.parse(consent.attestedAt));
+}
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
 const BASE_URL = '/api';
@@ -835,14 +844,14 @@ export const api = {
     return res.blob();
   },
 
-  async designVoice(name: string, description: string, baseVoice?: string): Promise<string> {
+  async designVoice(name: string, description: string, baseVoice: string | undefined, consentAttested: boolean): Promise<{voiceId:string;designed:DesignedVoiceRecord}> {
     const res = await fetch(BASE_URL + '/persona/voice-design', {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name,description,baseVoice})
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name,description,baseVoice,consentAttested})
     });
     const body:unknown = await res.json().catch(()=>null);
     if (!res.ok) throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Voice creation could not be confirmed',res.status);
-    if (!record(body) || typeof body.voiceId !== 'string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(body.voiceId)) throw new ApiError('Voice creation returned an invalid ID');
-    return body.voiceId;
+    if (!record(body) || typeof body.voiceId !== 'string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(body.voiceId) || !isDesignedVoiceRecord(body.designed) || body.designed.providerVoiceId !== body.voiceId) throw new ApiError('Voice creation returned an invalid designed-voice record');
+    return {voiceId:body.voiceId,designed:body.designed};
   },
 
   async designVoiceWithAI(description: string): Promise<{voice:string;name:string;style:string}> {

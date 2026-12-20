@@ -18,6 +18,7 @@ import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import { selectVoiceProfile, VoiceCreationError } from '../ai/voice-synthesizer';
 import { TtsUnavailableError, type TtsProvider } from '../ai/providers/speech';
+import { DesignedVoiceError } from '../domain/designed-voices';
 import type { MemoryStore } from '../domain/memory-store';
 import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
@@ -283,7 +284,7 @@ export interface ApiDependencies {
   safeguardAudits?: ToolSafeguardAuditLedger;
   secretProposals?: SecretProposalStore;
   /** #258: active LLM provider facts for the status surface. */
-  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string }; transcription?: { available: boolean; provider: string }; tts?: { available: boolean; provider: string; streaming?: boolean }; draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean } };
+  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string }; transcription?: { available: boolean; provider: string }; tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; designedVoices?: number }; draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean } };
   trafficRadar?: AiTrafficRadar;
   capabilities?: CapabilityEngine;
   salesPipeline?: SalesPipelineStore;
@@ -2222,6 +2223,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
       const audio = await deps.voiceSynthesizer.synthesizeVoice(body.text, body.profile, { signal: c.req.raw.signal });
       return c.body(new Uint8Array(audio),200,{'Content-Type':'audio/ogg','Cache-Control':'no-store'});
     } catch (error) {
+      // #258 slice 9: designed-voice refusals stay typed and visible —
+      // an unowned or consent-missing voice is the owner's to fix (403),
+      // a provider without stored voices is a configuration fact (503).
+      if (error instanceof DesignedVoiceError) {
+        return c.json({error:error.message,code:error.code}, error.code === 'provider_unsupported' || error.code === 'provider_mismatch' ? 503 : 403);
+      }
       if (error instanceof TtsUnavailableError) return c.json({error:error.message},503);
       return c.json({error:'Could not generate voice preview. Check voice provider access and audio tools.'},502);
     } finally { voicePreviewPending = false; }
@@ -2241,11 +2248,18 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (baseVoice !== undefined && (typeof baseVoice !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,159}$/.test(baseVoice))) {
       return c.json({error:'Invalid base voice'},400);
     }
+    // #258 slice 9: creation requires the owner's consent attestation —
+    // the voice is a synthetic design from a written profile, not a
+    // clone of a real person made without their consent.
+    const consentAttested = 'consentAttested' in body && body.consentAttested === true;
+    if (!consentAttested) {
+      return c.json({error:'Creating a designed voice requires a consent attestation: confirm the voice is a synthetic design from a written profile and does not clone a real person without their consent.',code:'CONSENT_REQUIRED'},400);
+    }
     if (voicePreviewPending) return c.json({error:'A voice operation is already running'},429);
     voicePreviewPending = true;
     try {
-      const voiceId = await deps.voiceSynthesizer.createDesignedVoice(body.name.trim(),body.description.trim(),baseVoice);
-      return c.json({voiceId},201);
+      const designed = await deps.voiceSynthesizer.createDesignedVoice(body.name.trim(),body.description.trim(),baseVoice,{attested:true,createdBy:'owner'});
+      return c.json({voiceId:designed.providerVoiceId,designed},201);
     } catch (error) {
       if (error instanceof VoiceCreationError && error.status === 429) {
         return c.json({error:'Google Cloud rejected voice creation: project voice-creation quota exhausted or unavailable. Check the Voices API quota before retrying.',code:'VOICE_CREATION_QUOTA'},429);

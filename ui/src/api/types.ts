@@ -322,7 +322,7 @@ export interface SystemStatus {
     webSearch?: { available: boolean; provider: string };
     /** #258 slice 3: speech slot availability for the active provider. */
     transcription?: { available: boolean; provider: string };
-    tts?: { available: boolean; provider: string; streaming?: boolean };
+    tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; designedVoices?: number };
     /** #258 slice 4: objective-draft slot availability; slice 6 adds the Vertex mount health when mounted. */
     draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean };
   };
@@ -422,6 +422,14 @@ export const SUPPORTED_MODELS_FALLBACK: readonly LlmModelOption[] = [
   }
 ];
 
+export interface DesignedVoiceRecord {
+  provider: 'google';
+  providerVoiceId: string;
+  createdBy: 'owner' | 'mcp';
+  createdAt: string;
+  consent: { attested: true; statement: 'synthetic-voice-design-v1'; attestedAt: string };
+}
+
 export interface VoiceProfile {
   id: string;
   name: string;
@@ -429,6 +437,8 @@ export interface VoiceProfile {
   model: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts';
   style: string;
   enabled: boolean;
+  /** #258 slice 9: present when `voice` is a stored designed voice. */
+  designed?: DesignedVoiceRecord;
 }
 
 export interface CallRecord {

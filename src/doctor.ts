@@ -288,15 +288,15 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
             level: 'pass',
             label: `Voice synthesis available (OpenAI-compatible TTS: ${host}, model ${ttsSelection.config.model}, streaming synthesis ${ttsSelection.config.streaming ? 'on' : 'off'})`,
             detail: ttsSelection.config.apiKey
-              ? 'Speech endpoint API key is set (presence only; the key is verified by the first synthesis call). Designed voices remain a Google-only capability.'
-              : 'Keyless loopback speech endpoint (local server). Designed voices remain a Google-only capability.',
+              ? 'Speech endpoint API key is set (presence only; the key is verified by the first synthesis call). Stored designed voices are refused typed on this provider (no stored-voice contract); they remain a Google-only capability.'
+              : 'Keyless loopback speech endpoint (local server). Stored designed voices are refused typed on this provider (no stored-voice contract); they remain a Google-only capability.',
           });
         } else {
           const geminiRoute = probes.env.GEMINI_PROVIDER?.trim().toLowerCase();
           const ttsKeyless = geminiRoute === 'api_key' && !probes.env.GEMINI_API_KEY?.trim();
           add(ttsKeyless
             ? { id: 'speech-tts', section: 'live', level: 'warn', label: 'Voice synthesis unavailable: GEMINI_PROVIDER=api_key without GEMINI_API_KEY', detail: 'Voice replies are disabled until Google TTS credentials are configured (or select TTS_PROVIDER=openai-compatible); the LLM provider selection does not provide text-to-speech.' }
-            : { id: 'speech-tts', section: 'live', level: 'pass', label: `Voice synthesis available (Google TTS credential route configured, streaming synthesis ${ttsSelection.streaming ? 'on' : 'off'})` });
+            : { id: 'speech-tts', section: 'live', level: 'pass', label: `Voice synthesis available (Google TTS credential route configured, streaming synthesis ${ttsSelection.streaming ? 'on' : 'off'}, stored designed voices supported with consent attestation)` });
         }
       } catch (err) {
         add({ id: 'speech-tts', section: 'live', level: 'fail', label: 'TTS provider configuration is invalid', detail: printable(err instanceof Error ? err.message : String(err)) });

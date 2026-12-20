@@ -6,9 +6,9 @@ import type { VoiceProfile } from '../api/types';
 
 const voices = ['Zephyr','Puck','Charon','Kore','Fenrir','Leda','Orus','Aoede','Callirrhoe','Autonoe','Enceladus','Iapetus','Umbriel','Algieba','Despina','Erinome','Algenib','Rasalgethi','Laomedeia','Achernar','Alnilam','Schedar','Gacrux','Pulcherrima','Achird','Zubenelgenubi','Vindemiatrix','Sadachbia','Sadaltager','Sulafat'];
 const tags = ['short pause','long pause','breath','chuckle','sigh','laugh'];
-type Props = {profiles: VoiceProfile[]; legacyVoice?: string; ttsProvider?: string; ttsStreaming?: boolean; onChange: (profiles:VoiceProfile[])=>void; onLegacyChange:(voice:string)=>void; onDesignBusy:(busy:boolean)=>void};
+type Props = {profiles: VoiceProfile[]; legacyVoice?: string; ttsProvider?: string; ttsStreaming?: boolean; ttsStoredVoices?: boolean; ttsDesignedVoices?: number; onChange: (profiles:VoiceProfile[])=>void; onLegacyChange:(voice:string)=>void; onDesignBusy:(busy:boolean)=>void};
 
-export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreaming,onChange,onLegacyChange,onDesignBusy}:Props) {
+export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreaming,ttsStoredVoices,ttsDesignedVoices,onChange,onLegacyChange,onDesignBusy}:Props) {
   const { tr } = useLocale();
   const [selectedId,setSelectedId] = useState(profiles[0]?.id);
   const selected = profiles.find(profile=>profile.id===selectedId) ?? profiles[0];
@@ -26,6 +26,7 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
   const [designPending,setDesignPending] = useState(false);
   const [designError,setDesignError] = useState('');
   const [designNotice,setDesignNotice] = useState('');
+  const [consentAttested,setConsentAttested] = useState(false);
   const mounted = useRef(false);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
   const request = useRef<AbortController|null>(null);
@@ -35,7 +36,13 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
   const edit = (patch:Partial<VoiceProfile>) => {
     if(!selected)return;
     invalidate();
-    onChange(profiles.map(profile=>profile.id===selected.id?{...profile,...patch}:profile));
+    onChange(profiles.map(profile=>{
+      if(profile.id!==selected.id)return profile;
+      const next={...profile,...patch};
+      // Slice 9: a designed-voice record only ever describes its own id.
+      if(next.designed && next.designed.providerVoiceId!==next.voice) delete next.designed;
+      return next;
+    }));
   };
   const add = () => {
     const profile:VoiceProfile={id:crypto.randomUUID(),name:tr('صوت جديد','New voice')+' '+(profiles.length+1),voice:voices.find(voice=>voice.toLowerCase()===legacyVoice?.toLowerCase())??'Kore',model:'gemini-3.8-flash-tts',style:'',enabled:true};
@@ -51,12 +58,13 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
     finally{if(request.current===controller){request.current=null;setPending(false);}}
   };
   const design = async (remix: boolean) => {
-    if (!selected || designPending || !selected.name.trim() || !description.trim()) return;
+    if (!selected || designPending || !selected.name.trim() || !description.trim() || !consentAttested) return;
     invalidate();onDesignBusy(true);setDesignPending(true);setDesignError('');setDesignNotice('');
     try {
-      const voice = await api.designVoice(selected.name,description,remix?selected.voice:undefined);
+      const created = await api.designVoice(selected.name,description,remix?selected.voice:undefined,consentAttested);
       if (!mounted.current) return;
-      onChange(profiles.map(profile=>profile.id===selected.id?{...profile,voice}:profile));
+      onChange(profiles.map(profile=>profile.id===selected.id?{...profile,voice:created.voiceId,designed:created.designed}:profile));
+      setConsentAttested(false);
       setDesignNotice(tr('تم إنشاء الصوت. جرّبه ثم احفظ الإعدادات لتفعيله.','Voice created. Preview it, then save settings to activate it.'));
       setDescription('');
     } catch (e) {
@@ -76,7 +84,9 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
       if(mounted.current)setAiError(e instanceof Error?e.message:tr('تعذر إنشاء الصوت','Could not create voice'));
     } finally {onDesignBusy(false);if(mounted.current)setAiPending(false);}
   };
-  const valid = Boolean(selected?.name.trim() && /^[A-Za-z][A-Za-z0-9_-]*$/.test(selected.voice));
+  const designedId = selected ? /^voice_[A-Za-z0-9_-]{1,154}$/.test(selected.voice) : false;
+  const designedRecordMissing = Boolean(selected && designedId && selected.designed?.providerVoiceId!==selected.voice);
+  const valid = Boolean(selected?.name.trim() && /^[A-Za-z][A-Za-z0-9_-]*$/.test(selected.voice) && !designedRecordMissing);
   return <section className="wa-ps-card wa-voice-studio">
     <div className="wa-ps-card-head"><div><h2>{tr('الرسائل الصوتية','Voice notes')}</h2><p>{tr('أنشئ أصواتًا باسمها وأسلوبها، واستمع إليها قبل الحفظ.','Create named voice profiles and listen before saving.')}</p></div><Headphones size={20}/></div>
     <div className="wa-ps-section-body">
@@ -93,7 +103,8 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
       </div>
     </details>
     <div className="wa-voice-toolbar"><strong>{tr('الأصوات','Voice profiles')} ({profiles.length})</strong><button type="button" className="wa-ps-button wa-ps-button-outline" disabled={profiles.length>=20||designPending||aiPending} onClick={add}><Plus size={16}/>{tr('إضافة صوت','Add voice')}</button></div>
-    {ttsProvider==='openai-compatible-tts'&&<p className="wa-voice-empty">{tr('مزود الصوت الحالي OpenAI-compatible: أسماء الأصوات خارج كتالوج الخادم المُعدّ تستخدم الصوت الافتراضي المُعدّ، ونموذج توليد الصوت أدناه خاص بـ Google TTS، والأصوات المصممة غير متاحة.','The active speech provider is OpenAI-compatible: voice names outside the server-configured catalog fall back to the configured default voice, the speech model below applies to Google TTS only, and designed voices are unavailable.')}</p>}
+    {ttsProvider==='openai-compatible-tts'&&<p className="wa-voice-empty">{tr('مزود الصوت الحالي OpenAI-compatible: أسماء الأصوات خارج كتالوج الخادم المُعدّ تستخدم الصوت الافتراضي المُعدّ، ونموذج توليد الصوت أدناه خاص بـ Google TTS، والأصوات المصممة المخزّنة تُرفض صراحةً ولا تُستبدل بصوت آخر.','The active speech provider is OpenAI-compatible: voice names outside the server-configured catalog fall back to the configured default voice, the speech model below applies to Google TTS only, and stored designed voices are refused explicitly, never substituted with another voice.')}</p>}
+    {ttsStoredVoices!==undefined&&<p className="wa-voice-empty">{ttsStoredVoices?tr('الأصوات المصممة المخزّنة مدعومة على مزود الصوت الحالي مع إقرار الموافقة','Stored designed voices are supported by the active speech provider, with a consent attestation')+` (${ttsDesignedVoices??0})`:tr('مزود الصوت الحالي لا يدعم الأصوات المصممة المخزّنة؛ تُرفض صراحةً بدل استبدالها','The active speech provider does not support stored designed voices; they are refused explicitly instead of substituted')}</p>}
     {ttsStreaming!==undefined&&<p className="wa-voice-empty">{ttsStreaming?tr('توليد الصوت بالبث مفعّل: يبدأ تحويل الصوت أثناء وصوله لتقليل زمن الانتظار، ولا يُرسل أي صوت جزئي.','Streaming synthesis is on: audio transcodes as it arrives for lower latency, and partial audio is never sent.'):tr('توليد الصوت بالبث غير مفعّل (TTS_STREAMING): يتم تنزيل الصوت كاملًا قبل التحويل.','Streaming synthesis is off (TTS_STREAMING): audio downloads fully before transcoding.')}</p>}
     {profiles.length===0 ? <div className="wa-voice-empty">
       <p>{tr('يستخدم المساعد الصوت الافتراضي حتى تضيف ملفًا صوتيًا.','The assistant uses the default voice until you add a profile.')}</p>
@@ -104,7 +115,7 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
       </select></label>
     </div> : <>
       <div className="wa-voice-list" aria-label={tr('الأصوات','Voice profiles')}>
-        {profiles.map(profile=><button type="button" key={profile.id} aria-pressed={selected?.id===profile.id} disabled={designPending||aiPending} onClick={()=>{invalidate();setDescription('');setDesignError('');setDesignNotice('');setSelectedId(profile.id);}}><span className="wa-voice-name">{profile.name||tr('بدون اسم','Untitled')}</span><small>{profile.enabled?tr('مفعّل','Active'):tr('غير مفعّل','Inactive')}</small></button>)}
+        {profiles.map(profile=><button type="button" key={profile.id} aria-pressed={selected?.id===profile.id} disabled={designPending||aiPending} onClick={()=>{invalidate();setDescription('');setDesignError('');setDesignNotice('');setConsentAttested(false);setSelectedId(profile.id);}}><span className="wa-voice-name">{profile.name||tr('بدون اسم','Untitled')}</span><small>{profile.enabled?tr('مفعّل','Active'):tr('غير مفعّل','Inactive')}</small></button>)}
       </div>
       {selected&&<fieldset className="wa-voice-editor" aria-label={tr('تعديل الصوت','Edit voice')} disabled={designPending||aiPending}>
         <div className="wa-voice-toolbar"><h3>{tr('تعديل الصوت','Edit voice')}</h3><button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={()=>{invalidate();onChange(profiles.filter(profile=>profile.id!==selected.id));}}><Trash2 size={15}/>{tr('حذف','Remove')}</button></div>
@@ -117,13 +128,16 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
           <option value="custom">{tr('معرّف صوت مخصص','Custom voice ID')}</option>
         </select></label>
         {!presetVoice&&<label className="wa-ps-field"><span>{tr('معرّف صوت مخصص','Custom voice ID')}</span><input aria-label={tr('معرّف صوت مخصص','Custom voice ID')} dir="ltr" maxLength={160} value={selected.voice} onChange={event=>edit({voice:event.target.value})} placeholder="voice_…"/><small>{tr('أدخل معرّف الصوت من Google Cloud أو أنشئ صوتًا أدناه.','Enter a Google Cloud voice ID or create a voice below.')}</small></label>}
+        {selected.designed&&selected.designed.providerVoiceId===selected.voice&&<p className="wa-ps-context-note">{tr('صوت مصمم مخزّن','Stored designed voice')} · Google · {new Date(selected.designed.createdAt).toLocaleDateString()} · {tr('إقرار الموافقة مسجّل','consent attestation recorded')}</p>}
+        {designedRecordMissing&&<div className="wa-voice-design-actions"><label className="wa-ps-switch-row" aria-label={tr('إقرار الموافقة على الصوت المصمم','Designed voice consent attestation')}><span><strong>{tr('إقرار الموافقة','Consent attestation')}</strong><small>{tr('أؤكد أن هذا الصوت مصمم اصطناعيًا من وصف مكتوب ولا يقلّد شخصًا حقيقيًا دون إذنه. بدون الإقرار يُرفض الصوت ولا يُحفظ.','I attest this voice is a synthetic design from a written profile and does not clone a real person without their consent. Without the attestation the voice is refused and cannot be saved.')}</small></span><input type="checkbox" checked={consentAttested} onChange={event=>setConsentAttested(event.target.checked)}/></label><button type="button" className="wa-ps-button wa-ps-button-outline" disabled={!consentAttested} onClick={()=>{const stamp=new Date().toISOString();edit({designed:{provider:'google',providerVoiceId:selected.voice,createdBy:'owner',createdAt:stamp,consent:{attested:true,statement:'synthetic-voice-design-v1',attestedAt:stamp}}});setConsentAttested(false);}}>{tr('تسجيل الإقرار لهذا الصوت','Record attestation for this voice')}</button></div>}
         <details className="wa-voice-design">
           <summary>{tr('اختياري: إنشاء صوت سحابي مخصص','Optional: create or remix a custom cloud voice')} <small>Preview</small></summary>
           <label className="wa-ps-field"><span>{tr('وصف الشخصية الصوتية','Voice character description')}</span><textarea rows={3} maxLength={1000} dir="auto" value={description} onChange={event=>setDescription(event.target.value)} placeholder={tr('صوت مصري شاب، نبرة دافئة، خامة متوسطة، لهجة قاهرية طبيعية','A young Egyptian Arabic speaker with warm timbre and a natural Cairene accent')}/></label>
           <p className="wa-ps-context-note">{tr('يُحفظ الصوت في مشروع Google Cloud. قد تُحتسب تكلفة الإنشاء حتى لو لم تحفظ إعدادات التطبيق.','The voice is stored in your Google Cloud project. Charges may apply even if you discard app settings.')}</p>
+          <label className="wa-ps-switch-row" aria-label={tr('إقرار الموافقة على إنشاء الصوت المصمم','Designed voice creation consent attestation')}><span><strong>{tr('إقرار الموافقة','Consent attestation')}</strong><small>{tr('أؤكد أن هذا الصوت مصمم اصطناعيًا من الوصف أعلاه ولا يقلّد شخصًا حقيقيًا دون إذنه.','I attest this voice is a synthetic design from the description above and does not clone a real person without their consent.')}</small></span><input type="checkbox" checked={consentAttested} onChange={event=>setConsentAttested(event.target.checked)}/></label>
           <div className="wa-voice-design-actions">
-            <button type="button" className="wa-ps-button wa-ps-button-outline" disabled={!selected.name.trim()||!description.trim()||pending} onClick={()=>void design(false)}>{designPending?tr('جارٍ الإنشاء','Creating voice'):tr('تصميم صوت جديد','Design new voice')}</button>
-            <button type="button" className="wa-ps-button wa-ps-button-outline" disabled={!valid||!description.trim()||pending} onClick={()=>void design(true)}>{tr('تعديل الصوت الحالي','Remix current voice')}</button>
+            <button type="button" className="wa-ps-button wa-ps-button-outline" disabled={!selected.name.trim()||!description.trim()||!consentAttested||pending} onClick={()=>void design(false)}>{designPending?tr('جارٍ الإنشاء','Creating voice'):tr('تصميم صوت جديد','Design new voice')}</button>
+            <button type="button" className="wa-ps-button wa-ps-button-outline" disabled={!valid||!description.trim()||!consentAttested||pending} onClick={()=>void design(true)}>{tr('تعديل الصوت الحالي','Remix current voice')}</button>
           </div>
           {designError&&<p role="alert" className="wa-ps-error">{designError}</p>}
           {designNotice&&<output className="wa-ps-context-note">{designNotice}</output>}

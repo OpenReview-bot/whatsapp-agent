@@ -1,4 +1,5 @@
-import type { VoiceProfile } from '../../domain/types';
+import type { DesignedVoiceConsentAttestation } from '../../domain/designed-voices';
+import type { DesignedVoiceRecord, VoiceProfile } from '../../domain/types';
 import { resolveGeminiProviderConfig } from '../provider-config';
 import { isRecord } from '../response-validation';
 import { VoiceSynthesizer } from '../voice-synthesizer';
@@ -144,9 +145,20 @@ export interface TtsProvider {
    * mid-stream failure rejects instead of yielding partial audio.
    */
   readonly streamingSynthesis: boolean;
+  /**
+   * #258 slice 9: true when the implementation serves stored designed
+   * voices (`voice_…` ids with a consented ownership record). Providers
+   * without stored-voice support refuse designed voices with a typed
+   * error; they never silently substitute a catalog voice.
+   */
+  readonly storedVoices: boolean;
   synthesizeVoice(text: string, voiceNameOverride?: string | VoiceProfile, options?: TtsSynthesisOptions): Promise<Buffer>;
-  /** Present only when the implementation can store designed voices (Google). */
-  createDesignedVoice?(name: string, description: string, baseVoice?: string): Promise<string>;
+  /**
+   * Present only when the implementation can store designed voices
+   * (Google). Creation requires the consent attestation and returns the
+   * durable record the caller persists with the voice profile.
+   */
+  createDesignedVoice?(name: string, description: string, baseVoice: string | undefined, consent: DesignedVoiceConsentAttestation): Promise<DesignedVoiceRecord>;
   /** Why designed voices refuse, when the implementation cannot store them. */
   readonly designedVoiceUnavailableReason?: string;
 }
@@ -166,6 +178,7 @@ export function createUnavailableTts(reason: string): TtsProvider {
     available: false,
     unavailableReason: reason,
     streamingSynthesis: false,
+    storedVoices: false,
     async synthesizeVoice(): Promise<Buffer> {
       throw new TtsUnavailableError('unavailable', reason);
     },

@@ -231,25 +231,55 @@ test('voice design returns a stored ID without applying unsaved persona changes'
   const deps = createTestDeps();
   const synth = new VoiceSynthesizer();
   const calls:unknown[] = [];
-  synth.createDesignedVoice = async (...args) => { calls.push(args); return 'voice_test-id'; };
+  synth.createDesignedVoice = async (...args) => { calls.push(args); return { provider:'google', providerVoiceId:'voice_test-id', createdBy:'owner', createdAt:'2026-12-20T00:00:00.000Z', consent:{ attested:true, statement:'synthetic-voice-design-v1', attestedAt:'2026-12-20T00:00:00.000Z' } }; };
   const app = createApiServer({...deps,voiceSynthesizer:synth});
   const before = deps.moderatorAgent.getPersona();
   const request = (body: unknown) => app.request('/api/persona/voice-design',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   expect((await request({name:'Ahmed',description:''})).status).toBe(400);
   expect((await request({name:'Ahmed',description:'Warm',baseVoice:'https://bad.test'})).status).toBe(400);
   expect(calls).toHaveLength(0);
-  const result = await request({name:'Ahmed',description:'Egyptian accent',baseVoice:'Kore'});
+  expect((await request({name:'Ahmed',description:'Egyptian accent',baseVoice:'Kore'})).status).toBe(400);
+  expect(calls).toHaveLength(0);
+  const result = await request({name:'Ahmed',description:'Egyptian accent',baseVoice:'Kore',consentAttested:true});
   expect(result.status).toBe(201);
-  expect(await result.json()).toEqual({voiceId:'voice_test-id'});
-  expect(calls).toEqual([['Ahmed','Egyptian accent','Kore']]);
+  expect(await result.json()).toEqual({voiceId:'voice_test-id',designed:{provider:'google',providerVoiceId:'voice_test-id',createdBy:'owner',createdAt:'2026-12-20T00:00:00.000Z',consent:{attested:true,statement:'synthetic-voice-design-v1',attestedAt:'2026-12-20T00:00:00.000Z'}}});
+  expect(calls).toEqual([['Ahmed','Egyptian accent','Kore',{attested:true,createdBy:'owner'}]]);
   expect(deps.moderatorAgent.getPersona()).toEqual(before);
+});
+
+test('designed voices need consent at creation, ownership at preview, and a record at save (#258 slice 9)', async () => {
+  const deps = createTestDeps();
+  const synth = new VoiceSynthesizer({
+    streaming:false,
+    authProvider:async()=>({token:'fixture',project:'fixture'}),
+    transcode:async(input)=>input,
+    fetcher:async()=>Response.json({candidates:[{content:{parts:[{inlineData:{data:Buffer.alloc(44).toString('base64')}}]}}]}),
+  });
+  const app = createApiServer({...deps,voiceSynthesizer:synth});
+  const designedRecord = {provider:'google',providerVoiceId:'voice_owned',createdBy:'owner',createdAt:'2026-12-20T00:00:00.000Z',consent:{attested:true,statement:'synthetic-voice-design-v1',attestedAt:'2026-12-20T00:00:00.000Z'}};
+  const bareProfile = {id:'d1',name:'Designed',voice:'voice_owned',model:'gemini-3.8-flash-tts',style:'warm',enabled:true};
+  const ownedProfile = {...bareProfile,designed:designedRecord};
+  const preview = (profile: unknown) => app.request('/api/persona/voice-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'Hello',profile})});
+  // A bare designed id is unowned: preview refuses typed, no synthesis.
+  const refused = await preview(bareProfile);
+  expect(refused.status).toBe(403);
+  expect((await refused.json()).code).toBe('unowned_voice');
+  // The same voice with its consented record previews fine.
+  expect((await preview(ownedProfile)).status).toBe(200);
+  // Saving a designed voice without its record is refused; with it, saved.
+  const put = (voiceProfiles: unknown) => app.request('/api/persona',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({persona:{voiceProfiles}})});
+  const saveRefused = await put([bareProfile]);
+  expect(saveRefused.status).toBe(400);
+  expect((await saveRefused.json()).error).toContain('consent attestation');
+  expect((await put([ownedProfile])).status).toBe(200);
+  expect(deps.moderatorAgent.getPersona().voiceProfiles?.[0]?.designed?.providerVoiceId).toBe('voice_owned');
 });
 
 test('AI voiceprint generates a preset and prompt without creating a cloud voice or activating it', async () => {
   const deps = createTestDeps();
   const synth = new VoiceSynthesizer();
   const calls:unknown[] = [];
-  synth.createDesignedVoice = async (...args) => {calls.push(args);return 'voice_ai-test';};
+  synth.createDesignedVoice = async (...args) => {calls.push(args);return { provider:'google', providerVoiceId:'voice_ai-test', createdBy:'owner', createdAt:'2026-12-20T00:00:00.000Z', consent:{ attested:true, statement:'synthetic-voice-design-v1', attestedAt:'2026-12-20T00:00:00.000Z' } };};
   const app=createApiServer({...deps,voiceSynthesizer:synth,voiceDesignPlanner:async()=>({name:'Cairo advisor',voice:'Kore',style:'Measured pace'})});
   const before=deps.moderatorAgent.getPersona();
   const request=(description:string)=>app.request('/api/persona/voice-design/ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({description})});
@@ -270,7 +300,7 @@ test('voice creation reports provider quota rejection distinctly without retry o
   });
   const app=createApiServer({...deps,voiceSynthesizer:synth,voiceDesignPlanner:async()=>({name:'Advisor',voice:'Kore',style:'Friendly'})});
   const before=deps.moderatorAgent.getPersona();
-  for(const [path,body] of [['/api/persona/voice-design',{name:'Advisor',description:'Warm'}]] as const) {
+  for(const [path,body] of [['/api/persona/voice-design',{name:'Advisor',description:'Warm',consentAttested:true}]] as const) {
     const response=await app.request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     expect(response.status).toBe(429);
     expect(await response.json()).toEqual({error:'Google Cloud rejected voice creation: project voice-creation quota exhausted or unavailable. Check the Voices API quota before retrying.',code:'VOICE_CREATION_QUOTA'});

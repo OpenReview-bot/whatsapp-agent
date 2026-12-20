@@ -1,5 +1,12 @@
 import { isRecord } from './response-validation';
-import type { ModeratorPersona, VoiceProfile } from '../domain/types';
+import {
+  assertDesignedVoiceConsent,
+  assertDesignedVoiceUsable,
+  buildDesignedVoiceRecord,
+  isDesignedVoiceId,
+  type DesignedVoiceConsentAttestation,
+} from '../domain/designed-voices';
+import type { DesignedVoiceRecord, ModeratorPersona, VoiceProfile } from '../domain/types';
 import { createHash } from 'node:crypto';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import { buildGcloudEnv } from '../spawn-env';
@@ -103,6 +110,8 @@ export class VoiceSynthesizer {
   readonly id = 'google-tts';
   readonly available = true;
   readonly streamingSynthesis: boolean;
+  /** #258 slice 9: Google serves stored designed voices. */
+  readonly storedVoices = true;
   private languageCode: string;
   private voiceName?: string;
   private ssmlGender: 'MALE' | 'FEMALE';
@@ -189,8 +198,14 @@ export class VoiceSynthesizer {
     return this.getAuth();
   }
 
-  /** Creates a persistent Google Cloud voice; never retries a billable create request. */
-  async createDesignedVoice(name: string, description: string, baseVoice?: string): Promise<string> {
+  /**
+   * Creates a persistent Google Cloud voice; never retries a billable
+   * create request. #258 slice 9: the consent attestation is required
+   * before the provider call, and the durable record is returned for
+   * the caller to persist with the voice profile.
+   */
+  async createDesignedVoice(name: string, description: string, baseVoice: string | undefined, consent: DesignedVoiceConsentAttestation): Promise<DesignedVoiceRecord> {
+    assertDesignedVoiceConsent(consent);
     const { token, project } = await this.getAuth();
     const response = await this.fetcher(
       'https://aiplatform.googleapis.com/v1beta1/projects/' + encodeURIComponent(project) + '/locations/global/voices',
@@ -204,10 +219,10 @@ export class VoiceSynthesizer {
     );
     if (!response.ok) throw new VoiceCreationError(response.status);
     const result:unknown = await response.json();
-    if (!isRecord(result) || typeof result.id !== 'string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(result.id)) {
+    if (!isRecord(result) || typeof result.id !== 'string' || !isDesignedVoiceId(result.id)) {
       throw new Error('Voice creation returned no valid stored voice ID');
     }
-    return result.id;
+    return buildDesignedVoiceRecord(result.id, consent.createdBy);
   }
 
   /** Transcodes synthesized audio to WhatsApp Ogg Opus via the shared media pipeline. */
@@ -498,6 +513,10 @@ export class VoiceSynthesizer {
 
     const profile = typeof voiceNameOverride === 'object' ? voiceNameOverride : undefined;
     const requestedVoice = (typeof voiceNameOverride === 'string' ? voiceNameOverride : profile?.voice) || this.voiceName || 'Kore';
+    // #258 slice 9: a designed voice speaks only with its consented
+    // ownership record; unknown/unowned ids refuse typed, never fall
+    // back to another voice.
+    assertDesignedVoiceUsable(requestedVoice, profile, this.id);
 
     // 1. Primary: Try Gemini 3.8 Flash TTS (streaming first when enabled)
     try {

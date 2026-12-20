@@ -2009,7 +2009,10 @@ export async function createFableWhatsAppAgent(options: {
           } : {}),
         };
       },
-      tts: { available: voiceSynthesizer?.available ?? false, provider: voiceSynthesizer?.id ?? 'unavailable', streaming: voiceSynthesizer?.streamingSynthesis ?? false },
+      // #258 slice 9: stored-voice support and the designed voices the
+      // persona actually owns (consented records), so Settings can tell
+      // "provider cannot serve them" apart from "none created yet".
+      tts: { available: voiceSynthesizer?.available ?? false, provider: voiceSynthesizer?.id ?? 'unavailable', streaming: voiceSynthesizer?.streamingSynthesis ?? false, storedVoices: voiceSynthesizer?.storedVoices ?? false, designedVoices: (moderatorAgent.getPersona().voiceProfiles ?? []).filter((profile) => profile.designed).length },
     },
     funnelEngine,
     usageLedger: promptUsageLedger,
