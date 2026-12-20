@@ -458,7 +458,7 @@ function parseMessage(rawMessage: unknown, events: MetaCloudWebhookEvent[], drop
       nativeMessageId: messageId, timestampMs,
       targetMessageId: reactionBody.message_id, emoji: reactionBody.emoji,
     });
-  } else   if (shareable) {
+  } else if (shareable) {
     events.push({
       kind: 'inbound_shareable', chatId: messageChatId,
       nativeMessageId: messageId, timestampMs,

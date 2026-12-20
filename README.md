@@ -159,6 +159,8 @@ The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_send_location` | `chatId: string`, `latitude: number`, `longitude: number`, `name?: string`, `address?: string`, `replyToMessageId?: string`, `mutationId?: string` | Send a native WhatsApp location pin through the send ledger (Baileys and Meta Cloud). |
 | `whatsapp_send_contact` | `chatId: string`, `displayName: string`, `firstName?: string`, `lastName?: string`, `organization?: string`, `title?: string`, `phones: array`, `emails?: array`, `url?: string`, `replyToMessageId?: string`, `mutationId?: string` | Send a native WhatsApp contact card with owner-selected fields only; phones normalize to canonical international form. |
 | `whatsapp_send_file` | `chatId: string`, `mediaRef: string`, `caption?: string`, `replyToMessageId?: string`, `mutationId?: string` | Send a document, image, or audio file from the allowlisted media store (never arbitrary host paths) through the send ledger with size/type caps and duplicate protection. |
+| `whatsapp_send_shareable_contact` | `chatId: string`, `sourceId: string`, `replyToMessageId?: string`, `mutationId?: string` | Send an owner-configured contact card by source id through the send ledger; card fields come from settings, never from the caller. |
+| `whatsapp_send_shareable_location` | `chatId: string`, `sourceId: string`, `replyToMessageId?: string`, `mutationId?: string` | Send an owner-configured business location by source id through the send ledger; coordinates come from settings, never from the caller. |
 | `whatsapp_send_voice_note` | `chatId: string`, `mediaRef?: string`, `text?: string`, `replyToMessageId?: string`, `mutationId?: string` | Send a voice note (PTT) with real Ogg/Opus duration and waveform: from allowlisted audio (converted to Opus when needed) or synthesized from text. |
 | `whatsapp_get_status` | *(none)* | Check WhatsApp companion device connection status, authenticated account phone number, and pending moderator drafts. |
 | `whatsapp_inbound_archive_status` | `limit?: number` | Inspect inbound durability: raw webhook archive counts, replay and drop totals, failed inbound jobs, and recent dead/error rows needing operator action. |
@@ -177,6 +179,7 @@ The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_get_crm_overview` | *(none)* | Get CRM KPIs: contact counts by stage, tags, quick replies, active automations, API keys, and webhook delivery stats. |
 | `whatsapp_list_quick_replies` | *(none)* | List saved quick-reply snippets with shortcuts and usage counts. |
 | `whatsapp_create_quick_reply` | `title: string`, `contentText: string`, `shortcut?: string`, `category?: string` | Create a reusable quick-reply snippet supporting {{name}}, {{phone}}, and {{stage}} template variables. |
+| `whatsapp_list_shareable_sources` | *(none)* | List the owner-configured business locations and contact cards that may be shared (ids and labels only). |
 | `whatsapp_list_tags` | *(none)* | List all CRM contact tags. |
 | `whatsapp_manage_contact_tags` | `chatId: string`, `tags: array`, `mode?: string` | Add or replace CRM tags on a WhatsApp contact. |
 | `whatsapp_list_automations` | *(none)* | List deterministic keyword/event CRM automation rules and their run counts. |

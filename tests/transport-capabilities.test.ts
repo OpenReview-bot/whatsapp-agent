@@ -86,13 +86,29 @@ describe('WA-024 transport capability contract', () => {
     const transport = webhookClient((event) => { events.push(event); });
     const payload = envelope({
       messages: [{
+        id: 'wamid.HBgSORDER1', from: recipient, type: 'order',
+        order: { catalog_id: '1234567890', product_items: [] }, timestamp: '1785000000'
+      }]
+    });
+    expect((await transport.handleWebhookPost(signedWebhook(payload))).status).toBe(200);
+    expect(events).toEqual([{
+      kind: 'unsupported_content', chatId, nativeMessageId: 'wamid.HBgSORDER1', messageType: 'order'
+    }]);
+  });
+
+  test('#622: meta location pins surface as typed inbound_shareable events', async () => {
+    const events: MetaCloudWebhookEvent[] = [];
+    const transport = webhookClient((event) => { events.push(event); });
+    const payload = envelope({
+      messages: [{
         id: 'wamid.HBgSLOCATION1', from: recipient, type: 'location',
         location: { latitude: 30.0444, longitude: 31.2357 }, timestamp: '1785000000'
       }]
     });
     expect((await transport.handleWebhookPost(signedWebhook(payload))).status).toBe(200);
     expect(events).toEqual([{
-      kind: 'unsupported_content', chatId, nativeMessageId: 'wamid.HBgSLOCATION1', messageType: 'location'
+      kind: 'inbound_shareable', chatId, nativeMessageId: 'wamid.HBgSLOCATION1', timestampMs: 1785000000000,
+      location: { latitude: 30.0444, longitude: 31.2357 }
     }]);
   });
 
