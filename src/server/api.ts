@@ -65,6 +65,7 @@ import type { CapabilityEngine } from '../agent/capabilities-api';
 import { executeApprovedPlannerAction, PLANNER_DRAFT_SERVER } from '../agent/bounded-planner';
 import { executeApprovedHarnessTool } from '../agent/approved-tool-execution';
 import { createMcpHttpHandler, registerMcpHttpRoute, type McpHttpRouteDeps } from '../mcp/http-endpoint';
+import { grantTrifectaApproval, isTrifectaDraft } from '../mcp/trifecta-guard';
 import { runtimeAttachAllowedTools, type RuntimeReadMcpHandler } from './runtime-attach';
 import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
 import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
@@ -1873,6 +1874,22 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (draft.status === 'pending' && draft.hold?.kind === 'reply_cap' &&
         !(typeof body.editedText === 'string' && body.editedText.trim())) {
       return c.json({ error: 'Write a reply before approving this handoff', code: 'reply_required' }, 400);
+    }
+    // #581: a trifecta approval draft grants one gated MCP call; approving it
+    // sends nothing. The MCP client retries the exact call to execute it.
+    if (draft.status === 'pending' && isTrifectaDraft(draft)) {
+      if (!grantTrifectaApproval(deps.memoryStore, draftId)) {
+        return c.json({ error: 'Draft already processed' }, 409);
+      }
+      deps.sse.broadcast('draft_updated', { draftId, status: 'approved' });
+      logEvent('info', 'mcp_trifecta_approval_granted', { draft: draftId, tool: draft.toolCall?.toolName });
+      return c.json({
+        success: true,
+        approvalGranted: true,
+        draftId,
+        tool: draft.toolCall?.toolName,
+        message: 'MCP approval granted. The MCP client retries the exact call to execute it once.'
+      });
     }
     let replyText = String(body.editedText || body.replyText || draft.proposedReply || '');
     const asVoice = Boolean(deps.voiceSynthesizer) &&

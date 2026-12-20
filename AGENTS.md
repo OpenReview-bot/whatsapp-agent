@@ -57,6 +57,7 @@ Autonomous engineering agent constitution for `whatsapp-agent`: a production Wha
 - **Log Hygiene**: Hash identifiers with a salted digest and omit arbitrary customer text and provider prose from `logEvent` calls; never log raw customer text or phone numbers ([FL-087](./failure-lessons/087-unredacted-pii-in-runtime-logs.md)).
 - **Consent Evidence**: Resolve consent through a trusted adapter and bind the grant to an identity version; a client assertion is never consent ([FL-088](./failure-lessons/088-asserted-consent-without-verified-evidence.md)).
 - **Localised Fallbacks**: No customer-facing string is a literal in control flow; deterministic fallbacks localise like generated replies ([FL-089](./failure-lessons/089-customer-copy-hardcoded-to-one-locale.md)).
+- **MCP Trifecta Boundary**: Frame customer text on every external MCP read and hold exfil calls chained after untrusted reads for dashboard owner approval; unclassified MCP tools refuse fail-closed ([FL-090](./failure-lessons/090-mcp-lethal-trifecta-external-boundary.md)).
 
 ### 7. Monorepo, Build & Design System Coexistence
 - **Buck2 Hermeticity**: Resolve repo root via `${PWD%%/buck-out/*}`, capture `$TARGET_OUT` before `cd`, use `prelude = bundled`, and ignore `.git`, `node_modules`, `ui/node_modules`, `data`, `.venv` ([FL-006](./failure-lessons/006-buck2-hermetic-genrule-path-isolation.md)).

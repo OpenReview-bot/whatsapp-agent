@@ -580,6 +580,10 @@ export class MemoryStore {
     return this.sqlite.queryReadOnly(sql, maxRows);
   }
 
+  validateReadOnlyQuery(sql: string) {
+    return this.sqlite.validateReadOnlyQuery(sql);
+  }
+
   saveInboundMessageWithJob(msg: ChatMessage, options: InboundMessageOptions) {
     return this.sqlite.saveInboundMessageWithJob(msg, options);
   }
