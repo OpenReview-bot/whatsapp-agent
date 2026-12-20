@@ -100,6 +100,14 @@ export const brandBrainApi = {
   },
 };
 
+/** #509: follow-ups cannot be scheduled with the current config; null when they can. */
+export interface SalesFollowUpConfigWarningDto {
+  code: 'missing_template' | 'invalid_template';
+  reason: 'no_followup_template' | 'invalid_followup_template';
+  message: string;
+  field: 'followUpTemplate';
+}
+
 export interface SalesPlaybookConfigDto {
   brandId: string;
   enabled: boolean;
@@ -112,6 +120,7 @@ export interface SalesPlaybookConfigDto {
   valueProposition: string;
   guaranteeStatement: string;
   updatedAt: number;
+  followUpConfigWarning: SalesFollowUpConfigWarningDto | null;
 }
 
 export interface SalesCatalogItemDto {
@@ -375,6 +384,9 @@ export const salesAgentApi = {
       brandRequest(scope, brandPath(scope, '/sales/pipeline'), (v): v is { deals: SalesDealDto[]; metrics: SalesPipelineMetricsDto } => isRecordObj(v) && Array.isArray(v.deals) && isRecordObj(v.metrics)),
     ]);
     return { config: cfg.config, items: cat.items, deals: pipe.deals, metrics: pipe.metrics };
+  },
+  getConfig(scope: BrandScope) {
+    return brandRequest(scope, brandPath(scope, '/sales/config'), (v): v is { config: SalesPlaybookConfigDto } => isRecordObj(v) && isRecordObj(v.config));
   },
   saveConfig(scope: BrandScope, patch: Partial<SalesPlaybookConfigDto>) {
     return brandRequest(scope, brandPath(scope, '/sales/config'), (v): v is { config: SalesPlaybookConfigDto } => isRecordObj(v) && isRecordObj(v.config), 'PUT', patch);

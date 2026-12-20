@@ -1,12 +1,53 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { salesAgentApi, type BrandScope, type PipelineIntelligenceDto } from '../api/client';
+import { salesAgentApi, type BrandScope, type PipelineIntelligenceDto, type SalesFollowUpConfigWarningDto } from '../api/client';
 import { useLocale } from '../locale-context';
 
 const OPEN_STAGES = ['discovery', 'value_framing', 'objection_handling', 'closing'] as const;
 
 function money(cents: number, currency: string): string {
   return `${(cents / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${currency}`;
+}
+
+/**
+ * #509: owner-visible follow-up configuration warning. Renders only while
+ * the saved playbook config cannot schedule follow-ups; saving an approved
+ * Meta template name clears it.
+ */
+export function FollowUpConfigWarningBanner({ warning, onSave }: {
+  warning: SalesFollowUpConfigWarningDto | null;
+  onSave: (followUpTemplate: string) => Promise<void>;
+}) {
+  const { tr } = useLocale();
+  const [template, setTemplate] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  if (!warning) return null;
+  const save = () => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError('');
+    void onSave(template.trim()).then(
+      () => { setSaving(false); return null; },
+      () => { setSaving(false); setSaveError(tr('تعذر حفظ القالب. تأكد أنه اسم قالب Meta معتمد (حرف صغير ثم حروف صغيرة وأرقام وشرطات سفلية).', 'Could not save the template. Check it is an approved Meta template name (a lowercase letter, then lowercase letters, digits or underscores).')); return null; }
+    );
+  };
+  return <div className="bb-error" role="alert">
+    <p>
+      <strong>{tr('متابعات المبيعات غير مهيأة', 'Sales follow-ups are not configured')}</strong>
+      {' — '}
+      {warning.code === 'invalid_template'
+        ? tr('اسم قالب المتابعة الحالي ليس اسم قالب Meta صالحًا، فلن تُجدول أي متابعة. أدخل اسم قالب معتمد على حساب واتساب للأعمال.', 'The configured follow-up template is not a valid Meta template name, so no follow-up will be scheduled. Enter a template name approved on the WhatsApp Business account.')
+        : tr('وكيل المبيعات مفعّل بدون قالب متابعة، فلن تُجدول أي متابعة. أدخل اسم قالب Meta معتمد على حساب واتساب للأعمال لتفعيل المتابعات.', 'The sales agent is enabled with no follow-up template, so no follow-up will be scheduled. Enter a Meta template name approved on the WhatsApp Business account to enable follow-ups.')}
+    </p>
+    <div className="bb-form-row">
+      <label>{tr('اسم قالب Meta للمتابعة', 'Follow-up Meta template name')}
+        <input dir="ltr" value={template} onChange={(e) => setTemplate(e.target.value)} placeholder="sales_followup" />
+      </label>
+      <button className="bb-button bb-primary" type="button" disabled={saving || template.trim() === ''} onClick={save}>{tr('حفظ القالب', 'Save template')}</button>
+    </div>
+    {saveError && <p>{saveError}</p>}
+  </div>;
 }
 
 /**
@@ -29,6 +70,7 @@ export function PipelineIntelligencePanel({ scope }: { scope: BrandScope }) {
   const [radarThreshold, setRadarThreshold] = useState('3');
   const [radarCooldown, setRadarCooldown] = useState('1440');
   const [resolveChat, setResolveChat] = useState<Record<number, string>>({});
+  const [followUpWarning, setFollowUpWarning] = useState<SalesFollowUpConfigWarningDto | null>(null);
   const lock = useRef(false);
 
   const applyIntel = useCallback((intel: PipelineIntelligenceDto) => {
@@ -44,6 +86,17 @@ export function PipelineIntelligencePanel({ scope }: { scope: BrandScope }) {
     setLoading(false);
   }, []);
 
+  const loadWarning = useCallback(async () => {
+    try {
+      const { config } = await salesAgentApi.getConfig(scope);
+      setFollowUpWarning(config.followUpConfigWarning ?? null);
+    } catch {
+      // The warning is advisory: a failed config read hides the banner
+      // rather than failing the whole panel.
+      setFollowUpWarning(null);
+    }
+  }, [scope]);
+
   const load = useCallback(async () => {
     if (lock.current) return;
     lock.current = true;
@@ -51,13 +104,14 @@ export function PipelineIntelligencePanel({ scope }: { scope: BrandScope }) {
     setError('');
     try {
       applyIntel(await salesAgentApi.intelligence(scope));
+      await loadWarning();
     } catch {
       setError(tr('تعذر تحميل ذكاء خط المبيعات.', 'Could not load pipeline intelligence.'));
       setLoading(false);
     } finally {
       lock.current = false;
     }
-  }, [scope, tr, applyIntel]);
+  }, [scope, tr, applyIntel, loadWarning]);
 
   useEffect(() => {
     let ignore = false;
@@ -65,8 +119,17 @@ export function PipelineIntelligencePanel({ scope }: { scope: BrandScope }) {
       (intel) => { if (!ignore) applyIntel(intel); return null; },
       () => { if (!ignore) { setError(tr('تعذر تحميل ذكاء خط المبيعات.', 'Could not load pipeline intelligence.')); setLoading(false); } return null; }
     );
+    void salesAgentApi.getConfig(scope).then(
+      ({ config }) => { if (!ignore) setFollowUpWarning(config.followUpConfigWarning ?? null); return null; },
+      () => { if (!ignore) setFollowUpWarning(null); return null; }
+    );
     return () => { ignore = true; };
   }, [scope, tr, applyIntel]);
+
+  const saveFollowUpTemplate = async (followUpTemplate: string) => {
+    const { config } = await salesAgentApi.saveConfig(scope, { followUpTemplate });
+    setFollowUpWarning(config.followUpConfigWarning ?? null);
+  };
 
   const act = async (action: () => Promise<unknown>) => {
     if (busy) return;
@@ -123,6 +186,7 @@ export function PipelineIntelligencePanel({ scope }: { scope: BrandScope }) {
 
   return <div aria-busy={busy}>
     {error && <p className="bb-error" role="alert">{error}</p>}
+    <FollowUpConfigWarningBanner warning={followUpWarning} onSave={saveFollowUpTemplate} />
     {data.forecast.warnings.includes('intent_drift_flagged_stage_probabilities_used') && (
       <p className="bb-error" role="alert">{tr('انحراف درجة النية مكتشف: التوقع يستخدم احتمالات المراحل بدل درجة النية.', 'Intent-score drift detected: the forecast uses stage probabilities instead of intent scores.')}</p>
     )}

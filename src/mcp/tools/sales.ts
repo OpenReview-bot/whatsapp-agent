@@ -27,7 +27,7 @@ function optionalCentsArg(value: unknown, field: string): number | undefined {
 export const salesTools: McpToolDefinition[] = [
   {
     name: 'whatsapp_get_sales_config',
-    description: 'Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement).',
+    description: 'Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement) plus followUpConfigWarning: non-null when follow-ups cannot be scheduled with the current config (missing or invalid followUpTemplate).',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: {
@@ -37,12 +37,12 @@ export const salesTools: McpToolDefinition[] = [
     handler: async (args, ctx) => {
       const caps = requireService(ctx.capabilities, 'Capabilities engine');
       const brandId = resolveBrandId(args.brandId);
-      return { config: caps.salesPipeline.getConfig(brandId) };
+      return { config: caps.salesPipeline.getConfigView(brandId) };
     },
   },
   {
     name: 'whatsapp_update_sales_config',
-    description: 'Update Sales Agent playbook configuration for a brand.',
+    description: 'Update Sales Agent playbook configuration for a brand. Returns the saved config plus followUpConfigWarning (non-null when follow-ups cannot be scheduled with the saved config).',
     readOnly: false,
     annotations: { readOnlyHint: false, idempotentHint: true },
     inputSchema: {
