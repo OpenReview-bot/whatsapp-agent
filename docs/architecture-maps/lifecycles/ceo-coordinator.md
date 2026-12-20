@@ -1,17 +1,17 @@
 # Request Lifecycle: CEO Command & Team Coordinator Flow
 
 > **File:** `docs/architecture-maps/lifecycles/ceo-coordinator.md`  
-> **Source:** [`src/agent/team-coordinator/executive/ceo-command-handler.ts`](../../src/agent/team-coordinator/executive/ceo-command-handler.ts#L124-L280), [`src/agent/team-coordinator/executive/ceo-settings.ts`](../../src/agent/team-coordinator/executive/ceo-settings.ts#L196-L246), [`src/agent/team-coordinator/executive/conflict-mediator.ts`](../../src/agent/team-coordinator/executive/conflict-mediator.ts#L15-L80)
+> **Source:** [`src/agent/team-coordinator/executive/ceo-command-handler.ts`](../../../src/agent/team-coordinator/executive/ceo-command-handler.ts#L229), [`src/agent/team-coordinator/executive/ceo-settings.ts`](../../../src/agent/team-coordinator/executive/ceo-settings.ts#L540), [`src/agent/team-coordinator/executive/conflict-mediator.ts`](../../../src/agent/team-coordinator/executive/conflict-mediator.ts#L66)
 
 ---
 
 ## 1. Overview & Invariants
 
 The **Executive Team Coordinator** manages internal operations, CEO delegation commands, and staff communication while preserving strict boundary isolation from customer sales lanes:
-1. **Roster & Staff Lane Isolation (`FL-066`)**: Any message from a phone number listed in `team_roster` is trapped by `CeoCommandHandler.tryHandle()` and never routes to public sales, CRM lead creation, or autopilot offer generation ([`ceo-command-handler.ts:132`](../../src/agent/team-coordinator/executive/ceo-command-handler.ts#L132)).
-2. **Cryptographic CEO Verification**: Verified CEO identity checks sender against `ceo_executive_settings` via `isVerifiedCeoSender()` ([`ceo-settings.ts:210`](../../src/agent/team-coordinator/executive/ceo-settings.ts#L210)).
-3. **Deterministic Conflict Resolution**: One-letter CEO replies (`"A"` or `"B"`) match open escalated conflicts and trigger instant resolution and staff notification ([`ceo-command-handler.ts:135`](../../src/agent/team-coordinator/executive/ceo-command-handler.ts#L135)).
-4. **Follow-Up Thread Tracking**: When the CEO delegates a task to an employee, the coordinator starts a tracked `ceo_followup_threads` record and monitors inbound replies from that staff member ([`ceo-command-handler.ts:250`](../../src/agent/team-coordinator/executive/ceo-command-handler.ts#L250)).
+1. **Roster & Staff Lane Isolation (`FL-066`)**: Any message from a phone number listed in `team_roster` is trapped by `CeoCommandHandler.tryHandle()` and never routes to public sales, CRM lead creation, or autopilot offer generation ([`ceo-command-handler.ts:261`](../../../src/agent/team-coordinator/executive/ceo-command-handler.ts#L261)).
+2. **Cryptographic CEO Verification**: Verified CEO identity checks sender against `ceo_executive_settings` via `isVerifiedCeoSender()` ([`ceo-settings.ts:1209`](../../../src/agent/team-coordinator/executive/ceo-settings.ts#L1209)).
+3. **Deterministic Conflict Resolution**: One-letter CEO replies (`"A"` or `"B"`) match open escalated conflicts and trigger instant resolution and staff notification ([`ceo-command-handler.ts:273`](../../../src/agent/team-coordinator/executive/ceo-command-handler.ts#L273)).
+4. **Follow-Up Thread Tracking**: When the CEO delegates a task to an employee, the coordinator starts a tracked `ceo_followup_threads` record and monitors inbound replies from that staff member ([`ceo-settings.ts:1348`](../../../src/agent/team-coordinator/executive/ceo-settings.ts#L1348)).
 
 ---
 
@@ -84,8 +84,8 @@ sequenceDiagram
 
 | Table Name | Responsibility | Key Columns | Citation |
 |---|---|---|---|
-| `ceo_executive_settings` | CEO identity, verified phone, auto-send mode | `id, ceo_phone, auto_send_enabled, updated_at` | [`ceo-settings.ts:196`](../../src/agent/team-coordinator/executive/ceo-settings.ts#L196) |
-| `team_roster` | Team directory, roles, phone numbers, aliases | `id, name, role, phone, aliases_json, active` | [`ceo-settings.ts:212`](../../src/agent/team-coordinator/executive/ceo-settings.ts#L212) |
-| `ceo_followup_threads` | Tracked employee delegations & reply state | `id, chat_id, employee_name, task_summary, state, status` | [`ceo-settings.ts:228`](../../src/agent/team-coordinator/executive/ceo-settings.ts#L228) |
-| `team_conflicts` | Escalated inter-team disputes awaiting CEO choice | `id, thread_chat_id, summary, options_json, status` | [`ceo-settings.ts:240`](../../src/agent/team-coordinator/executive/ceo-settings.ts#L240) |
-| `ceo_pending_commands` | Command audit log & drafted executive dispatches | `id, raw_text, parsed_json, status, created_at` | [`ceo-settings.ts:246`](../../src/agent/team-coordinator/executive/ceo-settings.ts#L246) |
+| `ceo_executive_settings` | CEO identity, verified phone, auto-send mode | `id, ceo_phone, auto_send_enabled, updated_at` | [`ceo-settings.ts:196`](../../../src/agent/team-coordinator/executive/ceo-settings.ts#L848) |
+| `team_roster` | Team directory, roles, phone numbers, aliases | `id, name, role, phone, aliases_json, active` | [`ceo-settings.ts:212`](../../../src/agent/team-coordinator/executive/ceo-settings.ts#L606) |
+| `ceo_followup_threads` | Tracked employee delegations & reply state | `id, chat_id, employee_name, task_summary, state, status` | [`ceo-settings.ts:228`](../../../src/agent/team-coordinator/executive/ceo-settings.ts#L869) |
+| `team_conflicts` | Escalated inter-team disputes awaiting CEO choice | `id, thread_chat_id, summary, options_json, status` | [`ceo-settings.ts:240`](../../../src/agent/team-coordinator/executive/ceo-settings.ts#L898) |
+| `ceo_pending_commands` | Command audit log & drafted executive dispatches | `id, raw_text, parsed_json, status, created_at` | [`ceo-settings.ts:246`](../../../src/agent/team-coordinator/executive/ceo-settings.ts#L860) |

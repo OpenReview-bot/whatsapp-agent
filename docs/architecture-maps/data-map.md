@@ -74,10 +74,10 @@ Mirrored asynchronously when `DATABASE_URL` is set and `LEARNING_REMOTE_MIRROR !
 
 | Postgres Table | Authority | Writers (`path:line`) | Readers (`path:line`) | Description |
 |---|---|---|---|---|
-| `wa_agent.learning_states` | **Mirror Only** | `SupabaseLearningMirror.saveSnapshot` ([`supabase-learning-mirror.ts:45`](../../src/domain/supabase-learning-mirror.ts#L45)) | `SupabaseLearningMirror.getLatestSnapshot` ([`L65`](../../src/domain/supabase-learning-mirror.ts#L65)) | Remote backup of `workbook.md` & `notebook.md` with sha256 |
-| `wa_agent.learning_reflections` | **Mirror Only** | `ReflectionWorker.persistReflection` ([`reflection-worker.ts:120`](../../src/ai/reflection-worker.ts#L120)) | Dashboard learning telemetry query | Offline background reflection history |
+| `wa_agent.learning_states` | **Mirror Only** | `PostgresLearningStore.saveLearningState` ([`learning-store.ts:58`](../../src/persistence/postgres/learning-store.ts#L58)) | `PostgresLearningStore.getLearningState` ([`L76`](../../src/persistence/postgres/learning-store.ts#L76)) | Remote backup of `workbook.md` & `notebook.md` with sha256 |
+| `wa_agent.learning_reflections` | **Mirror Only** | `PostgresLearningStore.saveReflectionRun` ([`learning-store.ts:99`](../../src/persistence/postgres/learning-store.ts#L99)) | Dashboard learning telemetry query | Offline background reflection history |
 | `wa_agent.learning_feedback_events`| **Mirror Only** | `api.ts` `POST /api/learning/feedback` ([`api.ts:890`](../../src/server/api.ts#L890)) | Learning distillation analytics | Human feedback votes on agent responses |
-| `wa_agent.thread_learning_status` | **Mirror Only** | `ReflectionWorker.markThread` ([`reflection-worker.ts:145`](../../src/ai/reflection-worker.ts#L145)) | Reflection scheduling queries | Tracks threads processed by reflection worker |
+| `wa_agent.thread_learning_status` | **Mirror Only** | `PostgresLearningStore.markThreadReflected` ([`learning-store.ts:266`](../../src/persistence/postgres/learning-store.ts#L266)) | Reflection scheduling queries | Tracks threads processed by reflection worker |
 
 ---
 
