@@ -82,11 +82,11 @@ describe('claim-gate message persistence (#320)', () => {
     reopened.close();
   });
 
-  it('records schema version 12 for memory.core', () => {
+  it('records schema version 13 for memory.core', () => {
     const { store, path } = tempStore();
     store.close();
     const db = new Database(path, { readonly: true });
-    expect(readSchemaVersions(db)).toContainEqual({ store: 'memory.core', version: 12 });
+    expect(readSchemaVersions(db)).toContainEqual({ store: 'memory.core', version: 13 });
     db.close();
   });
 

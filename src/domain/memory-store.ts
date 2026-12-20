@@ -235,6 +235,23 @@ export class MemoryStore {
     return this.sqlite.getClaimGateTraces(chatId, limit);
   }
 
+  /** #320 backfill source: drafts still carrying a claim-gate record. */
+  listClaimGateDrafts(chatId?: string) {
+    return this.sqlite.listClaimGateDrafts(chatId);
+  }
+
+  recordClaimBackfillRun(record: Parameters<SqliteStore['recordClaimBackfillRun']>[0]) {
+    this.sqlite.recordClaimBackfillRun(record);
+  }
+
+  getLatestClaimBackfillRun() {
+    return this.sqlite.getLatestClaimBackfillRun();
+  }
+
+  listClaimBackfillRuns(limit?: number) {
+    return this.sqlite.listClaimBackfillRuns(limit);
+  }
+
   getRuleWindows(chatId: string): Map<string, { turnsRemaining: number; continuousTurns: number; lastFiredAt: number }> {
     return this.sqlite.getRuleWindows(chatId);
   }

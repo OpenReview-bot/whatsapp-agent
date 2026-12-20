@@ -79,6 +79,7 @@ import { cleanWorkspaceData } from './workspace-cleaner';
 import { registerBroadcastRoutes } from './broadcast-routes';
 import { registerOwnerIdentityReview, type OwnerIdentityReview } from './owner-identity-review';
 import { registerCrmRoutes } from '../crm/crm-routes';
+import { registerClaimBackfillRoutes } from './claim-backfill-routes';
 import { IDEMPOTENCY_RESERVATION_MS, IDEMPOTENCY_TTL_MS, normalizeIdempotencyKey } from '../domain/idempotency-receipts';
 import { respondIdempotent, runIdempotent } from './idempotency';
 import { BroadcastComposer } from '../agent/broadcast-composer';
@@ -2941,6 +2942,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
       publish: (event, data) => deps.sse.broadcast(event, data),
     });
     registerBroadcastRoutes(app, { store: broadcastStore, orchestrator: broadcastOrchestrator });
+  }
+
+  // #320 backfill: owner-triggered historical claim-trace pairing (dry-run default).
+  if (deps.memoryStore) {
+    registerClaimBackfillRoutes(app, { memoryStore: deps.memoryStore });
   }
 
   const crmStore = typeof deps.memoryStore?.getCrmStore === 'function'

@@ -96,6 +96,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   rule_windows: { kind: 'contact', columns: cols('chat_id') },
   // #320: per-turn claim-gate verdicts name the chat whose reply they explain.
   claim_gate_traces: { kind: 'contact', columns: cols('chat_id') },
+  // #320 backfill: run rows are counts only, but the resume cursor is a chat id.
+  claim_backfill_runs: { kind: 'contact', columns: cols('cursor', 'next_cursor') },
   contact_dossiers: { kind: 'contact', columns: [...cols('chat_id'), phone('phone')] },
   contact_memories: { kind: 'contact', columns: cols('jid') },
   chat_pre_resolved_context: { kind: 'contact', columns: cols('chat_id') },

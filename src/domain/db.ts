@@ -1,7 +1,7 @@
 import { OwnerAgenda } from '../agenda/owner-agenda';
 import { isRecord } from './sqlite-values';
 import { isNativeChoiceReceipt } from './interactive-message';
-import { EXECUTIVE_DRAFT_PURPOSES, type ClaimGateTrace } from './types';
+import { EXECUTIVE_DRAFT_PURPOSES, type ClaimBackfillRunRecord, type ClaimGateTrace } from './types';
 import type { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -420,6 +420,43 @@ export function decodeClaimGate(value: unknown): ClaimGateTrace | undefined {
   return { claims, unverified, evidence, ...(records.length > 0 ? { records } : {}) };
 }
 
+/** #320 backfill: a stored run record, read back strictly; anything malformed reads as absent. */
+export function decodeClaimBackfillRun(value: unknown): ClaimBackfillRunRecord | undefined {
+  const row = sqliteRow(value);
+  const counts = parseJson(optionalText(row, 'counts_json'));
+  if (!isRecord(counts)) return undefined;
+  const count = (key: string): number | undefined => {
+    const entry = counts[key];
+    return typeof entry === 'number' && Number.isInteger(entry) && entry >= 0 ? entry : undefined;
+  };
+  const chatsScanned = count('chatsScanned');
+  const candidates = count('candidates');
+  const paired = count('paired');
+  const written = count('written');
+  const alreadyPresent = count('alreadyPresent');
+  const ambiguous = count('ambiguous');
+  const unpaired = count('unpaired');
+  const ineligible = count('ineligible');
+  if (chatsScanned === undefined || candidates === undefined || paired === undefined || written === undefined
+    || alreadyPresent === undefined || ambiguous === undefined || unpaired === undefined || ineligible === undefined) {
+    return undefined;
+  }
+  const cursor = optionalText(row, 'cursor');
+  const nextCursor = optionalText(row, 'next_cursor');
+  return {
+    id: textColumn(row, 'id'),
+    actor: textColumn(row, 'actor'),
+    dryRun: numberColumn(row, 'dry_run') === 1,
+    startedAt: numberColumn(row, 'started_at'),
+    finishedAt: numberColumn(row, 'finished_at'),
+    batchSize: numberColumn(row, 'batch_size'),
+    ...(cursor ? { cursor } : {}),
+    ...(nextCursor ? { nextCursor } : {}),
+    done: numberColumn(row, 'done') === 1,
+    counts: { chatsScanned, candidates, paired, written, alreadyPresent, ambiguous, unpaired, ineligible },
+  };
+}
+
 /** #321: a stored rule trace, read back strictly; anything malformed reads as no trace. */
 export function decodeRuleTrace(value: unknown): DecisionRuleTrace | undefined {
   if (!isRecord(value)) return undefined;
@@ -753,6 +790,25 @@ export class SqliteStore {
         `);
         db.run(`CREATE INDEX IF NOT EXISTS idx_claim_gate_traces_chat ON claim_gate_traces(chat_id, created_at DESC);`);
       } },
+      // #320 backfill: the audit ledger of historical claim-trace backfill runs (counts only).
+      { version: 13, name: 'claim_backfill_runs', up: (db) => {
+        db.run(`
+          CREATE TABLE IF NOT EXISTS claim_backfill_runs (
+            id TEXT PRIMARY KEY,
+            actor TEXT NOT NULL,
+            dry_run INTEGER NOT NULL,
+            started_at INTEGER NOT NULL,
+            finished_at INTEGER NOT NULL,
+            batch_size INTEGER NOT NULL,
+            cursor TEXT,
+            next_cursor TEXT,
+            done INTEGER NOT NULL,
+            counts_json TEXT NOT NULL
+          );
+        `);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_claim_backfill_runs_started ON claim_backfill_runs(started_at DESC);`);
+
+      } },
     ]);
   }
 
@@ -845,6 +901,21 @@ export class SqliteStore {
       );
     `);
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_claim_gate_traces_chat ON claim_gate_traces(chat_id, created_at DESC);`);
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS claim_backfill_runs (
+        id TEXT PRIMARY KEY,
+        actor TEXT NOT NULL,
+        dry_run INTEGER NOT NULL,
+        started_at INTEGER NOT NULL,
+        finished_at INTEGER NOT NULL,
+        batch_size INTEGER NOT NULL,
+        cursor TEXT,
+        next_cursor TEXT,
+        done INTEGER NOT NULL,
+        counts_json TEXT NOT NULL
+      );
+    `);
+    this.db.run(`CREATE INDEX IF NOT EXISTS idx_claim_backfill_runs_started ON claim_backfill_runs(started_at DESC);`);
     this.db.run(`
       CREATE TABLE IF NOT EXISTS rule_windows (
         chat_id TEXT NOT NULL,
@@ -2052,6 +2123,57 @@ export class SqliteStore {
       if (trace) traces.set(textColumn(record, 'inbound_message_id'), trace);
     }
     return traces;
+  }
+
+  /** #320 backfill source: every draft still carrying a claim-gate record, oldest first.
+   * Drafts whose stored gate record no longer decodes are skipped, never guessed at. */
+  listClaimGateDrafts(chatId?: string): AgentDraft[] {
+    const rows = chatId
+      ? this.db.query('SELECT * FROM drafts WHERE claim_gate IS NOT NULL AND chat_id = ? ORDER BY created_at ASC, id ASC;').all(chatId)
+      : this.db.query('SELECT * FROM drafts WHERE claim_gate IS NOT NULL ORDER BY chat_id ASC, created_at ASC, id ASC;').all();
+    return rows.map(decodeDraft).filter((draft) => draft.claimGate !== undefined);
+  }
+
+  /** #320 backfill audit: appends one run record (counts only) and bounds the ledger. */
+  recordClaimBackfillRun(record: ClaimBackfillRunRecord) {
+    this.db.prepare(`
+      INSERT INTO claim_backfill_runs (id, actor, dry_run, started_at, finished_at, batch_size, cursor, next_cursor, done, counts_json)
+      VALUES ($id, $actor, $dry_run, $started_at, $finished_at, $batch_size, $cursor, $next_cursor, $done, $counts_json)
+      ON CONFLICT(id) DO NOTHING;
+    `).run({
+      $id: record.id,
+      $actor: record.actor,
+      $dry_run: record.dryRun ? 1 : 0,
+      $started_at: record.startedAt,
+      $finished_at: record.finishedAt,
+      $batch_size: record.batchSize,
+      $cursor: record.cursor ?? null,
+      $next_cursor: record.nextCursor ?? null,
+      $done: record.done ? 1 : 0,
+      $counts_json: JSON.stringify(record.counts),
+    });
+    this.db.prepare(`
+      DELETE FROM claim_backfill_runs WHERE id NOT IN (
+        SELECT id FROM claim_backfill_runs ORDER BY started_at DESC LIMIT 200
+      );
+    `).run();
+  }
+
+  /** The most recent backfill run, when one has ever run. */
+  getLatestClaimBackfillRun(): ClaimBackfillRunRecord | undefined {
+    return this.listClaimBackfillRuns(1)[0];
+  }
+
+  /** Recent backfill runs, newest first. Malformed rows read as absent. */
+  listClaimBackfillRuns(limit: number = 20): ClaimBackfillRunRecord[] {
+    const rows = this.db.query('SELECT * FROM claim_backfill_runs ORDER BY started_at DESC LIMIT ?;')
+      .all(Math.max(1, Math.min(Math.floor(limit) || 20, 200)));
+    const runs: ClaimBackfillRunRecord[] = [];
+    for (const row of rows) {
+      const run = decodeClaimBackfillRun(row);
+      if (run) runs.push(run);
+    }
+    return runs;
   }
 
   // --- Continuous rule windows (#321) ---

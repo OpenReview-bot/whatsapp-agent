@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 12;
+const VERSION = 13;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');
@@ -27,6 +27,7 @@ const CHAT_LIST_DISCOVERY_SQL = readFileSync(new URL('./migrations/009_chat_list
 const MESSAGE_EDIT_DELETE_SQL = readFileSync(new URL('./migrations/009_message_edit_delete.sql', import.meta.url), 'utf8');
 const RULE_WINDOWS_SQL = readFileSync(new URL('./migrations/011_rule_windows.sql', import.meta.url), 'utf8');
 const CLAIM_GATE_TRACES_SQL = readFileSync(new URL('./migrations/012_claim_gate_traces.sql', import.meta.url), 'utf8');
+const CLAIM_BACKFILL_RUNS_SQL = readFileSync(new URL('./migrations/013_claim_backfill_runs.sql', import.meta.url), 'utf8');
 
 export function getMigrationStatements(sql: string = INITIAL_SQL): string[] {
   // The versioned DDL deliberately has no procedural blocks or embedded semicolons.
@@ -51,6 +52,7 @@ export function getAllMigrationStatements(): string[] {
     ...getMigrationStatements(CHAT_LIST_DISCOVERY_SQL),
     ...getMigrationStatements(RULE_WINDOWS_SQL),
     ...getMigrationStatements(CLAIM_GATE_TRACES_SQL),
+    ...getMigrationStatements(CLAIM_BACKFILL_RUNS_SQL),
   ];
 }
 
@@ -145,6 +147,12 @@ export async function migratePostgres(client: PgClient): Promise<{ applied: bool
     if (!versions.includes(12)) {
       for (const stmt of getMigrationStatements(CLAIM_GATE_TRACES_SQL)) await tx.unsafe(stmt);
       await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [12, Date.now()]);
+      applied = true;
+    }
+    // Version 13 adds the claim-gate backfill run ledger (issue #320).
+    if (!versions.includes(13)) {
+      for (const stmt of getMigrationStatements(CLAIM_BACKFILL_RUNS_SQL)) await tx.unsafe(stmt);
+      await tx.unsafe('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES ($1, $2)', [13, Date.now()]);
       applied = true;
     }
     return { applied, version: VERSION };

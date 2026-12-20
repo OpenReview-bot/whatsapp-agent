@@ -540,6 +540,30 @@ export interface ClaimGateTrace {
   records?: ClaimEvidenceRecord[];
 }
 
+/** #320 backfill: one audited run of the historical claim-trace backfill. Counts only —
+ * the per-turn detail is returned live by the run and never stored. */
+export interface ClaimBackfillRunRecord {
+  id: string;
+  actor: string;
+  dryRun: boolean;
+  startedAt: number;
+  finishedAt: number;
+  batchSize: number;
+  cursor?: string;
+  nextCursor?: string;
+  done: boolean;
+  counts: {
+    chatsScanned: number;
+    candidates: number;
+    paired: number;
+    written: number;
+    alreadyPresent: number;
+    ambiguous: number;
+    unpaired: number;
+    ineligible: number;
+  };
+}
+
 /** #333: what kind of closing message the customer sent. */
 export type ClosingKind = 'thanks' | 'ok' | 'hold' | 'emoji_only';
 /** #333: how the owner wants closing messages answered; 'off' sends them to the model as before. */
