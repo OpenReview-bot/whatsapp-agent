@@ -91,7 +91,7 @@ import { existsSync } from 'node:fs';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
 import { toNativeChoiceReceipt } from './domain/interactive-message';
-import { AttributionStore, bindFunnelRef, campaignRevenue, captureFunnelClick, captureMetaReferral, captureOrganic, createOptOutSuppressionChecker, flushConversions, metaSenderFromEnv, platformWindowsFromEnv, syncConversions } from './attribution';
+import { AttributionStore, agentVisibleOrigin, bindFunnelRef, campaignRevenue, captureFunnelClick, captureMetaReferral, captureOrganic, createConversionSenderRouter, createGraphLeadFetcher, createOptOutSuppressionChecker, effectiveWindows, flushConversions, googleSenderFromEnv, metaSenderFromEnv, platformWindowsFromEnv, processLeadAdsWebhook, syncConversions } from './attribution';
 import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
@@ -241,10 +241,19 @@ export async function createFableWhatsAppAgent(options: {
       .map((m) => ({ id: m.id, text: m.text, at: m.timestamp }))
   });
   // #463: keep the conversion ledger current for the brand this runtime captures attribution
-  // for, then deliver what is due. The sender exists only when the owner's ad-account values
-  // are configured; without them the conversions wait in the outbox as pending rather than
-  // going to an endpoint nobody configured, and a repeat sync cannot enqueue one twice.
-  const conversionSender = metaSenderFromEnv(process.env);
+  // for, then deliver what is due. Each platform's sender exists only when the owner's
+  // ad-account values are configured; the router defers a platform without one (or one the
+  // owner disabled in settings) instead of killing its conversions, and a repeat sync cannot
+  // enqueue one twice. The owner's settings are read per tick, so a rules change in the
+  // dashboard takes effect on the next sync without a restart.
+  const metaConversionSender = metaSenderFromEnv(process.env);
+  const googleConversionSender = googleSenderFromEnv(process.env);
+  const conversionSender = createConversionSenderRouter({
+    meta: metaConversionSender,
+    google: googleConversionSender,
+    isEnabled: (platform) => !attributionStore || !brandId
+      || attributionStore.getAttributionSettings(brandId).sendersEnabled[platform],
+  });
   // #463: a conversion never leaves for a contact who opted out, and never on a click older
   // than its platform window. The verdict reads the two opt-out records that already exist -
   // broadcast opt-outs by chat, follow-up opt-outs by brand and contact (asked under both the
@@ -259,20 +268,21 @@ export async function createFableWhatsAppAgent(options: {
   const conversionSyncTimer = attributionStore && brandId
     ? setInterval(() => {
         void (async () => {
+          const settings = attributionStore.getAttributionSettings(brandId);
+          const windows = effectiveWindows(settings, conversionWindows);
           try {
-            syncConversions(attributionStore, capabilities.salesPipeline.listPipeline(brandId, 500), undefined, {
+            syncConversions(attributionStore, capabilities.salesPipeline.listPipeline(brandId, 500), settings.stageEvents, {
               suppression: conversionSuppression,
-              windows: conversionWindows,
+              windows,
             });
           } catch (error) {
             logEvent('warn', 'attribution_conversion_sync_failed', { error: describeError(error) });
             return;
           }
-          if (!conversionSender) return;
           try {
             const flushed = await flushConversions(attributionStore, conversionSender, Date.now(), 25, {
               suppression: conversionSuppression,
-              windows: conversionWindows,
+              windows,
             });
             if (flushed.sent || flushed.failed || flushed.dead || flushed.suppressed || flushed.expired || flushed.deferred) {
               logEvent('info', 'attribution_conversions_flushed', { ...flushed });
@@ -373,6 +383,13 @@ export async function createFableWhatsAppAgent(options: {
       providerConfigured: geminiClient.isConfigured(),
       channelConnected: Boolean(metaClient) || whatsappClient?.getState().state === 'connected',
     }),
+    // #463: origin reaches the moderator only when the brand opted in via
+    // attribution settings; the resolver re-checks the opt-in per turn.
+    attributionOriginForChat: attributionStore && brandId ? (chatId) => {
+      if (!attributionStore.getAttributionSettings(brandId).agentOriginEnabled) return undefined;
+      const origin = attributionStore.getOrigin(brandId, chatId);
+      return origin ? agentVisibleOrigin(origin) : undefined;
+    } : undefined
   });
 
   capabilities.salesAgent?.setGroundingSettingsProvider(() => moderatorAgent.getPersona());
@@ -1957,6 +1974,21 @@ export async function createFableWhatsAppAgent(options: {
       ledger: () => attributionStore.listConversions(brandId, 100),
       suppressionCounts: () => attributionStore.conversionSuppressionCounts(brandId),
       captureCounts: () => attributionStore.pendingClickCounts(brandId),
+      health: () => attributionStore.conversionHealth(brandId),
+      settings: {
+        read: () => attributionStore.getAttributionSettings(brandId),
+        save: (settings) => attributionStore.saveAttributionSettings(brandId, settings),
+        configured: () => ({ meta: Boolean(metaConversionSender), google: Boolean(googleConversionSender) }),
+        pendingByPlatform: () => {
+          const health = attributionStore.conversionHealth(brandId);
+          return { meta: health.meta.pending, google: health.google.pending };
+        },
+      },
+      retryConversion: (idempotencyKey) => attributionStore.retryConversion(idempotencyKey),
+      origins: (chatIds) => Object.fromEntries(chatIds.map((chatId) => {
+        const origin = attributionStore.getOrigin(brandId, chatId);
+        return [chatId, origin ? agentVisibleOrigin(origin) : undefined];
+      })),
       readPaymentPreview: () => capabilities.salesOrders.paymentEvidencePreview(brandId),
       read: () => {
         const cutoff = Date.now() - 30 * 86_400_000;
@@ -1970,6 +2002,47 @@ export async function createFableWhatsAppAgent(options: {
       capture: ({ surface, params, capturedAt }) =>
         captureFunnelClick(attributionStore, { brandId: funnelCaptureBrandId, surface, params, capturedAt }),
     } : undefined,
+    // #463: Lead Ads intake runs only when the owner configured the page
+    // webhook (verify token + page token + the Meta app secret the Cloud
+    // webhook already uses) for a brand that captures attribution.
+    leadAds: attributionStore && brandId && (captureAttribution || funnelCaptureBrandId)
+      && process.env.WA_META_LEAD_ADS_VERIFY_TOKEN?.trim()
+      && process.env.WA_META_LEAD_ADS_PAGE_ACCESS_TOKEN?.trim()
+      && process.env.META_CLOUD_APP_SECRET?.trim() ? {
+        verifyToken: process.env.WA_META_LEAD_ADS_VERIFY_TOKEN.trim(),
+        appSecret: process.env.META_CLOUD_APP_SECRET.trim(),
+        process: (body) => processLeadAdsWebhook({
+          store: attributionStore,
+          brandId,
+          fetchLead: createGraphLeadFetcher({
+            pageAccessToken: process.env.WA_META_LEAD_ADS_PAGE_ACCESS_TOKEN?.trim() ?? '',
+          }),
+          // FL-066: roster numbers never become CRM leads.
+          isStaffChatId: (chatId) => ceoSettings.getRosterMemberByChatId(chatId)?.active === true,
+          intakeLead: (lead) => {
+            const existing = memoryStore.getDossier(lead.chatId);
+            const consentFact = `Meta Lead Ads form submitted (consent evidence ${lead.consent.evidence})`;
+            memoryStore.saveDossier(existing
+              ? {
+                ...existing,
+                facts: existing.facts.includes(consentFact) ? existing.facts : [...existing.facts, consentFact].slice(-50),
+                updatedAt: Date.now(),
+              }
+              : {
+                chatId: lead.chatId,
+                name: lead.name ?? lead.chatId.split('@')[0] ?? lead.chatId,
+                phone: lead.phone,
+                stage: 'lead',
+                facts: [consentFact],
+                commitments: [],
+                updatedAt: Date.now(),
+              });
+            memoryStore.getCrmStore().addTagToContact(lead.chatId, 'lead-ads');
+            logEvent('info', 'attribution_lead_ads_intaken', { chatIdHash: hashChatId(lead.chatId) });
+          },
+        }, body),
+      } : undefined,
+    crmAttribution: attributionStore && brandId ? { brandId, store: attributionStore } : undefined,
     registerRuntimeReadMcp: options.registerRuntimeReadMcp,
     memoryStore,
     whatsappClient,

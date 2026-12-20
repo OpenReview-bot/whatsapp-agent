@@ -11,6 +11,8 @@ import { evaluateAutomations, interpolateTemplate } from './automation-engine';
 import type { CrmStore } from './crm-store';
 import { exportContactsToCsv, parseContactsCsv } from './csv';
 import { applyPhoneBackfill } from './contact-backfill';
+import { agentVisibleOrigin } from '../attribution/agent-origin';
+import type { AttributionStore } from '../attribution/store';
 import { applyContactMerge, ContactMergeError, findDuplicateGroups, planContactMerge } from './contact-merge';
 import { canonicalizePhoneDigits, normalizePhoneToChatId, phoneSearchMatches, phoneVariantChatIds, samePhoneIdentity } from './phone';
 import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord } from './types';
@@ -102,6 +104,8 @@ export interface CrmRoutesDeps {
   ownerScope: (c: Context) => string;
   /** #502: where WhatsApp labels come from. Absent in a runtime with no label reader yet. */
   labelSource?: LabelSource;
+  /** #463: ad-attribution carry across identity merges, when the runtime captures it. */
+  attribution?: { brandId: string; store: AttributionStore };
 }
 
 function mergeErrorResponse(c: Context, err: unknown) {
@@ -201,6 +205,17 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         return true;
       })
       .map((d) => Object.assign({}, d, { tags: tagsByChatId.get(d.chatId) ?? [] }));
+
+    // #463: the contact card shows where the conversation came from —
+    // platform and campaign only, never a click id. Absent when the runtime
+    // captures no attribution.
+    if (deps.attribution) {
+      const { brandId, store } = deps.attribution;
+      for (const contact of contacts) {
+        const origin = store.getOrigin(brandId, contact.chatId);
+        if (origin) Object.assign(contact, { origin: agentVisibleOrigin(origin) });
+      }
+    }
 
     return c.json({ contacts });
   });
@@ -367,7 +382,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       const plan = planContactMerge(memoryStore, crmStore, {
         sourceChatId,
         survivorChatId: typeof body?.survivorChatId === 'string' ? body.survivorChatId : undefined,
-      });
+      }, undefined, { attribution: deps.attribution });
       return c.json({ ...plan, dryRun: true });
     } catch (err) {
       return mergeErrorResponse(c, err);
@@ -388,7 +403,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         acknowledgeAmbiguous: body?.acknowledgeAmbiguous === true,
         idempotencyKey: typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
         actor: typeof body?.actor === 'string' ? body.actor : 'dashboard',
-      });
+      }, undefined, { attribution: deps.attribution });
       deps.sse?.broadcast('dossier_updated', { chatId: result.survivorChatId, mergedFrom: result.sourceChatId });
       return c.json({
         merged: !result.alreadyMerged,
@@ -397,6 +412,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         sourceChatId: result.sourceChatId,
         contact: result.dossier ? { ...result.dossier, tags: result.tags } : null,
         audit: result.audit,
+        ...(result.attribution ? { attribution: result.attribution } : {}),
       });
     } catch (err) {
       return mergeErrorResponse(c, err);

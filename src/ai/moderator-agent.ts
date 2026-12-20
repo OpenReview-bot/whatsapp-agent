@@ -1,4 +1,5 @@
 import { consultCustomerGrounding, type CustomerGroundingStore } from '../domain/knowledge-grounding';
+import { formatAgentOriginLine, type AgentVisibleOrigin } from '../attribution/agent-origin';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT, decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
 import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBlock, injectedRules, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
@@ -226,6 +227,7 @@ export class ModeratorAgent {
   private promptGateContext?: () => { providerConfigured?: boolean; channelConnected?: boolean };
   private lastPromptDraftId?: string;
   private brandId?: string;
+  private attributionOriginForChat?: (chatId: string) => AgentVisibleOrigin | undefined;
   private now: () => number;
   private timezone: string;
   private readonly requirePersonaSetup: boolean;
@@ -256,6 +258,13 @@ export class ModeratorAgent {
       /** #459: live publish-gate facts (provider configured, channel connected) for prompt publishes. */
       promptGateContext?: () => { providerConfigured?: boolean; channelConnected?: boolean };
       brandId?: string;
+      /**
+       * #463: agent-visible conversation origin (platform + campaign only),
+       * present only when the brand opted in via attribution settings. The
+       * resolver returns undefined for organic-unknown chats and whenever
+       * the opt-in is off; campaign text is rendered as untrusted context.
+       */
+      attributionOriginForChat?: (chatId: string) => AgentVisibleOrigin | undefined;
       now?: () => number;
       timezone?: string;
       /** WA-AUDIT-09: keep autopilot replies as drafts until the owner has saved the assistant settings once. */
@@ -289,6 +298,7 @@ export class ModeratorAgent {
     this.promptVersions = options.promptVersions;
     this.promptGateContext = options.promptGateContext;
     this.brandId = options.brandId;
+    this.attributionOriginForChat = options.attributionOriginForChat;
     if (this.promptVersions) {
       // #459: current settings become published v1 (idempotent), then the published
       // tenant text is the live persona text from this boot on.
@@ -688,6 +698,10 @@ ${formatUntrustedQuotedMessage(referenced.text || `[${referenced.type}]`, sender
 
     // Fetch contact dossier if available for long-term episodic memory
     const dossier = this.memoryStore.getDossier(message.chatId);
+    // #463: origin rides the dossier section as unverified context, only
+    // when the brand opted in; the resolver owns the opt-in check.
+    const agentOrigin = this.attributionOriginForChat?.(message.chatId);
+    const originLine = agentOrigin ? `\n${formatAgentOriginLine(agentOrigin)}` : '';
     let dossierPrompt = '';
     if (dossier) {
       // #444: dossier facts/commitments are extracted from prior customer
@@ -700,11 +714,13 @@ ${formatUntrustedQuotedMessage(referenced.text || `[${referenced.type}]`, sender
         ? dossier.commitments.map((c) => `- ${neutralizeUntrustedInlineText(c)}`).join('\n')
         : 'لا توجد التزامات معلقة';
       dossierPrompt = `\n📌 ملف جهة الاتصال والذاكرة التراكمية (Contact Dossier - سياق غير مؤكد / Unverified Context قد يحتوي على أخطاء):
-- المرحلة الحالية: ${sanitizeUntrustedPromptLabel(dossier.stage || 'lead')}
+- المرحلة الحالية: ${sanitizeUntrustedPromptLabel(dossier.stage || 'lead')}${originLine}
 - حقائق سابقة مسجلة عن الشخص (مسجلة من محادثات سابقة، غير مؤكدة):
 ${factsList}
 - وعود والتزامات سابقة مسجلة (غير مؤكدة):
 ${commitmentsList}\n`;
+    } else if (originLine) {
+      dossierPrompt = `\n📌 ملف جهة الاتصال والذاكرة التراكمية (Contact Dossier - سياق غير مؤكد / Unverified Context قد يحتوي على أخطاء):${originLine}\n`;
     }
 
     // Turn Intent & Retrieval Planner (skips heavy memory/graph queries on trivial greetings/acks)

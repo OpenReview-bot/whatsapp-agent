@@ -23,6 +23,18 @@ import type { ChatRecordCounts } from '../domain/db';
 import type { CrmStore } from './crm-store';
 import type { ContactMergeAudit } from './types';
 import { canonicalizePhoneDigits, type PhoneNormalizeOptions } from './phone';
+import type {
+  AttributionCarryPreview, AttributionCarryResult, AttributionStore,
+} from '../attribution/store';
+
+/**
+ * #463: attribution lives in its own store, so a merge carries it through an
+ * explicit dependency. Absent means the runtime captures no attribution and
+ * the merge behaves exactly as it did before the carry existed.
+ */
+export interface ContactMergeDeps {
+  attribution?: { brandId: string; store: AttributionStore };
+}
 
 export type DuplicateClassification = 'exact' | 'ambiguous';
 
@@ -59,6 +71,8 @@ export interface ContactMergePlan {
   consent: { sourceOptedOut: boolean; survivorOptedOut: boolean; resultOptedOut: boolean };
   counts: { source: ChatRecordCounts; survivor: ChatRecordCounts };
   warnings: string[];
+  /** #463: what the merge does to ad attribution, when the runtime captures it. */
+  attribution?: AttributionCarryPreview;
 }
 
 export interface ContactMergeResult {
@@ -68,6 +82,8 @@ export interface ContactMergeResult {
   audit: ContactMergeAudit;
   dossier?: ContactDossier;
   tags: string[];
+  /** #463: the attribution carry outcome, when the runtime captures it. */
+  attribution?: AttributionCarryResult;
 }
 
 export class ContactMergeError extends Error {
@@ -284,6 +300,7 @@ export function planContactMerge(
   crmStore: CrmStore,
   input: { sourceChatId: string; survivorChatId?: string },
   options?: PhoneNormalizeOptions,
+  deps: ContactMergeDeps = {},
 ): ContactMergePlan {
   const sourceChatId = input.sourceChatId.trim();
   assertMergeableChatId(sourceChatId);
@@ -327,6 +344,19 @@ export function planContactMerge(
 
   const sourceCounts = memoryStore.countChatRecords(sourceChatId);
   const survivorCounts = memoryStore.countChatRecords(survivorChatId);
+  // #463: the preview reports the attribution decision before anything moves:
+  // first-touch wins across the pair, so the earlier click origin survives.
+  const attribution = deps.attribution
+    ? deps.attribution.store.previewAttributionCarry(deps.attribution.brandId, sourceChatId, survivorChatId)
+    : undefined;
+  if (attribution && (attribution.sourceTouches > 0 || attribution.survivorTouches > 0)) {
+    decisions.push(
+      `attribution: ${attribution.originWinner === 'none' ? 'no click origin on either side'
+        : `${attribution.originWinner} origin wins (earlier click)`}; ` +
+      `${attribution.sourceTouches} source touch(es) and ${attribution.pendingConversions} pending conversion(s) carry to the survivor`
+    );
+  }
+
   const warnings: string[] = [];
   if (classification === 'ambiguous') {
     warnings.push('Ambiguous identity link (phone field / non-phone JID): explicit acknowledgement required to apply');
@@ -353,6 +383,7 @@ export function planContactMerge(
     },
     counts: { source: sourceCounts, survivor: survivorCounts },
     warnings,
+    ...(attribution ? { attribution } : {}),
   };
 }
 
@@ -371,6 +402,7 @@ export function applyContactMerge(
     actor?: string;
   },
   options?: PhoneNormalizeOptions,
+  deps: ContactMergeDeps = {},
 ): ContactMergeResult {
   const actor = input.actor?.trim() || 'operator';
   if (input.idempotencyKey) {
@@ -404,7 +436,7 @@ export function applyContactMerge(
     }
   }
 
-  const plan = planContactMerge(memoryStore, crmStore, { sourceChatId, survivorChatId }, options);
+  const plan = planContactMerge(memoryStore, crmStore, { sourceChatId, survivorChatId }, options, deps);
   if (plan.classification === 'ambiguous' && !input.acknowledgeAmbiguous) {
     throw new ContactMergeError(
       'ambiguous',
@@ -417,6 +449,15 @@ export function applyContactMerge(
   if (!moved) {
     throw new ContactMergeError('not_found', `No contact or chat found for ${plan.sourceChatId}`);
   }
+  // #463: attribution carries in its own store transaction, after the
+  // contact records moved and before the audit row is written, so the audit
+  // counts include the carry. The carry is idempotent per pair state: a
+  // repeat merge returns the audit row above and never re-carries.
+  const attribution = deps.attribution
+    ? deps.attribution.store.carryAttributionOnMerge(
+      deps.attribution.brandId, plan.sourceChatId, plan.survivorChatId
+    )
+    : undefined;
   // Tag rows already moved with the chat records; re-assert the union so a
   // tag that only existed as a CRM row on the source cannot be lost.
   for (const tag of plan.tags.union) crmStore.addTagToContact(plan.survivorChatId, tag);
@@ -428,7 +469,13 @@ export function applyContactMerge(
     actor,
     idempotencyKey: input.idempotencyKey,
     fieldDecisions: plan.fieldDecisions,
-    counts: { ...moved },
+    counts: {
+      ...moved,
+      ...(attribution ? {
+        attributionTouchesMoved: attribution.touchesMoved,
+        attributionConversionsMoved: attribution.conversionsMoved,
+      } : {}),
+    },
     sourceSnapshot: {
       dossier: sourceDossier ? { ...sourceDossier } : null,
       tags: plan.tags.source,
@@ -444,5 +491,6 @@ export function applyContactMerge(
     audit,
     dossier: memoryStore.getDossier(plan.survivorChatId),
     tags: crmStore.getContactTags(plan.survivorChatId).map((t) => t.name),
+    ...(attribution ? { attribution } : {}),
   };
 }

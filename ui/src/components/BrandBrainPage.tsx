@@ -5,6 +5,7 @@ import { useLocale } from '../locale-context';
 import { confirmDialog } from './confirm';
 import { PipelineIntelligencePanel } from './PipelineIntelligencePanel';
 import { CatalogSyncPanel } from './CatalogSyncPanel';
+import { AttributionPanel } from './AttributionPanel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 
 type Snapshot = Awaited<ReturnType<typeof brandBrainApi.load>>;
@@ -177,6 +178,8 @@ export function BrandWorkspace({ scope, initial }: { scope: BrandScope; initial:
     <TabsContent value="pipeline" className="bb-panel" aria-labelledby="bb-pipeline-title" aria-busy={busy}>
       <div className="bb-section-head"><div><h2 id="bb-pipeline-title">{tr('ذكاء خط المبيعات','Pipeline intelligence')}</h2><p>{tr('ما الذي سيُغلق هذا الشهر، وأين نخسر ولماذا، وأي الصفقات تتعفن؟ التوقع مرجح لكل عملة على حدة ولا يجمع العملات أبدًا.','What closes this month, where do we lose and why, and which deals are rotting? The forecast is weighted per currency and never sums currencies.')}</p></div></div>
       <PipelineIntelligencePanel scope={scope} />
+      <div className="bb-section-head"><div><h2 id="bb-attribution-title">{tr('الإسناد الإعلاني', 'Ad attribution')}</h2><p>{tr('أي إعلان أنتج الإيرادات، وماذا أُرسل إلى منصات الإعلانات، وقواعد الإرسال. لا تظهر معرفات الضغط أبدًا.', 'Which ad produced revenue, what was sent to the ad platforms, and the sending rules. Click ids never appear.')}</p></div></div>
+      <AttributionPanel scope={scope} />
     </TabsContent>
     <TabsContent value="catalog" className="bb-panel" aria-labelledby="bb-catalog-title" aria-busy={busy}>
       <div className="bb-section-head"><div><h2 id="bb-catalog-title">{tr('مزامنة الكتالوج والمتجر','Catalog & store sync')}</h2><p>{tr('الكتالوج الخارجي مصدر الحقيقة: عاين الفرق قبل أن يتغير أي سعر، واربط المتجر لتصل طلباته إلى المحادثة، وراقب صحة المزامنة من مكان واحد.','The external catalog is the source of truth: preview the diff before any price changes, connect the store so its orders reach the conversation, and watch sync health in one place.')}</p></div></div>

@@ -13,6 +13,8 @@ export interface CrmTagDto {
 
 export interface CrmContactDto extends ContactDossier {
   tags: string[];
+  /** #463: ad origin (platform + campaign only) when attribution capture is on. */
+  origin?: { platform: string; source?: string; medium?: string; campaign?: string };
 }
 
 export interface QuickReplyDto {

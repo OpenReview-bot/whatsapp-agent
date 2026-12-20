@@ -1,6 +1,6 @@
 import type { AttributionStore } from './store';
 import { FUNNEL_REF_TOKEN_LENGTH } from './store';
-import type { FunnelEntrySurface } from './types';
+import type { ClickIdKind, FunnelEntrySurface } from './types';
 
 /**
  * #463 slice b: funnel-page capture wiring. A landing page sees the ad click
@@ -15,6 +15,9 @@ import type { FunnelEntrySurface } from './types';
 export interface FunnelParams {
   fbclid?: string;
   gclid?: string;
+  /** Google iOS click ids; the upload names a different field for each kind. */
+  gbraid?: string;
+  wbraid?: string;
   ctwaClid?: string;
   utmSource?: string;
   utmMedium?: string;
@@ -61,16 +64,23 @@ export function parseFunnelParams(raw: unknown): FunnelParams | undefined {
     return undefined;
   };
   const rawGclid = pick('gclid');
+  const rawGbraid = pick('gbraid');
+  const rawWbraid = pick('wbraid');
   const rawFbclid = pick('fbclid');
   const rawCtwaClid = pick('ctwa_clid', 'ctwaClid');
-  const present = [rawGclid, rawFbclid, rawCtwaClid].filter((value) => value !== undefined);
+  const present = [rawGclid, rawGbraid, rawWbraid, rawFbclid, rawCtwaClid]
+    .filter((value) => value !== undefined);
   if (present.length > 1) return undefined;
   const gclid = clickId(rawGclid);
+  const gbraid = clickId(rawGbraid);
+  const wbraid = clickId(rawWbraid);
   const fbclid = clickId(rawFbclid);
   const ctwaClid = clickId(rawCtwaClid);
-  if (present.length === 1 && !gclid && !fbclid && !ctwaClid) return undefined;
+  if (present.length === 1 && !gclid && !gbraid && !wbraid && !fbclid && !ctwaClid) return undefined;
   const params: FunnelParams = {
     ...(gclid ? { gclid } : {}),
+    ...(gbraid ? { gbraid } : {}),
+    ...(wbraid ? { wbraid } : {}),
     ...(fbclid ? { fbclid } : {}),
     ...(ctwaClid ? { ctwaClid } : {}),
     ...(boundedUtm(pick('utm_source', 'utmSource')) ? { utmSource: boundedUtm(pick('utm_source', 'utmSource')) } : {}),
@@ -79,8 +89,18 @@ export function parseFunnelParams(raw: unknown): FunnelParams | undefined {
     ...(boundedUtm(pick('utm_term', 'utmTerm')) ? { utmTerm: boundedUtm(pick('utm_term', 'utmTerm')) } : {}),
     ...(boundedUtm(pick('utm_content', 'utmContent')) ? { utmContent: boundedUtm(pick('utm_content', 'utmContent')) } : {}),
   };
-  if (!params.gclid && !params.fbclid && !params.ctwaClid && !params.utmSource) return undefined;
+  if (!params.gclid && !params.gbraid && !params.wbraid && !params.fbclid && !params.ctwaClid && !params.utmSource) return undefined;
   return params;
+}
+
+/** The one click a parsed funnel parameter set carries, with its kind. */
+export function funnelClickOf(params: FunnelParams): { platform: 'meta' | 'google'; clickId: string; clickIdKind: ClickIdKind } | undefined {
+  if (params.gclid) return { platform: 'google', clickId: params.gclid, clickIdKind: 'gclid' };
+  if (params.gbraid) return { platform: 'google', clickId: params.gbraid, clickIdKind: 'gbraid' };
+  if (params.wbraid) return { platform: 'google', clickId: params.wbraid, clickIdKind: 'wbraid' };
+  if (params.ctwaClid) return { platform: 'meta', clickId: params.ctwaClid, clickIdKind: 'ctwa_clid' };
+  if (params.fbclid) return { platform: 'meta', clickId: params.fbclid, clickIdKind: 'fbclid' };
+  return undefined;
 }
 
 export interface FunnelCaptureResult {
@@ -99,12 +119,12 @@ export function captureFunnelClick(
 ): FunnelCaptureResult {
   const params = parseFunnelParams(input.params);
   if (!params) return { rejected: 'no_usable_params' };
-  const platform = params.gclid ? 'google' : params.fbclid || params.ctwaClid ? 'meta' : 'organic';
+  const click = funnelClickOf(params);
+  const platform = click?.platform ?? 'organic';
   const { token } = store.recordPendingClick({
     brandId: input.brandId,
     platform,
-    ...(platform === 'google' ? { clickId: params.gclid } : {}),
-    ...(platform === 'meta' ? { clickId: params.ctwaClid ?? params.fbclid } : {}),
+    ...(click ? { clickId: click.clickId, clickIdKind: click.clickIdKind } : {}),
     ...(params.utmSource ? { utmSource: params.utmSource } : {}),
     ...(params.utmMedium ? { utmMedium: params.utmMedium } : {}),
     ...(params.utmCampaign ? { utmCampaign: params.utmCampaign } : {}),
