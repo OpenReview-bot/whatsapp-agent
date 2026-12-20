@@ -251,8 +251,9 @@ export class VoiceSynthesizer {
    * credential or provider call; the provider additionally verifies
    * the consent recording (same speaker reading the consent statement)
    * before creating the voice. Samples live only in this call's
-   * memory — the durable record keeps hashes, never the audio. Never
-   * retries a billable create request.
+   * memory — the durable record keeps hashes, never the audio;
+   * opt-in encrypted retention is the lifecycle's layer (#258 slice
+   * 14). Never retries a billable create request.
    */
   async cloneVoiceFromSamples(name: string, samples: CloneVoiceSamples, consent: CloneConsentAttestation | undefined): Promise<DesignedVoiceRecord> {
     assertCloneConsent(consent);

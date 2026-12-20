@@ -41,7 +41,6 @@ function oneOf<const T extends readonly (string | number)[]>(...choices: T): Res
 
 export const string: ResponseContract<string> = (value): value is string => typeof value === 'string';
 const trueLiteral: ResponseContract<true> = (value): value is true => value === true;
-const falseLiteral: ResponseContract<false> = (value): value is false => value === false;
 export const number: ResponseContract<number> = (value): value is number => typeof value === 'number' && Number.isFinite(value);
 export const boolean: ResponseContract<boolean> = (value): value is boolean => typeof value === 'boolean';
 const unknownElement: ResponseContract<unknown> = (_value: unknown): _value is unknown => true;
@@ -142,7 +141,7 @@ const llmProvider = fields({
   supportedModels: array(fields({ id: string, name: string })),
   webSearch: optional(fields({ available: boolean, provider: string })),
   transcription: optional(fields({ available: boolean, provider: string })),
-  tts: optional(fields({ available: boolean, provider: string, streaming: optional(boolean), storedVoices: optional(boolean), voiceCloning: optional(boolean), designedVoices: optional(number), clonedVoices: optional(number), designedVoiceLifecycle: optional(fields({ active: number, consentRevoked: number, deleted: number, providerDeleteFailed: number })) })),
+  tts: optional(fields({ available: boolean, provider: string, streaming: optional(boolean), storedVoices: optional(boolean), voiceCloning: optional(boolean), designedVoices: optional(number), clonedVoices: optional(number), designedVoiceLifecycle: optional(fields({ active: number, consentRevoked: number, deleted: number, providerDeleteFailed: number })), sampleRetention: optional(fields({ available: boolean, retained: number, nearestExpiry: optional(string) })) })),
   draft: optional(fields({
     available: boolean, provider: string,
     model: optionalString, implementation: optionalString, tokenSource: optionalString, location: optionalString,
@@ -292,7 +291,7 @@ const persona = fields({
   maxTypingDelayMs: number, voiceName: optionalString, reactions: optional(oneOf('on', 'off')),
   callAutoReject: optional(boolean), callFallbackText: optionalString, callFallbackCooldownMinutes: optionalNumber,
   linkPreviews: optional(boolean),
-  voiceProfiles: optional(array(fields({id:string,name:string,voice:string,model:oneOf("gemini-3.8-flash-tts","gemini-3.8-flash-lite-tts"),style:string,enabled:boolean,designed:optional(fields({provider:oneOf("google"),providerVoiceId:string,createdBy:oneOf("owner","mcp"),createdAt:string,consent:fields({attested:trueLiteral,statement:oneOf("synthetic-voice-design-v1","voice-clone-consent-v1"),attestedAt:string}),clone:optional(fields({sampleOwnership:oneOf("own_voice","consented_donor"),donorConsentAttested:optional(trueLiteral),sourceAudioSha256:string,consentAudioSha256:string,sourceAudioBytes:number,consentAudioBytes:number,sampleFormat:oneOf("wav-pcm16-mono-24khz"),uploadedBy:oneOf("owner","mcp"),uploadedAt:string,consentVerifiedByProvider:trueLiteral,samplesRetained:falseLiteral})),lifecycle:optional(fields({state:oneOf("consent_revoked","deleted","provider_delete_failed"),updatedAt:string,updatedBy:oneOf("owner","mcp"),providerDeleteStatus:optional(oneOf("deleted","already_absent","failed","unsupported")),providerDeleteError:optional(string),erasurePending:optional(trueLiteral)})),usage:optional(fields({synthesisCount:number,lastUsedAt:optional(string)}))}))}))),
+  voiceProfiles: optional(array(fields({id:string,name:string,voice:string,model:oneOf("gemini-3.8-flash-tts","gemini-3.8-flash-lite-tts"),style:string,enabled:boolean,designed:optional(fields({provider:oneOf("google"),providerVoiceId:string,createdBy:oneOf("owner","mcp"),createdAt:string,consent:fields({attested:trueLiteral,statement:oneOf("synthetic-voice-design-v1","voice-clone-consent-v1"),attestedAt:string}),clone:optional(fields({sampleOwnership:oneOf("own_voice","consented_donor"),donorConsentAttested:optional(trueLiteral),sourceAudioSha256:string,consentAudioSha256:string,sourceAudioBytes:number,consentAudioBytes:number,sampleFormat:oneOf("wav-pcm16-mono-24khz"),uploadedBy:oneOf("owner","mcp"),uploadedAt:string,consentVerifiedByProvider:trueLiteral,samplesRetained:boolean,retentionConsentAttested:optional(trueLiteral),donorRetentionConsentAttested:optional(trueLiteral),retainedAt:optional(string),retentionExpiresAt:optional(string)})),lifecycle:optional(fields({state:oneOf("consent_revoked","deleted","provider_delete_failed"),updatedAt:string,updatedBy:oneOf("owner","mcp"),providerDeleteStatus:optional(oneOf("deleted","already_absent","failed","unsupported")),providerDeleteError:optional(string),erasurePending:optional(trueLiteral)})),usage:optional(fields({synthesisCount:number,lastUsedAt:optional(string)}))}))}))),
 });
 const policy = fields({
   version: number, defaultAction: string, minConfidence: number,

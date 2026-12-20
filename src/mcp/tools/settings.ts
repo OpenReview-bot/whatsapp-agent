@@ -1,8 +1,11 @@
 import { decodeAssistantSettings } from '../../domain/assistant-settings';
 import { CLONE_CONSENT_MAX_BYTES, CLONE_SOURCE_MAX_BYTES, isDesignedVoiceId } from '../../domain/designed-voices';
 import {
+  cloneVoiceLifecycle,
   deleteDesignedVoiceLifecycle,
+  eraseRetainedSamplesLifecycle,
   listDesignedVoices,
+  recloneDesignedVoiceLifecycle,
   renameDesignedVoiceLifecycle,
   revokeDesignedVoiceLifecycle,
 } from '../../ai/designed-voice-lifecycle';
@@ -138,7 +141,7 @@ export const settingsTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_clone_voice',
-    description: 'Clone a voice from audio samples via the configured voice synthesizer (Google Voices replication). Requires a clone consent attestation: the samples are the uploader\u2019s own voice, or a donor voice used with that donor\u2019s consent (donorConsentAttested). Both recordings must be the same adult speaker — a reference sample (10-120s) and a consent recording (3-60s) of the speaker reading the provider consent statement — as WAV 16-bit PCM mono 24 kHz, base64-encoded. The provider verifies the consent recording before creating the voice. Raw samples are never retained; the returned record carries hash-only provenance and the voice-clone-consent-v1 statement. Cloned voices share the designed-voice lifecycle (revoke/delete/erasure).',
+    description: 'Clone a voice from audio samples via the configured voice synthesizer (Google Voices replication). Requires a clone consent attestation: the samples are the uploader\u2019s own voice, or a donor voice used with that donor\u2019s consent (donorConsentAttested). Both recordings must be the same adult speaker — a reference sample (10-120s) and a consent recording (3-60s) of the speaker reading the provider consent statement — as WAV 16-bit PCM mono 24 kHz, base64-encoded. The provider verifies the consent recording before creating the voice. Samples are discarded unless retainSamples is true, which keeps both recordings in the encrypted sample store (AES-256-GCM, retentionDays 1-365, default 30) so the voice can be re-cloned; retained donor clones additionally require donorRetentionConsentAttested. The returned record carries hash provenance, the retention state, and the voice-clone-consent-v1 statement. Cloned voices share the designed-voice lifecycle (revoke/delete/erasure destroy retained samples).',
     readOnly: false,
     annotations: { readOnlyHint: false },
     inputSchema: {
@@ -150,6 +153,9 @@ export const settingsTools: McpToolDefinition[] = [
         sampleOwnership: { type: 'string', enum: ['own_voice', 'consented_donor'], description: 'Whose voice the samples carry' },
         consentAttested: { type: 'boolean', description: 'Must be true: attests sample ownership and that the consent recording is the same speaker reading the consent statement' },
         donorConsentAttested: { type: 'boolean', description: 'Must be true for consented_donor clones: the donor consented to their voice being cloned' },
+        retainSamples: { type: 'boolean', description: 'Retain both samples encrypted for later re-cloning (default: false, samples discarded)' },
+        retentionDays: { type: 'number', description: 'Retention window in days, 1-365 (default: 30); only with retainSamples' },
+        donorRetentionConsentAttested: { type: 'boolean', description: 'Must be true for retained consented_donor clones: the donor consented to their recordings being retained for re-cloning' },
       },
       required: ['name', 'sourceAudioBase64', 'consentAudioBase64', 'sampleOwnership', 'consentAttested'],
     },
@@ -172,17 +178,84 @@ export const settingsTools: McpToolDefinition[] = [
       if (sampleOwnership === 'consented_donor' && args.donorConsentAttested !== true) {
         throw new Error('donorConsentAttested must be true: cloning a donor\u2019s voice requires attesting the donor consented to their voice being cloned');
       }
-      const designed = await synth.cloneVoiceFromSamples(
+      const retainSamples = optionalBoolean(args.retainSamples, 'retainSamples') ?? false;
+      if (retainSamples && sampleOwnership === 'consented_donor' && args.donorRetentionConsentAttested !== true) {
+        throw new Error('donorRetentionConsentAttested must be true: retaining a donor\u2019s voice samples requires attesting the donor consented to their recordings being retained for re-cloning');
+      }
+      const retentionDays = typeof args.retentionDays === 'number' ? args.retentionDays : undefined;
+      if (args.retentionDays !== undefined && retentionDays === undefined) throw new Error('retentionDays must be a number of days (1-365)');
+      const outcome = await cloneVoiceLifecycle(
+        { tts: synth, sampleStore: ctx.voiceSampleStore, ownerId: ctx.moderatorAgent.getSettingsScope() },
         name,
         { sourceAudio, consentAudio },
-        { attested: true, createdBy: 'mcp', sampleOwnership, ...(sampleOwnership === 'consented_donor' ? { donorConsentAttested: true as const } : {}) },
+        {
+          attested: true, createdBy: 'mcp', sampleOwnership,
+          ...(sampleOwnership === 'consented_donor' ? { donorConsentAttested: true as const } : {}),
+          ...(retainSamples ? { retainSamples: true as const } : {}),
+          ...(retentionDays !== undefined ? { retentionDays } : {}),
+          ...(retainSamples && sampleOwnership === 'consented_donor' ? { donorRetentionConsentAttested: true as const } : {}),
+        },
       );
-      return { success: true, voiceId: designed.providerVoiceId, designed };
+      return {
+        success: true, voiceId: outcome.designed.providerVoiceId, designed: outcome.designed,
+        retention: outcome.retention,
+        ...(outcome.retentionExpiresAt ? { retentionExpiresAt: outcome.retentionExpiresAt } : {}),
+        ...(outcome.retentionError ? { retentionError: outcome.retentionError } : {}),
+      };
+    },
+  },
+  {
+    name: 'whatsapp_reclone_voice',
+    description: 'Re-clone a stored cloned voice from its retained encrypted samples (provider re-creation after a provider-side deletion, or a refresh with a new consent recording via consentAudioBase64). Consent is re-checked from the durable record: voices cloned without retention, revoked voices, and deleted voices refuse. The retention expiry is preserved. The replaced provider voice is deleted after the new one exists and its outcome is reported.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        voiceId: { type: 'string', description: 'Cloned voice id (voice_…)' },
+        name: { type: 'string', description: 'Optional new provider display name (1-120 chars; defaults to the profile name)' },
+        consentAudioBase64: { type: 'string', description: 'Optional fresh consent recording (base64 WAV, 3-60s) replacing the retained one' },
+      },
+      required: ['voiceId'],
+    },
+    handler: async (args, ctx) => {
+      const voiceId = requiredString(args.voiceId, 'voiceId').trim();
+      if (!isDesignedVoiceId(voiceId)) throw new Error('voiceId must be a designed voice id (voice_…)');
+      const name = optionalString(args.name, 'name')?.trim();
+      if (name !== undefined && (!name || name.length > 120)) throw new Error('name must be 1-120 characters');
+      const consentAudio = args.consentAudioBase64 !== undefined
+        ? decodeCloneSample(args.consentAudioBase64, 'consentAudioBase64', CLONE_CONSENT_MAX_BYTES)
+        : undefined;
+      const outcome = await recloneDesignedVoiceLifecycle(
+        { agent: ctx.moderatorAgent, tts: ctx.voiceSynthesizer, sampleStore: ctx.voiceSampleStore },
+        voiceId,
+        { by: 'mcp', ...(name ? { name } : {}), ...(consentAudio ? { consentAudio } : {}) },
+      );
+      return { success: true, ...outcome };
+    },
+  },
+  {
+    name: 'whatsapp_erase_voice_samples',
+    description: 'Destroy the retained encrypted samples of a cloned voice without touching the voice itself: the provider voice keeps speaking, re-cloning stops being possible, and the record drops its retention claim. Revoking consent or deleting the voice destroys retained samples too.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        voiceId: { type: 'string', description: 'Cloned voice id (voice_…)' },
+      },
+      required: ['voiceId'],
+    },
+    handler: async (args, ctx) => {
+      const voiceId = requiredString(args.voiceId, 'voiceId').trim();
+      if (!isDesignedVoiceId(voiceId)) throw new Error('voiceId must be a designed voice id (voice_…)');
+      const outcome = eraseRetainedSamplesLifecycle({ agent: ctx.moderatorAgent, sampleStore: ctx.voiceSampleStore }, voiceId);
+      return { success: true, ...outcome };
     },
   },
   {
     name: 'whatsapp_list_designed_voices',
-    description: 'List stored designed and cloned voices with origin (designed|cloned), clone sample provenance (hashes only; samples are never retained), lifecycle state (active, consent_revoked, deleted, provider_delete_failed), provider deletion outcome, and usage audit (synthesis count, last used).',
+    description: 'List stored designed and cloned voices with origin (designed|cloned), clone sample provenance (hashes; retained samples stay encrypted and are never returned), sample retention state and expiry, lifecycle state (active, consent_revoked, deleted, provider_delete_failed), provider deletion outcome, and usage audit (synthesis count, last used).',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },
@@ -190,7 +263,7 @@ export const settingsTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_revoke_designed_voice_consent',
-    description: 'Revoke the consent attestation of a stored designed voice. The voice becomes immediately unspeakable (fail-closed) and its profile is disabled; the provider-side voice still exists until deleted.',
+    description: 'Revoke the consent attestation of a stored designed voice. The voice becomes immediately unspeakable (fail-closed) and its profile is disabled; retained voice samples are destroyed with the revocation; the provider-side voice still exists until deleted.',
     readOnly: false,
     annotations: { readOnlyHint: false },
     inputSchema: {
@@ -203,13 +276,13 @@ export const settingsTools: McpToolDefinition[] = [
     handler: async (args, ctx) => {
       const voiceId = requiredString(args.voiceId, 'voiceId').trim();
       if (!isDesignedVoiceId(voiceId)) throw new Error('voiceId must be a designed voice id (voice_…)');
-      const outcome = revokeDesignedVoiceLifecycle({ agent: ctx.moderatorAgent }, voiceId, 'mcp');
-      return { success: true, voiceId: outcome.voiceId, state: outcome.state, profile: outcome.profile };
+      const outcome = revokeDesignedVoiceLifecycle({ agent: ctx.moderatorAgent, sampleStore: ctx.voiceSampleStore }, voiceId, 'mcp');
+      return { success: true, voiceId: outcome.voiceId, state: outcome.state, sampleErasure: outcome.sampleErasure, profile: outcome.profile };
     },
   },
   {
     name: 'whatsapp_delete_designed_voice',
-    description: 'Delete a stored designed voice: provider-side where the provider has a deletion contract (Google), with an honest local tombstone either way — the voice stops speaking immediately. With erase=true the local profile is removed entirely once provider deletion is confirmed; until then erasure stays visibly pending and retryable.',
+    description: 'Delete a stored designed voice: provider-side where the provider has a deletion contract (Google), with an honest local tombstone either way — the voice stops speaking immediately and retained voice samples are destroyed. With erase=true the local profile is removed entirely once provider deletion is confirmed; until then erasure stays visibly pending and retryable (local samples are still destroyed immediately).',
     readOnly: false,
     annotations: { readOnlyHint: false, destructiveHint: true },
     inputSchema: {
@@ -225,7 +298,7 @@ export const settingsTools: McpToolDefinition[] = [
       if (!isDesignedVoiceId(voiceId)) throw new Error('voiceId must be a designed voice id (voice_…)');
       const erase = optionalBoolean(args.erase, 'erase') ?? false;
       const outcome = await deleteDesignedVoiceLifecycle(
-        { agent: ctx.moderatorAgent, tts: ctx.voiceSynthesizer },
+        { agent: ctx.moderatorAgent, tts: ctx.voiceSynthesizer, sampleStore: ctx.voiceSampleStore },
         voiceId,
         { by: 'mcp', erase },
       );

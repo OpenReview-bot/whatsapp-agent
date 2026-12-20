@@ -213,7 +213,7 @@ Workspace cleaning, cache pruning, SQLite vacuuming, memory consolidation, and r
 | `whatsapp_reset_workspace` | Reset a specific workspace data scope (cache, drafts, learning, memories, chats, session, or all). Requires confirm: true. | **target***, **confirm*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_ceo_settings` | Update CEO Executive Autopilot settings (ceoPhone, executionMode, autoFollowUpEnabled, quietStartHour, quietEndHour, nudgeIntervalsMinutes, digestTimes). | **settings*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
-### Agent Settings, Models & Voice Profiles (15 tools)
+### Agent Settings, Models & Voice Profiles (17 tools)
 
 Agent autonomy modes, multi-model fallback thresholds, voice synthesizer profiles, and status reporting.
 
@@ -221,8 +221,10 @@ Agent autonomy modes, multi-model fallback thresholds, voice synthesizer profile
 | :--- | :--- | :--- | :--- |
 | `whatsapp_connect_whatsapp` | Initiate WhatsApp pairing or reconnection (QR code or phone pairing code). | pairingPhoneNumber, refresh | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_create_designed_voice` | Create a custom designed voice profile via the configured voice synthesizer. | **name***, **description***, baseVoice | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
-| `whatsapp_clone_voice` | Clone a voice from WAV samples behind the clone consent gate (provider-verified consent audio; samples never retained). | **name***, **sourceAudioBase64***, **consentAudioBase64***, **sampleOwnership***, **consentAttested***, donorConsentAttested | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
-| `whatsapp_list_designed_voices` | List stored designed and cloned voices with origin, clone provenance, lifecycle state, and usage audit. | — | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_clone_voice` | Clone a voice from WAV samples behind the clone consent gate (provider-verified consent audio; samples discarded unless retained encrypted for re-cloning). | **name***, **sourceAudioBase64***, **consentAudioBase64***, **sampleOwnership***, **consentAttested***, donorConsentAttested, retainSamples, retentionDays, donorRetentionConsentAttested | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_reclone_voice` | Re-clone a cloned voice from its retained encrypted samples (consent re-checked; retention expiry preserved). | **voiceId***, name, consentAudioBase64 | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_erase_voice_samples` | Destroy a cloned voice's retained encrypted samples without touching the voice. | **voiceId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_designed_voices` | List stored designed and cloned voices with origin, clone provenance, sample-retention state, lifecycle state, and usage audit. | — | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_revoke_designed_voice_consent` | Revoke a designed voice's consent attestation (immediately unspeakable). | **voiceId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_delete_designed_voice` | Delete a designed voice provider-side with an honest local tombstone; optional full erasure. | **voiceId***, erase | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_rename_designed_voice` | Rename a designed voice profile locally (provider name is immutable). | **voiceId***, **name*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
@@ -248,7 +250,7 @@ Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mu
 
 - **read** (77 tools): returns data, no side effects. Results pass through the framing serializer.
 - **exfil** (13 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_poll`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`.
-- **mutate** (71 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
+- **mutate** (73 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
 
 An unclassified tool is refused fail-closed. The contract test asserts every advertised tool is classified, so adding a tool without a tier fails CI instead of silently bypassing the gate.
 

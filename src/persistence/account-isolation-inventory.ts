@@ -349,4 +349,14 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     proof: 'partial',
     negativeTest: null,
   },
+  {
+    id: 'voice-samples',
+    category: 'store',
+    ownerPaths: ['src/ai/voice-sample-store.ts'],
+    scopeKey: 'Retained voice-clone samples are encrypted per owner scope; AES-GCM additional data binds owner, voice id, and sample kind.',
+    migrationRisk: 'high',
+    migrationNote: 'Biometric samples: multiplexing needs per-account store directories and key custody, with retention consent bound to the owning account; ciphertext must never replay across owners.',
+    proof: 'partial',
+    negativeTest: null,
+  },
 ];

@@ -172,7 +172,9 @@ export interface TtsProvider {
    * voice from samples (Google). Requires the clone consent
    * attestation and validated samples; returns the durable record
    * (clone consent statement + hash-only provenance) for the caller
-   * to persist with the voice profile. Raw samples are never retained.
+   * to persist with the voice profile. Raw samples are discarded by
+   * the provider call; opt-in encrypted retention for re-cloning is
+   * layered on by the lifecycle (#258 slice 14), never by providers.
    */
   cloneVoiceFromSamples?(name: string, samples: CloneVoiceSamples, consent: CloneConsentAttestation): Promise<DesignedVoiceRecord>;
   /** Why cloning refuses, when the implementation has no cloning contract. */

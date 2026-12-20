@@ -49,7 +49,12 @@ export type DesignedVoiceErrorCode =
   | 'clone_consent_missing'
   | 'sample_invalid'
   | 'sample_too_large'
-  | 'clone_unsupported';
+  | 'clone_unsupported'
+  | 'retention_consent_missing'
+  | 'samples_not_retained'
+  | 'samples_expired'
+  | 'samples_corrupt'
+  | 'sample_store_unavailable';
 
 export class DesignedVoiceError extends Error {
   readonly code: DesignedVoiceErrorCode;
@@ -93,14 +98,18 @@ function isDesignedVoiceUsage(value: unknown): boolean {
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 
 /**
- * #258 slice 13: clone provenance validation. Samples are never
- * retained, so a record claiming retention is invalid — there is no
- * encrypted sample store to retain them in, and the record must not
- * pretend otherwise. A donor clone must carry the donor-consent flag.
+ * #258 slice 13: clone provenance validation. A donor clone must carry
+ * the donor-consent flag. #258 slice 14: retention is a distinct
+ * consent — a record claiming retained samples must carry the
+ * retention attestation (plus the donor retention attestation for
+ * donor clones) and a bounded expiry after the retention stamp, and a
+ * non-retained record must not carry retention fields. Anything else
+ * is invalid fail-closed, so the record can never overstate what the
+ * encrypted store holds.
  */
 function isClonedVoiceProvenance(value: unknown): value is ClonedVoiceProvenance {
   if (!isRecord(value)) return false;
-  if (!Object.keys(value).every((key) => ['sampleOwnership', 'donorConsentAttested', 'sourceAudioSha256', 'consentAudioSha256', 'sourceAudioBytes', 'consentAudioBytes', 'sampleFormat', 'uploadedBy', 'uploadedAt', 'consentVerifiedByProvider', 'samplesRetained'].includes(key))) return false;
+  if (!Object.keys(value).every((key) => ['sampleOwnership', 'donorConsentAttested', 'sourceAudioSha256', 'consentAudioSha256', 'sourceAudioBytes', 'consentAudioBytes', 'sampleFormat', 'uploadedBy', 'uploadedAt', 'consentVerifiedByProvider', 'samplesRetained', 'retentionConsentAttested', 'donorRetentionConsentAttested', 'retainedAt', 'retentionExpiresAt'].includes(key))) return false;
   if (value.sampleOwnership !== 'own_voice' && value.sampleOwnership !== 'consented_donor') return false;
   if (value.sampleOwnership === 'consented_donor' && value.donorConsentAttested !== true) return false;
   if (value.donorConsentAttested !== undefined && value.donorConsentAttested !== true) return false;
@@ -111,7 +120,19 @@ function isClonedVoiceProvenance(value: unknown): value is ClonedVoiceProvenance
   if (value.sampleFormat !== 'wav-pcm16-mono-24khz') return false;
   if (value.uploadedBy !== 'owner' && value.uploadedBy !== 'mcp') return false;
   if (!isIsoTimestamp(value.uploadedAt)) return false;
-  return value.consentVerifiedByProvider === true && value.samplesRetained === false;
+  if (value.consentVerifiedByProvider !== true) return false;
+  if (value.samplesRetained === false) {
+    return value.retentionConsentAttested === undefined
+      && value.donorRetentionConsentAttested === undefined
+      && value.retainedAt === undefined
+      && value.retentionExpiresAt === undefined;
+  }
+  if (value.samplesRetained !== true) return false;
+  if (value.retentionConsentAttested !== true) return false;
+  if (value.sampleOwnership === 'consented_donor' && value.donorRetentionConsentAttested !== true) return false;
+  if (value.donorRetentionConsentAttested !== undefined && value.donorRetentionConsentAttested !== true) return false;
+  if (!isIsoTimestamp(value.retainedAt) || !isIsoTimestamp(value.retentionExpiresAt)) return false;
+  return Date.parse(value.retentionExpiresAt) > Date.parse(value.retainedAt);
 }
 
 export function isDesignedVoiceRecord(value: unknown): value is DesignedVoiceRecord {
@@ -256,9 +277,10 @@ export function assertDesignedVoiceConsent(
  * gates in front of that provider verification: an explicit
  * sample-ownership + consent attestation (distinct consent statement),
  * bounded sample validation, and hash-only provenance. Raw samples are
- * held in memory for the provider call and then discarded — the repo
- * has no encrypted-at-rest sample store, so retention is refused
- * structurally rather than improvised.
+ * held in memory for the provider call and then discarded unless the
+ * attestation separately consents to retention (#258 slice 14), in
+ * which case the encrypted sample store holds them under a bounded
+ * expiry so the voice can be re-cloned.
  */
 
 export interface CloneVoiceSamples {
@@ -271,6 +293,33 @@ export interface CloneConsentAttestation {
   createdBy: DesignedVoiceRecord['createdBy'];
   sampleOwnership: ClonedVoiceProvenance['sampleOwnership'];
   donorConsentAttested?: true;
+  /**
+   * #258 slice 14: opt-in retention of both samples in the encrypted
+   * sample store so the voice can be re-cloned later. Retention is a
+   * separate consent from cloning: the attestation above covers it
+   * only when this flag is set, and donor clones additionally require
+   * `donorRetentionConsentAttested`.
+   */
+  retainSamples?: true;
+  /** Retention window in days (1–365; default 30) when retaining. */
+  retentionDays?: number;
+  /** Present (true) only for retained donor clones: the donor consented to retention. */
+  donorRetentionConsentAttested?: true;
+}
+
+/** #258 slice 14: bounded sample-retention window. */
+export const CLONE_RETENTION_MIN_DAYS = 1;
+export const CLONE_RETENTION_MAX_DAYS = 365;
+export const CLONE_RETENTION_DEFAULT_DAYS = 30;
+
+/** Resolves the retention window for a retaining attestation. */
+export function resolveCloneRetentionDays(consent: CloneConsentAttestation): number {
+  return consent.retentionDays ?? CLONE_RETENTION_DEFAULT_DAYS;
+}
+
+/** Retention expiry stamp for samples retained at `now`. */
+export function cloneRetentionExpiresAt(consent: CloneConsentAttestation, now: Date = new Date()): string {
+  return new Date(now.getTime() + resolveCloneRetentionDays(consent) * 86_400_000).toISOString();
 }
 
 /** Clone creation gate: no attestation, no provider call. */
@@ -295,6 +344,25 @@ export function assertCloneConsent(
       'clone_consent_missing',
       'Cloning a donor\u2019s voice requires attesting that the donor consented to their voice being cloned; third-party samples without donor consent are refused.',
     );
+  }
+  // #258 slice 14: retaining biometric samples is its own consent. A
+  // donor who consented to cloning did not thereby consent to their
+  // recordings being kept, so retained donor clones need the donor's
+  // retention consent too; the window is bounded either way.
+  if (consent.retainSamples === true) {
+    if (consent.sampleOwnership === 'consented_donor' && consent.donorRetentionConsentAttested !== true) {
+      throw new DesignedVoiceError(
+        'retention_consent_missing',
+        'Retaining a donor\u2019s voice samples requires attesting that the donor consented to their recordings being kept for re-cloning; clone without retention or obtain the donor\u2019s retention consent.',
+      );
+    }
+    const days = consent.retentionDays;
+    if (days !== undefined && (!Number.isInteger(days) || days < CLONE_RETENTION_MIN_DAYS || days > CLONE_RETENTION_MAX_DAYS)) {
+      throw new DesignedVoiceError(
+        'retention_consent_missing',
+        `Sample retention must be bounded between ${CLONE_RETENTION_MIN_DAYS} and ${CLONE_RETENTION_MAX_DAYS} days; choose a retention window in that range.`,
+      );
+    }
   }
 }
 
@@ -417,6 +485,91 @@ export function buildClonedVoiceRecord(
       consentVerifiedByProvider: true,
       samplesRetained: false,
     },
+  };
+}
+
+/**
+ * #258 slice 14: stamps a cloned record as sample-retained after the
+ * encrypted store has taken both samples. The retention consent is
+ * re-checked here so a retained record can never be minted from an
+ * attestation that did not cover retention.
+ */
+export function withSampleRetention(
+  record: DesignedVoiceRecord,
+  consent: CloneConsentAttestation,
+  now: Date = new Date(),
+): DesignedVoiceRecord {
+  assertCloneConsent(consent);
+  if (!record.clone) {
+    throw new DesignedVoiceError('samples_not_retained', 'Only a voice cloned from samples can retain its samples.');
+  }
+  if (consent.retainSamples !== true) {
+    throw new DesignedVoiceError(
+      'retention_consent_missing',
+      'Retaining voice samples requires a retention consent attestation; this attestation covers cloning only.',
+    );
+  }
+  return {
+    ...record,
+    clone: {
+      ...record.clone,
+      samplesRetained: true,
+      retentionConsentAttested: true,
+      ...(consent.sampleOwnership === 'consented_donor' ? { donorRetentionConsentAttested: true as const } : {}),
+      retainedAt: now.toISOString(),
+      retentionExpiresAt: cloneRetentionExpiresAt(consent, now),
+    },
+  };
+}
+
+/**
+ * #258 slice 14: sample-erasure stamp. The ciphertext is destroyed by
+ * the store; the record drops every retention field so it stops
+ * claiming samples it no longer holds. Hash provenance stays — it is
+ * the audit trail of the clone creation, not the samples.
+ */
+export function markDesignedVoiceSamplesErased(record: DesignedVoiceRecord): DesignedVoiceRecord {
+  if (!record.clone) return record;
+  const { retentionConsentAttested: _retention, donorRetentionConsentAttested: _donorRetention, retainedAt: _retainedAt, retentionExpiresAt: _expiresAt, ...clone } = record.clone;
+  return { ...record, clone: { ...clone, samplesRetained: false } };
+}
+
+/**
+ * #258 slice 14: rebuilds the clone attestation from a retained
+ * record for re-cloning. The original consent (including retention
+ * consent) is what authorizes the re-clone; legacy records without
+ * retention consent refuse typed instead of inventing consent.
+ */
+export function cloneConsentFromRecord(
+  record: DesignedVoiceRecord,
+  by: DesignedVoiceRecord['createdBy'],
+): CloneConsentAttestation {
+  const clone = record.clone;
+  if (!clone) {
+    throw new DesignedVoiceError('samples_not_retained', 'Only a voice cloned from samples can be re-cloned.');
+  }
+  if (!isDesignedVoiceRecord(record)) {
+    throw new DesignedVoiceError('clone_consent_missing', 'The cloned-voice record is missing its consent attestation; re-cloning is refused.');
+  }
+  if (!clone.samplesRetained) {
+    throw new DesignedVoiceError(
+      'samples_not_retained',
+      'This voice was cloned without retaining its samples, so it cannot be re-cloned. Clone it again from fresh samples (with retention consent if re-cloning should stay possible).',
+    );
+  }
+  const retainedAt = clone.retainedAt ? Date.parse(clone.retainedAt) : Number.NaN;
+  const expiresAt = clone.retentionExpiresAt ? Date.parse(clone.retentionExpiresAt) : Number.NaN;
+  const retentionDays = Number.isFinite(retainedAt) && Number.isFinite(expiresAt)
+    ? Math.max(CLONE_RETENTION_MIN_DAYS, Math.round((expiresAt - retainedAt) / 86_400_000))
+    : CLONE_RETENTION_DEFAULT_DAYS;
+  return {
+    attested: true,
+    createdBy: by,
+    sampleOwnership: clone.sampleOwnership,
+    ...(clone.sampleOwnership === 'consented_donor' ? { donorConsentAttested: true as const } : {}),
+    retainSamples: true,
+    retentionDays: Math.min(CLONE_RETENTION_MAX_DAYS, retentionDays),
+    ...(clone.sampleOwnership === 'consented_donor' ? { donorRetentionConsentAttested: true as const } : {}),
   };
 }
 

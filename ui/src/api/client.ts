@@ -11,13 +11,25 @@ function isDesignedVoiceRecord(value: unknown): value is DesignedVoiceRecord {
   if (!record(consent) || consent.attested !== true || typeof consent.attestedAt !== 'string' || Number.isNaN(Date.parse(consent.attestedAt))) return false;
   // #258 slice 13: clone provenance and the clone consent statement
   // must agree; a cloned voice under the design statement is invalid.
+  // #258 slice 14: retained samples require the retention consent
+  // fields (plus donor retention consent for donor clones) and a
+  // bounded expiry; non-retained records carry no retention fields.
   if (value.clone !== undefined) {
     const clone = value.clone;
-    return consent.statement === 'voice-clone-consent-v1' && record(clone)
-      && (clone.sampleOwnership === 'own_voice' || clone.sampleOwnership === 'consented_donor')
-      && typeof clone.sourceAudioSha256 === 'string' && /^[0-9a-f]{64}$/.test(clone.sourceAudioSha256)
-      && typeof clone.consentAudioSha256 === 'string' && /^[0-9a-f]{64}$/.test(clone.consentAudioSha256)
-      && clone.samplesRetained === false && clone.consentVerifiedByProvider === true;
+    if (consent.statement !== 'voice-clone-consent-v1' || !record(clone)) return false;
+    if (clone.sampleOwnership !== 'own_voice' && clone.sampleOwnership !== 'consented_donor') return false;
+    if (typeof clone.sourceAudioSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(clone.sourceAudioSha256)) return false;
+    if (typeof clone.consentAudioSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(clone.consentAudioSha256)) return false;
+    if (clone.consentVerifiedByProvider !== true) return false;
+    if (clone.samplesRetained === false) {
+      return clone.retentionConsentAttested === undefined && clone.donorRetentionConsentAttested === undefined
+        && clone.retainedAt === undefined && clone.retentionExpiresAt === undefined;
+    }
+    return clone.samplesRetained === true && clone.retentionConsentAttested === true
+      && (clone.sampleOwnership !== 'consented_donor' || clone.donorRetentionConsentAttested === true)
+      && typeof clone.retainedAt === 'string' && !Number.isNaN(Date.parse(clone.retainedAt))
+      && typeof clone.retentionExpiresAt === 'string' && !Number.isNaN(Date.parse(clone.retentionExpiresAt))
+      && Date.parse(clone.retentionExpiresAt) > Date.parse(clone.retainedAt);
   }
   return consent.statement === 'synthetic-voice-design-v1';
 }
@@ -866,14 +878,62 @@ export const api = {
   },
 
   /** #258 slice 13: clone a voice from samples behind the clone consent gate. */
-  async cloneVoice(name: string, sourceAudioBase64: string, consentAudioBase64: string, sampleOwnership: 'own_voice' | 'consented_donor', consentAttested: boolean, donorConsentAttested: boolean): Promise<{voiceId:string;designed:DesignedVoiceRecord}> {
+  async cloneVoice(name: string, sourceAudioBase64: string, consentAudioBase64: string, sampleOwnership: 'own_voice' | 'consented_donor', consentAttested: boolean, donorConsentAttested: boolean, retention?: { retainSamples: boolean; retentionDays: number; donorRetentionConsentAttested: boolean }): Promise<{voiceId:string;designed:DesignedVoiceRecord;retention?:string;retentionExpiresAt?:string}> {
     const res = await fetch(BASE_URL + '/persona/voice-clone', {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name,sourceAudioBase64,consentAudioBase64,sampleOwnership,consentAttested,donorConsentAttested})
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name,sourceAudioBase64,consentAudioBase64,sampleOwnership,consentAttested,donorConsentAttested,...(retention ? {retainSamples:retention.retainSamples,retentionDays:retention.retentionDays,donorRetentionConsentAttested:retention.donorRetentionConsentAttested} : {})})
     });
     const body:unknown = await res.json().catch(()=>null);
     if (!res.ok) throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Voice cloning could not be confirmed',res.status);
     if (!record(body) || typeof body.voiceId !== 'string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(body.voiceId) || !isDesignedVoiceRecord(body.designed) || body.designed.providerVoiceId !== body.voiceId || !body.designed.clone) throw new ApiError('Voice cloning returned an invalid cloned-voice record');
-    return {voiceId:body.voiceId,designed:body.designed};
+    return {voiceId:body.voiceId,designed:body.designed,...(typeof body.retention === 'string' ? {retention:body.retention} : {}),...(typeof body.retentionExpiresAt === 'string' ? {retentionExpiresAt:body.retentionExpiresAt} : {})};
+  },
+
+  /** #258 slice 14: re-clone from retained samples; returns the refreshed persona. */
+  async recloneVoice(voiceId: string, consentAudioBase64?: string): Promise<{profiles: VoiceProfile[]; outcome: Record<string, unknown>}> {
+    const res = await fetch(BASE_URL + '/persona/voice-design/' + encodeURIComponent(voiceId) + '/reclone', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(consentAudioBase64 ? {consentAudioBase64} : {})
+    });
+    const body:unknown = await res.json().catch(()=>null);
+    if (!res.ok) throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Voice re-cloning could not be confirmed',res.status);
+    if (!record(body) || !record(body.persona) || !Array.isArray(body.persona.voiceProfiles)) throw new ApiError('Voice re-cloning returned an invalid persona');
+    const profiles: VoiceProfile[] = [];
+    for (const candidate of body.persona.voiceProfiles) {
+      if (!record(candidate) || typeof candidate.id !== 'string' || typeof candidate.name !== 'string'
+        || typeof candidate.voice !== 'string' || typeof candidate.style !== 'string' || typeof candidate.enabled !== 'boolean'
+        || (candidate.model !== 'gemini-3.8-flash-tts' && candidate.model !== 'gemini-3.8-flash-lite-tts')
+        || (candidate.designed !== undefined && !isDesignedVoiceRecord(candidate.designed))) {
+        throw new ApiError('Voice re-cloning returned an invalid voice profile');
+      }
+      profiles.push({
+        id: candidate.id, name: candidate.name, voice: candidate.voice, model: candidate.model,
+        style: candidate.style, enabled: candidate.enabled,
+        ...(candidate.designed !== undefined ? { designed: candidate.designed } : {}),
+      });
+    }
+    return { profiles, outcome: body };
+  },
+
+  /** #258 slice 14: destroy retained samples only; returns the refreshed persona. */
+  async eraseVoiceSamples(voiceId: string): Promise<{profiles: VoiceProfile[]; outcome: Record<string, unknown>}> {
+    const res = await fetch(BASE_URL + '/persona/voice-design/' + encodeURIComponent(voiceId) + '/samples', { method:'DELETE' });
+    const body:unknown = await res.json().catch(()=>null);
+    if (!res.ok) throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Could not erase the retained voice samples',res.status);
+    if (!record(body) || !record(body.persona) || !Array.isArray(body.persona.voiceProfiles)) throw new ApiError('Sample erasure returned an invalid persona');
+    const profiles: VoiceProfile[] = [];
+    for (const candidate of body.persona.voiceProfiles) {
+      if (!record(candidate) || typeof candidate.id !== 'string' || typeof candidate.name !== 'string'
+        || typeof candidate.voice !== 'string' || typeof candidate.style !== 'string' || typeof candidate.enabled !== 'boolean'
+        || (candidate.model !== 'gemini-3.8-flash-tts' && candidate.model !== 'gemini-3.8-flash-lite-tts')
+        || (candidate.designed !== undefined && !isDesignedVoiceRecord(candidate.designed))) {
+        throw new ApiError('Sample erasure returned an invalid voice profile');
+      }
+      profiles.push({
+        id: candidate.id, name: candidate.name, voice: candidate.voice, model: candidate.model,
+        style: candidate.style, enabled: candidate.enabled,
+        ...(candidate.designed !== undefined ? { designed: candidate.designed } : {}),
+      });
+    }
+    return { profiles, outcome: body };
   },
 
   /** #258 slice 10: lifecycle mutations return the refreshed persona. */

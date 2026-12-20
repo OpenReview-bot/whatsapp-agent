@@ -1,6 +1,7 @@
 import { createLlmProvider, resolveGeminiProviderConfig, resolveLlmProviderConfig } from './ai/provider-config';
 import { createHostDraftProvider, probeVertexDraftToken } from './ai/providers/vertex-draft-host';
 import { resolveTtsSelection } from './ai/providers/speech';
+import { resolveVoiceSampleStoreKey } from './ai/voice-sample-store';
 import type { GoogleTokenFetch } from './ai/providers/google-access-token';
 import { resolveRetentionPolicy } from './persistence/retention-policy';
 import { formatMessagingLimit, metaNextActionText, type MetaPhoneHealth } from './transport/meta-error';
@@ -305,6 +306,17 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
       } catch (err) {
         add({ id: 'speech-tts', section: 'live', level: 'fail', label: 'TTS provider configuration is invalid', detail: printable(err instanceof Error ? err.message : String(err)) });
       }
+      // #258 slice 14: encrypted voice-sample retention needs its own
+      // key. A configured key passes (presence only); a malformed key
+      // warns because retention will refuse; no key passes with the
+      // honest state that cloning works without retention.
+      const sampleKeyRaw = probes.env.WA_VOICE_SAMPLE_KEY?.trim();
+      const sampleKeyValid = resolveVoiceSampleStoreKey(probes.env) !== undefined;
+      add(sampleKeyValid
+        ? { id: 'voice-sample-store', section: 'live', level: 'pass', label: 'Encrypted voice-sample retention available (AES-256-GCM store key configured)', detail: 'Retained cloning samples are encrypted at rest under a bounded expiry and can re-create their voice; revoking consent, deleting the voice, or erasing samples destroys them.' }
+        : sampleKeyRaw
+          ? { id: 'voice-sample-store', section: 'live', level: 'warn', label: 'WA_VOICE_SAMPLE_KEY is set but is not a base64 or hex 32-byte key', detail: 'Voice-sample retention refuses until the key is fixed; cloning without retention still works.' }
+          : { id: 'voice-sample-store', section: 'live', level: 'pass', label: 'Voice-sample retention unavailable (no WA_VOICE_SAMPLE_KEY)', detail: 'Cloning works without retention: samples are discarded after creation. Set WA_VOICE_SAMPLE_KEY to a base64 or hex 32-byte key to enable encrypted retention and re-cloning.' });
       // #258 slice 4: the draft slot is derived from the selected provider's
       // draftGeneration capability; an unavailable slot warns with its reason.
       // Slice 6: an explicitly configured Vertex REST mount is reported with

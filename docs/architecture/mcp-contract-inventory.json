@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 149,
-      "toolListJsonBytes": 75516,
+      "count": 151,
+      "toolListJsonBytes": 77892,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -52,6 +52,7 @@
         "whatsapp_delete_webhook",
         "whatsapp_design_voice_ai",
         "whatsapp_disconnect_whatsapp",
+        "whatsapp_erase_voice_samples",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_get_ai_traffic",
@@ -116,6 +117,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_reclone_voice",
         "whatsapp_recompute_predictive_scores",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
@@ -168,7 +170,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 73,
-      "toolListJsonBytes": 32310,
+      "toolListJsonBytes": 32368,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -268,8 +270,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 150,
-      "toolListJsonBytes": 76320,
+      "count": 152,
+      "toolListJsonBytes": 78696,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -313,6 +315,7 @@
         "whatsapp_delete_webhook",
         "whatsapp_design_voice_ai",
         "whatsapp_disconnect_whatsapp",
+        "whatsapp_erase_voice_samples",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_funnel_scatter_gather",
@@ -378,6 +381,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_reclone_voice",
         "whatsapp_recompute_predictive_scores",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
@@ -431,8 +435,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 150,
-      "toolListJsonBytes": 76320,
+      "count": 152,
+      "toolListJsonBytes": 78696,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -476,6 +480,7 @@
         "whatsapp_delete_webhook",
         "whatsapp_design_voice_ai",
         "whatsapp_disconnect_whatsapp",
+        "whatsapp_erase_voice_samples",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_funnel_scatter_gather",
@@ -541,6 +546,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_reclone_voice",
         "whatsapp_recompute_predictive_scores",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
@@ -592,8 +598,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 149,
-      "toolListJsonBytes": 75516,
+      "count": 151,
+      "toolListJsonBytes": 77892,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -637,6 +643,7 @@
         "whatsapp_delete_webhook",
         "whatsapp_design_voice_ai",
         "whatsapp_disconnect_whatsapp",
+        "whatsapp_erase_voice_samples",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_get_ai_traffic",
@@ -701,6 +708,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_reclone_voice",
         "whatsapp_recompute_predictive_scores",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
@@ -752,8 +760,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 149,
-      "toolListJsonBytes": 75516,
+      "count": 151,
+      "toolListJsonBytes": 77892,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -797,6 +805,7 @@
         "whatsapp_delete_webhook",
         "whatsapp_design_voice_ai",
         "whatsapp_disconnect_whatsapp",
+        "whatsapp_erase_voice_samples",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_get_ai_traffic",
@@ -861,6 +870,7 @@
         "whatsapp_plan_retrieval",
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
+        "whatsapp_reclone_voice",
         "whatsapp_recompute_predictive_scores",
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
@@ -1547,6 +1557,8 @@
       "source": {
         "path": "src/mcp/tools/settings.ts",
         "directContextReferences": [
+          "moderatorAgent",
+          "voiceSampleStore",
           "voiceSynthesizer"
         ],
         "explicitlyRequiredServices": [
@@ -1555,7 +1567,7 @@
       },
       "schema": {
         "name": "whatsapp_clone_voice",
-        "description": "Clone a voice from audio samples via the configured voice synthesizer (Google Voices replication). Requires a clone consent attestation: the samples are the uploader’s own voice, or a donor voice used with that donor’s consent (donorConsentAttested). Both recordings must be the same adult speaker — a reference sample (10-120s) and a consent recording (3-60s) of the speaker reading the provider consent statement — as WAV 16-bit PCM mono 24 kHz, base64-encoded. The provider verifies the consent recording before creating the voice. Raw samples are never retained; the returned record carries hash-only provenance and the voice-clone-consent-v1 statement. Cloned voices share the designed-voice lifecycle (revoke/delete/erasure).",
+        "description": "Clone a voice from audio samples via the configured voice synthesizer (Google Voices replication). Requires a clone consent attestation: the samples are the uploader’s own voice, or a donor voice used with that donor’s consent (donorConsentAttested). Both recordings must be the same adult speaker — a reference sample (10-120s) and a consent recording (3-60s) of the speaker reading the provider consent statement — as WAV 16-bit PCM mono 24 kHz, base64-encoded. The provider verifies the consent recording before creating the voice. Samples are discarded unless retainSamples is true, which keeps both recordings in the encrypted sample store (AES-256-GCM, retentionDays 1-365, default 30) so the voice can be re-cloned; retained donor clones additionally require donorRetentionConsentAttested. The returned record carries hash provenance, the retention state, and the voice-clone-consent-v1 statement. Cloned voices share the designed-voice lifecycle (revoke/delete/erasure destroy retained samples).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1586,6 +1598,18 @@
             "donorConsentAttested": {
               "type": "boolean",
               "description": "Must be true for consented_donor clones: the donor consented to their voice being cloned"
+            },
+            "retainSamples": {
+              "type": "boolean",
+              "description": "Retain both samples encrypted for later re-cloning (default: false, samples discarded)"
+            },
+            "retentionDays": {
+              "type": "number",
+              "description": "Retention window in days, 1-365 (default: 30); only with retainSamples"
+            },
+            "donorRetentionConsentAttested": {
+              "type": "boolean",
+              "description": "Must be true for retained consented_donor clones: the donor consented to their recordings being retained for re-cloning"
             }
           },
           "required": [
@@ -2627,13 +2651,14 @@
         "path": "src/mcp/tools/settings.ts",
         "directContextReferences": [
           "moderatorAgent",
+          "voiceSampleStore",
           "voiceSynthesizer"
         ],
         "explicitlyRequiredServices": []
       },
       "schema": {
         "name": "whatsapp_delete_designed_voice",
-        "description": "Delete a stored designed voice: provider-side where the provider has a deletion contract (Google), with an honest local tombstone either way — the voice stops speaking immediately. With erase=true the local profile is removed entirely once provider deletion is confirmed; until then erasure stays visibly pending and retryable.",
+        "description": "Delete a stored designed voice: provider-side where the provider has a deletion contract (Google), with an honest local tombstone either way — the voice stops speaking immediately and retained voice samples are destroyed. With erase=true the local profile is removed entirely once provider deletion is confirmed; until then erasure stays visibly pending and retryable (local samples are still destroyed immediately).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2888,6 +2913,46 @@
               "description": "Whether to clear saved session credentials (default: false)"
             }
           }
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_erase_voice_samples",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "moderatorAgent",
+          "voiceSampleStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_erase_voice_samples",
+        "description": "Destroy the retained encrypted samples of a cloned voice without touching the voice itself: the provider voice keeps speaking, re-cloning stops being possible, and the record drops its retention claim. Revoking consent or deleting the voice destroys retained samples too.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "voiceId": {
+              "type": "string",
+              "description": "Cloned voice id (voice_…)"
+            }
+          },
+          "required": [
+            "voiceId"
+          ]
         },
         "annotations": {
           "readOnlyHint": false,
@@ -4681,7 +4746,7 @@
       },
       "schema": {
         "name": "whatsapp_list_designed_voices",
-        "description": "List stored designed and cloned voices with origin (designed|cloned), clone sample provenance (hashes only; samples are never retained), lifecycle state (active, consent_revoked, deleted, provider_delete_failed), provider deletion outcome, and usage audit (synthesis count, last used).",
+        "description": "List stored designed and cloned voices with origin (designed|cloned), clone sample provenance (hashes; retained samples stay encrypted and are never returned), sample retention state and expiry, lifecycle state (active, consent_revoked, deleted, provider_delete_failed), provider deletion outcome, and usage audit (synthesis count, last used).",
         "inputSchema": {
           "type": "object",
           "properties": {}
@@ -5591,6 +5656,54 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_reclone_voice",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "moderatorAgent",
+          "voiceSampleStore",
+          "voiceSynthesizer"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_reclone_voice",
+        "description": "Re-clone a stored cloned voice from its retained encrypted samples (provider re-creation after a provider-side deletion, or a refresh with a new consent recording via consentAudioBase64). Consent is re-checked from the durable record: voices cloned without retention, revoked voices, and deleted voices refuse. The retention expiry is preserved. The replaced provider voice is deleted after the new one exists and its outcome is reported.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "voiceId": {
+              "type": "string",
+              "description": "Cloned voice id (voice_…)"
+            },
+            "name": {
+              "type": "string",
+              "description": "Optional new provider display name (1-120 chars; defaults to the profile name)"
+            },
+            "consentAudioBase64": {
+              "type": "string",
+              "description": "Optional fresh consent recording (base64 WAV, 3-60s) replacing the retained one"
+            }
+          },
+          "required": [
+            "voiceId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_recompute_predictive_scores",
       "source": {
         "path": "src/mcp/tools/chats-extended.ts",
@@ -6021,13 +6134,14 @@
       "source": {
         "path": "src/mcp/tools/settings.ts",
         "directContextReferences": [
-          "moderatorAgent"
+          "moderatorAgent",
+          "voiceSampleStore"
         ],
         "explicitlyRequiredServices": []
       },
       "schema": {
         "name": "whatsapp_revoke_designed_voice_consent",
-        "description": "Revoke the consent attestation of a stored designed voice. The voice becomes immediately unspeakable (fail-closed) and its profile is disabled; the provider-side voice still exists until deleted.",
+        "description": "Revoke the consent attestation of a stored designed voice. The voice becomes immediately unspeakable (fail-closed) and its profile is disabled; retained voice samples are destroyed with the revocation; the provider-side voice still exists until deleted.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -7921,6 +8035,7 @@
       "whatsapp_delete_webhook",
       "whatsapp_design_voice_ai",
       "whatsapp_disconnect_whatsapp",
+      "whatsapp_erase_voice_samples",
       "whatsapp_experience_recall",
       "whatsapp_experience_stats",
       "whatsapp_funnel_scatter_gather",
@@ -7986,6 +8101,7 @@
       "whatsapp_plan_retrieval",
       "whatsapp_preview_broadcast_audience",
       "whatsapp_query_sql_readonly",
+      "whatsapp_reclone_voice",
       "whatsapp_recompute_predictive_scores",
       "whatsapp_redrive_webhook_delivery",
       "whatsapp_reject_draft",
@@ -8059,6 +8175,7 @@
       "whatsapp_manage_memory",
       "whatsapp_memory_consolidate",
       "whatsapp_plan_catalog_feed",
+      "whatsapp_reclone_voice",
       "whatsapp_recompute_predictive_scores",
       "whatsapp_redrive_webhook_delivery",
       "whatsapp_reject_draft",

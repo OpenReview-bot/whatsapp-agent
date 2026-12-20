@@ -55,6 +55,7 @@ whose denial is exercised by a test.
 | data-subject-exports | export | proven | medium | ready |
 | transport-health | store | partial | low | blocked |
 | auxiliary-stores | store | partial | medium | blocked |
+| voice-samples | store | partial | high | blocked |
 
 ## Per-scope detail
 
@@ -252,6 +253,13 @@ whose denial is exercised by a test.
 - Owner: `src/domain/assistant-settings-store.ts`, `src/domain/call-log-store.ts`, `src/domain/experience-ledger.ts`, `src/domain/rsi-ledger.ts`, `src/domain/fable-patch-store.ts`, `src/domain/idempotency-receipts.ts`, `src/domain/webhook-archive.ts`, `src/domain/meta-template-lifecycle.ts`, `src/prompts/prompt-versions.ts`, `src/agent/quality-loop.ts`, `src/agent/task-switch-engine.ts`, `src/agent/tools.ts`, `src/ai/fast-decision/observation-store.ts`
 - Scope key today: Settings, call log, ledgers, receipts, archives, and prompt versions keyed by chat, brand, or singleton rows under the single account.
 - Migration risk: medium — Singleton settings and chat-keyed ledgers each need an account stamp or per-account instances; idempotency receipts must not dedupe across accounts.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### voice-samples
+
+- Owner: `src/ai/voice-sample-store.ts`
+- Scope key today: Retained voice-clone samples are encrypted per owner scope; AES-GCM additional data binds owner, voice id, and sample kind.
+- Migration risk: high — Biometric samples: multiplexing needs per-account store directories and key custody, with retention consent bound to the owning account; ciphertext must never replay across owners.
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ## How to extend

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { afterEach, expect, test } from 'bun:test';
 import { VoiceSynthesizer } from '../src/ai/voice-synthesizer';
+import { VoiceSampleStore } from '../src/ai/voice-sample-store';
+import { randomBytes } from 'node:crypto';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
@@ -385,6 +387,67 @@ test('voice cloning requires clone consent, validates samples, and discloses syn
   expect(erased.status).toBe(200);
   expect((await erased.json())).toMatchObject({state:'deleted',local:'erased',sampleErasure:'not_retained'});
   expect(deps.moderatorAgent.getPersona().voiceProfiles?.some((p)=>p.voice==='voice_cloned')).toBe(false);
+});
+
+test('voice-sample retention, re-clone, and sample erasure (#258 slice 14)', async () => {
+  const deps = createTestDeps();
+  const voiceCalls: string[] = [];
+  const createdIds = ['voice_retained', 'voice_recloned'];
+  let createCount = 0;
+  const synth = new VoiceSynthesizer({
+    streaming:false,
+    authProvider:async()=>({token:'fixture',project:'fixture'}),
+    transcode:async(input)=>input,
+    fetcher:async(url)=>{
+      if (url.includes(':delete')) { voiceCalls.push('delete'); return new Response(null,{status:200}); }
+      if (url.includes('/voices')) { voiceCalls.push('create'); return Response.json({id:createdIds[Math.min(createCount++,1)]}); }
+      return Response.json({candidates:[{content:{parts:[{inlineData:{data:Buffer.alloc(44).toString('base64')}}]}}]});
+    },
+  });
+  const valid = {name:'Mine',sourceAudioBase64:cloneWavBase64(30),consentAudioBase64:cloneWavBase64(10),sampleOwnership:'own_voice',consentAttested:true,retainSamples:true,retentionDays:30};
+  // Retention without a configured store refuses 503 before any provider call.
+  const noStoreApp = createApiServer({...deps,voiceSynthesizer:synth});
+  const refused = await noStoreApp.request('/api/persona/voice-clone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(valid)});
+  expect(refused.status).toBe(503);
+  expect((await refused.json()).code).toBe('sample_store_unavailable');
+  expect(voiceCalls).toHaveLength(0);
+  // Donor retention without donor retention consent refuses 400.
+  const store = new VoiceSampleStore({key:randomBytes(32)});
+  const app = createApiServer({...deps,voiceSynthesizer:synth,voiceSampleStore:store});
+  const clone = (body: unknown) => app.request('/api/persona/voice-clone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const donorRefused = await clone({...valid,sampleOwnership:'consented_donor',donorConsentAttested:true});
+  expect(donorRefused.status).toBe(400);
+  expect((await donorRefused.json()).code).toBe('RETENTION_CONSENT_REQUIRED');
+  expect(voiceCalls).toHaveLength(0);
+  // Retained clone: 201 with retention state stamped on the record.
+  const created = await clone(valid);
+  expect(created.status).toBe(201);
+  const createdBody = await created.json();
+  expect(createdBody.retention).toBe('retained');
+  expect(createdBody.designed.clone.samplesRetained).toBe(true);
+  expect(createdBody.designed.clone.retentionExpiresAt).toBe(createdBody.retentionExpiresAt);
+  const profile = {id:'c1',name:'Mine',voice:'voice_retained',model:'gemini-3.8-flash-tts',style:'natural',enabled:true,designed:createdBody.designed};
+  const put = await app.request('/api/persona',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({persona:{voiceProfiles:[profile]}})});
+  expect(put.status).toBe(200);
+  // List surface names the retention state.
+  const listed = await app.request('/api/persona/voice-design');
+  expect((await listed.json()).voices).toEqual([expect.objectContaining({voiceId:'voice_retained',sampleRetention:expect.objectContaining({retained:true})})]);
+  // Re-clone from retained samples: new provider voice, old one deleted.
+  const recloned = await app.request('/api/persona/voice-design/voice_retained/reclone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});
+  expect(recloned.status).toBe(200);
+  const reclonedBody = await recloned.json();
+  expect(reclonedBody).toMatchObject({voiceId:'voice_recloned',previousVoiceId:'voice_retained',oldProviderDelete:'deleted'});
+  expect(deps.moderatorAgent.getPersona().voiceProfiles?.[0]?.voice).toBe('voice_recloned');
+  expect(voiceCalls).toEqual(['create','create','delete']);
+  // Erase samples only: voice survives, retention claim drops.
+  const erased = await app.request('/api/persona/voice-design/voice_recloned/samples',{method:'DELETE'});
+  expect(erased.status).toBe(200);
+  expect((await erased.json())).toMatchObject({sampleErasure:'erased'});
+  expect(deps.moderatorAgent.getPersona().voiceProfiles?.[0]?.designed?.clone?.samplesRetained).toBe(false);
+  // Re-clone now refuses: samples are gone.
+  const refusedReclone = await app.request('/api/persona/voice-design/voice_recloned/reclone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});
+  expect(refusedReclone.status).toBe(400);
+  expect((await refusedReclone.json()).code).toBe('samples_not_retained');
 });
 
 test('AI voiceprint generates a preset and prompt without creating a cloud voice or activating it', async () => {

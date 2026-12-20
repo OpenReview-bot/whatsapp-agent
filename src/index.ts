@@ -40,6 +40,7 @@ import { AiUsageLedger } from './ai/usage-ledger';
 import { selectVoiceProfile } from './ai/voice-synthesizer';
 import { createTranscriptionProvider, createTtsProviderFromEnv } from './ai/providers/speech';
 import { withDesignedVoiceUsageAudit } from './ai/designed-voice-lifecycle';
+import { createVoiceSampleStoreFromEnv } from './ai/voice-sample-store';
 import { createHostDraftProvider } from './ai/providers/vertex-draft-host';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
@@ -211,6 +212,10 @@ export async function createFableWhatsAppAgent(options: {
   const voiceSynthesizer = rawVoiceSynthesizer
     ? withDesignedVoiceUsageAudit(rawVoiceSynthesizer, { recordDesignedVoiceUse: (id) => moderatorAgentHolder.agent?.recordDesignedVoiceUse(id) })
     : undefined;
+  // #258 slice 14: encrypted voice-sample store for opt-in retention
+  // and re-cloning. Without WA_VOICE_SAMPLE_KEY it stays unavailable
+  // and retention refuses typed; cloning itself is unaffected.
+  const voiceSampleStore = createVoiceSampleStoreFromEnv(process.env, dataDir);
   const transcriptionSlot = createTranscriptionProvider(llmProvider);
   logEvent('info', 'speech_slots_selected', { transcription: transcriptionSlot.id, transcriptionAvailable: transcriptionSlot.available, tts: voiceSynthesizer?.id ?? 'disabled', ttsAvailable: voiceSynthesizer?.available ?? false });
   // #258 slice 4: the objective-draft slot follows the provider selection —
@@ -2008,6 +2013,7 @@ export async function createFableWhatsAppAgent(options: {
     sse,
     audioTranscriber,
     voiceSynthesizer,
+    voiceSampleStore,
     voiceDesignPlanner: brief => planVoiceDesign(llmProvider,brief),
     fablePatchPlanner: (brief, current) => planFablePatch(llmProvider, brief, current),
     llmProvider: {
@@ -2042,7 +2048,7 @@ export async function createFableWhatsAppAgent(options: {
       // #258 slice 9: stored-voice support and the designed voices the
       // persona actually owns (consented records), so Settings can tell
       // "provider cannot serve them" apart from "none created yet".
-      tts: { available: voiceSynthesizer?.available ?? false, provider: voiceSynthesizer?.id ?? 'unavailable', streaming: voiceSynthesizer?.streamingSynthesis ?? false, storedVoices: voiceSynthesizer?.storedVoices ?? false, voiceCloning: voiceSynthesizer?.voiceCloning ?? false, designedVoices: (moderatorAgent.getPersona().voiceProfiles ?? []).filter((profile) => profile.designed).length, clonedVoices: (moderatorAgent.getPersona().voiceProfiles ?? []).filter((profile) => profile.designed?.clone).length, designedVoiceLifecycle: (() => { const states = { active: 0, consentRevoked: 0, deleted: 0, providerDeleteFailed: 0 }; for (const profile of moderatorAgent.getPersona().voiceProfiles ?? []) { if (!profile.designed) continue; const state = profile.designed.lifecycle?.state ?? 'active'; if (state === 'active') states.active++; else if (state === 'consent_revoked') states.consentRevoked++; else if (state === 'deleted') states.deleted++; else states.providerDeleteFailed++; } return states; })() },
+      tts: { available: voiceSynthesizer?.available ?? false, provider: voiceSynthesizer?.id ?? 'unavailable', streaming: voiceSynthesizer?.streamingSynthesis ?? false, storedVoices: voiceSynthesizer?.storedVoices ?? false, voiceCloning: voiceSynthesizer?.voiceCloning ?? false, designedVoices: (moderatorAgent.getPersona().voiceProfiles ?? []).filter((profile) => profile.designed).length, clonedVoices: (moderatorAgent.getPersona().voiceProfiles ?? []).filter((profile) => profile.designed?.clone).length, designedVoiceLifecycle: (() => { const states = { active: 0, consentRevoked: 0, deleted: 0, providerDeleteFailed: 0 }; for (const profile of moderatorAgent.getPersona().voiceProfiles ?? []) { if (!profile.designed) continue; const state = profile.designed.lifecycle?.state ?? 'active'; if (state === 'active') states.active++; else if (state === 'consent_revoked') states.consentRevoked++; else if (state === 'deleted') states.deleted++; else states.providerDeleteFailed++; } return states; })(), sampleRetention: (() => { const status = voiceSampleStore.status(moderatorAgent.getSettingsScope()); return { available: status.available, retained: status.retained, ...(status.nearestExpiry ? { nearestExpiry: status.nearestExpiry } : {}) }; })() },
     },
     funnelEngine,
     usageLedger: promptUsageLedger,

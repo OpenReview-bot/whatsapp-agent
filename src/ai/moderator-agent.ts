@@ -1,6 +1,6 @@
 import { consultCustomerGrounding, type CustomerGroundingStore } from '../domain/knowledge-grounding';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT, decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
-import { assertDesignedVoiceProfilesSavable, DesignedVoiceError, recordDesignedVoiceUse, revokeDesignedVoiceConsent, tombstoneDesignedVoice, type DesignedVoiceTombstoneOutcome } from '../domain/designed-voices';
+import { assertDesignedVoiceProfilesSavable, DesignedVoiceError, markDesignedVoiceSamplesErased, recordDesignedVoiceUse, revokeDesignedVoiceConsent, tombstoneDesignedVoice, type DesignedVoiceTombstoneOutcome } from '../domain/designed-voices';
 import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBlock, injectedRules, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
@@ -431,6 +431,32 @@ export class ModeratorAgent {
   renameDesignedVoiceProfile(providerVoiceId: string, name: string): VoiceProfile {
     const profile = this.requireDesignedVoiceProfile(providerVoiceId);
     return this.replaceVoiceProfile({ ...profile, name });
+  }
+
+  /** Settings scope (brand id or 'default'); also the voice-sample store owner scope. */
+  getSettingsScope(): string {
+    return this.brandId ?? 'default';
+  }
+
+  /**
+   * #258 slice 14: re-clone replacement — the profile keeps its name
+   * and settings but now speaks with the re-created provider voice
+   * under its fresh record (retention carried by the store re-key).
+   */
+  replaceDesignedVoiceRecord(previousVoiceId: string, record: DesignedVoiceRecord): VoiceProfile {
+    const profile = this.requireDesignedVoiceProfile(previousVoiceId);
+    return this.replaceVoiceProfile({ ...profile, voice: record.providerVoiceId, designed: record });
+  }
+
+  /**
+   * #258 slice 14: retained-sample erasure stamp. The store destroys
+   * the ciphertext; the record stops claiming retained samples. The
+   * voice itself stays usable.
+   */
+  markDesignedVoiceSamplesErased(providerVoiceId: string): VoiceProfile {
+    const profile = this.requireDesignedVoiceProfile(providerVoiceId);
+    if (!profile.designed.clone?.samplesRetained) return profile;
+    return this.replaceVoiceProfile({ ...profile, designed: markDesignedVoiceSamplesErased(profile.designed) });
   }
 
   /** Usage audit: one successful synthesis with this designed voice. */

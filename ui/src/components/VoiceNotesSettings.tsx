@@ -42,6 +42,12 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
   const [cloneOwnership,setCloneOwnership] = useState<'own_voice'|'consented_donor'>('own_voice');
   const [cloneConsent,setCloneConsent] = useState(false);
   const [donorConsent,setDonorConsent] = useState(false);
+  const [retainSamples,setRetainSamples] = useState(false);
+  const [retentionDays,setRetentionDays] = useState(30);
+  const [donorRetentionConsent,setDonorRetentionConsent] = useState(false);
+  const [samplePending,setSamplePending] = useState(false);
+  const [sampleError,setSampleError] = useState('');
+  const [sampleNotice,setSampleNotice] = useState('');
   const [sourceFile,setSourceFile] = useState<File|null>(null);
   const [consentFile,setConsentFile] = useState<File|null>(null);
   const mounted = useRef(false);
@@ -122,22 +128,46 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
       if (mounted.current) setLifecycleError(e instanceof Error ? e.message : tr('تعذر تنفيذ إجراء دورة الحياة','Lifecycle action failed'));
     } finally { onDesignBusy(false); if (mounted.current) setLifecyclePending(false); }
   };
-  // #258 slice 13: clone from samples. Files are read in the browser,
-  // sent once to the owner API, and never retained server-side — the
-  // returned record keeps hashes only.
-  const cloneReady = Boolean(selected?.name.trim() && sourceFile && consentFile && cloneConsent && (cloneOwnership==='own_voice' || donorConsent) && !clonePending);
+  // #258 slice 13: clone from samples. Files are read in the browser
+  // and sent once to the owner API. #258 slice 14: with retention
+  // consent both samples are kept encrypted server-side (bounded
+  // expiry) so the voice can be re-cloned; otherwise only hashes
+  // persist, exactly as slice 13.
+  const cloneReady = Boolean(selected?.name.trim() && sourceFile && consentFile && cloneConsent && (cloneOwnership==='own_voice' || donorConsent) && (!retainSamples || cloneOwnership==='own_voice' || donorRetentionConsent) && (!retainSamples || (Number.isInteger(retentionDays) && retentionDays>=1 && retentionDays<=365)) && !clonePending);
   const clone = async () => {
     if (!selected || !cloneReady || !sourceFile || !consentFile) return;
     invalidate(); onDesignBusy(true); setClonePending(true); setCloneError(''); setCloneNotice('');
     try {
-      const created = await api.cloneVoice(selected.name, await fileToBase64(sourceFile), await fileToBase64(consentFile), cloneOwnership, cloneConsent, donorConsent);
+      const created = await api.cloneVoice(selected.name, await fileToBase64(sourceFile), await fileToBase64(consentFile), cloneOwnership, cloneConsent, donorConsent, {retainSamples, retentionDays, donorRetentionConsentAttested: donorRetentionConsent});
       if (!mounted.current) return;
       onChange(profiles.map(profile=>profile.id===selected.id?{...profile,voice:created.voiceId,designed:created.designed}:profile));
-      setCloneConsent(false); setDonorConsent(false); setSourceFile(null); setConsentFile(null);
-      setCloneNotice(tr('تم استنساخ الصوت. جرّبه ثم احفظ الإعدادات لتفعيله. لم تُحفظ العيّنات الصوتية.','Voice cloned. Preview it, then save settings to activate it. The audio samples were not retained.'));
+      setCloneConsent(false); setDonorConsent(false); setDonorRetentionConsent(false); setSourceFile(null); setConsentFile(null);
+      setCloneNotice(created.retention==='retained'
+        ? tr('تم استنساخ الصوت وحفظ العيّنتين مشفّرتين لإعادة الاستنساخ حتى ','Voice cloned; both samples are retained encrypted for re-cloning until ')+(created.retentionExpiresAt?new Date(created.retentionExpiresAt).toLocaleDateString():'')+tr('. جرّبه ثم احفظ الإعدادات لتفعيله.',' Preview it, then save settings to activate it.')
+        : created.retention==='failed'
+          ? tr('تم استنساخ الصوت، لكن تعذّر حفظ العيّنات مشفّرة — لم تُحفظ أي عيّنة. جرّبه ثم احفظ الإعدادات لتفعيله.','Voice cloned, but the samples could not be retained encrypted — no samples were kept. Preview it, then save settings to activate it.')
+          : tr('تم استنساخ الصوت. جرّبه ثم احفظ الإعدادات لتفعيله. لم تُحفظ العيّنات الصوتية.','Voice cloned. Preview it, then save settings to activate it. The audio samples were not retained.'));
     } catch (e) {
       if (mounted.current) setCloneError(e instanceof Error ? e.message : tr('تعذر تأكيد استنساخ الصوت','Voice cloning could not be confirmed'));
     } finally { onDesignBusy(false); if (mounted.current) setClonePending(false); }
+  };
+  // #258 slice 14: retained-sample actions hit the server immediately
+  // (they change provider/store state), then adopt the refreshed persona.
+  const sampleAction = async (action: 'reclone' | 'erase-samples') => {
+    if (!selected?.designed || samplePending) return;
+    invalidate(); onDesignBusy(true); setSamplePending(true); setSampleError(''); setSampleNotice('');
+    try {
+      const result = action === 'reclone'
+        ? await api.recloneVoice(selected.designed.providerVoiceId)
+        : await api.eraseVoiceSamples(selected.designed.providerVoiceId);
+      if (!mounted.current) return;
+      onChange(result.profiles);
+      setSampleNotice(action === 'reclone'
+        ? tr('تمت إعادة استنساخ الصوت من العيّنات المحفوظة، وحُذف الصوت السابق لدى المزود.','The voice was re-cloned from the retained samples; the previous provider voice was deleted.')
+        : tr('تم تدمير العيّنات المحفوظة. الصوت نفسه ما زال يعمل، لكن إعادة الاستنساخ لم تعد ممكنة.','The retained samples were destroyed. The voice itself still works, but re-cloning is no longer possible.'));
+    } catch (e) {
+      if (mounted.current) setSampleError(e instanceof Error ? e.message : tr('تعذر تنفيذ إجراء العيّنات','Sample action failed'));
+    } finally { onDesignBusy(false); if (mounted.current) setSamplePending(false); }
   };
   const designedId = selected ? /^voice_[A-Za-z0-9_-]{1,154}$/.test(selected.voice) : false;
   const designedRecordMissing = Boolean(selected && designedId && selected.designed?.providerVoiceId!==selected.voice);
@@ -185,7 +215,16 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
         </select></label>
         {!presetVoice&&<label className="wa-ps-field"><span>{tr('معرّف صوت مخصص','Custom voice ID')}</span><input aria-label={tr('معرّف صوت مخصص','Custom voice ID')} dir="ltr" maxLength={160} value={selected.voice} onChange={event=>edit({voice:event.target.value})} placeholder="voice_…"/><small>{tr('أدخل معرّف الصوت من Google Cloud أو أنشئ صوتًا أدناه.','Enter a Google Cloud voice ID or create a voice below.')}</small></label>}
         {selected.designed&&selected.designed.providerVoiceId===selected.voice&&<p className="wa-ps-context-note">{selected.designed.clone?tr('صوت مستنسخ من عيّنات','Voice cloned from samples'):tr('صوت مصمم مخزّن','Stored designed voice')} · Google · {new Date(selected.designed.createdAt).toLocaleDateString()} · {tr('إقرار الموافقة مسجّل','consent attestation recorded')}</p>}
-        {selected.designed?.clone&&selected.designed.providerVoiceId===selected.voice&&<p className="wa-ps-context-note">{tr('مصدر العيّنات','Sample source')}: {selected.designed.clone.sampleOwnership==='own_voice'?tr('صوت المالك','owner voice'):tr('صوت مانح بموافقته','consented donor voice')} · {tr('العيّنات غير محفوظة (بصمات فقط)','samples not retained (hashes only)')} · {tr('موافقة المزود موثّقة','provider consent verified')} · {tr('الصوت الناتج اصطناعي ومُعلَّم كذلك','output audio is synthetic and labelled as such')}</p>}
+        {selected.designed?.clone&&selected.designed.providerVoiceId===selected.voice&&<p className="wa-ps-context-note">{tr('مصدر العيّنات','Sample source')}: {selected.designed.clone.sampleOwnership==='own_voice'?tr('صوت المالك','owner voice'):tr('صوت مانح بموافقته','consented donor voice')} · {selected.designed.clone.samplesRetained?tr('العيّنات محفوظة مشفّرة حتى ','samples retained encrypted until ')+(selected.designed.clone.retentionExpiresAt?new Date(selected.designed.clone.retentionExpiresAt).toLocaleDateString():''):tr('العيّنات غير محفوظة (بصمات فقط)','samples not retained (hashes only)')} · {tr('موافقة المزود موثّقة','provider consent verified')} · {tr('الصوت الناتج اصطناعي ومُعلَّم كذلك','output audio is synthetic and labelled as such')}</p>}
+        {selected.designed?.clone?.samplesRetained&&selected.designed.providerVoiceId===selected.voice&&!selected.designed.lifecycle&&<div className="wa-voice-design-actions">
+          <p className="wa-ps-context-note">{tr('العيّنات المحفوظة تتيح إعادة إنشاء هذا الصوت لدى المزود. سحب الموافقة أو حذف الصوت يدمّرها فورًا.','Retained samples let this voice be re-created at the provider. Revoking consent or deleting the voice destroys them immediately.')}</p>
+          <div className="wa-voice-design-actions">
+            <button type="button" className="wa-ps-button wa-ps-button-outline" disabled={samplePending} onClick={()=>void sampleAction('reclone')}>{tr('إعادة الاستنساخ من العيّنات','Re-clone from retained samples')}</button>
+            <button type="button" className="wa-ps-button wa-ps-button-outline" disabled={samplePending} onClick={()=>void sampleAction('erase-samples')}>{tr('تدمير العيّنات المحفوظة','Destroy retained samples')}</button>
+          </div>
+          {sampleError&&<p role="alert" className="wa-ps-error">{sampleError}</p>}
+          {sampleNotice&&<output className="wa-ps-context-note">{sampleNotice}</output>}
+        </div>}
         {selected.designed&&selected.designed.providerVoiceId===selected.voice&&<div className="wa-voice-design-actions">
           <p className="wa-ps-context-note">{tr('الحالة','State')}: {selected.designed.lifecycle ? selected.designed.lifecycle.state : 'active'} · {tr('مرات الاستخدام','Syntheses')}: {selected.designed.usage?.synthesisCount ?? 0}{selected.designed.usage?.lastUsedAt ? ` · ${tr('آخر استخدام','Last used')}: ${new Date(selected.designed.usage.lastUsedAt).toLocaleString()}` : ''}{selected.designed.lifecycle?.providerDeleteStatus ? ` · ${tr('حذف المزود','Provider deletion')}: ${selected.designed.lifecycle.providerDeleteStatus}` : ''}{selected.designed.lifecycle?.erasurePending ? ` · ${tr('المحو لدى المزود معلّق','Provider erasure pending')}` : ''}</p>
           <p className="wa-ps-context-note">{tr('إعادة التسمية تتم محليًا في ملف الصوت؛ اسم المزود لا يقبل التعديل. سحب الموافقة يوقف الصوت فورًا دون حذف المزود.','Rename applies to the workspace profile; the provider display name cannot be updated. Revoking consent stops the voice immediately without deleting it at the provider.')}</p>
@@ -212,11 +251,14 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
         </details>
         <details className="wa-voice-design">
           <summary>{tr('اختياري: استنساخ صوت من عيّنات صوتية','Optional: clone a voice from audio samples')}</summary>
-          <p className="wa-ps-context-note">{tr('يلزم تسجيلان لنفس المتحدث البالغ بصيغة WAV (16-bit PCM، أحادي، 24kHz): عيّنة مرجعية 10–120 ثانية، وتسجيل موافقة 3–60 ثانية يقرأ فيه المتحدث بيان الموافقة. يتحقق المزود من تسجيل الموافقة قبل إنشاء الصوت. لا تُحفظ العيّنات بعد الإنشاء — تُحفظ بصماتها فقط للتدقيق.','Two recordings of the same adult speaker are required, as WAV (16-bit PCM, mono, 24 kHz): a 10–120s reference sample and a 3–60s consent recording of the speaker reading the consent statement. The provider verifies the consent recording before creating the voice. Samples are not retained after creation — only their hashes are kept for audit.')}</p>
+          <p className="wa-ps-context-note">{tr('يلزم تسجيلان لنفس المتحدث البالغ بصيغة WAV (16-bit PCM، أحادي، 24kHz): عيّنة مرجعية 10–120 ثانية، وتسجيل موافقة 3–60 ثانية يقرأ فيه المتحدث بيان الموافقة. يتحقق المزود من تسجيل الموافقة قبل إنشاء الصوت. لا تُحفظ العيّنات بعد الإنشاء إلا إذا فعّلت الحفظ المشفّر أدناه — عندها تُحفظ مشفّرة حتى تاريخ انتهاء محدد لإتاحة إعادة الاستنساخ، وتُدمَّر عند سحب الموافقة أو حذف الصوت.','Two recordings of the same adult speaker are required, as WAV (16-bit PCM, mono, 24 kHz): a 10–120s reference sample and a 3–60s consent recording of the speaker reading the consent statement. The provider verifies the consent recording before creating the voice. Samples are discarded after creation unless you enable encrypted retention below — then they are kept encrypted until a bounded expiry so the voice can be re-cloned, and destroyed when consent is revoked or the voice is deleted.')}</p>
           <label className="wa-ps-field"><span>{tr('العيّنة المرجعية (WAV)','Reference sample (WAV)')}</span><input type="file" accept="audio/wav,.wav" aria-label={tr('العيّنة المرجعية','Reference sample')} onChange={event=>setSourceFile(event.target.files?.[0]??null)}/></label>
           <label className="wa-ps-field"><span>{tr('تسجيل الموافقة (WAV)','Consent recording (WAV)')}</span><input type="file" accept="audio/wav,.wav" aria-label={tr('تسجيل الموافقة','Consent recording')} onChange={event=>setConsentFile(event.target.files?.[0]??null)}/></label>
           <label className="wa-ps-field"><span>{tr('صاحب الصوت في العيّنات','Whose voice the samples carry')}</span><select value={cloneOwnership} onChange={event=>setCloneOwnership(event.target.value==='consented_donor'?'consented_donor':'own_voice')}><option value="own_voice">{tr('صوتي أنا','My own voice')}</option><option value="consented_donor">{tr('صوت مانح وافق على الاستنساخ','A donor who consented to cloning')}</option></select></label>
           {cloneOwnership==='consented_donor'&&<label className="wa-ps-switch-row" aria-label={tr('موافقة المانح على الاستنساخ','Donor consent to cloning')}><span><strong>{tr('موافقة المانح','Donor consent')}</strong><small>{tr('أؤكد أن صاحب الصوت وافق على استنساخ صوته واستخدامه هنا. بدون موافقته يُرفض الاستنساخ.','I attest the voice owner consented to their voice being cloned and used here. Without their consent, cloning is refused.')}</small></span><input type="checkbox" checked={donorConsent} onChange={event=>setDonorConsent(event.target.checked)}/></label>}
+          <label className="wa-ps-switch-row" aria-label={tr('حفظ العيّنات مشفّرة لإعادة الاستنساخ','Retain samples encrypted for re-cloning')}><span><strong>{tr('حفظ العيّنات مشفّرة','Retain samples encrypted')}</strong><small>{tr('اختياري: تُحفظ العيّنتان مشفّرتين (بيانات بيومترية) حتى تاريخ الانتهاء أدناه لإتاحة إعادة إنشاء الصوت. بدون هذا الخيار تُدمَّر العيّنات بعد الإنشاء.','Optional: both recordings are kept encrypted (biometric data) until the expiry below so the voice can be re-created. Without this, the samples are destroyed after creation.')}</small></span><input type="checkbox" checked={retainSamples} onChange={event=>setRetainSamples(event.target.checked)}/></label>
+          {retainSamples&&<label className="wa-ps-field"><span>{tr('مدة الحفظ (يوم، 1–365)','Retention days (1–365)')}</span><input type="number" min={1} max={365} step={1} value={retentionDays} onChange={event=>setRetentionDays(Number(event.target.value))}/></label>}
+          {retainSamples&&cloneOwnership==='consented_donor'&&<label className="wa-ps-switch-row" aria-label={tr('موافقة المانح على حفظ العيّنات','Donor consent to sample retention')}><span><strong>{tr('موافقة المانح على الحفظ','Donor retention consent')}</strong><small>{tr('أؤكد أن صاحب الصوت وافق على حفظ تسجيلاته مشفّرة لإعادة الاستنساخ حتى تاريخ الانتهاء. موافقة الاستنساخ وحدها لا تكفي للحفظ.','I attest the voice owner consented to their recordings being retained encrypted for re-cloning until the expiry. Consent to cloning alone does not cover retention.')}</small></span><input type="checkbox" checked={donorRetentionConsent} onChange={event=>setDonorRetentionConsent(event.target.checked)}/></label>}
           <label className="wa-ps-switch-row" aria-label={tr('إقرار الموافقة على استنساخ الصوت','Voice cloning consent attestation')}><span><strong>{tr('إقرار الموافقة على الاستنساخ','Cloning consent attestation')}</strong><small>{tr('أؤكد أن العيّنتين لنفس المتحدث البالغ، وأن تسجيل الموافقة يقرأ بيان الموافقة، وأن الصوت الناتج اصطناعي وسيُعلَّم كذلك.','I attest both recordings are the same adult speaker, the consent recording reads the consent statement, and the resulting voice is synthetic and will be labelled as such.')}</small></span><input type="checkbox" checked={cloneConsent} onChange={event=>setCloneConsent(event.target.checked)}/></label>
           <div className="wa-voice-design-actions">
             <button type="button" className="wa-ps-button wa-ps-button-outline" disabled={!cloneReady} onClick={()=>void clone()}>{clonePending?tr('جارٍ الاستنساخ','Cloning voice'):tr('استنساخ الصوت','Clone voice')}</button>

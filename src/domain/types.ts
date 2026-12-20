@@ -561,10 +561,12 @@ export interface DesignedVoiceRecord {
     attestedAt: string;
   };
   /**
-   * #258 slice 13: present only on voices cloned from samples. Raw
-   * samples are never retained at rest (the repo has no encrypted
-   * sample store, so retention is refused structurally); provenance is
-   * hashes and upload facts only, erased with the profile on erasure.
+   * #258 slice 13: present only on voices cloned from samples.
+   * Provenance is hashes and upload facts, erased with the profile on
+   * erasure. #258 slice 14: samples may be retained opt-in in the
+   * encrypted sample store (AES-256-GCM, bounded expiry) so the voice
+   * can be re-cloned; retention is consent-gated and the record says
+   * exactly whether samples are held.
    */
   clone?: ClonedVoiceProvenance;
   /**
@@ -601,7 +603,10 @@ export interface DesignedVoiceUsage {
  * #258 slice 13: provenance for a voice cloned from samples. The
  * provider verified a consent recording from the same speaker before
  * creating the voice; this record keeps the audit facts (who uploaded,
- * whose voice, sample hashes) without keeping the samples themselves.
+ * whose voice, sample hashes). #258 slice 14: with retention consent
+ * the samples themselves are held encrypted (never in this record) so
+ * the voice can be re-cloned; the retention fields below are present
+ * exactly when `samplesRetained` is true.
  */
 export interface ClonedVoiceProvenance {
   /** Whose voice was cloned: the uploader's own, or a consenting donor's. */
@@ -617,8 +622,20 @@ export interface ClonedVoiceProvenance {
   uploadedAt: string;
   /** The provider verified the consent recording matches the source speaker. */
   consentVerifiedByProvider: true;
-  /** Raw samples are discarded after the provider call; never stored. */
-  samplesRetained: false;
+  /**
+   * True only when the encrypted sample store holds both samples under
+   * a retention consent with a bounded expiry. False means the raw
+   * samples were discarded after the provider call (slice 13 behavior).
+   */
+  samplesRetained: boolean;
+  /** Present (true) only when retained: retention was consented to. */
+  retentionConsentAttested?: true;
+  /** Present (true) only for retained donor clones: the donor consented to retention. */
+  donorRetentionConsentAttested?: true;
+  /** When the samples entered the encrypted store. */
+  retainedAt?: string;
+  /** Retention expiry; after this the store purges the samples. */
+  retentionExpiresAt?: string;
 }
 
 export interface VoiceProfile {
