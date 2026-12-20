@@ -114,6 +114,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_get_runtime_capabilities': { tier: 'read' },
   'whatsapp_get_sales_config': { tier: 'read' },
   'whatsapp_get_sales_pipeline': { tier: 'read' },
+  'whatsapp_get_shadow_calibration': { tier: 'read' },
   'whatsapp_get_status': { tier: 'read' },
   'whatsapp_get_usage_summary': { tier: 'read' },
   'whatsapp_get_webhook_deliveries': { tier: 'read' },

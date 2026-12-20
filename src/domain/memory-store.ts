@@ -280,6 +280,11 @@ export class MemoryStore {
     return this.sqlite.getDraftOutcomeStore().calibration(options);
   }
 
+  /** #297 slice 1c: shadow-calibrated threshold evaluation. Read-only evidence; never applied to the gate. */
+  getDraftShadowCalibration(options: { brandId?: string; intent?: string; since?: number; until?: number; targetErrorRate?: number; currentThreshold?: number; now?: number } = {}) {
+    return this.sqlite.getDraftOutcomeStore().shadowCalibration(options);
+  }
+
   getDraftOutcomeSummary(brandId?: string) {
     return this.sqlite.getDraftOutcomeStore().summary(brandId);
   }

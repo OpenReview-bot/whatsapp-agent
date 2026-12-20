@@ -23,7 +23,11 @@ import {
  *
  * This slice records and reports only. `evaluatePermission` does not read these
  * rows; replacing the fixed confidence threshold with a calibrated rule is the
- * follow-up that waits on the #297 decision brief picks.
+ * follow-up that waits on the #297 decision brief picks. Slice 1c adds the
+ * shadow calibrator over the same rows: it computes would-be calibrated
+ * thresholds and their projected effects as decision-free evidence, and is
+ * structurally barred from the gate (no gate module imports it, and a test
+ * pins that separation).
  */
 
 export type DraftOwnerOutcome = 'accepted_as_is' | 'accepted_edited' | 'rejected' | 'expired' | 'auto_sent';
@@ -175,7 +179,89 @@ export interface DraftOutcomeSummary {
   coverage: number | null;
   calibrationReadyIntents: number;
   lastDecidedAt: number | null;
+  /** #297 slice 1c: intents whose shadow evaluation found a candidate threshold. */
+  shadowCandidateIntents: number;
+  /** #297 slice 1c: pooled shadow candidate threshold, null when none qualifies. */
+  shadowGlobalCandidate: number | null;
+  /** #297 slice 1c: error-rate target the shadow summary was evaluated at. */
+  shadowTargetErrorRate: number;
 }
+
+/**
+ * #297 slice 1c: shadow calibration. The evaluator below computes the
+ * threshold a calibrator *would* pick from recorded outcomes — lowest
+ * candidate whose Wilson upper bound on the error rate (edited-or-rejected
+ * share) meets the target, with the slice-1 sample minimum guarding every
+ * candidate — and projects what that threshold would have done on the
+ * recorded data. It is evidence for the decision brief's picks, nothing
+ * more: `applied` is literally false, no settings are written, and no gate
+ * module reads this report. Activation (a calibrated threshold reaching
+ * `evaluatePermission`) remains a separate, brief-gated slice.
+ */
+export type ShadowCalibrationStatus = 'candidate_found' | 'insufficient_data' | 'no_qualifying_threshold';
+
+export interface ShadowCandidateEvaluation {
+  threshold: number;
+  sample: number;
+  errors: number;
+  errorRate: number | null;
+  errorUpperBound: number;
+  meetsSample: boolean;
+  meetsTarget: boolean;
+  qualifies: boolean;
+}
+
+export interface ShadowThresholdProjection {
+  threshold: number;
+  decidedAtOrAbove: number;
+  errorsAtOrAbove: number;
+  errorRate: number | null;
+  errorUpperBound: number;
+  /** Share of decided drafts at or above the threshold — would-be auto-send coverage on recorded data. */
+  coverage: number | null;
+}
+
+export interface ShadowCalibrationScope {
+  /** Null for the pooled all-intents scope. */
+  intent: string | null;
+  status: ShadowCalibrationStatus;
+  decided: number;
+  acceptedAsIs: number;
+  errors: number;
+  minSample: number;
+  candidateThreshold: number | null;
+  direction: 'raise' | 'lower' | 'same' | null;
+  /** True when the candidate sits below the current threshold, where the brief's raise-only floor would clamp it. */
+  clampedByRaiseOnlyFloor: boolean;
+  current: ShadowThresholdProjection;
+  candidate: ShadowThresholdProjection | null;
+  deltas: {
+    coverageDelta: number | null;
+    errorRateDelta: number | null;
+    errorUpperBoundDelta: number;
+  } | null;
+  frontier: ShadowCandidateEvaluation[];
+}
+
+export interface ShadowCalibrationReport {
+  generatedAt: number;
+  brandId: string;
+  since: number;
+  until: number;
+  mode: 'shadow';
+  applied: false;
+  targetErrorRate: number;
+  currentThreshold: number;
+  minSample: number;
+  global: ShadowCalibrationScope;
+  intents: ShadowCalibrationScope[];
+  candidateIntents: number;
+}
+
+/** Candidate thresholds the shadow evaluator scores; they mirror the calibration bucket edges. */
+export const SHADOW_CANDIDATE_THRESHOLDS = [0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95] as const;
+/** Readout default for the shadow target: the issue's "at most 5% edited or rejected" example. */
+export const SHADOW_DEFAULT_TARGET_ERROR_RATE = 0.05;
 
 /** #297: outcomes per intent before a calibrated threshold may apply (brief pick A). */
 export const DRAFT_CALIBRATION_MIN_SAMPLE = 50;
@@ -283,6 +369,145 @@ export function wilsonLowerBound(successes: number, total: number, z = 1.96): nu
   const centre = p + z2 / (2 * total);
   const margin = z * Math.sqrt((p * (1 - p) + z2 / (4 * total)) / total);
   return Math.max(0, (centre - margin) / denominator);
+}
+
+/** Wilson score upper bound for a binomial proportion (z = 1.96, ~95%). */
+export function wilsonUpperBound(errors: number, total: number, z = 1.96): number {
+  if (total <= 0) return 1;
+  const p = errors / total;
+  const z2 = z * z;
+  const denominator = 1 + z2 / total;
+  const centre = p + z2 / (2 * total);
+  const margin = z * Math.sqrt((p * (1 - p) + z2 / (4 * total)) / total);
+  return Math.min(1, (centre + margin) / denominator);
+}
+
+interface ShadowCounts {
+  sample: number;
+  errors: number;
+}
+
+function shadowScopeRows(rows: JoinedRow[]): Array<{ confidence: number; acceptedAsIs: boolean }> {
+  return rows.map((r) => ({ confidence: r.confidence, acceptedAsIs: r.ownerOutcome === 'accepted_as_is' }));
+}
+
+function addBucketCounts(map: Map<number, { decided: number; asIs: number }>, bucket: number, decided: number, asIs: number): void {
+  const existing = map.get(bucket) ?? { decided: 0, asIs: 0 };
+  existing.decided += decided;
+  existing.asIs += asIs;
+  map.set(bucket, existing);
+}
+
+function shadowProjection(threshold: number, decided: number, counts: ShadowCounts): ShadowThresholdProjection {
+  return {
+    threshold,
+    decidedAtOrAbove: counts.sample,
+    errorsAtOrAbove: counts.errors,
+    errorRate: counts.sample > 0 ? counts.errors / counts.sample : null,
+    errorUpperBound: wilsonUpperBound(counts.errors, counts.sample),
+    coverage: decided > 0 ? counts.sample / decided : null,
+  };
+}
+
+/**
+ * Scores every candidate threshold for one scope and picks the lowest whose
+ * Wilson error upper bound meets the target with at least `minSample`
+ * decided drafts at or above it. Pure: counts come from the caller, nothing
+ * is read from or written to any store, and the result can only describe —
+ * never move — a threshold.
+ */
+function buildShadowScope(
+  intent: string | null,
+  decided: number,
+  acceptedAsIs: number,
+  countAt: (threshold: number) => ShadowCounts,
+  options: { targetErrorRate: number; currentThreshold: number; minSample: number },
+): ShadowCalibrationScope {
+  const { targetErrorRate, currentThreshold, minSample } = options;
+  const frontier: ShadowCandidateEvaluation[] = SHADOW_CANDIDATE_THRESHOLDS.map((threshold) => {
+    const counts = countAt(threshold);
+    const errorUpperBound = wilsonUpperBound(counts.errors, counts.sample);
+    const meetsSample = counts.sample >= minSample;
+    const meetsTarget = counts.sample > 0 && errorUpperBound <= targetErrorRate;
+    return {
+      threshold,
+      sample: counts.sample,
+      errors: counts.errors,
+      errorRate: counts.sample > 0 ? counts.errors / counts.sample : null,
+      errorUpperBound,
+      meetsSample,
+      meetsTarget,
+      qualifies: meetsSample && meetsTarget,
+    };
+  });
+  const winner = frontier.find((entry) => entry.qualifies);
+  const candidateThreshold = decided >= minSample && winner ? winner.threshold : null;
+  const status: ShadowCalibrationStatus = decided < minSample
+    ? 'insufficient_data'
+    : candidateThreshold !== null
+      ? 'candidate_found'
+      : 'no_qualifying_threshold';
+  const current = shadowProjection(currentThreshold, decided, countAt(currentThreshold));
+  const candidate = candidateThreshold !== null
+    ? shadowProjection(candidateThreshold, decided, countAt(candidateThreshold))
+    : null;
+  const epsilon = 1e-9;
+  return {
+    intent,
+    status,
+    decided,
+    acceptedAsIs,
+    errors: decided - acceptedAsIs,
+    minSample,
+    candidateThreshold,
+    direction: candidateThreshold === null
+      ? null
+      : candidateThreshold > currentThreshold + epsilon
+        ? 'raise'
+        : candidateThreshold < currentThreshold - epsilon
+          ? 'lower'
+          : 'same',
+    clampedByRaiseOnlyFloor: candidateThreshold !== null && candidateThreshold < currentThreshold - epsilon,
+    current,
+    candidate,
+    deltas: candidate
+      ? {
+          coverageDelta: candidate.coverage !== null && current.coverage !== null ? candidate.coverage - current.coverage : null,
+          errorRateDelta: candidate.errorRate !== null && current.errorRate !== null ? candidate.errorRate - current.errorRate : null,
+          errorUpperBoundDelta: candidate.errorUpperBound - current.errorUpperBound,
+        }
+      : null,
+    frontier,
+  };
+}
+
+/** Shadow-evaluates one scope from decided rows (confidence + accepted-as-is label). */
+export function evaluateShadowScope(
+  rows: ReadonlyArray<{ confidence: number; acceptedAsIs: boolean }>,
+  options: { intent?: string | null; targetErrorRate?: number; currentThreshold?: number; minSample?: number } = {},
+): ShadowCalibrationScope {
+  const countAt = (threshold: number): ShadowCounts => {
+    let sample = 0;
+    let errors = 0;
+    for (const row of rows) {
+      if (clampConfidence(row.confidence) >= threshold) {
+        sample += 1;
+        if (!row.acceptedAsIs) errors += 1;
+      }
+    }
+    return { sample, errors };
+  };
+  return buildShadowScope(
+    options.intent ?? null,
+    rows.length,
+    rows.filter((row) => row.acceptedAsIs).length,
+    countAt,
+    {
+      targetErrorRate: options.targetErrorRate ?? SHADOW_DEFAULT_TARGET_ERROR_RATE,
+      currentThreshold: options.currentThreshold ?? 0.75,
+      minSample: options.minSample ?? DRAFT_CALIBRATION_MIN_SAMPLE,
+    },
+  );
 }
 
 interface JoinedRow {
@@ -603,20 +828,26 @@ export class DraftOutcomeStore {
     }));
   }
 
+  /**
+   * Joined decision rows with stood-down auto decisions removed: an auto-send
+   * decision whose turn was stood down into a held draft has a sibling draft
+   * decision on the same inbound message; the draft decision is the one the
+   * owner labels, so the auto row counts as superseded, not pending.
+   */
+  private liveJoinedRows(brandId: string, since: number, until: number, intent?: string): { live: JoinedRow[]; superseded: number } {
+    const rows = this.joinedRows(brandId, since, until, intent);
+    const draftedInbound = new Set(rows.filter((r) => r.draftId !== null && r.inboundMessageId).map((r) => r.inboundMessageId));
+    const live = rows.filter((r) => !(r.draftId === null && r.inboundMessageId && draftedInbound.has(r.inboundMessageId) && r.ownerOutcome !== 'auto_sent'));
+    return { live, superseded: rows.length - live.length };
+  }
+
   calibration(options: { brandId?: string; intent?: string; since?: number; until?: number; threshold?: number; now?: number } = {}): DraftCalibrationReport {
     const now = options.now ?? Date.now();
     const brandId = options.brandId ?? 'default';
     const since = options.since ?? 0;
     const until = options.until ?? now;
     const threshold = options.threshold ?? 0.75;
-    const rows = this.joinedRows(brandId, since, until, options.intent);
-
-    // An auto-send decision whose turn was stood down into a held draft has a
-    // sibling draft decision on the same inbound message; the draft decision is
-    // the one the owner labels, so the auto row counts as superseded, not pending.
-    const draftedInbound = new Set(rows.filter((r) => r.draftId !== null && r.inboundMessageId).map((r) => r.inboundMessageId));
-    const live = rows.filter((r) => !(r.draftId === null && r.inboundMessageId && draftedInbound.has(r.inboundMessageId) && r.ownerOutcome !== 'auto_sent'));
-    const superseded = rows.length - live.length;
+    const { live, superseded } = this.liveJoinedRows(brandId, since, until, options.intent);
 
     const totals = {
       decisions: live.length, drafted: 0, autoSent: 0, decided: 0, pending: 0, superseded,
@@ -725,6 +956,116 @@ export class DraftOutcomeStore {
     };
   }
 
+  /**
+   * #297 slice 1c: shadow calibration over recorded outcomes. Computes the
+   * would-be calibrated threshold per intent and pooled, with projections of
+   * what it would have done on the recorded decided drafts. Read-only: the
+   * report is never written back and no gate path consumes it.
+   */
+  shadowCalibration(options: { brandId?: string; intent?: string; since?: number; until?: number; targetErrorRate?: number; currentThreshold?: number; now?: number } = {}): ShadowCalibrationReport {
+    const now = options.now ?? Date.now();
+    const brandId = options.brandId ?? 'default';
+    const since = options.since ?? 0;
+    const until = options.until ?? now;
+    const targetErrorRate = options.targetErrorRate ?? SHADOW_DEFAULT_TARGET_ERROR_RATE;
+    const currentThreshold = options.currentThreshold ?? 0.75;
+    const { live } = this.liveJoinedRows(brandId, since, until, options.intent);
+
+    // Same decided population as calibration(): owner-labeled drafts, with
+    // tool and deterministic drafts excluded from the confidence math.
+    const decidedRows = live.filter((r) =>
+      !r.features.toolDraft && !r.features.deterministic
+      && (r.ownerOutcome === 'accepted_as_is' || r.ownerOutcome === 'accepted_edited' || r.ownerOutcome === 'rejected'));
+    const intentsPresent = [...new Set(live.map((r) => r.intent))].toSorted((a, b) => a.localeCompare(b));
+    const intents = intentsPresent.map((intent) => evaluateShadowScope(
+      shadowScopeRows(decidedRows.filter((r) => r.intent === intent)),
+      { intent, targetErrorRate, currentThreshold },
+    ));
+    return {
+      generatedAt: now,
+      brandId,
+      since,
+      until,
+      mode: 'shadow',
+      applied: false,
+      targetErrorRate,
+      currentThreshold,
+      minSample: DRAFT_CALIBRATION_MIN_SAMPLE,
+      global: evaluateShadowScope(shadowScopeRows(decidedRows), { targetErrorRate, currentThreshold }),
+      intents,
+      candidateIntents: intents.filter((scope) => scope.status === 'candidate_found').length,
+    };
+  }
+
+  /**
+   * Shadow candidate counts for the cheap summary path: one grouped query
+   * over confidence buckets (candidate thresholds are bucket edges, so the
+   * grouped counts evaluate exactly), scored by the same core as the report.
+   */
+  private shadowSummary(brandId: string): { shadowCandidateIntents: number; shadowGlobalCandidate: number | null } {
+    const bucketCase = BUCKET_EDGES.slice(1, -1)
+      .map((edge, i) => `WHEN d.model_confidence >= ${edge} THEN ${i + 1}`)
+      .toReversed()
+      .join(' ');
+    const rows = allRows(this.db, `
+      SELECT d.intent AS intent,
+             CASE ${bucketCase} ELSE 0 END AS bucket,
+             COUNT(*) AS decided,
+             SUM(CASE WHEN o.outcome = 'accepted_as_is' THEN 1 ELSE 0 END) AS as_is
+      FROM draft_outcomes d
+      JOIN draft_outcomes o ON o.decision_key = d.decision_key AND o.kind = 'owner_outcome'
+      WHERE d.kind = 'decision' AND d.brand_id = ?
+        AND o.outcome IN ('accepted_as_is', 'accepted_edited', 'rejected')
+        AND COALESCE(json_extract(d.features_json, '$.toolDraft'), 0) = 0
+        AND COALESCE(json_extract(d.features_json, '$.deterministic'), 0) = 0
+      GROUP BY d.intent, bucket
+    `, [brandId]);
+    const evaluateBuckets = (buckets: Map<number, { decided: number; asIs: number }>): ShadowCalibrationScope => {
+      let decided = 0;
+      let asIs = 0;
+      for (const counts of buckets.values()) {
+        decided += counts.decided;
+        asIs += counts.asIs;
+      }
+      const countAt = (threshold: number): ShadowCounts => {
+        let sample = 0;
+        let errors = 0;
+        buckets.forEach((counts, index) => {
+          const min = BUCKET_EDGES[index];
+          if (min !== undefined && min >= threshold) {
+            sample += counts.decided;
+            errors += counts.decided - counts.asIs;
+          }
+        });
+        return { sample, errors };
+      };
+      return buildShadowScope(null, decided, asIs, countAt, {
+        targetErrorRate: SHADOW_DEFAULT_TARGET_ERROR_RATE,
+        currentThreshold: 0.75,
+        minSample: DRAFT_CALIBRATION_MIN_SAMPLE,
+      });
+    };
+    const byIntent = new Map<string, Map<number, { decided: number; asIs: number }>>();
+    const globalBuckets = new Map<number, { decided: number; asIs: number }>();
+    for (const row of rows) {
+      const intent = readNullableSqliteText(row, 'intent') ?? 'unknown';
+      const bucket = readSqliteNumber(row, 'bucket');
+      const decided = readSqliteNumber(row, 'decided');
+      const asIs = readSqliteNumber(row, 'as_is');
+      let intentBuckets = byIntent.get(intent);
+      if (!intentBuckets) {
+        intentBuckets = new Map();
+        byIntent.set(intent, intentBuckets);
+      }
+      addBucketCounts(intentBuckets, bucket, decided, asIs);
+      addBucketCounts(globalBuckets, bucket, decided, asIs);
+    }
+    return {
+      shadowCandidateIntents: [...byIntent.values()].filter((buckets) => evaluateBuckets(buckets).status === 'candidate_found').length,
+      shadowGlobalCandidate: evaluateBuckets(globalBuckets).candidateThreshold,
+    };
+  }
+
   /** Cheap aggregate for status and doctor surfaces. */
   summary(brandId = 'default'): DraftOutcomeSummary {
     const row = getRow(this.db, `
@@ -750,6 +1091,7 @@ export class DraftOutcomeStore {
     const drafted = num('drafted');
     const autoSent = num('auto_sent');
     const decided = num('decided');
+    const shadow = this.shadowSummary(brandId);
     return {
       decisions,
       drafted,
@@ -760,6 +1102,9 @@ export class DraftOutcomeStore {
       coverage: autoSent + drafted > 0 ? autoSent / (autoSent + drafted) : null,
       calibrationReadyIntents: ready ? readNullableSqliteNumber(ready, 'c') ?? 0 : 0,
       lastDecidedAt: row ? readNullableSqliteNumber(row, 'last_decided_at') : null,
+      shadowCandidateIntents: shadow.shadowCandidateIntents,
+      shadowGlobalCandidate: shadow.shadowGlobalCandidate,
+      shadowTargetErrorRate: SHADOW_DEFAULT_TARGET_ERROR_RATE,
     };
   }
 }

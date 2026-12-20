@@ -4,6 +4,8 @@ import {
   api,
   type DraftCalibrationBucketDto,
   type DraftCalibrationReportDto,
+  type ShadowCalibrationReportDto,
+  type ShadowScopeDto,
 } from '../api/client';
 import { useLocale } from '../locale-context';
 
@@ -12,8 +14,18 @@ type Translate = (ar: string, en: string) => string;
 /** Threshold choices offered for the error readout; they mirror the bucket edges. */
 const THRESHOLD_OPTIONS = [0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95] as const;
 
+/** Error-rate targets offered for the shadow evaluation readout. */
+const SHADOW_TARGET_OPTIONS = [0.01, 0.02, 0.05, 0.1] as const;
+
 function percent(rate: number | null): string {
   return rate === null ? '—' : `${Math.round(rate * 100)}%`;
+}
+
+/** Signed percentage-point delta, e.g. -27 pp. */
+function signedPp(delta: number | null): string {
+  if (delta === null) return '—';
+  const points = Math.round(delta * 100);
+  return `${points > 0 ? '+' : ''}${points} pp`;
 }
 
 function bucketRange(bucket: DraftCalibrationBucketDto): string {
@@ -71,12 +83,205 @@ function BucketTable({ buckets, tr }: { buckets: DraftCalibrationBucketDto[]; tr
   );
 }
 
+function shadowStatusText(scope: ShadowScopeDto, report: ShadowCalibrationReportDto, tr: Translate): string {
+  if (scope.status === 'insufficient_data') {
+    return tr(
+      `بيانات غير كافية — ${scope.decided} من ${scope.minSample} محسومة`,
+      `Insufficient data — ${scope.decided} of ${scope.minSample} decided`,
+    );
+  }
+  if (scope.status === 'no_qualifying_threshold') {
+    return tr(
+      `مفيش حد بيحقق هدف الخطأ ${percent(report.targetErrorRate)} على البيانات المسجلة`,
+      `No threshold meets the target (${percent(report.targetErrorRate)}) on recorded data`,
+    );
+  }
+  return tr(
+    `حد مرشّح ${percent(scope.candidateThreshold)} مقابل الحالي ${percent(report.currentThreshold)}`,
+    `Candidate threshold ${percent(scope.candidateThreshold)} vs current ${percent(report.currentThreshold)}`,
+  );
+}
+
+function ShadowFrontierTable({ scope, tr }: { scope: ShadowScopeDto; tr: Translate }) {
+  return (
+    <div className="wa-ps-calibration-scroll">
+      <table className="wa-ps-calibration-table">
+        <caption className="wa-ps-field-meta">
+          {tr(
+            'كل حد مرشّح: العينة عند الحد أو فوقه، والحد الأعلى لويلسون لنسبة الخطأ. المرشّح هو أقل حد عينته كافية وحده الأعلى لا يتجاوز الهدف.',
+            'Every candidate threshold: sample at or above it, and the Wilson upper bound on its error rate. The candidate is the lowest threshold with a sufficient sample whose upper bound meets the target.',
+          )}
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">{tr('الحد', 'Threshold')}</th>
+            <th scope="col">{tr('العينة', 'Sample')}</th>
+            <th scope="col">{tr('أخطاء', 'Errors')}</th>
+            <th scope="col">{tr('نسبة الخطأ', 'Error rate')}</th>
+            <th scope="col">{tr('حد ويلسون الأعلى', 'Wilson upper bound')}</th>
+            <th scope="col">{tr('الحكم', 'Verdict')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {scope.frontier.map((entry) => (
+            <tr key={entry.threshold}>
+              <th scope="row" dir="ltr">{percent(entry.threshold)}</th>
+              <td dir="ltr">{entry.sample}</td>
+              <td dir="ltr">{entry.errors}</td>
+              <td dir="ltr">{percent(entry.errorRate)}</td>
+              <td dir="ltr">{entry.sample === 0 ? '—' : percent(entry.errorUpperBound)}</td>
+              <td>
+                {entry.qualifies
+                  ? tr('يؤهَّل', 'Qualifies')
+                  : !entry.meetsSample
+                    ? tr('العينة صغيرة', 'Sample too small')
+                    : tr('فوق الهدف', 'Above target')}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+interface ShadowSectionProps {
+  shadow: ShadowCalibrationReportDto | null;
+  targetErrorRate: number;
+  onTargetChange: (target: number) => void;
+  selectedIntent: string;
+  error: string;
+  onRetry: () => void;
+}
+
+/**
+ * #297 slice 1c: would-be calibrated thresholds as decision-free evidence.
+ * The badge is the contract: nothing rendered here can move the gate, and
+ * scopes without a defensible candidate say so instead of inventing one.
+ */
+function ShadowCalibratorSection({ shadow, targetErrorRate, onTargetChange, selectedIntent, error, onRetry }: ShadowSectionProps) {
+  const { tr } = useLocale();
+  const scope = shadow
+    ? shadow.intents.find((entry) => entry.intent === selectedIntent) ?? shadow.global
+    : null;
+  return (
+    <div className="wa-ps-calibration-shadow">
+      <div className="wa-ps-calibration-shadow-head">
+        <h3>{tr('المُعايِر الظلي', 'Shadow calibrator')}</h3>
+        <span className="wa-ps-calibration-shadow-badge">
+          {tr('ظل — لا يُطبَّق أبدًا', 'SHADOW — never applied')}
+        </span>
+      </div>
+      <p className="wa-ps-field-meta">
+        {tr(
+          'بيحسب الحد اللي المعايرة كانت هتختاره من نتائجك المسجلة، وبيعرض أثره المتوقع على نفس البيانات. بوابة الإرسال ما بتتغيرش، والتفعيل لسه مستني قرارات موجز القرار.',
+          'Computes the threshold calibration would pick from your recorded outcomes, and projects its effect on that same data. The send gate does not change; activation still awaits the decision brief picks.',
+        )}
+      </p>
+      <div className="wa-ps-calibration-controls">
+        <label className="wa-ps-field">
+          <span>{tr('هدف نسبة الخطأ', 'Target error rate')}</span>
+          <select dir="ltr" value={String(targetErrorRate)} onChange={(event) => onTargetChange(Number(event.target.value))}>
+            {SHADOW_TARGET_OPTIONS.map((option) => (
+              <option key={option} value={String(option)}>{percent(option)}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {error && (
+        <p className="wa-ps-field-meta" role="alert">
+          {error}{' '}
+          <button className="wa-ps-button wa-ps-button-quiet" type="button" onClick={onRetry}>
+            <RefreshCw size={16} />{tr('إعادة المحاولة', 'Retry')}
+          </button>
+        </p>
+      )}
+      {!shadow && !error && (
+        <p className="wa-ps-field-meta"><output>{tr('جارٍ تحميل التقييم الظلي…', 'Loading shadow evaluation…')}</output></p>
+      )}
+      {shadow && scope && (
+        <>
+          <div className="wa-ps-detail-row">
+            <span>
+              {scope.intent
+                ? tr(`الحكم الظلي — ${scope.intent}`, `Shadow verdict — ${scope.intent}`)
+                : tr('الحكم الظلي (كل النيات)', 'Shadow verdict (all intents)')}
+            </span>
+            <strong>{shadowStatusText(scope, shadow, tr)}</strong>
+          </div>
+          {scope.candidate && scope.deltas && (
+            <>
+              <div className="wa-ps-detail-row">
+                <span>{tr('تغطية الإرسال التلقائي المتوقعة', 'Projected auto-send coverage')}</span>
+                <strong>
+                  <bdi dir="ltr">{percent(scope.candidate.coverage)}</bdi>
+                  {' '}({tr(`${scope.candidate.decidedAtOrAbove} من ${scope.decided} محسومة`, `${scope.candidate.decidedAtOrAbove} of ${scope.decided} decided`)})
+                  {' · '}{tr('مقابل الحالي', 'vs current')} <bdi dir="ltr">{percent(scope.current.coverage)}</bdi>
+                  {' '}({scope.current.decidedAtOrAbove}/{scope.decided})
+                  {' · '}<bdi dir="ltr">{signedPp(scope.deltas.coverageDelta)}</bdi>
+                </strong>
+              </div>
+              <div className="wa-ps-detail-row">
+                <span>{tr('الخطأ المتوقع', 'Projected error')}</span>
+                <strong>
+                  <bdi dir="ltr">{percent(scope.candidate.errorRate)}</bdi>
+                  {' '}({tr(`${scope.candidate.errorsAtOrAbove} من ${scope.candidate.decidedAtOrAbove}؛ حد ويلسون الأعلى ${percent(scope.candidate.errorUpperBound)}`, `${scope.candidate.errorsAtOrAbove} of ${scope.candidate.decidedAtOrAbove}; Wilson upper bound ${percent(scope.candidate.errorUpperBound)}`)})
+                  {' · '}{tr('مقابل الحالي', 'vs current')} <bdi dir="ltr">{percent(scope.current.errorRate)}</bdi>
+                  {' '}({scope.current.errorsAtOrAbove}/{scope.current.decidedAtOrAbove})
+                  {' · '}<bdi dir="ltr">{signedPp(scope.deltas.errorRateDelta)}</bdi>
+                </strong>
+              </div>
+              {scope.clampedByRaiseOnlyFloor && (
+                <p className="wa-ps-field-meta" role="note">
+                  {tr(
+                    'المرشّح ده تحت الحد الحالي — حد الرفع فقط (raise-only floor) كان هيقيّده عند التفعيل؛ معروض كدليل بس.',
+                    'This candidate sits below the current threshold — the raise-only floor would clamp it at activation; shown as evidence only.',
+                  )}
+                </p>
+              )}
+            </>
+          )}
+          <ShadowFrontierTable scope={scope} tr={tr} />
+          {shadow.intents.length > 0 && (
+            <>
+              <h3>{tr('المرشّحات حسب النية', 'Candidates by intent')}</h3>
+              {shadow.intents.map((entry) => (
+                <div key={entry.intent ?? ''} className="wa-ps-detail-row">
+                  <span dir="ltr">{entry.intent}</span>
+                  <strong>
+                    {entry.status === 'candidate_found'
+                      ? <>{tr('مرشّح', 'Candidate')} <bdi dir="ltr">{percent(entry.candidateThreshold)}</bdi>{' · '}<bdi dir="ltr">{signedPp(entry.deltas?.coverageDelta ?? null)}</bdi> {tr('تغطية', 'coverage')}{' · '}<bdi dir="ltr">{signedPp(entry.deltas?.errorRateDelta ?? null)}</bdi> {tr('خطأ', 'error')}</>
+                      : entry.status === 'insufficient_data'
+                        ? <>{tr('بيانات غير كافية', 'Insufficient data')} <bdi dir="ltr">{entry.decided}/{entry.minSample}</bdi></>
+                        : tr('مفيش حد مؤهَّل', 'No qualifying threshold')}
+                  </strong>
+                </div>
+              ))}
+            </>
+          )}
+          <p className="wa-ps-field-meta">
+            {tr(
+              'التوقعات دي إعادة تشغيل على المسودات المحسومة المسجلة بس؛ الردود المرسلة تلقائيًا ملهاش حكم مالك، فمش داخلة في الحساب.',
+              'These projections replay recorded decided drafts only; auto-sent replies carry no owner label and stay out of the math.',
+            )}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 interface CalibrationReportViewProps {
   report: DraftCalibrationReportDto;
   threshold: number;
   onThresholdChange: (threshold: number) => void;
   selectedIntent: string;
   onIntentChange: (intent: string) => void;
+  shadow?: ShadowCalibrationReportDto | null;
+  shadowTargetErrorRate?: number;
+  onShadowTargetChange?: (target: number) => void;
+  shadowError?: string;
+  onShadowRetry?: () => void;
 }
 
 /**
@@ -84,7 +289,10 @@ interface CalibrationReportViewProps {
  * travels with its sample size and Wilson bound; below the sample minimum
  * the panel says so instead of dressing small numbers up as calibration.
  */
-export function CalibrationReportView({ report, threshold, onThresholdChange, selectedIntent, onIntentChange }: CalibrationReportViewProps) {
+export function CalibrationReportView({
+  report, threshold, onThresholdChange, selectedIntent, onIntentChange,
+  shadow, shadowTargetErrorRate = 0.05, onShadowTargetChange, shadowError = '', onShadowRetry,
+}: CalibrationReportViewProps) {
   const { tr } = useLocale();
   const { totals, intents } = report;
   const readyIntents = intents.filter((intent) => intent.calibrationReady);
@@ -244,6 +452,17 @@ export function CalibrationReportView({ report, threshold, onThresholdChange, se
                 ))}
               </>
             )}
+
+            {shadow !== undefined && (
+              <ShadowCalibratorSection
+                shadow={shadow}
+                targetErrorRate={shadowTargetErrorRate}
+                onTargetChange={onShadowTargetChange ?? (() => {})}
+                selectedIntent={selectedIntent}
+                error={shadowError}
+                onRetry={onShadowRetry ?? (() => {})}
+              />
+            )}
           </>
         )}
       </div>
@@ -259,7 +478,11 @@ export function CalibrationPanel() {
   const [selectedIntent, setSelectedIntent] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [shadow, setShadow] = useState<ShadowCalibrationReportDto | null>(null);
+  const [shadowTarget, setShadowTarget] = useState(0.05);
+  const [shadowError, setShadowError] = useState('');
   const lock = useRef(false);
+  const shadowLock = useRef(false);
 
   const load = useCallback(async (nextThreshold: number) => {
     if (lock.current) return;
@@ -276,11 +499,28 @@ export function CalibrationPanel() {
     }
   }, [tr]);
 
+  const loadShadow = useCallback(async (nextTarget: number) => {
+    if (shadowLock.current) return;
+    shadowLock.current = true;
+    setShadowError('');
+    try {
+      setShadow(await api.getShadowCalibration(nextTarget));
+    } catch {
+      setShadowError(tr('تعذر تحميل التقييم الظلي.', 'Could not load shadow calibration.'));
+    } finally {
+      shadowLock.current = false;
+    }
+  }, [tr]);
+
   useEffect(() => {
     let ignore = false;
     void api.getDraftCalibration(0.75).then(
       (loaded) => { if (!ignore) { setReport(loaded); setLoading(false); } return null; },
       () => { if (!ignore) { setError(tr('تعذر تحميل معايرة المسودات.', 'Could not load draft calibration.')); setLoading(false); } return null; },
+    );
+    void api.getShadowCalibration(0.05).then(
+      (loaded) => { if (!ignore) setShadow(loaded); return null; },
+      () => { if (!ignore) setShadowError(tr('تعذر تحميل التقييم الظلي.', 'Could not load shadow calibration.')); return null; },
     );
     return () => { ignore = true; };
   }, [tr]);
@@ -288,6 +528,11 @@ export function CalibrationPanel() {
   const changeThreshold = (next: number) => {
     setThreshold(next);
     void load(next);
+  };
+
+  const changeShadowTarget = (next: number) => {
+    setShadowTarget(next);
+    void loadShadow(next);
   };
 
   if (loading && !report) {
@@ -321,8 +566,13 @@ export function CalibrationPanel() {
         onThresholdChange={changeThreshold}
         selectedIntent={selectedIntent}
         onIntentChange={setSelectedIntent}
+        shadow={shadow}
+        shadowTargetErrorRate={shadowTarget}
+        onShadowTargetChange={changeShadowTarget}
+        shadowError={shadowError}
+        onShadowRetry={() => void loadShadow(shadowTarget)}
       />
-      <button className="wa-ps-button wa-ps-button-quiet" type="button" disabled={loading} onClick={() => void load(threshold)}>
+      <button className="wa-ps-button wa-ps-button-quiet" type="button" disabled={loading} onClick={() => { void load(threshold); void loadShadow(shadowTarget); }}>
         <RefreshCw size={16} />{tr('تحديث المعايرة', 'Refresh calibration')}
       </button>
     </div>

@@ -830,3 +830,6 @@
 .wa-ps-calibration-progress::-webkit-progress-bar { background: var(--border); }
 .wa-ps-calibration-progress::-webkit-progress-value { background: var(--fy-accent, #2563eb); }
 .wa-ps-calibration-progress::-moz-progress-bar { background: var(--fy-accent, #2563eb); }
+.wa-ps-calibration-shadow { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 6px; }
+.wa-ps-calibration-shadow-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wa-ps-calibration-shadow-badge { display: inline-block; padding: 2px 8px; border: 1px solid var(--fy-accent, #2563eb); border-radius: 999px; color: var(--fy-accent, #2563eb); font-size: 12px; font-weight: 600; }

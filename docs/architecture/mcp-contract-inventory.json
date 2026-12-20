@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 145,
-      "toolListJsonBytes": 71941,
+      "count": 146,
+      "toolListJsonBytes": 73060,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -76,6 +76,7 @@
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
         "whatsapp_get_sales_pipeline",
+        "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
@@ -163,8 +164,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 73,
-      "toolListJsonBytes": 32646,
+      "count": 74,
+      "toolListJsonBytes": 33765,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -200,6 +201,7 @@
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
         "whatsapp_get_sales_pipeline",
+        "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
@@ -264,8 +266,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 146,
-      "toolListJsonBytes": 72745,
+      "count": 147,
+      "toolListJsonBytes": 73864,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -334,6 +336,7 @@
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
         "whatsapp_get_sales_pipeline",
+        "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
@@ -423,8 +426,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 146,
-      "toolListJsonBytes": 72745,
+      "count": 147,
+      "toolListJsonBytes": 73864,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -493,6 +496,7 @@
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
         "whatsapp_get_sales_pipeline",
+        "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
@@ -580,8 +584,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 145,
-      "toolListJsonBytes": 71941,
+      "count": 146,
+      "toolListJsonBytes": 73060,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -649,6 +653,7 @@
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
         "whatsapp_get_sales_pipeline",
+        "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
@@ -736,8 +741,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 145,
-      "toolListJsonBytes": 71941,
+      "count": 146,
+      "toolListJsonBytes": 73060,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -805,6 +810,7 @@
         "whatsapp_get_runtime_capabilities",
         "whatsapp_get_sales_config",
         "whatsapp_get_sales_pipeline",
+        "whatsapp_get_shadow_calibration",
         "whatsapp_get_status",
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
@@ -3851,6 +3857,58 @@
           "properties": {
             "brandId": {
               "type": "string"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_shadow_calibration",
+      "source": {
+        "path": "src/mcp/tools/chats-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_shadow_calibration",
+        "description": "Shadow calibrator evaluation (#297): the would-be calibrated autopilot threshold per intent and pooled — lowest candidate whose Wilson error upper bound meets the target error rate with at least 50 decided drafts above it — with projected auto-send coverage and error deltas against the current threshold on recorded data. Shadow only: the report carries applied:false and never changes gate behavior; activation awaits the #297 decision brief.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "intent": {
+              "type": "string",
+              "description": "Optional intent to limit the report to"
+            },
+            "targetErrorRate": {
+              "type": "number",
+              "description": "Target edited-or-rejected rate for auto-sent replies (above 0, at most 0.5, default 0.05)"
+            },
+            "currentThreshold": {
+              "type": "number",
+              "description": "Live gate threshold the candidate is compared against (0-1, default 0.75)"
+            },
+            "since": {
+              "type": "number",
+              "description": "Only decisions at or after this epoch-ms time"
+            },
+            "until": {
+              "type": "number",
+              "description": "Only decisions at or before this epoch-ms time"
             }
           }
         },
@@ -7744,6 +7802,7 @@
       "whatsapp_get_runtime_capabilities",
       "whatsapp_get_sales_config",
       "whatsapp_get_sales_pipeline",
+      "whatsapp_get_shadow_calibration",
       "whatsapp_get_status",
       "whatsapp_get_usage_summary",
       "whatsapp_get_webhook_deliveries",

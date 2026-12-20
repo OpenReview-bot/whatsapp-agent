@@ -121,6 +121,62 @@ export interface DraftCalibrationReportDto {
   intents: DraftCalibrationIntentDto[];
 }
 
+export interface ShadowCandidateDto {
+  threshold: number;
+  sample: number;
+  errors: number;
+  errorRate: number | null;
+  errorUpperBound: number;
+  meetsSample: boolean;
+  meetsTarget: boolean;
+  qualifies: boolean;
+}
+
+export interface ShadowProjectionDto {
+  threshold: number;
+  decidedAtOrAbove: number;
+  errorsAtOrAbove: number;
+  errorRate: number | null;
+  errorUpperBound: number;
+  coverage: number | null;
+}
+
+export interface ShadowScopeDto {
+  intent: string | null;
+  status: 'candidate_found' | 'insufficient_data' | 'no_qualifying_threshold';
+  decided: number;
+  acceptedAsIs: number;
+  errors: number;
+  minSample: number;
+  candidateThreshold: number | null;
+  direction: 'raise' | 'lower' | 'same' | null;
+  clampedByRaiseOnlyFloor: boolean;
+  current: ShadowProjectionDto;
+  candidate: ShadowProjectionDto | null;
+  deltas: {
+    coverageDelta: number | null;
+    errorRateDelta: number | null;
+    errorUpperBoundDelta: number;
+  } | null;
+  frontier: ShadowCandidateDto[];
+}
+
+/** #297 slice 1c: GET /api/drafts/calibration/shadow response. Evidence only; `applied` is always false. */
+export interface ShadowCalibrationReportDto {
+  generatedAt: number;
+  brandId: string;
+  since: number;
+  until: number;
+  mode: 'shadow';
+  applied: false;
+  targetErrorRate: number;
+  currentThreshold: number;
+  minSample: number;
+  global: ShadowScopeDto;
+  intents: ShadowScopeDto[];
+  candidateIntents: number;
+}
+
 export interface BrandScope { brandId: string; token?: string }
 export interface BrandSourceInput { type: 'faq' | 'text' | 'csv'; authority: 'official' | 'working' | 'external'; locator: string; content: string }
 
@@ -1039,6 +1095,12 @@ export const api = {
   async getDraftCalibration(threshold: number): Promise<DraftCalibrationReportDto> {
     const res = await fetch(`${BASE_URL}/drafts/calibration?threshold=${encodeURIComponent(String(threshold))}`, { cache: 'no-store' });
     return handleResponse(res, 'Failed to load draft calibration', responseContracts.draftCalibration);
+  },
+
+  /** #297 slice 1c: shadow calibrator evaluation. Read-only evidence; never applied to the gate. */
+  async getShadowCalibration(targetErrorRate: number): Promise<ShadowCalibrationReportDto> {
+    const res = await fetch(`${BASE_URL}/drafts/calibration/shadow?targetErrorRate=${encodeURIComponent(String(targetErrorRate))}`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to load shadow calibration', responseContracts.shadowCalibration);
   },
 
   async getPendingCompaction(): Promise<CompactionProposal | null> {

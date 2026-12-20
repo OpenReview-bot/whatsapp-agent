@@ -71,6 +71,10 @@ export interface DoctorProbes {
     pending: number;
     acceptanceRate: number | null;
     calibrationReadyIntents: number;
+    /** #297 slice 1c: shadow-calibration candidate tally at the readout target. */
+    shadowCandidateIntents?: number;
+    shadowGlobalCandidate?: number | null;
+    shadowTargetErrorRate?: number;
   } | undefined;
 }
 
@@ -405,12 +409,21 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         const outcomes = probes.draftOutcomes();
         if (outcomes) {
           const acceptance = outcomes.acceptanceRate === null ? 'no decided drafts yet' : `${Math.round(outcomes.acceptanceRate * 100)}% accepted as-is`;
+          const readiness = outcomes.calibrationReadyIntents > 0
+            ? `${outcomes.calibrationReadyIntents} intent(s) reached the 50-outcome calibration sample.`
+            : 'No intent has reached the 50-outcome calibration sample yet.';
+          // #297 slice 1c: the shadow calibrator's would-be thresholds are
+          // evidence for the brief picks; the line names them as shadow-only.
+          const shadowTarget = outcomes.shadowTargetErrorRate === undefined ? '' : `${Math.round(outcomes.shadowTargetErrorRate * 100)}%`;
+          const shadow = outcomes.shadowCandidateIntents === undefined
+            ? ''
+            : outcomes.shadowCandidateIntents > 0
+              ? ` Shadow calibration: ${outcomes.shadowCandidateIntents} intent(s) have a candidate threshold at the ${shadowTarget} error target${typeof outcomes.shadowGlobalCandidate === 'number' ? ` (global candidate ${outcomes.shadowGlobalCandidate.toFixed(2)})` : ''} — shadow only, gate unchanged. See GET /api/drafts/calibration/shadow.`
+              : ` Shadow calibration: no intent has a candidate threshold at the ${shadowTarget} error target yet — shadow only, gate unchanged. See GET /api/drafts/calibration/shadow.`;
           add({
             id: 'draft-outcomes', section: 'live', level: 'pass',
             label: `Draft outcomes: ${outcomes.decisions} decision(s), ${outcomes.decided} decided, ${outcomes.pending} pending (${acceptance})`,
-            detail: outcomes.calibrationReadyIntents > 0
-              ? `${outcomes.calibrationReadyIntents} intent(s) reached the 50-outcome calibration sample. See GET /api/drafts/calibration.`
-              : 'No intent has reached the 50-outcome calibration sample yet. See GET /api/drafts/calibration.'
+            detail: `${readiness} See GET /api/drafts/calibration.${shadow}`
           });
         }
       } catch (err) {

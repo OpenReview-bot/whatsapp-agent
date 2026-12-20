@@ -160,3 +160,122 @@ void test('the client rejects a malformed calibration response', async () => {
     globalThis.fetch = previousFetch;
   }
 });
+
+// #297 slice 1c: the shadow calibrator section. It shows would-be thresholds
+// as evidence under a never-applied badge; insufficient and no-qualifying
+// scopes say so instead of inventing a candidate.
+const shadowProjection = (threshold, decidedAtOrAbove, errorsAtOrAbove, decided) => ({
+  threshold, decidedAtOrAbove, errorsAtOrAbove,
+  errorRate: decidedAtOrAbove > 0 ? errorsAtOrAbove / decidedAtOrAbove : null,
+  errorUpperBound: decidedAtOrAbove > 0 ? 0.05 : 1,
+  coverage: decided > 0 ? decidedAtOrAbove / decided : null,
+});
+const shadowFrontier = (qualifying) => [0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95].map((threshold) => ({
+  threshold, sample: threshold <= 0.75 ? 110 : 80, errors: threshold <= 0.75 ? 10 : 0,
+  errorRate: threshold <= 0.75 ? 10 / 110 : 0, errorUpperBound: threshold <= 0.75 ? 0.16 : 0.046,
+  meetsSample: true, meetsTarget: threshold === qualifying, qualifies: threshold === qualifying,
+}));
+const shadowScope = (over) => ({
+  intent: null, status: 'candidate_found', decided: 110, acceptedAsIs: 100, errors: 10,
+  minSample: 50, candidateThreshold: 0.8, direction: 'raise', clampedByRaiseOnlyFloor: false,
+  current: shadowProjection(0.75, 110, 10, 110),
+  candidate: shadowProjection(0.8, 80, 0, 110),
+  deltas: { coverageDelta: 80 / 110 - 1, errorRateDelta: -10 / 110, errorUpperBoundDelta: -0.11 },
+  frontier: shadowFrontier(0.8),
+  ...over,
+});
+const shadowReport = {
+  generatedAt: 1_700_000_000_000, brandId: 'default', since: 0, until: 1_700_000_000_000,
+  mode: 'shadow', applied: false, targetErrorRate: 0.05, currentThreshold: 0.75, minSample: 50,
+  global: shadowScope({}),
+  intents: [
+    shadowScope({ intent: 'faq' }),
+    shadowScope({
+      intent: 'complaint', status: 'insufficient_data', decided: 20, acceptedAsIs: 16, errors: 4,
+      candidateThreshold: null, direction: null, candidate: null, deltas: null,
+      current: shadowProjection(0.75, 15, 3, 20),
+      frontier: shadowFrontier(null).map((f) => Object.assign(f, { sample: 15, meetsSample: false, meetsTarget: false, qualifies: false })),
+    }),
+    shadowScope({
+      intent: 'refund', status: 'no_qualifying_threshold', decided: 200, acceptedAsIs: 170, errors: 30,
+      candidateThreshold: null, direction: null, candidate: null, deltas: null,
+      current: shadowProjection(0.75, 200, 30, 200),
+    }),
+  ],
+  candidateIntents: 1,
+};
+const shadowView = (props) => view({
+  shadow: shadowReport, shadowTargetErrorRate: 0.05, onShadowTargetChange: () => {}, ...props,
+});
+
+void test('the shadow section shows the candidate against the current threshold under a never-applied badge', () => {
+  const html = render('en', shadowView());
+  assert.match(html, /Shadow calibrator/);
+  assert.match(html, /never applied/i);
+  assert.match(html, /Candidate threshold/);
+  assert.match(html, /80%/);
+  assert.match(html, /75%/);
+  assert.match(html, /-27 pp/); // projected coverage delta
+  assert.match(html, /-9 pp/); // projected error delta
+  assert.match(html, /80 of 110/);
+  assert.match(html, /Qualifies/);
+  assert.match(html, /Above target/);
+});
+
+void test('the shadow section reports insufficient and no-qualifying intents honestly', () => {
+  const html = render('en', shadowView());
+  assert.match(html, /Insufficient data/);
+  assert.match(html, /20\/50/);
+  assert.match(html, /No qualifying threshold/);
+  const scoped = render('en', shadowView({ selectedIntent: 'complaint' }));
+  assert.match(scoped, /Insufficient data — 20 of 50/);
+  assert.doesNotMatch(scoped, /Candidate threshold/);
+});
+
+void test('a candidate below the current threshold carries the raise-only clamp note', () => {
+  const clamped = {
+    ...shadowReport,
+    global: shadowScope({
+      candidateThreshold: 0.5, direction: 'lower', clampedByRaiseOnlyFloor: true,
+      candidate: shadowProjection(0.5, 110, 10, 110),
+      deltas: { coverageDelta: 0, errorRateDelta: 0, errorUpperBoundDelta: 0 },
+    }),
+  };
+  const html = render('en', shadowView({ shadow: clamped }));
+  assert.match(html, /raise-only floor would clamp/i);
+});
+
+void test('the shadow section reads in Arabic too', () => {
+  const html = render('ar', shadowView());
+  assert.match(html, /المُعايِر الظلي/);
+  assert.match(html, /لا يُطبَّق أبدًا/);
+});
+
+void test('the client requests the shadow report with the chosen target', async () => {
+  const { api } = await vite.ssrLoadModule('/src/api/client.ts');
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(typeof url === 'string' ? url : url.href);
+    return Response.json(shadowReport);
+  };
+  try {
+    const report = await api.getShadowCalibration(0.1);
+    assert.equal(report.applied, false);
+    assert.equal(report.global.candidateThreshold, 0.8);
+    assert.equal(calls.at(-1), '/api/drafts/calibration/shadow?targetErrorRate=0.1');
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+void test('the client rejects a shadow response that claims to be applied', async () => {
+  const { api } = await vite.ssrLoadModule('/src/api/client.ts');
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ ...shadowReport, applied: true });
+  try {
+    await assert.rejects(() => api.getShadowCalibration(0.05), /invalid response body/);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
