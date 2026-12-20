@@ -62,6 +62,7 @@ export interface ChatMessage {
   nativeChoice?: NativeChoiceReceipt;
   /** #321: on an outbound reply, the rule trace of the turn that produced it. */
   ruleTrace?: DecisionRuleTrace;
+  claimGate?: ClaimGateTrace;
 }
 
 /** #419: conversation lifecycle status, independent of agentMode. */

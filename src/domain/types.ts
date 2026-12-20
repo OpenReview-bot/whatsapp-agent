@@ -102,6 +102,8 @@ export interface ChatMessage {
   interactive?: InteractivePayload;
   /** #321: on an outbound reply, the rule trace of the turn that produced it. */
   ruleTrace?: DecisionRuleTrace;
+  /** #320: on an outbound reply, the claim-gate verdict of the turn that produced it. */
+  claimGate?: ClaimGateTrace;
   /** #418: inbound tap resolution, when the customer answered a prompt by tapping. */
   interactiveSelection?: InteractiveSelection;
   /** Advisory receipt from a matched native choice; it grants no action. */

@@ -393,7 +393,7 @@ function stringList(field: unknown): string[] | undefined {
   return Array.isArray(field) && field.every((entry) => typeof entry === 'string') ? field : undefined;
 }
 
-function decodeClaimGate(value: unknown): ClaimGateTrace | undefined {
+export function decodeClaimGate(value: unknown): ClaimGateTrace | undefined {
   if (!isRecord(value)) return undefined;
   const claims = stringList(value.claims);
   const unverified = stringList(value.unverified);
@@ -739,6 +739,20 @@ export class SqliteStore {
         `);
         db.run(`CREATE INDEX IF NOT EXISTS idx_rule_windows_chat ON rule_windows(chat_id);`);
       } },
+      // #320: the claim-gate verdict of each turn, keyed like rule traces by the inbound
+      // message, so a sent reply renders its gate evidence beside the message itself and a
+      // held draft the owner later sends still shows why it held.
+      { version: 12, name: 'claim_gate_traces', up: (db) => {
+        db.run(`
+          CREATE TABLE IF NOT EXISTS claim_gate_traces (
+            inbound_message_id TEXT PRIMARY KEY,
+            chat_id TEXT NOT NULL,
+            trace_json TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+          );
+        `);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_claim_gate_traces_chat ON claim_gate_traces(chat_id, created_at DESC);`);
+      } },
     ]);
   }
 
@@ -822,6 +836,15 @@ export class SqliteStore {
       );
     `);
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_rule_traces_chat ON rule_traces(chat_id, created_at DESC);`);
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS claim_gate_traces (
+        inbound_message_id TEXT PRIMARY KEY,
+        chat_id TEXT NOT NULL,
+        trace_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+    `);
+    this.db.run(`CREATE INDEX IF NOT EXISTS idx_claim_gate_traces_chat ON claim_gate_traces(chat_id, created_at DESC);`);
     this.db.run(`
       CREATE TABLE IF NOT EXISTS rule_windows (
         chat_id TEXT NOT NULL,
@@ -1991,6 +2014,46 @@ export class SqliteStore {
     return traces;
   }
 
+  // --- Claim-gate traces (#320) ---
+
+  /** Stores one turn's claim-gate verdict, keyed by the inbound message that produced it.
+   * Blocked verdicts persist too: the held draft carries its own copy, and this record is what
+   * the sent message renders if the owner approves that draft later. */
+  saveClaimGateTrace(record: { chatId: string; inboundMessageId: string; trace: ClaimGateTrace; createdAt: number }) {
+    this.db.prepare(`
+      INSERT INTO claim_gate_traces (inbound_message_id, chat_id, trace_json, created_at)
+      VALUES ($inbound_message_id, $chat_id, $trace_json, $created_at)
+      ON CONFLICT(inbound_message_id) DO UPDATE SET
+        chat_id = excluded.chat_id,
+        trace_json = excluded.trace_json,
+        created_at = excluded.created_at;
+    `).run({
+      $inbound_message_id: record.inboundMessageId,
+      $chat_id: record.chatId,
+      $trace_json: JSON.stringify(record.trace),
+      $created_at: record.createdAt
+    });
+    // Bounded per chat, like rule traces: the dashboard only ever reads recent turns.
+    this.db.prepare(`
+      DELETE FROM claim_gate_traces WHERE chat_id = $chat_id AND inbound_message_id NOT IN (
+        SELECT inbound_message_id FROM claim_gate_traces WHERE chat_id = $chat_id ORDER BY created_at DESC LIMIT 1000
+      );
+    `).run({ $chat_id: record.chatId });
+  }
+
+  /** The claim-gate verdicts for a chat's recent turns, keyed by inbound message id. */
+  getClaimGateTraces(chatId: string, limit: number = 200): Map<string, ClaimGateTrace> {
+    const rows = this.db.query('SELECT inbound_message_id, trace_json FROM claim_gate_traces WHERE chat_id = ? ORDER BY created_at DESC LIMIT ?;')
+      .all(chatId, Math.max(1, Math.min(Math.floor(limit) || 200, 1000)));
+    const traces = new Map<string, ClaimGateTrace>();
+    for (const row of rows) {
+      const record = sqliteRow(row);
+      const trace = decodeClaimGate(parseJson(optionalText(record, 'trace_json')));
+      if (trace) traces.set(textColumn(record, 'inbound_message_id'), trace);
+    }
+    return traces;
+  }
+
   // --- Continuous rule windows (#321) ---
 
   /** This chat's open continuous-rule windows, keyed by rule id. */
@@ -2412,6 +2475,8 @@ export class SqliteStore {
       this.db.prepare('DELETE FROM learning_reflections WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM send_intents WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM rule_traces WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM claim_gate_traces WHERE chat_id = ?').run(chatId);
       const res = this.db.prepare('DELETE FROM chats WHERE id = ?').run(chatId);
       return res.changes > 0;
     });
@@ -2440,6 +2505,7 @@ export class SqliteStore {
         ['chat_pre_resolved_context', 'chat_id'], ['predictive_scores', 'chat_id'],
         ['experience_trajectories', 'chat_id'], ['crm_contact_tags', 'chat_id'], ['broadcast_opt_outs', 'chat_id'],
         ['conversation_lifecycle_events', 'chat_id'], ['message_edits', 'chat_id'],
+        ['rule_traces', 'chat_id'], ['claim_gate_traces', 'chat_id'],
       ];
       for (const [table, column] of moves) {
         if (!tables.has(table)) continue;
@@ -2694,6 +2760,8 @@ export class SqliteStore {
       this.db.prepare('DELETE FROM conversation_folds WHERE chat_id = ?').run(chatId);
       // #419: a cleared thread starts a fresh lifecycle measurement; mode and assignee stay.
       this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM rule_traces WHERE chat_id = ?').run(chatId);
+      this.db.prepare('DELETE FROM claim_gate_traces WHERE chat_id = ?').run(chatId);
       this.db.prepare(
         `UPDATE chats SET last_message = '', last_timestamp = ?, unread_count = 0,
            conversation_status = 'open', status_changed_at = NULL, resolved_at = NULL, reopened_at = NULL,

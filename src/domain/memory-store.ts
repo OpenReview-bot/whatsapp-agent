@@ -35,7 +35,7 @@ import type {
   ChatSummary,
   ContactDossier,
   ContactStage
-, DecisionRuleTrace } from './types';
+, ClaimGateTrace, DecisionRuleTrace } from './types';
 import type { AssignConversationResult, SetConversationStatusResult } from './db';
 import { DATA_DIRECTORIES, DATA_FILES } from '../persistence/sqlite/data-files';
 
@@ -225,6 +225,14 @@ export class MemoryStore {
 
   getRuleTraces(chatId: string, limit?: number): Map<string, DecisionRuleTrace> {
     return this.sqlite.getRuleTraces(chatId, limit);
+  }
+
+  saveClaimGateTrace(record: { chatId: string; inboundMessageId: string; trace: ClaimGateTrace; createdAt: number }) {
+    this.sqlite.saveClaimGateTrace(record);
+  }
+
+  getClaimGateTraces(chatId: string, limit?: number): Map<string, ClaimGateTrace> {
+    return this.sqlite.getClaimGateTraces(chatId, limit);
   }
 
   getRuleWindows(chatId: string): Map<string, { turnsRemaining: number; continuousTurns: number; lastFiredAt: number }> {

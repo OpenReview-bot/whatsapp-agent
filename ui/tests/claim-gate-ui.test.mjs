@@ -54,6 +54,14 @@ await test('a trace without records falls back to the unverified list', () => {
   assert.match(text(html), /5000 EGP/);
 });
 
+await test('claim note carries the verdict summary beside a sent reply', () => {
+  const html = renderToStaticMarkup(React.createElement(
+    LocaleProvider, { initial: 'en' },
+    React.createElement(ClaimGateNote, { trace: TRACE, tr: (ar, en) => en })
+  ));
+  assert.match(text(html), /3 verified · 1 blocked/);
+});
+
 await test('rule trace renders the promises a rule allowed', () => {
   const trace = {
     rulesConsidered: ['wb-4'], rulesInjected: ['wb-4'],

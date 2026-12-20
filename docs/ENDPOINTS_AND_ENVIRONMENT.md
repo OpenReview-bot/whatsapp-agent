@@ -23,7 +23,7 @@ Auth column: D = dashboard token, C = capability owner token, F = funnel key, S 
 | Session | `GET /api/auth/status`, `POST/DELETE /api/auth/session` | N (these establish auth) |
 | Status | `GET /api/status`, `/api/diagnostics`, `/api/db/health`, `/api/agent/status`* | D (`/api/agent/status` is C) |
 | Connection | `POST /api/connect`, `/api/disconnect` (Baileys pairing; 409 in Meta mode) | D |
-| Chats | `GET /api/chats`, `/api/chats/:id/messages`, `/api/chats/:id/folds`; `POST .../messages`, `/voice` (owner voice note in the persona voice), `/mode`, `/reaction`, `/fold-now` | D |
+| Chats | `GET /api/chats`, `/api/chats/:id/messages` (outbound replies carry their turn's `ruleTrace` and `claimGate` verdict), `/api/chats/:id/folds`; `POST .../messages`, `/voice` (owner voice note in the persona voice), `/mode`, `/reaction`, `/fold-now` | D |
 | Team coordinator (executive) | `GET/PUT /api/team-coordinator/v1/executive/roster` (members with `context`: who they are and what they own; `id` edits in place), `DELETE .../roster/:id`, `GET .../reminders`, `POST .../reminders/:id/cancel` | D |
 | Drafts | `GET /api/drafts`; `POST /api/drafts/:id/approve`, `/reject` | D |
 | Delivery | `POST /api/send-intents/:id/retry` | D |

@@ -54,12 +54,12 @@ describe('rule windows store (#321)', () => {
     reopened.close();
   });
 
-  it('records schema version 11 for memory.core', () => {
+  it('records schema version 12 for memory.core', () => {
     const { store, path } = tempStore();
     store.close();
     const db = new Database(path, { readonly: true });
     try {
-      expect(readSchemaVersions(db)).toContainEqual({ store: 'memory.core', version: 11 });
+      expect(readSchemaVersions(db)).toContainEqual({ store: 'memory.core', version: 12 });
     } finally {
       db.close();
     }

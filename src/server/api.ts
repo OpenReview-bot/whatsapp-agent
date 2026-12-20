@@ -26,7 +26,7 @@ import { SendIntentService } from '../domain/send-intent-service';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatListFilter, ChatMessage } from '../domain/types';
 import { parsedRulePreview, ruleTextContinuousIssue, ruleTextValuesIssue, rulesFromEnforcedRules } from '../domain/conditional-rules';
-import { attachRuleTraces } from '../domain/rule-trace-pairing';
+import { attachClaimGateTraces, attachRuleTraces } from '../domain/rule-trace-pairing';
 import { CONTACT_STAGES, CONVERSATION_STATUSES, GROUP_POLICIES } from '../domain/types';
 import { CHAT_LIST_SORTS, ChatListCursorError, parseChatListSort } from '../domain/chat-list-query';
 import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
@@ -1448,7 +1448,10 @@ export function createApiServer(deps: ApiDependencies): Hono {
     messages.push(...outstanding);
     messages.sort((a, b) => a.timestamp - b.timestamp);
     // #321: each sent reply carries the rule trace of the turn that produced it.
-    const withTraces = attachRuleTraces(messages, deps.memoryStore.getRuleTraces(chatId, limit * 2));
+    const withTraces = attachClaimGateTraces(
+      attachRuleTraces(messages, deps.memoryStore.getRuleTraces(chatId, limit * 2)),
+      deps.memoryStore.getClaimGateTraces(chatId, limit * 2)
+    );
     messages.splice(0, messages.length, ...withTraces);
     deps.memoryStore.markChatRead(chatId);
     deps.sse.broadcast('chat_updated', { chatId, unreadCount: 0 });

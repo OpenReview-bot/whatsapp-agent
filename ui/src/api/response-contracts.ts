@@ -188,6 +188,12 @@ const ruleTrace = fields({
   rulesConsidered: strings, rulesInjected: strings, matches: array(ruleTraceMatch), misses: array(ruleTraceMiss),
   intent: optionalString, intentSource: optional(oneOf('previous_turn', 'classified')),
 });
+const claimEvidenceRecord = fields({
+  claim: string, kind: oneOf('amount', 'percent', 'commitment', 'words'),
+  value: optionalNumber, currency: optionalString,
+  verdict: oneOf('verified', 'unverified'), source: optionalString,
+});
+const claimGateTrace = fields({ claims: strings, unverified: strings, evidence: strings, records: optional(array(claimEvidenceRecord)) });
 const chatMessage = fields({
   id: string, chatId: string, sender: string, senderName: optionalString, text: string,
   timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call'),
@@ -197,7 +203,7 @@ const chatMessage = fields({
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
   lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
   interactive: optional(interactivePayload), interactiveSelection: optional(interactiveSelection),
-  nativeChoice: optional(isNativeChoiceReceipt), ruleTrace: optional(ruleTrace),
+  nativeChoice: optional(isNativeChoiceReceipt), ruleTrace: optional(ruleTrace), claimGate: optional(claimGateTrace),
 });
 
 const chatSummary = fields({
@@ -236,12 +242,6 @@ const draftHold = fields({
   kind: oneOf('automation_standdown'), reason: oneOf('automation_already_replied', 'automation_dispatch_unknown'),
   disposition: oneOf('dispatched', 'unknown'), ruleIds: strings, heldAt: number, handoffNote: string,
 });
-const claimEvidenceRecord = fields({
-  claim: string, kind: oneOf('amount', 'percent', 'commitment', 'words'),
-  value: optionalNumber, currency: optionalString,
-  verdict: oneOf('verified', 'unverified'), source: optionalString,
-});
-const claimGateTrace = fields({ claims: strings, unverified: strings, evidence: strings, records: optional(array(claimEvidenceRecord)) });
 const agentDecision = fields({
   action: oneOf('reply', 'draft', 'ignore', 'human', 'act'), intent: string, replyText: optionalString,
   reasoning: string, confidence: number, simulatedDelayMs: number, suggestedReaction: optionalString,

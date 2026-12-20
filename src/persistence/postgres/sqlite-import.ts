@@ -85,7 +85,10 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #321: open continuous-rule windows migrate too, so a rule matched before
   // the cutover still governs the turns after it.
   table('main', 'rule_windows',
-    ['chat_id','rule_id','turns_remaining','continuous_turns','last_fired_at','updated_at'], ['chat_id','rule_id'], true)
+    ['chat_id','rule_id','turns_remaining','continuous_turns','last_fired_at','updated_at'], ['chat_id','rule_id'], true),
+  // #320: per-turn claim-gate verdicts migrate too, so sent replies keep their gate evidence.
+  table('main', 'claim_gate_traces',
+    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true)
 ];
 
 export interface ImportManifest {
@@ -196,6 +199,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
   if (spec.table === 'message_edits' && existing.size === 0 && isPreEditDeleteSource(db)) return;
   if (spec.table === 'rule_windows' && existing.size === 0 && isPreRuleWindowsSource(db)) return;
+  if (spec.table === 'claim_gate_traces' && existing.size === 0 && isPreClaimGateTraceSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -266,6 +270,16 @@ function isPreRuleWindowsSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 11;
 }
+function isPreClaimGateTraceSource(db: Database): boolean {
+  // Same ledger logic as the rule traces: memory.core below version 12 never had
+  // the claim-gate table; version 12 without it is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 12;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -288,6 +302,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
     if (expected === 'message_edits' && !found.has(expected) && isPreEditDeleteSource(db)) continue;
     if (expected === 'rule_windows' && !found.has(expected) && isPreRuleWindowsSource(db)) continue;
+    if (expected === 'claim_gate_traces' && !found.has(expected) && isPreClaimGateTraceSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

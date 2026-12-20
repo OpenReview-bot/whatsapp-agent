@@ -57,7 +57,8 @@ import {
   neutralizeUntrustedInlineText,
   sanitizeUntrustedPromptLabel
 } from '../ai/context-tiers';
-import type { ChatMessage, ConversationFold } from '../domain/types';
+import { summarizeClaimGate, type ClaimGateSummary } from '../domain/commercial-claims';
+import type { ChatMessage, ClaimEvidenceRecord, ConversationFold } from '../domain/types';
 
 export type MessageOrigin = 'customer' | 'owner' | 'agent' | 'system';
 export type NameSource = 'owner' | 'dossier' | 'chat' | 'push_name' | 'phone' | 'jid';
@@ -139,6 +140,14 @@ export interface RenderedMessage {
   deleted?: true;
   deletedAt?: string;
   historical?: true;
+  /** #320: the claim-gate verdict persisted beside a sent reply; absent when the turn stated no commercial claim. */
+  claimGate?: {
+    summary: ClaimGateSummary;
+    claims: string[];
+    unverified: string[];
+    evidence: string[];
+    records?: ClaimEvidenceRecord[];
+  };
   /** Present only on the structured token-budget truncation marker record. */
   truncated?: true;
   omittedCount?: number;
@@ -247,6 +256,15 @@ export function renderMessageStructured(message: ChatMessage, options: RenderOpt
     if (message.deletedAt !== undefined) rendered.deletedAt = new Date(message.deletedAt).toISOString();
   }
   if (options.historical) rendered.historical = true;
+  if (!correction.deleted && message.claimGate) {
+    rendered.claimGate = {
+      summary: summarizeClaimGate(message.claimGate),
+      claims: message.claimGate.claims,
+      unverified: message.claimGate.unverified,
+      evidence: message.claimGate.evidence,
+      ...(message.claimGate.records ? { records: message.claimGate.records } : {})
+    };
+  }
   return rendered;
 }
 
@@ -318,6 +336,12 @@ function compactLine(message: ChatMessage, options: RenderOptions, maxBodyChars:
   }
   const quotedMessageId = message.replyToId ?? message.quotedMessage?.id;
   if (quotedMessageId) tokens.push(`[quote id=${quotedMessageId}]`);
+  // #320: the claim-gate verdict rides as a system token ahead of the body,
+  // so budget truncation can never drop what backed the prices in the reply.
+  if (message.claimGate) {
+    const summary = summarizeClaimGate(message.claimGate);
+    tokens.push(`[claim-gate verified=${summary.verified} blocked=${summary.blocked}]`);
+  }
   const tokenText = tokens.length > 0 ? ` ${tokens.join(' ')}` : '';
 
   if (correction.deleted) {
