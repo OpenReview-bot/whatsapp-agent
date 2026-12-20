@@ -88,7 +88,9 @@ describe('Adversarial & Behavioral MCP Client Tests', () => {
     expect(okRes.ok).toBe(true);
     expect(calls[0]).toEqual({ name: 'search_docs', args: { q: 'pricing' } });
 
-    const errRes = await manager.callTool('real_srv__wipe_records', { scope: 'all' });
+    // wipe_records is mutating (destructiveHint), so the call asserts the
+    // upstream approval the manager now requires (#222).
+    const errRes = await manager.callTool('real_srv__wipe_records', { scope: 'all' }, { approvalSatisfied: true });
     expect(errRes.ok).toBe(false);
     expect(errRes.isError).toBe(true);
 

@@ -1924,7 +1924,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
           if (!deps.mcpClientManager) {
             return c.json({ error: 'External MCP client manager is not configured to execute tool draft' }, 503);
           }
-          const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
+          const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args, { approvalSatisfied: true });
           if (!toolResult.ok) {
             return c.json({ error: toolResult.error || 'External MCP tool execution failed', toolResult }, 502);
           }

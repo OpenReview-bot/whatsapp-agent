@@ -9,6 +9,15 @@ This document specifies the technical architecture and the complete inventory of
 3. **Fail-Closed Execution**: State-mutating operations require explicit parameters and return machine-readable status codes. Unauthorized or unconfigured actions fail closed without fallback.
 4. **Observable Inventory**: The tool catalog is deterministically tracked and verified against `docs/architecture/mcp-contract-inventory.json` by automated pre-commit and CI gates.
 
+## External MCP Client Hardening (#222)
+
+Outbound connections to operator-configured external MCP servers pass four bounds in `src/mcp/client-manager.ts`:
+
+- **Verified destinations**: HTTP/SSE server URLs pass the SSRF guard (`src/security/ssrf-guard.ts`) in metadata-only mode — operator loopback/private servers stay allowed, cloud-metadata and link-local destinations (169.254.0.0/16, 100.100.100.200, fd00:ec2::254, fe80::/10) never are. DNS deliverability is checked before connect and again on every request through the guarded fetch, which connects only to guard-validated addresses (DNS pinning) and refuses redirects, so a server-supplied message endpoint cannot bounce JSON-RPC traffic or its auth headers to an unvalidated host.
+- **Bounded tool output**: serialized tool output is capped (default 65,536 bytes, `MCP_TOOL_OUTPUT_MAX_BYTES`). Text blocks truncate at a UTF-8-safe boundary, non-text blocks are omitted whole, and a marker block plus `truncated`/`outputBytes`/`outputCapBytes` result fields state what was cut.
+- **Approval defense-in-depth**: `callTool` refuses tools flagged `requiresHumanApproval` unless the caller asserts `approvalSatisfied` (permission-engine execute decision, an approved draft, or `approved: true` on `whatsapp_call_external_mcp_tool`). A refusal is a policy hold and never trips the circuit breaker.
+- **Single-probe breaker**: the per-server circuit breaker admits exactly one probe while HALF_OPEN; concurrent callers are rejected until the probe settles.
+
 ---
 
 ## Tool Catalog by Functional Domain
@@ -202,7 +211,7 @@ Workspace cleaning, cache pruning, SQLite vacuuming, memory consolidation, and r
 
 | Tool Name | Description | Key Parameters | Observed Modes |
 | :--- | :--- | :--- | :--- |
-| `whatsapp_call_external_mcp_tool` | Invoke a tool on a connected external MCP server by namespacedName. | **namespacedName***, args | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_call_external_mcp_tool` | Invoke a tool on a connected external MCP server by namespacedName. Tools flagged as requiring human approval refuse unless approved is true. | **namespacedName***, args, approved | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_clean_workspace` | Clean temporary workspace caches and vacuum the SQLite database. | *(none)* | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_ai_traffic` | Inspect AI traffic radar telemetry and recent detections. | limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_ceo_settings` | Get CEO Executive Autopilot settings, active follow-up threads, team roster, and conflicts. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |

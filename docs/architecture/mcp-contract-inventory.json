@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 142,
-      "toolListJsonBytes": 66401,
+      "toolListJsonBytes": 66578,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -259,7 +259,7 @@
         "funnelEngine"
       ],
       "count": 143,
-      "toolListJsonBytes": 67205,
+      "toolListJsonBytes": 67382,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -415,7 +415,7 @@
         "funnelEngine"
       ],
       "count": 143,
-      "toolListJsonBytes": 67205,
+      "toolListJsonBytes": 67382,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -569,7 +569,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 142,
-      "toolListJsonBytes": 66401,
+      "toolListJsonBytes": 66578,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -722,7 +722,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 142,
-      "toolListJsonBytes": 66401,
+      "toolListJsonBytes": 66578,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1203,7 +1203,7 @@
       },
       "schema": {
         "name": "whatsapp_call_external_mcp_tool",
-        "description": "Invoke a tool on a connected external MCP server by namespacedName.",
+        "description": "Invoke a tool on a connected external MCP server by namespacedName. Tools flagged as requiring human approval refuse unless approved is true.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1214,6 +1214,10 @@
             "args": {
               "type": "object",
               "description": "Tool arguments object"
+            },
+            "approved": {
+              "type": "boolean",
+              "description": "Explicit human approval for tools that require it (#222)"
             }
           },
           "required": [
