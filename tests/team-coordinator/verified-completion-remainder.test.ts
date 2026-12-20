@@ -255,11 +255,14 @@ describe('#305 remainder 2: owner-configured auto-accept for low-criticality cla
     expect(ref).toBeDefined();
 
     const claimedAt = store.getCompletionClaim(ref ?? '')?.claimedAt ?? 0;
-    // The handler stamps claims with the wall clock, so the digest slot is derived from claimedAt.
-    const digestAt = claimedAt + 49 * HOUR;
-    const slot = new Date(digestAt);
-    const hhmm = `${String(slot.getUTCHours()).padStart(2, '0')}:${String(slot.getUTCMinutes()).padStart(2, '0')}`;
-    store.updateSettings({ digestTimes: [hhmm] }, digestAt);
+    // The handler stamps claims with the wall clock, so the tick time is derived from
+    // claimedAt — pinned to midday UTC, because the claim sweep waits out quiet hours
+    // (default 21–9) and a wall-clock-derived hour lands inside them for much of the day.
+    const slot = new Date(claimedAt + 49 * HOUR);
+    slot.setUTCHours(12, 0, 0, 0);
+    if (slot.getTime() < claimedAt + 49 * HOUR) slot.setUTCDate(slot.getUTCDate() + 1);
+    const digestAt = slot.getTime();
+    store.updateSettings({ digestTimes: ['12:00'] }, digestAt);
     expect(digestAt).toBeGreaterThan(claimedAt + 48 * HOUR);
     const autopilot = new FollowUpAutopilot({
       store, memoryStore: memory,
