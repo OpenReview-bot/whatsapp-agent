@@ -286,7 +286,7 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
             id: 'speech-tts',
             section: 'live',
             level: 'pass',
-            label: `Voice synthesis available (OpenAI-compatible TTS: ${host}, model ${ttsSelection.config.model})`,
+            label: `Voice synthesis available (OpenAI-compatible TTS: ${host}, model ${ttsSelection.config.model}, streaming synthesis ${ttsSelection.config.streaming ? 'on' : 'off'})`,
             detail: ttsSelection.config.apiKey
               ? 'Speech endpoint API key is set (presence only; the key is verified by the first synthesis call). Designed voices remain a Google-only capability.'
               : 'Keyless loopback speech endpoint (local server). Designed voices remain a Google-only capability.',
@@ -296,7 +296,7 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
           const ttsKeyless = geminiRoute === 'api_key' && !probes.env.GEMINI_API_KEY?.trim();
           add(ttsKeyless
             ? { id: 'speech-tts', section: 'live', level: 'warn', label: 'Voice synthesis unavailable: GEMINI_PROVIDER=api_key without GEMINI_API_KEY', detail: 'Voice replies are disabled until Google TTS credentials are configured (or select TTS_PROVIDER=openai-compatible); the LLM provider selection does not provide text-to-speech.' }
-            : { id: 'speech-tts', section: 'live', level: 'pass', label: 'Voice synthesis available (Google TTS credential route configured)' });
+            : { id: 'speech-tts', section: 'live', level: 'pass', label: `Voice synthesis available (Google TTS credential route configured, streaming synthesis ${ttsSelection.streaming ? 'on' : 'off'})` });
         }
       } catch (err) {
         add({ id: 'speech-tts', section: 'live', level: 'fail', label: 'TTS provider configuration is invalid', detail: printable(err instanceof Error ? err.message : String(err)) });

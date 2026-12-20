@@ -97,6 +97,8 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `OPENAI_COMPATIBLE_TTS_FORMAT` | string | opus | Requested audio format (`opus`, `wav`, `mp3`, `flac`, `aac`); non-Opus audio is transcoded to WhatsApp Ogg Opus |
 | `OPENAI_COMPATIBLE_TTS_SPEED` | number | | Speech speed multiplier, 0.25–4 |
 | `OPENAI_COMPATIBLE_TTS_MAX_CHARS` | number | 4096 | Per-request input character limit; longer text is chunked at sentence boundaries |
+| `TTS_STREAMING` | string | true | Streaming synthesis for either TTS selection (#258 slice 8): provider audio streams into a progressive Ogg Opus transcode for lower first-audio latency; WhatsApp sends only complete validated audio and a mid-stream failure sends nothing. `false` keeps the buffered paths |
+| `TTS_CHUNK_TIMEOUT_MS` | number | 15000 | Longest silence allowed between streamed audio chunks (100–120000); a stalled chunk fails the synthesis instead of hanging the reply |
 | `ANTHROPIC_API_KEY` | string | | Anthropic API key; required with `LLM_PROVIDER=claude` off loopback, optional for keyless loopback proxies |
 | `ANTHROPIC_MODEL` | string | | Claude model to call (required with `LLM_PROVIDER=claude`; `LLM_MODEL` also satisfies it) |
 | `ANTHROPIC_BASE_URL` | string | `https://api.anthropic.com` | Anthropic API base URL; https required, plain http only on loopback |

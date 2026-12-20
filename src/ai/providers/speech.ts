@@ -11,6 +11,13 @@ import {
   resolveOpenAiTtsConfig,
   type OpenAiTtsConfig,
 } from './openai-tts';
+import {
+  resolveTtsStreamingConfig,
+  type TtsProgress,
+  type TtsSynthesisOptions,
+} from '../tts-stream';
+
+export type { TtsProgress, TtsSynthesisOptions };
 
 /**
  * #258 slice 3: the transcription and TTS capability slots.
@@ -130,7 +137,14 @@ export interface TtsProvider {
   readonly id: string;
   readonly available: boolean;
   readonly unavailableReason?: string;
-  synthesizeVoice(text: string, voiceNameOverride?: string | VoiceProfile): Promise<Buffer>;
+  /**
+   * #258 slice 8: true when synthesis streams provider chunks into a
+   * progressive transcode. Streaming is synthesis-side only — the call
+   * still resolves with one complete, validated Ogg Opus buffer, and a
+   * mid-stream failure rejects instead of yielding partial audio.
+   */
+  readonly streamingSynthesis: boolean;
+  synthesizeVoice(text: string, voiceNameOverride?: string | VoiceProfile, options?: TtsSynthesisOptions): Promise<Buffer>;
   /** Present only when the implementation can store designed voices (Google). */
   createDesignedVoice?(name: string, description: string, baseVoice?: string): Promise<string>;
   /** Why designed voices refuse, when the implementation cannot store them. */
@@ -151,6 +165,7 @@ export function createUnavailableTts(reason: string): TtsProvider {
     id: 'unavailable',
     available: false,
     unavailableReason: reason,
+    streamingSynthesis: false,
     async synthesizeVoice(): Promise<Buffer> {
       throw new TtsUnavailableError('unavailable', reason);
     },
@@ -162,7 +177,7 @@ export type TtsProviderId = 'google' | 'openai-compatible';
 const TTS_PROVIDER_IDS: readonly TtsProviderId[] = ['google', 'openai-compatible'];
 
 export type TtsSelection =
-  | { provider: 'google' }
+  | { provider: 'google'; streaming: boolean; chunkIdleTimeoutMs: number }
   | { provider: 'openai-compatible'; config: OpenAiTtsConfig };
 
 type ProviderEnv = Record<string, string | undefined>;
@@ -182,10 +197,14 @@ export function resolveTtsSelection(env: ProviderEnv = process.env): TtsSelectio
       'Unset TTS_PROVIDER to keep the Google default.',
     );
   }
+  // Slice 8: the streaming knobs validate for every selection, so an
+  // invalid TTS_STREAMING fails doctor loudly instead of being ignored
+  // by whichever implementation happens to be selected.
+  const streamingConfig = resolveTtsStreamingConfig(env);
   if (raw === 'openai-compatible') {
     return { provider: raw, config: resolveOpenAiTtsConfig(env) };
   }
-  return { provider: 'google' };
+  return { provider: 'google', streaming: streamingConfig.streaming, chunkIdleTimeoutMs: streamingConfig.chunkIdleTimeoutMs };
 }
 
 export interface TtsSlotOptions {
@@ -196,6 +215,10 @@ export interface TtsSlotOptions {
   ttsProvider?: TtsProviderId;
   /** Resolved speech-endpoint configuration for the OpenAI-compatible selection. */
   openaiTtsConfig?: OpenAiTtsConfig;
+  /** Streaming synthesis for the Google implementation (slice 8); defaults on. */
+  streaming?: boolean;
+  /** Longest silence allowed between streamed audio chunks (slice 8). */
+  chunkIdleTimeoutMs?: number;
   /** Test seam; production builds the Google synthesizer on the route above. */
   createGoogleTts?: () => TtsProvider;
   /** Test seam; production builds the OpenAI-compatible synthesizer from its config. */
@@ -231,6 +254,8 @@ export function createTtsProvider(options: TtsSlotOptions): TtsProvider {
     vertexOnly: options.geminiProvider === 'vertex',
     provider: options.geminiProvider,
     apiKey: options.geminiApiKey,
+    streaming: options.streaming,
+    chunkIdleTimeoutMs: options.chunkIdleTimeoutMs,
   });
 }
 
@@ -257,7 +282,12 @@ export function createTtsProviderFromEnv(env: ProviderEnv = process.env): TtsPro
   }
   try {
     const { provider } = resolveGeminiProviderConfig(env);
-    return createTtsProvider({ geminiProvider: provider, geminiApiKey: env.GEMINI_API_KEY });
+    return createTtsProvider({
+      geminiProvider: provider,
+      geminiApiKey: env.GEMINI_API_KEY,
+      streaming: selection.streaming,
+      chunkIdleTimeoutMs: selection.chunkIdleTimeoutMs,
+    });
   } catch {
     // GEMINI_PROVIDER=api_key without a key: the typed 503 refusal, as before.
     return createTtsProvider({ geminiProvider: 'api_key', geminiApiKey: undefined });

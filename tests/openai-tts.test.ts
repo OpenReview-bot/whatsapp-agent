@@ -47,7 +47,9 @@ function providerWith(
 ) {
   const calls: Array<{ url: string; init: RequestInit }> = [];
   const transcodes: Buffer[] = [];
-  const provider = new OpenAiCompatibleTtsProvider(resolveOpenAiTtsConfig(env), {
+  // Slice 7 assertions pin the buffered pipeline; slice 8 streaming has
+  // its own suite in tests/tts-streaming.test.ts.
+  const provider = new OpenAiCompatibleTtsProvider(resolveOpenAiTtsConfig({ TTS_STREAMING: 'false', ...env }), {
     transport: async (url, init) => {
       calls.push({ url, init });
       return respond(url, init);
@@ -211,6 +213,7 @@ describe('TTS slot selection (#258 slice 7)', () => {
     const fakeOpenAi: TtsProvider = {
       id: 'openai-compatible-tts',
       available: true,
+      streamingSynthesis: false,
       async synthesizeVoice(text: string) { return Buffer.from(`audio:${text}`); },
     };
     const slot = createTtsProvider({

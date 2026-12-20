@@ -1,6 +1,21 @@
 import type { VoiceProfile } from '../../domain/types';
-import { isOggContainer, transcodeToOggOpus, type OpusTranscoder } from '../audio-opus';
+import {
+  isOggContainer,
+  transcodeStreamToOggOpus,
+  transcodeToOggOpus,
+  transcodeWavSegments,
+  type OpusTranscoder,
+  type StreamOpusTranscoder,
+} from '../audio-opus';
+import { logEvent } from '../../observability/safe-log';
 import { isRecord } from '../response-validation';
+import {
+  combineSignals,
+  readBoundedChunks,
+  resolveTtsStreamingConfig,
+  TtsStreamError,
+  type TtsSynthesisOptions,
+} from '../tts-stream';
 import { cleanTextForSpeech } from '../voice-synthesizer';
 import type { TtsProvider } from './speech';
 
@@ -21,6 +36,14 @@ import type { TtsProvider } from './speech';
  * level, and transcoded once to WhatsApp-acceptable Ogg Opus through the
  * shared media pipeline. Nothing here fabricates audio: every failure is
  * a typed error naming its status.
+ *
+ * Slice 8 adds streaming synthesis: the speech response is pulled chunk
+ * by chunk under byte, idle-timeout, and abort bounds and transcoded
+ * progressively (WAV segments join at the PCM level inside one running
+ * transcode), so first-audio latency is one chunk instead of one full
+ * download. The buffered path remains behind `TTS_STREAMING=false`.
+ * Either way the caller receives one complete validated Ogg Opus
+ * buffer — a mid-stream failure rejects and discards everything.
  */
 
 export type OpenAiTtsTransport = (url: string, init: RequestInit) => Promise<Response>;
@@ -51,6 +74,10 @@ export interface OpenAiTtsConfig {
   speed?: number;
   maxInputChars: number;
   loopback: boolean;
+  /** Slice 8: stream the speech response into a progressive transcode. */
+  streaming: boolean;
+  /** Longest silence allowed between streamed audio chunks. */
+  chunkIdleTimeoutMs: number;
 }
 
 type ProviderEnv = Record<string, string | undefined>;
@@ -131,10 +158,11 @@ export function resolveOpenAiTtsConfig(env: ProviderEnv = process.env): OpenAiTt
   }
   const models = parseCatalog(env.OPENAI_COMPATIBLE_TTS_MODELS, [model]);
   if (!models.includes(model)) models.unshift(model);
+  const { streaming, chunkIdleTimeoutMs } = resolveTtsStreamingConfig(env);
   const path = url.pathname.replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
   const baseUrl = `${url.origin}${path}`;
   const endpoint = path.endsWith('/audio/speech') ? baseUrl : `${baseUrl}/audio/speech`;
-  return { baseUrl, endpoint, apiKey, model, models, voices, defaultVoice, format, speed, maxInputChars, loopback };
+  return { baseUrl, endpoint, apiKey, model, models, voices, defaultVoice, format, speed, maxInputChars, loopback, streaming, chunkIdleTimeoutMs };
 }
 
 export class OpenAiTtsError extends Error {
@@ -269,22 +297,27 @@ export function concatWavBuffers(buffers: readonly Buffer[]): Buffer {
 export interface OpenAiTtsDeps {
   transport?: OpenAiTtsTransport;
   transcode?: OpusTranscoder;
+  transcodeStream?: StreamOpusTranscoder;
 }
 
 export class OpenAiCompatibleTtsProvider implements TtsProvider {
   readonly id = 'openai-compatible-tts';
   readonly available = true;
+  readonly streamingSynthesis: boolean;
   readonly designedVoiceUnavailableReason =
     'Designed voices are a Google TTS capability; the OpenAI-compatible speech endpoint serves its configured voice catalog only.';
   private readonly transport: OpenAiTtsTransport;
   private readonly transcode: OpusTranscoder;
+  private readonly transcodeStream: StreamOpusTranscoder;
 
   constructor(
     private readonly config: OpenAiTtsConfig,
     deps: OpenAiTtsDeps = {},
   ) {
+    this.streamingSynthesis = config.streaming;
     this.transport = deps.transport ?? ((url, init) => fetch(url, init));
     this.transcode = deps.transcode ?? transcodeToOggOpus;
+    this.transcodeStream = deps.transcodeStream ?? transcodeStreamToOggOpus;
   }
 
   /** Only catalog voices reach the wire; anything else speaks with the configured default. */
@@ -363,7 +396,180 @@ export class OpenAiCompatibleTtsProvider implements TtsProvider {
     return bytes;
   }
 
-  async synthesizeVoice(text: string, voiceNameOverride?: string | VoiceProfile): Promise<Buffer> {
+  /** Maps a stream failure onto the provider's typed error taxonomy. */
+  private mapStreamError(err: unknown): unknown {
+    if (err instanceof OpenAiTtsError) return err;
+    if (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')) return err;
+    if (err instanceof TtsStreamError) {
+      return new OpenAiTtsError(`OpenAI-compatible speech ${err.message}`, err.status);
+    }
+    const detail = err instanceof Error ? err.message : String(err);
+    return new OpenAiTtsError(`OpenAI-compatible speech transport error: ${scrubKey(detail, this.config.apiKey)}`, 503);
+  }
+
+  /**
+   * Opens one speech request and returns its streaming body. Error
+   * responses are read whole (they are small and bounded by the declared
+   * length guard) so the typed taxonomy keeps its upstream detail.
+   */
+  private async openSpeechStream(
+    input: string,
+    voice: string,
+    model: string,
+    format: OpenAiTtsFormat,
+    instructions: string | undefined,
+    signal: AbortSignal,
+  ): Promise<ReadableStream<Uint8Array>> {
+    const body: Record<string, unknown> = { model, voice, input, response_format: format };
+    if (this.config.speed !== undefined) body.speed = this.config.speed;
+    if (instructions) body.instructions = instructions;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (this.config.apiKey) headers.Authorization = `Bearer ${this.config.apiKey}`;
+    let response: Response;
+    try {
+      response = await this.transport(this.config.endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        redirect: 'error',
+        signal,
+      });
+    } catch (err) {
+      throw this.mapStreamError(err);
+    }
+    const declared = Number(response.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > MAX_AUDIO_BYTES) {
+      throw new OpenAiTtsError(`OpenAI-compatible speech response exceeded ${MAX_AUDIO_BYTES} bytes`, response.status);
+    }
+    if (!response.ok) {
+      const bytes = Buffer.from(await response.arrayBuffer().catch(() => new ArrayBuffer(0)));
+      let detail = '';
+      try {
+        const parsed: unknown = JSON.parse(bytes.toString('utf8'));
+        if (isRecord(parsed) && isRecord(parsed.error) && typeof parsed.error.message === 'string') {
+          detail = parsed.error.message;
+        }
+      } catch {
+        detail = '';
+      }
+      if (!detail) detail = bytes.length ? bytes.toString('utf8').slice(0, 300) : `HTTP ${response.status}: ${response.statusText}`;
+      throw new OpenAiTtsError(
+        `OpenAI-compatible speech API Error (${response.status}): ${scrubKey(detail.slice(0, 300), this.config.apiKey)}`,
+        response.status,
+        parseRetryAfterMs(response),
+      );
+    }
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json')) {
+      throw new OpenAiTtsError('OpenAI-compatible speech endpoint returned a non-audio response', response.status);
+    }
+    if (!response.body) {
+      throw new OpenAiTtsError('OpenAI-compatible speech endpoint returned no audio', response.status);
+    }
+    return response.body;
+  }
+
+  /** One bounded WAV stream per text chunk, opened lazily in order. */
+  private async *wavSegments(
+    chunks: string[],
+    voice: string,
+    model: string,
+    instructions: string | undefined,
+    signal: AbortSignal,
+    bounded: (body: ReadableStream<Uint8Array>) => AsyncGenerator<Buffer>,
+  ): AsyncGenerator<AsyncGenerator<Buffer>> {
+    for (const chunk of chunks) {
+      const body = await this.openSpeechStream(chunk, voice, model, 'wav', instructions, signal);
+      yield bounded(body);
+    }
+  }
+
+  /**
+   * Streaming synthesis (slice 8): the speech response is pulled chunk
+   * by chunk under byte/idle/abort bounds and transcoded progressively,
+   * so first-audio latency is one chunk instead of one full download.
+   * The caller still receives one complete validated Ogg Opus buffer —
+   * a mid-stream failure rejects and discards everything in flight.
+   */
+  private async synthesizeStreaming(
+    chunks: string[],
+    voice: string,
+    model: string,
+    instructions: string | undefined,
+    options: TtsSynthesisOptions,
+  ): Promise<Buffer> {
+    const startedAt = Date.now();
+    const signal = combineSignals([AbortSignal.timeout(60_000), options.signal]);
+    let bytesReceived = 0;
+    let firstAudioFired = false;
+    const onBytes = (total: number) => {
+      bytesReceived = total;
+      if (!firstAudioFired) {
+        firstAudioFired = true;
+        options.onProgress?.({ phase: 'first-audio', bytesReceived: total, firstAudioMs: Date.now() - startedAt });
+      }
+    };
+    const onFirstAudio = (ms: number) => {
+      logEvent('info', 'voice_synthesis_first_audio', { provider: this.id, ms });
+      options.onProgress?.({ phase: 'transcoding', bytesReceived, firstAudioMs: ms });
+    };
+    const bounded = (body: ReadableStream<Uint8Array>) => readBoundedChunks(body, {
+      maxBytes: MAX_AUDIO_BYTES,
+      idleTimeoutMs: this.config.chunkIdleTimeoutMs,
+      signal,
+      onBytes,
+    });
+    try {
+      const [onlyChunk] = chunks;
+      let audio: Buffer;
+      if (chunks.length === 1 && onlyChunk !== undefined) {
+        const body = await this.openSpeechStream(onlyChunk, voice, model, this.config.format, instructions, signal);
+        if (this.config.format === 'opus') {
+          // Native Ogg Opus passes through, validated on the first bytes
+          // so a mislabeled response fails fast instead of after download.
+          const parts: Buffer[] = [];
+          let head = Buffer.alloc(0);
+          for await (const piece of bounded(body)) {
+            if (head.length < 4) {
+              head = Buffer.concat([head, piece]);
+              if (head.length >= 4 && !isOggContainer(head)) {
+                throw new OpenAiTtsError('OpenAI-compatible speech endpoint returned audio that is not an Ogg container', 200);
+              }
+            }
+            parts.push(piece);
+          }
+          audio = Buffer.concat(parts);
+          if (!audio.length) throw new OpenAiTtsError('OpenAI-compatible speech endpoint returned no audio', 200);
+          if (!isOggContainer(audio)) {
+            throw new OpenAiTtsError('OpenAI-compatible speech endpoint returned audio that is not an Ogg container', 200);
+          }
+          onFirstAudio(Date.now() - startedAt);
+        } else if (this.config.format === 'wav') {
+          async function* segments() { yield bounded(body); }
+          audio = await transcodeWavSegments(segments(), this.transcodeStream, { signal, onFirstAudio, startedAt });
+        } else {
+          audio = await this.transcodeStream(bounded(body), { input: 'container', signal, onFirstAudio, startedAt });
+        }
+      } else {
+        // Multi-chunk: WAV segments join progressively at the PCM level
+        // in one transcode that starts on the first segment's format.
+        audio = await transcodeWavSegments(
+          this.wavSegments(chunks, voice, model, instructions, signal, bounded),
+          this.transcodeStream,
+          { signal, onFirstAudio, startedAt },
+        );
+      }
+      if (!isOggContainer(audio)) {
+        throw new OpenAiTtsError('OpenAI-compatible speech synthesis produced no valid Ogg Opus audio', 200);
+      }
+      options.onProgress?.({ phase: 'complete', bytesReceived, totalMs: Date.now() - startedAt });
+      return audio;
+    } catch (err) {
+      throw this.mapStreamError(err);
+    }
+  }
+
+  async synthesizeVoice(text: string, voiceNameOverride?: string | VoiceProfile, options: TtsSynthesisOptions = {}): Promise<Buffer> {
     const cleanedText = cleanTextForSpeech(text);
     if (!cleanedText) {
       throw new Error('No synthesizable text after cleaning');
@@ -373,6 +579,9 @@ export class OpenAiCompatibleTtsProvider implements TtsProvider {
     const profile = typeof voiceNameOverride === 'object' ? voiceNameOverride : undefined;
     const instructions = profile?.style.trim() ? profile.style.trim() : undefined;
     const chunks = chunkSpeechText(cleanedText, this.config.maxInputChars);
+    if (this.config.streaming) {
+      return this.synthesizeStreaming(chunks, voice, model, instructions, options);
+    }
     const [onlyChunk] = chunks;
     if (chunks.length === 1 && onlyChunk !== undefined) {
       const audio = await this.synthesizeChunk(onlyChunk, voice, model, this.config.format, instructions);

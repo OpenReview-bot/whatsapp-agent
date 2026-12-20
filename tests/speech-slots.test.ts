@@ -89,6 +89,7 @@ describe('TTS slot (#258 slice 3)', () => {
   const fakeGoogle: TtsProvider = {
     id: 'google-tts',
     available: true,
+    streamingSynthesis: true,
     async synthesizeVoice(text: string) { return Buffer.from(`audio:${text}`); },
     async createDesignedVoice() { return 'voice_fixture'; },
   };

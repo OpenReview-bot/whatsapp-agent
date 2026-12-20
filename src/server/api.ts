@@ -283,7 +283,7 @@ export interface ApiDependencies {
   safeguardAudits?: ToolSafeguardAuditLedger;
   secretProposals?: SecretProposalStore;
   /** #258: active LLM provider facts for the status surface. */
-  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string }; transcription?: { available: boolean; provider: string }; tts?: { available: boolean; provider: string }; draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean } };
+  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string }; transcription?: { available: boolean; provider: string }; tts?: { available: boolean; provider: string; streaming?: boolean }; draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean } };
   trafficRadar?: AiTrafficRadar;
   capabilities?: CapabilityEngine;
   salesPipeline?: SalesPipelineStore;
@@ -2219,7 +2219,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (voicePreviewPending) return c.json({error:'A voice preview is already running'},429);
     voicePreviewPending = true;
     try {
-      const audio = await deps.voiceSynthesizer.synthesizeVoice(body.text, body.profile);
+      const audio = await deps.voiceSynthesizer.synthesizeVoice(body.text, body.profile, { signal: c.req.raw.signal });
       return c.body(new Uint8Array(audio),200,{'Content-Type':'audio/ogg','Cache-Control':'no-store'});
     } catch (error) {
       if (error instanceof TtsUnavailableError) return c.json({error:error.message},503);

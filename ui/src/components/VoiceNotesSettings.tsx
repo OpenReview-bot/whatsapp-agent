@@ -6,9 +6,9 @@ import type { VoiceProfile } from '../api/types';
 
 const voices = ['Zephyr','Puck','Charon','Kore','Fenrir','Leda','Orus','Aoede','Callirrhoe','Autonoe','Enceladus','Iapetus','Umbriel','Algieba','Despina','Erinome','Algenib','Rasalgethi','Laomedeia','Achernar','Alnilam','Schedar','Gacrux','Pulcherrima','Achird','Zubenelgenubi','Vindemiatrix','Sadachbia','Sadaltager','Sulafat'];
 const tags = ['short pause','long pause','breath','chuckle','sigh','laugh'];
-type Props = {profiles: VoiceProfile[]; legacyVoice?: string; ttsProvider?: string; onChange: (profiles:VoiceProfile[])=>void; onLegacyChange:(voice:string)=>void; onDesignBusy:(busy:boolean)=>void};
+type Props = {profiles: VoiceProfile[]; legacyVoice?: string; ttsProvider?: string; ttsStreaming?: boolean; onChange: (profiles:VoiceProfile[])=>void; onLegacyChange:(voice:string)=>void; onDesignBusy:(busy:boolean)=>void};
 
-export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,onChange,onLegacyChange,onDesignBusy}:Props) {
+export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreaming,onChange,onLegacyChange,onDesignBusy}:Props) {
   const { tr } = useLocale();
   const [selectedId,setSelectedId] = useState(profiles[0]?.id);
   const selected = profiles.find(profile=>profile.id===selectedId) ?? profiles[0];
@@ -94,6 +94,7 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,onChange,on
     </details>
     <div className="wa-voice-toolbar"><strong>{tr('الأصوات','Voice profiles')} ({profiles.length})</strong><button type="button" className="wa-ps-button wa-ps-button-outline" disabled={profiles.length>=20||designPending||aiPending} onClick={add}><Plus size={16}/>{tr('إضافة صوت','Add voice')}</button></div>
     {ttsProvider==='openai-compatible-tts'&&<p className="wa-voice-empty">{tr('مزود الصوت الحالي OpenAI-compatible: أسماء الأصوات خارج كتالوج الخادم المُعدّ تستخدم الصوت الافتراضي المُعدّ، ونموذج توليد الصوت أدناه خاص بـ Google TTS، والأصوات المصممة غير متاحة.','The active speech provider is OpenAI-compatible: voice names outside the server-configured catalog fall back to the configured default voice, the speech model below applies to Google TTS only, and designed voices are unavailable.')}</p>}
+    {ttsStreaming!==undefined&&<p className="wa-voice-empty">{ttsStreaming?tr('توليد الصوت بالبث مفعّل: يبدأ تحويل الصوت أثناء وصوله لتقليل زمن الانتظار، ولا يُرسل أي صوت جزئي.','Streaming synthesis is on: audio transcodes as it arrives for lower latency, and partial audio is never sent.'):tr('توليد الصوت بالبث غير مفعّل (TTS_STREAMING): يتم تنزيل الصوت كاملًا قبل التحويل.','Streaming synthesis is off (TTS_STREAMING): audio downloads fully before transcoding.')}</p>}
     {profiles.length===0 ? <div className="wa-voice-empty">
       <p>{tr('يستخدم المساعد الصوت الافتراضي حتى تضيف ملفًا صوتيًا.','The assistant uses the default voice until you add a profile.')}</p>
       <label className="wa-ps-field"><span>{tr('الصوت الافتراضي','Default voice')}</span><select disabled={aiPending} dir="ltr" value={defaultPreset?.toLowerCase()||legacyVoice||'kore'} onChange={event=>onLegacyChange(event.target.value)}>

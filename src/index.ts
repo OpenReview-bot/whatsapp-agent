@@ -2009,7 +2009,7 @@ export async function createFableWhatsAppAgent(options: {
           } : {}),
         };
       },
-      tts: { available: voiceSynthesizer?.available ?? false, provider: voiceSynthesizer?.id ?? 'unavailable' },
+      tts: { available: voiceSynthesizer?.available ?? false, provider: voiceSynthesizer?.id ?? 'unavailable', streaming: voiceSynthesizer?.streamingSynthesis ?? false },
     },
     funnelEngine,
     usageLedger: promptUsageLedger,

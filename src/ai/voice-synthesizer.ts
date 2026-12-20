@@ -3,7 +3,24 @@ import type { ModeratorPersona, VoiceProfile } from '../domain/types';
 import { createHash } from 'node:crypto';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import { buildGcloudEnv } from '../spawn-env';
-import { transcodeToOggOpus } from './audio-opus';
+import {
+  isOggContainer,
+  transcodeStreamToOggOpus,
+  transcodeToOggOpus,
+  transcodeWavSegments,
+  type OpusTranscoder,
+  type StreamOpusTranscoder,
+} from './audio-opus';
+import {
+  AsyncQueue,
+  buildWavBuffer,
+  chunkSpeechTextByBytes,
+  combineSignals,
+  readSseAudioChunks,
+  TtsStreamError,
+  WavPcmExtractor,
+  type TtsSynthesisOptions,
+} from './tts-stream';
 
 /**
  * Shared speech-text cleaning for every TTS implementation: strips emojis
@@ -35,6 +52,27 @@ class GeminiTtsError extends Error {
   constructor(readonly status: number) { super('Gemini TTS failed (' + status + ')'); }
 }
 
+/**
+ * A streaming Gemini failure. `audioStarted` separates the two fallback
+ * disciplines: before any audio byte, the buffered same-model request
+ * may still succeed; after audio started, the partial stream is
+ * discarded and only the full re-synthesis fallback (Chirp) may run.
+ */
+class GeminiStreamError extends Error {
+  readonly status: number;
+  readonly audioStarted: boolean;
+  constructor(message: string, status: number, audioStarted: boolean) {
+    super(message);
+    this.name = 'GeminiStreamError';
+    this.status = status;
+    this.audioStarted = audioStarted;
+  }
+}
+
+const MAX_AUDIO_BYTES = 20_000_000;
+/** Chirp's text:synthesize request limit is 5000 UTF-8 bytes; stay under it. */
+const CHIRP_MAX_TEXT_BYTES = 4500;
+
 
 export interface VoiceSynthesizerOptions {
   languageCode?: string;
@@ -48,15 +86,23 @@ export interface VoiceSynthesizerOptions {
    */
   provider?: 'vertex' | 'api_key' | 'auto';
   apiKey?: string;
+  /** Slice 8: stream Gemini TTS over SSE into a progressive transcode. Defaults on. */
+  streaming?: boolean;
+  /** Longest silence allowed between streamed audio chunks (slice 8). */
+  chunkIdleTimeoutMs?: number;
   /** Server-side test seam; production keeps Google Cloud credentials and global fetch. */
   authProvider?: () => Promise<{ token: string; project: string }>;
   fetcher?: (input: string, init?: RequestInit) => Promise<Response>;
+  /** Test seams; production uses the shared ffmpeg media pipeline. */
+  transcode?: OpusTranscoder;
+  transcodeStream?: StreamOpusTranscoder;
 }
 
 export class VoiceSynthesizer {
   /** #258 slice 3: this class is the Google implementation of the TTS slot. */
   readonly id = 'google-tts';
   readonly available = true;
+  readonly streamingSynthesis: boolean;
   private languageCode: string;
   private voiceName?: string;
   private ssmlGender: 'MALE' | 'FEMALE';
@@ -69,6 +115,10 @@ export class VoiceSynthesizer {
   private project?: string;
   private readonly authProvider?: () => Promise<{ token: string; project: string }>;
   private readonly fetcher: (input: string, init?: RequestInit) => Promise<Response>;
+  private readonly streaming: boolean;
+  private readonly chunkIdleTimeoutMs: number;
+  private readonly transcode: OpusTranscoder;
+  private readonly transcodeStream: StreamOpusTranscoder;
 
   constructor(options: VoiceSynthesizerOptions = {}) {
     this.languageCode = options.languageCode ?? 'ar-XA';
@@ -80,6 +130,11 @@ export class VoiceSynthesizer {
     this.apiKey = options.apiKey?.trim() || undefined;
     this.authProvider = options.authProvider;
     this.fetcher = options.fetcher ?? fetch;
+    this.streaming = options.streaming ?? true;
+    this.streamingSynthesis = this.streaming;
+    this.chunkIdleTimeoutMs = options.chunkIdleTimeoutMs ?? 15_000;
+    this.transcode = options.transcode ?? transcodeToOggOpus;
+    this.transcodeStream = options.transcodeStream ?? transcodeStreamToOggOpus;
   }
 
   setVoiceName(name: string) {
@@ -157,32 +212,30 @@ export class VoiceSynthesizer {
 
   /** Transcodes synthesized audio to WhatsApp Ogg Opus via the shared media pipeline. */
   private async transcodeWavToOpus(wavBuffer: Buffer): Promise<Buffer> {
-    return transcodeToOggOpus(wavBuffer);
+    return this.transcode(wavBuffer);
   }
 
-  /**
-   * Synthesizes audio using Google Gemini 3.8 Flash TTS on the global Agent Platform endpoint
-   */
-  private async synthesizeWithGeminiTts(
+  private geminiRequest(
     text: string,
     voiceName: string,
     auth: { token: string; project: string } | { apiKey: string },
-    profile?: VoiceProfile
-  ): Promise<Buffer> {
+    profile: VoiceProfile | undefined,
+    stream: boolean,
+  ): { url: string; headers: Record<string, string>; body: string; model: string } {
     // Normalize voice name to standard Gemini voice (kore, puck, fenrir, aoede, charon)
     const strippedVoice = voiceName.replace(/^ar-XA-Chirp3-HD-/, '') || 'Kore';
     const normalizedVoice = profile ? strippedVoice : strippedVoice.charAt(0).toUpperCase() + strippedVoice.slice(1);
-    const ttsModel = profile?.model || process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts';
-
+    const model = profile?.model || process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts';
     // Vertex and the Gemini Developer API accept the same single-speaker body:
     // a verbatim transcript, turn-level speechMetadata.style, and speechConfig.voiceConfig.voice.
     const viaApiKey = 'apiKey' in auth;
+    const action = stream ? 'streamGenerateContent?alt=sse' : 'generateContent';
     const url = viaApiKey
-      ? `https://generativelanguage.googleapis.com/v1beta/models/${ttsModel}:generateContent`
-      : `https://aiplatform.googleapis.com/v1/projects/${auth.project}/locations/global/publishers/google/models/${ttsModel}:generateContent`;
-    const res = await this.fetcher(url, {
-      method: 'POST',
-      signal: AbortSignal.timeout(60000),
+      ? `https://generativelanguage.googleapis.com/v1beta/models/${model}:${action}`
+      : `https://aiplatform.googleapis.com/v1/projects/${auth.project}/locations/global/publishers/google/models/${model}:${action}`;
+    return {
+      url,
+      model,
       headers: viaApiKey
         ? { 'Content-Type': 'application/json', 'x-goog-api-key': auth.apiKey }
         : {
@@ -198,7 +251,26 @@ export class VoiceSynthesizer {
             voiceConfig: { voice: normalizedVoice }
           }
         }
-      })
+      }),
+    };
+  }
+
+  /**
+   * Synthesizes audio using Google Gemini 3.8 Flash TTS on the global Agent Platform endpoint
+   */
+  private async synthesizeWithGeminiTts(
+    text: string,
+    voiceName: string,
+    auth: { token: string; project: string } | { apiKey: string },
+    profile?: VoiceProfile,
+    options: TtsSynthesisOptions = {},
+  ): Promise<Buffer> {
+    const request = this.geminiRequest(text, voiceName, auth, profile, false);
+    const res = await this.fetcher(request.url, {
+      method: 'POST',
+      signal: combineSignals([AbortSignal.timeout(60000), options.signal]),
+      headers: request.headers,
+      body: request.body,
     });
 
     if (!res.ok) {
@@ -221,55 +293,132 @@ export class VoiceSynthesizer {
   }
 
   /**
-   * Synthesizes Arabic text into native WhatsApp-compatible OGG Opus PTT audio buffer
-   * Tries Gemini 3.8 Flash TTS first, and falls back gracefully to Chirp 3 HD if needed.
+   * Streaming Gemini TTS (slice 8): `streamGenerateContent` SSE audio
+   * chunks feed a progressive transcode as they arrive. Streamed audio
+   * is raw PCM (the mime type carries the rate) or a WAV stream; both
+   * are sniffed from the first bytes. Failures carry whether any audio
+   * had started, which decides the fallback discipline upstream.
    */
-  async synthesizeVoice(text: string, voiceNameOverride?: string | VoiceProfile): Promise<Buffer> {
-    const auth = await this.resolveTtsAuth();
-
-    const cleanedText = cleanTextForSpeech(text);
-
-    if (!cleanedText) {
-      throw new Error('No synthesizable text after cleaning');
-    }
-
-    const profile = typeof voiceNameOverride === 'object' ? voiceNameOverride : undefined;
-    const requestedVoice = (typeof voiceNameOverride === 'string' ? voiceNameOverride : profile?.voice) || this.voiceName || 'Kore';
-
-    // 1. Primary: Try Gemini 3.8 Flash TTS
-    try {
-      logEvent('info', 'voice_synthesis_started', { model: profile?.model || process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts' });
-      return await this.synthesizeWithGeminiTts(cleanedText, requestedVoice, auth, profile);
-    } catch (err: unknown) {
-      // The Chirp 3 HD fallback needs Google Cloud credentials, which the API-key route does not have.
-      if (!('token' in auth) || this.vertexOnly || profile || (err instanceof GeminiTtsError && (err.status === 401 || err.status === 403))) throw err;
-      logEvent('warn', 'voice_synthesis_fallback', { from: 'gemini-3.8-flash-tts', to: 'chirp3-hd', error: describeErrorDetail(err) });
-    }
-
-    // 2. Fallback: Google Cloud Chirp 3 HD
-    const chirpVoice = requestedVoice.startsWith('ar-XA') ? requestedVoice : `ar-XA-Chirp3-HD-Fenrir`;
-    const requestBody: Record<string, unknown> = {
-      input: { text: cleanedText },
-      voice: {
-        languageCode: this.languageCode,
-        name: chirpVoice,
-        ssmlGender: this.ssmlGender
-      },
-      audioConfig: {
-        audioEncoding: 'OGG_OPUS',
-        speakingRate: this.speakingRate
-      }
+  private async synthesizeWithGeminiTtsStreaming(
+    text: string,
+    voiceName: string,
+    auth: { token: string; project: string } | { apiKey: string },
+    profile: VoiceProfile | undefined,
+    options: TtsSynthesisOptions,
+  ): Promise<Buffer> {
+    const startedAt = Date.now();
+    const signal = combineSignals([AbortSignal.timeout(60000), options.signal]);
+    const request = this.geminiRequest(text, voiceName, auth, profile, true);
+    let audioStarted = false;
+    let bytesReceived = 0;
+    const onFirstAudio = (ms: number) => {
+      logEvent('info', 'voice_synthesis_first_audio', { provider: this.id, ms });
+      options.onProgress?.({ phase: 'transcoding', bytesReceived, firstAudioMs: ms });
     };
+    try {
+      const res = await this.fetcher(request.url, {
+        method: 'POST',
+        signal,
+        headers: request.headers,
+        body: request.body,
+      });
+      if (!res.ok) throw new GeminiTtsError(res.status);
+      if (!res.body) throw new Error('gemini-3.8-flash-tts returned no audio inlineData');
+      const chunks = readSseAudioChunks(res.body, {
+        maxBytes: MAX_AUDIO_BYTES,
+        idleTimeoutMs: this.chunkIdleTimeoutMs,
+        signal,
+      });
+      const iterator = chunks[Symbol.asyncIterator]();
+      // Pull the first audio chunk to sniff the stream format before the
+      // transcoder starts; a failure here is a pre-audio failure.
+      let head = Buffer.alloc(0);
+      let mimeType: string | undefined;
+      const buffered: Buffer[] = [];
+      while (head.length < 4) {
+        const next = await iterator.next();
+        if (next.done) break;
+        audioStarted = true;
+        bytesReceived += next.value.bytes.length;
+        mimeType = mimeType ?? next.value.mimeType;
+        buffered.push(next.value.bytes);
+        head = Buffer.concat(buffered);
+      }
+      if (!audioStarted) throw new Error('gemini-3.8-flash-tts returned no audio inlineData');
+      options.onProgress?.({ phase: 'first-audio', bytesReceived, firstAudioMs: Date.now() - startedAt });
+      const queue = new AsyncQueue<Buffer>(16);
+      const producer = (async () => {
+        try {
+          for (const piece of buffered) await queue.push(piece);
+          for (;;) {
+            const next = await iterator.next();
+            if (next.done) break;
+            bytesReceived += next.value.bytes.length;
+            await queue.push(next.value.bytes);
+          }
+          queue.end();
+        } catch (err) {
+          queue.fail(err);
+        }
+      })();
+      producer.catch(() => undefined);
+      let audio: Buffer;
+      if (head.toString('ascii', 0, 4) === 'RIFF') {
+        async function* segments() { yield queue; }
+        audio = await transcodeWavSegments(segments(), this.transcodeStream, { signal, onFirstAudio, startedAt });
+      } else {
+        const rateMatch = mimeType?.match(/rate=(\d+)/);
+        const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+        audio = await this.transcodeStream(queue, {
+          input: 'pcm',
+          sampleRate: Number.isFinite(sampleRate) && sampleRate >= 8000 && sampleRate <= 192_000 ? sampleRate : 24000,
+          channels: 1,
+          signal,
+          onFirstAudio,
+          startedAt,
+        });
+      }
+      await producer;
+      if (!isOggContainer(audio)) throw new Error('gemini-3.8-flash-tts streaming produced no valid Ogg Opus audio');
+      options.onProgress?.({ phase: 'complete', bytesReceived, totalMs: Date.now() - startedAt });
+      return audio;
+    } catch (err) {
+      if (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')) throw err;
+      if (err instanceof GeminiTtsError) throw err;
+      if (err instanceof TtsStreamError) throw new GeminiStreamError(err.message, err.status, audioStarted);
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new GeminiStreamError(detail, 503, audioStarted);
+    }
+  }
 
+  /** One Chirp request; returns the decoded audio buffer. */
+  private async synthesizeChirpChunk(
+    text: string,
+    chirpVoice: string,
+    encoding: 'OGG_OPUS' | 'LINEAR16',
+    auth: { token: string; project: string },
+    signal: AbortSignal,
+  ): Promise<Buffer> {
     const response = await this.fetcher('https://texttospeech.googleapis.com/v1/text:synthesize', {
       method: 'POST',
-      signal: AbortSignal.timeout(60000),
+      signal,
       headers: {
         'Authorization': `Bearer ${auth.token}`,
         'X-Goog-User-Project': auth.project,
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify(requestBody)
+      body: JSON.stringify({
+        input: { text },
+        voice: {
+          languageCode: this.languageCode,
+          name: chirpVoice,
+          ssmlGender: this.ssmlGender
+        },
+        audioConfig: {
+          audioEncoding: encoding,
+          speakingRate: this.speakingRate
+        }
+      })
     });
 
     if (!response.ok) {
@@ -281,7 +430,104 @@ export class VoiceSynthesizer {
     if (!isRecord(data) || typeof data.audioContent !== 'string' || !data.audioContent) {
       throw new Error('Google Cloud Text-to-Speech returned empty audioContent');
     }
-
     return Buffer.from(data.audioContent, 'base64');
+  }
+
+  /** One LINEAR16 WAV segment per Chirp text chunk, synthesized lazily in order. */
+  private async *chirpSegments(
+    chunks: string[],
+    chirpVoice: string,
+    auth: { token: string; project: string },
+    signal: AbortSignal,
+  ): AsyncGenerator<AsyncGenerator<Buffer>> {
+    for (const chunk of chunks) {
+      const wav = await this.synthesizeChirpChunk(chunk, chirpVoice, 'LINEAR16', auth, signal);
+      yield (async function* () { yield wav; })();
+    }
+  }
+
+  /**
+   * Chirp 3 HD fallback with chunked-request parity (slice 8): text
+   * over the request byte limit synthesizes as sequential LINEAR16
+   * chunks joined progressively at the PCM level, so long replies
+   * transcode while later chunks still synthesize. Single-chunk text
+   * keeps the native OGG_OPUS passthrough.
+   */
+  private async synthesizeWithChirp(
+    cleanedText: string,
+    requestedVoice: string,
+    auth: { token: string; project: string },
+    options: TtsSynthesisOptions,
+  ): Promise<Buffer> {
+    const chirpVoice = requestedVoice.startsWith('ar-XA') ? requestedVoice : `ar-XA-Chirp3-HD-Fenrir`;
+    const signal = combineSignals([AbortSignal.timeout(60000), options.signal]);
+    const chunks = chunkSpeechTextByBytes(cleanedText, CHIRP_MAX_TEXT_BYTES);
+    const [onlyChunk] = chunks;
+    if (chunks.length === 1 && onlyChunk !== undefined) {
+      return this.synthesizeChirpChunk(onlyChunk, chirpVoice, 'OGG_OPUS', auth, signal);
+    }
+    if (this.streaming) {
+      return transcodeWavSegments(this.chirpSegments(chunks, chirpVoice, auth, signal), this.transcodeStream, { signal });
+    }
+    const extractor = new WavPcmExtractor();
+    const pcmPieces: Buffer[] = [];
+    let first = true;
+    for (const chunk of chunks) {
+      if (!first) extractor.beginSegment();
+      first = false;
+      const wav = await this.synthesizeChirpChunk(chunk, chirpVoice, 'LINEAR16', auth, signal);
+      pcmPieces.push(...extractor.push(wav));
+    }
+    extractor.finish();
+    if (!extractor.format) throw new Error('Google Cloud Text-to-Speech returned empty audioContent');
+    return this.transcode(buildWavBuffer(extractor.format, Buffer.concat(pcmPieces)));
+  }
+
+  /**
+   * Synthesizes Arabic text into native WhatsApp-compatible OGG Opus PTT audio buffer
+   * Tries Gemini 3.8 Flash TTS first, and falls back gracefully to Chirp 3 HD if needed.
+   */
+  async synthesizeVoice(text: string, voiceNameOverride?: string | VoiceProfile, options: TtsSynthesisOptions = {}): Promise<Buffer> {
+    const auth = await this.resolveTtsAuth();
+
+    const cleanedText = cleanTextForSpeech(text);
+
+    if (!cleanedText) {
+      throw new Error('No synthesizable text after cleaning');
+    }
+
+    const profile = typeof voiceNameOverride === 'object' ? voiceNameOverride : undefined;
+    const requestedVoice = (typeof voiceNameOverride === 'string' ? voiceNameOverride : profile?.voice) || this.voiceName || 'Kore';
+
+    // 1. Primary: Try Gemini 3.8 Flash TTS (streaming first when enabled)
+    try {
+      logEvent('info', 'voice_synthesis_started', { model: profile?.model || process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts' });
+      if (this.streaming) {
+        try {
+          return await this.synthesizeWithGeminiTtsStreaming(cleanedText, requestedVoice, auth, profile, options);
+        } catch (streamErr: unknown) {
+          // A pre-audio stream failure earns one buffered same-model
+          // attempt; auth rejections and caller aborts never retry, and
+          // a mid-stream failure discards the partial stream outright.
+          const preAudio = streamErr instanceof GeminiTtsError
+            || (streamErr instanceof GeminiStreamError && !streamErr.audioStarted);
+          const authFailure = (streamErr instanceof GeminiTtsError || streamErr instanceof GeminiStreamError)
+            && (streamErr.status === 401 || streamErr.status === 403);
+          if (!preAudio || authFailure) throw streamErr;
+          logEvent('warn', 'voice_synthesis_stream_fallback', { from: 'gemini-streaming', to: 'gemini-buffered', error: describeErrorDetail(streamErr) });
+          return await this.synthesizeWithGeminiTts(cleanedText, requestedVoice, auth, profile, options);
+        }
+      }
+      return await this.synthesizeWithGeminiTts(cleanedText, requestedVoice, auth, profile, options);
+    } catch (err: unknown) {
+      // The Chirp 3 HD fallback needs Google Cloud credentials, which the API-key route does not have.
+      const status = err instanceof GeminiTtsError || err instanceof GeminiStreamError ? err.status : undefined;
+      if (!('token' in auth) || this.vertexOnly || profile || status === 401 || status === 403) throw err;
+      if (err instanceof Error && err.name === 'AbortError') throw err;
+      logEvent('warn', 'voice_synthesis_fallback', { from: 'gemini-3.8-flash-tts', to: 'chirp3-hd', error: describeErrorDetail(err) });
+    }
+
+    // 2. Fallback: Google Cloud Chirp 3 HD
+    return this.synthesizeWithChirp(cleanedText, requestedVoice, auth, options);
   }
 }
