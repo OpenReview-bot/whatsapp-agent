@@ -1491,6 +1491,7 @@ export class WhatsAppSocketClient {
       await captureMedia(message.imageMessage.mimetype || 'image/jpeg', 'image');
     } else if (message.videoMessage) {
       type = 'video';
+      mediaKind = 'video';
       mediaMimetype = message.videoMessage.mimetype || undefined;
       const videoBytes = Number(message.videoMessage.fileLength ?? 0);
       mediaSizeBytes = Number.isFinite(videoBytes) && videoBytes > 0 ? videoBytes : undefined;
@@ -1509,6 +1510,17 @@ export class WhatsAppSocketClient {
         ? `📄 ${message.documentMessage.caption}`
         : `📄 [ملف: ${message.documentMessage.fileName || 'مستند'}]`;
       await captureMedia(message.documentMessage.mimetype || 'application/octet-stream', message.documentMessage.fileName || 'document');
+    } else if (message.stickerMessage) {
+      // #504 final: stickers are conversation content, not protocol
+      // traffic — persist them (with bytes staged for mirrors) instead of
+      // dropping them as unsupported.
+      type = 'sticker';
+      mediaKind = 'sticker';
+      mediaMimetype = message.stickerMessage.mimetype || 'image/webp';
+      const stickerBytes = Number(message.stickerMessage.fileLength ?? 0);
+      mediaSizeBytes = Number.isFinite(stickerBytes) && stickerBytes > 0 ? stickerBytes : undefined;
+      text = '🏷️ [ملصق]';
+      await captureMedia(mediaMimetype, 'sticker.webp');
     }
 
     // Do NOT generate phantom bubbles for empty / unsupported messages
@@ -1521,7 +1533,8 @@ export class WhatsAppSocketClient {
       message.imageMessage?.contextInfo ||
       message.videoMessage?.contextInfo ||
       message.audioMessage?.contextInfo ||
-      message.documentMessage?.contextInfo;
+      message.documentMessage?.contextInfo ||
+      message.stickerMessage?.contextInfo;
 
     const replyToId = contextInfo?.stanzaId || undefined;
     let quotedMessage: ChatMessage['quotedMessage'] = undefined;
@@ -1560,6 +1573,9 @@ export class WhatsAppSocketClient {
         } else if (qMsg.documentMessage) {
           quotedText = `📄 ${qMsg.documentMessage.fileName || 'مستند'}`;
           quotedType = 'document';
+        } else if (qMsg.stickerMessage) {
+          quotedText = '🏷️ ملصق';
+          quotedType = 'sticker';
         }
       }
 

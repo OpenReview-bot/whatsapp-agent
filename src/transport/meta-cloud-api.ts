@@ -89,7 +89,7 @@ export interface MetaCloudVoiceNoteRequest {
 /** #584: a file send by uploaded media ID (document/image/audio bytes, never a link). */
 export interface MetaCloudMediaUploadRequest {
   to: string;
-  kind: 'document' | 'image' | 'audio';
+  kind: 'document' | 'image' | 'audio' | 'video';
   bytes: Buffer | Uint8Array;
   mimeType: string;
   fileName?: string;
@@ -118,6 +118,9 @@ export type MetaCloudWebhookEvent =
     attribution?: CtwaAttribution }
   | { kind: 'interactive_reply'; chatId: string; nativeMessageId: string; timestampMs: number;
     quotedMessageId: string; tap: InteractiveTap }
+  // #504 final: a customer reaction (empty emoji = reaction removed).
+  | { kind: 'inbound_reaction'; chatId: string; nativeMessageId: string; timestampMs: number;
+    targetMessageId: string; emoji: string }
   // WA-024: structurally valid content the transport does not support is surfaced
   // explicitly instead of being silently dropped.
   | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string }
@@ -141,7 +144,7 @@ export class MetaCloudTemplateSyncError extends Error {
   }
 }
 
-export type MetaCloudInboundMediaKind = 'audio' | 'image' | 'video' | 'document';
+export type MetaCloudInboundMediaKind = 'audio' | 'image' | 'video' | 'document' | 'sticker';
 export interface MetaCloudInboundMedia {
   kind: MetaCloudInboundMediaKind;
   mediaId: string;
@@ -271,7 +274,7 @@ const CLOUD_JID = /^(\d{6,15})@s[.]whatsapp[.]net$/;
 const TEMPLATE_LANGUAGE = /^[a-z]{2,3}(?:_[A-Z]{2})?$/;
 const MEDIA_ID = /^\d{1,64}$/;
 const MIME_TYPE = /^[a-z]+\/[a-z0-9.+-]{1,100}(?:;\s?[a-z0-9=.\-; ]{1,100})?$/i;
-const INBOUND_MEDIA_KINDS: readonly MetaCloudInboundMediaKind[] = ['audio', 'image', 'video', 'document'];
+const INBOUND_MEDIA_KINDS: readonly MetaCloudInboundMediaKind[] = ['audio', 'image', 'video', 'document', 'sticker'];
 const MEDIA_REQUEST_TIMEOUT_MS = 20_000;
 // Meta accepts audio messages up to 16 MB.
 const MAX_AUDIO_UPLOAD_BYTES = 16 * 1024 * 1024;
@@ -279,12 +282,18 @@ const UPLOAD_AUDIO_TYPES: Record<string, string> = {
   'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/amr': 'amr'
 };
 // #584: per-kind upload ceilings and the mimetypes Meta accepts per kind.
-const UPLOAD_MEDIA_LIMITS: Record<'document' | 'image' | 'audio', { maxBytes: number; types: Record<string, string> }> = {
+const UPLOAD_MEDIA_LIMITS: Record<'document' | 'image' | 'audio' | 'video', { maxBytes: number; types: Record<string, string> }> = {
   image: {
     maxBytes: 5 * 1024 * 1024,
     types: { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' },
   },
   audio: { maxBytes: MAX_AUDIO_UPLOAD_BYTES, types: UPLOAD_AUDIO_TYPES },
+  // #504 final: Meta's video upload contract accepts mp4/3gpp up to
+  // 16 MB; other containers (quicktime/webm) refuse before any send.
+  video: {
+    maxBytes: 16 * 1024 * 1024,
+    types: { 'video/mp4': 'mp4', 'video/3gpp': '3gp' },
+  },
   document: {
     maxBytes: 100 * 1024 * 1024,
     types: {
@@ -434,7 +443,15 @@ function parseMessage(rawMessage: unknown, events: MetaCloudWebhookEvent[], drop
   const tap = messageType === 'interactive' && quoted.quotedMessageId
     ? parseMetaInteractiveTap(message) : null;
   const messageChatId = `${canonicalizePhoneDigits(messageFrom) ?? messageFrom}@s.whatsapp.net`;
-  if (tap && quoted.quotedMessageId) {
+  const reactionBody = messageType === 'reaction' ? record(message.reaction) : null;
+  if (reactionBody && typeof reactionBody.message_id === 'string' && META_MESSAGE_ID.test(reactionBody.message_id)
+    && typeof reactionBody.emoji === 'string' && reactionBody.emoji.length <= MAX_REACTION_LENGTH) {
+    events.push({
+      kind: 'inbound_reaction', chatId: messageChatId,
+      nativeMessageId: messageId, timestampMs,
+      targetMessageId: reactionBody.message_id, emoji: reactionBody.emoji,
+    });
+  } else if (tap && quoted.quotedMessageId) {
     events.push({
       kind: 'interactive_reply', chatId: messageChatId,
       nativeMessageId: messageId, timestampMs, quotedMessageId: quoted.quotedMessageId, tap
@@ -842,8 +859,31 @@ export class MetaCloudApi {
     return this.uploadMedia('audio', audio, mimeType, undefined, 'voice');
   }
 
+  /**
+   * #504 final: sticker parity on Meta — upload the WebP through the
+   * image media contract, then send Meta's sticker message type by ID.
+   * The 100 KB sticker cap is enforced upstream (decodeStickerBase64).
+   */
+  async sendSticker(request: {
+    to: string;
+    bytes: Buffer | Uint8Array;
+    replyToMessageId?: string;
+    lastInboundAtMs: number;
+  }): Promise<MetaCloudSendAccepted> {
+    const to = recipientNumber(request.to);
+    this.assertServiceWindow(request.lastInboundAtMs, 'free-form stickers');
+    const replyTo = typeof request.replyToMessageId === 'string' && META_MESSAGE_ID.test(request.replyToMessageId)
+      ? request.replyToMessageId : undefined;
+    const mediaId = await this.uploadMedia('image', request.bytes, 'image/webp', 'sticker.webp');
+    return this.send({
+      messaging_product: 'whatsapp', to, type: 'sticker',
+      sticker: { id: mediaId },
+      ...(replyTo ? { context: { message_id: replyTo } } : {})
+    });
+  }
+
   private async uploadMedia(
-    kind: 'document' | 'image' | 'audio',
+    kind: 'document' | 'image' | 'audio' | 'video',
     bytes: Buffer | Uint8Array,
     mimeType: string,
     fileName?: string,
