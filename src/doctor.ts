@@ -53,7 +53,7 @@ export interface DoctorProbes {
   /** #461 remainder: booking payment slot readiness (env-name resolution); never carries secret values. */
   checkBookingPayments?: () => Promise<{
     configured: boolean; checkoutResolvable: boolean; webhookConfigured: boolean;
-    servicesWithTerms: number; refundsPending: number;
+    servicesWithTerms: number; refundsPending: number; balancesOverdue?: number;
   } | null>;
   /** #452: local database and per-table sizes for the retention size warning. */
   storageSize?: () => StorageSizeProbe;
@@ -492,7 +492,10 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
             add({ id: 'booking-payments', section: 'live', level: 'warn', label: 'Booking payments priced or configured but the slot does not resolve — priced holds will wait payment_pending with no checkout link', detail: 'Set the env vars named in the payment slot config (checkout endpoint, API secret, webhook secret)' });
           }
           if (payments.refundsPending > 0) {
-            add({ id: 'booking-refunds', section: 'live', level: 'warn', label: `${payments.refundsPending} booking refund(s) pending — complete the refund at the provider, then mark it done`, detail: 'Refunds are honest-manual: the slot records refund_pending until the owner completes it' });
+            add({ id: 'booking-refunds', section: 'live', level: 'warn', label: `${payments.refundsPending} booking refund(s) pending — complete the refund at the provider, then mark it done`, detail: 'Refunds are honest-manual: the slot records refund_pending (or partially_refunded with the remainder due) until the owner completes it' });
+          }
+          if ((payments.balancesOverdue ?? 0) > 0) {
+            add({ id: 'booking-balances', section: 'live', level: 'warn', label: `${payments.balancesOverdue} deposit balance(s) overdue — bookings stay confirmed; collect the balance or cancel manually`, detail: 'An overdue balance never auto-cancels a paid booking; the balance link rides the appointment reminders' });
           }
         }
       } catch (err) {

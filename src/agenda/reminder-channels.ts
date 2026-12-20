@@ -232,6 +232,8 @@ export interface ReminderTextInput {
   unsubscribeUrl?: string | null;
   /** Name the SMS STOP path; true only when the inbound webhook resolves. */
   smsStopHint?: boolean;
+  /** Outstanding deposit balance (#461 remainder); null when fully paid. */
+  balanceDue?: { amountMinor: number; currency: string; checkoutUrl: string | null } | null;
 }
 
 function zonedDateTime(startMs: number, timeZone: string): { date: string; time: string } {
@@ -264,6 +266,15 @@ export function renderReminderText(input: ReminderTextInput): { subject: string;
     ];
   if (input.meetingUrl) {
     lines.push(ar ? `رابط الاجتماع: ${input.meetingUrl}` : `Join link: ${input.meetingUrl}`);
+  }
+  // Deposit balance (#461 remainder): the reminder rides the existing
+  // channels and carries the hosted balance link when one is minted;
+  // the amount is exact minor units formatted for the 2-decimal slot.
+  if (input.balanceDue) {
+    const amount = `${(input.balanceDue.amountMinor / 100).toFixed(2)} ${input.balanceDue.currency}`;
+    lines.push(ar
+      ? `المتبقي من قيمة الحجز: ${amount}${input.balanceDue.checkoutUrl ? ` — رابط الدفع: ${input.balanceDue.checkoutUrl}` : ''}`
+      : `Balance still due for this booking: ${amount}${input.balanceDue.checkoutUrl ? ` — pay here: ${input.balanceDue.checkoutUrl}` : ''}`);
   }
   // Opt-out copy is promised only when the surface behind it is live:
   // an unsubscribe link with no verifier, or a STOP hint with no inbound

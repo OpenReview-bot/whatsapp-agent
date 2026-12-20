@@ -137,9 +137,15 @@ export interface AgendaScheduleDto {
   payment: AgendaServicePaymentDto | null;
 }
 
+export type AgendaDepositPolicyDto =
+  | { kind: 'amount'; amountMinor: number; balanceDueHoursBefore?: number }
+  | { kind: 'percent'; percent: number; balanceDueHoursBefore?: number };
+
 export interface AgendaServicePaymentDto {
   amountMinor: number;
   currency: string;
+  /** Deposit split (#461 remainder); null = full-amount payment. */
+  deposit: AgendaDepositPolicyDto | null;
 }
 
 /** Payment slot config by env-var name only (values never returned). */
@@ -151,7 +157,8 @@ export interface AgendaPaymentConfigDto {
 
 export type AgendaPaymentState =
   | 'pending' | 'paid' | 'paid_manual' | 'failed'
-  | 'expired' | 'voided' | 'refund_pending' | 'refunded';
+  | 'expired' | 'voided' | 'refund_pending' | 'refunded'
+  | 'deposit_paid' | 'balance_pending' | 'balance_overdue' | 'partially_refunded';
 
 export interface AgendaPaymentDto {
   id: string;
@@ -167,6 +174,15 @@ export interface AgendaPaymentDto {
   attempts: number;
   lastError: string | null;
   paidAtMs: number | null;
+  depositMinor: number | null;
+  balanceMinor: number;
+  depositPaidAtMs: number | null;
+  balanceCheckoutUrl: string | null;
+  balanceProviderRef: string | null;
+  balanceAttempts: number;
+  balanceLastError: string | null;
+  balanceDueAtMs: number | null;
+  refundedMinor: number;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -188,6 +204,13 @@ export interface AgendaAppointmentPaymentDto {
   currency: string;
   expiresAtMs: number | null;
   lastError: string | null;
+  depositMinor: number | null;
+  balanceMinor: number;
+  balanceCheckoutUrl: string | null;
+  balanceDueAtMs: number | null;
+  paidMinor: number;
+  refundedMinor: number;
+  refundDueMinor: number;
 }
 
 export interface AgendaSlotDto {
@@ -435,7 +458,8 @@ export const agendaApi = {
   requestRefund: (id: string) =>
     agendaJson<{ payment: AgendaPaymentDto }>(`/api/agenda/appointments/${encodeURIComponent(id)}/payment/refund`,
       (v): v is { payment: AgendaPaymentDto } => isRecordOf(v) && isRecordOf(v.payment), post({})),
-  completeRefund: (id: string) =>
+  completeRefund: (id: string, amountMinor?: number) =>
     agendaJson<{ payment: AgendaPaymentDto }>(`/api/agenda/appointments/${encodeURIComponent(id)}/payment/refund/complete`,
-      (v): v is { payment: AgendaPaymentDto } => isRecordOf(v) && isRecordOf(v.payment), post({})),
+      (v): v is { payment: AgendaPaymentDto } => isRecordOf(v) && isRecordOf(v.payment),
+      post(amountMinor === undefined ? {} : { amountMinor })),
 };

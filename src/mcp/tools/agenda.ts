@@ -328,7 +328,7 @@ export const agendaTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_get_booking_payments',
-    description: 'Read the booking payment slot state: brand payment config (env-var names only — values are never returned), whether the checkout endpoint and confirmation webhook resolve, how many services carry payment terms, payment counts by state (pending, paid, paid_manual, failed, expired, voided, refund_pending, refunded), and recent payment rows with amount, currency, hosted checkout link, and typed failure codes. Payments are off by default; a priced service holds bookings payment_pending until the provider\'s signed webhook verifies payment.',
+    description: 'Read the booking payment slot state: brand payment config (env-var names only — values are never returned), whether the checkout endpoint and confirmation webhook resolve, how many services carry payment terms, payment counts by state (pending, paid, paid_manual, failed, expired, voided, refund_pending, refunded, deposit_paid, balance_pending, balance_overdue, partially_refunded), and recent payment rows with amount, currency, deposit/balance split, hosted checkout links, refunded totals, and typed failure codes. Payments are off by default; a priced service holds bookings payment_pending until the provider\'s signed webhook verifies payment, and a deposit service confirms on the verified deposit with the balance collected afterwards.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: {
@@ -351,7 +351,7 @@ export const agendaTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_set_booking_payments',
-    description: 'Configure the booking payment slot and per-service prices. Set the brand slot by env-var NAME only (checkoutEndpointEnv: HTTPS create-checkout endpoint; apiSecretEnv: signs create calls; webhookSecretEnv: verifies confirmation webhooks — secret values and raw URLs are refused; null turns the slot off) and/or a service price (payment: { amountMinor, currency } with an ISO 4217 two-decimal currency, or null for no charge). No card data ever touches this system: the provider mints hosted checkout links and confirms by signed webhook. A priced booking confirms only on a verified payment or an owner manual mark.',
+    description: 'Configure the booking payment slot and per-service prices. Set the brand slot by env-var NAME only (checkoutEndpointEnv: HTTPS create-checkout endpoint; apiSecretEnv: signs create calls; webhookSecretEnv: verifies confirmation webhooks — secret values and raw URLs are refused; null turns the slot off) and/or a service price (payment: { amountMinor, currency, deposit? } with an ISO 4217 two-decimal currency, or null for no charge). The optional deposit split is { kind: "amount", amountMinor } (1..price-1) or { kind: "percent", percent } (integer 1-99, floored to minor units), each optionally with balanceDueHoursBefore (0-720, default 0 = due at appointment start): the booking then confirms on a verified deposit and the balance is collected via a second hosted link that rides the appointment reminders; an overdue balance never auto-cancels the booking. No card data ever touches this system: the provider mints hosted checkout links and confirms by signed webhook. A priced booking confirms only on a verified payment (or deposit) or an owner manual mark.',
     annotations: { destructiveHint: false },
     inputSchema: {
       type: 'object',
@@ -364,7 +364,7 @@ export const agendaTools: McpToolDefinition[] = [
         providerId: { type: 'string', description: 'Provider id (required with payment)' },
         payment: {
           type: 'object',
-          description: 'Service price: { amountMinor: integer >= 1, currency: ISO 4217 two-decimal code } or null for no charge',
+          description: 'Service price: { amountMinor: integer >= 1, currency: ISO 4217 two-decimal code, deposit?: { kind: "amount", amountMinor } | { kind: "percent", percent } with optional balanceDueHoursBefore 0-720 } or null for no charge',
         },
       },
     },
@@ -390,13 +390,14 @@ export const agendaTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_manage_booking_payment',
-    description: 'Act on one booking payment: retry (mint a fresh hosted checkout link for a live unpaid hold), mark_paid (owner received payment outside the provider, e.g. cash — confirms the booking), request_refund (paid booking owes a refund; state refund_pending), complete_refund (owner confirms the provider refund actually happened). Refunds are honest-manual: this system never claims a provider refund it did not make. Actions are forward-only; a refused transition throws.',
+    description: 'Act on one booking payment, leg-aware on deposit bookings: retry (mint a fresh hosted checkout link for the outstanding leg — deposit on a live unpaid hold, balance on a confirmed deposit booking), mark_paid (owner received the outstanding leg outside the provider, e.g. cash — a deposit mark confirms the booking and mints the balance link, a balance mark settles as paid_manual), request_refund (paid booking owes a refund of everything verified as received; state refund_pending), complete_refund (owner confirms the provider refund actually happened; optional amountMinor completes part of it, leaving the remainder due as partially_refunded — over-refunding is refused). Refunds are honest-manual: this system never claims a provider refund it did not make. Actions are forward-only; a refused transition throws.',
     annotations: { destructiveHint: false },
     inputSchema: {
       type: 'object',
       properties: {
         action: { type: 'string', description: 'retry | mark_paid | request_refund | complete_refund' },
         appointmentId: { type: 'string', description: 'Appointment id' },
+        amountMinor: { type: 'number', description: 'complete_refund only: partial refund amount in minor units (default: everything still due)' },
       },
       required: ['action', 'appointmentId'],
     },
@@ -404,10 +405,11 @@ export const agendaTools: McpToolDefinition[] = [
       const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
       const action = requiredString(args.action, 'action');
       const appointmentId = requiredString(args.appointmentId, 'appointmentId');
+      const amountMinor = optionalNumber(args.amountMinor, 'amountMinor');
       const payment = action === 'retry' ? await agenda.retryBookingPayment(appointmentId)
         : action === 'mark_paid' ? await agenda.markBookingPaidManual(appointmentId)
           : action === 'request_refund' ? agenda.requestBookingRefund(appointmentId)
-            : action === 'complete_refund' ? agenda.completeBookingRefund(appointmentId)
+            : action === 'complete_refund' ? agenda.completeBookingRefund(appointmentId, amountMinor)
               : undefined;
       if (!payment) {
         throw new Error(action === 'retry' || action === 'mark_paid' || action === 'request_refund' || action === 'complete_refund'

@@ -34,11 +34,59 @@ const CHECKOUT_RESPONSE_CAP = 16_384;
 const CHECKOUT_TIMEOUT_MS = 5_000;
 export const PAYMENT_MAX_CHECKOUT_ATTEMPTS = 5;
 
+export type DepositPolicy =
+  | { kind: 'amount'; amountMinor: number; balanceDueHoursBefore?: number }
+  | { kind: 'percent'; percent: number; balanceDueHoursBefore?: number };
+
 export interface ServicePaymentTerms {
   /** Price in minor units (cents); validated at schedule save. */
   amountMinor: number;
   /** ISO 4217 code with 2 fraction digits, so minor units are exact. */
   currency: string;
+  /**
+   * Optional deposit split (#461 remainder): the booking confirms on a
+   * verified deposit and the balance is collected afterwards. Null (the
+   * shipped default) keeps full-amount payment.
+   */
+  deposit: DepositPolicy | null;
+}
+
+const MAX_BALANCE_DUE_HOURS_BEFORE = 720;
+
+function parseDepositPolicy(value: unknown, amountMinor: number): DepositPolicy | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value) || !Object.keys(value).every(key =>
+    ['kind', 'amountMinor', 'percent', 'balanceDueHoursBefore'].includes(key))) return undefined;
+  const due = value.balanceDueHoursBefore;
+  if (due !== undefined && (typeof due !== 'number' || !Number.isSafeInteger(due) ||
+      due < 0 || due > MAX_BALANCE_DUE_HOURS_BEFORE)) return undefined;
+  const withDue = <T extends DepositPolicy>(policy: T): T =>
+    due === undefined ? policy : { ...policy, balanceDueHoursBefore: due };
+  if (value.kind === 'amount') {
+    if (value.percent !== undefined || typeof value.amountMinor !== 'number' ||
+        !Number.isSafeInteger(value.amountMinor) || value.amountMinor < 1 ||
+        value.amountMinor >= amountMinor) return undefined;
+    return withDue({ kind: 'amount', amountMinor: value.amountMinor });
+  }
+  if (value.kind === 'percent') {
+    if (value.amountMinor !== undefined || typeof value.percent !== 'number' ||
+        !Number.isSafeInteger(value.percent) || value.percent < 1 || value.percent > 99) return undefined;
+    const policy = withDue({ kind: 'percent', percent: value.percent });
+    // A percent that floors to zero minor units (or to the whole price)
+    // is not a deposit split; refuse it at save, never at checkout.
+    const minor = Math.floor(amountMinor * value.percent / 100);
+    if (minor < 1 || minor >= amountMinor) return undefined;
+    return policy;
+  }
+  return undefined;
+}
+
+/** Deposit in minor units for these terms; null when no split is set. */
+export function depositMinorFor(terms: ServicePaymentTerms): number | null {
+  if (!terms.deposit) return null;
+  return terms.deposit.kind === 'amount'
+    ? terms.deposit.amountMinor
+    : Math.floor(terms.amountMinor * terms.deposit.percent / 100);
 }
 
 const CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
@@ -60,14 +108,16 @@ export type TermsParse = { ok: true; value: ServicePaymentTerms | null } | { ok:
  */
 export function parseServicePaymentTerms(value: unknown): TermsParse {
   if (value === undefined || value === null) return { ok: true, value: null };
-  if (!isRecord(value) || !Object.keys(value).every(key => ['amountMinor', 'currency'].includes(key))) {
+  if (!isRecord(value) || !Object.keys(value).every(key => ['amountMinor', 'currency', 'deposit'].includes(key))) {
     return { ok: false };
   }
   const { amountMinor, currency } = value;
   if (typeof amountMinor !== 'number' || !Number.isSafeInteger(amountMinor) ||
       amountMinor < 1 || amountMinor > MAX_AMOUNT_MINOR) return { ok: false };
   if (!isBookableCurrency(currency)) return { ok: false };
-  return { ok: true, value: { amountMinor, currency } };
+  const deposit = parseDepositPolicy(value.deposit, amountMinor);
+  if (deposit === undefined) return { ok: false };
+  return { ok: true, value: { amountMinor, currency, deposit } };
 }
 
 export interface BookingPaymentConfig {
@@ -141,10 +191,26 @@ export function resolveWebhookSecret(
 
 export type BookingPaymentState =
   | 'pending' | 'paid' | 'paid_manual' | 'failed'
-  | 'expired' | 'voided' | 'refund_pending' | 'refunded';
+  | 'expired' | 'voided' | 'refund_pending' | 'refunded'
+  | 'deposit_paid' | 'balance_pending' | 'balance_overdue' | 'partially_refunded';
 
-/** States in which the booking may confirm. */
+/** States in which the full price is settled. */
 export const PAID_PAYMENT_STATES: ReadonlySet<BookingPaymentState> = new Set(['paid', 'paid_manual']);
+
+/**
+ * States in which the booking may confirm: fully paid, or deposit-paid
+ * with the balance still outstanding (#461 remainder). An overdue
+ * balance never un-confirms a booking — no owner auto-cancel policy
+ * exists in this slot, so it never invents one.
+ */
+export const CONFIRM_ELIGIBLE_PAYMENT_STATES: ReadonlySet<BookingPaymentState> = new Set([
+  'paid', 'paid_manual', 'deposit_paid', 'balance_pending', 'balance_overdue',
+]);
+
+/** States carrying a verified deposit with the balance still outstanding. */
+export const BALANCE_OUTSTANDING_STATES: ReadonlySet<BookingPaymentState> = new Set([
+  'deposit_paid', 'balance_pending', 'balance_overdue',
+]);
 
 export interface BookingPayment {
   id: string;
@@ -162,12 +228,57 @@ export interface BookingPayment {
   /** Typed failure code (never provider prose). */
   lastError: string | null;
   paidAtMs: number | null;
+  /** Deposit split frozen at hold time; null = full-amount payment. */
+  depositMinor: number | null;
+  /** Balance still owed after the deposit (0 without a split). */
+  balanceMinor: number;
+  depositPaidAtMs: number | null;
+  /** Hosted balance link; null until minted after the deposit verifies. */
+  balanceCheckoutUrl: string | null;
+  balanceProviderRef: string | null;
+  balanceAttempts: number;
+  balanceLastError: string | null;
+  /** When the balance falls due (appointment start minus the owner lead). */
+  balanceDueAtMs: number | null;
+  /** Minor units the owner has completed refunding so far. */
+  refundedMinor: number;
   createdAtMs: number;
   updatedAtMs: number;
 }
 
+/** Minor units verified as received (deposit only, or the full price). */
+export function paidMinorFor(payment: BookingPayment): number {
+  // paidAtMs is set only when the full price settled (webhook or manual
+  // balance mark); a deposit alone sets depositPaidAtMs instead.
+  if (payment.paidAtMs !== null) return payment.amountMinor;
+  if (payment.depositPaidAtMs !== null) return payment.depositMinor ?? 0;
+  return 0;
+}
+
+/** Minor units still owed back to the customer after completed refunds. */
+export function refundDueMinorFor(payment: BookingPayment): number {
+  if (payment.state !== 'refund_pending' && payment.state !== 'partially_refunded') return 0;
+  return Math.max(0, paidMinorFor(payment) - payment.refundedMinor);
+}
+
+export type PaymentLeg = 'full' | 'deposit' | 'balance';
+
+/** The leg a success webhook must match exactly right now; null = none outstanding. */
+export function expectedLegFor(payment: BookingPayment): { leg: PaymentLeg; amountMinor: number } | null {
+  if (payment.state === 'pending' || payment.state === 'failed') {
+    return payment.depositMinor !== null
+      ? { leg: 'deposit', amountMinor: payment.depositMinor }
+      : { leg: 'full', amountMinor: payment.amountMinor };
+  }
+  if (BALANCE_OUTSTANDING_STATES.has(payment.state)) {
+    return { leg: 'balance', amountMinor: payment.balanceMinor };
+  }
+  return null;
+}
+
 export type PaymentWebhookOutcome =
   | 'confirmed' | 'paid_unconfirmed' | 'already_paid' | 'payment_failed' | 'replayed'
+  | 'deposit_confirmed' | 'deposit_unconfirmed' | 'balance_paid'
   | 'invalid_signature' | 'malformed_payload' | 'amount_mismatch'
   | 'unknown_booking' | 'booking_expired' | 'unconfigured';
 
@@ -231,6 +342,8 @@ export async function createCheckoutLink(
   input: {
     reservationId: string; serviceId: string; amountMinor: number;
     currency: string; startMs: number; expiresAtMs: number;
+    /** Which leg this link collects; providers may ignore it. */
+    leg?: PaymentLeg;
   },
   options: CheckoutCreateOptions = {},
 ): Promise<CheckoutCreateResult> {
@@ -240,6 +353,7 @@ export async function createCheckoutLink(
     data: {
       booking_ref: input.reservationId, service_id: input.serviceId,
       amount_minor: input.amountMinor, currency: input.currency,
+      leg: input.leg ?? 'full',
       start_ms: input.startMs, expires_at_ms: input.expiresAtMs,
     },
   });
@@ -302,6 +416,11 @@ const SELECT = `id, reservation_id AS reservationId, contact_id AS contactId,
   service_id AS serviceId, provider_id AS providerId, amount_minor AS amountMinor,
   currency, state, checkout_url AS checkoutUrl, provider_ref AS providerRef,
   attempts, last_error AS lastError, paid_at_ms AS paidAtMs,
+  deposit_minor AS depositMinor, balance_minor AS balanceMinor,
+  deposit_paid_at_ms AS depositPaidAtMs, balance_checkout_url AS balanceCheckoutUrl,
+  balance_provider_ref AS balanceProviderRef, balance_attempts AS balanceAttempts,
+  balance_last_error AS balanceLastError, balance_due_at_ms AS balanceDueAtMs,
+  refunded_minor AS refundedMinor,
   created_at_ms AS createdAtMs, updated_at_ms AS updatedAtMs`;
 
 /**
@@ -351,6 +470,52 @@ export class BookingPaymentStore {
           PRIMARY KEY (brand_id, event_id)
         ) STRICT;
       `),
+    }, {
+      // Deposit split (#461 remainder): rebuild with the widened state
+      // CHECK and the deposit/balance/refund columns. Existing rows are
+      // full-amount payments: deposit_minor stays NULL, balance 0.
+      version: 2, name: 'booking_payment_deposits', up: () => db.exec(`
+        CREATE TABLE agenda_payments_v2 (
+          brand_id TEXT NOT NULL,
+          id TEXT NOT NULL,
+          reservation_id TEXT NOT NULL,
+          contact_id TEXT NOT NULL,
+          service_id TEXT NOT NULL,
+          provider_id TEXT NOT NULL,
+          amount_minor INTEGER NOT NULL CHECK(amount_minor >= 1),
+          currency TEXT NOT NULL,
+          state TEXT NOT NULL CHECK(state IN ('pending','paid','paid_manual','failed','expired','voided','refund_pending','refunded','deposit_paid','balance_pending','balance_overdue','partially_refunded')),
+          checkout_url TEXT,
+          provider_ref TEXT,
+          attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+          last_error TEXT,
+          paid_at_ms INTEGER,
+          deposit_minor INTEGER CHECK(deposit_minor IS NULL OR deposit_minor >= 1),
+          balance_minor INTEGER NOT NULL DEFAULT 0 CHECK(balance_minor >= 0),
+          deposit_paid_at_ms INTEGER,
+          balance_checkout_url TEXT,
+          balance_provider_ref TEXT,
+          balance_attempts INTEGER NOT NULL DEFAULT 0 CHECK(balance_attempts >= 0),
+          balance_last_error TEXT,
+          balance_due_at_ms INTEGER,
+          refunded_minor INTEGER NOT NULL DEFAULT 0 CHECK(refunded_minor >= 0),
+          created_at_ms INTEGER NOT NULL,
+          updated_at_ms INTEGER NOT NULL,
+          PRIMARY KEY (brand_id, id),
+          UNIQUE (brand_id, reservation_id)
+        ) STRICT;
+        INSERT INTO agenda_payments_v2(brand_id,id,reservation_id,contact_id,service_id,provider_id,
+          amount_minor,currency,state,checkout_url,provider_ref,attempts,last_error,paid_at_ms,
+          created_at_ms,updated_at_ms)
+        SELECT brand_id,id,reservation_id,contact_id,service_id,provider_id,
+          amount_minor,currency,state,checkout_url,provider_ref,attempts,last_error,paid_at_ms,
+          created_at_ms,updated_at_ms FROM agenda_payments;
+        DROP TABLE agenda_payments;
+        ALTER TABLE agenda_payments_v2 RENAME TO agenda_payments;
+        CREATE INDEX IF NOT EXISTS idx_agenda_payments_state
+          ON agenda_payments(brand_id, state)
+          WHERE state IN ('pending','failed','refund_pending','deposit_paid','balance_pending','balance_overdue','partially_refunded');
+      `),
     }]);
   }
 
@@ -393,15 +558,19 @@ export class BookingPaymentStore {
   /** Create the pending row for a fresh hold; a second create replays the row. */
   create(brand: string, input: {
     id: string; reservationId: string; contactId: string; serviceId: string;
-    providerId: string; terms: ServicePaymentTerms;
+    providerId: string; terms: ServicePaymentTerms; startMs: number;
   }, now: number): BookingPayment {
+    const depositMinor = depositMinorFor(input.terms);
+    const balanceMinor = depositMinor === null ? 0 : input.terms.amountMinor - depositMinor;
+    const dueHours = input.terms.deposit?.balanceDueHoursBefore ?? 0;
+    const balanceDueAtMs = depositMinor === null ? null : input.startMs - dueHours * 3_600_000;
     this.db.run(`
       INSERT INTO agenda_payments(brand_id,id,reservation_id,contact_id,service_id,provider_id,
-        amount_minor,currency,state,created_at_ms,updated_at_ms)
-      VALUES (?,?,?,?,?,?,?,?,'pending',?,?)
+        amount_minor,currency,state,deposit_minor,balance_minor,balance_due_at_ms,created_at_ms,updated_at_ms)
+      VALUES (?,?,?,?,?,?,?,?,'pending',?,?,?,?,?)
       ON CONFLICT(brand_id, reservation_id) DO NOTHING
     `, [brand, input.id, input.reservationId, input.contactId, input.serviceId, input.providerId,
-      input.terms.amountMinor, input.terms.currency, now, now]);
+      input.terms.amountMinor, input.terms.currency, depositMinor, balanceMinor, balanceDueAtMs, now, now]);
     const row = this.get(brand, input.reservationId);
     if (!row) throw new Error('payment row missing after create');
     return row;
@@ -463,11 +632,104 @@ export class BookingPaymentStore {
   }
 
   markRefundPending(brand: string, reservationId: string, now: number): BookingPayment | undefined {
-    return this.transition(brand, reservationId, ['paid', 'paid_manual'], 'refund_pending', now, false);
+    return this.transition(brand, reservationId,
+      ['paid', 'paid_manual', 'deposit_paid', 'balance_pending', 'balance_overdue'],
+      'refund_pending', now, false);
   }
 
-  markRefunded(brand: string, reservationId: string, now: number): BookingPayment | undefined {
-    return this.transition(brand, reservationId, ['refund_pending'], 'refunded', now, false);
+  /**
+   * Complete a refund of `amountMinor` (default: everything still due).
+   * A partial completion lands in partially_refunded with the remainder
+   * still due; over-refunding the verified paid amount is refused.
+   */
+  markRefunded(brand: string, reservationId: string, now: number,
+    amountMinor?: number): BookingPayment | undefined {
+    const payment = this.get(brand, reservationId);
+    if (!payment || (payment.state !== 'refund_pending' && payment.state !== 'partially_refunded')) {
+      return undefined;
+    }
+    const due = refundDueMinorFor(payment);
+    const amount = amountMinor ?? due;
+    if (!Number.isSafeInteger(amount) || amount < 1 || amount > due) return undefined;
+    const refundedMinor = payment.refundedMinor + amount;
+    const to: BookingPaymentState = refundedMinor >= paidMinorFor(payment)
+      ? 'refunded' : 'partially_refunded';
+    const changed = this.db.run(`
+      UPDATE agenda_payments SET state=?, refunded_minor=?, updated_at_ms=?
+      WHERE brand_id=? AND reservation_id=? AND state IN ('refund_pending','partially_refunded')
+    `, [to, refundedMinor, now, brand, reservationId]);
+    return changed.changes === 1 ? this.get(brand, reservationId) : undefined;
+  }
+
+  // --- deposit legs (#461 remainder) ----------------------------------------
+
+  /** Verified deposit (webhook): pending/failed → deposit_paid. */
+  markDepositPaid(brand: string, reservationId: string, now: number): BookingPayment | undefined {
+    const changed = this.db.run(`
+      UPDATE agenda_payments SET state='deposit_paid', deposit_paid_at_ms=?, updated_at_ms=?
+      WHERE brand_id=? AND reservation_id=? AND state IN ('pending','failed') AND deposit_minor IS NOT NULL
+    `, [now, now, brand, reservationId]);
+    return changed.changes === 1 ? this.get(brand, reservationId) : undefined;
+  }
+
+  /** Owner-marked deposit (cash/transfer): same state, owner-attested. */
+  markDepositPaidManual(brand: string, reservationId: string, now: number): BookingPayment | undefined {
+    return this.markDepositPaid(brand, reservationId, now);
+  }
+
+  /** Record a balance checkout-create outcome; success → balance_pending. */
+  recordBalanceCheckout(brand: string, reservationId: string,
+    result: CheckoutCreateResult, now: number): BookingPayment | undefined {
+    const changed = this.db.run(`
+      UPDATE agenda_payments SET balance_attempts=balance_attempts+1, updated_at_ms=?,
+        balance_checkout_url=CASE WHEN ? THEN ? ELSE balance_checkout_url END,
+        balance_provider_ref=CASE WHEN ? THEN ? ELSE balance_provider_ref END,
+        balance_last_error=CASE WHEN ? THEN NULL ELSE ? END,
+        state=CASE WHEN ? AND state='deposit_paid' THEN 'balance_pending' ELSE state END
+      WHERE brand_id=? AND reservation_id=? AND state IN ('deposit_paid','balance_pending','balance_overdue')
+    `, [now, result.ok ? 1 : 0, result.checkoutUrl, result.ok ? 1 : 0, result.providerRef,
+      result.ok ? 1 : 0, result.code, result.ok ? 1 : 0, brand, reservationId]);
+    return changed.changes === 1 ? this.get(brand, reservationId) : undefined;
+  }
+
+  /** Note a balance create that never reached the provider. */
+  recordBalanceUnconfigured(brand: string, reservationId: string, now: number,
+    code: 'payment_unconfigured' | 'ssrf_blocked' = 'payment_unconfigured'): BookingPayment | undefined {
+    this.db.run(`
+      UPDATE agenda_payments SET balance_last_error=?, updated_at_ms=?
+      WHERE brand_id=? AND reservation_id=? AND state IN ('deposit_paid','balance_pending','balance_overdue')
+        AND balance_checkout_url IS NULL
+    `, [code, now, brand, reservationId]);
+    return this.get(brand, reservationId);
+  }
+
+  /** Verified balance (webhook): settles the full price. */
+  markBalancePaid(brand: string, reservationId: string, now: number): BookingPayment | undefined {
+    return this.transition(brand, reservationId,
+      ['deposit_paid', 'balance_pending', 'balance_overdue'], 'paid', now, true);
+  }
+
+  /** Owner-marked balance (cash/transfer): settles as paid_manual. */
+  markBalancePaidManual(brand: string, reservationId: string, now: number): BookingPayment | undefined {
+    return this.transition(brand, reservationId,
+      ['deposit_paid', 'balance_pending', 'balance_overdue'], 'paid_manual', now, true);
+  }
+
+  /** A failed balance attempt clears the link so a retry mints a fresh one. */
+  markBalanceFailed(brand: string, reservationId: string, now: number): BookingPayment | undefined {
+    const changed = this.db.run(`
+      UPDATE agenda_payments SET balance_checkout_url=NULL, balance_last_error='payment_failed',
+        state=CASE WHEN state='deposit_paid' THEN 'balance_pending' ELSE state END,
+        updated_at_ms=?
+      WHERE brand_id=? AND reservation_id=? AND state IN ('deposit_paid','balance_pending','balance_overdue')
+    `, [now, brand, reservationId]);
+    return changed.changes === 1 ? this.get(brand, reservationId) : undefined;
+  }
+
+  /** Balance due time passed unpaid; the booking itself is untouched. */
+  markBalanceOverdue(brand: string, reservationId: string, now: number): BookingPayment | undefined {
+    return this.transition(brand, reservationId,
+      ['deposit_paid', 'balance_pending'], 'balance_overdue', now, false);
   }
 
   /**
@@ -492,6 +754,7 @@ export class BookingPaymentStore {
     const out: Record<BookingPaymentState, number> = {
       pending: 0, paid: 0, paid_manual: 0, failed: 0,
       expired: 0, voided: 0, refund_pending: 0, refunded: 0,
+      deposit_paid: 0, balance_pending: 0, balance_overdue: 0, partially_refunded: 0,
     };
     const rows = this.db.query<{ state: BookingPaymentState; c: number }, [string]>(
       'SELECT state, COUNT(*) AS c FROM agenda_payments WHERE brand_id=? GROUP BY state').all(brand);

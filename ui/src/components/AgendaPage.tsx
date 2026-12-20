@@ -141,11 +141,22 @@ export function AgendaWeekGrid(props: AgendaWeekGridProps) {
                     ` · ${tr('رابط الاجتماع غير متاح', 'meeting link unavailable')}`}
                   {appointment.payment?.state === 'refund_pending' &&
                     ` · ${tr('استرداد معلّق', 'refund pending')}`}
+                  {appointment.payment?.state === 'partially_refunded' &&
+                    ` · ${tr('استرداد جزئي', 'partially refunded')}`}
+                  {appointment.payment?.state === 'balance_overdue' &&
+                    ` · ${tr('الباقي متأخر', 'balance overdue')}`}
                 </span>
                 {appointment.payment?.state === 'payment_pending' && appointment.payment.checkoutUrl && (
                   <a className="wa-agenda-meeting-link" href={appointment.payment.checkoutUrl}
                     target="_blank" rel="noopener noreferrer">
-                    {tr('رابط الدفع', 'Payment link')} · {(appointment.payment.amountMinor / 100).toFixed(2)} {appointment.payment.currency}
+                    {tr('رابط الدفع', 'Payment link')} · {((appointment.payment.depositMinor ?? appointment.payment.amountMinor) / 100).toFixed(2)} {appointment.payment.currency}
+                  </a>
+                )}
+                {(appointment.payment?.state === 'balance_pending' || appointment.payment?.state === 'balance_overdue' ||
+                  appointment.payment?.state === 'deposit_paid') && appointment.payment.balanceCheckoutUrl && (
+                  <a className="wa-agenda-meeting-link" href={appointment.payment.balanceCheckoutUrl}
+                    target="_blank" rel="noopener noreferrer">
+                    {tr('رابط الباقي', 'Balance link')} · {(appointment.payment.balanceMinor / 100).toFixed(2)} {appointment.payment.currency}
                   </a>
                 )}
                 {appointment.meetingState === 'created' && appointment.meetingUrl && (
@@ -735,6 +746,10 @@ function paymentStateLabel(state: string): [string, string] {
     case 'voided': return ['ملغي', 'Voided'];
     case 'refund_pending': return ['استرداد معلّق', 'Refund pending'];
     case 'refunded': return ['مُسترد', 'Refunded'];
+    case 'deposit_paid': return ['العربون مدفوع', 'Deposit paid'];
+    case 'balance_pending': return ['بانتظار الباقي', 'Balance pending'];
+    case 'balance_overdue': return ['الباقي متأخر', 'Balance overdue'];
+    case 'partially_refunded': return ['استرداد جزئي', 'Partially refunded'];
     default: return [state, state];
   }
 }
@@ -748,13 +763,21 @@ export function BookingPaymentsPanel(props: {
   onRetry: (appointmentId: string) => void;
   onMarkPaid: (appointmentId: string) => void;
   onRequestRefund: (appointmentId: string) => void;
-  onCompleteRefund: (appointmentId: string) => void;
+  onCompleteRefund: (appointmentId: string, amountMinor?: number) => void;
 }) {
   const { tr } = useLocale();
   const [priced, setPriced] = useState(props.terms !== null);
   const [amountText, setAmountText] = useState(
     props.terms ? (props.terms.amountMinor / 100).toFixed(2) : '');
   const [currencyText, setCurrencyText] = useState(props.terms?.currency ?? 'EGP');
+  const [depositMode, setDepositMode] = useState<'none' | 'amount' | 'percent'>(
+    props.terms?.deposit?.kind ?? 'none');
+  const [depositText, setDepositText] = useState(
+    props.terms?.deposit?.kind === 'amount' ? (props.terms.deposit.amountMinor / 100).toFixed(2)
+      : props.terms?.deposit?.kind === 'percent' ? String(props.terms.deposit.percent) : '');
+  const [dueHoursText, setDueHoursText] = useState(
+    String(props.terms?.deposit?.balanceDueHoursBefore ?? 0));
+  const [refundText, setRefundText] = useState<Record<string, string>>({});
   const config = props.status?.config;
   const [configForm, setConfigForm] = useState({
     checkoutEndpointEnv: config?.checkoutEndpointEnv ?? '',
@@ -772,7 +795,14 @@ export function BookingPaymentsPanel(props: {
       return;
     }
     const amountMinor = Math.round(Number(amountText) * 100);
-    props.onSaveTerms({ amountMinor, currency: currencyText.trim().toUpperCase() });
+    const dueHours = Math.round(Number(dueHoursText));
+    const withDue = dueHours > 0 ? { balanceDueHoursBefore: dueHours } : {};
+    const deposit = depositMode === 'amount'
+      ? { kind: 'amount' as const, amountMinor: Math.round(Number(depositText) * 100), ...withDue }
+      : depositMode === 'percent'
+        ? { kind: 'percent' as const, percent: Math.round(Number(depositText)), ...withDue }
+        : null;
+    props.onSaveTerms({ amountMinor, currency: currencyText.trim().toUpperCase(), deposit });
   };
   return (
     <section className="wa-agenda-panel" aria-label={tr('مدفوعات الحجوزات', 'Booking payments')}>
@@ -806,6 +836,32 @@ export function BookingPaymentsPanel(props: {
               <input value={currencyText} onChange={event => setCurrencyText(event.target.value)}
                 placeholder="EGP" maxLength={3} />
             </label>
+            <label>
+              {tr('العربون', 'Deposit')}
+              <select value={depositMode}
+                onChange={event => {
+                  const value = event.target.value;
+                  if (value === 'none' || value === 'amount' || value === 'percent') setDepositMode(value);
+                }}>
+                <option value="none">{tr('بدون عربون (دفع كامل)', 'No deposit (full payment)')}</option>
+                <option value="amount">{tr('مبلغ ثابت', 'Fixed amount')}</option>
+                <option value="percent">{tr('نسبة من السعر', 'Percent of price')}</option>
+              </select>
+            </label>
+            {depositMode !== 'none' && (
+              <>
+                <label>
+                  {depositMode === 'amount' ? tr('مبلغ العربون', 'Deposit amount') : tr('نسبة العربون %', 'Deposit percent %')}
+                  <input value={depositText} onChange={event => setDepositText(event.target.value)}
+                    inputMode="decimal" placeholder={depositMode === 'amount' ? '100.00' : '40'} />
+                </label>
+                <label>
+                  {tr('الباقي يستحق قبل الموعد بساعات', 'Balance due hours before appointment')}
+                  <input value={dueHoursText} onChange={event => setDueHoursText(event.target.value)}
+                    inputMode="numeric" placeholder="0" />
+                </label>
+              </>
+            )}
           </>
         )}
         <span className="wa-agenda-form-actions">
@@ -855,8 +911,16 @@ export function BookingPaymentsPanel(props: {
             <li key={payment.id}>
               <span>
                 {tr(...paymentStateLabel(payment.state))} · {(payment.amountMinor / 100).toFixed(2)} {payment.currency}
+                {payment.depositMinor !== null && (
+                  <> · {tr('عربون', 'deposit')} {(payment.depositMinor / 100).toFixed(2)}
+                    {' · '}{tr('باقي', 'balance')} {(payment.balanceMinor / 100).toFixed(2)}</>
+                )}
+                {payment.refundedMinor > 0 && (
+                  <> · {tr('مُسترد', 'refunded')} {(payment.refundedMinor / 100).toFixed(2)}</>
+                )}
                 {' · '}{payment.contactId.replace('@s.whatsapp.net', '')}
                 {payment.lastError ? ` · ${payment.lastError}` : ''}
+                {payment.balanceLastError ? ` · ${payment.balanceLastError}` : ''}
               </span>
               <span className="wa-agenda-form-actions">
                 {payment.checkoutUrl && (
@@ -864,7 +928,14 @@ export function BookingPaymentsPanel(props: {
                     {tr('رابط الدفع', 'Payment link')}
                   </a>
                 )}
-                {(payment.state === 'pending' || payment.state === 'failed') && (
+                {payment.balanceCheckoutUrl && (
+                  <a href={payment.balanceCheckoutUrl} target="_blank" rel="noopener noreferrer">
+                    {tr('رابط الباقي', 'Balance link')}
+                  </a>
+                )}
+                {(payment.state === 'pending' || payment.state === 'failed' ||
+                  payment.state === 'deposit_paid' || payment.state === 'balance_pending' ||
+                  payment.state === 'balance_overdue') && (
                   <>
                     <button type="button" className="wa-agenda-mini" onClick={() => props.onRetry(payment.reservationId)}>
                       {tr('رابط جديد', 'New link')}
@@ -874,15 +945,26 @@ export function BookingPaymentsPanel(props: {
                     </button>
                   </>
                 )}
-                {(payment.state === 'paid' || payment.state === 'paid_manual') && (
+                {(payment.state === 'paid' || payment.state === 'paid_manual' ||
+                  payment.state === 'deposit_paid' || payment.state === 'balance_pending' ||
+                  payment.state === 'balance_overdue') && (
                   <button type="button" className="wa-agenda-mini" onClick={() => props.onRequestRefund(payment.reservationId)}>
                     {tr('طلب استرداد', 'Request refund')}
                   </button>
                 )}
-                {payment.state === 'refund_pending' && (
-                  <button type="button" className="wa-agenda-mini" onClick={() => props.onCompleteRefund(payment.reservationId)}>
-                    {tr('اكتمل الاسترداد', 'Refund done')}
-                  </button>
+                {(payment.state === 'refund_pending' || payment.state === 'partially_refunded') && (
+                  <>
+                    <input value={refundText[payment.id] ?? ''}
+                      onChange={event => setRefundText({ ...refundText, [payment.id]: event.target.value })}
+                      inputMode="decimal" placeholder={tr('جزئي (اختياري)', 'Partial (optional)')} />
+                    <button type="button" className="wa-agenda-mini" onClick={() => {
+                      const text = (refundText[payment.id] ?? '').trim();
+                      props.onCompleteRefund(payment.reservationId,
+                        text ? Math.round(Number(text) * 100) : undefined);
+                    }}>
+                      {tr('اكتمل الاسترداد', 'Refund done')}
+                    </button>
+                  </>
                 )}
               </span>
             </li>
@@ -1427,7 +1509,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
               .then(() => refresh()).catch(err => setError(describeError(err)))}
             onRequestRefund={id => void agendaApi.requestRefund(id)
               .then(() => refresh()).catch(err => setError(describeError(err)))}
-            onCompleteRefund={id => void agendaApi.completeRefund(id)
+            onCompleteRefund={(id, amountMinor) => void agendaApi.completeRefund(id, amountMinor)
               .then(() => refresh()).catch(err => setError(describeError(err)))}
           />
         </>

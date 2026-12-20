@@ -99,6 +99,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   agenda_reminder_optout_events: { kind: 'contact', columns: [phone('address')] },
   agenda_payment_config: none('Owner booking payment slot config; env-var names only, no customer identifiers'),
   agenda_payments: { kind: 'contact', columns: cols('contact_id') },
+  // Transient rebuild target of the v2 deposit-split migration (renamed in place).
+  agenda_payments_v2: { kind: 'contact', columns: cols('contact_id') },
   agenda_payment_events: none('Payment webhook replay ledger; provider event ids and booking references only, no customer identifiers'),
   chats: { kind: 'contact', columns: [...cols('id'), phone('phone_number')] },
   messages: { kind: 'contact', columns: cols('chat_id', 'sender') },

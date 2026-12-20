@@ -123,7 +123,9 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
     ['brand_id','config','updated_at_ms'], ['brand_id']),
   table('main', 'agenda_payments',
     ['brand_id','id','reservation_id','contact_id','service_id','provider_id','amount_minor','currency',
-      'state','checkout_url','provider_ref','attempts','last_error','paid_at_ms','created_at_ms','updated_at_ms'],
+      'state','checkout_url','provider_ref','attempts','last_error','paid_at_ms','deposit_minor','balance_minor',
+      'deposit_paid_at_ms','balance_checkout_url','balance_provider_ref','balance_attempts','balance_last_error',
+      'balance_due_at_ms','refunded_minor','created_at_ms','updated_at_ms'],
     ['brand_id','id']),
   table('main', 'agenda_payment_events',
     ['brand_id','event_id','reservation_id','outcome','received_at_ms'], ['brand_id','event_id'])
@@ -257,6 +259,10 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
     // reminder (test rows arrive with v4), so default instead of NULL.
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col]
       : spec.table === 'agenda_reminder_deliveries' && col === 'kind' ? "'reminder'"
+      // Pre-deposit payment sources lack the split columns: full-amount
+      // rows carry zero balance/attempts/refunded, never NULL.
+      : spec.table === 'agenda_payments' &&
+        (col === 'balance_minor' || col === 'balance_attempts' || col === 'refunded_minor') ? '0'
       : undefined;
     return `${fallback ?? 'NULL'} AS ${quoted(col)}`;
   }).join(', ');

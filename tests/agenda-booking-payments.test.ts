@@ -135,7 +135,7 @@ test('a schedule with invalid payment terms is refused whole; valid terms round-
   const { agenda } = makeAgenda();
   expect(agenda.configure({ ...baseSchedule, payment: { amountMinor: 100, currency: 'JPY' } })).toBe(false);
   expect(agenda.configure(paidSchedule)).toBe(true);
-  expect(must(agenda.listSchedules()[0]).payment).toEqual({ amountMinor: 25_000, currency: 'EGP' });
+  expect(must(agenda.listSchedules()[0]).payment).toEqual({ amountMinor: 25_000, currency: 'EGP', deposit: null });
   // Pre-payment stored configs (no payment key) still parse as off.
   expect(agenda.configure(baseSchedule)).toBe(true);
   expect(must(agenda.listSchedules()[0]).payment).toBeNull();

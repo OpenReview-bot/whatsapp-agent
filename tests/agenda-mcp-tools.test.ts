@@ -157,6 +157,79 @@ test('booking payment tools round-trip: priced book holds payment_pending, mark_
   }
 });
 
+test('deposit tools round-trip: deposit mark confirms, balance mark settles, partial refund tracks', async () => {
+  const db = new Database(':memory:');
+  const agenda = new OwnerAgenda(db, 'owner-brand', id => id === KNOWN, () => NOW, {
+    env: {
+      PAY_CHECKOUT_URL: 'https://pay.example.com/checkout',
+      PAY_API_SECRET: ['mcp', 'api'].join('-'),
+      PAY_WEBHOOK_SECRET: ['mcp', 'wh'].join('-'),
+    },
+    paymentSender: async (req: { body?: string }) => ({
+      status: 201, headers: new Headers(),
+      body: (async function* () {
+        yield new TextEncoder().encode(JSON.stringify({
+          checkout_url: `https://pay.example.com/c/${(req.body ?? '').includes('"leg":"balance"') ? 'bal' : 'dep'}`,
+          provider_ref: 'prov_mcp',
+        }));
+      })(),
+    }),
+    paymentLookup: async () => ['93.184.216.34'],
+  });
+  agenda.configure(AGENDA_SCHEDULE);
+  const client = await connect(agenda);
+  try {
+    const set = await call(client, 'whatsapp_set_booking_payments', {
+      config: {
+        checkoutEndpointEnv: 'PAY_CHECKOUT_URL', apiSecretEnv: 'PAY_API_SECRET', webhookSecretEnv: 'PAY_WEBHOOK_SECRET',
+      },
+      serviceId: 'consult', providerId: 'p1',
+      payment: { amountMinor: 20_000, currency: 'EGP', deposit: { kind: 'percent', percent: 25 } },
+    });
+    expect(set.isError).toBe(false);
+    const badDeposit = await call(client, 'whatsapp_set_booking_payments', {
+      serviceId: 'consult', providerId: 'p1',
+      payment: { amountMinor: 20_000, currency: 'EGP', deposit: { kind: 'percent', percent: 100 } },
+    });
+    expect(badDeposit.isError).toBe(true);
+    const booked = await call(client, 'whatsapp_book_appointment', {
+      serviceId: 'consult', providerId: 'p1', contactId: KNOWN, startMs: SLOT,
+    });
+    const payment = recordField(booked.json, 'payment');
+    expect(payment.state).toBe('payment_pending');
+    expect(payment.depositMinor).toBe(5_000);
+    expect(payment.balanceMinor).toBe(15_000);
+    expect(payment.checkoutUrl).toBe('https://pay.example.com/c/dep');
+    const appointment = recordField(booked.json, 'appointment');
+    const depositMarked = await call(client, 'whatsapp_manage_booking_payment', {
+      action: 'mark_paid', appointmentId: appointment.id,
+    });
+    expect(recordField(depositMarked.json, 'payment').state).toBe('balance_pending');
+    expect(recordField(depositMarked.json, 'payment').balanceCheckoutUrl).toBe('https://pay.example.com/c/bal');
+    const balanceMarked = await call(client, 'whatsapp_manage_booking_payment', {
+      action: 'mark_paid', appointmentId: appointment.id,
+    });
+    expect(recordField(balanceMarked.json, 'payment').state).toBe('paid_manual');
+    const refundReq = await call(client, 'whatsapp_manage_booking_payment', {
+      action: 'request_refund', appointmentId: appointment.id,
+    });
+    expect(recordField(refundReq.json, 'payment').state).toBe('refund_pending');
+    const partial = await call(client, 'whatsapp_manage_booking_payment', {
+      action: 'complete_refund', appointmentId: appointment.id, amountMinor: 5_000,
+    });
+    expect(recordField(partial.json, 'payment').state).toBe('partially_refunded');
+    expect(recordField(partial.json, 'payment').refundedMinor).toBe(5_000);
+    const over = await call(client, 'whatsapp_manage_booking_payment', {
+      action: 'complete_refund', appointmentId: appointment.id, amountMinor: 99_999,
+    });
+    expect(over.isError).toBe(true);
+    const state = await call(client, 'whatsapp_get_booking_payments');
+    expect(recordField(state.json, 'counts').partially_refunded).toBe(1);
+  } finally {
+    await client.close();
+  }
+});
+
 test('reminder channel tools round-trip config, contacts, and suppressions', async () => {
   const client = await connect(agendaFixture());
   try {

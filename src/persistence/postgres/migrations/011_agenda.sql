@@ -151,18 +151,27 @@ CREATE TABLE IF NOT EXISTS wa_agent.agenda_payments (
   provider_id TEXT NOT NULL,
   amount_minor BIGINT NOT NULL CHECK (amount_minor >= 1),
   currency TEXT NOT NULL,
-  state TEXT NOT NULL CHECK (state IN ('pending','paid','paid_manual','failed','expired','voided','refund_pending','refunded')),
+  state TEXT NOT NULL CHECK (state IN ('pending','paid','paid_manual','failed','expired','voided','refund_pending','refunded','deposit_paid','balance_pending','balance_overdue','partially_refunded')),
   checkout_url TEXT,
   provider_ref TEXT,
   attempts BIGINT NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   last_error TEXT,
   paid_at_ms BIGINT,
+  deposit_minor BIGINT CHECK (deposit_minor IS NULL OR deposit_minor >= 1),
+  balance_minor BIGINT NOT NULL DEFAULT 0 CHECK (balance_minor >= 0),
+  deposit_paid_at_ms BIGINT,
+  balance_checkout_url TEXT,
+  balance_provider_ref TEXT,
+  balance_attempts BIGINT NOT NULL DEFAULT 0 CHECK (balance_attempts >= 0),
+  balance_last_error TEXT,
+  balance_due_at_ms BIGINT,
+  refunded_minor BIGINT NOT NULL DEFAULT 0 CHECK (refunded_minor >= 0),
   created_at_ms BIGINT NOT NULL,
   updated_at_ms BIGINT NOT NULL,
   PRIMARY KEY (brand_id, id),
   UNIQUE (brand_id, reservation_id)
 );
-CREATE INDEX IF NOT EXISTS idx_wa_agenda_payments_state ON wa_agent.agenda_payments (brand_id, state) WHERE state IN ('pending','failed','refund_pending');
+CREATE INDEX IF NOT EXISTS idx_wa_agenda_payments_state ON wa_agent.agenda_payments (brand_id, state) WHERE state IN ('pending','failed','refund_pending','deposit_paid','balance_pending','balance_overdue','partially_refunded');
 CREATE TABLE IF NOT EXISTS wa_agent.agenda_payment_events (
   brand_id TEXT NOT NULL,
   event_id TEXT NOT NULL,

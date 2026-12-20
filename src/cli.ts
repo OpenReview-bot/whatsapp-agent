@@ -153,7 +153,8 @@ async function doctor(flags: string[]) {
           checkoutResolvable: status.checkoutResolvable,
           webhookConfigured: status.webhookConfigured,
           servicesWithTerms: status.servicesWithTerms,
-          refundsPending: status.counts.refund_pending,
+          refundsPending: status.counts.refund_pending + status.counts.partially_refunded,
+          balancesOverdue: status.counts.balance_overdue,
         };
       } finally {
         store.close();
