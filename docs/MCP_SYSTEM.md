@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 156 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 157 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -231,7 +231,7 @@ Agent autonomy modes, multi-model fallback thresholds, voice synthesizer profile
 | `whatsapp_update_persona_settings` | Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off\|first_message\|always_signature, text, identityQuestion: answer_honestly\|handoff_to_human}, reactions: on\|off, policy.defaultAction, policy.minConfidence, policy.rules). | persona, policy | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
 
-### Appointment Agenda & Booking (11 tools)
+### Appointment Agenda & Booking (12 tools)
 
 Verified free-slot search, one-call booking (fresh calendar check, hold, confirm, idempotent calendar write-back), reschedule/cancel, consent-gated waitlist joins, and appointment listing over the owner agenda (#461). Booking tools fail closed with a calendar-unverified error when the bound external calendar cannot be verified.
 
@@ -245,6 +245,7 @@ Verified free-slot search, one-call booking (fresh calendar check, hold, confirm
 | `whatsapp_list_appointments` | List appointments overlapping a range with calendar sync state. | **fromMs***, **toMs*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_reminder_channels` | Read reminder channel state on every channel: per-service WhatsApp/email/SMS enablement, WhatsApp send readiness, transport readiness by env-var name, delivery counts by honest state. | — | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_set_reminder_channels` | Configure per-service WhatsApp/email/SMS reminders and brand transports by env-var name only; WhatsApp sends through the SendLedger, unconfigured email/SMS sends fail closed. | serviceId, providerId, reminderChannels, transports | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_test_reminder_channel` | Send an owner test message proving one reminder channel end-to-end (WhatsApp tests go only to the owner's configured number, through the unified ledger, rate-limited). | channel, address | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_reminder_deliveries` | List audited reminder deliveries on every channel with honest states, attempts, failure codes, and unified SendLedger state for WhatsApp rows. | limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_manage_reminder_suppression` | Record/lift an email/SMS opt-out, or set a contact's reminder addresses and locale. | **action***, channel, address, reason, contactId, email, smsPhone, locale | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_reminder_optouts` | List the inbound opt-out audit trail (SMS STOP/START, email unsubscribe and reversals, owner actions) and current suppressions with sources. | limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
@@ -260,7 +261,7 @@ An external MCP client session combines three properties that together enable pr
 Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mutate`, and the classification is advertised to MCP hosts as `readOnlyHint` / `destructiveHint` annotations:
 
 - **read** (81 tools): returns data, no side effects. Results pass through the framing serializer.
-- **exfil** (13 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_poll`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`.
+- **exfil** (14 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_send_poll`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_reminder_channel`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`.
 - **mutate** (73 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
 
 An unclassified tool is refused fail-closed. The contract test asserts every advertised tool is classified, so adding a tool without a tier fails CI instead of silently bypassing the gate.

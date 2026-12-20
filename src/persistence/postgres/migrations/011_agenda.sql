@@ -123,6 +123,10 @@ CREATE TABLE IF NOT EXISTS wa_agent.agenda_reminder_deliveries (
   -- #461 ledger unification: WhatsApp rows link to their SendLedger intent.
   send_intent_id TEXT,
   send_revision BIGINT CHECK (send_revision IS NULL OR send_revision >= 1),
+  -- #461 remainder: owner test-send rows (kind='test') and the WhatsApp
+  -- route the last attempt took (text vs template).
+  kind TEXT NOT NULL DEFAULT 'reminder' CHECK (kind IN ('reminder', 'test')),
+  send_route TEXT CHECK (send_route IN ('text', 'template')),
   created_at_ms BIGINT NOT NULL,
   updated_at_ms BIGINT NOT NULL,
   PRIMARY KEY (brand_id, id)

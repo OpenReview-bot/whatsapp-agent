@@ -175,7 +175,7 @@ export const agendaTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_set_reminder_channels',
-    description: 'Configure appointment reminders on every channel. Set reminderChannels on a service schedule (leadMinutes 1-3 values between 5 and 10080; whatsapp/email/sms booleans, whatsapp defaults on; null restores the default 1440-minute WhatsApp reminder) and/or the brand transports (SMTP and SMS webhook referenced by env-var NAME only — secret values are refused). WhatsApp reminders send through the SendLedger as deterministic intents linked to their delivery rows; email/SMS sends fail closed as unconfigured until the named env vars resolve; every attempt is audited in the delivery ledger.',
+    description: 'Configure appointment reminders on every channel. Set reminderChannels on a service schedule (leadMinutes 1-3 values between 5 and 10080; whatsapp/email/sms booleans, whatsapp defaults on; null restores the default 1440-minute WhatsApp reminder) and/or the brand transports (SMTP and SMS webhook referenced by env-var NAME only — secret values are refused; whatsappTemplate names an approved Meta template for out-of-24h-window WhatsApp reminders, validated against the synced registry at save; whatsappTestNumber is the owner\'s own number, the only WhatsApp test-send target). WhatsApp reminders send through the SendLedger as deterministic intents linked to their delivery rows; out-of-window Meta reminders ride the configured template or hold with a named reason; email/SMS sends fail closed as unconfigured until the named env vars resolve; every attempt is audited in the delivery ledger.',
     annotations: { destructiveHint: false },
     inputSchema: {
       type: 'object',
@@ -188,14 +188,17 @@ export const agendaTools: McpToolDefinition[] = [
         },
         transports: {
           type: 'object',
-          description: 'Brand transports by env-var name: { smtp: { hostEnv, portEnv?, secure: tls|starttls|plain, userEnv?, passEnv?, fromEnv } | null, smsWebhook: { urlEnv, secretEnv } | null, optout?: { smsSecretEnv?, emailSecretEnv?, publicBaseUrlEnv? } | null } — optout names the inbound SMS webhook secret, the email unsubscribe signing secret, and the public base URL for unsubscribe links',
+          description: 'Brand transports by env-var name: { smtp: { hostEnv, portEnv?, secure: tls|starttls|plain, userEnv?, passEnv?, fromEnv } | null, smsWebhook: { urlEnv, secretEnv } | null, optout?: { smsSecretEnv?, emailSecretEnv?, publicBaseUrlEnv? } | null, whatsappTemplate?: { name, languageCode, bindings: (name|service|provider|start|link|minutes_left)[] } | null, whatsappTestNumber?: string | null } — optout names the inbound SMS webhook secret, the email unsubscribe signing secret, and the public base URL for unsubscribe links; whatsappTemplate must be an approved body-only Meta template whose body variable count matches the bindings',
         },
       },
     },
     handler: async (args, ctx) => {
       const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
-      if (args.transports !== undefined && !agenda.configureReminderTransports(args.transports)) {
-        throw new Error('Invalid reminder transports (env-var names only; SMTP credentials are all-or-none)');
+      if (args.transports !== undefined) {
+        const saved = agenda.configureReminderTransportsDetailed(args.transports);
+        if (!saved.ok) {
+          throw new Error(`Invalid reminder transports: ${saved.reason ?? 'invalid_transports'} (env-var names only; SMTP credentials are all-or-none; whatsappTemplate must be registry-approved)`);
+        }
       }
       if (args.reminderChannels !== undefined) {
         const serviceId = requiredString(args.serviceId, 'serviceId');
@@ -210,8 +213,29 @@ export const agendaTools: McpToolDefinition[] = [
     },
   },
   {
+    name: 'whatsapp_test_reminder_channel',
+    description: 'Send an owner test message proving one reminder channel end-to-end. Email/SMS tests go to the given address (suppression still applies). WhatsApp tests go ONLY to the owner\'s configured whatsappTestNumber — any other address is refused (test_send_owner_only), never a customer — through the unified delivery ledger as a transactional SendLedger intent, deterministic per 5-minute bucket and rate-limited to 5 fresh sends per hour; the result carries the ledger\'s honest state.',
+    annotations: { destructiveHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channel: { type: 'string', description: 'whatsapp | email | sms' },
+        address: { type: 'string', description: 'Test destination (for whatsapp: the owner\'s own configured number)' },
+      },
+      required: ['channel', 'address'],
+    },
+    handler: async (args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      const channel = requiredString(args.channel, 'channel');
+      if (channel !== 'whatsapp' && channel !== 'email' && channel !== 'sms') {
+        throw new Error('channel must be whatsapp, email, or sms');
+      }
+      return agenda.testReminder(channel, requiredString(args.address, 'address'));
+    },
+  },
+  {
     name: 'whatsapp_list_reminder_deliveries',
-    description: 'List audited reminder deliveries on every channel (WhatsApp, email, SMS) with honest states (pending, sent, failed with retry time, dead, suppressed, unconfigured, no_address, skipped_cancelled, missed, uncertain, held), attempt counts, and typed failure codes. WhatsApp rows link to their SendLedger intent (sendIntentId, sendRevision) and carry the live unified state (unifiedState: sending/sent/uncertain/…) with the SendLedger state and native message id — the SendLedger is the send-state source of truth, this ledger owns scheduling and suppression.',
+    description: 'List audited reminder deliveries on every channel (WhatsApp, email, SMS) with honest states (pending, sent, failed with retry time, dead, suppressed, unconfigured, no_address, skipped_cancelled, missed, uncertain, held), attempt counts, and typed failure codes. WhatsApp rows link to their SendLedger intent (sendIntentId, sendRevision), name the route the last attempt took (sendRoute: text | template), carry kind (reminder | test — owner test-sends), and hold with named reasons when an out-of-window reminder cannot use its template (template_not_configured, template_unapproved, template_variable_missing, dispatch_blocked). The live unified state (unifiedState: sending/sent/uncertain/…) joins the SendLedger state and native message id — the SendLedger is the send-state source of truth, this ledger owns scheduling and suppression.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: {

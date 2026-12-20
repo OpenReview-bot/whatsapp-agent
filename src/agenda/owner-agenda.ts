@@ -37,6 +37,11 @@ import {
   type ReminderContact, type ReminderDelivery, type ReminderDeliveryState,
   type ReminderOptoutEvent, type ReminderSuppression,
 } from './reminder-deliveries';
+import {
+  planWhatsAppReminderRoute, reminderTemplateSendable, renderReminderTemplateParameters,
+  validateReminderTemplateConfig,
+  type ReminderTemplateRegistryEntry, type ReminderTemplateState,
+} from './reminder-template';
 
 /** SendLedger intent states, mirrored so the agenda never imports the ledger. */
 export type WhatsAppSendState =
@@ -46,6 +51,10 @@ export interface WhatsAppSendSnapshot {
   intentId: string;
   state: WhatsAppSendState;
   nativeMessageId: string | null;
+  /** Template dispatch refused by policy before any send (#461 remainder). */
+  policyDenied?: boolean;
+  /** Which route this intent carries, when the port knows it. */
+  route?: 'text' | 'template';
 }
 
 /**
@@ -60,8 +69,28 @@ export interface WhatsAppReminderPort {
     deliveryId: string; chatId: string; text: string;
     revision: number; expiresAtMs: number; nowMs: number;
   }): Promise<WhatsAppSendSnapshot>;
+  /**
+   * Template route (#461 remainder): same deterministic source identity as
+   * submit (delivery id + revision), actionKind 'template'. Absent on
+   * runtimes without a template transport — out-of-window rows then hold.
+   */
+  submitTemplate?(input: {
+    deliveryId: string; chatId: string; text: string;
+    revision: number; expiresAtMs: number; nowMs: number;
+    template: {
+      name: string; languageCode: string;
+      components?: Array<{ type: 'body'; parameters: Array<{ type: 'text'; text: string }> }>;
+    };
+  }): Promise<WhatsAppSendSnapshot>;
+  /** Covers both actionKinds: a revision submits exactly one route. */
   lookupBySource(input: { deliveryId: string; revision: number }): WhatsAppSendSnapshot | undefined;
   lookupById(intentId: string): WhatsAppSendSnapshot | undefined;
+  /** 'baileys' has no service window; absent means text-only legacy wiring. */
+  transportKind?: 'baileys' | 'meta-cloud';
+  /** Last inbound timestamp for the 24h window plan; absent proves nothing. */
+  lastInboundAtMs?(chatId: string): number;
+  /** Synced Meta template registry entry for save/dispatch validation. */
+  templateRegistry?(name: string, languageCode: string): ReminderTemplateRegistryEntry | undefined;
 }
 
 /** What the pre-unification proactive path already did with this reservation's reminder. */
@@ -97,6 +126,22 @@ const CALENDAR_DEADLINE_MS = 3_000;
 const CALENDAR_FRESH_MS = 30_000;
 const MAX_SYNC_ATTEMPTS = 5;
 const MAX_EXTERNAL_BUSY = 250;
+/** Template hold reasons (#461 remainder): held rows carrying one re-plan per tick. */
+const TEMPLATE_HOLD_REASONS: ReadonlySet<string> = new Set([
+  'template_not_configured', 'template_unapproved', 'template_variable_missing', 'dispatch_blocked',
+]);
+/** A held template reminder re-plans at most this often. */
+const TEMPLATE_HOLD_REPLAN_MS = 15 * MIN;
+
+/** Zoned "YYYY-MM-DD" + "HH:MM" for template start bindings. */
+function zonedStartParts(startMs: number, timeZone: string): { date: string; time: string } {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(startMs));
+  const get = (type: string) => parts.find(p => p.type === type)?.value ?? '';
+  return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${get('hour')}:${get('minute')}` };
+}
 type ScheduleInput = Omit<AvailabilityRule, 'id' | 'brandId'> & {
   serviceId: string; durationMin: number;
   /** Person-filter override for this service; null inherits the binding filter. */
@@ -129,6 +174,8 @@ export interface OwnerAgendaDeps {
   legacyWhatsAppReminder?: (reservationId: string, contactId: string) => LegacyWhatsAppReminder;
   /** Contact language for reminder copy when no per-contact locale is set. */
   contactLocale?: (chatId: string) => ReminderLocale;
+  /** Contact display name for the template 'name' binding; null holds the send. */
+  contactName?: (chatId: string) => string | null;
   onAgendaEvent?: (event: AgendaEvent) => void;
   salesPipeline?: {
     getDeal: (brandId: string, chatId: string) => SalesDealState | null;
@@ -237,6 +284,8 @@ export class OwnerAgenda {
   private readonly calendarFactory: CalendarFactory;
   private readonly listingCaches = new Map<string, CalendarListingCache>();
   private acquisition: OAuthAcquisition | null = null;
+  /** WhatsApp test-sends: at most 5 fresh sends per hour per brand. */
+  private readonly testSendLimiter = new FixedWindowLimiter(5, 60 * MIN);
 
   constructor(
     private readonly db: Database, private readonly brandId: string,
@@ -714,6 +763,45 @@ export class OwnerAgenda {
   }
 
   /**
+   * Plan one WhatsApp reminder attempt (#461 remainder): Baileys and
+   * in-window Meta keep the text path; out-of-window Meta rides the
+   * owner-configured approved template; anything else holds with a named
+   * reason. Template state is re-read from the synced registry on every
+   * plan — approval at save time never substitutes for approval now.
+   */
+  private planWhatsAppRoute(
+    delivery: ReminderDelivery, reservation: AgendaReservation, nowMs: number,
+  ): { route: 'text' } | { route: 'template'; parameters: string[] } | { route: 'hold'; reason: string } {
+    const port = this.deps.whatsappReminder;
+    const transportKind = port?.transportKind ?? 'baileys';
+    const lastInboundAtMs = port?.lastInboundAtMs?.(delivery.contactId) ?? 0;
+    const template = this.reminders.getTransports(this.brandId).whatsappTemplate;
+    let state: ReminderTemplateState = 'unconfigured';
+    let parameters: string[] | null = null;
+    if (template) {
+      const entry = port?.templateRegistry?.(template.name, template.languageCode);
+      if (!reminderTemplateSendable(entry) || !port?.submitTemplate) {
+        state = 'unapproved';
+      } else {
+        const serviceSchedule = this.readSchedule(reservation.serviceId, reservation.providerId);
+        const { date, time } = zonedStartParts(reservation.startMs, serviceSchedule?.timeZone ?? 'UTC');
+        parameters = renderReminderTemplateParameters(template.bindings, {
+          name: this.deps.contactName?.(delivery.contactId) ?? null,
+          service: reservation.serviceId,
+          provider: reservation.providerId,
+          start: `${date} ${time}`,
+          link: reservation.meetingState === 'created' ? reservation.meetingUrl : null,
+          minutesLeft: (reservation.startMs - nowMs) / MIN,
+        });
+        state = parameters === null ? 'variable_missing' : 'sendable';
+      }
+    }
+    const plan = planWhatsAppReminderRoute({ transportKind, lastInboundAtMs, nowMs, template: state });
+    if (plan.route === 'template') return { route: 'template', parameters: parameters ?? [] };
+    return plan;
+  }
+
+  /**
    * Map SendLedger (or legacy proactive) truth onto a WhatsApp row.
    * Send state is never invented here: accepted/delivered/read settle
    * sent, uncertain stays uncertain and is never resent, failed joins
@@ -728,6 +816,25 @@ export class OwnerAgenda {
       return state;
     };
     if (delivery.state === 'held') {
+      // Template holds (#461 remainder) re-plan every tick: the window may
+      // reopen or the template may be approved. A hold never burns an
+      // attempt; it releases to pending only when a route can send, and
+      // updates its named reason when the blocker changed.
+      if (delivery.lastError !== null && TEMPLATE_HOLD_REASONS.has(delivery.lastError)) {
+        if (delivery.nextAttemptMs !== null && delivery.nextAttemptMs > nowMs) return 'held';
+        const reservation = this.reservations.get(this.brandId, delivery.reservationId);
+        if (!reservation || reservation.status !== 'confirmed' || reservation.startMs !== delivery.startMs) {
+          return settle('skipped_cancelled', false, null, 'reservation_changed');
+        }
+        if (nowMs >= reservation.startMs) return settle('missed', false, null, 'window_passed');
+        const plan = this.planWhatsAppRoute(delivery, reservation, nowMs);
+        if (plan.route === 'hold') {
+          return plan.reason === delivery.lastError
+            ? 'held'
+            : settle('held', false, nowMs + TEMPLATE_HOLD_REPLAN_MS, plan.reason);
+        }
+        return settle('pending', false, nowMs, null);
+      }
       const legacy = this.deps.legacyWhatsAppReminder?.(delivery.reservationId, delivery.contactId);
       if (legacy?.state === 'sent') {
         if (legacy.intentId) {
@@ -748,6 +855,14 @@ export class OwnerAgenda {
       case 'uncertain':
         return settle('uncertain', false, null, 'send_uncertain');
       case 'failed': case 'superseded': {
+        // A dispatch-time template policy refusal (#461 remainder) holds
+        // instead of joining the retry ladder: nothing was sent, the
+        // blocker is configuration/approval, and the appointment start —
+        // not an attempt cap — bounds the wait. The attempt was counted at
+        // submission, so the next submit takes a fresh revision.
+        if (snapshot.policyDenied && delivery.sendRoute === 'template') {
+          return settle('held', false, nowMs + TEMPLATE_HOLD_REPLAN_MS, 'dispatch_blocked');
+        }
         // Already mapped onto the ladder: never push the retry clock again.
         if (delivery.state === 'failed') return 'failed';
         const attempts = Math.max(delivery.attempts, delivery.sendRevision ?? 1);
@@ -869,6 +984,7 @@ export class OwnerAgenda {
     const revision = delivery.attempts + 1;
     const existing = port.lookupBySource({ deliveryId: delivery.id, revision });
     if (existing) {
+      if (existing.route) this.reminders.setSendRoute(this.brandId, delivery.id, existing.route, nowMs);
       this.reminders.linkSendIntent(this.brandId, delivery.id, existing.intentId, revision, nowMs);
       const linked = this.reminders.getDelivery(this.brandId, delivery.id) ?? delivery;
       return this.reconcileWhatsAppDelivery(linked, nowMs);
@@ -882,12 +998,40 @@ export class OwnerAgenda {
       meetingUrl: reservation.meetingState === 'created' ? reservation.meetingUrl : null,
       nowMs, locale,
     });
+    // Route plan (#461 remainder): an existing intent at this revision
+    // already won above; a fresh attempt plans text vs template vs hold.
+    // A hold burns no attempt and re-plans on later ticks.
+    const plan = this.planWhatsAppRoute(delivery, reservation, nowMs);
+    if (plan.route === 'hold') {
+      this.reminders.reconcileOutcome(this.brandId, delivery.id, {
+        state: 'held', countAttempt: false,
+        nextAttemptMs: nowMs + TEMPLATE_HOLD_REPLAN_MS, lastError: plan.reason,
+      }, nowMs);
+      return 'held';
+    }
     let snapshot: WhatsAppSendSnapshot;
     try {
-      snapshot = await port.submit({
-        deliveryId: delivery.id, chatId: delivery.contactId, text,
-        revision, expiresAtMs: reservation.startMs, nowMs,
-      });
+      if (plan.route === 'template' && port.submitTemplate) {
+        const template = this.reminders.getTransports(this.brandId).whatsappTemplate;
+        if (!template) throw new Error('template vanished between plan and submit');
+        this.reminders.setSendRoute(this.brandId, delivery.id, 'template', nowMs);
+        snapshot = await port.submitTemplate({
+          deliveryId: delivery.id, chatId: delivery.contactId, text,
+          revision, expiresAtMs: reservation.startMs, nowMs,
+          template: {
+            name: template.name, languageCode: template.languageCode,
+            components: plan.parameters.length > 0
+              ? [{ type: 'body', parameters: plan.parameters.map(p => ({ type: 'text' as const, text: p })) }]
+              : undefined,
+          },
+        });
+      } else {
+        this.reminders.setSendRoute(this.brandId, delivery.id, 'text', nowMs);
+        snapshot = await port.submit({
+          deliveryId: delivery.id, chatId: delivery.contactId, text,
+          revision, expiresAtMs: reservation.startMs, nowMs,
+        });
+      }
     } catch {
       // A submit that throws may still have persisted the intent; the
       // next tick's lookup recovers the link. Never claim an outcome.
@@ -915,10 +1059,26 @@ export class OwnerAgenda {
   // --- reminder channel surfaces (REST/MCP/UI share these) -------------------
 
   configureReminderTransports(value: unknown): boolean {
+    return this.configureReminderTransportsDetailed(value).ok;
+  }
+
+  /**
+   * Save transports with the template's registry verdict (#461 remainder):
+   * a configured WhatsApp template must be vouched for by the synced Meta
+   * registry (approved, body-only, binding count matches) or the whole
+   * save is refused with the registry's reason — nothing is stored.
+   */
+  configureReminderTransportsDetailed(value: unknown): { ok: boolean; reason?: string } {
     const parsed = parseReminderTransports(value);
-    if (!parsed.ok) return false;
+    if (!parsed.ok) return { ok: false, reason: 'invalid_transports' };
+    const template = parsed.value.whatsappTemplate;
+    if (template) {
+      const entry = this.deps.whatsappReminder?.templateRegistry?.(template.name, template.languageCode);
+      const verdict = validateReminderTemplateConfig(template, entry);
+      if (!verdict.ok) return { ok: false, reason: verdict.reason };
+    }
     this.reminders.setTransports(this.brandId, parsed.value, this.now());
-    return true;
+    return { ok: true };
   }
 
   reminderTransports(): ReminderTransports {
@@ -930,9 +1090,17 @@ export class OwnerAgenda {
     const env = this.deps.env ?? process.env;
     const transports = this.reminders.getTransports(this.brandId);
     const optout = resolveOptoutConfig(transports, env);
+    const template = transports.whatsappTemplate;
+    const templateEntry = template
+      ? this.deps.whatsappReminder?.templateRegistry?.(template.name, template.languageCode)
+      : undefined;
     return {
       transports,
       whatsappConfigured: this.deps.whatsappReminder !== undefined,
+      whatsappTransportKind: this.deps.whatsappReminder?.transportKind ?? null,
+      whatsappTemplateConfigured: template !== null,
+      whatsappTemplateSendable: template !== null && reminderTemplateSendable(templateEntry),
+      whatsappTestNumberConfigured: transports.whatsappTestNumber !== null,
       emailConfigured: transports.smtp !== null && resolveSmtp(transports.smtp, env) !== null,
       smsConfigured: transports.smsWebhook !== null && resolveSmsWebhook(transports.smsWebhook, env) !== null,
       deliveryCounts: this.reminders.countsByState(this.brandId),
@@ -1063,6 +1231,20 @@ export class OwnerAgenda {
   }
 
   /**
+   * Dispatch context for the runtime template verifier (#461 remainder):
+   * the delivery row and its reservation, re-read live so a cancelled or
+   * rescheduled booking can never authorize a template send.
+   */
+  reminderDispatchContext(deliveryId: string):
+    { delivery: ReminderDelivery; reservation: AgendaReservation } | undefined {
+    const delivery = this.reminders.getDelivery(this.brandId, deliveryId);
+    if (!delivery) return undefined;
+    const reservation = this.reservations.get(this.brandId, delivery.reservationId);
+    if (!reservation) return undefined;
+    return { delivery, reservation };
+  }
+
+  /**
    * Owner deliveries view: every channel's rows with WhatsApp rows
    * joined to live SendLedger truth — one honest unified state, never
    * a stale agenda-side claim about a send.
@@ -1093,8 +1275,65 @@ export class OwnerAgenda {
     return views;
   }
 
+  /**
+   * WhatsApp test-send (#461 remainder): proves the WhatsApp reminder
+   * channel end-to-end to the owner's OWN configured number only — never
+   * to a customer. The send rides the unified ledger as a 'test' delivery
+   * row linked to a transactional SendLedger intent (deterministic per
+   * 5-minute bucket, so a double-click replays instead of double-sending),
+   * and is rate-limited. The returned state is the ledger's honest state.
+   */
+  private async testWhatsAppReminder(address: unknown): Promise<{ sent: boolean; code: string; state?: string; deliveryId?: string }> {
+    const transports = this.reminders.getTransports(this.brandId);
+    const ownerNumber = transports.whatsappTestNumber;
+    if (!ownerNumber) return { sent: false, code: 'test_number_unconfigured' };
+    const normalized = normalizePhone(address);
+    if (!normalized) return { sent: false, code: 'invalid_address' };
+    if (normalized !== ownerNumber) return { sent: false, code: 'test_send_owner_only' };
+    const ownerChatId = `${ownerNumber}@s.whatsapp.net`;
+    if (this.deps.isContactOptedOut?.(ownerChatId)) return { sent: false, code: 'contact_opted_out' };
+    const port = this.deps.whatsappReminder;
+    if (!port) return { sent: false, code: 'whatsapp_unconfigured' };
+    const nowMs = this.now();
+    const row = this.reminders.ensureTestDelivery(this.brandId, { ownerChatId, nowMs });
+    if (row.sendIntentId) {
+      const linked = this.reconcileWhatsAppDelivery(row, nowMs);
+      return { sent: linked === 'sent', code: linked === 'sent' ? 'sent' : linked, state: linked, deliveryId: row.id };
+    }
+    const verdict = this.testSendLimiter.allow(this.brandId, nowMs);
+    if (!verdict.ok) return { sent: false, code: 'rate_limited' };
+    const { text } = renderTestText('en');
+    const revision = row.attempts + 1;
+    const existing = port.lookupBySource({ deliveryId: row.id, revision });
+    let snapshot: WhatsAppSendSnapshot;
+    if (existing) {
+      snapshot = existing;
+    } else {
+      this.reminders.setSendRoute(this.brandId, row.id, 'text', nowMs);
+      try {
+        snapshot = await port.submit({
+          deliveryId: row.id, chatId: ownerChatId, text,
+          revision, expiresAtMs: nowMs + 15 * MIN, nowMs,
+        });
+      } catch {
+        const recovered = port.lookupBySource({ deliveryId: row.id, revision });
+        if (!recovered) return { sent: false, code: 'send_submit_failed', deliveryId: row.id };
+        snapshot = recovered;
+      }
+    }
+    this.reminders.linkSendIntent(this.brandId, row.id, snapshot.intentId, revision, nowMs);
+    this.reminders.reconcileOutcome(this.brandId, row.id,
+      { state: row.state, countAttempt: true, nextAttemptMs: null, lastError: null }, nowMs);
+    const linked = this.reminders.getDelivery(this.brandId, row.id) ?? row;
+    const state = this.reconcileWhatsAppDelivery(linked, nowMs);
+    return { sent: state === 'sent', code: state === 'sent' ? 'sent' : state, state, deliveryId: row.id };
+  }
+
   /** Owner test send: proves a transport end-to-end; suppression still applies. */
-  async testReminder(channel: ReminderChannel, address: unknown): Promise<{ sent: boolean; code: string }> {
+  async testReminder(
+    channel: ReminderChannel | 'whatsapp', address: unknown,
+  ): Promise<{ sent: boolean; code: string; state?: string; deliveryId?: string }> {
+    if (channel === 'whatsapp') return this.testWhatsAppReminder(address);
     const normalized = this.reminders.normalizeAddress(channel, address);
     if (!normalized) return { sent: false, code: 'invalid_address' };
     if (this.reminders.isSuppressed(this.brandId, channel, normalized)) {
@@ -1393,8 +1632,10 @@ export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwne
   // Transport config carries env-var names only; delivery rows are the audit.
   app.put('/api/agenda/reminders/transports', async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
-    return agenda.configureReminderTransports(body)
-      ? c.json({ saved: true }) : c.json({ error: 'Invalid reminder transports' }, 400);
+    const result = agenda.configureReminderTransportsDetailed(body);
+    return result.ok
+      ? c.json({ saved: true })
+      : c.json({ error: 'Invalid reminder transports', reason: result.reason ?? 'invalid_transports' }, 400);
   });
   app.get('/api/agenda/reminders/status', (c) => c.json(agenda.reminderStatus()));
   app.get('/api/agenda/reminders/deliveries', (c) => c.json({ deliveries: agenda.listReminderDeliveries() }));
@@ -1444,9 +1685,12 @@ export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwne
   app.post('/api/agenda/reminders/test', async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     if (!isRecord(body) || !keys(body, ['channel', 'address']) ||
-        (body.channel !== 'email' && body.channel !== 'sms') || typeof body.address !== 'string') {
+        (body.channel !== 'email' && body.channel !== 'sms' && body.channel !== 'whatsapp') ||
+        typeof body.address !== 'string') {
       return c.json({ error: 'Invalid test request' }, 400);
     }
+    // WhatsApp test-sends go to the owner's configured number only; the
+    // agenda refuses any other address (test_send_owner_only).
     return c.json(await agenda.testReminder(body.channel, body.address));
   });
   registerReminderOptoutRoutes(app, agenda);

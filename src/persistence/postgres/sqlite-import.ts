@@ -111,7 +111,7 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'agenda_reminder_deliveries',
     ['brand_id','id','reservation_id','contact_id','channel','lead_min','start_ms','address',
       'state','attempts','next_attempt_ms','last_error','send_intent_id','send_revision',
-      'created_at_ms','updated_at_ms'],
+      'kind','send_route','created_at_ms','updated_at_ms'],
     ['brand_id','id']),
   // #461 remainder: inbound opt-out audit events (STOP/START/unsubscribe).
   table('main', 'agenda_reminder_optout_events',
@@ -239,7 +239,11 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'agenda_reminder_optout_events' && existing.size === 0 && isPreOptoutSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
-    const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
+    // Pre-v4 reminder sources have no kind column: every legacy row is a
+    // reminder (test rows arrive with v4), so default instead of NULL.
+    const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col]
+      : spec.table === 'agenda_reminder_deliveries' && col === 'kind' ? "'reminder'"
+      : undefined;
     return `${fallback ?? 'NULL'} AS ${quoted(col)}`;
   }).join(', ');
   const keys = spec.primaryKey.map(quoted).join(', ');

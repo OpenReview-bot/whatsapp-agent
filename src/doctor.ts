@@ -47,6 +47,8 @@ export interface DoctorProbes {
     emailConfigured: boolean; smsConfigured: boolean; servicesEnabled: number;
     whatsappConfigured?: boolean;
     smsInboundConfigured?: boolean; emailUnsubscribeConfigured?: boolean;
+    /** #461 remainder: out-of-window template readiness on the Meta transport. */
+    whatsappTemplateConfigured?: boolean; whatsappTemplateSendable?: boolean;
   } | null>;
   /** #452: local database and per-table sizes for the retention size warning. */
   storageSize?: () => StorageSizeProbe;
@@ -462,7 +464,10 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         const reminders = await probes.checkReminderChannels();
         if (reminders && reminders.servicesEnabled > 0) {
           if (reminders.emailConfigured || reminders.smsConfigured || reminders.whatsappConfigured) {
-            add({ id: 'reminder-channels', section: 'live', level: 'pass', label: `Reminder channels ready (WhatsApp ${reminders.whatsappConfigured ? 'on' : 'off'}, email ${reminders.emailConfigured ? 'configured' : 'off'}, SMS ${reminders.smsConfigured ? 'configured' : 'off'}, opt-out ingestion SMS ${reminders.smsInboundConfigured ? 'on' : 'off'} / email ${reminders.emailUnsubscribeConfigured ? 'on' : 'off'}, ${reminders.servicesEnabled} service(s) enabled)` });
+            add({ id: 'reminder-channels', section: 'live', level: 'pass', label: `Reminder channels ready (WhatsApp ${reminders.whatsappConfigured ? 'on' : 'off'}, email ${reminders.emailConfigured ? 'configured' : 'off'}, SMS ${reminders.smsConfigured ? 'configured' : 'off'}, opt-out ingestion SMS ${reminders.smsInboundConfigured ? 'on' : 'off'} / email ${reminders.emailUnsubscribeConfigured ? 'on' : 'off'}, out-of-window template ${reminders.whatsappTemplateSendable ? 'approved' : reminders.whatsappTemplateConfigured ? 'configured but not approved' : 'not configured'}, ${reminders.servicesEnabled} service(s) enabled)` });
+            if (reminders.whatsappTemplateConfigured && !reminders.whatsappTemplateSendable) {
+              add({ id: 'reminder-template', section: 'live', level: 'warn', label: 'WhatsApp reminder template is configured but not currently approved — out-of-window reminders will hold', detail: 'Sync Meta templates and confirm the reminder template is approved' });
+            }
           } else {
             add({ id: 'reminder-channels', section: 'live', level: 'warn', label: 'Reminder channels enabled on a service but no transport resolves — deliveries will record unconfigured', detail: 'Set the env vars named in the reminder transport config' });
           }

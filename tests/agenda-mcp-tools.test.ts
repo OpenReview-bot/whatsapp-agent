@@ -80,6 +80,7 @@ test('agenda MCP surface exposes booking tools with read/write split', () => {
     'whatsapp_manage_reminder_suppression',
     'whatsapp_reschedule_appointment',
     'whatsapp_set_reminder_channels',
+    'whatsapp_test_reminder_channel',
   ]);
   expect(agendaTools.find(t => t.name === 'whatsapp_find_free_slots')?.readOnly).toBe(true);
   expect(agendaTools.find(t => t.name === 'whatsapp_list_appointments')?.readOnly).toBe(true);

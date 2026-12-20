@@ -195,6 +195,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_sync_meta_templates': { tier: 'mutate' },
   'whatsapp_task_switch': { tier: 'mutate' },
   'whatsapp_team_consensus': { tier: 'mutate' },
+  'whatsapp_test_reminder_channel': { tier: 'exfil' },
   'whatsapp_test_webhook': { tier: 'exfil' },
   'whatsapp_tick_broadcast_followups': { tier: 'exfil' },
   'whatsapp_toggle_automation': { tier: 'mutate' },

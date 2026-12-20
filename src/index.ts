@@ -1557,6 +1557,51 @@ export async function createFableWhatsAppAgent(options: {
       ? (chatId: string, messageId: string, emoji: string) => whatsappClient.sendReaction(chatId, messageId, emoji)
       : undefined;
 
+  // #461 remainder: agenda reminder template sends re-verify at dispatch
+  // against live agenda state — the delivery is still live, the booking
+  // still stands at the same start, the configured template still matches
+  // the intent, and the synced registry still calls it approved. Agenda
+  // fails closed with no synced approval record. Reminders are
+  // transactional (the customer booked), so proactive quiet hours do not
+  // gate them; relevance expires at the appointment start.
+  const agendaForTemplateVerify: { current?: ReturnType<MemoryStore['createOwnerAgenda']> } = {};
+  const verifyAgendaTemplateAuthorization = async (
+    intent: SendIntent, now: number
+  ): Promise<VerifiedTemplateAuthorization> => {
+    const agenda = agendaForTemplateVerify.current;
+    if (!agenda || intent.sourceKind !== 'autopilot' || intent.actionKind !== 'template' ||
+        !intent.template || !intent.templateEligibility) {
+      throw new Error('Trusted agenda template authorization is unavailable');
+    }
+    const context = agenda.reminderDispatchContext(intent.sourceId);
+    if (!context) throw new Error('Agenda reminder delivery no longer exists');
+    const { delivery, reservation } = context;
+    const configured = agenda.reminderTransports().whatsappTemplate;
+    const record = memoryStore.getMetaTemplateStore().getTemplate(intent.template.name, intent.template.languageCode);
+    if (delivery.kind !== 'reminder' || delivery.channel !== 'whatsapp' ||
+        delivery.contactId !== intent.chatId ||
+        reservation.status !== 'confirmed' || reservation.startMs !== delivery.startMs ||
+        reservation.startMs <= now ||
+        !configured || configured.name !== intent.template.name ||
+        configured.languageCode !== intent.template.languageCode ||
+        !record || record.status !== 'approved' || record.missingSince !== undefined ||
+        intent.templateEligibility.consentRef !== `agenda-booking:${reservation.id}` ||
+        intent.templateEligibility.optedInAtMs !== delivery.createdAtMs ||
+        intent.templateEligibility.sourceWorkflowId !== 'agenda-reminder') {
+      throw new Error('Agenda reminder consent, booking or template authorization revoked');
+    }
+    return {
+      consentRef: intent.templateEligibility.consentRef,
+      optedInAtMs: delivery.createdAtMs,
+      approvedTemplate: { name: record.name, languageCode: record.language },
+      sourceWorkflowId: 'agenda-reminder',
+      relevant: true,
+      relevanceVerifiedAtMs: now,
+      relevanceExpiresAtMs: Math.min(reservation.startMs, now + 5 * 60_000),
+      quietHours: { from: 0, to: 0, timeZone: 'UTC' },
+    };
+  };
+
   // The template ledger rechecks fresh owner evidence after the durable intent is claimed.
   // A scheduled trigger, including its original consent reference, never proves eligibility.
   const verifyProactiveTemplateAuthorization = async (
@@ -1632,8 +1677,10 @@ export async function createFableWhatsAppAgent(options: {
       }
     } : undefined,
     sendTemplate: metaClient ? (request) => metaClient.sendTemplate(request) : undefined,
-    verifyTemplateEligibility: metaClient && options.proactiveEligibility
-      ? verifyProactiveTemplateAuthorization
+    verifyTemplateEligibility: metaClient
+      ? (intent, now) => intent.sourceId.startsWith('rem:')
+        ? verifyAgendaTemplateAuthorization(intent, now)
+        : verifyProactiveTemplateAuthorization(intent, now)
       : undefined,
     prepareText: async (intent, inboundId) => {
       const readReceipts = moderatorAgent.getPersona().readReceipts !== false;
@@ -1900,6 +1947,19 @@ export async function createFableWhatsAppAgent(options: {
       // #461 ledger unification: WhatsApp reminders send through the
       // SendLedger under the agenda delivery id as source identity.
       whatsappReminder: {
+        transportKind: metaClient ? 'meta-cloud' as const : 'baileys' as const,
+        lastInboundAtMs: (chatId) => lastInboundAtMs(chatId),
+        templateRegistry: (name, languageCode) => {
+          const record = memoryStore.getMetaTemplateStore().getTemplate(name, languageCode);
+          return record ? {
+            status: record.status,
+            missing: record.missingSince !== undefined,
+            bodyVariableCount: record.bodyVariableCount,
+            headerVariableCount: record.headerVariableCount,
+            headerFormat: record.headerFormat,
+            urlButtonVariable: record.buttons?.some(b => b.urlHasVariable) ?? false,
+          } : undefined;
+        },
         submit: async ({ deliveryId, chatId, text, revision, expiresAtMs }) => {
           const result = await sendIntents.sendSystemText({
             sourceKind: 'autopilot', sourceId: deliveryId, sourceRevision: revision,
@@ -1908,21 +1968,61 @@ export async function createFableWhatsAppAgent(options: {
           });
           return {
             intentId: result.intent.id, state: result.intent.state,
-            nativeMessageId: result.intent.nativeMessageId ?? null,
+            nativeMessageId: result.intent.nativeMessageId ?? null, route: 'text' as const,
           };
         },
+        // #461 remainder: out-of-window reminders ride the approved
+        // template. Only exposed when the template transport can actually
+        // dispatch (Meta + recipient directory); otherwise the agenda
+        // holds with template_unapproved instead of burning retries.
+        ...(metaClient && recipientDirectory ? {
+          submitTemplate: async ({ deliveryId, chatId, text, revision, expiresAtMs, nowMs, template }) => {
+            const context = agendaForTemplateVerify.current?.reminderDispatchContext(deliveryId);
+            const result = await sendIntents.sendTemplate({
+              sourceKind: 'autopilot', sourceId: deliveryId, sourceRevision: revision,
+              actionKind: 'template', chatId, text,
+              policyRevision: moderatorAgent.getPolicy().version,
+              // Template intents cap at a 1h TTL; dispatch is immediate and
+              // retries re-submit under fresh revisions.
+              expiresAt: Math.min(expiresAtMs, nowMs + 55 * 60_000),
+              template,
+              templateEligibility: {
+                consentRef: `agenda-booking:${context?.reservation.id ?? deliveryId}`,
+                optedInAtMs: context?.delivery.createdAtMs ?? nowMs,
+                sourceWorkflowId: 'agenda-reminder',
+                relevanceVerifiedAtMs: nowMs,
+                quietHours: { from: 0, to: 0, timeZone: 'UTC' },
+              },
+            });
+            return {
+              intentId: result.intent.id, state: result.intent.state,
+              nativeMessageId: result.intent.nativeMessageId ?? null, route: 'template' as const,
+              policyDenied: memoryStore.getSendLedger().getEvents(result.intent.id)
+                .some(e => e.reason === 'template_policy_denied'),
+            };
+          },
+        } : {}),
         lookupBySource: ({ deliveryId, revision }) => {
-          const saved = memoryStore.getSendLedger().getBySource({
-            sourceKind: 'autopilot', sourceId: deliveryId, sourceRevision: revision, actionKind: 'text',
-          });
-          return saved ? {
-            intentId: saved.id, state: saved.state, nativeMessageId: saved.nativeMessageId ?? null,
-          } : undefined;
+          for (const actionKind of ['template', 'text'] as const) {
+            const saved = memoryStore.getSendLedger().getBySource({
+              sourceKind: 'autopilot', sourceId: deliveryId, sourceRevision: revision, actionKind,
+            });
+            if (saved) return {
+              intentId: saved.id, state: saved.state, nativeMessageId: saved.nativeMessageId ?? null,
+              route: actionKind,
+              policyDenied: memoryStore.getSendLedger().getEvents(saved.id)
+                .some(e => e.reason === 'template_policy_denied'),
+            };
+          }
+          return undefined;
         },
         lookupById: (intentId) => {
           const saved = memoryStore.getSendLedger().getIntent(intentId);
           return saved ? {
             intentId: saved.id, state: saved.state, nativeMessageId: saved.nativeMessageId ?? null,
+            route: saved.actionKind === 'template' ? 'template' as const : 'text' as const,
+            policyDenied: memoryStore.getSendLedger().getEvents(saved.id)
+              .some(e => e.reason === 'template_policy_denied'),
           } : undefined;
         },
       },
@@ -1961,6 +2061,7 @@ export async function createFableWhatsAppAgent(options: {
         const chat = memoryStore.getChat(jid);
         return /\p{Script=Arabic}/u.test(`${chat?.name ?? ''} ${chat?.lastMessage ?? ''}`) ? 'ar' : 'en';
       },
+      contactName: (jid) => memoryStore.getChat(jid)?.name?.trim() || null,
       onAgendaEvent: (event) => sse.broadcast('agenda_updated', {
         type: event.type, appointmentId: event.appointment.id,
         status: event.appointment.status, startMs: event.appointment.startMs,
@@ -1979,6 +2080,8 @@ export async function createFableWhatsAppAgent(options: {
     }, 60_000);
     agendaTickTimer.unref();
   }
+
+  agendaForTemplateVerify.current = ownerAgenda;
 
   const proactiveCoordinator = new ProactiveCoordinator({
     brandId: learningBrandId,

@@ -33,11 +33,22 @@ export interface AgendaReminderTransportsDto {
   optout: {
     smsSecretEnv: string | null; emailSecretEnv: string | null; publicBaseUrlEnv: string | null;
   } | null;
+  /** Approved Meta template for out-of-window WhatsApp reminders (#461 remainder). */
+  whatsappTemplate?: {
+    name: string; languageCode: string;
+    bindings: Array<'name' | 'service' | 'provider' | 'start' | 'link' | 'minutes_left'>;
+  } | null;
+  /** The owner's own WhatsApp number: the only WhatsApp test-send target. */
+  whatsappTestNumber?: string | null;
 }
 
 export interface AgendaReminderStatusDto {
   transports: AgendaReminderTransportsDto;
   whatsappConfigured?: boolean;
+  whatsappTransportKind?: 'baileys' | 'meta-cloud' | null;
+  whatsappTemplateConfigured?: boolean;
+  whatsappTemplateSendable?: boolean;
+  whatsappTestNumberConfigured?: boolean;
   emailConfigured: boolean;
   smsConfigured: boolean;
   deliveryCounts: Record<string, number>;
@@ -73,6 +84,10 @@ export interface AgendaReminderDeliveryDto {
   nativeMessageId?: string | null;
   /** One honest state across both ledgers (sending/sent/uncertain/…). */
   unifiedState?: string;
+  /** 'test' rows are owner test-sends, never customer reminders. */
+  kind?: 'reminder' | 'test';
+  /** WhatsApp route the last attempt took (text vs template). */
+  sendRoute?: 'text' | 'template' | null;
 }
 
 export type AgendaSuppressionSource = 'owner' | 'sms_webhook' | 'email_unsubscribe';
@@ -337,7 +352,7 @@ export const agendaApi = {
     agendaJson<{ removed: boolean }>('/api/agenda/reminders/suppressions',
       (v): v is { removed: boolean } => isRecordOf(v) && v.removed === true,
       { method: 'DELETE', body: JSON.stringify({ channel, address }) }),
-  testReminder: (channel: 'email' | 'sms', address: string) =>
+  testReminder: (channel: 'email' | 'sms' | 'whatsapp', address: string) =>
     agendaJson<{ sent: boolean; code: string }>('/api/agenda/reminders/test',
       (v): v is { sent: boolean; code: string } => isRecordOf(v) && typeof v.sent === 'boolean',
       post({ channel, address })),

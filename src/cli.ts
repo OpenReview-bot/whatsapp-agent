@@ -130,6 +130,8 @@ async function doctor(flags: string[]) {
           // WhatsApp reminders ride the main WhatsApp transport (checked
           // separately); readiness here is channel enablement.
           whatsappConfigured: agenda.listSchedules().some(s => s.reminderChannels?.whatsapp ?? true),
+          whatsappTemplateConfigured: status.whatsappTemplateConfigured,
+          whatsappTemplateSendable: status.whatsappTemplateSendable,
           smsInboundConfigured: status.optout.smsInboundConfigured,
           emailUnsubscribeConfigured: status.optout.emailUnsubscribeConfigured,
           servicesEnabled: agenda.listSchedules().filter(s =>

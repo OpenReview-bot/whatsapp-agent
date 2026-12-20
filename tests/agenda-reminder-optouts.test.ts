@@ -177,7 +177,7 @@ test('unsubscribe tokens are tamper-evident and bind one address', () => {
 test('optout config resolves env names fail-closed and parses inside transports', () => {
   expect(parseReminderTransports(transports).ok).toBe(true);
   expect(parseReminderTransports({ smtp: null, smsWebhook: null })).toEqual({
-    ok: true, value: { smtp: null, smsWebhook: null, optout: null },
+    ok: true, value: { smtp: null, smsWebhook: null, optout: null, whatsappTemplate: null, whatsappTestNumber: null },
   });
   expect(parseReminderTransports({ ...transports, optout: { smsSecretEnv: 'bad name!' } }).ok).toBe(false);
   expect(parseReminderTransports({ ...transports, optout: { smsSecretEnv: 'WA_OK', extra: 1 } }).ok).toBe(false);

@@ -47,6 +47,10 @@ export interface ReminderDelivery {
   sendIntentId: string | null;
   /** Deterministic source revision of the linked intent (attempt number). */
   sendRevision: number | null;
+  /** 'reminder' rows dispatch on the tick; 'test' rows are owner test-sends. */
+  kind: 'reminder' | 'test';
+  /** WhatsApp route the last attempt took; null until first WhatsApp attempt. */
+  sendRoute: 'text' | 'template' | null;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -93,6 +97,7 @@ const SELECT = `id, reservation_id AS reservationId, contact_id AS contactId, ch
   lead_min AS leadMinutes, start_ms AS startMs, address, state, attempts,
   next_attempt_ms AS nextAttemptMs, last_error AS lastError,
   send_intent_id AS sendIntentId, send_revision AS sendRevision,
+  kind, send_route AS sendRoute,
   created_at_ms AS createdAtMs, updated_at_ms AS updatedAtMs`;
 
 export function reminderDeliveryId(reservationId: string, startMs: number, channel: ReminderDeliveryChannel, leadMinutes: number): string {
@@ -221,21 +226,37 @@ export class ReminderStore {
           ON agenda_reminder_deliveries(brand_id, send_intent_id)
           WHERE send_intent_id IS NOT NULL;
       `),
+    }, {
+      // #461 remainder: WhatsApp template fallback + owner test-send. Rows
+      // gain a kind (reminder vs owner test-send — test rows never enter
+      // reminder dispatch) and the WhatsApp route the last attempt took
+      // (text vs template), so the deliveries view can name how a reminder
+      // travelled and why a held one is waiting.
+      version: 4, name: 'reminder_template_test_send', up: () => db.exec(`
+        ALTER TABLE agenda_reminder_deliveries
+          ADD COLUMN kind TEXT NOT NULL DEFAULT 'reminder'
+          CHECK(kind IN ('reminder', 'test'));
+        ALTER TABLE agenda_reminder_deliveries
+          ADD COLUMN send_route TEXT CHECK(send_route IN ('text', 'template'));
+      `),
     }]);
   }
 
   // --- transport config (env names only) -----------------------------------
 
   getTransports(brand: string): ReminderTransports {
+    const empty: ReminderTransports = {
+      smtp: null, smsWebhook: null, optout: null, whatsappTemplate: null, whatsappTestNumber: null,
+    };
     const row = this.db.query<{ config: string }, [string]>(
       'SELECT config FROM agenda_reminder_transports WHERE brand_id=?').get(brand);
-    if (!row) return { smtp: null, smsWebhook: null, optout: null };
+    if (!row) return empty;
     try {
       const parsed = parseReminderTransports(JSON.parse(row.config));
       // A corrupt stored config reads as unconfigured — the safe direction.
-      return parsed.ok ? parsed.value : { smtp: null, smsWebhook: null, optout: null };
+      return parsed.ok ? parsed.value : empty;
     } catch {
-      return { smtp: null, smsWebhook: null, optout: null };
+      return empty;
     }
   }
 
@@ -416,10 +437,38 @@ export class ReminderStore {
     const bounded = Math.min(Math.max(Math.round(limit), 1), 100);
     return this.db.query<ReminderDelivery, [string, number, number]>(
       `SELECT ${SELECT} FROM agenda_reminder_deliveries
-       WHERE brand_id=? AND state IN ('pending', 'failed')
+       WHERE brand_id=? AND kind='reminder' AND state IN ('pending', 'failed')
          AND (next_attempt_ms IS NULL OR next_attempt_ms<=?)
        ORDER BY start_ms ASC, id ASC LIMIT ?`
     ).all(brand, now, bounded);
+  }
+
+  /**
+   * Owner test-send row: deterministic per 5-minute bucket, so a
+   * double-click replays the same ledger row (and its SendLedger intent)
+   * instead of sending twice. Test rows reconcile like reminder rows but
+   * never enter reminder dispatch.
+   */
+  ensureTestDelivery(brand: string, input: { ownerChatId: string; nowMs: number }): ReminderDelivery {
+    const bucket = Math.floor(input.nowMs / 300_000);
+    const id = `remtest:${input.ownerChatId.split('@')[0]}:${bucket}`;
+    this.db.run(`
+      INSERT OR IGNORE INTO agenda_reminder_deliveries
+        (brand_id, id, reservation_id, contact_id, channel, lead_min, start_ms,
+         address, state, attempts, next_attempt_ms, last_error, kind, created_at_ms, updated_at_ms)
+      VALUES (?,?, 'test-send', ?, 'whatsapp', 5, ?, ?, 'pending', 0, ?, NULL, 'test', ?, ?)
+    `, [brand, id, input.ownerChatId, input.nowMs, input.ownerChatId.split('@')[0] ?? null,
+      input.nowMs, input.nowMs, input.nowMs]);
+    const row = this.getDelivery(brand, id);
+    if (!row) throw new Error('Reminder test delivery vanished after insert');
+    return row;
+  }
+
+  /** Record which WhatsApp route an attempt took (text vs template). */
+  setSendRoute(brand: string, id: string, route: 'text' | 'template', now: number): void {
+    this.db.run(
+      'UPDATE agenda_reminder_deliveries SET send_route=?, updated_at_ms=? WHERE brand_id=? AND id=?',
+      [route, now, brand, id]);
   }
 
   /** Record one attempt outcome; terminal states never move again. */

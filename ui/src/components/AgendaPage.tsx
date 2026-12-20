@@ -280,6 +280,10 @@ export function PersonFilterFields(props: {
   );
 }
 
+function isTestChannelChoice(value: string): value is 'email' | 'sms' | 'whatsapp' {
+  return value === 'email' || value === 'sms' || value === 'whatsapp';
+}
+
 function isReminderChannelChoice(value: string): value is 'email' | 'sms' {
   return value === 'email' || value === 'sms';
 }
@@ -315,8 +319,22 @@ const REMINDER_STATE_LABELS: Record<AgendaReminderDeliveryState, [string, string
   skipped_cancelled: ['تخطي (ألغي الحجز)', 'Skipped (booking changed)'],
   missed: ['فات الموعد', 'Missed window'],
   uncertain: ['غير مؤكد — قد يكون وصل', 'Uncertain — may have arrived'],
-  held: ['محجوز لمسودة سابقة', 'Held by an earlier draft'],
+  held: ['محجوز — بانتظار الإرسال', 'Held — awaiting send'],
 };
+
+/** Named template-hold reasons (#461 remainder): why a held WhatsApp reminder waits. */
+const TEMPLATE_HOLD_LABELS: Record<string, [string, string]> = {
+  template_not_configured: ['لا يوجد قالب واتساب معتمد مهيأ', 'No approved WhatsApp template configured'],
+  template_unapproved: ['القالب غير معتمد حاليًا من ميتا', 'Template not currently approved by Meta'],
+  template_variable_missing: ['قيمة متغير في القالب غير متوفرة', 'A template variable value is missing'],
+  dispatch_blocked: ['رفض الإرسال عند التحقق — ستعاد المحاولة', 'Dispatch refused at verification — will retry'],
+  legacy_draft_pending: ['محجوز لمسودة سابقة', 'Held by an earlier draft'],
+};
+
+function holdReasonLabel(delivery: AgendaReminderDeliveryDto): [string, string] | null {
+  if (delivery.state !== 'held' || !delivery.lastError) return null;
+  return TEMPLATE_HOLD_LABELS[delivery.lastError] ?? [delivery.lastError, delivery.lastError];
+}
 
 /** Unified (agenda + SendLedger) state label for one delivery row. */
 function unifiedStateLabel(delivery: AgendaReminderDeliveryDto): [string, string] {
@@ -344,7 +362,7 @@ export function ReminderChannelsPanel(props: {
   onSaveTransports: (transports: AgendaReminderTransportsDto) => void;
   onSuppress: (channel: 'email' | 'sms', address: string) => void;
   onUnsuppress: (channel: 'email' | 'sms', address: string) => void;
-  onTest: (channel: 'email' | 'sms', address: string) => void;
+  onTest: (channel: 'email' | 'sms' | 'whatsapp', address: string) => void;
 }) {
   const { tr } = useLocale();
   const [whatsappOn, setWhatsappOn] = useState(props.channels?.whatsapp ?? true);
@@ -368,7 +386,13 @@ export function ReminderChannelsPanel(props: {
     publicBaseUrlEnv: optout?.publicBaseUrlEnv ?? '',
   });
   const [suppressForm, setSuppressForm] = useState({ channel: 'email' as 'email' | 'sms', address: '' });
-  const [testForm, setTestForm] = useState({ channel: 'email' as 'email' | 'sms', address: '' });
+  const waTemplate = props.status?.transports.whatsappTemplate;
+  const [templateForm, setTemplateForm] = useState({
+    name: waTemplate?.name ?? '', languageCode: waTemplate?.languageCode ?? 'en_US',
+    bindings: (waTemplate?.bindings ?? []).join(', '),
+    testNumber: props.status?.transports.whatsappTestNumber ?? '',
+  });
+  const [testForm, setTestForm] = useState({ channel: 'email' as 'email' | 'sms' | 'whatsapp', address: '' });
   const counts = props.status?.deliveryCounts ?? {};
   const countText = Object.entries(counts)
     .map(([state, count]) => `${count} ${tr(...(isReminderDeliveryState(state)
@@ -387,6 +411,11 @@ export function ReminderChannelsPanel(props: {
         {props.status && ` ${tr('استقبال الإلغاء', 'Opt-out ingestion')}: SMS STOP ${props.status.optout.smsInboundConfigured
           ? tr('يعمل', 'on') : tr('متوقف', 'off')} · ${tr('رابط إلغاء البريد', 'email unsubscribe')} ${props.status.optout.emailUnsubscribeConfigured
           ? tr('يعمل', 'on') : tr('متوقف', 'off')}.`}
+        {props.status?.whatsappTransportKind === 'meta-cloud' && ` ${tr('قالب خارج النافذة', 'Out-of-window template')}: ${props.status.whatsappTemplateSendable
+          ? tr('معتمد وجاهز', 'approved and ready')
+          : props.status.whatsappTemplateConfigured
+            ? tr('مهيأ لكن غير معتمد حاليًا', 'configured but not currently approved')
+            : tr('غير مهيأ — التذكيرات خارج النافذة تنتظر', 'not configured — out-of-window reminders wait')}.`}
         {countText && ` ${countText}.`}
       </p>
       <form
@@ -440,6 +469,14 @@ export function ReminderChannelsPanel(props: {
               emailSecretEnv: optoutForm.emailSecretEnv.trim() || null,
               publicBaseUrlEnv: optoutForm.publicBaseUrlEnv.trim() || null,
             } : null,
+            whatsappTemplate: templateForm.name.trim() ? {
+              name: templateForm.name.trim(),
+              languageCode: templateForm.languageCode.trim() || 'en_US',
+              bindings: templateForm.bindings.split(/[\s,;]+/u).map(b => b.trim()).filter(b => b.length > 0)
+                .filter((b): b is 'name' | 'service' | 'provider' | 'start' | 'link' | 'minutes_left' =>
+                  ['name', 'service', 'provider', 'start', 'link', 'minutes_left'].includes(b)),
+            } : null,
+            whatsappTestNumber: templateForm.testNumber.trim() || null,
           });
         }}
       >
@@ -505,6 +542,26 @@ export function ReminderChannelsPanel(props: {
           <input value={optoutForm.publicBaseUrlEnv} dir="ltr" placeholder="WA_REMINDER_PUBLIC_BASE"
             onChange={event => setOptoutForm({ ...optoutForm, publicBaseUrlEnv: event.target.value })} />
         </label>
+        <label>
+          {tr('قالب واتساب المعتمد (خارج نافذة ٢٤ ساعة)', 'Approved WhatsApp template (outside 24h window)')}
+          <input value={templateForm.name} dir="ltr" placeholder="appointment_reminder"
+            onChange={event => setTemplateForm({ ...templateForm, name: event.target.value })} />
+        </label>
+        <label>
+          {tr('لغة القالب', 'Template language')}
+          <input value={templateForm.languageCode} dir="ltr" placeholder="en_US"
+            onChange={event => setTemplateForm({ ...templateForm, languageCode: event.target.value })} />
+        </label>
+        <label>
+          {tr('متغيرات القالب بالترتيب (name, service, provider, start, link, minutes_left)', 'Template variables in order (name, service, provider, start, link, minutes_left)')}
+          <input value={templateForm.bindings} dir="ltr" placeholder="name, service, start"
+            onChange={event => setTemplateForm({ ...templateForm, bindings: event.target.value })} />
+        </label>
+        <label>
+          {tr('رقم واتساب الخاص بك (لرسائل الاختبار فقط)', 'Your own WhatsApp number (test sends only)')}
+          <input value={templateForm.testNumber} dir="ltr" placeholder="201999888777"
+            onChange={event => setTemplateForm({ ...templateForm, testNumber: event.target.value })} />
+        </label>
         <button type="submit" className="wa-primary-button">{tr('حفظ إعدادات النقل', 'Save transports')}</button>
       </form>
       <form
@@ -517,12 +574,13 @@ export function ReminderChannelsPanel(props: {
         <label>
           {tr('قناة الاختبار', 'Test channel')}
           <select value={testForm.channel} onChange={event => {
-            if (isReminderChannelChoice(event.target.value)) {
+            if (isTestChannelChoice(event.target.value)) {
               setTestForm({ ...testForm, channel: event.target.value });
             }
           }}>
             <option value="email">{tr('بريد', 'Email')}</option>
             <option value="sms">SMS</option>
+            <option value="whatsapp">{tr('واتساب', 'WhatsApp')}</option>
           </select>
         </label>
         <label>
@@ -530,6 +588,12 @@ export function ReminderChannelsPanel(props: {
           <input value={testForm.address} dir="ltr"
             onChange={event => setTestForm({ ...testForm, address: event.target.value })} />
         </label>
+        {testForm.channel === 'whatsapp' && (
+          <p className="wa-agent-hint">
+            {tr('رسالة اختبار واتساب تصل إلى رقمك المهيأ فقط — أبدًا إلى عميل. أي رقم آخر يُرفض.',
+              'A WhatsApp test goes only to your configured number — never to a customer. Any other number is refused.')}
+          </p>
+        )}
         <button type="submit" className="wa-secondary-button">{tr('إرسال رسالة اختبار', 'Send test')}</button>
       </form>
       {props.deliveries.length > 0 && (
@@ -540,10 +604,14 @@ export function ReminderChannelsPanel(props: {
                 {delivery.channel === 'whatsapp' ? tr('واتساب', 'WhatsApp')
                   : delivery.channel === 'email' ? tr('بريد', 'Email') : 'SMS'} ·{' '}
                 {tr(...unifiedStateLabel(delivery))} ·{' '}
-                {delivery.leadMinutes} {tr('دقيقة قبل', 'min before')}
+                {delivery.kind === 'test'
+                  ? tr('رسالة اختبار', 'test send')
+                  : `${delivery.leadMinutes} ${tr('دقيقة قبل', 'min before')}`}
+                {delivery.sendRoute === 'template' && ` · ${tr('عبر القالب', 'via template')}`}
                 {delivery.attempts > 1 && ` · ${delivery.attempts} ${tr('محاولات', 'attempts')}`}
                 {delivery.nativeMessageId && ` · ${delivery.nativeMessageId}`}
-                {delivery.lastError && ` · ${delivery.lastError}`}
+                {(() => { const hold = holdReasonLabel(delivery); return hold ? ` · ${tr(...hold)}` : ''; })()}
+                {delivery.state !== 'held' && delivery.lastError && ` · ${delivery.lastError}`}
               </span>
             </div>
           ))}

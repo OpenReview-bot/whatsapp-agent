@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 156 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 157 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
@@ -138,7 +138,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 154 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 155 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -153,6 +153,7 @@ The MCP server exposes 154 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_list_appointments` | `fromMs: number`, `toMs: number` | List appointments overlapping a time range with calendar sync state. |
 | `whatsapp_get_reminder_channels` | — | Read reminder channel state on every channel: per-service WhatsApp/email/SMS enablement and lead minutes, WhatsApp send readiness, transport readiness (env-var names only), and delivery counts by honest state. |
 | `whatsapp_set_reminder_channels` | `serviceId?: string`, `providerId?: string`, `reminderChannels?: object`, `transports?: object` | Configure per-service WhatsApp/email/SMS reminders and brand transports by env-var name; WhatsApp sends through the SendLedger, email/SMS fail closed as unconfigured until the named vars resolve. |
+| `whatsapp_test_reminder_channel` | `channel: string, address: string` | Send an owner test message proving one reminder channel end-to-end (WhatsApp tests go only to the owner's configured number, through the unified ledger, rate-limited). |
 | `whatsapp_list_reminder_deliveries` | `limit?: number` | List audited reminder deliveries on every channel (sent, failed, dead, suppressed, unconfigured, no_address, missed, uncertain, held) with attempt counts, failure codes, and the unified SendLedger state for WhatsApp rows. |
 | `whatsapp_manage_reminder_suppression` | `action: string`, `channel?: string`, `address?: string`, `reason?: string`, `contactId?: string`, `email?: string`, `smsPhone?: string`, `locale?: string` | Record or lift an email/SMS opt-out for an address, or set a contact's reminder addresses and locale. |
 | `whatsapp_list_reminder_optouts` | `limit?: number` | List the inbound opt-out audit trail (SMS STOP/START, email unsubscribe and reversals, owner actions) and current suppressions with sources. |

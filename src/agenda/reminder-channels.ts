@@ -5,6 +5,11 @@ import {
   guardedFetch, type DnsLookup, type GuardedSender,
 } from '../security/ssrf-guard';
 import { signWebhookPayload, classifyWebhookFailure } from '../crm/webhook-dispatcher';
+import {
+  parseWhatsAppReminderTemplate, type WhatsAppReminderTemplate,
+} from './reminder-template';
+
+export type { WhatsAppReminderTemplate };
 
 // #461 remainder: optional email/SMS reminder channels beside the default
 // WhatsApp reminder (proactive coordinator + follow-ups via SendLedger).
@@ -95,6 +100,10 @@ export interface ReminderTransports {
   smtp: SmtpTransportConfig | null;
   smsWebhook: SmsWebhookConfig | null;
   optout: OptoutConfig | null;
+  /** Approved Meta template for out-of-window WhatsApp reminders (#461 remainder). */
+  whatsappTemplate: WhatsAppReminderTemplate | null;
+  /** The owner's own WhatsApp number (digits): the only test-send target. */
+  whatsappTestNumber: string | null;
 }
 
 function envName(value: unknown): string | null | undefined {
@@ -149,12 +158,19 @@ function parseOptout(value: unknown): OptoutConfig | null | undefined {
 /** Brand-level transport config: env-var names only, never values. */
 export function parseReminderTransports(value: unknown): ParseResult<ReminderTransports> {
   if (!isRecord(value)) return { ok: false };
-  if (!Object.keys(value).every(key => ['smtp', 'smsWebhook', 'optout'].includes(key))) return { ok: false };
+  if (!Object.keys(value).every(key =>
+    ['smtp', 'smsWebhook', 'optout', 'whatsappTemplate', 'whatsappTestNumber'].includes(key))) return { ok: false };
   const smtp = parseSmtp(value.smtp);
   const smsWebhook = parseSmsWebhook(value.smsWebhook);
   const optout = parseOptout(value.optout);
-  if (smtp === undefined || smsWebhook === undefined || optout === undefined) return { ok: false };
-  return { ok: true, value: { smtp, smsWebhook, optout } };
+  // Pre-template stored configs carry neither key: absence means unconfigured.
+  const template = parseWhatsAppReminderTemplate(value.whatsappTemplate);
+  const testNumber = value.whatsappTestNumber === undefined || value.whatsappTestNumber === null
+    ? null
+    : normalizePhone(value.whatsappTestNumber);
+  if (smtp === undefined || smsWebhook === undefined || optout === undefined ||
+      !template.ok || ((value.whatsappTestNumber !== undefined && value.whatsappTestNumber !== null) && testNumber === null)) return { ok: false };
+  return { ok: true, value: { smtp, smsWebhook, optout, whatsappTemplate: template.value, whatsappTestNumber: testNumber } };
 }
 
 // --- addresses (linear scans, no backtracking regex over untrusted input) --
