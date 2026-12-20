@@ -131,6 +131,15 @@ async function doctor(flags: string[]) {
         store.close();
       }
     },
+    // #297: recorded draft-outcome tally for the calibration check.
+    draftOutcomes: () => {
+      const store = new MemoryStore({ dataDir });
+      try {
+        return store.getDraftOutcomeSummary();
+      } finally {
+        store.close();
+      }
+    },
     // #451: evaluate the durable mute facts the watchdog and readiness use.
     transportHealth: () => {
       const store = new MemoryStore({ dataDir });

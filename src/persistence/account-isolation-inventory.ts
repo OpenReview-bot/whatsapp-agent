@@ -80,6 +80,16 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     negativeTest: null,
   },
   {
+    id: 'draft-outcomes',
+    category: 'store',
+    ownerPaths: ['src/domain/draft-outcomes.ts'],
+    scopeKey: 'Append-only outcome rows carry brand_id and chat_id; calibration and summary reads filter by brand_id.',
+    migrationRisk: 'medium',
+    migrationNote: 'Brand is not account: two accounts under one brand would pool calibration data. Needs an account key on outcome rows or a schema-per-account decision (#205).',
+    proof: 'partial',
+    negativeTest: null,
+  },
+  {
     id: 'postgres-store',
     category: 'store',
     ownerPaths: ['src/persistence/postgres/learning-store.ts', 'src/persistence/postgres/migrate.ts', 'src/persistence/postgres/runtime-selection.ts', 'src/persistence/postgres/sqlite-import.ts', 'src/persistence/postgres/action-journal.ts'],

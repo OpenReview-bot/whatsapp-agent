@@ -156,6 +156,8 @@ export function planStandDown(message: ChatMessage, result: TurnResult, signal: 
     createdAt: now,
     expiresAt,
     hold,
+    intent: base.intent,
+    gate: { action: 'draft', reason: 'automation_standdown' },
   };
   return {
     kind: 'draft',

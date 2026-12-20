@@ -226,6 +226,14 @@ export class ReflectionWorker {
       // Best-effort predictive scoring; never break reflection sweep
     }
 
+    // #297: append observable customer outcomes for sent drafts and auto-sends,
+    // offline on the reflection cadence, never on the reply hot path.
+    try {
+      this.memoryStore.sweepDraftCustomerOutcomes(now);
+    } catch (err: unknown) {
+      logEvent('warn', 'draft_customer_outcome_sweep_failed', { error: describeError(err) });
+    }
+
     return {
       evaluatedCount: results.length,
       results

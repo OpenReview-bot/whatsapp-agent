@@ -3,7 +3,7 @@ import type { CustomerTurnState } from './customer-state';
 import type { ChatListSort } from './chat-list-query';
 
 export type { ChatListSort };
-export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
+import type { DraftDecisionFeatures } from './draft-outcomes';export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
 export type PolicyEffect = 'allow' | 'require_approval' | 'deny';
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
 
@@ -663,12 +663,26 @@ export interface PendingToolCall {
   plannerScope?: string;
 }
 
+/** #297: the gate verdict that produced a draft, kept so its outcome can calibrate the gate. */
+export interface DraftGateTrace {
+  action: string;
+  reason: string;
+  matchedRuleId?: string | null;
+  minConfidence?: number;
+  agentMode?: string;
+  features?: DraftDecisionFeatures;
+}
+
 export interface AgentDraft {
   id: string;
   chatId: string;
   incomingMessageId: string;
   incomingText: string;
   proposedReply: string;
+  /** #297: the classified intent this draft answers; absent on drafts saved before outcome recording. */
+  intent?: string;
+  /** #297: the gate verdict behind this draft, recorded into draft_outcomes at save time. */
+  gate?: DraftGateTrace;
   sendAsVoiceNote?: boolean;
   /** #418: interactive prompt held with the draft; approval sends it as choices, not plain text. */
   interactive?: InteractivePayload;

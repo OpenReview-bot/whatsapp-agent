@@ -35,6 +35,8 @@ export function planReplyCapHold(
     confidence: 1,
     status: 'pending',
     createdAt: now,
+    intent: reason,
+    gate: { action: 'draft', reason, features: { deterministic: true } },
     expiresAt: now + REPLY_CAP_DRAFT_TTL_MS,
     hold: {
       kind: 'reply_cap',

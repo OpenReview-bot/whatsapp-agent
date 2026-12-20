@@ -174,6 +174,8 @@ export class InboundPlanner {
       confidence:1,
       status:'pending',
       createdAt:Date.now(),
+      intent:'planner_write_preview',
+      gate:{action:'draft',reason:'planner_preview_required',features:{toolDraft:true,deterministic:true}},
       toolCall:{
         namespacedName:action.toolName,
         serverName:PLANNER_DRAFT_SERVER,
@@ -204,7 +206,9 @@ export class InboundPlanner {
       reasoning,
       confidence:1,
       status:'pending',
-      createdAt:Date.now()
+      createdAt:Date.now(),
+      intent:'planner_write_preview',
+      gate:{action:'draft',reason:'planner_preview_required',features:{deterministic:true}}
     };
     let saved=false;
     try{this.deps.drafts?.saveDraft(draft);saved=!!this.deps.drafts;}

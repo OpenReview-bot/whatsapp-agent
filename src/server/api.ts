@@ -952,6 +952,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
     // #453: webhook alert counts ride the status the owner already polls,
     // so a tripped breaker is visible before any SSE event arrives.
     const webhookAlerts = deps.memoryStore.getCrmStore().webhookAlertSummary();
+    // #297: the status surface carries the draft-outcome tally so calibration
+    // progress is visible where the owner already looks.
+    const draftOutcomes = deps.memoryStore.getDraftOutcomeSummary();
     if (!deps.whatsappClient) {
       return c.json({
         state: 'disabled',
@@ -960,6 +963,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
         reason: 'Baileys transport is not enabled in this runtime profile',
         transportHealth,
         webhookAlerts,
+        draftOutcomes,
         ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
       });
     }
@@ -970,6 +974,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       transportMode: deps.transportMode ?? 'baileys',
       metaCloudConfigured: deps.transportMode === 'meta-cloud',
       pendingDraftsCount: pendingDrafts.length,
+      draftOutcomes,
       inboundArchive: deps.memoryStore.getWebhookArchive().summary(Date.now()),
       inboundJobs: { failed: deps.memoryStore.getInboundJobLedger().failedCount() },
       transportHealth,
@@ -1907,6 +1912,29 @@ export function createApiServer(deps: ApiDependencies): Hono {
   app.get('/api/drafts', (c) => {
     const drafts = deps.memoryStore.getPendingDrafts();
     return c.json({ drafts });
+  });
+
+  // #297: read-only calibration surface over recorded draft outcomes — accuracy
+  // by confidence bucket per intent, coverage, and the estimated error at a
+  // threshold. Shadow mode only: nothing here changes the gate.
+  app.get('/api/drafts/calibration', (c) => {
+    const thresholdRaw = c.req.query('threshold');
+    const threshold = thresholdRaw === undefined ? 0.75 : Number(thresholdRaw);
+    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
+      return c.json({ error: 'threshold must be a number between 0 and 1' }, 400);
+    }
+    const sinceRaw = c.req.query('since');
+    const untilRaw = c.req.query('until');
+    const since = sinceRaw === undefined ? undefined : Number(sinceRaw);
+    const until = untilRaw === undefined ? undefined : Number(untilRaw);
+    if ((since !== undefined && !Number.isFinite(since)) || (until !== undefined && !Number.isFinite(until))) {
+      return c.json({ error: 'since and until must be epoch milliseconds' }, 400);
+    }
+    const intent = c.req.query('intent');
+    if (intent !== undefined && intent.length > 64) {
+      return c.json({ error: 'intent is too long' }, 400);
+    }
+    return c.json(deps.memoryStore.getDraftCalibration({ intent, since, until, threshold }));
   });
 
   app.get('/api/mcp/external', (c) => {

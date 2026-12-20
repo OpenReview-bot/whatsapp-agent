@@ -21,6 +21,33 @@ export const chatsExtendedTools: McpToolDefinition[] = [
     }),
   },
   {
+    name: 'whatsapp_get_draft_calibration',
+    description: 'Draft-outcome calibration report (#297): per-intent accuracy by model-confidence bucket, auto-send coverage, estimated error at a threshold, and which intents have enough decided drafts to calibrate. Read-only shadow data; the gate itself is unchanged.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        intent: { type: 'string', description: 'Optional intent to limit the report to' },
+        threshold: { type: 'number', description: 'Confidence threshold for the error estimate (0-1, default 0.75)' },
+        since: { type: 'number', description: 'Only decisions at or after this epoch-ms time' },
+        until: { type: 'number', description: 'Only decisions at or before this epoch-ms time' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const threshold = optionalNumber(args.threshold, 'threshold') ?? 0.75;
+      if (threshold < 0 || threshold > 1) throw new Error('threshold must be between 0 and 1');
+      const intent = optionalString(args.intent, 'intent');
+      if (intent !== undefined && intent.length > 64) throw new Error('intent is too long');
+      return ctx.memoryStore.getDraftCalibration({
+        intent,
+        threshold,
+        since: optionalNumber(args.since, 'since'),
+        until: optionalNumber(args.until, 'until'),
+      });
+    },
+  },
+  {
     name: 'whatsapp_reject_draft',
     description: 'Reject a pending AI draft and record moderation feedback for continuous learning.',
     readOnly: false,

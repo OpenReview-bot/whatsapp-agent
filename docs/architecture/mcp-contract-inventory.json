@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 144,
-      "toolListJsonBytes": 71178,
+      "count": 145,
+      "toolListJsonBytes": 71941,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -63,6 +63,7 @@
         "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_draft_calibration",
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
@@ -162,8 +163,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 72,
-      "toolListJsonBytes": 31883,
+      "count": 73,
+      "toolListJsonBytes": 32646,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -186,6 +187,7 @@
         "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_draft_calibration",
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
@@ -262,8 +264,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 145,
-      "toolListJsonBytes": 71982,
+      "count": 146,
+      "toolListJsonBytes": 72745,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -319,6 +321,7 @@
         "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_draft_calibration",
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
@@ -420,8 +423,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 145,
-      "toolListJsonBytes": 71982,
+      "count": 146,
+      "toolListJsonBytes": 72745,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -477,6 +480,7 @@
         "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_draft_calibration",
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
@@ -576,8 +580,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 144,
-      "toolListJsonBytes": 71178,
+      "count": 145,
+      "toolListJsonBytes": 71941,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -632,6 +636,7 @@
         "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_draft_calibration",
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
@@ -731,8 +736,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 144,
-      "toolListJsonBytes": 71178,
+      "count": 145,
+      "toolListJsonBytes": 71941,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -787,6 +792,7 @@
         "whatsapp_get_conversation_metrics",
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
+        "whatsapp_get_draft_calibration",
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
@@ -3318,6 +3324,54 @@
         "annotations": {
           "readOnlyHint": true,
           "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_draft_calibration",
+      "source": {
+        "path": "src/mcp/tools/chats-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_draft_calibration",
+        "description": "Draft-outcome calibration report (#297): per-intent accuracy by model-confidence bucket, auto-send coverage, estimated error at a threshold, and which intents have enough decided drafts to calibrate. Read-only shadow data; the gate itself is unchanged.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "intent": {
+              "type": "string",
+              "description": "Optional intent to limit the report to"
+            },
+            "threshold": {
+              "type": "number",
+              "description": "Confidence threshold for the error estimate (0-1, default 0.75)"
+            },
+            "since": {
+              "type": "number",
+              "description": "Only decisions at or after this epoch-ms time"
+            },
+            "until": {
+              "type": "number",
+              "description": "Only decisions at or before this epoch-ms time"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       "observedModes": [
@@ -7677,6 +7731,7 @@
       "whatsapp_get_conversation_metrics",
       "whatsapp_get_crm_overview",
       "whatsapp_get_current_time",
+      "whatsapp_get_draft_calibration",
       "whatsapp_get_fast_decision_tasks",
       "whatsapp_get_learning_state",
       "whatsapp_get_memory_graph",

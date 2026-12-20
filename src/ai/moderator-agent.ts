@@ -4,6 +4,7 @@ import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBl
 import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
 import { evaluatePermission } from '../domain/permission-engine';
+import { autoDecisionKey } from '../domain/draft-outcomes';
 import { detectPromptInjection } from '../domain/prompt-injection-guard';
 import { sanitizeInventedHostLinks } from '../security/invented-host-links';
 import type { AutonomousRunBrake } from '../agent/run-brake';
@@ -1186,6 +1187,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
             createdAt: Date.now(),
             modelRouting: routing,
             ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {}),
+            intent: 'external_tool_action',
+            gate: { action: 'draft', reason: 'tool_approval_required', features: { toolDraft: true, model: loopResult.activeModel } },
             toolCall: {
               namespacedName: pending.namespacedName,
               serverName: pending.serverName,
@@ -1410,7 +1413,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     }
 
     // 3. Evaluate through Deterministic Permission Policy
-    const evalResult = evaluatePermission({...this.policy,minConfidence:Math.max(this.policy.minConfidence,this.persona.minConfidence)}, {
+    const effectiveMinConfidence = Math.max(this.policy.minConfidence, this.persona.minConfidence);
+    const evalResult = evaluatePermission({...this.policy,minConfidence:effectiveMinConfidence}, {
       intent: parsedDecision.intent,
       confidence: parsedDecision.confidence,
       requestedAction: parsedDecision.action,
@@ -1631,12 +1635,64 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         modelRouting: routing,
         claimGate: parsedDecision.claimGate,
         ruleTrace: parsedDecision.ruleTrace,
-        ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {})
+        ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {}),
+        // #297: the decision's intent and gate verdict ride with the draft so
+        // its outcome can calibrate the gate that produced it.
+        intent: parsedDecision.intent,
+        gate: {
+          action: finalAction,
+          reason: evalResult.reason,
+          matchedRuleId: evalResult.matchedRuleId,
+          minConfidence: effectiveMinConfidence,
+          agentMode,
+          features: {
+            model: routing.selectedModel,
+            claimGateHeld: unbacked.length > 0,
+            claimGateUnverified: unbacked.length,
+            checksHeld: heldByChecks,
+            groupIntervention,
+            customerStatePresent: states.length > 0,
+            interactive: Boolean(parsedDecision.interactive),
+            replyChars: (parsedDecision.replyText || '').length
+          }
+        }
       };
       if (!options.dryRun) this.memoryStore.saveDraft(draftCreated);
       shouldSendImmediately = false;
     } else if (agentMode === 'autopilot' && finalAction === 'reply' && parsedDecision.replyText) {
       shouldSendImmediately = true;
+      // #297: an auto-send has no draft, so its decision is recorded directly;
+      // the send ledger appends auto_sent only when the transport confirms.
+      if (!options.dryRun) {
+        try {
+          this.memoryStore.recordDraftDecisionOutcome({
+            decisionKey: autoDecisionKey(message.chatId, message.id),
+            brandId: brandKey,
+            chatId: message.chatId,
+            inboundMessageId: message.id,
+            intent: parsedDecision.intent,
+            modelConfidence: parsedDecision.confidence,
+            gateAction: finalAction,
+            gateReason: evalResult.reason,
+            matchedRuleId: evalResult.matchedRuleId,
+            minConfidence: effectiveMinConfidence,
+            agentMode,
+            features: {
+              model: routing.selectedModel,
+              claimGateHeld: unbacked.length > 0,
+              claimGateUnverified: unbacked.length,
+              checksHeld: heldByChecks,
+              groupIntervention,
+              customerStatePresent: states.length > 0,
+              interactive: Boolean(parsedDecision.interactive),
+              replyChars: parsedDecision.replyText.length
+            },
+            decidedAt: Date.now()
+          });
+        } catch (err: unknown) {
+          logEvent('warn', 'draft_outcome_record_failed', { chatId: message.chatId, error: describeError(err) });
+        }
+      }
     }
 
     // Distillation is fire-and-forget and never blocks the live reply path.
@@ -1808,7 +1864,9 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         confidence: 1,
         status: 'pending',
         createdAt: Date.now(),
-        ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {})
+        ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {}),
+        intent: ACKNOWLEDGEMENT_INTENT,
+        gate: { action: 'draft', reason: 'acknowledgement_rule', features: { deterministic: true } }
       };
       if (!dryRun) this.memoryStore.saveDraft(draftCreated);
       logEvent('info', 'acknowledgement_turn', { kind, mode: 'draft' });

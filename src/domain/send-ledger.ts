@@ -9,6 +9,8 @@ import { isTeamSendProvenance, isTeamTextInput, teamApprovalDigest,
   type TeamDeliveryVerifier, type TeamSendProvenance } from '../agent/team-coordinator/delivery';
 import { resolveInteractiveTap, validateInteractivePayload, type InteractivePayload, type InteractiveSelection, type InteractiveTap } from './interactive-message';
 import { checkOutboundUrl } from '../security/ssrf-guard';
+import { DraftOutcomeStore, autoDecisionKey, computeEditRatio } from './draft-outcomes';
+import { logEvent } from '../observability/safe-log';
 
 /** #464: an image intent carries one public https URL; the bytes are fetched under the SSRF guard at dispatch. */
 export function isValidImageMediaUrl(value: unknown): value is string {
@@ -312,7 +314,10 @@ function isTemplateEligibility(value: unknown): value is SendTemplateEligibility
 }
 
 export class SendLedger {
+  private readonly draftOutcomes: DraftOutcomeStore;
+
   constructor(private readonly db: Database) {
+    this.draftOutcomes = new DraftOutcomeStore(db);
     runMigrations(db, 'memory.send_ledger', [
       { version: 1, name: 'baseline', up: () => this.createBaselineSchema() },
       { version: 2, name: 'interactive-consumption', up: () =>
@@ -905,8 +910,25 @@ export class SendLedger {
 
   accepted(id: string, attemptId: string, nativeMessageId: string, now = Date.now()): SendIntent | undefined {
     if (!nativeMessageId.trim()) throw new Error('Native message ID required');
-    return this.transitionAttempt(id, attemptId, 'accepted', 'accepted', 'transport_accepted', now, nativeMessageId)
+    const intent = this.transitionAttempt(id, attemptId, 'accepted', 'accepted', 'transport_accepted', now, nativeMessageId)
       ?? this.lateAcceptance(id, attemptId, nativeMessageId, now);
+    // #297: a confirmed autopilot dispatch is the auto_sent outcome of the
+    // decision that produced it; unconfirmed sends never count as sent.
+    if (intent?.state === 'accepted' && intent.sourceKind === 'autopilot' && intent.replyToMessageId) {
+      try {
+        this.draftOutcomes.recordOwnerOutcome({
+          decisionKey: autoDecisionKey(intent.chatId, intent.replyToMessageId),
+          outcome: 'auto_sent',
+          sendIntentId: intent.id,
+          nativeMessageId,
+          source: 'send_ledger_accepted',
+          decidedAt: now
+        });
+      } catch (err: unknown) {
+        logEvent('warn', 'draft_outcome_record_failed', { intent: intent.id, error: err instanceof Error ? err.message : 'unknown' });
+      }
+    }
+    return intent;
   }
 
   /**
@@ -1089,13 +1111,14 @@ export class SendLedger {
     actionKind: SendActionKind = 'text', recipientBinding?: RecipientBinding, parts?: string[]
   ): { created: boolean; intent?: SendIntent; intents?: SendIntent[] } {
     return this.atomic(() => {
-      const result = this.db.prepare('SELECT id, chat_id, incoming_message_id, status, expires_at, prompt_stamp FROM drafts WHERE id=?').get(draftId);
+      const result = this.db.prepare('SELECT id, chat_id, incoming_message_id, status, expires_at, proposed_reply, tool_call, confidence, created_at, intent, gate_json, executive, prompt_stamp FROM drafts WHERE id=?').get(draftId);
       if (result === null) return { created: false };
       const row = readRow(result);
       // #415: a held draft past its expiry is terminal and can never become a send.
       const expiresAt = row.expires_at;
       if (readText(row, 'status') === 'pending' && typeof expiresAt === 'number' && expiresAt <= now) {
         this.db.prepare(`UPDATE drafts SET status='expired' WHERE id=? AND status='pending'`).run(draftId);
+        this.recordDraftOutcome(row, draftId, 'expired', null, undefined, now);
         return { created: false };
       }
       // #459: an approved draft's send carries the prompt stamp that produced the draft.
@@ -1115,8 +1138,16 @@ export class SendLedger {
       `).run(text, draftId);
       if (updated.changes !== 1) return { created: false, intent: this.getBySource(identity) };
       const bubbles = actionKind === 'text' ? (parts ?? []).filter((part) => part.trim()) : [];
+      // #297: the claim is the owner's label — as-is when the sent text is the
+      // proposed text, edited (with its ratio) otherwise. Tool drafts carry no
+      // proposed reply to compare, so they record acceptance without a ratio.
+      const proposed = readText(row, 'proposed_reply');
+      const isToolDraft = row.tool_call !== null && row.tool_call !== undefined;
+      const editRatio = isToolDraft ? null : computeEditRatio(proposed, text);
+      const outcome = editRatio !== null && editRatio > 0 ? 'accepted_edited' : 'accepted_as_is';
       if (bubbles.length < 2) {
         const intent = this.insertIntent(identity, now);
+        this.recordDraftOutcome(row, draftId, outcome, editRatio, intent.id, now);
         return { created: true, intent, intents: [intent] };
       }
       const batchId = randomUUID();
@@ -1126,8 +1157,48 @@ export class SendLedger {
         text: part,
         replyToMessageId: ordinal === 0 ? identity.replyToMessageId : undefined,
       }, now, { batchId, batchOrdinal: ordinal }));
+      this.recordDraftOutcome(row, draftId, outcome, editRatio, intents[0]?.id, now);
       return { created: true, intent: intents[0], intents };
     });
+  }
+
+  /**
+   * #297: appends the owner's outcome for a draft claim or expiry. A draft saved
+   * before outcome recording has no decision row; one is backfilled from the
+   * draft row so its label is not lost. Executive drafts never record.
+   */
+  private recordDraftOutcome(
+    row: ReturnType<typeof readRow>, draftId: string,
+    outcome: 'accepted_as_is' | 'accepted_edited' | 'expired',
+    editRatio: number | null, sendIntentId: string | undefined, now: number
+  ): void {
+    if (row.executive !== null && row.executive !== undefined) return;
+    try {
+      const gateParsed: unknown = typeof row.gate_json === 'string' ? JSON.parse(row.gate_json) : null;
+      const gate = isRecord(gateParsed) ? gateParsed : null;
+      this.draftOutcomes.recordDecision({
+        decisionKey: draftId,
+        draftId,
+        brandId: 'default',
+        chatId: readText(row, 'chat_id'),
+        inboundMessageId: readText(row, 'incoming_message_id'),
+        intent: typeof row.intent === 'string' && row.intent ? row.intent : 'unknown',
+        modelConfidence: typeof row.confidence === 'number' ? row.confidence : 0,
+        gateAction: typeof gate?.action === 'string' ? gate.action : 'draft',
+        gateReason: typeof gate?.reason === 'string' ? gate.reason : 'legacy_draft_backfill',
+        matchedRuleId: typeof gate?.matchedRuleId === 'string' ? gate.matchedRuleId : null,
+        minConfidence: typeof gate?.minConfidence === 'number' ? gate.minConfidence : undefined,
+        agentMode: typeof gate?.agentMode === 'string' ? gate.agentMode : undefined,
+        features: { toolDraft: row.tool_call !== null && row.tool_call !== undefined },
+        decidedAt: typeof row.created_at === 'number' ? row.created_at : now
+      });
+      this.draftOutcomes.recordOwnerOutcome({
+        decisionKey: draftId, outcome, editRatio, sendIntentId,
+        source: 'send_ledger_approve', decidedAt: now
+      });
+    } catch (err: unknown) {
+      logEvent('warn', 'draft_outcome_record_failed', { draft: draftId, error: err instanceof Error ? err.message : 'unknown' });
+    }
   }
 
   draftOutcome(draftId: string): DraftOutcome {
