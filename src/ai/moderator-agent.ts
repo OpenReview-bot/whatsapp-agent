@@ -12,7 +12,7 @@ import type { AiUsageLedger } from './usage-ledger';
 import { planReplyBubbles } from '../domain/reply-pacing';
 import type { MemoryStore } from '../domain/memory-store';
 import type { AgentDecision, AgentDraft, AgentMode, AutonomyAction, ChatMessage, ModeratorPersona, PolicyConfig } from '../domain/types';
-import { userTextMessage, type LlmProvider } from './providers/llm-provider';
+import { llmKnownModelIds, userTextMessage, type LlmProvider } from './providers/llm-provider';
 import { GEMINI_DEFAULT_MODEL } from './providers/gemini-models';
 import { formatWhatsAppMessage } from '../domain/whatsapp-formatter';
 import { buildCustomerStyleProfile } from './customer-style-profile';
@@ -269,6 +269,14 @@ export class ModeratorAgent {
     this.requirePersonaSetup = options.requirePersonaSetup ?? false;
     this.personaConfigured = stored !== undefined;
     this.persona = { ...DEFAULT_MODERATOR_PERSONA, ...options.persona, ...config?.persona };
+    // #258: a fresh persona defaults to the active provider's model. The
+    // module-level default names Gemini, so without this an
+    // OpenAI-compatible install would start life asking its endpoint for a
+    // Gemini model. Stored and env-chosen models keep their meaning.
+    const envPersonaModel = process.env.LLM_MODEL?.trim() || process.env.GEMINI_MODEL?.trim();
+    if (!config?.persona?.model && !options.persona?.model && !envPersonaModel) {
+      this.persona.model = provider.models.defaultModel;
+    }
     this.policy = { ...DEFAULT_POLICY_CONFIG, ...options.policy, ...config?.policy };
     this.dualMemoryManager = options.dualMemoryManager;
     this.router = options.router ?? ((input) => routeTurnModel(input, routerModelsFor(provider)));
@@ -369,6 +377,15 @@ export class ModeratorAgent {
     const persona = {...this.persona,...updates.persona};
     const policy = {...this.policy,...updates.policy};
     if (persona.minTypingDelayMs > persona.maxTypingDelayMs) throw new TypeError('Invalid response delay range');
+    // #258: the Settings model must belong to the active provider; a model
+    // from another provider's catalog is refused at save time, not at the
+    // first customer turn.
+    if (updates.persona?.model !== undefined) {
+      const knownModels = llmKnownModelIds(this.provider.models);
+      if (knownModels.length > 0 && !knownModels.includes(persona.model)) {
+        throw new TypeError(`Unknown model '${persona.model}' for LLM provider '${this.provider.id}'; choose one of: ${knownModels.join(', ')}`);
+      }
+    }
     if (this.promptVersions) {
       // #459 shim: persona text edits become drafts. The live text stays the published
       // version until the draft passes the gate and its pointer moves; every other

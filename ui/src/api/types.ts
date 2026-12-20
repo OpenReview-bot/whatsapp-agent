@@ -318,6 +318,8 @@ export interface SystemStatus {
     id: string;
     capabilities: { toolCalling: boolean; jsonSchema: boolean; multimodal: boolean; groundedSearch: boolean; thinking: boolean };
     supportedModels: readonly { id: string; name: string }[];
+    /** #258: WebSearch slot availability for the active provider. */
+    webSearch?: { available: boolean; provider: string };
   };
   /** #413: Meta phone quality + messaging tier with freshness, meta-cloud mode only. */
   metaPhoneHealth?: {

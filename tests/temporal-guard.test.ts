@@ -18,6 +18,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { ChatMessage } from '../src/domain/types';
 import { WebScout } from '../src/agent/web-scout';
+import { createWebSearchProvider } from '../src/ai/providers/web-search';
 import { BoundedPlanner } from '../src/agent/bounded-planner';
 import { ActionJournal, ToolRegistry } from '../src/agent/tools';
 import { createWhatsAppMcpServer } from '../src/mcp/server';
@@ -235,7 +236,7 @@ describe('NowGuard Temporal Freshness & Real-Time Awareness', () => {
 
   it('WebScout and BoundedPlanner inject authoritative clock truth', async () => {
     const scoutCalls: string[] = [];
-    const scoutModel: ConstructorParameters<typeof WebScout>[0] = llmProviderFromGeminiStub({
+    const scoutModel: ConstructorParameters<typeof WebScout>[0] = createWebSearchProvider(llmProviderFromGeminiStub({
       generateContent: async (contents) => {
         scoutCalls.push(JSON.stringify(contents));
         return {
@@ -245,7 +246,7 @@ describe('NowGuard Temporal Freshness & Real-Time Awareness', () => {
           }
         };
       }
-    });
+    }));
     const scout = new WebScout(scoutModel, () => FIXED_NOW);
     const scoutRes = await scout.search({ question: 'Is example.com down right now?', freshnessNeed: 'current' });
     expect(scoutCalls[0]).toContain('2026-11-26T09:17:32.000Z');

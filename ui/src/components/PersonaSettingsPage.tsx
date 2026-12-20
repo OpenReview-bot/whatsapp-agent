@@ -236,7 +236,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
   }, []);
   const modelOptions = llmProviderInfo?.supportedModels?.length ? llmProviderInfo.supportedModels : SUPPORTED_MODELS_FALLBACK;
   const llmProviderId = llmProviderInfo?.id ?? 'gemini';
-  const llmProviderLabel = llmProviderId === 'gemini' ? 'Google Gemini' : llmProviderId;
+  const llmProviderLabel = llmProviderId === 'gemini' ? 'Google Gemini' : llmProviderId === 'openai-compatible' ? 'OpenAI-compatible' : llmProviderId;
   const [recentCalls, setRecentCalls] = useState<CallRecord[]>([]);
   const [statsLoading, setStatsLoading] = useState(active === 'data');
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
@@ -597,6 +597,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                       </select>
                     </label>
                     <div className="wa-ps-detail-row"><span>{tr('مزود الخدمة', 'API provider')}</span><strong className="flex items-center gap-1.5">{llmProviderId === 'gemini' ? <Google.Color size={16} /> : null}<span aria-hidden="true" style={{ display: 'contents' }}><ModelIcon model={persona.model} size={16} /></span> {llmProviderLabel}</strong></div>
+                    {llmProviderInfo?.webSearch && (<div className="wa-ps-detail-row"><span>{tr('البحث على الويب', 'Web search')}</span><strong>{llmProviderInfo.webSearch.available ? tr('متاح', 'Available') : tr('غير متاح مع المزود الحالي', 'Unavailable with the current provider')}</strong></div>)}
                     </div>
                   </section>
                   <VoiceNotesSettings onDesignBusy={setVoiceDesignBusy} key={voiceReset} profiles={persona.voiceProfiles ?? []} legacyVoice={persona.voiceName} onChange={profiles=>setField('voiceProfiles', profiles)} onLegacyChange={voice=>setField('voiceName',voice)} />

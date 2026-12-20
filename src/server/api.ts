@@ -281,7 +281,7 @@ export interface ApiDependencies {
   safeguardAudits?: ToolSafeguardAuditLedger;
   secretProposals?: SecretProposalStore;
   /** #258: active LLM provider facts for the status surface. */
-  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[] };
+  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string } };
   trafficRadar?: AiTrafficRadar;
   capabilities?: CapabilityEngine;
   salesPipeline?: SalesPipelineStore;
@@ -2283,7 +2283,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
     const current = deps.moderatorAgent.getPersona();
     if ((updates.persona?.minTypingDelayMs ?? current.minTypingDelayMs) > (updates.persona?.maxTypingDelayMs ?? current.maxTypingDelayMs)) return c.json({error:'Minimum response delay exceeds maximum'},400);
-    deps.moderatorAgent.updateSettings(updates);
+    try {
+      deps.moderatorAgent.updateSettings(updates);
+    } catch (err) {
+      return c.json({error: err instanceof Error ? err.message : 'Invalid assistant settings'},400);
+    }
     return c.json({
       success: true,
       persona: deps.moderatorAgent.getPersona(),

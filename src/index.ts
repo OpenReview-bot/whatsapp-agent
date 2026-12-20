@@ -32,6 +32,7 @@ import type { FollowUpTrigger } from './agent/follow-ups';
 import { AudioTranscriber } from './ai/audio-transcriber';
 import type { LlmProvider } from './ai/providers/llm-provider';
 import { createLlmProvider, resolveGeminiProviderConfig } from './ai/provider-config';
+import { createWebSearchProvider } from './ai/providers/web-search';
 import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-agent';
 import { AiUsageLedger } from './ai/usage-ledger';
 import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
@@ -1948,6 +1949,7 @@ export async function createFableWhatsAppAgent(options: {
       id: llmProvider.id,
       capabilities: { ...llmProvider.capabilities },
       supportedModels: llmProvider.models.catalog.map((m) => ({ id: m.id, name: m.name })),
+      webSearch: (() => { const slot = createWebSearchProvider(llmProvider); return { available: slot.available, provider: slot.id }; })(),
     },
     funnelEngine,
     usageLedger: promptUsageLedger,

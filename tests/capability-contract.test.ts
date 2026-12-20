@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { Hono } from 'hono';
 import { testDataDir } from './helpers/test-data-dir';
 import { createCapabilities, registerCapabilityRoutes } from '../src/agent/capabilities-api';
+import { WebScout } from '../src/agent/web-scout';
+import { createWebSearchProvider } from '../src/ai/providers/web-search';
+import { createFakeLlmProvider } from '../src/ai/providers/fake-provider';
 import {
   CAPABILITY_CONTRACT_VERSION, CAPABILITY_DECLARATIONS, describeCapabilities, negotiateCapabilityContract,
 } from '../src/agent/capability-contract';
@@ -17,8 +20,8 @@ const OWNER_TOKEN = ['test', 'owner', 'token'].join('-');
 function app(capabilities: ReturnType<typeof createCapabilities>) {
   const server = new Hono();
   registerCapabilityRoutes(server, capabilities, OWNER_TOKEN);
-  const request = (path: string, headers: Record<string, string> = {}) =>
-    server.request(path, { headers: { 'x-agent-owner-token': OWNER_TOKEN, ...headers } });
+  const request = (path: string, headers: Record<string, string> = {}, init: { method?: string; body?: string } = {}) =>
+    server.request(path, { ...init, headers: { 'x-agent-owner-token': OWNER_TOKEN, ...headers } });
   return { request };
 }
 
@@ -72,6 +75,20 @@ describe('capability contract negotiation (#208)', () => {
       const { capabilities: partial }: typeof body = await noScout.json();
       expect(partial.find((item) => item.id === 'web_scout')?.available).toBe(false);
       expect(partial.find((item) => item.id === 'planner')?.available).toBe(true);
+
+      // #258: a scout whose WebSearch slot is unavailable reports web_scout
+      // unavailable instead of claiming grounded search it cannot perform.
+      const unavailableScout = new WebScout(createWebSearchProvider(createFakeLlmProvider(async () => ({ text: 'x', toolCalls: [] }), {
+        capabilities: { toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: false },
+      })));
+      const unavailable = await app({ ...full, webScout: unavailableScout }).request('/api/agent/capabilities');
+      const { capabilities: degraded }: typeof body = await unavailable.json();
+      expect(degraded.find((item) => item.id === 'web_scout')?.available).toBe(false);
+      const search = await app({ ...full, webScout: unavailableScout }).request('/api/brands/default/web/search', { 'content-type': 'application/json' }, {
+        method: 'POST',
+        body: JSON.stringify({ question: 'ما آخر أخبار الطرق اليوم؟' }),
+      });
+      expect(search.status).toBe(503);
 
       expect((await request('/api/agent/capabilities', { 'x-agent-contract-version': '2' })).status).toBe(409);
       expect((await request('/api/agent/capabilities', { 'x-agent-contract-version': 'nope' })).status).toBe(400);

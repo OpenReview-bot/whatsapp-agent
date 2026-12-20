@@ -136,6 +136,7 @@ const llmProvider = fields({
     thinking: boolean,
   }),
   supportedModels: array(fields({ id: string, name: string })),
+  webSearch: optional(fields({ available: boolean, provider: string })),
 });
 
 const pairingStatus = fields({

@@ -8,6 +8,7 @@ import {ConnectorSettings} from './connector-settings';
 import {AutonomousOperator} from './autonomous-operator';
 import {BoundedPlanner} from './bounded-planner';
 import {WebScout} from './web-scout';
+import {createWebSearchProvider} from '../ai/providers/web-search';
 import type { CustomerTurnHistory } from '../sales/customer-state';
 import type {LlmProvider} from '../ai/providers/llm-provider';
 import {CustomerContextStore} from './customer-context';
@@ -84,7 +85,7 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  const taskEngine=new TaskSwitchEngine({dbPath:path('taskClaims')});
  const documents=new DocumentExtractionService();
  const registry=new ToolRegistry(journal);
- const webScout=model ? new WebScout(model) : undefined;
+ const webScout=model ? new WebScout(createWebSearchProvider(model)) : undefined;
  const operator=new AutonomousOperator({knowledge,journal,registry,webScout});
  const planner=model ? new BoundedPlanner({model,registry,journal}) : undefined;
  const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;
@@ -152,7 +153,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  app.get('/api/agent/capabilities',(c)=>{
   const negotiation=negotiateCapabilityContract(c.req.header('x-agent-contract-version'));
   if(!negotiation.ok)return c.json({error:negotiation.code,contractVersion:CAPABILITY_CONTRACT_VERSION},negotiation.code==='VERSION_MISMATCH'?409:400);
-  return c.json({contractVersion:negotiation.version,capabilities:describeCapabilities((key)=>capabilities[key] !== undefined)});
+  return c.json({contractVersion:negotiation.version,capabilities:describeCapabilities((key)=>key==='webScout' ? capabilities.webScout?.available === true : capabilities[key] !== undefined)});
  });
 
  // Owner-authenticated planner runtime. Callers are trusted owners, never inbound WhatsApp contacts.
@@ -226,6 +227,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  app.post('/api/brands/:brandId/web/search',async(c)=>{
   const brandId=c.req.param('brandId');if(!validBrand(brandId))return c.json({error:'Invalid brand'},400);
   if(!capabilities.webScout)return c.json({error:'Grounded search not configured'},503);
+  if(!capabilities.webScout.available)return c.json({error:'Grounded search unavailable'},503);
   const body=await c.req.json().catch(()=>({}));
   if(typeof body.question!=='string' || !body.question.trim() || body.question.length>2000 || (body.freshnessNeed && !['current','recent','stable'].includes(body.freshnessNeed)))return c.json({error:'Invalid search request'},400);
   try{return c.json(await capabilities.webScout.search({question:body.question,geography:body.geography,freshnessNeed:body.freshnessNeed??'current',maxSources:body.maxSources}));}

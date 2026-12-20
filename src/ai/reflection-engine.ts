@@ -190,7 +190,7 @@ Analyze this data and return your evaluation strictly in the following JSON stru
           model: targetModel,
           systemInstruction: REFLECTION_SYSTEM_INSTRUCTION,
           temperature: 0.2,
-          thinking: targetModel.includes(this.provider.models.roles.balancedWorkhorse) ? { level: 'HIGH' } : undefined,
+          thinking: this.provider.capabilities.thinking && targetModel.includes(this.provider.models.roles.balancedWorkhorse) ? { level: 'HIGH' } : undefined,
           responseMimeType: 'application/json'
         }
       );
@@ -394,7 +394,7 @@ Return JSON:
         {
           model: this.model,
           temperature: 0.1,
-          thinking: { level: 'HIGH' },
+          thinking: this.provider.capabilities.thinking ? { level: 'HIGH' } : undefined,
           responseMimeType: 'application/json'
         }
       );

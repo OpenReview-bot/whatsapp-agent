@@ -1,25 +1,31 @@
 import { GeminiClient } from './gemini-client';
 import type { LlmProvider } from './providers/llm-provider';
 import { GeminiProvider as GeminiLlmProvider } from './providers/gemini-provider';
+import { OpenAiCompatibleProvider } from './providers/openai-compatible-provider';
+import {
+  resolveOpenAiCompatibleConfig,
+  type OpenAiCompatibleConfig,
+} from './providers/openai-compatible-models';
 
 /**
  * #258: the provider seam's composition point.
  *
- * `LLM_PROVIDER` selects which `LlmProvider` adapter the runtime talks to
- * (today: `gemini`, the default; OpenAI-compatible and Claude adapters land
- * in later #258 slices). An unknown value fails closed at boot with a
- * teaching error instead of silently falling back. Every composition root —
- * server, CLI (including `doctor`) and MCP — builds its provider through
- * `createLlmProvider` so they can never disagree (FL-059).
+ * `LLM_PROVIDER` selects which `LlmProvider` adapter the runtime talks to:
+ * `gemini` (the default) or `openai-compatible` (chat-completions endpoints,
+ * configured through `OPENAI_COMPATIBLE_*`). An unknown value — or an
+ * OpenAI-compatible selection with incomplete configuration — fails closed at
+ * boot with a teaching error instead of silently falling back. Every
+ * composition root — server, CLI (including `doctor`) and MCP — builds its
+ * provider through `createLlmProvider` so they can never disagree (FL-059).
  *
  * The Gemini adapter's credential mode stays separately configurable through
  * `GEMINI_PROVIDER` below: `vertex` authenticates only through gcloud/ADC,
  * `api_key` only through GEMINI_API_KEY (the Docker contract), and `auto`
  * tries gcloud first and falls back to the key.
  */
-export type LlmProviderId = 'gemini';
+export type LlmProviderId = 'gemini' | 'openai-compatible';
 
-const LLM_PROVIDER_IDS: readonly LlmProviderId[] = ['gemini'];
+const LLM_PROVIDER_IDS: readonly LlmProviderId[] = ['gemini', 'openai-compatible'];
 
 function isLlmProviderId(value: string): value is LlmProviderId {
   return (LLM_PROVIDER_IDS as readonly string[]).includes(value);
@@ -27,6 +33,8 @@ function isLlmProviderId(value: string): value is LlmProviderId {
 
 export interface LlmProviderConfig {
   providerId: LlmProviderId;
+  /** Resolved endpoint configuration when `providerId` is `openai-compatible`. */
+  openaiCompatible?: OpenAiCompatibleConfig;
 }
 
 type ProviderEnv = Record<string, string | undefined>;
@@ -36,8 +44,11 @@ export function resolveLlmProviderConfig(env: ProviderEnv = process.env): LlmPro
   if (!isLlmProviderId(raw)) {
     throw new Error(
       `LLM_PROVIDER must be one of ${LLM_PROVIDER_IDS.join(', ')} (got "${env.LLM_PROVIDER}"). ` +
-      'OpenAI-compatible and Claude adapters land in later #258 slices; unset LLM_PROVIDER to keep the Gemini default.',
+      'The Claude adapter lands in later #258 slices; unset LLM_PROVIDER to keep the Gemini default.',
     );
+  }
+  if (raw === 'openai-compatible') {
+    return { providerId: raw, openaiCompatible: resolveOpenAiCompatibleConfig(env) };
   }
   return { providerId: raw };
 }
@@ -83,10 +94,13 @@ export function createGeminiClient(env: ProviderEnv = process.env): GeminiClient
 
 /** Builds the configured `LlmProvider`; the only construction path composition roots use. */
 export function createLlmProvider(env: ProviderEnv = process.env): LlmProvider {
-  const { providerId } = resolveLlmProviderConfig(env);
-  switch (providerId) {
+  const config = resolveLlmProviderConfig(env);
+  switch (config.providerId) {
     case 'gemini':
       return new GeminiLlmProvider(createGeminiClient(env), env);
+    case 'openai-compatible':
+      if (!config.openaiCompatible) throw new Error('OpenAI-compatible configuration did not resolve.');
+      return new OpenAiCompatibleProvider(config.openaiCompatible);
     default:
       throw new Error('Unsupported LLM_PROVIDER.');
   }

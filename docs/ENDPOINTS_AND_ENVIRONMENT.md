@@ -74,7 +74,7 @@ attach credential, whatever the caller asks for.
 | --- | --- |
 | Server | `PORT`, `HOST`, `WHATSAPP_TRANSPORT` (baileys default, meta-cloud). State lives in `./data` and the Baileys session in `./data/session`; `DATA_DIR` appears in `.env.example` but no runtime code reads it. |
 | Access | `AGENT_DASHBOARD_TOKEN`, `AGENT_CAPABILITIES_OWNER_TOKEN`, `AGENT_CAPABILITY_TOKEN`, `FUNNEL_API_KEY`, `AGENT_ALLOWED_ORIGINS`, `AGENT_ALLOWED_HOSTS` (pinned Host values; other non-loopback Hosts are rejected with 403), `AGENT_TRUSTED_PROXY` (honor forwarded host/proto headers; requires a 24+ char dashboard token), `AGENT_LOCAL_OWNER` (single-user loopback mode; honoured only without a dashboard token) |
-| Models (the Settings persona model answers every text call; see `docs/features/2026-12-copilot-upgrades.md`) | `LLM_PROVIDER` (provider adapter selector, #258; `gemini` today, unknown values fail closed), `LLM_MODEL`, `GEMINI_API_KEY`, `GEMINI_PROVIDER`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`, `GEMINI_FOLD_MODEL`, `GEMINI_REFLECTION_MODEL`, `GEMINI_TRANSCRIBE_MODEL`, `GOOGLE_CLOUD_PROJECT`, `GCP_PROJECT`, `TYPESAFE_API_KEY`, `TYPESAFE_BASE_URL` |
+| Models (the Settings persona model answers every text call; see `docs/features/2026-12-copilot-upgrades.md`) | `LLM_PROVIDER` (provider adapter selector, #258; `gemini` or `openai-compatible`, unknown values fail closed), `LLM_MODEL`, `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODEL`, `OPENAI_COMPATIBLE_FALLBACK_MODELS`, `OPENAI_COMPATIBLE_ROUTER_TRIVIAL_MODEL`, `OPENAI_COMPATIBLE_ROUTER_STANDARD_MODEL`, `OPENAI_COMPATIBLE_ROUTER_COMPLEX_MODEL`, `OPENAI_COMPATIBLE_REFLECTION_MODEL`, `OPENAI_COMPATIBLE_FOLD_MODEL`, `GEMINI_API_KEY`, `GEMINI_PROVIDER`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`, `GEMINI_FOLD_MODEL`, `GEMINI_REFLECTION_MODEL`, `GEMINI_TRANSCRIBE_MODEL`, `GOOGLE_CLOUD_PROJECT`, `GCP_PROJECT`, `TYPESAFE_API_KEY`, `TYPESAFE_BASE_URL` |
 | Router | `JEV_ROUTER_ENABLED`, `JEV_EXTERNAL_ROUTING_ALLOWED`, `JEV_CONFIDENCE_THRESHOLD`, `JEV_ROUTER_TIMEOUT_MS` |
 | Planner | `AGENT_PLANNER_ALLOW_WRITES`, `AGENT_PLANNER_ALLOWED_SCOPES`, `AGENT_PLANNER_BRAND_ID`, `AGENT_PLANNER_INBOUND`, `AGENT_PLANNER_MAX_STEPS`, `AGENT_AUTOPILOT_BRAND_ID`, `AGENT_CAPABILITIES_AUTOPILOT` |
 | Meta Cloud | `META_CLOUD_ACCESS_TOKEN`, `META_CLOUD_APP_SECRET`, `META_CLOUD_VERIFY_TOKEN`, `META_CLOUD_PHONE_NUMBER_ID`, `META_CLOUD_BUSINESS_ACCOUNT_ID`, `META_CLOUD_GRAPH_VERSION` |
@@ -87,7 +87,7 @@ Not read by the runtime despite being in `.env.example`: `DATA_DIR`, `GOOGLE_CLO
 
 Script settings (not the service): `OSV_SCANNER_BIN`, `OSV_SCANNER_TIMEOUT_MS` for `scripts/security-audit.ts`.
 
-Secrets: `GEMINI_API_KEY`, `TYPESAFE_API_KEY`, all tokens and keys above, `META_CLOUD_ACCESS_TOKEN`, `META_CLOUD_APP_SECRET`, `SUPABASE_SECRET_KEY`, `DATABASE_URL`, `DATABASE_TRANSACTION_URL`, `GITHUB_APP_PRIVATE_KEY`, `LOG_HASH_SALT` (if set). Keep them out of logs and screenshots.
+Secrets: `GEMINI_API_KEY`, `OPENAI_COMPATIBLE_API_KEY`, `TYPESAFE_API_KEY`, all tokens and keys above, `META_CLOUD_ACCESS_TOKEN`, `META_CLOUD_APP_SECRET`, `SUPABASE_SECRET_KEY`, `DATABASE_URL`, `DATABASE_TRANSACTION_URL`, `GITHUB_APP_PRIVATE_KEY`, `LOG_HASH_SALT` (if set). Keep them out of logs and screenshots.
 
 ## Measured memory
 

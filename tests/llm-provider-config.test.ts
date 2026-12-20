@@ -21,7 +21,7 @@ describe('resolveLlmProviderConfig (#258)', () => {
   });
 
   it('fails closed at boot with a teaching error for an unknown provider', () => {
-    expect(() => resolveLlmProviderConfig({ LLM_PROVIDER: 'openai' })).toThrow(/LLM_PROVIDER must be one of gemini/);
+    expect(() => resolveLlmProviderConfig({ LLM_PROVIDER: 'openai' })).toThrow(/LLM_PROVIDER must be one of gemini, openai-compatible/);
     expect(() => resolveLlmProviderConfig({ LLM_PROVIDER: 'claude' })).toThrow(/later #258 slices/);
     expect(() => createLlmProvider({ LLM_PROVIDER: 'bogus', GEMINI_PROVIDER: 'api_key', GEMINI_API_KEY: fixtureKey })).toThrow(/LLM_PROVIDER/);
   });
@@ -79,7 +79,30 @@ describe('doctor names the active LLM provider (#258)', () => {
     const report = await runDoctor(probes({ LLM_PROVIDER: 'openai', GEMINI_PROVIDER: 'api_key', GEMINI_API_KEY: fixtureKey }, { verifyModelKey: async () => true }));
     const check = report.checks.find((c) => c.id === 'llm-provider');
     expect(check?.level).toBe('fail');
-    expect(check?.detail).toContain('LLM_PROVIDER must be one of gemini');
+    expect(check?.detail).toContain('LLM_PROVIDER must be one of gemini, openai-compatible');
+  });
+
+  it('passes an OpenAI-compatible configuration without demanding Gemini auth (#258)', async () => {
+    const report = await runDoctor(probes({
+      LLM_PROVIDER: 'openai-compatible',
+      OPENAI_COMPATIBLE_BASE_URL: 'https://compat.example.com/v1',
+      OPENAI_COMPATIBLE_API_KEY: fixtureKey,
+      OPENAI_COMPATIBLE_MODEL: 'compat-main',
+    }));
+    const providerCheck = report.checks.find((c) => c.id === 'llm-provider');
+    expect(providerCheck?.level).toBe('pass');
+    expect(providerCheck?.label).toContain('openai-compatible');
+    const authCheck = report.checks.find((c) => c.id === 'model-auth');
+    expect(authCheck?.level).toBe('pass');
+    expect(authCheck?.label).toContain('compat.example.com');
+    expect(JSON.stringify(report.checks)).not.toContain(fixtureKey);
+  });
+
+  it('fails an OpenAI-compatible selection with missing configuration (#258)', async () => {
+    const report = await runDoctor(probes({ LLM_PROVIDER: 'openai-compatible' }));
+    const check = report.checks.find((c) => c.id === 'llm-provider');
+    expect(check?.level).toBe('fail');
+    expect(check?.detail).toContain('OPENAI_COMPATIBLE_BASE_URL');
   });
 });
 
@@ -110,7 +133,8 @@ describe('status names the active LLM provider (#258)', () => {
       llmProvider: {
         id: provider.id,
         capabilities: { ...provider.capabilities },
-        supportedModels: provider.models.catalog.map((model) => ({ id: model.id, name: model.name }))
+        supportedModels: provider.models.catalog.map((model) => ({ id: model.id, name: model.name })),
+        webSearch: { available: false, provider: 'unavailable' }
       }
     });
     const res = await app.request('/api/status');
@@ -120,6 +144,7 @@ describe('status names the active LLM provider (#258)', () => {
       llmProvider: {
         id: 'fake',
         supportedModels: [{ id: 'fake-1', name: 'Fake One' }],
+        webSearch: { available: false, provider: 'unavailable' },
       },
     });
   });

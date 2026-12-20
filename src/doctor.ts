@@ -224,12 +224,29 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
   if (!options.preflightOnly) {
     // #258: name the active LLM provider; an unknown LLM_PROVIDER fails with
     // the runtime resolver's teaching error instead of passing silently.
+    let llmProviderConfig: ReturnType<typeof resolveLlmProviderConfig> | undefined;
     try {
-      const llmProvider = resolveLlmProviderConfig(probes.env);
-      add({ id: 'llm-provider', section: 'live', level: 'pass', label: `LLM provider: ${llmProvider.providerId}` });
+      llmProviderConfig = resolveLlmProviderConfig(probes.env);
+      add({ id: 'llm-provider', section: 'live', level: 'pass', label: `LLM provider: ${llmProviderConfig.providerId}` });
     } catch (err) {
       add({ id: 'llm-provider', section: 'live', level: 'fail', label: 'LLM provider configuration is invalid', detail: printable(err instanceof Error ? err.message : String(err)) });
     }
+    // #258: an OpenAI-compatible selection authenticates against its own
+    // endpoint configuration, never against Gemini credentials.
+    const openaiCompatible = llmProviderConfig?.providerId === 'openai-compatible' ? llmProviderConfig.openaiCompatible : undefined;
+    if (openaiCompatible) {
+      const host = new URL(openaiCompatible.endpoint).host;
+      add({
+        id: 'model-auth',
+        section: 'live',
+        level: 'pass',
+        label: `OpenAI-compatible endpoint configured: ${host} (model ${openaiCompatible.model})`,
+        detail: openaiCompatible.apiKey
+          ? 'OPENAI_COMPATIBLE_API_KEY is set (presence only; the key is verified by the first model call).'
+          : 'Keyless loopback endpoint (local server).',
+      });
+    }
+    if (!openaiCompatible) {
     // WA-AUDIT-01: an explicit GEMINI_PROVIDER is validated with the runtime's own resolver.
     let providerError = '';
     if (probes.env.GEMINI_PROVIDER?.trim()) {
@@ -266,6 +283,7 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
       add(hasKey
         ? { id: 'model-auth', section: 'live', level: 'pass', label: 'Gemini API key configured' }
         : { id: 'model-auth', section: 'live', level: 'fail', label: 'No model credentials', detail: `Set GEMINI_API_KEY, or run \`gcloud auth login\` and \`gcloud config set project <id>\` (the app uses the active gcloud account and project).${gcloudError ? ` gcloud said: ${gcloudError}` : ''}` });
+    }
     }
 
     const transport = probes.env.WHATSAPP_TRANSPORT ?? 'baileys';

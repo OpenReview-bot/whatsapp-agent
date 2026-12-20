@@ -203,6 +203,37 @@ export interface LlmProviderModels {
   contextProfiles: Readonly<Record<string, LlmContextProfile>>;
 }
 
+/** Dedupes a primary model plus comma-list/array fallbacks into one ordered chain. */
+export function parseLlmModelChain(primary: string, ...fallbacks: Array<string | string[] | undefined>): string[] {
+  const all: string[] = [primary];
+  for (const item of fallbacks) {
+    if (!item) continue;
+    if (Array.isArray(item)) {
+      all.push(...item);
+    } else {
+      all.push(...item.split(','));
+    }
+  }
+  return [...new Set(all.map((m) => m.trim()).filter((m) => m.length > 0))];
+}
+
+/**
+ * Every model id a provider bundle names: catalog, tiers, roles, purposes,
+ * patch models, defaults and operator fallbacks. Settings validation and
+ * unified-model guards resolve against this set so a model from another
+ * provider's era is never sent to the active provider unnoticed.
+ */
+export function llmKnownModelIds(models: LlmProviderModels): string[] {
+  return parseLlmModelChain(models.defaultModel, [
+    models.bypassModel,
+    ...Object.values(models.tiers),
+    ...Object.values(models.roles),
+    ...Object.values(models.purposes),
+    ...models.patchModels,
+    ...models.catalog.map((model) => model.id),
+  ], models.envFallbackModels);
+}
+
 export interface LlmProvider {
   readonly id: string;
   readonly capabilities: LlmCapabilities;

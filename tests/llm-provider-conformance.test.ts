@@ -10,9 +10,12 @@ import {
 } from '../src/ai/providers/llm-provider';
 import { GeminiProvider } from '../src/ai/providers/gemini-provider';
 import { createFakeLlmProvider } from '../src/ai/providers/fake-provider';
+import { OpenAiCompatibleProvider, type OpenAiTransport } from '../src/ai/providers/openai-compatible-provider';
+import { resolveOpenAiCompatibleConfig } from '../src/ai/providers/openai-compatible-models';
 import type { ChatContent, GeminiGenerateOptions } from '../src/ai/gemini-client';
 import { executeWithModelFallback, isFallbackEligibleError, resolveModelChain } from '../src/ai/model-fallback';
 import { parseModeratorDecision } from '../src/ai/moderator-decision';
+import { isRecord } from '../src/ai/response-validation';
 import { AiUsageLedger } from '../src/ai/usage-ledger';
 
 /**
@@ -355,5 +358,146 @@ describe('Gemini adapter goldens: the Gemini path is byte-identical (#258)', () 
       type: 'object',
       properties: { when: { type: 'string', nullable: true } },
     });
+  });
+});
+
+/**
+ * #258 slice 2: the same neutral conformance cases against the
+ * OpenAI-compatible adapter over a fake transport. Wire goldens for this
+ * adapter live in openai-compatible-provider.test.ts; here only the neutral
+ * contract is asserted, exactly as for Gemini above.
+ */
+const compatKey = ['fixture', 'compat', 'key'].join('-');
+
+/** A transport that only settles when the caller's signal aborts. */
+const hangingOpenAiTransport: OpenAiTransport = (_url, init) => new Promise((_resolve, reject) => {
+  init.signal?.addEventListener('abort', () => reject(init.signal?.reason ?? new DOMException('aborted', 'AbortError')));
+});
+
+function scriptedOpenAiProvider(
+  handler: (body: Record<string, unknown>, index: number) => Promise<Response> | Response,
+) {
+  const bodies: Array<Record<string, unknown>> = [];
+  const transport: OpenAiTransport = async (_url, init) => {
+    const parsed: unknown = JSON.parse(typeof init.body === 'string' ? init.body : '{}');
+    if (!isRecord(parsed)) throw new Error('transport body was not a JSON object');
+    bodies.push(parsed);
+    return handler(parsed, bodies.length - 1);
+  };
+  const provider = new OpenAiCompatibleProvider(resolveOpenAiCompatibleConfig({
+    OPENAI_COMPATIBLE_BASE_URL: 'https://compat.example.com/v1',
+    OPENAI_COMPATIBLE_API_KEY: compatKey,
+    OPENAI_COMPATIBLE_MODEL: 'compat-main',
+    OPENAI_COMPATIBLE_FALLBACK_MODELS: 'compat-backup',
+  }), transport);
+  return { provider, bodies };
+}
+
+function compatChat(message: Record<string, unknown>, usage?: { prompt_tokens: number; completion_tokens: number }): Response {
+  return new Response(JSON.stringify({
+    choices: [{ index: 0, message, finish_reason: 'stop' }],
+    ...(usage ? { usage } : {}),
+  }), { status: 200, headers: { 'content-type': 'application/json' } });
+}
+
+describe('LlmProvider conformance: OpenAI-compatible adapter (#258 slice 2)', () => {
+  it('returns Egyptian and Gulf Arabic text unchanged', async () => {
+    const egyptian = scriptedOpenAiProvider(() => compatChat({ role: 'assistant', content: EGYPTIAN }));
+    const first = await egyptian.provider.generate([userTextMessage('السلام عليكم')]);
+    expectNeutralResult(first);
+    expect(first.text).toBe(EGYPTIAN);
+    const gulf = scriptedOpenAiProvider(() => compatChat({ role: 'assistant', content: GULF }));
+    const second = await gulf.provider.generate([userTextMessage('هلا والله')]);
+    expectNeutralResult(second);
+    expect(second.text).toBe(GULF);
+  });
+
+  it('round-trips a tool call and its result losslessly', async () => {
+    const { provider, bodies } = scriptedOpenAiProvider((_body, index) => index === 0
+      ? compatChat({ role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'lookup_order', arguments: '{"id":"42"}' } }] })
+      : compatChat({ role: 'assistant', content: 'طلبك وصل يا فندم' }));
+    const tools = [{ name: 'lookup_order', description: 'Look up an order', parameters: { type: 'object', properties: { id: { type: 'string' } } } }];
+    const first = await provider.generate([userTextMessage('فين طلبي؟')], { tools });
+    expectNeutralResult(first);
+    expect(first.toolCalls).toEqual([{ name: 'lookup_order', args: { id: '42' }, providerSignature: 'call_1' }]);
+    const second = await provider.generate([
+      userTextMessage('فين طلبي؟'),
+      toolCallTurn(first.toolCalls),
+      { role: 'user', parts: [{ type: 'toolResult', name: 'lookup_order', result: { status: 'confirmed' } }] },
+    ], { tools });
+    expect(second.text).toBe('طلبك وصل يا فندم');
+    expect(bodies[1]?.messages).toEqual([
+      { role: 'user', content: 'فين طلبي؟' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'lookup_order', arguments: '{"id":"42"}' } }] },
+      { role: 'tool', tool_call_id: 'call_1', content: '{"status":"confirmed"}' },
+    ]);
+  });
+
+  it('passes schema-constrained output through parseModeratorDecision unchanged', async () => {
+    const decision = JSON.stringify({ action: 'reply', intent: 'greeting', replyText: GULF, reasoning: 'warm', confidence: 0.9 });
+    const { provider } = scriptedOpenAiProvider(() => compatChat({ role: 'assistant', content: decision }));
+    const result = await provider.generate([userTextMessage('هلا')], {
+      responseMimeType: 'application/json',
+      responseSchema: { type: 'OBJECT', properties: { action: { type: 'STRING' } } },
+    });
+    const parsed = parseModeratorDecision(result.text);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.value.replyText).toBe(GULF);
+  });
+
+  it('refuses grounded search with a typed capability error and never answers ungrounded', async () => {
+    const { provider, bodies } = scriptedOpenAiProvider(() => compatChat({ role: 'assistant', content: 'ungrounded' }));
+    await expectCapabilityRejection(provider.generate([userTextMessage('latest?')], { groundedSearch: true }));
+    expect(bodies).toHaveLength(0);
+  });
+
+  it('keeps usage accounting at parity and records its provider id in the ledger', async () => {
+    const { provider } = scriptedOpenAiProvider(() => compatChat({ role: 'assistant', content: 'ok' }, { prompt_tokens: 11, completion_tokens: 7 }));
+    const result = await provider.generate([userTextMessage('x')]);
+    expect(result.usage).toEqual({ promptTokens: 11, candidatesTokens: 7 });
+    const ledger = new AiUsageLedger();
+    const recorded = ledger.record({ accountId: 'a', provider: provider.id, model: 'compat-main', promptTokens: 11, completionTokens: 7 });
+    expect(recorded.provider).toBe('openai-compatible');
+  });
+
+  it('maps auth failures to auth with no model switch, and transient failures to a switch', async () => {
+    const auth = scriptedOpenAiProvider(() => new Response(JSON.stringify({ error: { message: 'invalid api key' } }), { status: 401 }));
+    let invocations = 0;
+    let caught: unknown;
+    try {
+      await executeWithModelFallback(
+        auth.provider.fallbackChainFor('compat-main'),
+        async (model) => { invocations++; return auth.provider.generate([userTextMessage('x')], { model }); },
+        { provider: auth.provider.id },
+      );
+    } catch (err) { caught = err; }
+    expect(invocations).toBe(1);
+    expect(classifyLlmError(caught)).toBe('auth');
+
+    const transient = scriptedOpenAiProvider((_body, index) => index === 0
+      ? new Response(JSON.stringify({ error: { message: 'rate limit' } }), { status: 429 })
+      : compatChat({ role: 'assistant', content: 'recovered' }));
+    const outcome = await executeWithModelFallback(
+      transient.provider.fallbackChainFor('compat-main'),
+      (model) => transient.provider.generate([userTextMessage('x')], { model }),
+      { provider: transient.provider.id },
+    );
+    expect(outcome.result.text).toBe('recovered');
+    expect(outcome.activeModel).toBe('compat-backup');
+  });
+
+  it('propagates caller cancellation as aborted', async () => {
+
+    const provider = new OpenAiCompatibleProvider(resolveOpenAiCompatibleConfig({
+      OPENAI_COMPATIBLE_BASE_URL: 'https://compat.example.com/v1',
+      OPENAI_COMPATIBLE_API_KEY: compatKey,
+      OPENAI_COMPATIBLE_MODEL: 'compat-main',
+    }), hangingOpenAiTransport);
+    const controller = new AbortController();
+    const pending = provider.generate([userTextMessage('x')], { signal: controller.signal, deadlineMs: 5000 });
+    controller.abort();
+    let caught: unknown;
+    try { await pending; } catch (err) { caught = err; }
+    expect(classifyLlmError(caught)).toBe('aborted');
   });
 });
