@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import {
   agendaApi, type AgendaAppointmentDto, type AgendaBindingDto, type AgendaBindingHealthDto,
+  type AgendaPublicBookingDto, type AgendaPublicPageDto,
   type AgendaScheduleDto, type AgendaSlotDto, type AgendaStatusDto,
   type AgendaWaitlistEntryDto,
 } from '../api/agenda';
@@ -204,6 +205,9 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
     meetingEnabled: false, refreshTokenEnv: '', clientIdEnv: '', clientSecretEnv: '',
   });
   const [bindingHealth, setBindingHealth] = useState<AgendaBindingHealthDto[]>([]);
+  const [publicPages, setPublicPages] = useState<AgendaPublicPageDto[]>([]);
+  const [publicBookings, setPublicBookings] = useState<AgendaPublicBookingDto[]>([]);
+  const [pageForm, setPageForm] = useState({ slug: '', title: '', description: '', enabled: false });
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
@@ -223,11 +227,15 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
   const loadWeek = useCallback(async (active: AgendaScheduleDto, weekKey: string) => {
     const fromMs = Date.parse(`${weekKey}T00:00:00Z`) - 2 * DAY_MS;
     const toMs = fromMs + 11 * DAY_MS;
-    const [slotsResult, appointmentsResult, waitlistResult] = await Promise.all([
+    const [slotsResult, appointmentsResult, waitlistResult, pagesResult, bookingsResult] = await Promise.all([
       agendaApi.slots(active.serviceId, active.providerId, fromMs, Math.min(toMs, fromMs + 7 * DAY_MS)),
       agendaApi.appointments(fromMs, toMs),
       agendaApi.waitlist(),
+      agendaApi.publicPages(),
+      agendaApi.publicBookings(),
     ]);
+    setPublicPages(pagesResult.pages);
+    setPublicBookings(bookingsResult.bookings);
     setSlots(slotsResult.slots);
     setSlotsStatus(slotsResult.status);
     setCalendarState(slotsResult.calendar);
@@ -526,6 +534,92 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                   )}
                 </span>
               </form>
+            </section>
+
+            <section className="wa-agenda-panel" aria-label={tr('صفحة الحجز العامة', 'Public booking page')}>
+              <h3>{tr('صفحة الحجز العامة', 'Public booking page')}</h3>
+              <p className="wa-agent-hint">
+                {tr('رابط عام يحجز منه الزوار بأنفسهم من نفس المواعيد المتحقق منها. الصفحة متوقفة حتى تفعّلها.',
+                  'A public link where visitors book themselves from the same verified slots. The page stays off until you enable it.')}
+              </p>
+              {publicPages.length === 0 && <p className="wa-agent-hint">{tr('لا توجد صفحات عامة بعد.', 'No public pages yet.')}</p>}
+              {publicPages.map(page => (
+                <div key={page.slug} className="wa-agenda-row">
+                  <span>
+                    <a href={page.path} target="_blank" rel="noreferrer" dir="ltr">{page.path}</a>
+                    {' · '}{page.title} · {page.serviceId} · {page.providerId} ·{' '}
+                    {page.enabled ? tr('مفعّلة', 'Live') : tr('متوقفة', 'Off')}
+                  </span>
+                  <span className="wa-agenda-row-actions">
+                    <button type="button" className="wa-agenda-mini" onClick={() => void agendaApi.savePublicPage({
+                      slug: page.slug, serviceId: page.serviceId, providerId: page.providerId,
+                      title: page.title, description: page.description, enabled: !page.enabled,
+                    }).then(() => refresh()).catch(err => setError(describeError(err)))}>
+                      {page.enabled ? tr('إيقاف', 'Turn off') : tr('تفعيل', 'Turn on')}
+                    </button>
+                    <button type="button" className="wa-agenda-mini" onClick={() => void agendaApi.removePublicPage(page.slug)
+                      .then(() => refresh()).catch(err => setError(describeError(err)))}>
+                      {tr('حذف', 'Remove')}
+                    </button>
+                  </span>
+                </div>
+              ))}
+              <form
+                className="wa-agenda-form"
+                onSubmit={event => {
+                  event.preventDefault();
+                  void agendaApi.savePublicPage({
+                    slug: pageForm.slug.trim().toLowerCase(), serviceId: schedule.serviceId,
+                    providerId: schedule.providerId, title: pageForm.title.trim(),
+                    description: pageForm.description.trim(), enabled: pageForm.enabled,
+                  }).then(() => {
+                    setPageForm({ slug: '', title: '', description: '', enabled: false });
+                    return refresh();
+                  }).catch(err => setError(describeError(err)));
+                }}
+              >
+                <label>
+                  {tr('الرابط (slug)', 'Slug')}
+                  <input value={pageForm.slug} dir="ltr" placeholder="consult" required
+                    onChange={event => setPageForm({ ...pageForm, slug: event.target.value })} />
+                </label>
+                <label>
+                  {tr('عنوان الصفحة', 'Page title')}
+                  <input value={pageForm.title} required maxLength={120}
+                    onChange={event => setPageForm({ ...pageForm, title: event.target.value })} />
+                </label>
+                <label>
+                  {tr('وصف (اختياري)', 'Description (optional)')}
+                  <input value={pageForm.description} maxLength={500}
+                    onChange={event => setPageForm({ ...pageForm, description: event.target.value })} />
+                </label>
+                <label className="wa-agenda-check">
+                  <input type="checkbox" checked={pageForm.enabled}
+                    onChange={event => setPageForm({ ...pageForm, enabled: event.target.checked })} />
+                  {tr('تفعيل الصفحة فورًا للخدمة المحددة', 'Publish immediately for the selected service')}
+                </label>
+                <button type="submit" className="wa-primary-button">{tr('حفظ الصفحة', 'Save page')}</button>
+              </form>
+              <h3>{tr('حجوزات الزوار', 'Visitor bookings')}</h3>
+              {publicBookings.length === 0 && <p className="wa-agent-hint">{tr('لا حجوزات من الصفحة العامة بعد.', 'No public bookings yet.')}</p>}
+              {publicBookings.map(booking => (
+                <div key={booking.appointmentId} className="wa-agenda-row">
+                  <span>
+                    {booking.name} · <span dir="ltr">{booking.phone ?? booking.email ?? ''}</span> ·{' '}
+                    {new Date(booking.startMs).toLocaleString()} · {booking.status}
+                    {booking.meetingUrl && (
+                      <> · <a href={booking.meetingUrl} target="_blank" rel="noreferrer">{tr('رابط الاجتماع', 'Join link')}</a></>
+                    )}
+                  </span>
+                  <button type="button" className="wa-agenda-mini" onClick={() => void agendaApi.revokePublicToken(booking.appointmentId)
+                    .then(() => {
+                      setNotice(tr('أُلغي رابط إدارة الحجز.', 'Manage link revoked.'));
+                      return refresh();
+                    }).catch(err => setError(describeError(err)))}>
+                    {tr('إلغاء رابط الإدارة', 'Revoke manage link')}
+                  </button>
+                </div>
+              ))}
             </section>
           </div>
         </>

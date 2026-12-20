@@ -19,6 +19,7 @@ import {
   findFreeSlots, type AvailabilityRule, type AvailabilityException, type BusyInterval,
   type DayWindow, type SlotSearchResult,
 } from './slot-engine';
+import { PublicBooking } from './public-booking';
 import { AgendaWaitlist, type WaitlistEntry } from './waitlist';
 
 const MIN = 60_000;
@@ -141,6 +142,9 @@ export class OwnerAgenda {
     this.bindings = new CalendarBindings(db);
     this.waitlist = new AgendaWaitlist(db);
     this.calendarFactory = deps.calendarFactory ?? defaultCalendarFactory();
+    // Public-booking tables exist from the agenda's first run so the
+    // PostgreSQL importer never meets a half-created agenda schema.
+    this.publicBooking();
     runMigrations(db, 'agenda.owner_schedules', [{
       version: 1, name: 'owner_schedules', up: () => db.exec(`
         CREATE TABLE IF NOT EXISTS agenda_owner_schedules (
@@ -283,8 +287,11 @@ export class OwnerAgenda {
   }
 
   private holdLocal(input: { serviceId: string; providerId: string; contactId: string; startMs: number },
-    externalBusy: BusyInterval[]) {
-    if (!DIRECT_CHAT.test(input.contactId) || !this.isKnownContact(input.contactId)) return undefined;
+    externalBusy: BusyInterval[], publicHold = false) {
+    // Public holds (#461) carry a synthetic pub: contact minted by the
+    // public-booking surface after consent + abuse checks; every other
+    // guard (fresh slot re-verification, race-safe reserve) is identical.
+    if (!publicHold && (!DIRECT_CHAT.test(input.contactId) || !this.isKnownContact(input.contactId))) return undefined;
     let accepted: ReturnType<AgendaReservations['reserve']>;
     this.db.transaction(() => {
       const now = this.now();
@@ -296,10 +303,24 @@ export class OwnerAgenda {
       accepted = this.reservations.reserve({
         ...input, id: randomUUID(), brandId: this.brandId, endMs,
         bufferBeforeMin: config.bufferBeforeMin, bufferAfterMin: config.bufferAfterMin,
-        holdExpiresAtMs: Math.min(input.startMs, now + 15 * MIN),
+        holdExpiresAtMs: Math.min(input.startMs, now + (publicHold ? 10 : 15) * MIN),
       }, now);
     }).immediate();
     return accepted;
+  }
+
+  /** Public-page hold: same fresh-calendar fail-closed path, 10-minute hold. */
+  async holdPublicVerified(input: { serviceId: string; providerId: string; publicContactId: string; startMs: number }):
+    Promise<VerifiedResult> {
+    const config = this.readSchedule(input.serviceId, input.providerId);
+    if (!config) return { error: 'unavailable' };
+    const endMs = input.startMs + config.durationMin * MIN;
+    const external = await this.freshExternalBusy(input.providerId, input.startMs, endMs);
+    if (external === 'unverified') return { error: 'calendar_unverified' };
+    const appointment = this.holdLocal(
+      { serviceId: input.serviceId, providerId: input.providerId, contactId: input.publicContactId, startMs: input.startMs },
+      external === 'none' ? [] : external, true);
+    return appointment ? { appointment } : { error: 'unavailable' };
   }
 
   async holdVerified(input: { serviceId: string; providerId: string; contactId: string; startMs: number }):
@@ -318,13 +339,13 @@ export class OwnerAgenda {
     return this.confirmLocal(appointmentId, []);
   }
 
-  private confirmLocal(appointmentId: string, externalBusy: BusyInterval[]) {
+  private confirmLocal(appointmentId: string, externalBusy: BusyInterval[], publicBooking = false) {
     let accepted: ReturnType<AgendaReservations['confirm']>;
     this.db.transaction(() => {
       const now = this.now();
       const current = this.reservations.get(this.brandId, appointmentId);
       if (!current || current.status !== 'held' || current.holdExpiresAtMs <= now ||
-          !this.isKnownContact(current.contactId)) return;
+          (!publicBooking && !this.isKnownContact(current.contactId))) return;
       const config = this.readSchedule(current.serviceId, current.providerId);
       if (!config || current.endMs - current.startMs !== config.durationMin * MIN ||
           current.bufferBeforeMin !== config.bufferBeforeMin || current.bufferAfterMin !== config.bufferAfterMin) return;
@@ -336,17 +357,56 @@ export class OwnerAgenda {
   }
 
   async confirmVerified(appointmentId: string): Promise<VerifiedResult> {
+    return this.confirmVerifiedInner(appointmentId, false);
+  }
+
+  /**
+   * Public-page confirm: identical fresh-calendar verification and write-back
+   * (Meet link included), but no waitlist acceptance and no CRM stage move —
+   * a public booker is not a WhatsApp contact or a deal.
+   */
+  async confirmPublicVerified(appointmentId: string): Promise<VerifiedResult> {
+    return this.confirmVerifiedInner(appointmentId, true);
+  }
+
+  private async confirmVerifiedInner(appointmentId: string, publicBooking: boolean): Promise<VerifiedResult> {
     const current = this.reservations.get(this.brandId, appointmentId);
     if (!current || current.status !== 'held') return { error: 'unavailable' };
     const external = await this.freshExternalBusy(current.providerId, current.startMs, current.endMs);
     if (external === 'unverified') return { error: 'calendar_unverified' };
-    const confirmed = this.confirmLocal(appointmentId, external === 'none' ? [] : external);
+    const confirmed = this.confirmLocal(appointmentId, external === 'none' ? [] : external, publicBooking);
     if (!confirmed) return { error: 'unavailable' };
-    this.waitlist.markAccepted(this.brandId, confirmed.id, this.now());
-    this.moveDealToClosing(confirmed);
+    if (!publicBooking) {
+      this.waitlist.markAccepted(this.brandId, confirmed.id, this.now());
+      this.moveDealToClosing(confirmed);
+    }
     const synced = await this.writeBackCreate(confirmed);
     this.emit('confirmed', synced);
     return { appointment: synced };
+  }
+
+  /** Brand-pinned single read for the public manage surface. */
+  getAppointment(appointmentId: string): AgendaReservation | undefined {
+    return this.reservations.get(this.brandId, appointmentId);
+  }
+
+  /** Public-safe schedule facts (duration + zone only, never provider internals). */
+  scheduleInfo(serviceId: string, providerId: string): { durationMin: number; timeZone: string } | null {
+    const config = this.readSchedule(serviceId, providerId);
+    return config ? { durationMin: config.durationMin, timeZone: config.timeZone } : null;
+  }
+
+  /** Live holds + future confirmations for one contact (public abuse cap). */
+  activeCountForContact(contactId: string): number {
+    return this.reservations.countActiveForContact(this.brandId, contactId, this.now());
+  }
+
+  private publicBookingInstance: PublicBooking | undefined;
+
+  /** The public booking surface bound to this agenda (lazy, shared). */
+  publicBooking(): PublicBooking {
+    this.publicBookingInstance ??= new PublicBooking(this.db, this.brandId, this, this.now);
+    return this.publicBookingInstance;
   }
 
   cancel(appointmentId: string) {
@@ -623,7 +683,8 @@ function verifiedResponse(result: VerifiedResult, okStatus: 200 | 201):
     : { body: { error: 'Appointment unavailable' }, status: 409 };
 }
 
-export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwner: (c: Context) => boolean): void {
+export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwner: (c: Context) => boolean,
+  publicBooking?: PublicBooking): void {
   app.use('/api/agenda/*', async (c, next) => {
     if (!isOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
     c.header('Cache-Control', 'no-store');
@@ -721,4 +782,19 @@ export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwne
   app.get('/api/agenda/waitlist', (c) => c.json({ entries: agenda.listWaitlist() }));
   app.post('/api/agenda/waitlist/:id/leave', (c) =>
     agenda.leaveWaitlist(c.req.param('id')) ? c.json({ left: true }) : c.json({ error: 'Waitlist entry unavailable' }, 409));
+  if (publicBooking) registerPublicBookingOwnerRoutes(app, publicBooking);
+}
+
+/** Owner configuration for public booking pages (#461); same owner gate. */
+function registerPublicBookingOwnerRoutes(app: Hono, booking: PublicBooking): void {
+  app.put('/api/agenda/public-pages', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    return booking.configurePage(body) ? c.json({ saved: true }) : c.json({ error: 'Invalid public booking page' }, 400);
+  });
+  app.get('/api/agenda/public-pages', (c) => c.json({ pages: booking.listPages() }));
+  app.delete('/api/agenda/public-pages/:slug', (c) =>
+    booking.removePage(c.req.param('slug')) ? c.json({ removed: true }) : c.json({ error: 'No public booking page' }, 404));
+  app.get('/api/agenda/public-bookings', (c) => c.json({ bookings: booking.ownerBookings() }));
+  app.post('/api/agenda/public-bookings/:id/revoke-token', (c) =>
+    booking.revokeToken(c.req.param('id')) ? c.json({ revoked: true }) : c.json({ error: 'Public booking unavailable' }, 404));
 }

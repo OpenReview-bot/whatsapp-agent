@@ -276,6 +276,9 @@ export function registerDashboardAuth(app: Hono, token: string, hostPinning?: Ho
     '/api/funnel/',
     '/api/brands/',
     '/api/agent/',
+    // #461: public booking pages authorize per-request (slug enabled +
+    // signed manage token + rate limits), never by owner session.
+    '/api/public/',
     '/api/v1/',
     '/api/health',
     '/api/healthz',

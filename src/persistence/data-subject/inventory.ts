@@ -90,6 +90,12 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   agenda_owner_schedules: none('Owner-configured service availability; no customer identifiers'),
   agenda_calendar_bindings: none('Owner calendar binding; stores token env-var names only, no customer identifiers'),
   agenda_waitlist: { kind: 'contact', columns: cols('contact_id') },
+  // #461 public booking: pages are owner configuration; bookings carry the
+  // visitor's name plus phone/email (matched by phone digits on erasure;
+  // contact_id is a salted pub: hash, never a chat id).
+  agenda_public_pages: none('Owner-configured public booking pages; service/provider ids and page copy only'),
+  agenda_public_bookings: { kind: 'contact', columns: [phone('phone'), ...cols('email', 'contact_id')] },
+  agenda_public_secrets: none('Per-brand manage-token signing secret; no contact identifiers'),
   chats: { kind: 'contact', columns: [...cols('id'), phone('phone_number')] },
   messages: { kind: 'contact', columns: cols('chat_id', 'sender') },
   drafts: { kind: 'contact', columns: cols('chat_id') },

@@ -99,11 +99,28 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'agenda_waitlist',
     ['brand_id','id','service_id','provider_id','contact_id','earliest_ms','latest_ms','urgency','status',
       'offer_appointment_id','offer_expires_ms','offers_missed','created_at_ms','updated_at_ms'],
-    ['brand_id','id'])
+    ['brand_id','id']),
+  // #461 remainder: public booking pages/bookings and the token secret move
+  // with the agenda so issued manage links survive the cutover.
+  table('main', 'agenda_public_pages',
+    ['brand_id','slug','service_id','provider_id','title','description','enabled','created_at_ms','updated_at_ms'],
+    ['brand_id','slug']),
+  table('main', 'agenda_public_bookings',
+    ['brand_id','appointment_id','slug','name','phone','email','contact_id','token_version','consent_at_ms','created_at_ms'],
+    ['brand_id','appointment_id']),
+  table('main', 'agenda_public_secrets',
+    ['brand_id','secret_hex'], ['brand_id'])
 ];
 
 const AGENDA_TABLES = new Set([
   'agenda_owner_schedules', 'agenda_reservations', 'agenda_calendar_bindings', 'agenda_waitlist',
+  'agenda_public_pages', 'agenda_public_bookings', 'agenda_public_secrets',
+]);
+// #461 remainder: public-booking tables postdate the agenda itself, so a
+// source whose agenda ran before they existed is pre-public-booking, not
+// damaged; a recorded agenda.public_booking version without them is damage.
+const PUBLIC_BOOKING_TABLES = new Set([
+  'agenda_public_pages', 'agenda_public_bookings', 'agenda_public_secrets',
 ]);
 
 export interface ImportManifest {
@@ -213,6 +230,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
   if (spec.table === 'message_edits' && existing.size === 0 && isPreEditDeleteSource(db)) return;
   if (AGENDA_TABLES.has(spec.table) && existing.size === 0 && isPreAgendaSource(db)) return;
+  if (PUBLIC_BOOKING_TABLES.has(spec.table) && existing.size === 0 && isPrePublicBookingSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -282,6 +300,12 @@ function isPreAgendaSource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store LIKE 'agenda.%'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+function isPrePublicBookingSource(db: Database): boolean {
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'agenda.public_booking'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -304,6 +328,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
     if (expected === 'message_edits' && !found.has(expected) && isPreEditDeleteSource(db)) continue;
     if (AGENDA_TABLES.has(expected) && !found.has(expected) && isPreAgendaSource(db)) continue;
+    if (PUBLIC_BOOKING_TABLES.has(expected) && !found.has(expected) && isPrePublicBookingSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

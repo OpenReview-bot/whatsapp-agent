@@ -71,12 +71,17 @@ test('agenda MCP surface exposes booking tools with read/write split', () => {
   expect(agendaTools.map(t => t.name).toSorted()).toEqual([
     'whatsapp_book_appointment',
     'whatsapp_cancel_appointment',
+    'whatsapp_configure_public_booking_page',
     'whatsapp_find_free_slots',
     'whatsapp_join_waitlist',
     'whatsapp_list_appointments',
+    'whatsapp_list_public_booking_pages',
+    'whatsapp_remove_public_booking_page',
     'whatsapp_reschedule_appointment',
   ]);
   expect(agendaTools.find(t => t.name === 'whatsapp_find_free_slots')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_list_public_booking_pages')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_configure_public_booking_page')?.readOnly).toBeFalsy();
   expect(agendaTools.find(t => t.name === 'whatsapp_list_appointments')?.readOnly).toBe(true);
   expect(agendaTools.find(t => t.name === 'whatsapp_book_appointment')?.readOnly).toBeFalsy();
 });
@@ -142,6 +147,30 @@ test('tools fail closed when the agenda is not configured in the runtime', async
       { serviceId: 'consult', providerId: 'p1', fromMs: NOW, toMs: NOW + 60 * MIN });
     expect(result.isError).toBe(true);
     expect(result.text).toContain('not configured');
+  } finally {
+    await client.close();
+  }
+});
+
+test('public booking page tools configure, list and remove with the same guards as REST', async () => {
+  const client = await connect(agendaFixture());
+  try {
+    const refused = await call(client, 'whatsapp_configure_public_booking_page',
+      { slug: 'api', serviceId: 'consult', providerId: 'p1', title: 'Consult', enabled: true });
+    expect(refused.isError).toBe(true);
+    const saved = await call(client, 'whatsapp_configure_public_booking_page',
+      { slug: 'consult', serviceId: 'consult', providerId: 'p1', title: 'Consult', enabled: false });
+    expect(saved.isError).toBe(false);
+    expect(saved.json).toMatchObject({ saved: true, path: '/book/consult' });
+    const listed = await call(client, 'whatsapp_list_public_booking_pages');
+    expect(listed.isError).toBe(false);
+    const pages = listed.json?.pages;
+    if (!Array.isArray(pages)) throw new Error('expected pages array');
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toMatchObject({ slug: 'consult', enabled: false, path: '/book/consult' });
+    const removed = await call(client, 'whatsapp_remove_public_booking_page', { slug: 'consult' });
+    expect(removed.isError).toBe(false);
+    expect((await call(client, 'whatsapp_remove_public_booking_page', { slug: 'consult' })).isError).toBe(true);
   } finally {
     await client.close();
   }

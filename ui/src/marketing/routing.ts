@@ -1,6 +1,8 @@
 export type PublicRoute =
   | { type: 'funnel' }
-  | { type: 'landing'; vertical: string };
+  | { type: 'landing'; vertical: string }
+  | { type: 'booking'; slug: string }
+  | { type: 'booking-manage'; token: string };
 
 export function parsePublicRoute(pathname?: string): PublicRoute | null {
   if (typeof window === 'undefined' && !pathname) return null;
@@ -12,6 +14,16 @@ export function parsePublicRoute(pathname?: string): PublicRoute | null {
   if (path.startsWith('/lp/')) {
     const raw = path.slice(4).replace(/\/$/, '') || 'clinics';
     return { type: 'landing', vertical: raw };
+  }
+  // #461 public booking: /book/<slug> and /book/manage/<token>. The manage
+  // prefix wins over a slug literally named "manage" (reserved server-side).
+  if (path.startsWith('/book/manage/')) {
+    const token = path.slice('/book/manage/'.length).replace(/\/$/, '');
+    return token ? { type: 'booking-manage', token } : null;
+  }
+  if (path.startsWith('/book/')) {
+    const slug = path.slice(6).replace(/\/$/, '');
+    return slug && !slug.includes('/') ? { type: 'booking', slug } : null;
   }
   return null;
 }

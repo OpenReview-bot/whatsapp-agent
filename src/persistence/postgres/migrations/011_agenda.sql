@@ -66,3 +66,36 @@ CREATE TABLE IF NOT EXISTS wa_agent.agenda_waitlist (
   PRIMARY KEY (brand_id, id)
 );
 CREATE INDEX IF NOT EXISTS idx_wa_agenda_waitlist_queue ON wa_agent.agenda_waitlist (brand_id, service_id, provider_id, status, urgency DESC, created_at_ms ASC);
+-- #461 remainder: public booking pages, booker records, and the manage-token
+-- signing secret (cutover keeps issued manage links valid).
+CREATE TABLE IF NOT EXISTS wa_agent.agenda_public_pages (
+  brand_id TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  service_id TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  enabled BIGINT NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+  created_at_ms BIGINT NOT NULL,
+  updated_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (brand_id, slug)
+);
+CREATE TABLE IF NOT EXISTS wa_agent.agenda_public_bookings (
+  brand_id TEXT NOT NULL,
+  appointment_id TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  name TEXT NOT NULL,
+  phone TEXT,
+  email TEXT,
+  contact_id TEXT NOT NULL,
+  token_version BIGINT NOT NULL DEFAULT 1 CHECK (token_version >= 1),
+  consent_at_ms BIGINT NOT NULL,
+  created_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (brand_id, appointment_id)
+);
+CREATE INDEX IF NOT EXISTS idx_wa_agenda_public_bookings_contact ON wa_agent.agenda_public_bookings (brand_id, contact_id);
+CREATE TABLE IF NOT EXISTS wa_agent.agenda_public_secrets (
+  brand_id TEXT NOT NULL,
+  secret_hex TEXT NOT NULL,
+  PRIMARY KEY (brand_id)
+);
