@@ -8,6 +8,21 @@ import { isRecord } from '../../domain/sqlite-values';
  * env-only, handled like every other provider secret — never persisted,
  * never logged, never echoed in API responses.
  */
+export type ChatwootChatKind = 'direct' | 'lid' | 'group';
+
+/** #504 final: one multi-inbox routing rule; the first match wins. */
+export interface ChatwootInboxRoute {
+  inboxId: number;
+  match: {
+    /** Canonical CRM tag the chat must carry at conversation creation. */
+    tag?: string;
+    /** Direct-chat phone prefix (digits, e.g. a country code). */
+    phonePrefix?: string;
+    /** Chat kind the route applies to. */
+    chatKind?: ChatwootChatKind;
+  };
+}
+
 export interface ChatwootSettings {
   enabled: boolean;
   baseUrl: string;
@@ -22,6 +37,17 @@ export interface ChatwootSettings {
   labelsSync: boolean;
   assignmentSync: boolean;
   statusSync: boolean;
+  /** #504 final: multi-inbox routes evaluated at conversation creation. */
+  inboxRoutes: ChatwootInboxRoute[];
+  /**
+   * #504 final: group mirroring is opt-in — group transcripts include
+   * third-party participants, so the owner enables it explicitly.
+   */
+  groupMirror: boolean;
+  /** #504 final: @lid direct chats mirror through identifier contacts. */
+  lidMirror: boolean;
+  /** #504 final: honor Chatwoot snooze timing (reopen at expiry). */
+  snoozeSync: boolean;
 }
 
 export const DEFAULT_CHATWOOT_SETTINGS: ChatwootSettings = {
@@ -35,6 +61,10 @@ export const DEFAULT_CHATWOOT_SETTINGS: ChatwootSettings = {
   labelsSync: true,
   assignmentSync: true,
   statusSync: true,
+  inboxRoutes: [],
+  groupMirror: false,
+  lidMirror: true,
+  snoozeSync: true,
 };
 
 const ROSTER_MEMBER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -48,7 +78,50 @@ export function withChatwootDefaults(input: ChatwootSettingsInput): ChatwootSett
     ...DEFAULT_CHATWOOT_SETTINGS,
     ...input,
     agentMap: Object.assign({}, input.agentMap),
+    inboxRoutes: (input.inboxRoutes ?? []).map((route) => ({ inboxId: route.inboxId, match: { ...route.match } })),
   };
+}
+
+const DIRECT_CHAT_ID = /^\d{5,20}@s\.whatsapp\.net$/;
+const LID_CHAT_ID = /^\d{5,20}@lid$/;
+const GROUP_CHAT_ID = /^\d{5,30}@g\.us$/;
+
+/** #504 final: the bridgeable chat kinds; anything else never mirrors. */
+export function chatwootChatKind(chatId: string): ChatwootChatKind | undefined {
+  if (DIRECT_CHAT_ID.test(chatId)) return 'direct';
+  if (LID_CHAT_ID.test(chatId)) return 'lid';
+  if (GROUP_CHAT_ID.test(chatId)) return 'group';
+  return undefined;
+}
+
+/** Whether settings allow mirroring this chat kind at all. */
+export function chatwootKindEnabled(settings: ChatwootSettings, kind: ChatwootChatKind): boolean {
+  if (kind === 'group') return settings.groupMirror;
+  if (kind === 'lid') return settings.lidMirror;
+  return true;
+}
+
+/**
+ * #504 final: resolve the inbox for a new conversation. Routes evaluate
+ * in order against the chat kind, the direct-chat phone prefix, and the
+ * chat's canonical CRM tags; the first full match wins, else the
+ * configured default inbox. Existing conversations never move.
+ */
+export function resolveChatwootInbox(
+  settings: ChatwootSettings,
+  input: { chatId: string; tags: readonly string[] },
+): number {
+  const kind = chatwootChatKind(input.chatId);
+  const digits = kind === 'direct' ? input.chatId.replace(/@s\.whatsapp\.net$/, '') : '';
+  const tags = new Set(normalizeLabelSet(input.tags));
+  for (const route of settings.inboxRoutes) {
+    const { tag, phonePrefix, chatKind } = route.match;
+    if (chatKind !== undefined && chatKind !== kind) continue;
+    if (phonePrefix !== undefined && !digits.startsWith(phonePrefix)) continue;
+    if (tag !== undefined && !tags.has(tag)) continue;
+    return route.inboxId;
+  }
+  return settings.inboxId;
 }
 
 /** A local assignee key is the reserved owner or a roster-shaped member id (#419). */
@@ -109,10 +182,11 @@ export function validateChatwootSettings(
       agentMap[key] = value;
     }
   }
-  const toggles: Record<'mediaMirror' | 'labelsSync' | 'assignmentSync' | 'statusSync', boolean> = {
+  const toggles: Record<'mediaMirror' | 'labelsSync' | 'assignmentSync' | 'statusSync' | 'groupMirror' | 'lidMirror' | 'snoozeSync', boolean> = {
     mediaMirror: true, labelsSync: true, assignmentSync: true, statusSync: true,
+    groupMirror: false, lidMirror: true, snoozeSync: true,
   };
-  const toggleKeys: Array<keyof typeof toggles> = ['mediaMirror', 'labelsSync', 'assignmentSync', 'statusSync'];
+  const toggleKeys: Array<keyof typeof toggles> = ['mediaMirror', 'labelsSync', 'assignmentSync', 'statusSync', 'groupMirror', 'lidMirror', 'snoozeSync'];
   for (const key of toggleKeys) {
     const value = input[key];
     if (value !== undefined) {
@@ -120,7 +194,46 @@ export function validateChatwootSettings(
       toggles[key] = value;
     }
   }
-  const depth = { defaultAgentId, agentMap, ...toggles };
+  // #504 final: multi-inbox routes — bounded, each rule needs a positive
+  // inbox and at least one match field so a route can never silently
+  // swallow every chat.
+  const inboxRoutes: ChatwootInboxRoute[] = [];
+  if (input.inboxRoutes !== undefined) {
+    if (!Array.isArray(input.inboxRoutes)) return { ok: false, error: 'inboxRoutes must be an array' };
+    if (input.inboxRoutes.length > 20) return { ok: false, error: 'inboxRoutes supports at most 20 routes' };
+    for (const [index, raw] of input.inboxRoutes.entries()) {
+      if (!isRecord(raw)) return { ok: false, error: `inboxRoutes[${index}] must be an object` };
+      const routeInboxId = raw.inboxId;
+      if (typeof routeInboxId !== 'number' || !Number.isInteger(routeInboxId) || routeInboxId < 1 || routeInboxId > 1_000_000_000) {
+        return { ok: false, error: `inboxRoutes[${index}].inboxId must be a positive integer` };
+      }
+      if (!isRecord(raw.match)) return { ok: false, error: `inboxRoutes[${index}].match must be an object` };
+      const match: ChatwootInboxRoute['match'] = {};
+      if (raw.match.tag !== undefined) {
+        if (typeof raw.match.tag !== 'string') return { ok: false, error: `inboxRoutes[${index}].match.tag must be a string` };
+        const tag = normalizeLabelSet([raw.match.tag])[0];
+        if (!tag) return { ok: false, error: `inboxRoutes[${index}].match.tag must be a non-empty label` };
+        match.tag = tag;
+      }
+      if (raw.match.phonePrefix !== undefined) {
+        if (typeof raw.match.phonePrefix !== 'string' || !/^\d{1,15}$/.test(raw.match.phonePrefix)) {
+          return { ok: false, error: `inboxRoutes[${index}].match.phonePrefix must be 1-15 digits` };
+        }
+        match.phonePrefix = raw.match.phonePrefix;
+      }
+      if (raw.match.chatKind !== undefined) {
+        if (raw.match.chatKind !== 'direct' && raw.match.chatKind !== 'lid' && raw.match.chatKind !== 'group') {
+          return { ok: false, error: `inboxRoutes[${index}].match.chatKind must be direct, lid, or group` };
+        }
+        match.chatKind = raw.match.chatKind;
+      }
+      if (match.tag === undefined && match.phonePrefix === undefined && match.chatKind === undefined) {
+        return { ok: false, error: `inboxRoutes[${index}].match needs at least one of tag, phonePrefix, chatKind` };
+      }
+      inboxRoutes.push({ inboxId: routeInboxId, match });
+    }
+  }
+  const depth = { defaultAgentId, agentMap, ...toggles, inboxRoutes };
   if (typeof accountId !== 'number' || !Number.isInteger(accountId) || accountId < 0 || accountId > 1_000_000_000) {
     return { ok: false, error: 'accountId must be a non-negative integer' };
   }
@@ -151,6 +264,8 @@ export interface ChatwootAttachment {
   fileType?: string;
   fileSize?: number;
   dataUrl?: string;
+  /** #504 final: reported file name, when the delivery carries one. */
+  fileName?: string;
 }
 
 /** The slice of a Chatwoot webhook delivery the bridge acts on. */
@@ -174,6 +289,8 @@ export interface ChatwootWebhookEvent {
   labels?: string[];
   /** #504 depth (conversation_updated): new assignee; null = unassigned, undefined = not reported. */
   assigneeId?: number | null;
+  /** #504 final (conversation_updated): snooze expiry as epoch ms, when reported. */
+  snoozedUntil?: number;
 }
 
 function numberField(value: unknown): number | undefined {
@@ -215,6 +332,7 @@ function parseAttachments(value: unknown): ChatwootAttachment[] {
       fileType: typeof item.file_type === 'string' ? item.file_type.toLowerCase() : undefined,
       fileSize: numberField(item.file_size),
       dataUrl: typeof item.data_url === 'string' ? item.data_url : undefined,
+      fileName: typeof item.file_name === 'string' ? item.file_name : undefined,
     });
   }
   return out;
@@ -254,7 +372,12 @@ export function parseChatwootWebhook(body: unknown): ChatwootWebhookEvent | null
   let conversationStatus: string | undefined;
   let labels: string[] | undefined;
   let assigneeId: number | null | undefined;
+  let snoozedUntil: number | undefined;
   if (isConversationEvent) {
+    const snoozeChange = changedAttribute(body, 'snoozed_until');
+    snoozedUntil = parseSnoozedUntil(
+      snoozeChange.present ? snoozeChange.current : (body.snoozed_until ?? conversation?.snoozed_until),
+    );
     const statusChange = changedAttribute(body, 'status');
     conversationStatus = statusChange.present && typeof statusChange.current === 'string'
       ? statusChange.current
@@ -287,5 +410,18 @@ export function parseChatwootWebhook(body: unknown): ChatwootWebhookEvent | null
     conversationStatus,
     labels,
     assigneeId,
+    snoozedUntil,
   };
+}
+
+/** Chatwoot reports snoozed_until as an ISO timestamp (or epoch); normalize to ms. */
+function parseSnoozedUntil(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return value < 1e12 ? Math.round(value * 1000) : Math.round(value);
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  }
+  return undefined;
 }

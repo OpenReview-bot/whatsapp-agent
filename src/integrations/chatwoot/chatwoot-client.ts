@@ -20,7 +20,7 @@ export type ChatwootResult<T> =
 
 export interface ChatwootInbox { id: number; name?: string }
 export interface ChatwootContactRef { id: number; identifier?: string; phoneNumber?: string }
-export interface ChatwootConversationRef { id: number; sourceId?: string; status?: string }
+export interface ChatwootConversationRef { id: number; sourceId?: string; status?: string; inboxId?: number }
 export interface ChatwootCreatedMessage { id: number; senderId?: number; senderType?: string }
 
 const MAX_RESPONSE_BYTES = 256 * 1024;
@@ -162,10 +162,12 @@ export class ChatwootClient {
     });
   }
 
-  async createContact(input: { name: string; phoneNumber: string; identifier: string; inboxId: number }): Promise<ChatwootResult<ChatwootContactRef>> {
+  async createContact(input: { name: string; phoneNumber?: string; identifier: string; inboxId: number }): Promise<ChatwootResult<ChatwootContactRef>> {
     return this.request('POST', '/contacts', {
       name: input.name,
-      phone_number: input.phoneNumber,
+      // #504 final: @lid and group contacts carry no phone number — the
+      // identifier is their identity, never a fabricated number.
+      ...(input.phoneNumber ? { phone_number: input.phoneNumber } : {}),
       identifier: input.identifier,
       inbox_id: input.inboxId,
     }, (data) => {
@@ -190,6 +192,7 @@ export class ChatwootClient {
           id,
           sourceId: typeof item.source_id === 'string' ? item.source_id : (attrs && typeof attrs.wa_chat_id === 'string' ? attrs.wa_chat_id : undefined),
           status: typeof item.status === 'string' ? item.status : undefined,
+          inboxId: num(item.inbox_id),
         });
       }
       return conversations;
@@ -350,7 +353,7 @@ export class ChatwootClient {
     };
   }
 
-  async toggleStatus(conversationId: number, status: 'open' | 'resolved'): Promise<ChatwootResult<{ status: string }>> {
+  async toggleStatus(conversationId: number, status: 'open' | 'resolved' | 'pending'): Promise<ChatwootResult<{ status: string }>> {
     return this.request('POST', `/conversations/${conversationId}/toggle_status`, { status }, (data) => {
       if (!isRecord(data)) return { status };
       const payload = isRecord(data.payload) ? data.payload : undefined;

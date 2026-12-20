@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import { runMigrations } from '../../persistence/sqlite/migrations';
 import { WEBHOOK_CLAIM_LEASE_MS, WEBHOOK_MAX_ATTEMPTS, WEBHOOK_MAX_QUEUE_AGE_MS } from '../../crm/webhook-dispatcher';
-import { DEFAULT_CHATWOOT_SETTINGS, withChatwootDefaults, type ChatwootSettings, type ChatwootSettingsInput } from './chatwoot-types';
+import { DEFAULT_CHATWOOT_SETTINGS, withChatwootDefaults, type ChatwootInboxRoute, type ChatwootSettings, type ChatwootSettingsInput } from './chatwoot-types';
 
 /**
  * #504: durable bridge state on the shared SQLite connection — settings,
@@ -16,6 +16,10 @@ export interface ChatwootMapping {
   chatId: string;
   contactId?: number;
   conversationId?: number;
+  /** #504 final: the inbox this conversation lives in (routed at creation). */
+  inboxId?: number;
+  /** #504 final: Chatwoot snooze expiry (epoch ms) while the chat is snoozed. */
+  snoozeUntil?: number;
   lastStatus?: string;
   /** #504 depth: last label set both sides agreed on (canonical), and who set it. */
   labels?: string[];
@@ -33,7 +37,7 @@ export interface ChatwootMapping {
 export interface ChatwootSyncAudit {
   id: string;
   chatId: string;
-  kind: 'labels' | 'assignment' | 'status' | 'media';
+  kind: 'labels' | 'assignment' | 'status' | 'media' | 'reaction' | 'template' | 'snooze' | 'route';
   origin: 'whatsapp' | 'chatwoot';
   detail: string;
   createdAt: number;
@@ -58,6 +62,10 @@ export interface ChatwootSyncCounts {
   mediaMirrored: number;
   mediaFailed: number;
   unmappedAssignments: number;
+  /** #504 final counters. */
+  reactionsMirrored: number;
+  templatesMirrored: number;
+  snoozesExpired: number;
 }
 
 export interface ChatwootMessageMapping {
@@ -95,6 +103,9 @@ export interface ChatwootHealth {
   /** #504 depth: inbound media bytes staged for upload (count + total bytes). */
   stagedMedia: number;
   stagedMediaBytes: number;
+  /** #504 final: conversations currently snoozed in Chatwoot, and overdue ones. */
+  snoozed: number;
+  overdueSnoozes: number;
   lastSyncAt?: number;
   pausedReason?: string;
   lastError?: string;
@@ -124,6 +135,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function syncOrigin(value: string | null): 'whatsapp' | 'chatwoot' | undefined {
   return value === 'whatsapp' || value === 'chatwoot' ? value : undefined;
+}
+
+/** Stored routes are re-validated on read; malformed rows drop, never guess. */
+function parseInboxRoutes(raw: string): ChatwootInboxRoute[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const routes: ChatwootInboxRoute[] = [];
+    for (const item of parsed.slice(0, 20)) {
+      if (!isRecord(item) || typeof item.inboxId !== 'number' || !Number.isInteger(item.inboxId) || item.inboxId < 1) continue;
+      if (!isRecord(item.match)) continue;
+      const match: ChatwootInboxRoute['match'] = {};
+      if (typeof item.match.tag === 'string' && item.match.tag) match.tag = item.match.tag;
+      if (typeof item.match.phonePrefix === 'string' && /^\d{1,15}$/.test(item.match.phonePrefix)) match.phonePrefix = item.match.phonePrefix;
+      if (item.match.chatKind === 'direct' || item.match.chatKind === 'lid' || item.match.chatKind === 'group') match.chatKind = item.match.chatKind;
+      if (match.tag === undefined && match.phonePrefix === undefined && match.chatKind === undefined) continue;
+      routes.push({ inboxId: item.inboxId, match });
+    }
+    return routes;
+  } catch {
+    return [];
+  }
 }
 
 function parsePayload(raw: unknown): Record<string, unknown> {
@@ -281,6 +314,24 @@ export class ChatwootStore {
           `);
         },
       },
+      {
+        // #504 final: multi-inbox routing + group/LID/snooze toggles on
+        // settings; per-mapping inbox custody and snooze expiry.
+        version: 3,
+        name: 'chatwoot-final-remainders',
+        up: (database) => {
+          database.run(`
+            ALTER TABLE chatwoot_settings ADD COLUMN inbox_routes_json TEXT NOT NULL DEFAULT '[]';
+            ALTER TABLE chatwoot_settings ADD COLUMN group_mirror INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE chatwoot_settings ADD COLUMN lid_mirror INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE chatwoot_settings ADD COLUMN snooze_sync INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE chatwoot_mappings ADD COLUMN inbox_id INTEGER;
+            ALTER TABLE chatwoot_mappings ADD COLUMN snooze_until INTEGER;
+            CREATE INDEX IF NOT EXISTS idx_chatwoot_mappings_snooze
+              ON chatwoot_mappings(brand_id, snooze_until);
+          `);
+        },
+      },
     ]);
   }
 
@@ -288,11 +339,11 @@ export class ChatwootStore {
 
   getSettings(): ChatwootSettings {
     const row = this.db
-      .query<{ enabled: number; base_url: string; account_id: number; inbox_id: number; default_agent_id: number; agent_map_json: string; media_mirror: number; labels_sync: number; assignment_sync: number; status_sync: number }, [string]>(
-        'SELECT enabled, base_url, account_id, inbox_id, default_agent_id, agent_map_json, media_mirror, labels_sync, assignment_sync, status_sync FROM chatwoot_settings WHERE brand_id = ? LIMIT 1',
+      .query<{ enabled: number; base_url: string; account_id: number; inbox_id: number; default_agent_id: number; agent_map_json: string; media_mirror: number; labels_sync: number; assignment_sync: number; status_sync: number; inbox_routes_json: string; group_mirror: number; lid_mirror: number; snooze_sync: number }, [string]>(
+        'SELECT enabled, base_url, account_id, inbox_id, default_agent_id, agent_map_json, media_mirror, labels_sync, assignment_sync, status_sync, inbox_routes_json, group_mirror, lid_mirror, snooze_sync FROM chatwoot_settings WHERE brand_id = ? LIMIT 1',
       )
       .get(this.brandId);
-    if (!row) return { ...DEFAULT_CHATWOOT_SETTINGS, agentMap: {} };
+    if (!row) return { ...DEFAULT_CHATWOOT_SETTINGS, agentMap: {}, inboxRoutes: [] };
     let agentMap: Record<string, number> = {};
     try {
       const parsed: unknown = JSON.parse(row.agent_map_json);
@@ -307,6 +358,8 @@ export class ChatwootStore {
       defaultAgentId: row.default_agent_id, agentMap,
       mediaMirror: row.media_mirror === 1, labelsSync: row.labels_sync === 1,
       assignmentSync: row.assignment_sync === 1, statusSync: row.status_sync === 1,
+      inboxRoutes: parseInboxRoutes(row.inbox_routes_json),
+      groupMirror: row.group_mirror === 1, lidMirror: row.lid_mirror === 1, snoozeSync: row.snooze_sync === 1,
     };
   }
 
@@ -314,16 +367,19 @@ export class ChatwootStore {
     const settings = withChatwootDefaults(input);
     this.db
       .query(
-        `INSERT INTO chatwoot_settings(brand_id, enabled, base_url, account_id, inbox_id, default_agent_id, agent_map_json, media_mirror, labels_sync, assignment_sync, status_sync, updated_at)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO chatwoot_settings(brand_id, enabled, base_url, account_id, inbox_id, default_agent_id, agent_map_json, media_mirror, labels_sync, assignment_sync, status_sync, inbox_routes_json, group_mirror, lid_mirror, snooze_sync, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(brand_id) DO UPDATE SET enabled = excluded.enabled, base_url = excluded.base_url,
            account_id = excluded.account_id, inbox_id = excluded.inbox_id, default_agent_id = excluded.default_agent_id,
            agent_map_json = excluded.agent_map_json, media_mirror = excluded.media_mirror, labels_sync = excluded.labels_sync,
-           assignment_sync = excluded.assignment_sync, status_sync = excluded.status_sync, updated_at = excluded.updated_at`,
+           assignment_sync = excluded.assignment_sync, status_sync = excluded.status_sync,
+           inbox_routes_json = excluded.inbox_routes_json, group_mirror = excluded.group_mirror,
+           lid_mirror = excluded.lid_mirror, snooze_sync = excluded.snooze_sync, updated_at = excluded.updated_at`,
       )
       .run(this.brandId, settings.enabled ? 1 : 0, settings.baseUrl, settings.accountId, settings.inboxId,
         settings.defaultAgentId, JSON.stringify(settings.agentMap),
-        settings.mediaMirror ? 1 : 0, settings.labelsSync ? 1 : 0, settings.assignmentSync ? 1 : 0, settings.statusSync ? 1 : 0, now);
+        settings.mediaMirror ? 1 : 0, settings.labelsSync ? 1 : 0, settings.assignmentSync ? 1 : 0, settings.statusSync ? 1 : 0,
+        JSON.stringify(settings.inboxRoutes), settings.groupMirror ? 1 : 0, settings.lidMirror ? 1 : 0, settings.snoozeSync ? 1 : 0, now);
     // A settings change is the operator fixing the bridge: clear an auth pause.
     this.setPaused(undefined, now);
     return this.getSettings();
@@ -380,8 +436,8 @@ export class ChatwootStore {
 
   getMapping(chatId: string): ChatwootMapping | undefined {
     const row = this.db
-      .query<{ chat_id: string; contact_id: number | null; conversation_id: number | null; last_status: string | null; labels_json: string | null; labels_origin: string | null; assignee_local: string | null; assignee_origin: string | null; status_origin: string | null; created_at: number; updated_at: number }, [string, string]>(
-        'SELECT chat_id, contact_id, conversation_id, last_status, labels_json, labels_origin, assignee_local, assignee_origin, status_origin, created_at, updated_at FROM chatwoot_mappings WHERE brand_id = ? AND chat_id = ? LIMIT 1',
+      .query<{ chat_id: string; contact_id: number | null; conversation_id: number | null; inbox_id: number | null; snooze_until: number | null; last_status: string | null; labels_json: string | null; labels_origin: string | null; assignee_local: string | null; assignee_origin: string | null; status_origin: string | null; created_at: number; updated_at: number }, [string, string]>(
+        'SELECT chat_id, contact_id, conversation_id, inbox_id, snooze_until, last_status, labels_json, labels_origin, assignee_local, assignee_origin, status_origin, created_at, updated_at FROM chatwoot_mappings WHERE brand_id = ? AND chat_id = ? LIMIT 1',
       )
       .get(this.brandId, chatId);
     if (!row) return undefined;
@@ -397,6 +453,8 @@ export class ChatwootStore {
       chatId: row.chat_id,
       contactId: row.contact_id ?? undefined,
       conversationId: row.conversation_id ?? undefined,
+      inboxId: row.inbox_id ?? undefined,
+      snoozeUntil: row.snooze_until ?? undefined,
       lastStatus: row.last_status ?? undefined,
       labels,
       labelsOrigin: origin(row.labels_origin),
@@ -423,6 +481,9 @@ export class ChatwootStore {
     chatId: string,
     patch: {
       contactId?: number; conversationId?: number; lastStatus?: string;
+      inboxId?: number;
+      /** null clears the snooze; undefined leaves it untouched. */
+      snoozeUntil?: number | null;
       labels?: string[]; labelsOrigin?: 'whatsapp' | 'chatwoot';
       assigneeLocal?: string | null; assigneeOrigin?: 'whatsapp' | 'chatwoot';
       statusOrigin?: 'whatsapp' | 'chatwoot';
@@ -431,11 +492,13 @@ export class ChatwootStore {
   ): ChatwootMapping {
     this.db
       .query(
-        `INSERT INTO chatwoot_mappings(brand_id, chat_id, contact_id, conversation_id, last_status, labels_json, labels_origin, assignee_local, assignee_origin, status_origin, created_at, updated_at)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO chatwoot_mappings(brand_id, chat_id, contact_id, conversation_id, inbox_id, snooze_until, last_status, labels_json, labels_origin, assignee_local, assignee_origin, status_origin, created_at, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(brand_id, chat_id) DO UPDATE SET
            contact_id = COALESCE(excluded.contact_id, chatwoot_mappings.contact_id),
            conversation_id = COALESCE(excluded.conversation_id, chatwoot_mappings.conversation_id),
+           inbox_id = COALESCE(excluded.inbox_id, chatwoot_mappings.inbox_id),
+           snooze_until = CASE WHEN ? THEN excluded.snooze_until ELSE chatwoot_mappings.snooze_until END,
            last_status = COALESCE(excluded.last_status, chatwoot_mappings.last_status),
            labels_json = COALESCE(excluded.labels_json, chatwoot_mappings.labels_json),
            labels_origin = COALESCE(excluded.labels_origin, chatwoot_mappings.labels_origin),
@@ -444,17 +507,36 @@ export class ChatwootStore {
            status_origin = COALESCE(excluded.status_origin, chatwoot_mappings.status_origin),
            updated_at = excluded.updated_at`,
       )
-      .run(this.brandId, chatId, patch.contactId ?? null, patch.conversationId ?? null, patch.lastStatus ?? null,
+      .run(this.brandId, chatId, patch.contactId ?? null, patch.conversationId ?? null,
+        patch.inboxId ?? null, patch.snoozeUntil ?? null, patch.lastStatus ?? null,
         patch.labels ? JSON.stringify(patch.labels) : null, patch.labelsOrigin ?? null,
-        patch.assigneeLocal ?? null, patch.assigneeOrigin ?? null, patch.statusOrigin ?? null, now, now);
+        patch.assigneeLocal ?? null, patch.assigneeOrigin ?? null, patch.statusOrigin ?? null, now, now,
+        patch.snoozeUntil !== undefined ? 1 : 0);
     const mapping = this.getMapping(chatId);
     if (!mapping) throw new Error('Chatwoot mapping upsert failed');
     return mapping;
   }
 
+  /** #504 final: mappings whose Chatwoot snooze has expired, oldest first. */
+  listDueSnoozes(now = Date.now(), limit = 20): ChatwootMapping[] {
+    const rows = this.db
+      .query<{ chat_id: string }, [string, number, number]>(
+        `SELECT chat_id FROM chatwoot_mappings
+         WHERE brand_id = ? AND snooze_until IS NOT NULL AND snooze_until <= ?
+         ORDER BY snooze_until ASC LIMIT ?`,
+      )
+      .all(this.brandId, now, Math.min(Math.max(1, limit), 100));
+    const out: ChatwootMapping[] = [];
+    for (const row of rows) {
+      const mapping = this.getMapping(row.chat_id);
+      if (mapping) out.push(mapping);
+    }
+    return out;
+  }
+
   clearConversation(chatId: string, now = Date.now()): void {
     this.db
-      .query('UPDATE chatwoot_mappings SET conversation_id = NULL, last_status = NULL, updated_at = ? WHERE brand_id = ? AND chat_id = ?')
+      .query('UPDATE chatwoot_mappings SET conversation_id = NULL, inbox_id = NULL, snooze_until = NULL, last_status = NULL, updated_at = ? WHERE brand_id = ? AND chat_id = ?')
       .run(now, this.brandId, chatId);
   }
 
@@ -550,7 +632,9 @@ export class ChatwootStore {
       .all(this.brandId, Math.min(Math.max(1, limit), 200));
     return rows.map((row) => ({
       id: row.id, chatId: row.chat_id,
-      kind: row.kind === 'assignment' || row.kind === 'status' || row.kind === 'media' ? row.kind : 'labels',
+      kind: row.kind === 'assignment' || row.kind === 'status' || row.kind === 'media'
+        || row.kind === 'reaction' || row.kind === 'template' || row.kind === 'snooze' || row.kind === 'route'
+        ? row.kind : 'labels',
       origin: row.origin === 'chatwoot' ? 'chatwoot' : 'whatsapp',
       detail: row.detail, createdAt: row.created_at,
     }));
@@ -562,7 +646,10 @@ export class ChatwootStore {
         'SELECT kind, detail, COUNT(*) AS n FROM chatwoot_sync_audit WHERE brand_id = ? GROUP BY kind, detail',
       )
       .all(this.brandId);
-    const counts: ChatwootSyncCounts = { labelsSynced: 0, assignmentsSynced: 0, statusSynced: 0, mediaMirrored: 0, mediaFailed: 0, unmappedAssignments: 0 };
+    const counts: ChatwootSyncCounts = {
+      labelsSynced: 0, assignmentsSynced: 0, statusSynced: 0, mediaMirrored: 0, mediaFailed: 0, unmappedAssignments: 0,
+      reactionsMirrored: 0, templatesMirrored: 0, snoozesExpired: 0,
+    };
     for (const row of rows) {
       if (row.kind === 'labels' && row.detail.startsWith('applied')) counts.labelsSynced += row.n;
       else if (row.kind === 'assignment' && row.detail.startsWith('applied')) counts.assignmentsSynced += row.n;
@@ -570,6 +657,9 @@ export class ChatwootStore {
       else if (row.kind === 'status' && row.detail.startsWith('applied')) counts.statusSynced += row.n;
       else if (row.kind === 'media' && row.detail.startsWith('mirrored')) counts.mediaMirrored += row.n;
       else if (row.kind === 'media' && (row.detail.startsWith('failed') || row.detail.startsWith('unavailable') || row.detail.startsWith('unsupported') || row.detail.startsWith('blocked'))) counts.mediaFailed += row.n;
+      else if (row.kind === 'reaction' && row.detail.startsWith('mirrored')) counts.reactionsMirrored += row.n;
+      else if (row.kind === 'template' && row.detail.startsWith('mirrored')) counts.templatesMirrored += row.n;
+      else if (row.kind === 'snooze' && row.detail === 'snooze_expired') counts.snoozesExpired += row.n;
     }
     return counts;
   }
@@ -686,7 +776,7 @@ export class ChatwootStore {
     return res.changes;
   }
 
-  health(_now = Date.now()): ChatwootHealth {
+  health(now = Date.now()): ChatwootHealth {
     const counts = this.db
       .query<{ state: string; n: number }, [string]>(
         'SELECT state, COUNT(*) AS n FROM chatwoot_outbox WHERE brand_id = ? GROUP BY state',
@@ -701,6 +791,13 @@ export class ChatwootStore {
         'SELECT COUNT(*) AS n, COALESCE(SUM(byte_size), 0) AS bytes FROM chatwoot_media_stage WHERE brand_id = ?',
       )
       .get(this.brandId) ?? { n: 0, bytes: 0 };
+    const snoozes = this.db
+      .query<{ snoozed: number; overdue: number }, [number, string]>(
+        `SELECT COUNT(*) AS snoozed,
+           SUM(CASE WHEN snooze_until <= ? THEN 1 ELSE 0 END) AS overdue
+         FROM chatwoot_mappings WHERE brand_id = ? AND snooze_until IS NOT NULL`,
+      )
+      .get(now, this.brandId) ?? { snoozed: 0, overdue: 0 };
     const state = this.getState();
     return {
       pending: byState.get('pending') ?? 0,
@@ -710,6 +807,8 @@ export class ChatwootStore {
       mappings,
       stagedMedia: staged.n,
       stagedMediaBytes: staged.bytes,
+      snoozed: snoozes.snoozed,
+      overdueSnoozes: snoozes.overdue ?? 0,
       lastSyncAt: state.lastSyncAt,
       pausedReason: state.pausedReason,
       lastError: state.lastError,

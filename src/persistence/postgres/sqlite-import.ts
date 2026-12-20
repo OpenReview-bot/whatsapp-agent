@@ -86,11 +86,11 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // mappings, pending mirror deliveries, and reply-back dedupe survive
   // the cutover instead of re-mirroring history into duplicate conversations.
   table('main', 'chatwoot_settings',
-    ['brand_id','enabled','base_url','account_id','inbox_id','default_agent_id','agent_map_json','media_mirror','labels_sync','assignment_sync','status_sync','updated_at'], ['brand_id']),
+    ['brand_id','enabled','base_url','account_id','inbox_id','default_agent_id','agent_map_json','media_mirror','labels_sync','assignment_sync','status_sync','inbox_routes_json','group_mirror','lid_mirror','snooze_sync','updated_at'], ['brand_id']),
   table('main', 'chatwoot_bridge_state',
     ['brand_id','paused_reason','paused_at','last_error','last_sync_at','bot_sender_id','updated_at'], ['brand_id']),
   table('main', 'chatwoot_mappings',
-    ['brand_id','chat_id','contact_id','conversation_id','last_status','labels_json','labels_origin','assignee_local','assignee_origin','status_origin','created_at','updated_at'], ['brand_id','chat_id']),
+    ['brand_id','chat_id','contact_id','conversation_id','inbox_id','snooze_until','last_status','labels_json','labels_origin','assignee_local','assignee_origin','status_origin','created_at','updated_at'], ['brand_id','chat_id']),
   table('main', 'chatwoot_message_map',
     ['brand_id','wa_message_id','chatwoot_message_id','chat_id','origin','created_at'], ['brand_id','wa_message_id']),
   table('main', 'chatwoot_outbox',
@@ -178,9 +178,9 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   transport_health: ['id','state_changed_at','last_inbound_at','last_receipt_at','alert_active_since','alert_episode_started_at'],
   transport_recycle_attempts: ['attempted_at'],
   call_log: ['is_video','is_group','offered_at','updated_at','accepted_at','ended_at','fallback_at'],
-  chatwoot_settings: ['enabled','account_id','inbox_id','default_agent_id','media_mirror','labels_sync','assignment_sync','status_sync','updated_at'],
+  chatwoot_settings: ['enabled','account_id','inbox_id','default_agent_id','media_mirror','labels_sync','assignment_sync','status_sync','group_mirror','lid_mirror','snooze_sync','updated_at'],
   chatwoot_bridge_state: ['paused_at','last_sync_at','bot_sender_id','updated_at'],
-  chatwoot_mappings: ['contact_id','conversation_id','created_at','updated_at'],
+  chatwoot_mappings: ['contact_id','conversation_id','inbox_id','snooze_until','created_at','updated_at'],
   chatwoot_message_map: ['chatwoot_message_id','created_at'],
   chatwoot_outbox: ['attempt_count','next_attempt_at','claim_until','enqueued_at','delivered_at','updated_at'],
   chatwoot_inbound: ['conversation_id','chatwoot_message_id','received_at','processed_at'],
@@ -215,6 +215,8 @@ const CHATWOOT_DEPTH_DEFAULTS: Readonly<Record<string, Readonly<Partial<Record<s
   chatwoot_settings: {
     default_agent_id: '0', agent_map_json: "'{}'",
     media_mirror: '1', labels_sync: '1', assignment_sync: '1', status_sync: '1',
+    // #504 final: a pre-final source lacks the routing/toggle columns.
+    inbox_routes_json: "'[]'", group_mirror: '0', lid_mirror: '1', snooze_sync: '1',
   },
 };
 function sourceColumns(db: Database, tableName: string): Set<string> {

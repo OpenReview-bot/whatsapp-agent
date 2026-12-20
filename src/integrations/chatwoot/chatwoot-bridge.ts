@@ -7,8 +7,12 @@ import type { DnsLookup, GuardedSender } from '../../security/ssrf-guard';
 import { hashChatId, logEvent } from '../../observability/safe-log';
 import { ChatwootClient, MAX_ATTACHMENT_BYTES, type ChatwootResult } from './chatwoot-client';
 import type { ChatwootDelivery, ChatwootHealth, ChatwootMapping, ChatwootStore, ChatwootSyncCounts } from './chatwoot-store';
-import { normalizeLabelSet, parseChatwootWebhook, type ChatwootAttachment, type ChatwootSettings, type ChatwootWebhookEvent } from './chatwoot-types';
-import { decodeImageBase64, fetchGuardedImage } from '../../agent/media-bounds';
+import {
+  chatwootChatKind, chatwootKindEnabled, normalizeLabelSet, parseChatwootWebhook, resolveChatwootInbox,
+  type ChatwootAttachment, type ChatwootSettings, type ChatwootWebhookEvent,
+} from './chatwoot-types';
+import { decodeImageBase64, decodeStickerBase64, fetchGuardedImage } from '../../agent/media-bounds';
+import type { MediaDescriptor } from '../../media/media-store';
 
 /**
  * #504 Chatwoot bridge, slice 1: outbound mirror + human reply-back.
@@ -27,7 +31,6 @@ import { decodeImageBase64, fetchGuardedImage } from '../../agent/media-bounds';
  * apply — after which the chat stands down to human mode (#415).
  */
 
-const DIRECT_CHAT = /^\d{5,20}@s\.whatsapp\.net$/;
 const MAX_WEBHOOK_BODY_BYTES = 262_144;
 const SIGNATURE_FRESHNESS_SECONDS = 300;
 const SENT_STATES = new Set(['accepted', 'delivered', 'read']);
@@ -52,6 +55,13 @@ export interface ChatwootBridgeDeps {
   setConversationStatus?: (chatId: string, status: 'open' | 'pending' | 'resolved', actor: 'helpdesk') => { ok: boolean; changed?: boolean; reason?: string };
   /** #504 depth: outbound image fetch for URL-carried sends (default: guarded fetch + sniff). */
   fetchOutboundImage?: (mediaUrl: string) => Promise<{ bytes: Buffer; mimetype: string }>;
+  /**
+   * #504 final: admit downloaded Chatwoot attachment bytes into the
+   * allowlisted media store (#584) so document/voice/video reply-back
+   * rides the same ledger guards as every media send. Throws a typed
+   * refusal ({ code }) for unsupported content.
+   */
+  admitReplyMedia?: (input: { fileName: string; bytes: Uint8Array; forVoice: boolean }) => Promise<MediaDescriptor>;
 }
 
 export interface ChatwootDrainSummary {
@@ -94,13 +104,14 @@ interface MirrorAttachment {
 }
 
 type MirrorInstruction =
-  | { kind: 'message'; direction: 'incoming' | 'outgoing'; text: string; waMessageId?: string; attachment?: MirrorAttachment }
-  | { kind: 'status'; status: 'open' | 'resolved' }
+  | { kind: 'message'; direction: 'incoming' | 'outgoing'; text: string; waMessageId?: string; attachment?: MirrorAttachment; template?: boolean }
+  | { kind: 'reaction'; direction: 'incoming' | 'outgoing'; emoji: string; waMessageId?: string; targetWaMessageId?: string; senderName?: string }
+  | { kind: 'status'; status: 'open' | 'resolved' | 'pending' }
   | { kind: 'labels' }
   | { kind: 'assignment'; assignee: string | null }
   | { kind: 'ensure' };
 
-const STAGEABLE_MEDIA_KINDS = new Set(['image', 'audio', 'video', 'document']);
+const STAGEABLE_MEDIA_KINDS = new Set(['image', 'audio', 'video', 'document', 'voice', 'sticker']);
 
 function str(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
@@ -120,6 +131,38 @@ function stableKey(parts: string[]): string {
 
 function hashText(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 16);
+}
+
+/**
+ * The admission file name for a Chatwoot attachment: the reported name
+ * or the download URL's basename, reduced to one safe segment. Content
+ * sniffing decides the real type; the name only disambiguates
+ * containers (zip-family documents, m4a audio).
+ */
+function attachmentFileName(attachment: ChatwootAttachment, mediaKind: string): string {
+  const fromUrl = (() => {
+    try {
+      const path = new URL(attachment.dataUrl ?? '').pathname;
+      return decodeURIComponent(path.split('/').at(-1) ?? '');
+    } catch {
+      return '';
+    }
+  })();
+  const raw = attachment.fileName ?? fromUrl;
+  const safe = raw.replace(/[^\w.\- ]/g, '_').replace(/^\.+/, '').slice(0, 120);
+  if (safe && safe.includes('.')) return safe;
+  const fallback = mediaKind === 'audio' ? 'voice-note.ogg' : mediaKind === 'video' ? 'video.mp4' : 'attachment.bin';
+  return safe ? `${safe}${fallback.slice(fallback.lastIndexOf('.'))}` : fallback;
+}
+
+/** The inbox a chat's conversation belongs to: recorded custody wins. */
+function mappingInbox(
+  mapping: ChatwootMapping | undefined,
+  settings: ChatwootSettings,
+  chatId: string,
+  tags: readonly string[],
+): number {
+  return mapping?.inboxId ?? resolveChatwootInbox(settings, { chatId, tags });
 }
 
 export class ChatwootBridge {
@@ -176,9 +219,30 @@ export class ChatwootBridge {
     input: { chatId: string; waMessageId: string; kind: string; mimeType: string; fileName: string; bytes: Uint8Array },
     now = Date.now(),
   ): boolean {
+    return this.stageMediaBytes(input, now);
+  }
+
+  /**
+   * #504 final: stage the exact bytes of an accepted outbound send
+   * (SendIntentService stageSentMedia hook) so the mirror uploads the
+   * real voice note / document / video / sticker instead of a
+   * placeholder. Same gates as inbound staging.
+   */
+  stageOutboundMedia(
+    input: { chatId: string; waMessageId: string; kind: string; mimeType: string; fileName: string; bytes: Uint8Array },
+    now = Date.now(),
+  ): boolean {
+    return this.stageMediaBytes(input, now);
+  }
+
+  private stageMediaBytes(
+    input: { chatId: string; waMessageId: string; kind: string; mimeType: string; fileName: string; bytes: Uint8Array },
+    now: number,
+  ): boolean {
     const settings = this.settings();
     if (!settings.enabled || !settings.mediaMirror || !this.settingsComplete(settings)) return false;
-    if (!DIRECT_CHAT.test(input.chatId) || !STAGEABLE_MEDIA_KINDS.has(input.kind)) return false;
+    const chatKind = chatwootChatKind(input.chatId);
+    if (!chatKind || !chatwootKindEnabled(settings, chatKind) || !STAGEABLE_MEDIA_KINDS.has(input.kind)) return false;
     if (input.bytes.byteLength === 0 || input.bytes.byteLength > MAX_ATTACHMENT_BYTES) return false;
     return this.deps.store.stageMedia(input, now);
   }
@@ -197,7 +261,9 @@ export class ChatwootBridge {
     if (!settings.enabled || !this.settingsComplete(settings)) return;
     const data = envelope.data;
     const chatId = str(data.chatId) ?? envelope.chatId;
-    if (!chatId || !DIRECT_CHAT.test(chatId)) return;
+    if (!chatId) return;
+    const chatKind = chatwootChatKind(chatId);
+    if (!chatKind || !chatwootKindEnabled(settings, chatKind)) return;
     const store = this.deps.store;
 
     switch (envelope.event) {
@@ -205,7 +271,14 @@ export class ChatwootBridge {
         const messageId = str(data.messageId);
         const text = str(data.text);
         const messageType = str(data.messageType) ?? 'text';
-        const content = text ?? `[${messageType} message received on WhatsApp]`;
+        let content = text ?? `[${messageType} message received on WhatsApp]`;
+        // #504 final: group transcripts attribute each message to its
+        // sender — Chatwoot conversations have one contact, so the
+        // participant rides in the content.
+        if (chatKind === 'group') {
+          const senderName = str(data.senderName) ?? str(data.senderId)?.replace(/@.*$/, '') ?? 'Participant';
+          content = `[${senderName.slice(0, 80)}] ${content}`;
+        }
         const key = stableKey(['message.received', chatId, messageId ?? hashText(`${envelope.occurredAt}:${content}`)]);
         const mediaKind = str(data.mediaKind);
         const attachment: MirrorAttachment | undefined = settings.mediaMirror && mediaKind && STAGEABLE_MEDIA_KINDS.has(mediaKind)
@@ -221,6 +294,21 @@ export class ChatwootBridge {
         }, now);
         return;
       }
+      case 'message.reaction': {
+        const emoji = str(data.reactionEmoji);
+        if (!emoji) return;
+        const targetWaMessageId = str(data.messageId);
+        store.enqueueOutbox({
+          idempotencyKey: stableKey(['message.reaction', chatId, targetWaMessageId ?? '', emoji, envelope.occurredAt]),
+          event: envelope.event, chatId,
+          payload: {
+            kind: 'reaction', direction: 'incoming', emoji,
+            ...(targetWaMessageId ? { targetWaMessageId } : {}),
+            ...(str(data.senderName) ? { senderName: str(data.senderName) } : {}),
+          } satisfies MirrorInstruction,
+        }, now);
+        return;
+      }
       case 'message.sent': {
         const sourceId = str(data.sourceId);
         // Loop prevention at the source: sends that originated in
@@ -228,11 +316,32 @@ export class ChatwootBridge {
         if (sourceId?.startsWith('chatwoot:')) return;
         const messageId = str(data.messageId);
         if (messageId && store.findByWaMessageId(messageId)) return;
-        const text = str(data.text) ?? '[attachment sent on WhatsApp]';
+        const actionKind = str(data.actionKind);
+        if (actionKind === 'reaction') {
+          const emoji = str(data.reactionEmoji) ?? str(data.text);
+          if (!emoji) return;
+          store.enqueueOutbox({
+            idempotencyKey: stableKey(['message.sent.reaction', chatId, messageId ?? hashText(`${sourceId ?? ''}:${envelope.occurredAt}:${emoji}`)]),
+            event: envelope.event, chatId,
+            payload: {
+              kind: 'reaction', direction: 'outgoing', emoji,
+              ...(messageId ? { waMessageId: messageId } : {}),
+              ...(str(data.reactionTargetMessageId) ? { targetWaMessageId: str(data.reactionTargetMessageId) } : {}),
+            } satisfies MirrorInstruction,
+          }, now);
+          return;
+        }
+        const mediaKind = str(data.mediaKind);
+        const text = str(data.text) ?? `[${mediaKind ?? 'attachment'} sent on WhatsApp]`;
         const key = stableKey(['message.sent', chatId, messageId ?? hashText(`${sourceId ?? ''}:${envelope.occurredAt}:${text}`)]);
         const mediaUrl = str(data.mediaUrl);
-        const attachment: MirrorAttachment | undefined = settings.mediaMirror && str(data.actionKind) === 'image' && mediaUrl
-          ? { mediaKind: 'image', mediaUrl }
+        // #504 final: every media send mirrors its staged bytes; the URL
+        // fetch remains only as the fallback for unstaged image sends.
+        const attachment: MirrorAttachment | undefined = settings.mediaMirror && mediaKind && STAGEABLE_MEDIA_KINDS.has(mediaKind)
+          ? {
+            mediaKind, mimeType: str(data.mimetype), fileName: str(data.mediaFileName),
+            ...(mediaKind === 'image' && mediaUrl ? { mediaUrl } : {}),
+          }
           : undefined;
         store.enqueueOutbox({
           idempotencyKey: key, event: envelope.event, chatId,
@@ -240,6 +349,7 @@ export class ChatwootBridge {
             kind: 'message', direction: 'outgoing', text,
             ...(messageId ? { waMessageId: messageId } : {}),
             ...(attachment ? { attachment } : {}),
+            ...(actionKind === 'template' ? { template: true } : {}),
           } satisfies MirrorInstruction,
         }, now);
         return;
@@ -271,7 +381,9 @@ export class ChatwootBridge {
       }
       case 'conversation.status_changed':
       case 'conversation.reopened': {
-        const status = str(data.status) === 'resolved' ? 'resolved' : 'open';
+        if (!settings.statusSync) return;
+        const reported = str(data.status);
+        const status = reported === 'resolved' ? 'resolved' : reported === 'pending' ? 'pending' : 'open';
         store.enqueueOutbox({
           idempotencyKey: stableKey([envelope.event, chatId, status, envelope.occurredAt]), event: envelope.event, chatId,
           payload: { kind: 'status', status } satisfies MirrorInstruction,
@@ -292,17 +404,28 @@ export class ChatwootBridge {
     now: number,
   ): Promise<{ ok: true; mapping: ChatwootMapping } | { ok: false; result: Extract<ChatwootResult<unknown>, { ok: false }> }> {
     const store = this.deps.store;
+    const chatKind = chatwootChatKind(chatId) ?? 'direct';
+    // #504 final: the routed inbox is decided once, at conversation
+    // creation; an existing mapping's inbox is authoritative forever
+    // (Chatwoot cannot move conversations between inboxes).
+    const routedInbox = mappingInbox(store.getMapping(chatId), settings, chatId, this.deps.getContactTags?.(chatId) ?? []);
     let mapping = store.getMapping(chatId);
     if (!mapping?.contactId) {
       const digits = digitsOf(chatId);
-      const search = await client.searchContacts(digits);
+      const search = await client.searchContacts(chatKind === 'direct' ? digits : chatId);
       if (!search.ok) return { ok: false, result: search };
-      const found = search.data.find((c) => c.identifier === chatId || (c.phoneNumber ?? '').replace(/\D/g, '') === digits);
+      const found = search.data.find((c) => c.identifier === chatId
+        || (chatKind === 'direct' && (c.phoneNumber ?? '').replace(/\D/g, '') === digits));
       if (found) {
         mapping = store.upsertMapping(chatId, { contactId: found.id }, now);
       } else {
-        const name = this.deps.contactName(chatId)?.trim() || `+${digits}`;
-        const created = await client.createContact({ name, phoneNumber: `+${digits}`, identifier: chatId, inboxId: settings.inboxId });
+        const name = this.deps.contactName(chatId)?.trim()
+          || (chatKind === 'direct' ? `+${digits}` : chatKind === 'group' ? 'WhatsApp group' : 'Hidden-number contact');
+        const created = await client.createContact({
+          name,
+          ...(chatKind === 'direct' ? { phoneNumber: `+${digits}` } : {}),
+          identifier: chatId, inboxId: routedInbox,
+        });
         if (!created.ok) return { ok: false, result: created };
         mapping = store.upsertMapping(chatId, { contactId: created.data.id }, now);
       }
@@ -314,11 +437,18 @@ export class ChatwootBridge {
       if (!existing.ok) return { ok: false, result: existing };
       const found = existing.data.find((c) => c.sourceId === chatId);
       if (found) {
-        mapping = store.upsertMapping(chatId, { conversationId: found.id, lastStatus: found.status === 'resolved' ? 'resolved' : 'open' }, now);
+        mapping = store.upsertMapping(chatId, {
+          conversationId: found.id,
+          inboxId: found.inboxId ?? routedInbox,
+          lastStatus: found.status === 'resolved' ? 'resolved' : found.status === 'pending' ? 'pending' : 'open',
+        }, now);
       } else {
-        const created = await client.createConversation({ inboxId: settings.inboxId, contactId, sourceId: chatId });
+        const created = await client.createConversation({ inboxId: routedInbox, contactId, sourceId: chatId });
         if (!created.ok) return { ok: false, result: created };
-        mapping = store.upsertMapping(chatId, { conversationId: created.data.id, lastStatus: 'open' }, now);
+        mapping = store.upsertMapping(chatId, { conversationId: created.data.id, inboxId: routedInbox, lastStatus: 'open' }, now);
+        if (routedInbox !== settings.inboxId) {
+          store.recordAudit({ chatId, kind: 'route', origin: 'whatsapp', detail: `inbox:${routedInbox}` }, now);
+        }
       }
     }
     return { ok: true, mapping };
@@ -382,7 +512,7 @@ export class ChatwootBridge {
     const payload = delivery.payload;
     const kind = payload.kind;
 
-    if (kind === 'message') {
+    if (kind === 'message' || kind === 'reaction') {
       const waMessageId = str(payload.waMessageId);
       // Delivery-time dedupe: covers the reply-back race where the
       // mapping lands between enqueue and drain.
@@ -408,7 +538,7 @@ export class ChatwootBridge {
     }
 
     if (kind === 'status') {
-      const status = payload.status === 'resolved' ? 'resolved' : 'open';
+      const status = payload.status === 'resolved' ? 'resolved' : payload.status === 'pending' ? 'pending' : 'open';
       // Loop prevention: an inbound apply already recorded this status.
       if (mapping.lastStatus === status) {
         store.settleDelivered(delivery.id, token, now);
@@ -416,7 +546,10 @@ export class ChatwootBridge {
       }
       const toggled = await client.toggleStatus(conversationId, status);
       if (!toggled.ok) return this.settleFailure(delivery, toggled, now, random);
-      store.upsertMapping(delivery.chatId, { lastStatus: status, statusOrigin: 'whatsapp' }, now);
+      store.upsertMapping(delivery.chatId, {
+        lastStatus: status, statusOrigin: 'whatsapp',
+        ...(status !== 'pending' ? { snoozeUntil: null } : {}),
+      }, now);
       store.recordAudit({ chatId: delivery.chatId, kind: 'status', origin: 'whatsapp', detail: `applied:${status}` }, now);
       store.settleDelivered(delivery.id, token, now);
       store.markSynced(now);
@@ -471,6 +604,31 @@ export class ChatwootBridge {
       return 'delivered';
     }
 
+    if (kind === 'reaction') {
+      // #504 final: Chatwoot has no reaction API, so a reaction mirrors
+      // as a private note naming the emoji and the reacted-to message —
+      // visible to agents, never sent to the customer.
+      const emoji = str(payload.emoji) ?? '';
+      const targetWaMessageId = str(payload.targetWaMessageId);
+      const targetMapping = targetWaMessageId ? store.findByWaMessageId(targetWaMessageId) : undefined;
+      const targetRef = targetMapping ? ` (mirrored message #${targetMapping.chatwootMessageId})` : '';
+      const actor = payload.direction === 'outgoing'
+        ? 'You reacted'
+        : `${(str(payload.senderName) ?? 'Customer').slice(0, 80)} reacted`;
+      const created = await client.createMessage(conversationId, {
+        content: `WhatsApp bridge: ${actor} ${emoji} to an earlier message${targetRef}.`,
+        messageType: 'outgoing',
+        isPrivate: true,
+      });
+      if (!created.ok) return this.settleFailure(delivery, created, now, random);
+      const reactionWaId = str(payload.waMessageId);
+      if (reactionWaId) store.recordMessageMapping(reactionWaId, created.data.id, delivery.chatId, 'mirror', now);
+      store.recordAudit({ chatId: delivery.chatId, kind: 'reaction', origin: 'whatsapp', detail: 'mirrored:reaction' }, now);
+      store.settleDelivered(delivery.id, token, now);
+      store.markSynced(now);
+      return 'delivered';
+    }
+
     if (kind !== 'message') {
       return this.settleFailure(delivery, { ok: false, error: `Unknown mirror instruction: ${String(kind)}`, failureClass: 'permanent' }, now, random);
     }
@@ -479,10 +637,12 @@ export class ChatwootBridge {
     const text = str(payload.text) ?? '';
     const waMessageId = str(payload.waMessageId);
 
-    if (direction === 'incoming' && mapping.lastStatus === 'resolved') {
+    if (direction === 'incoming' && (mapping.lastStatus === 'resolved' || mapping.snoozeUntil !== undefined)) {
+      // A customer message reopens a resolved or snoozed conversation;
+      // the snooze ends with the activity that broke it.
       const reopened = await client.toggleStatus(conversationId, 'open');
       if (!reopened.ok) return this.settleFailure(delivery, reopened, now, random);
-      mapping = store.upsertMapping(delivery.chatId, { lastStatus: 'open', statusOrigin: 'whatsapp' }, now);
+      mapping = store.upsertMapping(delivery.chatId, { lastStatus: 'open', statusOrigin: 'whatsapp', snoozeUntil: null }, now);
     }
 
     // #504 depth: resolve attachment bytes. Inbound media comes from the
@@ -496,18 +656,23 @@ export class ChatwootBridge {
     let content = text;
     if (attachment && settings.mediaMirror) {
       const mediaKind = str(attachment.mediaKind) ?? 'other';
-      if (direction === 'incoming' && waMessageId) {
+      // #504 final: staged bytes serve both directions — inbound media
+      // captured at parse time and outbound media staged at send
+      // acceptance. The guarded URL fetch remains only as the fallback
+      // for image sends that were never staged.
+      if (waMessageId) {
         const staged = store.getStagedMedia(waMessageId);
         if (staged) {
           upload = { bytes: staged.bytes, fileName: staged.fileName, mimeType: staged.mimeType };
           stagedId = staged.id;
         }
-      } else if (direction === 'outgoing') {
+      }
+      if (!upload && direction === 'outgoing') {
         const mediaUrl = str(attachment.mediaUrl);
         if (mediaUrl) {
           try {
             const fetched = await (this.deps.fetchOutboundImage ?? fetchGuardedImage)(mediaUrl);
-            upload = { bytes: fetched.bytes, fileName: 'image', mimeType: fetched.mimetype };
+            upload = { bytes: fetched.bytes, fileName: str(attachment.fileName) ?? 'image', mimeType: fetched.mimetype };
           } catch {
             upload = undefined;
           }
@@ -557,6 +722,9 @@ export class ChatwootBridge {
     } else if (upload) {
       store.recordAudit({ chatId: delivery.chatId, kind: 'media', origin: 'whatsapp', detail: 'mirrored:image' }, now);
     }
+    if (payload.template === true) {
+      store.recordAudit({ chatId: delivery.chatId, kind: 'template', origin: 'whatsapp', detail: 'mirrored:template' }, now);
+    }
     store.settleDelivered(delivery.id, token, now);
     store.markSynced(now);
     return 'delivered';
@@ -575,6 +743,7 @@ export class ChatwootBridge {
     summary.expired = this.deps.store.expireStale(now);
     this.deps.store.pruneInbound(now);
     this.deps.store.expireStagedMedia(now);
+    await this.sweepSnoozes(client, settings, now);
     const limit = Math.min(Math.max(1, opts.limit ?? 20), 100);
     for (let i = 0; i < limit && (opts.shouldContinue?.() ?? true); i += 1) {
       const delivery = this.deps.store.claimDue(now);
@@ -589,6 +758,35 @@ export class ChatwootBridge {
     return summary;
   }
 
+  /**
+   * #504 final: snooze expiry reconciliation. Chatwoot unsnoozes on its
+   * own schedule and normally reports it; this sweep covers the missed
+   * webhook — the local conversation reopens as the helpdesk actor, the
+   * Chatwoot side is toggled open best-effort, and the outcome is
+   * audited either way so a divergence never hides.
+   */
+  private async sweepSnoozes(client: ChatwootClient, settings: ChatwootSettings, now: number): Promise<void> {
+    if (!settings.snoozeSync || !settings.statusSync || !this.deps.setConversationStatus) return;
+    const store = this.deps.store;
+    for (const mapping of store.listDueSnoozes(now)) {
+      const result = this.deps.setConversationStatus(mapping.chatId, 'open', 'helpdesk');
+      if (result.ok) {
+        if (mapping.conversationId !== undefined) {
+          const toggled = await client.toggleStatus(mapping.conversationId, 'open');
+          if (!toggled.ok) {
+            store.recordAudit({ chatId: mapping.chatId, kind: 'snooze', origin: 'chatwoot', detail: 'snooze_toggle_failed' }, now);
+          }
+        }
+        store.upsertMapping(mapping.chatId, { lastStatus: 'open', statusOrigin: 'chatwoot', snoozeUntil: null }, now);
+        store.recordAudit({ chatId: mapping.chatId, kind: 'snooze', origin: 'chatwoot', detail: 'snooze_expired' }, now);
+        store.markSynced(now);
+      } else {
+        store.upsertMapping(mapping.chatId, { snoozeUntil: null }, now);
+        store.recordAudit({ chatId: mapping.chatId, kind: 'snooze', origin: 'chatwoot', detail: `snooze_reopen_rejected:${result.reason ?? 'unknown'}` }, now);
+      }
+    }
+  }
+
   /** Doctor-style connection probe; a success clears an auth pause. */
   async testConnection(now = Date.now()): Promise<{ ok: boolean; error?: string; inboxes?: { id: number; name?: string }[] }> {
     const settings = this.settings();
@@ -600,8 +798,10 @@ export class ChatwootBridge {
       else this.deps.store.recordError(result.error, now);
       return { ok: false, error: result.error };
     }
-    if (!result.data.some((inbox) => inbox.id === settings.inboxId)) {
-      const error = `Inbox ${settings.inboxId} was not found in Chatwoot account ${settings.accountId}`;
+    const requiredInboxes = [settings.inboxId, ...settings.inboxRoutes.map((route) => route.inboxId)];
+    const missing = requiredInboxes.find((inboxId) => !result.data.some((inbox) => inbox.id === inboxId));
+    if (missing !== undefined) {
+      const error = `Inbox ${missing} was not found in Chatwoot account ${settings.accountId}`;
       this.deps.store.recordError(error, now);
       return { ok: false, error, inboxes: result.data };
     }
@@ -669,7 +869,11 @@ export class ChatwootBridge {
     const settings = this.settings();
     if (!settings.enabled) return ignore('bridge_disabled');
     if (event.accountId !== undefined && event.accountId !== settings.accountId) return ignore('account_mismatch');
-    if (event.inboxId !== undefined && event.inboxId !== settings.inboxId) return ignore('inbox_mismatch');
+    // #504 final: any configured inbox (default or routed) may deliver;
+    // the mapping-level check below still binds a conversation to the
+    // inbox it was created in.
+    const configuredInboxes = new Set([settings.inboxId, ...settings.inboxRoutes.map((route) => route.inboxId)]);
+    if (event.inboxId !== undefined && !configuredInboxes.has(event.inboxId)) return ignore('inbox_mismatch');
     if (event.event === 'conversation_updated') {
       return this.handleConversationUpdated(event, settings, record.id, now);
     }
@@ -687,6 +891,9 @@ export class ChatwootBridge {
 
     const mapping = this.deps.store.getMappingByConversation(event.conversationId);
     if (!mapping) return ignore('unmapped_conversation');
+    if (mapping.inboxId !== undefined && event.inboxId !== undefined && mapping.inboxId !== event.inboxId) {
+      return ignore('inbox_mismatch');
+    }
 
     const content = event.content?.trim() ?? '';
     const attachments = settings.mediaMirror ? event.attachments.slice(0, 4) : [];
@@ -698,26 +905,29 @@ export class ChatwootBridge {
       return { status: 503, outcome: 'failed', detail: 'delivery_unavailable' };
     }
 
-    // #504 depth: attachment reply-back. Images download under guard and
-    // send as bytes-carrying image intents (the ledger validates and
-    // sniffs them again); kinds with no WhatsApp send surface on main
-    // (document/voice/video — #584's surfaces) never fake delivery: the
-    // text still goes, the agent gets a private note, and the audit
-    // names the gap.
+    // #504 final: attachment reply-back composes the #584 send surfaces.
+    // Images and stickers send as bytes-carrying intents; documents,
+    // voice notes, and videos admit through the allowlisted media store
+    // and dispatch through the same ledger guards. Kinds with no send
+    // surface in this stack (location — #621 owns location sends) never
+    // fake delivery: the text still goes, the agent gets a private
+    // note, and the audit names the gap.
     const client = this.client(settings);
     const sentWaIds: string[] = [];
     const unsupportedKinds: string[] = [];
+    const blockedKinds: string[] = [];
     let attachmentBlocked = false;
     let captionUsed = false;
     for (const [index, attachment] of attachments.entries()) {
       const outcome = await this.deliverAttachment(delivery, client, mapping, event, attachment, index, content, captionUsed, now);
       if (outcome.kind === 'sent') {
         sentWaIds.push(outcome.waMessageId);
-        captionUsed = true;
+        if (outcome.consumesCaption) captionUsed = true;
       } else if (outcome.kind === 'unsupported') {
         unsupportedKinds.push(outcome.mediaKind);
       } else if (outcome.kind === 'blocked') {
         attachmentBlocked = true;
+        blockedKinds.push(outcome.mediaKind);
       } else {
         const detail = `attachment_send_failed:${outcome.detail}`;
         this.deps.store.settleInbound(record.id, 'failed', detail, now);
@@ -725,9 +935,10 @@ export class ChatwootBridge {
       }
     }
 
-    if (unsupportedKinds.length > 0 && client) {
+    const undeliveredKinds = [...new Set([...unsupportedKinds, ...blockedKinds])];
+    if (undeliveredKinds.length > 0 && client) {
       const note = await client.createMessage(event.conversationId, {
-        content: `WhatsApp bridge: an attachment (${[...new Set(unsupportedKinds)].join(', ')}) could not be delivered to WhatsApp — this bridge sends text and images; document/voice/video sends are tracked in #504/#584. The text part of the message was delivered.`,
+        content: `WhatsApp bridge: an attachment (${undeliveredKinds.join(', ')}) could not be delivered to WhatsApp — location sends are tracked in #621/#622, and refused or oversized files are audited in the bridge sync log. The text part of the message was delivered.`,
         messageType: 'outgoing',
         isPrivate: true,
       });
@@ -781,10 +992,14 @@ export class ChatwootBridge {
   }
 
   /**
-   * #504 depth: one Chatwoot attachment toward WhatsApp. Only images have
-   * a send surface on main; the bytes are downloaded under the SSRF guard
-   * (webhook URLs are untrusted), sniffed, and sent as a bytes-carrying
-   * image intent so the ledger re-validates them at dispatch.
+   * #504 final: one Chatwoot attachment toward WhatsApp, composing the
+   * #584 send surfaces. Bytes download under the SSRF guard (webhook
+   * URLs are untrusted) and are sniffed by content, never by the
+   * declared file_type alone: images/stickers send as bytes-carrying
+   * intents; documents, voice notes, and videos admit through the
+   * allowlisted media store so the ledger re-proves them at dispatch.
+   * Voice notes carry no caption on WhatsApp, so a voice attachment
+   * never consumes the message text.
    */
   private async deliverAttachment(
     delivery: SendIntentService,
@@ -797,56 +1012,93 @@ export class ChatwootBridge {
     captionUsed: boolean,
     now: number,
   ): Promise<
-    | { kind: 'sent'; waMessageId: string }
+    | { kind: 'sent'; waMessageId: string; consumesCaption: boolean }
     | { kind: 'unsupported'; mediaKind: string }
-    | { kind: 'blocked' }
+    | { kind: 'blocked'; mediaKind: string }
     | { kind: 'failed'; detail: string }
   > {
     const store = this.deps.store;
     const mediaKind = attachment.fileType ?? 'file';
-    if (mediaKind !== 'image') {
-      store.recordAudit({ chatId: mapping.chatId, kind: 'media', origin: 'chatwoot', detail: `unsupported:${mediaKind}` }, now);
+    const sourceId = `chatwoot:${event.conversationId}:${event.messageId}:att${index}`;
+    const audit = (detail: string) => store.recordAudit({ chatId: mapping.chatId, kind: 'media', origin: 'chatwoot', detail }, now);
+    const blocked = (detail: string): { kind: 'blocked'; mediaKind: string } => {
+      audit(`blocked:${detail}`);
+      return { kind: 'blocked', mediaKind };
+    };
+
+    if (!['image', 'audio', 'video', 'file'].includes(mediaKind)) {
+      audit(`unsupported:${mediaKind}`);
       return { kind: 'unsupported', mediaKind };
     }
-    if (!client || !attachment.dataUrl) {
-      store.recordAudit({ chatId: mapping.chatId, kind: 'media', origin: 'chatwoot', detail: 'blocked:no_download_url' }, now);
-      return { kind: 'blocked' };
-    }
-    if (attachment.fileSize !== undefined && attachment.fileSize > MAX_ATTACHMENT_BYTES) {
-      store.recordAudit({ chatId: mapping.chatId, kind: 'media', origin: 'chatwoot', detail: 'blocked:oversized' }, now);
-      return { kind: 'blocked' };
-    }
+    if (!client || !attachment.dataUrl) return blocked('no_download_url');
+    if (attachment.fileSize !== undefined && attachment.fileSize > MAX_ATTACHMENT_BYTES) return blocked('oversized');
     const downloaded = await client.downloadAttachment(attachment.dataUrl);
     if (!downloaded.ok) {
-      const blocked = downloaded.failureClass === 'permanent';
-      store.recordAudit({ chatId: mapping.chatId, kind: 'media', origin: 'chatwoot', detail: blocked ? 'blocked:download_refused' : 'failed:download' }, now);
-      return blocked ? { kind: 'blocked' } : { kind: 'failed', detail: 'download' };
+      if (downloaded.failureClass === 'permanent') return blocked('download_refused');
+      audit('failed:download');
+      return { kind: 'failed', detail: 'download' };
     }
-    const imageBase64 = downloaded.data.bytes.toString('base64');
-    if (!decodeImageBase64(imageBase64)) {
-      store.recordAudit({ chatId: mapping.chatId, kind: 'media', origin: 'chatwoot', detail: 'blocked:not_an_image' }, now);
-      return { kind: 'blocked' };
-    }
-    let result;
+    const bytes = downloaded.data.bytes;
+    const sendCaption = captionUsed ? '' : caption.slice(0, 1024);
+
+    const settle = (result: { intent: { state: string; nativeMessageId?: string }; message?: { id: string } }, kind: string, consumesCaption: boolean) => {
+      if (!SENT_STATES.has(result.intent.state)) return { kind: 'failed' as const, detail: `send_not_accepted:${result.intent.state}` };
+      const waMessageId = result.intent.nativeMessageId ?? result.message?.id;
+      if (!waMessageId) return { kind: 'failed' as const, detail: 'missing_message_id' };
+      audit(`mirrored:${kind}`);
+      return { kind: 'sent' as const, waMessageId, consumesCaption };
+    };
+
     try {
-      result = await delivery.sendImage({
-        sourceKind: 'ui',
-        sourceId: `chatwoot:${event.conversationId}:${event.messageId}:att${index}`,
-        sourceRevision: 1,
-        actionKind: 'image',
-        chatId: mapping.chatId,
-        text: captionUsed ? '' : caption.slice(0, 1024),
-        imageBase64,
-        policyRevision: 1,
+      if (mediaKind === 'image') {
+        const base64 = bytes.toString('base64');
+        // A sticker-shaped WebP sends as a sticker; a transport without
+        // a sticker adapter refuses before any intent exists, and the
+        // same bytes then deliver as an image instead of failing.
+        if (decodeStickerBase64(base64)) {
+          try {
+            const sticker = await delivery.sendSticker({
+              sourceKind: 'ui', sourceId, sourceRevision: 1, actionKind: 'sticker',
+              chatId: mapping.chatId, text: '[Sticker]', stickerBase64: base64, policyRevision: 1,
+            });
+            return settle(sticker, 'sticker', true);
+          } catch {
+            // fall through to the image path
+          }
+        }
+        if (!decodeImageBase64(base64)) return blocked('not_an_image');
+        const image = await delivery.sendImage({
+          sourceKind: 'ui', sourceId, sourceRevision: 1, actionKind: 'image',
+          chatId: mapping.chatId, text: sendCaption, imageBase64: base64, policyRevision: 1,
+        });
+        return settle(image, 'image', true);
+      }
+
+      // document / voice / video: admission through the media store.
+      if (!this.deps.admitReplyMedia) return blocked('no_media_admission');
+      const fileName = attachmentFileName(attachment, mediaKind);
+      let descriptor: MediaDescriptor;
+      try {
+        descriptor = await this.deps.admitReplyMedia({ fileName, bytes, forVoice: mediaKind === 'audio' });
+      } catch (error) {
+        const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : 'admission_failed';
+        return blocked(code);
+      }
+      if (mediaKind === 'audio') {
+        const voice = await delivery.sendVoice({
+          sourceKind: 'ui', sourceId, sourceRevision: 1, actionKind: 'voice',
+          chatId: mapping.chatId, text: '', media: descriptor, policyRevision: 1,
+        });
+        return settle(voice, 'voice', false);
+      }
+      const document = await delivery.sendDocument({
+        sourceKind: 'ui', sourceId, sourceRevision: 1, actionKind: 'document',
+        chatId: mapping.chatId, text: sendCaption, media: descriptor, policyRevision: 1,
       });
+      return settle(document, descriptor.kind, true);
     } catch (error) {
       return { kind: 'failed', detail: error instanceof Error ? error.message : 'send_error' };
     }
-    if (!SENT_STATES.has(result.intent.state)) return { kind: 'failed', detail: `send_not_accepted:${result.intent.state}` };
-    const waMessageId = result.intent.nativeMessageId ?? result.message?.id;
-    if (!waMessageId) return { kind: 'failed', detail: 'missing_message_id' };
-    store.recordAudit({ chatId: mapping.chatId, kind: 'media', origin: 'chatwoot', detail: 'mirrored:image' }, now);
-    return { kind: 'sent', waMessageId };
   }
 
   /**
@@ -871,14 +1123,20 @@ export class ChatwootBridge {
     if (event.conversationId === undefined) return ignore('missing_conversation_id');
     const mapping = store.getMappingByConversation(event.conversationId);
     if (!mapping) return ignore('unmapped_conversation');
+    if (mapping.inboxId !== undefined && event.inboxId !== undefined && mapping.inboxId !== event.inboxId) {
+      return ignore('inbox_mismatch');
+    }
     const chatId = mapping.chatId;
     const applied: string[] = [];
 
     // Status: Chatwoot snoozed parks the conversation — locally that is
-    // pending (snooze timing itself is not modeled; named exclusion).
+    // pending, and #504 final honors the snooze timing: the expiry is
+    // recorded and the drain sweep reopens the conversation when due
+    // (Chatwoot's own unsnooze webhook normally beats the sweep).
     if (settings.statusSync && event.conversationStatus !== undefined && this.deps.setConversationStatus) {
+      const snoozed = event.conversationStatus === 'snoozed';
       const target = event.conversationStatus === 'resolved' ? 'resolved'
-        : event.conversationStatus === 'pending' || event.conversationStatus === 'snoozed' ? 'pending'
+        : event.conversationStatus === 'pending' || snoozed ? 'pending'
         : event.conversationStatus === 'open' ? 'open'
         : undefined;
       if (target === undefined) {
@@ -891,7 +1149,17 @@ export class ChatwootBridge {
           if (reopened.ok) result = this.deps.setConversationStatus(chatId, 'pending', 'helpdesk');
         }
         if (result.ok) {
-          store.upsertMapping(chatId, { lastStatus: target, statusOrigin: 'chatwoot' }, now);
+          const snoozeUntil = snoozed && settings.snoozeSync ? event.snoozedUntil : undefined;
+          store.upsertMapping(chatId, {
+            lastStatus: target, statusOrigin: 'chatwoot',
+            snoozeUntil: snoozeUntil ?? null,
+          }, now);
+          if (snoozed) {
+            store.recordAudit({
+              chatId, kind: 'snooze', origin: 'chatwoot',
+              detail: snoozeUntil !== undefined ? 'snoozed' : 'snoozed_no_until',
+            }, now);
+          }
           if (result.changed) {
             store.recordAudit({ chatId, kind: 'status', origin: 'chatwoot', detail: `applied:${target}` }, now);
             applied.push(`status:${target}`);
