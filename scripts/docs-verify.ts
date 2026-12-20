@@ -53,10 +53,15 @@ const LINE_ANCHOR = /^L\d+(?:-L\d+)?$/;
 // --- slug / anchors -------------------------------------------------------
 
 export function slugifyHeading(text: string): string {
-  const plain = text
-    .replace(/<[^>]*>/g, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .toLowerCase();
+  let plain = text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
+  // Strip HTML tags to a fixpoint: a single pass can reassemble a tag from
+  // nested fragments (<<script>script>), so repeat until stable.
+  let previous: string;
+  do {
+    previous = plain;
+    plain = plain.replace(/<[^>]*>/g, '');
+  } while (plain !== previous);
+  plain = plain.toLowerCase();
   let slug = '';
   for (const char of plain) {
     if (char === ' ') slug += '-';
