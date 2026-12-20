@@ -269,6 +269,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   ceo_followup_threads_v5: team('follow-ups with team members'),
   ceo_pending_commands: team('commands from the owner to team members'),
   ceo_reply_routing: team('how team replies were routed to the owner'),
+  // #305: completion claims a team member made and how the verifier decided them.
+  ceo_completion_claims: team('completion claims by team members and their verification decisions'),
   followup_dispositions: team('why a scheduled follow-up was sent, held or dropped'),
   ceo_reminders: team('reminders the owner asked the assistant to bring up'),
   ceo_priorities: team('the owner’s priorities that the digest ranks work by'),
