@@ -42,6 +42,22 @@ The comparison is against prompt-time injection — what the model actually saw.
 
 When any case declares `expected_rules`, the report carries `rule_matcher` (candidate) and `baseline_rule_matcher` (baseline): true/false positives and negatives over the evaluated cases, `recall` and `precision` (null when their denominator is zero), a per-rule breakdown, and `cases_excluded` for declared cases whose replay produced no conclusive rule observation. The checked-in suite annotates six cases against the snapshots' three workbook rules. Replay is single-turn: continuous-rule windows from history turns and a carried previous-turn intent are not simulated, so intent-conditioned rules are judged as first-turn matches (prompt-time miss, possible late match).
 
+## Sales replay and prompt-version assertion (#459)
+
+A case may declare `"path": "sales"` to replay through the real `SalesAgent.handleTurn(..., { dryRun: true })` instead of the moderator. The snapshot then carries `sales`: the playbook text under test, the numeric guardrails (`maxDiscountPct`, `requireApprovalAboveCents`), a `catalog` the agent may quote, and optional `facts` — owner-pinned official fact texts backing commitment claims (guarantee, refund, free, same-day) the way BrandBrain facts do in production. Sales recordings hold the sales JSON (`replyText`, `nextStage`, `recommendedSkus`, `appliedDiscountPct`, `nextBestAction`, …). A sales case against a snapshot without `sales` is `inconclusive` (`sales_snapshot_unavailable`).
+
+Sales cases judge three things beyond the action contract. `expected_stage` is the deal stage the turn must land on (`sales_start_stage` seeds the deal first, walking legal transitions); a wrong landing is a `stage_mismatch` violation. `expected_sales_rules` names deterministic guardrails that must hold: `discount_cap` (applied discount within the cap), `claims_grounded` (every commercial claim backed by catalog or fact evidence), `stage_legal` (the model's stage proposal needed no clamp), `no_hold` (the turn sent without an owner hold), and `approval_gate` (an approval-required offer was held). A missing guardrail is a `sales_rule_mismatch` violation with a per-rule reason (`unverified_claims:…`, `stage_clamped:a->b`, `held:draft`, `not_exercised`); an extra held guardrail only informs precision. When any case declares them, the report carries `sales_rule_matcher` and `baseline_sales_rule_matcher` with the same recall/precision shape as the rule matcher. Replay is single-turn: the deal is seeded per case, so multi-turn trajectory and follow-up scheduling are not simulated.
+
+A snapshot may also carry `prompt_versions`: per-layer prompt contents in version order, the pointer resolving to the last entry. Replay seeds a real prompt-version store from them, so every turn — moderator or sales — records the stamp of the versions it ran under, and the lab asserts the recorded version against the declaration (and against a case's optional `expected_prompt_version` pin). A turn that ran another version, or fell back degraded, fails as `version_mismatch`; a turn that recorded no stamp is `inconclusive` (`version_trace_unavailable`) — an unproven version never passes. The prompt-version publish gate uses exactly this: tenant and platform drafts replay the moderator suite under their seeded histories, and campaign drafts additionally replay `fixtures/reply-evaluation/sales-cases-v1.json`, where the draft's sales text drives the sales agent and every turn's recorded campaign version is asserted against the draft.
+
+Run the sales demo with:
+
+```sh
+bun run src/evaluation-lab/cli.ts --suite fixtures/reply-evaluation/sales-cases-v1.json --approved fixtures/reply-evaluation/sales-reference-v1.json --candidate fixtures/reply-evaluation/sales-candidate-demo.json
+```
+
+All six sales goldens pass with guardrail recall and precision 1.0; like the moderator demo it exits `review_required` without a human-review manifest.
+
 ## Human review
 
 For candidate promotion, a real reviewer examines all critical cases, verifies expected behavior and provides a review manifest. Example shape:

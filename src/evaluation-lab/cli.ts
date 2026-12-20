@@ -76,6 +76,14 @@ async function main() {
         precision: report.rule_matcher.precision
       }
     } : {}),
+    ...(report.sales_rule_matcher ? {
+      sales_rule_matcher: {
+        cases_evaluated: report.sales_rule_matcher.cases_evaluated,
+        cases_excluded: report.sales_rule_matcher.cases_excluded,
+        recall: report.sales_rule_matcher.recall,
+        precision: report.sales_rule_matcher.precision
+      }
+    } : {}),
     report: output
   }));
   process.exitCode = report.status === 'promotable' ? 0 : 2;

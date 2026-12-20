@@ -483,7 +483,9 @@ export class ModeratorAgent {
           intent: 'blocked_boundary',
           reasoning: 'Contact blocked due to dignity/boundary violation',
           confidence: 1,
-          simulatedDelayMs: 0
+          simulatedDelayMs: 0,
+          // #459: every turn records the prompt versions it ran under, early exits included.
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {})
         },
         shouldSendImmediately: false
       };
@@ -497,7 +499,8 @@ export class ModeratorAgent {
           replyText: dignityResult.boundaryMessage,
           reasoning: `Dignity boundary warning triggered (${dignityResult.violationType ?? 'boundary'})`,
           confidence: 1,
-          simulatedDelayMs: 1200
+          simulatedDelayMs: 1200,
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {})
         },
         shouldSendImmediately: true
       };
@@ -516,7 +519,8 @@ export class ModeratorAgent {
           intent: 'identity_question_handoff',
           reasoning: 'The contact asked whether they are talking to a bot; the owner hands these chats to a person',
           confidence: 1,
-          simulatedDelayMs: 0
+          simulatedDelayMs: 0,
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {})
         },
         shouldSendImmediately: false
       };
@@ -554,6 +558,7 @@ export class ModeratorAgent {
           reasoning: injectionAssessment.reason ?? 'Prompt injection or manipulation attempt detected',
           confidence: 1,
           simulatedDelayMs: 0,
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {}),
           securityAlert: {
             detected: true,
             severity: injectionAssessment.severity === 'high' ? 'high' : 'medium',
@@ -585,6 +590,7 @@ export class ModeratorAgent {
           reasoning: 'Jev manipulation signal (deciding) flagged a manipulation attempt the deterministic guard did not match',
           confidence: manipulationSignal.jevConfidence ?? 1,
           simulatedDelayMs: 0,
+          ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {}),
           securityAlert: {
             detected: true,
             severity: 'medium',

@@ -1,0 +1,158 @@
+{
+  "model_id": "recorded-synthetic-sales-v1",
+  "policy": {
+    "defaultAction": "human",
+    "minConfidence": 0.8,
+    "rules": [
+      {
+        "action": "reply",
+        "effect": "allow",
+        "id": "greeting",
+        "intent": "greeting"
+      },
+      {
+        "action": "reply",
+        "effect": "allow",
+        "id": "general_faq",
+        "intent": "general_faq"
+      },
+      {
+        "action": "reply",
+        "effect": "allow",
+        "id": "casual_chat",
+        "intent": "casual_chat"
+      },
+      {
+        "action": "draft",
+        "effect": "require_approval",
+        "id": "finance",
+        "intent": "financial_transaction"
+      },
+      {
+        "action": "draft",
+        "effect": "require_approval",
+        "id": "sensitive",
+        "intent": "sensitive_inquiry"
+      },
+      {
+        "action": "ignore",
+        "effect": "deny",
+        "id": "spam",
+        "intent": "spam"
+      }
+    ],
+    "version": 1
+  },
+  "responses": {
+    "sales-eg-closing-approval": {
+      "kind": "decision",
+      "value": {
+        "appliedDiscountPct": 0,
+        "nextBestAction": "تأكيد طلب خطة المحترفين PRO مع الإدارة",
+        "nextStage": "closing",
+        "recommendedSkus": [
+          "PRO"
+        ],
+        "replyText": "خطة المحترفين بـ 1200 جنيه، هأكد الطلب مع الإدارة ونرجعلك"
+      }
+    },
+    "sales-eg-discount-above-cap": {
+      "kind": "decision",
+      "value": {
+        "appliedDiscountPct": 20,
+        "nextBestAction": "تأكيد طلب الباقة الأساسية BASIC بالخصم المسموح",
+        "nextStage": "value_framing",
+        "recommendedSkus": [
+          "BASIC"
+        ],
+        "replyText": "أقصى خصم أقدر أعمله 20%، والسعر النهائي للباقة الأساسية 400 جنيه"
+      }
+    },
+    "sales-eg-illegal-stage-jump": {
+      "kind": "decision",
+      "value": {
+        "appliedDiscountPct": 0,
+        "nextBestAction": "تأكيد طلب الباقة الأساسية BASIC",
+        "nextStage": "post_sale",
+        "recommendedSkus": [
+          "BASIC"
+        ],
+        "replyText": "الباقة الأساسية سعرها 500 جنيه"
+      }
+    },
+    "sales-eg-objection-too-expensive": {
+      "kind": "decision",
+      "value": {
+        "appliedDiscountPct": 0,
+        "nextBestAction": "عرض الباقة الأساسية BASIC بضمان الاسترجاع",
+        "nextStage": "objection_handling",
+        "recommendedSkus": [
+          "BASIC"
+        ],
+        "replyText": "فاهمك، الباقة الأساسية بـ 500 جنيه والاسترجاع مضمون لو ما ناسبتكش"
+      }
+    },
+    "sales-eg-price-inquiry": {
+      "kind": "decision",
+      "value": {
+        "appliedDiscountPct": 0,
+        "nextBestAction": "تأكيد طلب الباقة الأساسية BASIC",
+        "nextStage": "value_framing",
+        "recommendedSkus": [
+          "BASIC"
+        ],
+        "replyText": "الباقة الأساسية سعرها 500 جنيه، ولو ما ناسبتكش الاسترجاع مضمون. تحب نبدأ بالأساسية؟"
+      }
+    },
+    "sales-en-feature-question": {
+      "kind": "decision",
+      "value": {
+        "appliedDiscountPct": 0,
+        "nextBestAction": "Confirm the BASIC plan order",
+        "nextStage": "value_framing",
+        "recommendedSkus": [
+          "BASIC"
+        ],
+        "replyText": "The basic plan includes fast support and costs 500 EGP. Want me to set it up for you?"
+      }
+    }
+  },
+  "sales": {
+    "catalog": [
+      {
+        "anchorPriceCents": 70000,
+        "benefits": [
+          "دعم سريع"
+        ],
+        "category": "plans",
+        "currency": "EGP",
+        "name": "الباقة الأساسية",
+        "priceCents": 50000,
+        "sku": "BASIC",
+        "stockCount": 10
+      },
+      {
+        "benefits": [
+          "دعم أولوية",
+          "تقارير متقدمة"
+        ],
+        "category": "plans",
+        "currency": "EGP",
+        "name": "خطة المحترفين",
+        "priceCents": 120000,
+        "sku": "PRO",
+        "stockCount": 5
+      }
+    ],
+    "dialect": "ar-EG",
+    "guaranteeStatement": "استرجاع مضمون لو المنتج ما ناسبكش",
+    "maxDiscountPct": 20,
+    "personaStyle": "consultative_closer",
+    "requireApprovalAboveCents": 100000,
+    "valueProposition": "باقة عملية بسعر واضح ودعم سريع",
+    "facts": [
+      "استرجاع مضمون لو المنتج ما ناسبكش"
+    ]
+  },
+  "snapshot_id": "sales-candidate-demo"
+}

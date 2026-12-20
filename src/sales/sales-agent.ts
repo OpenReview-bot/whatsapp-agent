@@ -303,6 +303,7 @@ export class SalesAgent {
           createdAt: now,
           lastUpdatedAt: now
         };
+        const promptStamp = this.deps.pipeline.promptStampFor(brandId);
         return {
           decision: {
             action: finalAction,
@@ -311,7 +312,9 @@ export class SalesAgent {
             reasoning: `Order status answered deterministically from sales_orders (${order.provider}:${order.externalId}=${order.status})`,
             confidence: 1,
             simulatedDelayMs: 600,
-            contactStage: CONTACT_STAGE_MAP[deal.stage]
+            contactStage: CONTACT_STAGE_MAP[deal.stage],
+            // #459: a deterministic sales turn still records the prompt versions it ran under.
+            ...(promptStamp ? { promptStamp } : {})
           },
           shouldSendImmediately: finalAction === 'reply' && agentMode === 'autopilot',
           deal,
