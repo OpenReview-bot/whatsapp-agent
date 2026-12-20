@@ -488,6 +488,11 @@ export const crmApi = {
     ),
 };
 
+export interface ChatwootInboxRouteDto {
+  inboxId: number;
+  match: { tag?: string; phonePrefix?: string; chatKind?: 'direct' | 'lid' | 'group' };
+}
+
 export interface ChatwootSettingsDto {
   enabled: boolean;
   baseUrl: string;
@@ -500,6 +505,11 @@ export interface ChatwootSettingsDto {
   labelsSync: boolean;
   assignmentSync: boolean;
   statusSync: boolean;
+  /** #504 final: multi-inbox routing, group/LID mirroring, snooze timing. */
+  inboxRoutes: ChatwootInboxRouteDto[];
+  groupMirror: boolean;
+  lidMirror: boolean;
+  snoozeSync: boolean;
 }
 
 export interface ChatwootHealthDto {
@@ -510,6 +520,8 @@ export interface ChatwootHealthDto {
   mappings: number;
   stagedMedia: number;
   stagedMediaBytes: number;
+  snoozed: number;
+  overdueSnoozes: number;
   lastSyncAt?: number;
   pausedReason?: string;
   lastError?: string;
@@ -522,12 +534,15 @@ export interface ChatwootSyncDto {
   mediaMirrored: number;
   mediaFailed: number;
   unmappedAssignments: number;
+  reactionsMirrored: number;
+  templatesMirrored: number;
+  snoozesExpired: number;
 }
 
 export interface ChatwootAuditDto {
   id: string;
   chatId: string;
-  kind: 'labels' | 'assignment' | 'status' | 'media';
+  kind: 'labels' | 'assignment' | 'status' | 'media' | 'reaction' | 'template' | 'snooze' | 'route';
   origin: 'whatsapp' | 'chatwoot';
   detail: string;
   createdAt: number;

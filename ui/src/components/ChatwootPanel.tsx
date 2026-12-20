@@ -9,6 +9,10 @@ import { useLocale } from '../locale-context';
  * and webhook secret are env-only (CHATWOOT_API_TOKEN /
  * CHATWOOT_WEBHOOK_SECRET); this panel shows presence, never values.
  */
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 export function ChatwootPanel() {
   const { tr } = useLocale();
   const [status, setStatus] = useState<ChatwootStatusDto | null>(null);
@@ -27,6 +31,10 @@ export function ChatwootPanel() {
   const [labelsSync, setLabelsSync] = useState(true);
   const [assignmentSync, setAssignmentSync] = useState(true);
   const [statusSync, setStatusSync] = useState(true);
+  const [routesText, setRoutesText] = useState('[]');
+  const [groupMirror, setGroupMirror] = useState(false);
+  const [lidMirror, setLidMirror] = useState(true);
+  const [snoozeSync, setSnoozeSync] = useState(true);
   const [audit, setAudit] = useState<ChatwootAuditDto[]>([]);
 
   const load = useCallback(() => Promise.all([
@@ -48,6 +56,10 @@ export function ChatwootPanel() {
       setLabelsSync(statusResult.status.settings.labelsSync);
       setAssignmentSync(statusResult.status.settings.assignmentSync);
       setStatusSync(statusResult.status.settings.statusSync);
+      setRoutesText(JSON.stringify(statusResult.status.settings.inboxRoutes, null, 2));
+      setGroupMirror(statusResult.status.settings.groupMirror);
+      setLidMirror(statusResult.status.settings.lidMirror);
+      setSnoozeSync(statusResult.status.settings.snoozeSync);
       setError('');
       return null;
     },
@@ -88,6 +100,27 @@ export function ChatwootPanel() {
       } catch {
         throw new Error(tr('خريطة الوكلاء ليست JSON صالحًا.', 'The agent map is not valid JSON.'));
       }
+      let inboxRoutes: Array<{ inboxId: number; match: { tag?: string; phonePrefix?: string; chatKind?: 'direct' | 'lid' | 'group' } }> = [];
+      try {
+        const parsed: unknown = JSON.parse(routesText || '[]');
+        if (!Array.isArray(parsed)) throw new Error('routes');
+        inboxRoutes = parsed.map((route) => {
+          if (!isRecord(route)) throw new Error('route');
+          const record = route;
+          if (typeof record.inboxId !== 'number') throw new Error('route inbox');
+          const match: Record<string, unknown> = isRecord(record.match) ? record.match : {};
+          return {
+            inboxId: record.inboxId,
+            match: {
+              ...(typeof match.tag === 'string' ? { tag: match.tag } : {}),
+              ...(typeof match.phonePrefix === 'string' ? { phonePrefix: match.phonePrefix } : {}),
+              ...(match.chatKind === 'direct' || match.chatKind === 'lid' || match.chatKind === 'group' ? { chatKind: match.chatKind } : {}),
+            },
+          };
+        });
+      } catch {
+        throw new Error(tr('قواعد توجيه الصناديق ليست JSON صالحًا.', 'The inbox routes are not valid JSON.'));
+      }
       const result = await crmApi.saveChatwootSettings({
         enabled,
         baseUrl: baseUrl.trim(),
@@ -99,6 +132,10 @@ export function ChatwootPanel() {
         labelsSync,
         assignmentSync,
         statusSync,
+        inboxRoutes,
+        groupMirror,
+        lidMirror,
+        snoozeSync,
       });
       setStatus(result.status);
       setNotice(tr('حُفظت إعدادات الجسر.', 'Bridge settings saved.'));
@@ -136,9 +173,10 @@ export function ChatwootPanel() {
           {status.lastSyncAt && <> {' · '}{tr('آخر مزامنة', 'Last sync')} <bdi>{new Date(status.lastSyncAt).toLocaleTimeString()}</bdi></>}
           {status.lastError && <> {' · '}{tr('آخر خطأ', 'Last error')}: <bdi>{status.lastError}</bdi></>}
           {status.sync && <> {' · '}{tr(
-            `المزامنة: وسوم ${status.sync.labelsSynced} · تعيينات ${status.sync.assignmentsSynced} · حالات ${status.sync.statusSynced} · وسائط ${status.sync.mediaMirrored} (فشل ${status.sync.mediaFailed}) · تعيينات غير مربوطة ${status.sync.unmappedAssignments}`,
-            `Sync: labels ${status.sync.labelsSynced} · assignments ${status.sync.assignmentsSynced} · statuses ${status.sync.statusSynced} · media ${status.sync.mediaMirrored} (failed ${status.sync.mediaFailed}) · unmapped assignments ${status.sync.unmappedAssignments}`,
+            `المزامنة: وسوم ${status.sync.labelsSynced} · تعيينات ${status.sync.assignmentsSynced} · حالات ${status.sync.statusSynced} · وسائط ${status.sync.mediaMirrored} (فشل ${status.sync.mediaFailed}) · تعيينات غير مربوطة ${status.sync.unmappedAssignments} · تفاعلات ${status.sync.reactionsMirrored} · قوالب ${status.sync.templatesMirrored} · غفوات منتهية ${status.sync.snoozesExpired}`,
+            `Sync: labels ${status.sync.labelsSynced} · assignments ${status.sync.assignmentsSynced} · statuses ${status.sync.statusSynced} · media ${status.sync.mediaMirrored} (failed ${status.sync.mediaFailed}) · unmapped assignments ${status.sync.unmappedAssignments} · reactions ${status.sync.reactionsMirrored} · templates ${status.sync.templatesMirrored} · snoozes expired ${status.sync.snoozesExpired}`,
           )}</>}
+          {health && health.snoozed > 0 && <> {' · '}{tr(`محادثات في غفوة: ${health.snoozed} (متأخرة ${health.overdueSnoozes})`, `Snoozed conversations: ${health.snoozed} (overdue ${health.overdueSnoozes})`)}</>}
           {health && health.stagedMedia > 0 && <> {' · '}{tr(`وسائط مُرحّلة بانتظار الرفع: ${health.stagedMedia}`, `Media staged for upload: ${health.stagedMedia}`)}</>}
         </output>
       )}
@@ -183,8 +221,24 @@ export function ChatwootPanel() {
               <input type="checkbox" checked={statusSync} onChange={(e) => setStatusSync(e.target.checked)} />
             </label>
             <label className="crm-field">
+              <span>{tr('مرآة محادثات المجموعات (تشمل رسائل أطراف أخرى)', 'Mirror group chats (includes other participants)')}</span>
+              <input type="checkbox" checked={groupMirror} onChange={(e) => setGroupMirror(e.target.checked)} />
+            </label>
+            <label className="crm-field">
+              <span>{tr('مرآة محادثات LID', 'Mirror LID chats')}</span>
+              <input type="checkbox" checked={lidMirror} onChange={(e) => setLidMirror(e.target.checked)} />
+            </label>
+            <label className="crm-field">
+              <span>{tr('مزامنة الغفوة (إعادة فتح عند الانتهاء)', 'Snooze sync (reopen at expiry)')}</span>
+              <input type="checkbox" checked={snoozeSync} onChange={(e) => setSnoozeSync(e.target.checked)} />
+            </label>
+            <label className="crm-field">
               <span>{tr('خريطة الوكلاء (JSON: معرف محلي ← رقم وكيل Chatwoot)', 'Agent map (JSON: local assignee -> Chatwoot agent ID)')}</span>
               <textarea dir="ltr" rows={3} value={agentMapText} onChange={(e) => setAgentMapText(e.target.value)} placeholder={'{"owner": 42}'} />
+            </label>
+            <label className="crm-field">
+              <span>{tr('قواعد توجيه الصناديق (JSON: أول قاعدة مطابقة تفوز)', 'Inbox routes (JSON: first matching route wins)')}</span>
+              <textarea dir="ltr" rows={3} value={routesText} onChange={(e) => setRoutesText(e.target.value)} placeholder={'[{"inboxId": 5, "match": {"tag": "vip"}}]'} />
             </label>
           </div>
           <p>

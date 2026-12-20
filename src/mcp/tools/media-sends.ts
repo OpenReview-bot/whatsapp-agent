@@ -34,14 +34,14 @@ function mutationIdOf(args: Record<string, unknown>): string {
 export const mediaSendTools: McpToolDefinition[] = [
   {
     name: 'whatsapp_send_file',
-    description: 'Send a file (document, image, or audio file) from the allowlisted media store to a WhatsApp chat. mediaRef is a relative path inside an owner-configured media root (see the media outbox upload route) — arbitrary host paths, traversal, and symlink escapes are refused. Content is sniffed and size-capped per WhatsApp limits; the send rides the send ledger with pacing and idempotency (mutationId).',
+    description: 'Send a file (document, image, audio file, or video) from the allowlisted media store to a WhatsApp chat. mediaRef is a relative path inside an owner-configured media root (see the media outbox upload route) — arbitrary host paths, traversal, and symlink escapes are refused. Content is sniffed and size-capped per WhatsApp limits (video: MP4/3GPP up to 16 MiB; Meta Cloud accepts MP4/3GPP only); the send rides the send ledger with pacing and idempotency (mutationId).',
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
     inputSchema: {
       type: 'object',
       properties: {
         chatId: { type: 'string', description: 'WhatsApp Chat JID' },
         mediaRef: { type: 'string', description: 'Allowlisted media reference (relative path inside a configured media root)' },
-        caption: { type: 'string', description: 'Optional caption (document/image; audio files ignore captions)' },
+        caption: { type: 'string', description: 'Optional caption (document/image/video; audio files ignore captions)' },
         replyToMessageId: { type: 'string', description: 'Optional ID of the message to quote/reply to' },
         mutationId: { type: 'string', description: 'Stable mutation ID for safe retries of this send action' },
       },

@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 150,
-      "toolListJsonBytes": 76468,
+      "toolListJsonBytes": 76730,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -169,7 +169,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 73,
-      "toolListJsonBytes": 32291,
+      "toolListJsonBytes": 32418,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -270,7 +270,7 @@
         "funnelEngine"
       ],
       "count": 151,
-      "toolListJsonBytes": 77272,
+      "toolListJsonBytes": 77534,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -434,7 +434,7 @@
         "funnelEngine"
       ],
       "count": 151,
-      "toolListJsonBytes": 77272,
+      "toolListJsonBytes": 77534,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -596,7 +596,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 150,
-      "toolListJsonBytes": 76468,
+      "toolListJsonBytes": 76730,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -757,7 +757,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 150,
-      "toolListJsonBytes": 76468,
+      "toolListJsonBytes": 76730,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1427,7 +1427,7 @@
       },
       "schema": {
         "name": "whatsapp_chatwoot_status",
-        "description": "Read the Chatwoot bridge status (#504): enabled/configured state, mirror health (pending/failed/dead counts), sync counters (labels, assignments, statuses, media mirrored/failed, unmapped assignments), pause reason, and last sync. Secrets are env-only and never returned.",
+        "description": "Read the Chatwoot bridge status (#504): enabled/configured state, settings (inbox routes, group/LID mirroring, snooze sync), mirror health (pending/failed/dead counts, snoozed and overdue snoozes), sync counters (labels, assignments, statuses, media mirrored/failed, unmapped assignments, reactions, templates, expired snoozes), pause reason, and last sync. Secrets are env-only and never returned.",
         "inputSchema": {
           "type": "object",
           "properties": {}
@@ -2334,6 +2334,7 @@
                 "type": "string",
                 "enum": [
                   "message.received",
+                  "message.reaction",
                   "message.sent",
                   "contact.created",
                   "contact.stage_changed",
@@ -6267,7 +6268,7 @@
       },
       "schema": {
         "name": "whatsapp_send_file",
-        "description": "Send a file (document, image, or audio file) from the allowlisted media store to a WhatsApp chat. mediaRef is a relative path inside an owner-configured media root (see the media outbox upload route) — arbitrary host paths, traversal, and symlink escapes are refused. Content is sniffed and size-capped per WhatsApp limits; the send rides the send ledger with pacing and idempotency (mutationId).",
+        "description": "Send a file (document, image, audio file, or video) from the allowlisted media store to a WhatsApp chat. mediaRef is a relative path inside an owner-configured media root (see the media outbox upload route) — arbitrary host paths, traversal, and symlink escapes are refused. Content is sniffed and size-capped per WhatsApp limits (video: MP4/3GPP up to 16 MiB; Meta Cloud accepts MP4/3GPP only); the send rides the send ledger with pacing and idempotency (mutationId).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -6281,7 +6282,7 @@
             },
             "caption": {
               "type": "string",
-              "description": "Optional caption (document/image; audio files ignore captions)"
+              "description": "Optional caption (document/image/video; audio files ignore captions)"
             },
             "replyToMessageId": {
               "type": "string",
@@ -7243,6 +7244,7 @@
               "type": "string",
               "enum": [
                 "message.received",
+                "message.reaction",
                 "message.sent",
                 "contact.created",
                 "contact.stage_changed",
@@ -7863,6 +7865,7 @@
                 "type": "string",
                 "enum": [
                   "message.received",
+                  "message.reaction",
                   "message.sent",
                   "contact.created",
                   "contact.stage_changed",

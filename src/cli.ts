@@ -145,6 +145,7 @@ async function doctor(flags: string[]) {
           dead: health.dead,
           pending: health.pending + health.failed,
           unmappedAssignments: chatwoot.syncCounts().unmappedAssignments,
+          overdueSnoozes: health.overdueSnoozes,
           lastSyncAt: health.lastSyncAt,
         };
       } finally {
