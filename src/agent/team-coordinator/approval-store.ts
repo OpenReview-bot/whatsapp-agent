@@ -3,7 +3,7 @@ import { sqliteTransaction } from '../../domain/sqlite-values';
 import type { ContactIdentityDirectory, RecipientBinding } from '../../identity/contact-directory';
 import { migrateApprovalSchema } from './approval-schema';
 import { isEpochMillis, isTeamCoordinatorId } from './contracts';
-import { isTeamTextInput, teamApprovalDigest, type TeamTextInput } from './delivery';
+import { isTeamTextInput, teamApprovalDigest, type TeamSendProvenance, type TeamTextInput } from './delivery';
 import { TeamPolicy, type TeamPolicyRuntime } from './policy';
 import { TeamPolicyStore, type TeamAuthority, type TeamPrincipal } from './policy-store';
 import { TeamCoordinatorRepository } from './repository';
@@ -192,6 +192,31 @@ export class TeamApprovalStore {
           && this.isLatestSource(input) && this.current(input, this.context(row), runtime)
           ? receipt(input.team.approvalId, row) : undefined;
       });
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Approved evidence for the network-start fence, keyed by provenance alone: the intent text is
+   * never reconstructed here; the caller compares the stored digest against the queued intent. */
+  readApprovedEvidence(team: TeamSendProvenance, now: number) {
+    try {
+      if (!isEpochMillis(now) || team.workspaceId !== this.policyStore.authority.workspaceId) return undefined;
+      const row = this.db.query<ApprovalRow & { source_id: string; source_revision: number }, [string, string, string, string, string]>(`
+        SELECT digest,purpose,instructions,proposed_at,expires_at,resolution,mutation_id,resolved_by,resolved_at,revoked_at,source_id,source_revision
+        FROM tc_approvals WHERE workspace_id=? AND project_id=? AND objective_id=? AND task_id=? AND approval_id=?
+      `).get(team.workspaceId, team.projectId, team.objectiveId, team.taskId, team.approvalId);
+      if (!row || row.resolution !== 'approved' || row.resolved_by !== this.policyStore.authority.ownerId
+        || row.resolved_at === null || row.resolved_at > now || row.revoked_at !== null
+        || row.expires_at <= now || row.expires_at - now > DAY_MS) return undefined;
+      const latest = this.db.query<{ source_revision: number }, [string, string]>(`
+        SELECT source_revision FROM tc_approvals WHERE workspace_id=? AND source_id=?
+        ORDER BY source_revision DESC LIMIT 1
+      `).get(team.workspaceId, row.source_id);
+      if (latest?.source_revision !== row.source_revision) return undefined;
+      const context = this.context(row);
+      return { digest: row.digest, expiresAt: row.expires_at, purpose: context.purpose,
+        instructionIds: context.instructionIds ?? [] };
     } catch {
       return undefined;
     }

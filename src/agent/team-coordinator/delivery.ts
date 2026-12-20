@@ -76,7 +76,7 @@ export function queueTeamText(ledger: SendLedger, input: TeamTextInput, now = Da
   return ledger.createIntentWithStatus(input, now);
 }
 
-interface LiveTeamDelivery {
+export interface LiveTeamDelivery {
   team: TeamSendProvenance;
   binding: RecipientBinding;
   approvedDigest: string;
