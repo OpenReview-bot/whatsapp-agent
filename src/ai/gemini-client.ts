@@ -158,6 +158,11 @@ export class GeminiClient {
     this.location = options.location || process.env.GOOGLE_CLOUD_LOCATION || 'global';
   }
 
+  /** #459: whether a provider credential is configured at all (publish-gate fact; no network probe). */
+  isConfigured(): boolean {
+    return Boolean(this.apiKey || this.project);
+  }
+
   /**
    * Lazily fetches or refreshes access token from gcloud CLI
    */

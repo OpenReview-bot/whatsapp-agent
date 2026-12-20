@@ -80,6 +80,10 @@ export interface SendIntentInput {
    */
   interactiveFallback?: { kind: 'buttons' | 'list'; choiceCount: number };
   transportAccountId?: string;
+  /** #459: composed prompt hash of the turn that produced this send, when model-written. */
+  promptHash?: string;
+  /** #459: prompt version ids pinned at that turn's start. */
+  promptVersionIds?: string[];
   template?: SendTemplatePayload;
   templateEligibility?: SendTemplateEligibility;
   team?: TeamSendProvenance;
@@ -161,6 +165,29 @@ export class SendIntentConflictError extends Error {
     super('Send intent conflict: the same source revision has a different payload');
     this.name = 'SendIntentConflictError';
   }
+}
+
+/** #459: reads a draft's stored prompt stamp for its send; malformed stamps yield no stamp, never a guess. */
+function draftPromptStamp(value: unknown): { hash: string; versionIds: string[] } | undefined {
+  if (typeof value !== 'string' || !value) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+  const record = Object.fromEntries(Object.entries(parsed));
+  if (typeof record.hash !== 'string' || !/^[0-9a-f]{64}$/.test(record.hash)) return undefined;
+  if (!Array.isArray(record.layers)) return undefined;
+  const versionIds: string[] = [];
+  for (const layer of record.layers) {
+    if (!layer || typeof layer !== 'object' || Array.isArray(layer)) return undefined;
+    const entry = Object.fromEntries(Object.entries(layer));
+    if (typeof entry.versionId !== 'string' || !entry.versionId) return undefined;
+    versionIds.push(entry.versionId);
+  }
+  return { hash: record.hash, versionIds };
 }
 
 const MAX_TEMPLATE_TTL_MS = 60 * 60_000;
@@ -378,7 +405,13 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId } = data;
+    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds } = data;
+    // #459: the prompt stamp is audit metadata; a malformed one invalidates the payload
+    // rather than silently dropping the audit trail.
+    const promptStampInvalid =
+      (promptHash !== undefined && (typeof promptHash !== 'string' || !/^[0-9a-f]{64}$/.test(promptHash))) ||
+      (promptVersionIds !== undefined && (!Array.isArray(promptVersionIds) || promptVersionIds.length > 8 ||
+        !promptVersionIds.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 128)));
     // #452: a retention-emptied terminal intent keeps its row, hash and state
     // but loses text/sticker/template content. The marker is the only thing
     // that relaxes payload validation, and only in the emptying direction:
@@ -411,6 +444,7 @@ export class SendLedger {
         (simulatedDelayMs !== undefined && typeof simulatedDelayMs !== 'number') ||
         (recipientBinding !== undefined && !isRecipientBinding(recipientBinding)) ||
         (interactiveFallback !== undefined && (actionKind !== 'text' || !isInteractiveFallback(interactiveFallback))) ||
+        promptStampInvalid ||
         (template !== undefined && !isTemplate(template)) ||
         (templateEligibility !== undefined && !isTemplateEligibility(templateEligibility)) ||
         (sourceKind === 'team' ? !isTeamSendProvenance(team) : team !== undefined)) {
@@ -433,6 +467,8 @@ export class SendLedger {
       ...(isInteractiveFallback(interactiveFallback) ? { interactiveFallback } : {}),
       ...(typeof answeredIngress === 'number' ? { answeredIngress } : {}),
       ...(isTeamSendProvenance(team) ? { team } : {}),
+      ...(typeof promptHash === 'string' ? { promptHash } : {}),
+      ...(Array.isArray(promptVersionIds) ? { promptVersionIds: promptVersionIds.filter((id): id is string => typeof id === 'string') } : {}),
       policyRevision: readNumber(row, 'policy_revision'),
       expiresAt: row.expires_at === null ? undefined : readNumber(row, 'expires_at'),
       payloadHash: readText(row, 'payload_hash'),
@@ -611,6 +647,8 @@ export class SendLedger {
         recipientBinding: input.recipientBinding,
         ...(interactiveResult?.ok ? { interactive: interactiveResult.value, transportAccountId: input.transportAccountId } : {}),
         ...(input.interactiveFallback ? { interactiveFallback: input.interactiveFallback } : {}),
+        ...(input.promptHash ? { promptHash: input.promptHash } : {}),
+        ...(input.promptVersionIds ? { promptVersionIds: input.promptVersionIds } : {}),
         template: input.template,
         templateEligibility: input.templateEligibility,
         team: input.team
@@ -1029,7 +1067,7 @@ export class SendLedger {
     actionKind: SendActionKind = 'text', recipientBinding?: RecipientBinding, parts?: string[]
   ): { created: boolean; intent?: SendIntent; intents?: SendIntent[] } {
     return this.atomic(() => {
-      const result = this.db.prepare('SELECT id, chat_id, incoming_message_id, status, expires_at FROM drafts WHERE id=?').get(draftId);
+      const result = this.db.prepare('SELECT id, chat_id, incoming_message_id, status, expires_at, prompt_stamp FROM drafts WHERE id=?').get(draftId);
       if (result === null) return { created: false };
       const row = readRow(result);
       // #415: a held draft past its expiry is terminal and can never become a send.
@@ -1038,11 +1076,14 @@ export class SendLedger {
         this.db.prepare(`UPDATE drafts SET status='expired' WHERE id=? AND status='pending'`).run(draftId);
         return { created: false };
       }
+      // #459: an approved draft's send carries the prompt stamp that produced the draft.
+      const stamp = draftPromptStamp(row.prompt_stamp);
       const identity: SendIntentInput = {
         sourceKind: 'draft', sourceId: draftId, sourceRevision: 1,
         actionKind, chatId: readText(row, 'chat_id'),
         text, replyToMessageId: readText(row, 'incoming_message_id'), policyRevision,
-        recipientBinding
+        recipientBinding,
+        ...(stamp ? { promptHash: stamp.hash, promptVersionIds: stamp.versionIds } : {})
       };
       if (readText(row, 'status') !== 'pending') {
         return { created: false, intent: this.getBySource(identity) };

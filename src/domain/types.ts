@@ -4,6 +4,18 @@ export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
 export type PolicyEffect = 'allow' | 'require_approval' | 'deny';
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
 
+/**
+ * #459: which published prompt versions produced a turn. The hash is the composed
+ * prompt's SHA-256; the layers name the exact version each layer resolved to when
+ * the turn started, so a reply can be audited back to the prompt that wrote it.
+ */
+export interface PromptStamp {
+  hash: string;
+  layers: { layer: 'platform' | 'tenant' | 'campaign'; versionId: string; version: number }[];
+  /** Layers whose pointed version failed hash verification and fell back to last known-good. */
+  degraded?: ('platform' | 'tenant' | 'campaign')[];
+}
+
 export interface QuotedMessageInfo {
   id: string;
   sender: string;
@@ -273,6 +285,8 @@ export interface AgentDecision {
   acknowledgement?: AcknowledgementTrace;
   /** #418: reply buttons/list to offer with this reply; replyText carries the prompt body. */
   interactive?: InteractivePayload;
+  /** #459: the prompt versions pinned at turn start that produced this decision. */
+  promptStamp?: PromptStamp;
   /** #418: the matched tap this turn answers, when the customer tapped a choice. */
   interactiveSelection?: InteractiveSelection;
   /** #415: set when a deterministic automation already replied this turn and the moderator stood down. */
@@ -609,6 +623,8 @@ export interface AgentDraft {
   claimGate?: ClaimGateTrace;
   /** #321: kept with the draft so the dashboard shows which rules the reply was written under. */
   ruleTrace?: DecisionRuleTrace;
+  /** #459: the prompt versions that produced this draft; approval sends carry the same stamp. */
+  promptStamp?: PromptStamp;
 }
 
 /** #308: why the executive assistant drafts a message to an employee. */

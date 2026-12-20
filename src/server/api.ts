@@ -2198,7 +2198,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
       success: true,
       persona: deps.moderatorAgent.getPersona(),
       policy: deps.moderatorAgent.getPolicy(),
-      personaConfigured: deps.moderatorAgent.isPersonaConfigured()
+      personaConfigured: deps.moderatorAgent.isPersonaConfigured(),
+      // #459: persona text edits land as drafts; the live text changes on publish.
+      promptDraft: deps.moderatorAgent.getPromptDraftState()
     });
   });
 
