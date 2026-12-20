@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 162,
-      "toolListJsonBytes": 84140,
+      "toolListJsonBytes": 84231,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -288,7 +288,7 @@
         "funnelEngine"
       ],
       "count": 163,
-      "toolListJsonBytes": 84944,
+      "toolListJsonBytes": 85035,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -464,7 +464,7 @@
         "funnelEngine"
       ],
       "count": 163,
-      "toolListJsonBytes": 84944,
+      "toolListJsonBytes": 85035,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -638,7 +638,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 162,
-      "toolListJsonBytes": 84140,
+      "toolListJsonBytes": 84231,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -811,7 +811,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 162,
-      "toolListJsonBytes": 84140,
+      "toolListJsonBytes": 84231,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -6883,7 +6883,7 @@
       },
       "schema": {
         "name": "whatsapp_send_interactive",
-        "description": "Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys sends numbered text the customer can answer by number, title, or id). Taps return as deterministic interactive_selection intents.",
+        "description": "Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys sends numbered text the customer can answer by number, title, or id, and legacy Baileys button/template/list taps resolve to the same deterministic selections). Taps return as deterministic interactive_selection intents.",
         "inputSchema": {
           "type": "object",
           "properties": {
