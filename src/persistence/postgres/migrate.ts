@@ -10,7 +10,7 @@ export interface PgClient {
   close?(): Promise<void>;
 }
 
-const VERSION = 9;
+const VERSION = 10;
 const INITIAL_SQL = readFileSync(new URL('./migrations/001_initial.sql', import.meta.url), 'utf8');
 const LEARNING_SQL = readFileSync(new URL('./migrations/002_learning_memory.sql', import.meta.url), 'utf8');
 const WEBHOOK_ARCHIVE_SQL = readFileSync(new URL('./migrations/003_webhook_archive.sql', import.meta.url), 'utf8');

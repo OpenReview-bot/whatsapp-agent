@@ -553,9 +553,9 @@ test('a pre-#495 source without the audit table imports as empty, but version 8 
     historical.run('DROP TABLE message_edits');
     historical.close();
     expect(() => inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' })).toThrow(/Missing expected SQLite table/);
-    // A genuine pre-#495 source records version 7 and has no audit table.
+    // A genuine pre-#495 source records version 8 and has no audit table.
     const pre495 = new Database(join(data, 'fable_whatsapp.db'));
-    pre495.run("DELETE FROM schema_migrations WHERE store = 'memory.core' AND version = 8");
+    pre495.run("DELETE FROM schema_migrations WHERE store = 'memory.core' AND version >= 9");
     pre495.close();
     const manifest = inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' });
     expect(manifest.tables.find(t => t.table === 'message_edits')?.count).toBe(0);

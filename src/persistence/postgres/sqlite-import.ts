@@ -241,14 +241,14 @@ function isPreRuleTraceSource(db: Database): boolean {
   return version === null || Number(version) < 7;
 }
 function isPreEditDeleteSource(db: Database): boolean {
-  // A source the #495 app never opened records memory.core below version 8
-  // (or has no version record at all); version 8 without the table is damage.
+  // A source the #495 app never opened records memory.core below version 9
+  // (or has no version record at all); version 9 without the table is damage.
   const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
   if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
   const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
   if (!isSqlRow(row)) return true;
   const version = Object.values(row)[0];
-  return version === null || Number(version) < 8;
+  return version === null || Number(version) < 9;
 }
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
