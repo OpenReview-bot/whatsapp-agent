@@ -552,9 +552,21 @@ export interface DesignedVoiceRecord {
   createdAt: string;
   consent: {
     attested: true;
-    statement: 'synthetic-voice-design-v1';
+    /**
+     * #258 slice 13: cloning a real voice carries its own consent
+     * statement; a cloned record with the design statement (or a
+     * designed record with the clone statement) is invalid fail-closed.
+     */
+    statement: 'synthetic-voice-design-v1' | 'voice-clone-consent-v1';
     attestedAt: string;
   };
+  /**
+   * #258 slice 13: present only on voices cloned from samples. Raw
+   * samples are never retained at rest (the repo has no encrypted
+   * sample store, so retention is refused structurally); provenance is
+   * hashes and upload facts only, erased with the profile on erasure.
+   */
+  clone?: ClonedVoiceProvenance;
   /**
    * #258 slice 10: lifecycle tombstone. Absent means active. A revoked
    * or deleted voice stays on the (disabled) profile so the owner can
@@ -583,6 +595,30 @@ export interface DesignedVoiceLifecycle {
 export interface DesignedVoiceUsage {
   synthesisCount: number;
   lastUsedAt?: string;
+}
+
+/**
+ * #258 slice 13: provenance for a voice cloned from samples. The
+ * provider verified a consent recording from the same speaker before
+ * creating the voice; this record keeps the audit facts (who uploaded,
+ * whose voice, sample hashes) without keeping the samples themselves.
+ */
+export interface ClonedVoiceProvenance {
+  /** Whose voice was cloned: the uploader's own, or a consenting donor's. */
+  sampleOwnership: 'own_voice' | 'consented_donor';
+  /** Present (true) only for donor clones: the donor's consent was attested. */
+  donorConsentAttested?: true;
+  sourceAudioSha256: string;
+  consentAudioSha256: string;
+  sourceAudioBytes: number;
+  consentAudioBytes: number;
+  sampleFormat: 'wav-pcm16-mono-24khz';
+  uploadedBy: 'owner' | 'mcp';
+  uploadedAt: string;
+  /** The provider verified the consent recording matches the source speaker. */
+  consentVerifiedByProvider: true;
+  /** Raw samples are discarded after the provider call; never stored. */
+  samplesRetained: false;
 }
 
 export interface VoiceProfile {

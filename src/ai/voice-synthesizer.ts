@@ -1,11 +1,18 @@
 import { isRecord } from './response-validation';
 import {
+  assertCloneConsent,
   assertDesignedVoiceConsent,
   assertDesignedVoiceUsable,
+  buildClonedVoiceRecord,
   buildDesignedVoiceRecord,
   designedVoiceState,
   isDesignedVoiceId,
+  syntheticAudioDisclosure,
+  validateCloneSamples,
+  type CloneConsentAttestation,
+  type CloneVoiceSamples,
   type DesignedVoiceConsentAttestation,
+  type SyntheticAudioDisclosure,
 } from '../domain/designed-voices';
 import type { DesignedVoiceRecord, ModeratorPersona, VoiceProfile } from '../domain/types';
 import { createHash } from 'node:crypto';
@@ -122,6 +129,8 @@ export class VoiceSynthesizer {
   readonly streamingSynthesis: boolean;
   /** #258 slice 9: Google serves stored designed voices. */
   readonly storedVoices = true;
+  /** #258 slice 13: Google Voices replication clones from samples. */
+  readonly voiceCloning = true;
   private languageCode: string;
   private voiceName?: string;
   private ssmlGender: 'MALE' | 'FEMALE';
@@ -236,6 +245,39 @@ export class VoiceSynthesizer {
   }
 
   /**
+   * #258 slice 13: clones a voice from samples via the Voices API
+   * replication type (`VOICE_TYPE_REPLICATED`, stored). The clone
+   * consent attestation and bounded sample validation run before any
+   * credential or provider call; the provider additionally verifies
+   * the consent recording (same speaker reading the consent statement)
+   * before creating the voice. Samples live only in this call's
+   * memory — the durable record keeps hashes, never the audio. Never
+   * retries a billable create request.
+   */
+  async cloneVoiceFromSamples(name: string, samples: CloneVoiceSamples, consent: CloneConsentAttestation | undefined): Promise<DesignedVoiceRecord> {
+    assertCloneConsent(consent);
+    validateCloneSamples(samples);
+    const { token, project } = await this.getAuth();
+    const response = await this.fetcher(
+      'https://aiplatform.googleapis.com/v1beta1/projects/' + encodeURIComponent(project) + '/locations/global/voices',
+      {
+        method: 'POST', signal: AbortSignal.timeout(120000),
+        headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ store: true, voice: { type: 'VOICE_TYPE_REPLICATED', displayName: name, replicated: {
+          source_audio: { mime_type: 'audio/wav', data: samples.sourceAudio.toString('base64') },
+          consent_audio: { mime_type: 'audio/wav', data: samples.consentAudio.toString('base64') },
+        } } }),
+      },
+    );
+    if (!response.ok) throw new VoiceCreationError(response.status);
+    const result: unknown = await response.json();
+    if (!isRecord(result) || typeof result.id !== 'string' || !isDesignedVoiceId(result.id)) {
+      throw new Error('Voice cloning returned no valid stored voice ID');
+    }
+    return buildClonedVoiceRecord(result.id, consent, samples);
+  }
+
+  /**
    * #258 slice 10: deletes a stored voice provider-side via the Voices
    * API `delete` method (custom verb on the voice resource). A 404 is
    * an honest 'already_absent' — the desired end state already holds;
@@ -274,8 +316,8 @@ export class VoiceSynthesizer {
   }
 
   /** Transcodes synthesized audio to WhatsApp Ogg Opus via the shared media pipeline. */
-  private async transcodeWavToOpus(wavBuffer: Buffer): Promise<Buffer> {
-    return this.transcode(wavBuffer);
+  private async transcodeWavToOpus(wavBuffer: Buffer, disclosure?: SyntheticAudioDisclosure): Promise<Buffer> {
+    return this.transcode(wavBuffer, disclosure);
   }
 
   private geminiRequest(
@@ -352,7 +394,9 @@ export class VoiceSynthesizer {
     }
 
     const wavBuffer = Buffer.from(audio, 'base64');
-    return this.transcodeWavToOpus(wavBuffer);
+    // #258 slice 13: stored-voice audio carries its synthetic-audio
+    // disclosure in the Ogg container comment.
+    return this.transcodeWavToOpus(wavBuffer, syntheticAudioDisclosure(profile));
   }
 
   /**
@@ -428,7 +472,7 @@ export class VoiceSynthesizer {
       let audio: Buffer;
       if (head.toString('ascii', 0, 4) === 'RIFF') {
         async function* segments() { yield queue; }
-        audio = await transcodeWavSegments(segments(), this.transcodeStream, { signal, onFirstAudio, startedAt });
+        audio = await transcodeWavSegments(segments(), this.transcodeStream, { signal, onFirstAudio, startedAt, disclosure: syntheticAudioDisclosure(profile) });
       } else {
         const rateMatch = mimeType?.match(/rate=(\d+)/);
         const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
@@ -439,6 +483,7 @@ export class VoiceSynthesizer {
           signal,
           onFirstAudio,
           startedAt,
+          disclosure: syntheticAudioDisclosure(profile),
         });
       }
       await producer;

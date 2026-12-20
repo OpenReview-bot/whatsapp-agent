@@ -1,4 +1,4 @@
-import type { DesignedVoiceConsentAttestation } from '../../domain/designed-voices';
+import type { CloneConsentAttestation, CloneVoiceSamples, DesignedVoiceConsentAttestation } from '../../domain/designed-voices';
 import type { DesignedVoiceRecord, VoiceProfile } from '../../domain/types';
 import { resolveGeminiProviderConfig } from '../provider-config';
 import { isRecord } from '../response-validation';
@@ -152,6 +152,14 @@ export interface TtsProvider {
    * error; they never silently substitute a catalog voice.
    */
   readonly storedVoices: boolean;
+  /**
+   * #258 slice 13: true when the implementation can clone a voice from
+   * samples under the clone consent gate (Google Voices replication,
+   * which verifies a consent recording provider-side). Providers
+   * without a cloning contract refuse typed; they never fake a clone
+   * from a design prompt or a catalog voice.
+   */
+  readonly voiceCloning: boolean;
   synthesizeVoice(text: string, voiceNameOverride?: string | VoiceProfile, options?: TtsSynthesisOptions): Promise<Buffer>;
   /**
    * Present only when the implementation can store designed voices
@@ -159,6 +167,16 @@ export interface TtsProvider {
    * durable record the caller persists with the voice profile.
    */
   createDesignedVoice?(name: string, description: string, baseVoice: string | undefined, consent: DesignedVoiceConsentAttestation): Promise<DesignedVoiceRecord>;
+  /**
+   * #258 slice 13: present only when the implementation can clone a
+   * voice from samples (Google). Requires the clone consent
+   * attestation and validated samples; returns the durable record
+   * (clone consent statement + hash-only provenance) for the caller
+   * to persist with the voice profile. Raw samples are never retained.
+   */
+  cloneVoiceFromSamples?(name: string, samples: CloneVoiceSamples, consent: CloneConsentAttestation): Promise<DesignedVoiceRecord>;
+  /** Why cloning refuses, when the implementation has no cloning contract. */
+  readonly cloningUnavailableReason?: string;
   /**
    * #258 slice 10: provider-side deletion, present only when the
    * provider has a deletion contract (Google Voices API `delete`).
@@ -188,6 +206,8 @@ export function createUnavailableTts(reason: string): TtsProvider {
     unavailableReason: reason,
     streamingSynthesis: false,
     storedVoices: false,
+    voiceCloning: false,
+    cloningUnavailableReason: 'Voice cloning is unavailable: no speech provider is configured, so there is no cloning contract to clone a voice under.',
     async synthesizeVoice(): Promise<Buffer> {
       throw new TtsUnavailableError('unavailable', reason);
     },

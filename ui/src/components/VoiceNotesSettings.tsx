@@ -4,11 +4,17 @@ import { useLocale } from '../locale-context';
 import { api } from '../api/client';
 import type { VoiceProfile } from '../api/types';
 
+async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  return btoa(binary);
+}
 const voices = ['Zephyr','Puck','Charon','Kore','Fenrir','Leda','Orus','Aoede','Callirrhoe','Autonoe','Enceladus','Iapetus','Umbriel','Algieba','Despina','Erinome','Algenib','Rasalgethi','Laomedeia','Achernar','Alnilam','Schedar','Gacrux','Pulcherrima','Achird','Zubenelgenubi','Vindemiatrix','Sadachbia','Sadaltager','Sulafat'];
 const tags = ['short pause','long pause','breath','chuckle','sigh','laugh'];
-type Props = {profiles: VoiceProfile[]; legacyVoice?: string; ttsProvider?: string; ttsStreaming?: boolean; ttsStoredVoices?: boolean; ttsDesignedVoices?: number; onChange: (profiles:VoiceProfile[])=>void; onLegacyChange:(voice:string)=>void; onDesignBusy:(busy:boolean)=>void};
+type Props = {profiles: VoiceProfile[]; legacyVoice?: string; ttsProvider?: string; ttsStreaming?: boolean; ttsStoredVoices?: boolean; ttsDesignedVoices?: number; ttsVoiceCloning?: boolean; ttsClonedVoices?: number; onChange: (profiles:VoiceProfile[])=>void; onLegacyChange:(voice:string)=>void; onDesignBusy:(busy:boolean)=>void};
 
-export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreaming,ttsStoredVoices,ttsDesignedVoices,onChange,onLegacyChange,onDesignBusy}:Props) {
+export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreaming,ttsStoredVoices,ttsDesignedVoices,ttsVoiceCloning,ttsClonedVoices,onChange,onLegacyChange,onDesignBusy}:Props) {
   const { tr } = useLocale();
   const [selectedId,setSelectedId] = useState(profiles[0]?.id);
   const selected = profiles.find(profile=>profile.id===selectedId) ?? profiles[0];
@@ -30,6 +36,14 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
   const [lifecyclePending,setLifecyclePending] = useState(false);
   const [lifecycleError,setLifecycleError] = useState('');
   const [lifecycleNotice,setLifecycleNotice] = useState('');
+  const [clonePending,setClonePending] = useState(false);
+  const [cloneError,setCloneError] = useState('');
+  const [cloneNotice,setCloneNotice] = useState('');
+  const [cloneOwnership,setCloneOwnership] = useState<'own_voice'|'consented_donor'>('own_voice');
+  const [cloneConsent,setCloneConsent] = useState(false);
+  const [donorConsent,setDonorConsent] = useState(false);
+  const [sourceFile,setSourceFile] = useState<File|null>(null);
+  const [consentFile,setConsentFile] = useState<File|null>(null);
   const mounted = useRef(false);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
   const request = useRef<AbortController|null>(null);
@@ -108,6 +122,23 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
       if (mounted.current) setLifecycleError(e instanceof Error ? e.message : tr('تعذر تنفيذ إجراء دورة الحياة','Lifecycle action failed'));
     } finally { onDesignBusy(false); if (mounted.current) setLifecyclePending(false); }
   };
+  // #258 slice 13: clone from samples. Files are read in the browser,
+  // sent once to the owner API, and never retained server-side — the
+  // returned record keeps hashes only.
+  const cloneReady = Boolean(selected?.name.trim() && sourceFile && consentFile && cloneConsent && (cloneOwnership==='own_voice' || donorConsent) && !clonePending);
+  const clone = async () => {
+    if (!selected || !cloneReady || !sourceFile || !consentFile) return;
+    invalidate(); onDesignBusy(true); setClonePending(true); setCloneError(''); setCloneNotice('');
+    try {
+      const created = await api.cloneVoice(selected.name, await fileToBase64(sourceFile), await fileToBase64(consentFile), cloneOwnership, cloneConsent, donorConsent);
+      if (!mounted.current) return;
+      onChange(profiles.map(profile=>profile.id===selected.id?{...profile,voice:created.voiceId,designed:created.designed}:profile));
+      setCloneConsent(false); setDonorConsent(false); setSourceFile(null); setConsentFile(null);
+      setCloneNotice(tr('تم استنساخ الصوت. جرّبه ثم احفظ الإعدادات لتفعيله. لم تُحفظ العيّنات الصوتية.','Voice cloned. Preview it, then save settings to activate it. The audio samples were not retained.'));
+    } catch (e) {
+      if (mounted.current) setCloneError(e instanceof Error ? e.message : tr('تعذر تأكيد استنساخ الصوت','Voice cloning could not be confirmed'));
+    } finally { onDesignBusy(false); if (mounted.current) setClonePending(false); }
+  };
   const designedId = selected ? /^voice_[A-Za-z0-9_-]{1,154}$/.test(selected.voice) : false;
   const designedRecordMissing = Boolean(selected && designedId && selected.designed?.providerVoiceId!==selected.voice);
   const valid = Boolean(selected?.name.trim() && /^[A-Za-z][A-Za-z0-9_-]*$/.test(selected.voice) && !designedRecordMissing && !selected?.designed?.lifecycle);
@@ -130,6 +161,7 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
     {ttsProvider==='openai-compatible-tts'&&<p className="wa-voice-empty">{tr('مزود الصوت الحالي OpenAI-compatible: أسماء الأصوات خارج كتالوج الخادم المُعدّ تستخدم الصوت الافتراضي المُعدّ، ونموذج توليد الصوت أدناه خاص بـ Google TTS، والأصوات المصممة المخزّنة تُرفض صراحةً ولا تُستبدل بصوت آخر.','The active speech provider is OpenAI-compatible: voice names outside the server-configured catalog fall back to the configured default voice, the speech model below applies to Google TTS only, and stored designed voices are refused explicitly, never substituted with another voice.')}</p>}
     {ttsStoredVoices!==undefined&&<p className="wa-voice-empty">{ttsStoredVoices?tr('الأصوات المصممة المخزّنة مدعومة على مزود الصوت الحالي مع إقرار الموافقة','Stored designed voices are supported by the active speech provider, with a consent attestation')+` (${ttsDesignedVoices??0})`:tr('مزود الصوت الحالي لا يدعم الأصوات المصممة المخزّنة؛ تُرفض صراحةً بدل استبدالها','The active speech provider does not support stored designed voices; they are refused explicitly instead of substituted')}</p>}
     {ttsStreaming!==undefined&&<p className="wa-voice-empty">{ttsStreaming?tr('توليد الصوت بالبث مفعّل: يبدأ تحويل الصوت أثناء وصوله لتقليل زمن الانتظار، ولا يُرسل أي صوت جزئي.','Streaming synthesis is on: audio transcodes as it arrives for lower latency, and partial audio is never sent.'):tr('توليد الصوت بالبث غير مفعّل (TTS_STREAMING): يتم تنزيل الصوت كاملًا قبل التحويل.','Streaming synthesis is off (TTS_STREAMING): audio downloads fully before transcoding.')}</p>}
+    {ttsVoiceCloning!==undefined&&<p className="wa-voice-empty">{ttsVoiceCloning?tr('استنساخ الصوت من عيّنات مدعوم على مزود الصوت الحالي خلف بوابة موافقة صارمة','Voice cloning from samples is supported by the active speech provider, behind a strict consent gate')+` (${ttsClonedVoices??0})`:tr('مزود الصوت الحالي لا يدعم استنساخ الصوت من عيّنات؛ يُرفض صراحةً بدل تزييفه بصوت آخر','The active speech provider does not support voice cloning from samples; it is refused explicitly instead of faked with another voice')}</p>}
     {profiles.length===0 ? <div className="wa-voice-empty">
       <p>{tr('يستخدم المساعد الصوت الافتراضي حتى تضيف ملفًا صوتيًا.','The assistant uses the default voice until you add a profile.')}</p>
       <label className="wa-ps-field"><span>{tr('الصوت الافتراضي','Default voice')}</span><select disabled={aiPending} dir="ltr" value={defaultPreset?.toLowerCase()||legacyVoice||'kore'} onChange={event=>onLegacyChange(event.target.value)}>
@@ -152,7 +184,8 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
           <option value="custom">{tr('معرّف صوت مخصص','Custom voice ID')}</option>
         </select></label>
         {!presetVoice&&<label className="wa-ps-field"><span>{tr('معرّف صوت مخصص','Custom voice ID')}</span><input aria-label={tr('معرّف صوت مخصص','Custom voice ID')} dir="ltr" maxLength={160} value={selected.voice} onChange={event=>edit({voice:event.target.value})} placeholder="voice_…"/><small>{tr('أدخل معرّف الصوت من Google Cloud أو أنشئ صوتًا أدناه.','Enter a Google Cloud voice ID or create a voice below.')}</small></label>}
-        {selected.designed&&selected.designed.providerVoiceId===selected.voice&&<p className="wa-ps-context-note">{tr('صوت مصمم مخزّن','Stored designed voice')} · Google · {new Date(selected.designed.createdAt).toLocaleDateString()} · {tr('إقرار الموافقة مسجّل','consent attestation recorded')}</p>}
+        {selected.designed&&selected.designed.providerVoiceId===selected.voice&&<p className="wa-ps-context-note">{selected.designed.clone?tr('صوت مستنسخ من عيّنات','Voice cloned from samples'):tr('صوت مصمم مخزّن','Stored designed voice')} · Google · {new Date(selected.designed.createdAt).toLocaleDateString()} · {tr('إقرار الموافقة مسجّل','consent attestation recorded')}</p>}
+        {selected.designed?.clone&&selected.designed.providerVoiceId===selected.voice&&<p className="wa-ps-context-note">{tr('مصدر العيّنات','Sample source')}: {selected.designed.clone.sampleOwnership==='own_voice'?tr('صوت المالك','owner voice'):tr('صوت مانح بموافقته','consented donor voice')} · {tr('العيّنات غير محفوظة (بصمات فقط)','samples not retained (hashes only)')} · {tr('موافقة المزود موثّقة','provider consent verified')} · {tr('الصوت الناتج اصطناعي ومُعلَّم كذلك','output audio is synthetic and labelled as such')}</p>}
         {selected.designed&&selected.designed.providerVoiceId===selected.voice&&<div className="wa-voice-design-actions">
           <p className="wa-ps-context-note">{tr('الحالة','State')}: {selected.designed.lifecycle ? selected.designed.lifecycle.state : 'active'} · {tr('مرات الاستخدام','Syntheses')}: {selected.designed.usage?.synthesisCount ?? 0}{selected.designed.usage?.lastUsedAt ? ` · ${tr('آخر استخدام','Last used')}: ${new Date(selected.designed.usage.lastUsedAt).toLocaleString()}` : ''}{selected.designed.lifecycle?.providerDeleteStatus ? ` · ${tr('حذف المزود','Provider deletion')}: ${selected.designed.lifecycle.providerDeleteStatus}` : ''}{selected.designed.lifecycle?.erasurePending ? ` · ${tr('المحو لدى المزود معلّق','Provider erasure pending')}` : ''}</p>
           <p className="wa-ps-context-note">{tr('إعادة التسمية تتم محليًا في ملف الصوت؛ اسم المزود لا يقبل التعديل. سحب الموافقة يوقف الصوت فورًا دون حذف المزود.','Rename applies to the workspace profile; the provider display name cannot be updated. Revoking consent stops the voice immediately without deleting it at the provider.')}</p>
@@ -176,6 +209,20 @@ export function VoiceNotesSettings({profiles,legacyVoice,ttsProvider,ttsStreamin
           </div>
           {designError&&<p role="alert" className="wa-ps-error">{designError}</p>}
           {designNotice&&<output className="wa-ps-context-note">{designNotice}</output>}
+        </details>
+        <details className="wa-voice-design">
+          <summary>{tr('اختياري: استنساخ صوت من عيّنات صوتية','Optional: clone a voice from audio samples')}</summary>
+          <p className="wa-ps-context-note">{tr('يلزم تسجيلان لنفس المتحدث البالغ بصيغة WAV (16-bit PCM، أحادي، 24kHz): عيّنة مرجعية 10–120 ثانية، وتسجيل موافقة 3–60 ثانية يقرأ فيه المتحدث بيان الموافقة. يتحقق المزود من تسجيل الموافقة قبل إنشاء الصوت. لا تُحفظ العيّنات بعد الإنشاء — تُحفظ بصماتها فقط للتدقيق.','Two recordings of the same adult speaker are required, as WAV (16-bit PCM, mono, 24 kHz): a 10–120s reference sample and a 3–60s consent recording of the speaker reading the consent statement. The provider verifies the consent recording before creating the voice. Samples are not retained after creation — only their hashes are kept for audit.')}</p>
+          <label className="wa-ps-field"><span>{tr('العيّنة المرجعية (WAV)','Reference sample (WAV)')}</span><input type="file" accept="audio/wav,.wav" aria-label={tr('العيّنة المرجعية','Reference sample')} onChange={event=>setSourceFile(event.target.files?.[0]??null)}/></label>
+          <label className="wa-ps-field"><span>{tr('تسجيل الموافقة (WAV)','Consent recording (WAV)')}</span><input type="file" accept="audio/wav,.wav" aria-label={tr('تسجيل الموافقة','Consent recording')} onChange={event=>setConsentFile(event.target.files?.[0]??null)}/></label>
+          <label className="wa-ps-field"><span>{tr('صاحب الصوت في العيّنات','Whose voice the samples carry')}</span><select value={cloneOwnership} onChange={event=>setCloneOwnership(event.target.value==='consented_donor'?'consented_donor':'own_voice')}><option value="own_voice">{tr('صوتي أنا','My own voice')}</option><option value="consented_donor">{tr('صوت مانح وافق على الاستنساخ','A donor who consented to cloning')}</option></select></label>
+          {cloneOwnership==='consented_donor'&&<label className="wa-ps-switch-row" aria-label={tr('موافقة المانح على الاستنساخ','Donor consent to cloning')}><span><strong>{tr('موافقة المانح','Donor consent')}</strong><small>{tr('أؤكد أن صاحب الصوت وافق على استنساخ صوته واستخدامه هنا. بدون موافقته يُرفض الاستنساخ.','I attest the voice owner consented to their voice being cloned and used here. Without their consent, cloning is refused.')}</small></span><input type="checkbox" checked={donorConsent} onChange={event=>setDonorConsent(event.target.checked)}/></label>}
+          <label className="wa-ps-switch-row" aria-label={tr('إقرار الموافقة على استنساخ الصوت','Voice cloning consent attestation')}><span><strong>{tr('إقرار الموافقة على الاستنساخ','Cloning consent attestation')}</strong><small>{tr('أؤكد أن العيّنتين لنفس المتحدث البالغ، وأن تسجيل الموافقة يقرأ بيان الموافقة، وأن الصوت الناتج اصطناعي وسيُعلَّم كذلك.','I attest both recordings are the same adult speaker, the consent recording reads the consent statement, and the resulting voice is synthetic and will be labelled as such.')}</small></span><input type="checkbox" checked={cloneConsent} onChange={event=>setCloneConsent(event.target.checked)}/></label>
+          <div className="wa-voice-design-actions">
+            <button type="button" className="wa-ps-button wa-ps-button-outline" disabled={!cloneReady} onClick={()=>void clone()}>{clonePending?tr('جارٍ الاستنساخ','Cloning voice'):tr('استنساخ الصوت','Clone voice')}</button>
+          </div>
+          {cloneError&&<p role="alert" className="wa-ps-error">{cloneError}</p>}
+          {cloneNotice&&<output className="wa-ps-context-note">{cloneNotice}</output>}
         </details>
         <label className="wa-ps-field"><span>{tr('تعليمات الصوت','Voice prompt')}</span><textarea rows={3} dir="auto" maxLength={240} value={selected.style} onChange={event=>edit({style:event.target.value})} placeholder="warm, conversational, measured pace"/><small>{tr('تُستخدم هذه التعليمات مع كل رسالة صوتية. يمكنك تعديلها وتجربتها قبل الحفظ.','Applied to every voice note. Edit and preview the prompt before saving.')}</small></label>
         <label className="wa-ps-switch-row" aria-label={tr('إتاحة الصوت للعملاء','Include in voice rotation')}><span><strong>{tr('إتاحة الصوت للعملاء','Include in voice rotation')}</strong><small>{tr('يُستخدم فقط بعد حفظ الإعدادات.','Used after you save changes.')}</small></span><input type="checkbox" role="switch" aria-checked={selected.enabled} checked={selected.enabled} onChange={event=>edit({enabled:event.target.checked})}/></label>

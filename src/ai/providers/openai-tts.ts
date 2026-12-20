@@ -309,6 +309,10 @@ export class OpenAiCompatibleTtsProvider implements TtsProvider {
   readonly storedVoices = false;
   readonly designedVoiceUnavailableReason =
     'Designed voices are stored voices served by Google TTS; the OpenAI-compatible speech endpoint serves its configured voice catalog only and refuses designed voices instead of substituting another voice.';
+  /** #258 slice 13: no sample-cloning contract on the speech endpoint. */
+  readonly voiceCloning = false;
+  readonly cloningUnavailableReason =
+    'Voice cloning from samples is a stored-voice capability served by Google TTS (Voices replication with provider-verified consent audio); the OpenAI-compatible speech endpoint has no cloning contract and will not fake a clone from a catalog voice.';
   private readonly transport: OpenAiTtsTransport;
   private readonly transcode: OpusTranscoder;
   private readonly transcodeStream: StreamOpusTranscoder;

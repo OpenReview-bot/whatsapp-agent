@@ -1,5 +1,5 @@
 import { DesignedVoiceError, designedVoiceState } from '../domain/designed-voices';
-import type { DesignedVoiceLifecycleState, DesignedVoiceRecord, VoiceProfile } from '../domain/types';
+import type { ClonedVoiceProvenance, DesignedVoiceLifecycleState, DesignedVoiceRecord, VoiceProfile } from '../domain/types';
 import type { ModeratorAgent } from './moderator-agent';
 import type { TtsProvider } from './providers/speech';
 import { VoiceDeletionError } from './voice-synthesizer';
@@ -29,6 +29,10 @@ export interface DesignedVoiceSummary {
   name: string;
   voiceId: string;
   provider: 'google';
+  /** #258 slice 13: 'cloned' when the voice was replicated from samples. */
+  origin: 'designed' | 'cloned';
+  /** #258 slice 13: sample provenance (hashes only) for cloned voices. */
+  clone?: ClonedVoiceProvenance;
   state: DesignedVoiceLifecycleState;
   createdBy: DesignedVoiceRecord['createdBy'];
   createdAt: string;
@@ -47,6 +51,8 @@ export function summarizeDesignedVoice(profile: VoiceProfile): DesignedVoiceSumm
     name: profile.name,
     voiceId: record.providerVoiceId,
     provider: record.provider,
+    origin: record.clone ? 'cloned' : 'designed',
+    ...(record.clone ? { clone: record.clone } : {}),
     state: designedVoiceState(record),
     createdBy: record.createdBy,
     createdAt: record.createdAt,
@@ -109,6 +115,12 @@ export interface DesignedVoiceDeleteOutcome {
   provider: 'deleted' | 'already_absent' | 'failed' | 'unsupported';
   local: 'tombstoned' | 'erased';
   erasurePending: boolean;
+  /**
+   * #258 slice 13: sample-erasure verdict for cloned voices. Samples
+   * are never retained, so erasure is structural ('not_retained');
+   * with erase=true the provenance hashes leave with the profile.
+   */
+  sampleErasure?: 'not_retained';
   providerError?: string;
   profile?: VoiceProfile;
 }
@@ -151,6 +163,7 @@ export async function deleteDesignedVoiceLifecycle(
     provider,
     local: applied.local,
     erasurePending: Boolean(options.erase && !confirmed),
+    ...(existing.designed.clone ? { sampleErasure: 'not_retained' as const } : {}),
     ...(providerError ? { providerError } : {}),
     ...(applied.profile ? { profile: applied.profile } : {}),
   };
@@ -170,7 +183,9 @@ export function withDesignedVoiceUsageAudit(tts: TtsProvider, agent: Pick<Modera
     ...(tts.unavailableReason !== undefined ? { unavailableReason: tts.unavailableReason } : {}),
     streamingSynthesis: tts.streamingSynthesis,
     storedVoices: tts.storedVoices,
+    voiceCloning: tts.voiceCloning,
     ...(tts.designedVoiceUnavailableReason !== undefined ? { designedVoiceUnavailableReason: tts.designedVoiceUnavailableReason } : {}),
+    ...(tts.cloningUnavailableReason !== undefined ? { cloningUnavailableReason: tts.cloningUnavailableReason } : {}),
     async synthesizeVoice(text, voiceNameOverride, options) {
       const audio = await tts.synthesizeVoice(text, voiceNameOverride, options);
       const profile = typeof voiceNameOverride === 'object' ? voiceNameOverride : undefined;
@@ -180,6 +195,7 @@ export function withDesignedVoiceUsageAudit(tts: TtsProvider, agent: Pick<Modera
       return audio;
     },
     ...(tts.createDesignedVoice ? { createDesignedVoice: tts.createDesignedVoice.bind(tts) } : {}),
+    ...(tts.cloneVoiceFromSamples ? { cloneVoiceFromSamples: tts.cloneVoiceFromSamples.bind(tts) } : {}),
     ...(tts.deleteDesignedVoice ? { deleteDesignedVoice: tts.deleteDesignedVoice.bind(tts) } : {}),
     ...(tts.getDesignedVoiceState ? { getDesignedVoiceState: tts.getDesignedVoiceState.bind(tts) } : {}),
   };

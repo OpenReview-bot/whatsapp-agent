@@ -18,7 +18,7 @@ import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import { selectVoiceProfile, VoiceCreationError } from '../ai/voice-synthesizer';
 import { TtsUnavailableError, type TtsProvider } from '../ai/providers/speech';
-import { DesignedVoiceError, isDesignedVoiceId } from '../domain/designed-voices';
+import { DesignedVoiceError, isDesignedVoiceId, syntheticAudioDisclosure, syntheticAudioDisclosureComment, CLONE_CONSENT_MAX_BYTES, CLONE_SOURCE_MAX_BYTES } from '../domain/designed-voices';
 import { deleteDesignedVoiceLifecycle, listDesignedVoices, renameDesignedVoiceLifecycle, revokeDesignedVoiceLifecycle } from '../ai/designed-voice-lifecycle';
 import type { MemoryStore } from '../domain/memory-store';
 import { ConversationWorkPendingError } from '../domain/db';
@@ -112,6 +112,12 @@ import { RetentionScheduler, type RetentionSweepReport } from '../persistence/re
 import type { ResolvedRetentionPolicy } from '../persistence/retention-policy';
 import { registerFablePatchRoutes } from './fable-patch-routes';
 import type { FablePatchConfig, FablePatchDocument } from '../domain/fable-patch';
+
+/** #258 slice 13: strict base64 decode for cloning samples; WAV validation runs later. */
+function decodeCloneSampleBase64(value: unknown): Buffer | undefined {
+  if (typeof value !== 'string' || !value || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return undefined;
+  return Buffer.from(value, 'base64');
+}
 
 function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -288,7 +294,7 @@ export interface ApiDependencies {
   safeguardAudits?: ToolSafeguardAuditLedger;
   secretProposals?: SecretProposalStore;
   /** #258: active LLM provider facts for the status surface. */
-  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string }; transcription?: { available: boolean; provider: string }; tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; designedVoices?: number; designedVoiceLifecycle?: { active: number; consentRevoked: number; deleted: number; providerDeleteFailed: number } }; draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean; consentedRoster?: { available: boolean; consentedMembers: number; ownerId: string } } };
+  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string }; transcription?: { available: boolean; provider: string }; tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; voiceCloning?: boolean; designedVoices?: number; clonedVoices?: number; designedVoiceLifecycle?: { active: number; consentRevoked: number; deleted: number; providerDeleteFailed: number } }; draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean; consentedRoster?: { available: boolean; consentedMembers: number; ownerId: string } } };
   trafficRadar?: AiTrafficRadar;
   capabilities?: CapabilityEngine;
   salesPipeline?: SalesPipelineStore;
@@ -2232,7 +2238,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
     voicePreviewPending = true;
     try {
       const audio = await deps.voiceSynthesizer.synthesizeVoice(body.text, body.profile, { signal: c.req.raw.signal });
-      return c.body(new Uint8Array(audio),200,{'Content-Type':'audio/ogg','Cache-Control':'no-store'});
+      // #258 slice 13: stored-voice previews disclose synthetic audio
+      // in the response headers (the Ogg container carries the same
+      // disclosure as a comment).
+      const disclosure = syntheticAudioDisclosure(body.profile);
+      return c.body(new Uint8Array(audio),200,{'Content-Type':'audio/ogg','Cache-Control':'no-store',...(disclosure ? {'X-Synthetic-Audio':syntheticAudioDisclosureComment(disclosure)} : {})});
     } catch (error) {
       // #258 slice 9: designed-voice refusals stay typed and visible —
       // an unowned or consent-missing voice is the owner's to fix (403),
@@ -2276,6 +2286,59 @@ export function createApiServer(deps: ApiDependencies): Hono {
         return c.json({error:'Google Cloud rejected voice creation: project voice-creation quota exhausted or unavailable. Check the Voices API quota before retrying.',code:'VOICE_CREATION_QUOTA'},429);
       }
       return c.json({error:'Voice creation could not be confirmed. Check Google Cloud access and stored voices before retrying.'},502);
+    } finally { voicePreviewPending = false; }
+  });
+
+  // #258 slice 13: voice cloning from samples, behind the clone
+  // consent gate. Owner-session route (same gate as voice design):
+  // samples are uploaded by the owner only, validated as bounded WAV
+  // PCM16 mono 24 kHz, passed to the provider's replication call
+  // (which verifies the consent recording server-side), and then
+  // discarded — only hashes persist in the returned record.
+  app.post('/api/persona/voice-clone', async (c) => {
+    if (!deps.voiceSynthesizer?.available || !deps.voiceSynthesizer.cloneVoiceFromSamples) {
+      return c.json({error:deps.voiceSynthesizer?.cloningUnavailableReason ?? deps.voiceSynthesizer?.unavailableReason ?? 'Voice cloning unavailable',code:'clone_unsupported'},503);
+    }
+    let body: unknown;
+    // Base64 of both capped samples plus JSON overhead.
+    const maxCloneBody = Math.ceil((CLONE_SOURCE_MAX_BYTES + CLONE_CONSENT_MAX_BYTES) * 4 / 3) + 8192;
+    try { body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, maxCloneBody)); }
+    catch (err) { return c.json({error:'Invalid voice clone request'},err instanceof MediaTooLargeError ? 413 : 400); }
+    if (!body || typeof body !== 'object' || !('name' in body) ||
+      typeof body.name !== 'string' || !body.name.trim() || body.name.length > 120) {
+      return c.json({error:'Invalid voice clone'},400);
+    }
+    const sourceAudio = 'sourceAudioBase64' in body ? decodeCloneSampleBase64(body.sourceAudioBase64) : undefined;
+    const consentAudio = 'consentAudioBase64' in body ? decodeCloneSampleBase64(body.consentAudioBase64) : undefined;
+    if (!sourceAudio || !consentAudio) {
+      return c.json({error:'Cloning requires sourceAudioBase64 and consentAudioBase64 WAV samples',code:'sample_invalid'},400);
+    }
+    const sampleOwnership = 'sampleOwnership' in body ? body.sampleOwnership : undefined;
+    const consentAttested = 'consentAttested' in body && body.consentAttested === true;
+    const donorConsentAttested = 'donorConsentAttested' in body && body.donorConsentAttested === true;
+    if (!consentAttested || (sampleOwnership !== 'own_voice' && sampleOwnership !== 'consented_donor') || (sampleOwnership === 'consented_donor' && !donorConsentAttested)) {
+      return c.json({error:'Cloning a voice requires a consent attestation: confirm the samples are your own voice, or a donor voice used with that donor\u2019s consent, and that the consent recording is the same speaker reading the consent statement.',code:'CLONE_CONSENT_REQUIRED'},400);
+    }
+    if (voicePreviewPending) return c.json({error:'A voice operation is already running'},429);
+    voicePreviewPending = true;
+    try {
+      const designed = await deps.voiceSynthesizer.cloneVoiceFromSamples(
+        body.name.trim(),
+        { sourceAudio, consentAudio },
+        { attested: true, createdBy: 'owner', sampleOwnership, ...(sampleOwnership === 'consented_donor' ? { donorConsentAttested: true as const } : {}) },
+      );
+      return c.json({voiceId:designed.providerVoiceId,designed},201);
+    } catch (error) {
+      if (error instanceof DesignedVoiceError) {
+        return c.json({error:error.message,code:error.code}, error.code === 'sample_too_large' ? 413 : 400);
+      }
+      if (error instanceof VoiceCreationError && error.status === 429) {
+        return c.json({error:'Google Cloud rejected voice cloning: project voice-creation quota exhausted or unavailable. Check the Voices API quota before retrying.',code:'VOICE_CREATION_QUOTA'},429);
+      }
+      if (error instanceof VoiceCreationError) {
+        return c.json({error:'Voice cloning was rejected by the provider. Check that both recordings are the same adult speaker and the consent recording reads the consent statement.',code:'VOICE_CLONE_REJECTED'},502);
+      }
+      return c.json({error:'Voice cloning could not be confirmed. Check Google Cloud access and stored voices before retrying.'},502);
     } finally { voicePreviewPending = false; }
   });
 

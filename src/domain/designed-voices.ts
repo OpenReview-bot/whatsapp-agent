@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { isRecord } from './sqlite-values';
-import type { DesignedVoiceLifecycleState, DesignedVoiceRecord, VoiceProfile } from './types';
+import type { ClonedVoiceProvenance, DesignedVoiceLifecycleState, DesignedVoiceRecord, VoiceProfile } from './types';
 
 /**
  * #258 slice 9: the stored designed-voice contract.
@@ -22,6 +23,16 @@ import type { DesignedVoiceLifecycleState, DesignedVoiceRecord, VoiceProfile } f
 
 export const DESIGNED_VOICE_CONSENT_STATEMENT = 'synthetic-voice-design-v1' as const;
 
+/**
+ * #258 slice 13: cloning replicates a real person's voice from samples,
+ * so it carries a distinct consent statement from voice design. The
+ * attestation states the samples are the uploader's own voice or a
+ * donor's voice used with that donor's consent, and the provider
+ * additionally verifies a consent recording from the same speaker
+ * before creating the voice.
+ */
+export const CLONE_VOICE_CONSENT_STATEMENT = 'voice-clone-consent-v1' as const;
+
 export const DESIGNED_VOICE_ID_PATTERN = /^voice_[A-Za-z0-9_-]{1,154}$/;
 
 export function isDesignedVoiceId(voice: string): boolean {
@@ -34,7 +45,11 @@ export type DesignedVoiceErrorCode =
   | 'voice_deleted'
   | 'unowned_voice'
   | 'provider_unsupported'
-  | 'provider_mismatch';
+  | 'provider_mismatch'
+  | 'clone_consent_missing'
+  | 'sample_invalid'
+  | 'sample_too_large'
+  | 'clone_unsupported';
 
 export class DesignedVoiceError extends Error {
   readonly code: DesignedVoiceErrorCode;
@@ -75,9 +90,33 @@ function isDesignedVoiceUsage(value: unknown): boolean {
   return value.lastUsedAt === undefined || isIsoTimestamp(value.lastUsedAt);
 }
 
+const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
+
+/**
+ * #258 slice 13: clone provenance validation. Samples are never
+ * retained, so a record claiming retention is invalid — there is no
+ * encrypted sample store to retain them in, and the record must not
+ * pretend otherwise. A donor clone must carry the donor-consent flag.
+ */
+function isClonedVoiceProvenance(value: unknown): value is ClonedVoiceProvenance {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ['sampleOwnership', 'donorConsentAttested', 'sourceAudioSha256', 'consentAudioSha256', 'sourceAudioBytes', 'consentAudioBytes', 'sampleFormat', 'uploadedBy', 'uploadedAt', 'consentVerifiedByProvider', 'samplesRetained'].includes(key))) return false;
+  if (value.sampleOwnership !== 'own_voice' && value.sampleOwnership !== 'consented_donor') return false;
+  if (value.sampleOwnership === 'consented_donor' && value.donorConsentAttested !== true) return false;
+  if (value.donorConsentAttested !== undefined && value.donorConsentAttested !== true) return false;
+  if (typeof value.sourceAudioSha256 !== 'string' || !SHA256_HEX_PATTERN.test(value.sourceAudioSha256)) return false;
+  if (typeof value.consentAudioSha256 !== 'string' || !SHA256_HEX_PATTERN.test(value.consentAudioSha256)) return false;
+  if (typeof value.sourceAudioBytes !== 'number' || !Number.isInteger(value.sourceAudioBytes) || value.sourceAudioBytes <= 0) return false;
+  if (typeof value.consentAudioBytes !== 'number' || !Number.isInteger(value.consentAudioBytes) || value.consentAudioBytes <= 0) return false;
+  if (value.sampleFormat !== 'wav-pcm16-mono-24khz') return false;
+  if (value.uploadedBy !== 'owner' && value.uploadedBy !== 'mcp') return false;
+  if (!isIsoTimestamp(value.uploadedAt)) return false;
+  return value.consentVerifiedByProvider === true && value.samplesRetained === false;
+}
+
 export function isDesignedVoiceRecord(value: unknown): value is DesignedVoiceRecord {
   if (!isRecord(value)) return false;
-  if (!Object.keys(value).every((key) => ['provider', 'providerVoiceId', 'createdBy', 'createdAt', 'consent', 'lifecycle', 'usage'].includes(key))) return false;
+  if (!Object.keys(value).every((key) => ['provider', 'providerVoiceId', 'createdBy', 'createdAt', 'consent', 'clone', 'lifecycle', 'usage'].includes(key))) return false;
   if (value.provider !== 'google') return false;
   if (typeof value.providerVoiceId !== 'string' || !isDesignedVoiceId(value.providerVoiceId)) return false;
   if (value.createdBy !== 'owner' && value.createdBy !== 'mcp') return false;
@@ -85,11 +124,22 @@ export function isDesignedVoiceRecord(value: unknown): value is DesignedVoiceRec
   if (value.lifecycle !== undefined && !isDesignedVoiceLifecycle(value.lifecycle)) return false;
   if (value.usage !== undefined && !isDesignedVoiceUsage(value.usage)) return false;
   const consent = value.consent;
-  return isRecord(consent)
-    && Object.keys(consent).every((key) => ['attested', 'statement', 'attestedAt'].includes(key))
-    && consent.attested === true
-    && consent.statement === DESIGNED_VOICE_CONSENT_STATEMENT
-    && isIsoTimestamp(consent.attestedAt);
+  if (!isRecord(consent)
+    || !Object.keys(consent).every((key) => ['attested', 'statement', 'attestedAt'].includes(key))
+    || consent.attested !== true
+    || !isIsoTimestamp(consent.attestedAt)) return false;
+  // #258 slice 13: consent statement and clone provenance must agree —
+  // a cloned voice under the design statement never consented to
+  // cloning, and a clone statement without provenance proves nothing.
+  if (value.clone !== undefined) {
+    return consent.statement === CLONE_VOICE_CONSENT_STATEMENT && isClonedVoiceProvenance(value.clone);
+  }
+  return consent.statement === DESIGNED_VOICE_CONSENT_STATEMENT;
+}
+
+/** True when the record is a voice cloned from samples (slice 13). */
+export function isClonedVoiceRecord(record: DesignedVoiceRecord): boolean {
+  return record.clone !== undefined;
 }
 
 /** Lifecycle state of a record; slice-9 records without a tombstone are active. */
@@ -187,12 +237,216 @@ export function assertDesignedVoiceConsent(
   consent: DesignedVoiceConsentAttestation | undefined,
 ): asserts consent is DesignedVoiceConsentAttestation {
   const attested: unknown = consent?.attested;
-  if (attested !== true) {
+  if (!consent || attested !== true) {
     throw new DesignedVoiceError(
       'consent_missing',
       'Creating a designed voice requires a consent attestation: confirm the voice is a synthetic design from a written profile and does not clone a real person without their consent.',
     );
   }
+}
+
+/**
+ * #258 slice 13: voice cloning from samples.
+ *
+ * Cloning needs two recordings of the same adult speaker — a reference
+ * (source) sample and a consent recording in which the speaker reads
+ * the provider's consent statement; the provider verifies the consent
+ * recording before creating the voice, so a third party's voice cannot
+ * be cloned from scraped audio alone. This module adds the workspace
+ * gates in front of that provider verification: an explicit
+ * sample-ownership + consent attestation (distinct consent statement),
+ * bounded sample validation, and hash-only provenance. Raw samples are
+ * held in memory for the provider call and then discarded — the repo
+ * has no encrypted-at-rest sample store, so retention is refused
+ * structurally rather than improvised.
+ */
+
+export interface CloneVoiceSamples {
+  sourceAudio: Buffer;
+  consentAudio: Buffer;
+}
+
+export interface CloneConsentAttestation {
+  attested: true;
+  createdBy: DesignedVoiceRecord['createdBy'];
+  sampleOwnership: ClonedVoiceProvenance['sampleOwnership'];
+  donorConsentAttested?: true;
+}
+
+/** Clone creation gate: no attestation, no provider call. */
+export function assertCloneConsent(
+  consent: CloneConsentAttestation | undefined,
+): asserts consent is CloneConsentAttestation {
+  const attested: unknown = consent?.attested;
+  if (!consent || attested !== true) {
+    throw new DesignedVoiceError(
+      'clone_consent_missing',
+      'Cloning a voice requires a consent attestation: confirm the samples are your own voice, or a donor voice used with that donor\u2019s consent, and that the consent recording is the same speaker reading the consent statement.',
+    );
+  }
+  if (consent.sampleOwnership !== 'own_voice' && consent.sampleOwnership !== 'consented_donor') {
+    throw new DesignedVoiceError(
+      'clone_consent_missing',
+      'Cloning a voice requires declaring whose voice the samples carry: your own voice, or a donor voice used with that donor\u2019s consent.',
+    );
+  }
+  if (consent.sampleOwnership === 'consented_donor' && consent.donorConsentAttested !== true) {
+    throw new DesignedVoiceError(
+      'clone_consent_missing',
+      'Cloning a donor\u2019s voice requires attesting that the donor consented to their voice being cloned; third-party samples without donor consent are refused.',
+    );
+  }
+}
+
+/** WAV PCM16 mono 24 kHz: 48,000 bytes per second of audio. */
+const CLONE_SAMPLE_BYTES_PER_SECOND = 48_000;
+export const CLONE_SOURCE_MIN_SECONDS = 10;
+export const CLONE_SOURCE_MAX_SECONDS = 120;
+export const CLONE_CONSENT_MIN_SECONDS = 3;
+export const CLONE_CONSENT_MAX_SECONDS = 60;
+/** Hard byte caps (duration cap + WAV header slack), checked before parsing. */
+export const CLONE_SOURCE_MAX_BYTES = CLONE_SOURCE_MAX_SECONDS * CLONE_SAMPLE_BYTES_PER_SECOND + 65_536;
+export const CLONE_CONSENT_MAX_BYTES = CLONE_CONSENT_MAX_SECONDS * CLONE_SAMPLE_BYTES_PER_SECOND + 65_536;
+
+interface WavSampleInfo {
+  durationSeconds: number;
+  bytes: number;
+  sha256: string;
+}
+
+export interface ValidatedCloneSamples {
+  source: WavSampleInfo;
+  consent: WavSampleInfo;
+}
+
+/**
+ * Parses a WAV sample strictly: RIFF/WAVE container, a PCM fmt chunk
+ * (16-bit, mono, 24 kHz — the provider's replication format), and a
+ * data chunk whose declared length fits the buffer. Anything else is
+ * refused typed before any provider call; the provider re-verifies
+ * content (speaker match, consent statement) server-side.
+ */
+function parseCloneWavSample(sample: Buffer, label: 'source' | 'consent'): WavSampleInfo {
+  const invalid = (reason: string): DesignedVoiceError => new DesignedVoiceError(
+    'sample_invalid',
+    `The ${label} sample is not a usable cloning sample: ${reason}. Provide a WAV file with 16-bit PCM, mono, 24 kHz audio.`,
+  );
+  if (sample.length < 44) throw invalid('file is too small to be a WAV recording');
+  if (sample.toString('ascii', 0, 4) !== 'RIFF' || sample.toString('ascii', 8, 12) !== 'WAVE') {
+    throw invalid('file is not a WAV container');
+  }
+  let fmt: { audioFormat: number; channels: number; sampleRate: number; bitsPerSample: number } | undefined;
+  let dataBytes: number | undefined;
+  let offset = 12;
+  while (offset + 8 <= sample.length) {
+    const chunkId = sample.toString('ascii', offset, offset + 4);
+    const chunkSize = sample.readUInt32LE(offset + 4);
+    const chunkStart = offset + 8;
+    if (chunkStart + chunkSize > sample.length) throw invalid('a WAV chunk extends past the end of the file');
+    if (chunkId === 'fmt ') {
+      if (chunkSize < 16) throw invalid('the WAV format chunk is truncated');
+      fmt = {
+        audioFormat: sample.readUInt16LE(chunkStart),
+        channels: sample.readUInt16LE(chunkStart + 2),
+        sampleRate: sample.readUInt32LE(chunkStart + 4),
+        bitsPerSample: sample.readUInt16LE(chunkStart + 14),
+      };
+    } else if (chunkId === 'data') {
+      dataBytes = chunkSize;
+    }
+    offset = chunkStart + chunkSize + (chunkSize % 2);
+  }
+  if (!fmt) throw invalid('the WAV format chunk is missing');
+  if (dataBytes === undefined) throw invalid('the WAV audio data chunk is missing');
+  if (fmt.audioFormat !== 1) throw invalid('audio is not linear PCM');
+  if (fmt.channels !== 1) throw invalid('audio is not mono');
+  if (fmt.sampleRate !== 24000) throw invalid('audio sample rate is not 24 kHz');
+  if (fmt.bitsPerSample !== 16) throw invalid('audio is not 16-bit');
+  const durationSeconds = dataBytes / CLONE_SAMPLE_BYTES_PER_SECOND;
+  const min = label === 'source' ? CLONE_SOURCE_MIN_SECONDS : CLONE_CONSENT_MIN_SECONDS;
+  const max = label === 'source' ? CLONE_SOURCE_MAX_SECONDS : CLONE_CONSENT_MAX_SECONDS;
+  if (durationSeconds < min) throw invalid(`recording is ${durationSeconds.toFixed(1)}s; at least ${min}s of speech is required`);
+  if (durationSeconds > max) {
+    throw new DesignedVoiceError(
+      'sample_too_large',
+      `The ${label} sample is ${durationSeconds.toFixed(1)}s; cloning samples are capped at ${max}s. Trim the recording and retry.`,
+    );
+  }
+  return { durationSeconds, bytes: sample.length, sha256: createHash('sha256').update(sample).digest('hex') };
+}
+
+/** Validates both cloning samples; returns provenance facts (hashes, sizes). */
+export function validateCloneSamples(samples: CloneVoiceSamples): ValidatedCloneSamples {
+  if (samples.sourceAudio.length > CLONE_SOURCE_MAX_BYTES) {
+    throw new DesignedVoiceError('sample_too_large', `The source sample exceeds the ${CLONE_SOURCE_MAX_SECONDS}s cloning cap. Trim the recording and retry.`);
+  }
+  if (samples.consentAudio.length > CLONE_CONSENT_MAX_BYTES) {
+    throw new DesignedVoiceError('sample_too_large', `The consent sample exceeds the ${CLONE_CONSENT_MAX_SECONDS}s cloning cap. Trim the recording and retry.`);
+  }
+  return {
+    source: parseCloneWavSample(samples.sourceAudio, 'source'),
+    consent: parseCloneWavSample(samples.consentAudio, 'consent'),
+  };
+}
+
+/** Builds the durable cloned-voice record stamped after provider creation. */
+export function buildClonedVoiceRecord(
+  providerVoiceId: string,
+  consent: CloneConsentAttestation,
+  samples: CloneVoiceSamples,
+  now: Date = new Date(),
+): DesignedVoiceRecord {
+  const validated = validateCloneSamples(samples);
+  const stamp = now.toISOString();
+  return {
+    provider: 'google',
+    providerVoiceId,
+    createdBy: consent.createdBy,
+    createdAt: stamp,
+    consent: { attested: true, statement: CLONE_VOICE_CONSENT_STATEMENT, attestedAt: stamp },
+    clone: {
+      sampleOwnership: consent.sampleOwnership,
+      ...(consent.sampleOwnership === 'consented_donor' ? { donorConsentAttested: true as const } : {}),
+      sourceAudioSha256: validated.source.sha256,
+      consentAudioSha256: validated.consent.sha256,
+      sourceAudioBytes: validated.source.bytes,
+      consentAudioBytes: validated.consent.bytes,
+      sampleFormat: 'wav-pcm16-mono-24khz',
+      uploadedBy: consent.createdBy,
+      uploadedAt: stamp,
+      consentVerifiedByProvider: true,
+      samplesRetained: false,
+    },
+  };
+}
+
+/**
+ * Synthetic-audio disclosure metadata for transports that can carry it
+ * (Ogg Opus comments, HTTP response headers). Stored voices are
+ * synthetic by construction; cloned voices disclose their origin and
+ * consent basis so a listener-side surface can label the audio.
+ */
+export interface SyntheticAudioDisclosure {
+  synthetic: true;
+  origin: 'cloned' | 'designed';
+  voiceId: string;
+  consentStatement: DesignedVoiceRecord['consent']['statement'];
+}
+
+export function syntheticAudioDisclosure(profile: VoiceProfile | undefined): SyntheticAudioDisclosure | undefined {
+  const record = profile?.designed;
+  if (!record || !isDesignedVoiceRecord(record)) return undefined;
+  return {
+    synthetic: true,
+    origin: record.clone ? 'cloned' : 'designed',
+    voiceId: record.providerVoiceId,
+    consentStatement: record.consent.statement,
+  };
+}
+
+/** One-line disclosure text for audio-container comments. */
+export function syntheticAudioDisclosureComment(disclosure: SyntheticAudioDisclosure): string {
+  return `Synthetic audio: ${disclosure.origin} voice ${disclosure.voiceId} (consent ${disclosure.consentStatement})`;
 }
 
 /**

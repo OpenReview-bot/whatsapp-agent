@@ -215,6 +215,7 @@ describe('TTS slot selection (#258 slice 7)', () => {
       available: true,
       streamingSynthesis: false,
       storedVoices: false,
+      voiceCloning: false,
       async synthesizeVoice(text: string) { return Buffer.from(`audio:${text}`); },
     };
     const slot = createTtsProvider({

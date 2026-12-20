@@ -91,6 +91,7 @@ describe('TTS slot (#258 slice 3)', () => {
     available: true,
     streamingSynthesis: true,
     storedVoices: true,
+    voiceCloning: true,
     async synthesizeVoice(text: string) { return Buffer.from(`audio:${text}`); },
     async createDesignedVoice() { return { provider: 'google' as const, providerVoiceId: 'voice_fixture', createdBy: 'owner' as const, createdAt: '2026-12-20T00:00:00.000Z', consent: { attested: true as const, statement: 'synthetic-voice-design-v1' as const, attestedAt: '2026-12-20T00:00:00.000Z' } }; },
   };

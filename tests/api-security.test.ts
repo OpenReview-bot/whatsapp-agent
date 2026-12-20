@@ -9,6 +9,17 @@ import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
+/** #258 slice 13: base64 WAV PCM16 mono 24 kHz cloning-sample fixture. */
+function cloneWavBase64(seconds: number): string {
+  const dataBytes = seconds * 48000;
+  const buf = Buffer.alloc(44 + dataBytes);
+  buf.write('RIFF',0,'ascii'); buf.writeUInt32LE(36+dataBytes,4); buf.write('WAVE',8,'ascii');
+  buf.write('fmt ',12,'ascii'); buf.writeUInt32LE(16,16); buf.writeUInt16LE(1,20); buf.writeUInt16LE(1,22);
+  buf.writeUInt32LE(24000,24); buf.writeUInt32LE(48000,28); buf.writeUInt16LE(2,32); buf.writeUInt16LE(16,34);
+  buf.write('data',36,'ascii'); buf.writeUInt32LE(dataBytes,40);
+  return buf.toString('base64');
+}
+
 const stores: MemoryStore[] = [];
 
 function createTestDeps(options: { onDisconnect?: () => void } = {}) {
@@ -319,6 +330,61 @@ test('designed-voice lifecycle: revoke stops speech, delete tombstones honestly,
   expect(erased.status).toBe(200);
   expect((await erased.json())).toMatchObject({state:'deleted',local:'erased',erasurePending:false});
   expect(deps.moderatorAgent.getPersona().voiceProfiles?.some((p)=>p.voice==='voice_owned')).toBe(false);
+});
+
+test('voice cloning requires clone consent, validates samples, and discloses synthetic audio (#258 slice 13)', async () => {
+  const deps = createTestDeps();
+  const voiceCalls: unknown[] = [];
+  const synth = new VoiceSynthesizer({
+    streaming:false,
+    authProvider:async()=>({token:'fixture',project:'fixture'}),
+    transcode:async(input)=>input,
+    fetcher:async(url,init)=>{
+      if (url.includes('/voices')) { voiceCalls.push(JSON.parse(typeof init?.body==='string'?init.body:'{}')); return Response.json({id:'voice_cloned'}); }
+      return Response.json({candidates:[{content:{parts:[{inlineData:{data:Buffer.alloc(44).toString('base64')}}]}}]});
+    },
+  });
+  const app = createApiServer({...deps,voiceSynthesizer:synth});
+  const clone = (body: unknown) => app.request('/api/persona/voice-clone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const valid = {name:'Mine',sourceAudioBase64:cloneWavBase64(30),consentAudioBase64:cloneWavBase64(10),sampleOwnership:'own_voice',consentAttested:true};
+  // No attestation: refused before any provider call.
+  const noConsent = await clone({...valid,consentAttested:false});
+  expect(noConsent.status).toBe(400);
+  expect((await noConsent.json()).code).toBe('CLONE_CONSENT_REQUIRED');
+  // Donor clone without donor consent: refused (third-party path).
+  const donor = await clone({...valid,sampleOwnership:'consented_donor'});
+  expect(donor.status).toBe(400);
+  expect((await donor.json()).code).toBe('CLONE_CONSENT_REQUIRED');
+  // Malformed sample: refused typed, still no provider call.
+  const badSample = await clone({...valid,sourceAudioBase64:Buffer.from('not a wav').toString('base64')});
+  expect(badSample.status).toBe(400);
+  expect((await badSample.json()).code).toBe('sample_invalid');
+  expect(voiceCalls).toHaveLength(0);
+  // Valid clone: 201 with the clone-consent record and hash-only provenance.
+  const created = await clone(valid);
+  expect(created.status).toBe(201);
+  const createdBody = await created.json();
+  expect(createdBody.voiceId).toBe('voice_cloned');
+  expect(createdBody.designed.consent.statement).toBe('voice-clone-consent-v1');
+  expect(createdBody.designed.clone.samplesRetained).toBe(false);
+  expect(createdBody.designed.clone.sourceAudioSha256).toMatch(/^[0-9a-f]{64}$/);
+  expect(voiceCalls).toHaveLength(1);
+  // Preview of the cloned voice carries synthetic-audio disclosure.
+  const clonedProfile = {id:'c1',name:'Mine',voice:'voice_cloned',model:'gemini-3.8-flash-tts',style:'natural',enabled:true,designed:createdBody.designed};
+  const preview = await app.request('/api/persona/voice-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'Hello',profile:clonedProfile})});
+  expect(preview.status).toBe(200);
+  expect(preview.headers.get('X-Synthetic-Audio')).toContain('cloned voice voice_cloned');
+  // The cloned profile saves through the same save gate.
+  const put = await app.request('/api/persona',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({persona:{voiceProfiles:[clonedProfile]}})});
+  expect(put.status).toBe(200);
+  // List surface names the cloned origin.
+  const listed = await app.request('/api/persona/voice-design');
+  expect((await listed.json()).voices).toEqual([expect.objectContaining({voiceId:'voice_cloned',origin:'cloned',state:'active'})]);
+  // Erase removes the profile and its provenance.
+  const erased = await app.request('/api/persona/voice-design/voice_cloned?erase=true',{method:'DELETE'});
+  expect(erased.status).toBe(200);
+  expect((await erased.json())).toMatchObject({state:'deleted',local:'erased',sampleErasure:'not_retained'});
+  expect(deps.moderatorAgent.getPersona().voiceProfiles?.some((p)=>p.voice==='voice_cloned')).toBe(false);
 });
 
 test('AI voiceprint generates a preset and prompt without creating a cloud voice or activating it', async () => {

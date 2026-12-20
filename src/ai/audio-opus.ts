@@ -1,5 +1,6 @@
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import { buildSpawnEnv } from '../spawn-env';
+import { syntheticAudioDisclosureComment, type SyntheticAudioDisclosure } from '../domain/designed-voices';
 import { AsyncQueue, WavPcmExtractor, type PcmFormat } from './tts-stream';
 
 /**
@@ -9,14 +10,25 @@ import { AsyncQueue, WavPcmExtractor, type PcmFormat } from './tts-stream';
  * audio WhatsApp would reject or mislabel.
  */
 
-export type OpusTranscoder = (input: Buffer) => Promise<Buffer>;
+/**
+ * #258 slice 13: when a disclosure rides along, the Ogg Opus output
+ * carries it as a container comment — the transport-supported form of
+ * synthetic-audio disclosure metadata for stored (designed/cloned)
+ * voices. Catalog voices pass no disclosure and stay untagged.
+ */
+export type OpusTranscoder = (input: Buffer, disclosure?: SyntheticAudioDisclosure) => Promise<Buffer>;
 
 const OPUS_ARGS = ['-c:a', 'libopus', '-b:a', '24k', '-application', 'voip', '-f', 'ogg', 'pipe:1'];
 
-export async function transcodeToOggOpus(input: Buffer): Promise<Buffer> {
+function opusArgs(disclosure?: SyntheticAudioDisclosure): string[] {
+  if (!disclosure) return OPUS_ARGS;
+  return ['-c:a', 'libopus', '-b:a', '24k', '-application', 'voip', '-metadata', `comment=${syntheticAudioDisclosureComment(disclosure)}`, '-f', 'ogg', 'pipe:1'];
+}
+
+export async function transcodeToOggOpus(input: Buffer, disclosure?: SyntheticAudioDisclosure): Promise<Buffer> {
   try {
     const ffmpeg = Bun.spawn(
-      ['ffmpeg', '-v', 'error', '-i', 'pipe:0', ...OPUS_ARGS],
+      ['ffmpeg', '-v', 'error', '-i', 'pipe:0', ...opusArgs(disclosure)],
       {
         stdin: input,
         stdout: 'pipe',
@@ -45,6 +57,8 @@ export interface StreamTranscodeOptions {
   /** Fires once, when the first transcoded Opus byte leaves ffmpeg. */
   onFirstAudio?: (ms: number) => void;
   startedAt?: number;
+  /** #258 slice 13: synthetic-audio disclosure written as an Ogg comment. */
+  disclosure?: SyntheticAudioDisclosure;
 }
 
 export type StreamOpusTranscoder = (
@@ -69,7 +83,7 @@ export async function transcodeStreamToOggOpus(
   const inputArgs = options.input === 'pcm'
     ? ['-f', 's16le', '-ar', String(options.sampleRate ?? 24000), '-ac', String(options.channels ?? 1), '-i', 'pipe:0']
     : ['-i', 'pipe:0'];
-  const ffmpeg = Bun.spawn(['ffmpeg', '-v', 'error', ...inputArgs, ...OPUS_ARGS], {
+  const ffmpeg = Bun.spawn(['ffmpeg', '-v', 'error', ...inputArgs, ...opusArgs(options.disclosure)], {
     stdin: 'pipe',
     stdout: 'pipe',
     stderr: 'ignore',

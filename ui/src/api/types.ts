@@ -322,7 +322,7 @@ export interface SystemStatus {
     webSearch?: { available: boolean; provider: string };
     /** #258 slice 3: speech slot availability for the active provider. */
     transcription?: { available: boolean; provider: string };
-    tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; designedVoices?: number; designedVoiceLifecycle?: { active: number; consentRevoked: number; deleted: number; providerDeleteFailed: number } };
+    tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; voiceCloning?: boolean; designedVoices?: number; clonedVoices?: number; designedVoiceLifecycle?: { active: number; consentRevoked: number; deleted: number; providerDeleteFailed: number } };
     /** #258 slice 4: objective-draft slot availability; slice 6 adds the Vertex mount health when mounted. */
     draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean };
   };
@@ -427,7 +427,21 @@ export interface DesignedVoiceRecord {
   providerVoiceId: string;
   createdBy: 'owner' | 'mcp';
   createdAt: string;
-  consent: { attested: true; statement: 'synthetic-voice-design-v1'; attestedAt: string };
+  consent: { attested: true; statement: 'synthetic-voice-design-v1' | 'voice-clone-consent-v1'; attestedAt: string };
+  /** #258 slice 13: present on voices cloned from samples (hashes only). */
+  clone?: {
+    sampleOwnership: 'own_voice' | 'consented_donor';
+    donorConsentAttested?: true;
+    sourceAudioSha256: string;
+    consentAudioSha256: string;
+    sourceAudioBytes: number;
+    consentAudioBytes: number;
+    sampleFormat: 'wav-pcm16-mono-24khz';
+    uploadedBy: 'owner' | 'mcp';
+    uploadedAt: string;
+    consentVerifiedByProvider: true;
+    samplesRetained: false;
+  };
   /** #258 slice 10: lifecycle tombstone; absent means active. */
   lifecycle?: {
     state: 'consent_revoked' | 'deleted' | 'provider_delete_failed';

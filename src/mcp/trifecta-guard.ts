@@ -58,6 +58,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_check_temporal_freshness': { tier: 'read' },
   'whatsapp_clean_workspace': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_clear_chat_messages': { tier: 'mutate', gateWhenTainted: true },
+  'whatsapp_clone_voice': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_close_poll': { tier: 'mutate' },
   'whatsapp_compact_learning': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_compress_context_now': { tier: 'mutate' },

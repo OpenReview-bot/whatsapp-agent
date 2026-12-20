@@ -1,5 +1,5 @@
 import { decodeAssistantSettings } from '../../domain/assistant-settings';
-import { isDesignedVoiceId } from '../../domain/designed-voices';
+import { CLONE_CONSENT_MAX_BYTES, CLONE_SOURCE_MAX_BYTES, isDesignedVoiceId } from '../../domain/designed-voices';
 import {
   deleteDesignedVoiceLifecycle,
   listDesignedVoices,
@@ -16,6 +16,17 @@ import {
   requireService,
   requiredString,
 } from '../tool-registry';
+
+/** #258 slice 13: strict base64 decode for cloning samples, bounded before WAV validation. */
+function decodeCloneSample(value: unknown, label: string, maxBytes: number): Buffer {
+  const encoded = requiredString(value, label);
+  if (!encoded || encoded.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+    throw new Error(`${label} must be base64-encoded WAV audio`);
+  }
+  const decoded = Buffer.from(encoded, 'base64');
+  if (decoded.length > maxBytes) throw new Error(`${label} exceeds the cloning sample size cap`);
+  return decoded;
+}
 
 export const settingsTools: McpToolDefinition[] = [
   {
@@ -126,8 +137,52 @@ export const settingsTools: McpToolDefinition[] = [
     },
   },
   {
+    name: 'whatsapp_clone_voice',
+    description: 'Clone a voice from audio samples via the configured voice synthesizer (Google Voices replication). Requires a clone consent attestation: the samples are the uploader\u2019s own voice, or a donor voice used with that donor\u2019s consent (donorConsentAttested). Both recordings must be the same adult speaker — a reference sample (10-120s) and a consent recording (3-60s) of the speaker reading the provider consent statement — as WAV 16-bit PCM mono 24 kHz, base64-encoded. The provider verifies the consent recording before creating the voice. Raw samples are never retained; the returned record carries hash-only provenance and the voice-clone-consent-v1 statement. Cloned voices share the designed-voice lifecycle (revoke/delete/erasure).',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Voice name (1-120 chars)' },
+        sourceAudioBase64: { type: 'string', description: 'Base64 WAV reference sample (16-bit PCM mono 24 kHz, 10-120s)' },
+        consentAudioBase64: { type: 'string', description: 'Base64 WAV consent recording: the same speaker reading the provider consent statement (16-bit PCM mono 24 kHz, 3-60s)' },
+        sampleOwnership: { type: 'string', enum: ['own_voice', 'consented_donor'], description: 'Whose voice the samples carry' },
+        consentAttested: { type: 'boolean', description: 'Must be true: attests sample ownership and that the consent recording is the same speaker reading the consent statement' },
+        donorConsentAttested: { type: 'boolean', description: 'Must be true for consented_donor clones: the donor consented to their voice being cloned' },
+      },
+      required: ['name', 'sourceAudioBase64', 'consentAudioBase64', 'sampleOwnership', 'consentAttested'],
+    },
+    handler: async (args, ctx) => {
+      const synth = requireService(ctx.voiceSynthesizer, 'Voice synthesizer');
+      if (!synth.available || !synth.cloneVoiceFromSamples) {
+        throw new Error(synth.cloningUnavailableReason ?? synth.unavailableReason ?? 'Voice cloning is unavailable in this runtime');
+      }
+      const name = requiredString(args.name, 'name').trim();
+      if (!name || name.length > 120) throw new Error('name must be 1-120 characters');
+      const sourceAudio = decodeCloneSample(args.sourceAudioBase64, 'sourceAudioBase64', CLONE_SOURCE_MAX_BYTES);
+      const consentAudio = decodeCloneSample(args.consentAudioBase64, 'consentAudioBase64', CLONE_CONSENT_MAX_BYTES);
+      const sampleOwnership = requiredString(args.sampleOwnership, 'sampleOwnership');
+      if (sampleOwnership !== 'own_voice' && sampleOwnership !== 'consented_donor') {
+        throw new Error('sampleOwnership must be own_voice or consented_donor');
+      }
+      if (args.consentAttested !== true) {
+        throw new Error('consentAttested must be true: cloning a voice requires a consent attestation that the samples are your own voice, or a donor voice used with that donor\u2019s consent, and that the consent recording is the same speaker reading the consent statement');
+      }
+      if (sampleOwnership === 'consented_donor' && args.donorConsentAttested !== true) {
+        throw new Error('donorConsentAttested must be true: cloning a donor\u2019s voice requires attesting the donor consented to their voice being cloned');
+      }
+      const designed = await synth.cloneVoiceFromSamples(
+        name,
+        { sourceAudio, consentAudio },
+        { attested: true, createdBy: 'mcp', sampleOwnership, ...(sampleOwnership === 'consented_donor' ? { donorConsentAttested: true as const } : {}) },
+      );
+      return { success: true, voiceId: designed.providerVoiceId, designed };
+    },
+  },
+  {
     name: 'whatsapp_list_designed_voices',
-    description: 'List stored designed voices with lifecycle state (active, consent_revoked, deleted, provider_delete_failed), provider deletion outcome, and usage audit (synthesis count, last used).',
+    description: 'List stored designed and cloned voices with origin (designed|cloned), clone sample provenance (hashes only; samples are never retained), lifecycle state (active, consent_revoked, deleted, provider_delete_failed), provider deletion outcome, and usage audit (synthesis count, last used).',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },

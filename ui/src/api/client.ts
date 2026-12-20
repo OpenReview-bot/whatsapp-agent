@@ -8,7 +8,18 @@ function isDesignedVoiceRecord(value: unknown): value is DesignedVoiceRecord {
   if (value.createdBy !== 'owner' && value.createdBy !== 'mcp') return false;
   if (typeof value.createdAt !== 'string' || Number.isNaN(Date.parse(value.createdAt))) return false;
   const consent = value.consent;
-  return record(consent) && consent.attested === true && consent.statement === 'synthetic-voice-design-v1' && typeof consent.attestedAt === 'string' && !Number.isNaN(Date.parse(consent.attestedAt));
+  if (!record(consent) || consent.attested !== true || typeof consent.attestedAt !== 'string' || Number.isNaN(Date.parse(consent.attestedAt))) return false;
+  // #258 slice 13: clone provenance and the clone consent statement
+  // must agree; a cloned voice under the design statement is invalid.
+  if (value.clone !== undefined) {
+    const clone = value.clone;
+    return consent.statement === 'voice-clone-consent-v1' && record(clone)
+      && (clone.sampleOwnership === 'own_voice' || clone.sampleOwnership === 'consented_donor')
+      && typeof clone.sourceAudioSha256 === 'string' && /^[0-9a-f]{64}$/.test(clone.sourceAudioSha256)
+      && typeof clone.consentAudioSha256 === 'string' && /^[0-9a-f]{64}$/.test(clone.consentAudioSha256)
+      && clone.samplesRetained === false && clone.consentVerifiedByProvider === true;
+  }
+  return consent.statement === 'synthetic-voice-design-v1';
 }
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
@@ -851,6 +862,17 @@ export const api = {
     const body:unknown = await res.json().catch(()=>null);
     if (!res.ok) throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Voice creation could not be confirmed',res.status);
     if (!record(body) || typeof body.voiceId !== 'string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(body.voiceId) || !isDesignedVoiceRecord(body.designed) || body.designed.providerVoiceId !== body.voiceId) throw new ApiError('Voice creation returned an invalid designed-voice record');
+    return {voiceId:body.voiceId,designed:body.designed};
+  },
+
+  /** #258 slice 13: clone a voice from samples behind the clone consent gate. */
+  async cloneVoice(name: string, sourceAudioBase64: string, consentAudioBase64: string, sampleOwnership: 'own_voice' | 'consented_donor', consentAttested: boolean, donorConsentAttested: boolean): Promise<{voiceId:string;designed:DesignedVoiceRecord}> {
+    const res = await fetch(BASE_URL + '/persona/voice-clone', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name,sourceAudioBase64,consentAudioBase64,sampleOwnership,consentAttested,donorConsentAttested})
+    });
+    const body:unknown = await res.json().catch(()=>null);
+    if (!res.ok) throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Voice cloning could not be confirmed',res.status);
+    if (!record(body) || typeof body.voiceId !== 'string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(body.voiceId) || !isDesignedVoiceRecord(body.designed) || body.designed.providerVoiceId !== body.voiceId || !body.designed.clone) throw new ApiError('Voice cloning returned an invalid cloned-voice record');
     return {voiceId:body.voiceId,designed:body.designed};
   },
 

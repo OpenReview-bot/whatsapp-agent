@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 148,
-      "toolListJsonBytes": 73647,
+      "count": 149,
+      "toolListJsonBytes": 75516,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -24,6 +24,7 @@
         "whatsapp_check_temporal_freshness",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_clone_voice",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
         "whatsapp_connect_google_sheets",
@@ -167,7 +168,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 73,
-      "toolListJsonBytes": 32206,
+      "toolListJsonBytes": 32310,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -267,8 +268,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 149,
-      "toolListJsonBytes": 74451,
+      "count": 150,
+      "toolListJsonBytes": 76320,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -284,6 +285,7 @@
         "whatsapp_check_temporal_freshness",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_clone_voice",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
         "whatsapp_connect_google_sheets",
@@ -429,8 +431,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 149,
-      "toolListJsonBytes": 74451,
+      "count": 150,
+      "toolListJsonBytes": 76320,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -446,6 +448,7 @@
         "whatsapp_check_temporal_freshness",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_clone_voice",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
         "whatsapp_connect_google_sheets",
@@ -589,8 +592,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 148,
-      "toolListJsonBytes": 73647,
+      "count": 149,
+      "toolListJsonBytes": 75516,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -606,6 +609,7 @@
         "whatsapp_check_temporal_freshness",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_clone_voice",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
         "whatsapp_connect_google_sheets",
@@ -748,8 +752,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 148,
-      "toolListJsonBytes": 73647,
+      "count": 149,
+      "toolListJsonBytes": 75516,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -765,6 +769,7 @@
         "whatsapp_check_temporal_freshness",
         "whatsapp_clean_workspace",
         "whatsapp_clear_chat_messages",
+        "whatsapp_clone_voice",
         "whatsapp_compact_learning",
         "whatsapp_compress_context_now",
         "whatsapp_connect_google_sheets",
@@ -1535,6 +1540,74 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_clone_voice",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "voiceSynthesizer"
+        ],
+        "explicitlyRequiredServices": [
+          "voiceSynthesizer"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_clone_voice",
+        "description": "Clone a voice from audio samples via the configured voice synthesizer (Google Voices replication). Requires a clone consent attestation: the samples are the uploader’s own voice, or a donor voice used with that donor’s consent (donorConsentAttested). Both recordings must be the same adult speaker — a reference sample (10-120s) and a consent recording (3-60s) of the speaker reading the provider consent statement — as WAV 16-bit PCM mono 24 kHz, base64-encoded. The provider verifies the consent recording before creating the voice. Raw samples are never retained; the returned record carries hash-only provenance and the voice-clone-consent-v1 statement. Cloned voices share the designed-voice lifecycle (revoke/delete/erasure).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Voice name (1-120 chars)"
+            },
+            "sourceAudioBase64": {
+              "type": "string",
+              "description": "Base64 WAV reference sample (16-bit PCM mono 24 kHz, 10-120s)"
+            },
+            "consentAudioBase64": {
+              "type": "string",
+              "description": "Base64 WAV consent recording: the same speaker reading the provider consent statement (16-bit PCM mono 24 kHz, 3-60s)"
+            },
+            "sampleOwnership": {
+              "type": "string",
+              "enum": [
+                "own_voice",
+                "consented_donor"
+              ],
+              "description": "Whose voice the samples carry"
+            },
+            "consentAttested": {
+              "type": "boolean",
+              "description": "Must be true: attests sample ownership and that the consent recording is the same speaker reading the consent statement"
+            },
+            "donorConsentAttested": {
+              "type": "boolean",
+              "description": "Must be true for consented_donor clones: the donor consented to their voice being cloned"
+            }
+          },
+          "required": [
+            "name",
+            "sourceAudioBase64",
+            "consentAudioBase64",
+            "sampleOwnership",
+            "consentAttested"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -4608,7 +4681,7 @@
       },
       "schema": {
         "name": "whatsapp_list_designed_voices",
-        "description": "List stored designed voices with lifecycle state (active, consent_revoked, deleted, provider_delete_failed), provider deletion outcome, and usage audit (synthesis count, last used).",
+        "description": "List stored designed and cloned voices with origin (designed|cloned), clone sample provenance (hashes only; samples are never retained), lifecycle state (active, consent_revoked, deleted, provider_delete_failed), provider deletion outcome, and usage audit (synthesis count, last used).",
         "inputSchema": {
           "type": "object",
           "properties": {}
@@ -7820,6 +7893,7 @@
       "whatsapp_check_temporal_freshness",
       "whatsapp_clean_workspace",
       "whatsapp_clear_chat_messages",
+      "whatsapp_clone_voice",
       "whatsapp_compact_learning",
       "whatsapp_compress_context_now",
       "whatsapp_connect_google_sheets",
@@ -7964,6 +8038,7 @@
       "whatsapp_approve_draft",
       "whatsapp_assign_conversation",
       "whatsapp_clean_workspace",
+      "whatsapp_clone_voice",
       "whatsapp_compact_learning",
       "whatsapp_compress_context_now",
       "whatsapp_connect_google_sheets",
@@ -8197,6 +8272,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_clone_voice",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "voiceSynthesizer"
+        ]
+      },
+      {
+        "tool": "whatsapp_clone_voice",
+        "mode": "full-baileys",
+        "absentServices": [
+          "voiceSynthesizer"
+        ]
+      },
+      {
+        "tool": "whatsapp_clone_voice",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "voiceSynthesizer"
+        ]
+      },
+      {
+        "tool": "whatsapp_clone_voice",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "voiceSynthesizer"
+        ]
+      },
+      {
+        "tool": "whatsapp_clone_voice",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "voiceSynthesizer"
         ]
       },
       {
