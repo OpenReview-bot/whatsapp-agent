@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 import { isCatalogEvent } from '../src/domain/event-catalog';
+import type { MemoryStore } from '../src/domain/memory-store';
 import { isRecord } from '../src/domain/sqlite-values';
+import type { ChatMessage } from '../src/domain/types';
 import { FlywheelApplyService } from '../src/flywheel/apply';
 import { distillProposals } from '../src/flywheel/distiller';
 import { FlywheelStore } from '../src/flywheel/flywheel-store';
@@ -308,13 +310,14 @@ describe('#458 slice 3: grounding traces', () => {
   });
 });
 
+function fakeMemory(messages: ChatMessage[]): Pick<MemoryStore, 'listChats' | 'getMessages'> {
+  return {
+    listChats: () => [{ id: 'c1', name: 'Customer', unreadCount: 0, isGroup: false, agentMode: 'autopilot' }],
+    getMessages: () => messages,
+  };
+}
+
 describe('#458 slice 3: worker producers', () => {
-  function fakeMemory(messages: Array<Record<string, unknown>>) {
-    return {
-      listChats: () => [{ id: 'c1', isGroup: false }],
-      getMessages: () => messages,
-    };
-  }
 
   test('handoff resolution: agent send resumes, manual owner send is human_replied', () => {
     const store = new FlywheelStore({ dbPath: ':memory:' });
@@ -325,9 +328,9 @@ describe('#458 slice 3: worker producers', () => {
     const resolved = resolveOpenHandoffs({
       store,
       memoryStore: fakeMemory([
-        { id: 'in-1', chatId: 'c1', text: 'help', timestamp: 900, isFromMe: false },
-        { id: 'out-1', chatId: 'c1', text: 'agent reply', timestamp: 2000, isFromMe: true, sendIntentId: 'intent-1' },
-      ]) as never,
+        { id: 'in-1', chatId: 'c1', sender: 'c1', text: 'help', timestamp: 900, isFromMe: false, type: 'text' },
+        { id: 'out-1', chatId: 'c1', sender: 'me', text: 'agent reply', timestamp: 2000, isFromMe: true, type: 'text', sendIntentId: 'intent-1' },
+      ]),
       brandId: 'default',
     });
     expect(resolved).toEqual([first.event.id]);
@@ -340,8 +343,8 @@ describe('#458 slice 3: worker producers', () => {
     resolveOpenHandoffs({
       store,
       memoryStore: fakeMemory([
-        { id: 'out-2', chatId: 'c1', text: 'owner typed this', timestamp: 4000, isFromMe: true },
-      ]) as never,
+        { id: 'out-2', chatId: 'c1', sender: 'me', text: 'owner typed this', timestamp: 4000, isFromMe: true, type: 'text' },
+      ]),
       brandId: 'default',
     });
     expect(store.handoffStats({ brandId: 'default' }).byOutcome.human_replied).toBe(1);
@@ -362,9 +365,9 @@ describe('#458 slice 3: worker producers', () => {
     });
     const turns = buildJudgeTurns({
       memoryStore: fakeMemory([
-        { id: 'in-1', chatId: 'c1', text: 'How long does delivery take?', timestamp: 1000, isFromMe: false },
-        { id: 'reply-1', chatId: 'c1', text: 'Delivery takes two days.', timestamp: 2000, isFromMe: true },
-      ]) as never,
+        { id: 'in-1', chatId: 'c1', sender: 'c1', text: 'How long does delivery take?', timestamp: 1000, isFromMe: false, type: 'text' },
+        { id: 'reply-1', chatId: 'c1', sender: 'me', text: 'Delivery takes two days.', timestamp: 2000, isFromMe: true, type: 'text' },
+      ]),
       brandId: 'default',
       flywheelStore: store,
     });
@@ -383,8 +386,8 @@ describe('#458 slice 3: worker producers', () => {
     });
     const turns = buildJudgeTurns({
       memoryStore: fakeMemory([
-        { id: 'in-9', chatId: 'c1', text: 'I am very upset', timestamp: 1000, isFromMe: false },
-      ]) as never,
+        { id: 'in-9', chatId: 'c1', sender: 'c1', text: 'I am very upset', timestamp: 1000, isFromMe: false, type: 'text' },
+      ]),
       brandId: 'default',
       flywheelStore: store,
     });
