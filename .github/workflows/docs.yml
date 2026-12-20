@@ -8,25 +8,25 @@ name: Docs Verification
   push:
     branches: [main]
     paths:
-      - 'README.md'
-      - 'docs/**'
-      - 'changelog-site/**'
-      - 'scripts/docs-verify.ts'
-      - 'scripts/status-facts.ts'
-      - 'tests/docs-verify.test.ts'
-      - 'package.json'
-      - '.github/workflows/docs.yml'
+      - README.md
+      - docs/**
+      - changelog-site/**
+      - scripts/docs-verify.ts
+      - scripts/status-facts.ts
+      - tests/docs-verify.test.ts
+      - package.json
+      - .github/workflows/docs.yml
   pull_request:
     branches: [main]
     paths:
-      - 'README.md'
-      - 'docs/**'
-      - 'changelog-site/**'
-      - 'scripts/docs-verify.ts'
-      - 'scripts/status-facts.ts'
-      - 'tests/docs-verify.test.ts'
-      - 'package.json'
-      - '.github/workflows/docs.yml'
+      - README.md
+      - docs/**
+      - changelog-site/**
+      - scripts/docs-verify.ts
+      - scripts/status-facts.ts
+      - tests/docs-verify.test.ts
+      - package.json
+      - .github/workflows/docs.yml
   workflow_dispatch:
 
 jobs:
