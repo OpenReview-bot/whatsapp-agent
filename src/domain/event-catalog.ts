@@ -48,8 +48,16 @@ export const EVENT_CATALOG = [
   {
     name: 'message.received', version: 1, sources: ['baileys', 'meta-cloud'],
     description: 'A live inbound customer message was persisted.',
-    fields: [chat, { ...messageIdField, required: false }, { name: 'text', type: 'string' }, { name: 'messageType', type: 'string' }, { name: 'timestamp', type: 'number' }, { name: 'mediaKind', type: 'string' }, { name: 'mediaMimeType', type: 'string' }, { name: 'mediaFileName', type: 'string' }],
+    fields: [chat, { ...messageIdField, required: false }, { name: 'text', type: 'string' }, { name: 'messageType', type: 'string' }, { name: 'timestamp', type: 'number' }, { name: 'mediaKind', type: 'string' }, { name: 'mediaMimeType', type: 'string' }, { name: 'mediaFileName', type: 'string' }, { name: 'senderId', type: 'string' }, { name: 'senderName', type: 'string' }],
     sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'wamid.sample', text: 'Hello', messageType: 'text', timestamp: 1700000000000 },
+  },
+  {
+    // #504 final: reactions are conversation facts a mirror must not
+    // drop. messageId names the reacted-to message.
+    name: 'message.reaction', version: 1, sources: ['baileys', 'meta-cloud'],
+    description: 'A customer reacted to a message with an emoji.',
+    fields: [chat, messageIdField, { name: 'reactionEmoji', type: 'string', required: true }, { name: 'senderId', type: 'string' }, { name: 'senderName', type: 'string' }],
+    sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'wamid.sample', reactionEmoji: '👍' },
   },
   {
     name: 'message.sent', version: 1, sources: ['crm', 'baileys', 'meta-cloud'],
@@ -58,11 +66,17 @@ export const EVENT_CATALOG = [
       chat, { name: 'text', type: 'string' }, { name: 'status', type: 'string' }, { name: 'messageId', type: 'string' },
       { name: 'sourceKind', type: 'string' }, { name: 'sourceId', type: 'string' }, { name: 'actionKind', type: 'string' }, { name: 'mediaUrl', type: 'string' },
       // #584: metadata-only media fields for voice/file sends.
-      { name: 'mediaKind', type: 'string', values: ['voice', 'audio', 'image', 'document'] },
+      { name: 'mediaKind', type: 'string', values: ['voice', 'audio', 'image', 'document', 'video', 'sticker'] },
       { name: 'mimetype', type: 'string' },
       { name: 'sizeBytes', type: 'number' },
       { name: 'durationSeconds', type: 'number' },
       { name: 'waveformPresent', type: 'boolean' },
+      // #504 final: sticker/reaction/template mirror fields.
+      { name: 'mediaFileName', type: 'string' },
+      { name: 'reactionEmoji', type: 'string' },
+      { name: 'reactionTargetMessageId', type: 'string' },
+      { name: 'templateName', type: 'string' },
+      { name: 'templateLanguage', type: 'string' },
     ],
     sample: { chatId: '201001234567@s.whatsapp.net', text: 'Thanks for reaching out', status: 'sent' },
   },
@@ -491,15 +505,49 @@ export function mapMessageSent(input: {
   /** #504 depth: media descriptor so mirrors can fetch the same image. */
   actionKind?: string;
   mediaUrl?: string;
+  /** #504 final: sticker/reaction/template mirror fields. */
+  mediaKind?: 'sticker';
+  reactionEmoji?: string;
+  reactionTargetMessageId?: string;
+  templateName?: string;
+  templateLanguage?: string;
 }): CatalogEmission {
   return {
     event: 'message.sent',
     data: {
-      chatId: input.chatId, text: input.text, status: input.status,
+      chatId: input.chatId,
+      // An empty caption must omit the field: the catalog validator
+      // rejects empty strings and would drop the whole emission,
+      // silently unmirroring captionless media sends.
+      ...(input.text ? { text: input.text } : {}),
+      status: input.status,
       ...(input.messageId ? { messageId: input.messageId } : {}),
       sourceKind: input.sourceKind, sourceId: input.sourceId,
       ...(input.actionKind ? { actionKind: input.actionKind } : {}),
       ...(input.mediaUrl ? { mediaUrl: input.mediaUrl } : {}),
+      ...(input.mediaKind ? { mediaKind: input.mediaKind } : {}),
+      ...(input.reactionEmoji ? { reactionEmoji: input.reactionEmoji } : {}),
+      ...(input.reactionTargetMessageId ? { reactionTargetMessageId: input.reactionTargetMessageId } : {}),
+      ...(input.templateName ? { templateName: input.templateName } : {}),
+      ...(input.templateLanguage ? { templateLanguage: input.templateLanguage } : {}),
+    },
+  };
+}
+
+/** #504 final: an inbound customer reaction as a catalog emission. */
+export function mapMessageReaction(input: {
+  chatId: string;
+  messageId: string;
+  reactionEmoji: string;
+  senderId?: string;
+  senderName?: string;
+}): CatalogEmission {
+  return {
+    event: 'message.reaction',
+    data: {
+      chatId: input.chatId, messageId: input.messageId, reactionEmoji: input.reactionEmoji,
+      ...(input.senderId ? { senderId: input.senderId } : {}),
+      ...(input.senderName ? { senderName: input.senderName } : {}),
     },
   };
 }
@@ -589,11 +637,12 @@ export function mapMessageDeleted(input: {
 export function mapMediaMessageSent(input: {
   chatId: string;
   messageId?: string;
-  mediaKind: 'voice' | 'audio' | 'image' | 'document';
+  mediaKind: 'voice' | 'audio' | 'image' | 'document' | 'video';
   mimetype: string;
   sizeBytes: number;
   durationSeconds?: number;
   waveformPresent: boolean;
+  fileName?: string;
 }): CatalogEmission {
   return {
     event: 'message.sent',
@@ -606,6 +655,7 @@ export function mapMediaMessageSent(input: {
       sizeBytes: input.sizeBytes,
       ...(input.durationSeconds !== undefined ? { durationSeconds: input.durationSeconds } : {}),
       waveformPresent: input.waveformPresent,
+      ...(input.fileName ? { mediaFileName: input.fileName } : {}),
     },
   };
 }

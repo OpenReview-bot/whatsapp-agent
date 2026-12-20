@@ -44,12 +44,27 @@ export interface SendResult {
 }
 
 export interface SentMediaMetadata {
-  mediaKind: 'voice' | 'audio' | 'image' | 'document';
+  mediaKind: 'voice' | 'audio' | 'image' | 'document' | 'video';
   mimetype: string;
   fileName?: string;
   sizeBytes: number;
   durationSeconds?: number;
   waveformPresent: boolean;
+}
+
+/**
+ * #504 final: the exact bytes an accepted media send carried, handed to a
+ * staging consumer (the Chatwoot mirror) at acceptance so outbound media
+ * can mirror as real attachments. Staging is advisory: a staging failure
+ * never un-accepts a delivered send.
+ */
+export interface StageSentMediaInput {
+  chatId: string;
+  waMessageId: string;
+  mediaKind: 'voice' | 'audio' | 'image' | 'document' | 'video' | 'sticker';
+  mimeType: string;
+  fileName: string;
+  bytes: Uint8Array;
 }
 
 type SendText = (
@@ -205,6 +220,10 @@ export class SendIntentService {
     prepareMedia?: (media: MediaDescriptor, chatId: string) => Promise<PreparedMediaSend>;
     sendDocument?: SendMediaFile;
     sendAudioFile?: SendMediaFile;
+    /** #504 final: video file sends (document intents whose media sniffed as video). */
+    sendVideoFile?: SendMediaFile;
+    /** #504 final: stage accepted media bytes for mirror consumers (Chatwoot). */
+    stageSentMedia?: (input: StageSentMediaInput) => void;
     /** Catalog source for media emissions; defaults to the Baileys lane. */
     catalogSource?: 'baileys' | 'meta-cloud';
     sendSticker?: SendVoice;
@@ -426,28 +445,43 @@ export class SendIntentService {
    * #504: every accepted customer-facing dispatch is one `message.sent`
    * catalog emission at the outbox choke point — UI, autopilot, draft,
    * MCP, and bridge sends alike. Team sends stay internal (they are not
-   * customer traffic), and reactions/stickers carry no message body for
-   * integrators to mirror. Emission failure never un-accepts a send.
-   * Media sends route through emitMediaSent instead, which merges the
-   * #584 metadata-only media fields into this same single emission.
+   * customer traffic). #504 final: stickers, reactions, and templates
+   * emit too — a mirror that silently drops them misrepresents the
+   * conversation; each carries the fields a mirror needs (sticker media
+   * kind, reaction emoji + target, template name/language/parameters).
+   * Emission failure never un-accepts a send. Media sends route through
+   * emitMediaSent instead, which merges the #584 metadata-only media
+   * fields into this same single emission.
    */
   private emitMessageSent(accepted: SendIntent): void {
     if (accepted.sourceKind === 'team') return;
-    if (accepted.actionKind !== 'text' && accepted.actionKind !== 'voice'
-      && accepted.actionKind !== 'image' && accepted.actionKind !== 'interactive') return;
     try {
       const source: CatalogSource = accepted.actionKind === 'interactive' && accepted.interactive
         ? 'meta-cloud'
+        : accepted.actionKind === 'template' ? 'meta-cloud'
         : accepted.interactiveFallback ? 'baileys' : 'crm';
+      const templateParams = accepted.template?.components
+        ?.flatMap((component) => component.parameters.map((parameter) => parameter.text))
+        .filter((text) => text.length > 0) ?? [];
+      const text = accepted.actionKind === 'template' && accepted.template
+        ? `📋 Template "${accepted.template.name}" (${accepted.template.languageCode})${templateParams.length > 0 ? `: ${templateParams.join(', ')}` : ''}`
+        : accepted.text;
       const emission = mapMessageSent({
         chatId: accepted.chatId,
-        text: accepted.text,
+        text,
         status: accepted.state,
         messageId: accepted.nativeMessageId,
         sourceKind: accepted.sourceKind,
         sourceId: accepted.sourceId,
         actionKind: accepted.actionKind,
         ...(accepted.actionKind === 'image' && accepted.mediaUrl ? { mediaUrl: accepted.mediaUrl } : {}),
+        ...(accepted.actionKind === 'sticker' ? { mediaKind: 'sticker' as const } : {}),
+        ...(accepted.actionKind === 'reaction'
+          ? { reactionEmoji: accepted.text, reactionTargetMessageId: accepted.replyToMessageId }
+          : {}),
+        ...(accepted.actionKind === 'template' && accepted.template
+          ? { templateName: accepted.template.name, templateLanguage: accepted.template.languageCode }
+          : {}),
       });
       this.options.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source });
     } catch (err) {
@@ -495,6 +529,7 @@ export class SendIntentService {
         sizeBytes: media.sizeBytes,
         durationSeconds: media.durationSeconds,
         waveformPresent: media.waveformPresent,
+        fileName: media.fileName,
       });
       const base = mapMessageSent({
         chatId: accepted.chatId,
@@ -765,6 +800,7 @@ export class SendIntentService {
     this.notify(intent);
     let whatsappCallMayHaveStarted = false;
     let sentMedia: SentMediaMetadata | undefined;
+    let stagedMedia: Omit<StageSentMediaInput, 'chatId' | 'waMessageId'> | undefined;
     try {
       // Voice synthesis is deliberately finished before a WhatsApp network attempt starts.
       let sent: { messageId: string };
@@ -797,6 +833,10 @@ export class SendIntentService {
             waveformPresent: preparedVoice.waveformPresent ?? false,
           };
         }
+        stagedMedia = {
+          mediaKind: 'voice', mimeType: 'audio/ogg; codecs=opus', fileName: 'voice-note.ogg',
+          bytes: preparedVoice.bytes,
+        };
         const destination = this.destinationFor(intent);
         if (!this.fenceNetworkStart(intent.id, attempt.id)) {
           return this.result(this.requireIntent(intent.id));
@@ -831,6 +871,11 @@ export class SendIntentService {
           sent = await this.options.sendAudioFile(destination, prepared, {
             caption, replyToMessageId: intent.replyToMessageId
           });
+        } else if (prepared.kind === 'video') {
+          if (!this.options.sendVideoFile) throw new Error('Video adapter is not configured');
+          sent = await this.options.sendVideoFile(destination, prepared, {
+            caption, replyToMessageId: intent.replyToMessageId
+          });
         } else {
           if (!this.options.sendDocument) throw new Error('Document adapter is not configured');
           sent = await this.options.sendDocument(destination, prepared, {
@@ -841,6 +886,10 @@ export class SendIntentService {
           mediaKind: prepared.kind, mimetype: prepared.mimetype, fileName: prepared.fileName,
           sizeBytes: prepared.sizeBytes, durationSeconds: prepared.durationSeconds,
           waveformPresent: prepared.waveformPresent,
+        };
+        stagedMedia = {
+          mediaKind: prepared.kind, mimeType: prepared.mimetype, fileName: prepared.fileName,
+          bytes: prepared.bytes,
         };
       } else if (intent.actionKind === 'image') {
         // The guarded fetch finishes before the WhatsApp call starts, like voice synthesis.
@@ -871,6 +920,18 @@ export class SendIntentService {
           replyToMessageId: intent.replyToMessageId,
           mediaUrl: intent.mediaUrl
         });
+        // #504 final: image sends carry the same metadata + staged bytes as
+        // every other media send, so mirrors upload the exact sent image
+        // instead of re-fetching its URL.
+        const imageExt = prepared.mimetype === 'image/jpeg' ? 'jpg' : prepared.mimetype === 'image/webp' ? 'webp' : 'png';
+        sentMedia = {
+          mediaKind: 'image', mimetype: prepared.mimetype, fileName: `image.${imageExt}`,
+          sizeBytes: prepared.bytes.byteLength, waveformPresent: false,
+        };
+        stagedMedia = {
+          mediaKind: 'image', mimeType: prepared.mimetype, fileName: `image.${imageExt}`,
+          bytes: prepared.bytes,
+        };
       } else if (intent.actionKind === 'sticker') {
         const bytes = decodeStickerBase64(intent.stickerBase64);
         if (!bytes || !this.options.sendSticker) throw new Error('Sticker adapter or payload unavailable');
@@ -879,6 +940,9 @@ export class SendIntentService {
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendSticker(destination, bytes, { replyToMessageId: intent.replyToMessageId });
+        stagedMedia = {
+          mediaKind: 'sticker', mimeType: 'image/webp', fileName: 'sticker.webp', bytes,
+        };
       } else if (intent.actionKind === 'reaction') {
         if (!this.options.sendReaction || !intent.replyToMessageId) throw new Error('Reaction adapter or target unavailable');
         const destination = this.destinationFor(intent);
@@ -966,6 +1030,18 @@ export class SendIntentService {
         this.emitPromptSent(accepted, 'native', accepted.interactive.kind, interactiveChoices(accepted.interactive).length, 'meta-cloud');
       } else if (accepted.interactiveFallback) {
         this.emitPromptSent(accepted, 'numbered', accepted.interactiveFallback.kind, accepted.interactiveFallback.choiceCount, 'baileys');
+      }
+      // #504 final: stage the sent bytes before the emission enqueues any
+      // mirror instruction, so a mirror drain can never race ahead of the
+      // bytes it needs. Staging failure is logged, never fatal.
+      if (stagedMedia && accepted.nativeMessageId && accepted.sourceKind !== 'team') {
+        try {
+          this.options.stageSentMedia?.({
+            chatId: accepted.chatId, waMessageId: accepted.nativeMessageId, ...stagedMedia,
+          });
+        } catch (err) {
+          logEvent('warn', 'sent_media_stage_failed', { error: describeError(err) });
+        }
       }
       // #584: accepted media sends emit message.sent with metadata-only fields.
       if (sentMedia) this.emitMediaSent(accepted, sentMedia);
@@ -1240,13 +1316,15 @@ export class SendIntentService {
             ? (intent.text ? `🎵 [رسالة صوتية صادرة: ${intent.text}]` : '🎵 [رسالة صوتية صادرة]')
             : `🎵 [رسالة صوتية صادرة: ${intent.text}]`
           : intent.actionKind === 'document'
-            ? (intent.text || `📄 [ملف: ${intent.media?.fileName ?? 'مستند'}]`)
-            : intent.actionKind === 'template'
-              ? `[Meta template: ${intent.template?.name ?? 'approved'}]`
-              : intent.interactive ? renderInteractiveSummary(intent.interactive) : intent.text,
+              ? (intent.text || (mediaKind === 'video'
+                ? `🎥 [فيديو: ${intent.media?.fileName ?? 'فيديو'}]`
+                : `📄 [ملف: ${intent.media?.fileName ?? 'مستند'}]`))
+              : intent.actionKind === 'template'
+                ? `[Meta template: ${intent.template?.name ?? 'approved'}]`
+                : intent.interactive ? renderInteractiveSummary(intent.interactive) : intent.text,
         transcription: intent.actionKind === 'voice' && !intent.media ? intent.text : undefined,
         mediaUrl: intent.actionKind === 'image' ? intent.mediaUrl : undefined,
-        mediaKind: intent.actionKind === 'voice' ? 'voice' : mediaKind,
+        mediaKind: intent.actionKind === 'voice' ? 'voice' : intent.actionKind === 'sticker' ? 'sticker' : mediaKind,
         mediaMimetype: sentMedia?.mimetype ?? intent.media?.mimetype,
         mediaFileName: sentMedia?.fileName ?? intent.media?.fileName,
         mediaSizeBytes: sentMedia?.sizeBytes ?? intent.media?.sizeBytes,
@@ -1255,9 +1333,11 @@ export class SendIntentService {
         timestamp: intent.updatedAt,
         isFromMe: true,
         type: intent.actionKind === 'voice' || mediaKind === 'audio' ? 'audio'
-          : intent.actionKind === 'image' || mediaKind === 'image' ? 'image'
-            : intent.actionKind === 'location' ? 'location'
-              : intent.actionKind === 'contact' ? 'contact'
+          : intent.actionKind === 'sticker' ? 'sticker'
+            : intent.actionKind === 'image' || mediaKind === 'image' ? 'image'
+              : mediaKind === 'video' ? 'video'
+                : intent.actionKind === 'location' ? 'location'
+                  : intent.actionKind === 'contact' ? 'contact'
                 : intent.actionKind === 'document' ? 'document' : 'text',
         replyToId: intent.replyToMessageId,
         status: intent.state === 'read' ? 'read' : intent.state === 'delivered' ? 'delivered' : 'sent'
@@ -1277,7 +1357,9 @@ export class SendIntentService {
     }
     const deliveredIntent = caughtUp ?? intent;
     this.recordDeliveredResponse(deliveredIntent, message);
-    const media = sentMedia ?? (message.mediaKind ? {
+    // Stickers carry no SentMediaMetadata (their bytes ride the staging
+    // hook instead), so the fallback never builds one for them.
+    const media = sentMedia ?? (message.mediaKind && message.mediaKind !== 'sticker' ? {
       mediaKind: message.mediaKind,
       mimetype: message.mediaMimetype ?? '',
       fileName: message.mediaFileName,
