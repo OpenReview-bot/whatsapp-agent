@@ -50,6 +50,10 @@ export interface AgendaAppointmentDto {
   outcomeAtMs: number | null;
   meetingState: 'none' | 'created' | 'unavailable' | 'failed';
   meetingUrl: string | null;
+  reminderState?: string | null;
+  reminderRoute?: string | null;
+  reminderHoldReason?: string | null;
+  reminderDueMs?: number | null;
 }
 
 export interface AgendaWaitlistEntryDto {
@@ -65,6 +69,9 @@ export interface AgendaWaitlistEntryDto {
   offerExpiresAtMs: number | null;
   offersMissed: number;
   createdAtMs: number;
+  deliveryState: string | null;
+  deliveryRoute: string | null;
+  holdReason: string | null;
 }
 
 export interface AgendaBindingDto {
@@ -127,6 +134,9 @@ export interface AgendaPublicWaitlistDto {
   offerExpiresAtMs: number | null;
   offersMissed: number;
   createdAtMs: number;
+  deliveryState: string | null;
+  deliveryRoute: string | null;
+  holdReason: string | null;
 }
 
 export interface AgendaStatusDto {
@@ -136,7 +146,21 @@ export interface AgendaStatusDto {
   counts: {
     held: number; confirmed: number; attended: number; noShows: number;
     waitlistWaiting: number; waitlistOffered: number; syncPending: number;
+    remindersPending: number; remindersHeld: number; offersHeld: number; failed: number;
   };
+}
+
+export interface AgendaTemplateDto {
+  name: string;
+  language: string;
+  variables: string[];
+}
+
+export interface AgendaMessageSettingsDto {
+  offerTemplate: AgendaTemplateDto | null;
+  reminderTemplate: AgendaTemplateDto | null;
+  remindersEnabled: boolean;
+  reminderLeadMinutes: number;
 }
 
 const isRecordOf = (value: unknown): value is Record<string, unknown> => record(value);
@@ -147,8 +171,11 @@ async function agendaJson<T>(path: string, matches: ResponseContract<T>, init?: 
   const res = await fetch(path, { credentials: 'include', cache: 'no-store', ...init, headers });
   const body: unknown = await res.json().catch(() => null);
   if (!res.ok) {
-    const msg = isRecordOf(body) && typeof body.error === 'string' ? body.error : `Agenda request failed (${res.status})`;
-    throw new ApiError(msg, res.status);
+    const base = isRecordOf(body) && typeof body.error === 'string' ? body.error : `Agenda request failed (${res.status})`;
+    const detail = isRecordOf(body) && Array.isArray(body.errors)
+      ? body.errors.filter((e): e is string => typeof e === 'string').join('; ')
+      : '';
+    throw new ApiError(detail ? `${base}: ${detail}` : base, res.status);
   }
   if (!matches(body)) throw new ApiError('Invalid agenda JSON response', res.status);
   return body;
@@ -200,6 +227,14 @@ export const agendaApi = {
   calendarHealth: () =>
     agendaJson<{ health: AgendaBindingHealthDto[] }>('/api/agenda/calendar/health',
       (v): v is { health: AgendaBindingHealthDto[] } => isRecordOf(v) && Array.isArray(v.health)),
+  messageSettings: () =>
+    agendaJson<{ settings: AgendaMessageSettingsDto }>('/api/agenda/message-settings',
+      (v): v is { settings: AgendaMessageSettingsDto } => isRecordOf(v) && isRecordOf(v.settings)),
+  saveMessageSettings: (settings: AgendaMessageSettingsDto) =>
+    agendaJson<{ saved: boolean; settings: AgendaMessageSettingsDto }>('/api/agenda/message-settings',
+      (v): v is { saved: boolean; settings: AgendaMessageSettingsDto } =>
+        isRecordOf(v) && v.saved === true && isRecordOf(v.settings),
+      { method: 'PUT', body: JSON.stringify(settings) }),
   saveBinding: (binding: {
     providerId: string; kind: 'google' | 'microsoft'; calendarId: string; tokenEnv: string;
     writeEnabled: boolean; meetingEnabled: boolean;

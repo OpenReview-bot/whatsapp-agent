@@ -126,6 +126,11 @@ export interface OwnerPublicWaitlistEntry {
   offerExpiresAtMs: number | null;
   offersMissed: number;
   createdAtMs: number;
+  /** WhatsApp offer delivery state (#461): pending/sent/held/failed/lapsed. */
+  deliveryState: string | null;
+  deliveryRoute: string | null;
+  /** Why a held delivery cannot send yet; the owner action that unblocks it. */
+  holdReason: string | null;
 }
 
 /** One WhatsApp offer delivery (#461): text carries the signed claim link. */
@@ -137,6 +142,13 @@ export interface PublicOfferDelivery {
   text: string;
   startMs: number;
   expiresAtMs: number;
+  /** Template-variable values + consent evidence (#461 template fallback). */
+  name: string;
+  serviceTitle: string;
+  providerId: string;
+  timeZone: string;
+  locale: string;
+  consentAtMs: number;
 }
 
 interface PublicWaitlistRow {
@@ -147,7 +159,7 @@ interface PublicWaitlistRow {
 
 interface OfferDeliveryRow {
   entry_id: string; appointment_id: string; chat_id: string; claim_path: string;
-  state: string; attempts: number;
+  state: string; attempts: number; route: string | null; hold_reason: string | null;
 }
 
 const MAX_OFFER_DELIVERY_ATTEMPTS = 3;
@@ -161,7 +173,7 @@ interface PageRow {
 interface BookingRow {
   appointment_id: string; slug: string; name: string;
   phone: string | null; email: string | null; contact_id: string;
-  token_version: number; created_at_ms: number;
+  token_version: number; consent_at_ms: number; created_at_ms: number;
 }
 
 function validSlug(slug: unknown): slug is string {
@@ -333,6 +345,29 @@ export class PublicBooking {
           created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL,
           PRIMARY KEY (brand_id, entry_id, appointment_id)
         ) STRICT;
+      `),
+    }, {
+      // #461 remainder: Meta template fallback. A delivery that cannot send
+      // yet (closed 24h window without a usable approved template, or an
+      // unbound recipient identity) holds with a named reason instead of
+      // burning its bounded retries; the route records text vs template.
+      version: 3, name: 'offer_delivery_holds', up: () => db.exec(`
+        CREATE TABLE agenda_public_offer_deliveries_v3 (
+          brand_id TEXT NOT NULL, entry_id TEXT NOT NULL, appointment_id TEXT NOT NULL,
+          chat_id TEXT NOT NULL, claim_path TEXT NOT NULL,
+          state TEXT NOT NULL DEFAULT 'pending'
+            CHECK(state IN ('pending','sent','held','failed','lapsed')),
+          attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+          route TEXT, hold_reason TEXT,
+          created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL,
+          PRIMARY KEY (brand_id, entry_id, appointment_id)
+        ) STRICT;
+        INSERT INTO agenda_public_offer_deliveries_v3
+          (brand_id,entry_id,appointment_id,chat_id,claim_path,state,attempts,created_at_ms,updated_at_ms)
+          SELECT brand_id,entry_id,appointment_id,chat_id,claim_path,state,attempts,created_at_ms,updated_at_ms
+          FROM agenda_public_offer_deliveries;
+        DROP TABLE agenda_public_offer_deliveries;
+        ALTER TABLE agenda_public_offer_deliveries_v3 RENAME TO agenda_public_offer_deliveries;
       `),
     }]);
   }
@@ -836,6 +871,21 @@ export class PublicBooking {
       entryId: entry.id, appointmentId: appointment.id, chatId, claimPath,
       text: this.offerText(row, appointment, claimPath),
       startMs: appointment.startMs, expiresAtMs: appointment.holdExpiresAtMs,
+      ...this.offerValues(row),
+    };
+  }
+
+  /** Template-variable values + consent evidence for one offer (#461). */
+  private offerValues(row: PublicWaitlistRow): Pick<PublicOfferDelivery, 'name' | 'serviceTitle' | 'providerId' | 'timeZone' | 'locale' | 'consentAtMs'> {
+    const page = this.pageRow(row.slug);
+    const info = page ? this.agenda.scheduleInfo(page.service_id, page.provider_id) : null;
+    return {
+      name: row.name,
+      serviceTitle: page?.title ?? '',
+      providerId: page?.provider_id ?? '',
+      timeZone: info?.timeZone ?? 'UTC',
+      locale: row.locale,
+      consentAtMs: row.consent_at_ms,
     };
   }
 
@@ -854,13 +904,17 @@ export class PublicBooking {
       : `Good news — a spot opened for ${title} on ${when} (${timeZone}). Claim it within ${minutes} minutes: ${claimPath}`;
   }
 
-  /** Live offers whose WhatsApp delivery is still owed (bounded attempts). */
+  /**
+   * Live offers whose WhatsApp delivery is still owed. Transport failures
+   * burn bounded attempts; held deliveries (closed window, unusable
+   * template, unbound identity) re-plan every tick without burning any.
+   */
   pendingOfferDeliveries(nowMs: number): PublicOfferDelivery[] {
     const rows = this.db.query<OfferDeliveryRow, [string, number, number]>(`
-      SELECT d.entry_id, d.appointment_id, d.chat_id, d.claim_path, d.state, d.attempts
+      SELECT d.entry_id, d.appointment_id, d.chat_id, d.claim_path, d.state, d.attempts, d.route, d.hold_reason
       FROM agenda_public_offer_deliveries d
       JOIN agenda_waitlist w ON w.brand_id=d.brand_id AND w.id=d.entry_id
-      WHERE d.brand_id=? AND d.state IN ('pending','failed') AND d.attempts<?
+      WHERE d.brand_id=? AND d.state IN ('pending','failed','held') AND d.attempts<?
         AND w.status='offered' AND w.offer_expires_ms>?
       ORDER BY d.created_at_ms ASC LIMIT 20
     `).all(this.brandId, MAX_OFFER_DELIVERY_ATTEMPTS, nowMs);
@@ -874,16 +928,42 @@ export class PublicBooking {
         claimPath: row.claim_path,
         text: this.offerText(waitRow, appointment, row.claim_path),
         startMs: appointment.startMs, expiresAtMs: appointment.holdExpiresAtMs,
+        ...this.offerValues(waitRow),
       }];
     });
   }
 
   markOfferDelivery(entryId: string, appointmentId: string, sent: boolean): void {
+    this.markOfferDeliveryOutcome(entryId, appointmentId,
+      sent ? { state: 'sent' } : { state: 'failed' }, 'text');
+  }
+
+  /**
+   * Records one delivery attempt (#461 template fallback): sent clears the
+   * hold, a transport failure burns one bounded attempt, and a hold keeps
+   * the delivery live with its reason for the owner and the next tick.
+   */
+  markOfferDeliveryOutcome(
+    entryId: string, appointmentId: string,
+    outcome: { state: 'sent' } | { state: 'failed' } | { state: 'held'; holdReason: string },
+    route: 'text' | 'template',
+  ): void {
+    if (outcome.state === 'held') {
+      this.db.run(`
+        UPDATE agenda_public_offer_deliveries
+        SET state='held', route=?, hold_reason=?, updated_at_ms=?
+        WHERE brand_id=? AND entry_id=? AND appointment_id=? AND state IN ('pending','failed','held')
+      `, [route, outcome.holdReason.slice(0, 512), this.now(), this.brandId, entryId, appointmentId]);
+      return;
+    }
     this.db.run(`
       UPDATE agenda_public_offer_deliveries
-      SET attempts=attempts+1, state=?, updated_at_ms=?
-      WHERE brand_id=? AND entry_id=? AND appointment_id=? AND state IN ('pending','failed')
-    `, [sent ? 'sent' : 'failed', this.now(), this.brandId, entryId, appointmentId]);
+      SET attempts=attempts+1, route=?, hold_reason=NULL,
+        state=CASE WHEN ?='sent' THEN 'sent'
+          WHEN attempts+1>=? THEN 'failed' ELSE 'pending' END,
+        updated_at_ms=?
+      WHERE brand_id=? AND entry_id=? AND appointment_id=? AND state IN ('pending','failed','held')
+    `, [route, outcome.state, MAX_OFFER_DELIVERY_ATTEMPTS, this.now(), this.brandId, entryId, appointmentId]);
   }
 
   /** Lapsed or released offers stop retrying their WhatsApp delivery. */
@@ -891,9 +971,59 @@ export class PublicBooking {
     for (const entryId of entryIds) {
       this.db.run(`
         UPDATE agenda_public_offer_deliveries SET state='lapsed', updated_at_ms=?
-        WHERE brand_id=? AND entry_id=? AND state IN ('pending','failed')
+        WHERE brand_id=? AND entry_id=? AND state IN ('pending','failed','held')
       `, [this.now(), this.brandId, entryId]);
     }
+  }
+
+  /** Current delivery state for one offer, for owner surfaces. */
+  offerDeliveryState(entryId: string): { state: string; route: string | null; holdReason: string | null } | null {
+    const row = this.db.query<OfferDeliveryRow, [string, string]>(`
+      SELECT entry_id, appointment_id, chat_id, claim_path, state, attempts, route, hold_reason
+      FROM agenda_public_offer_deliveries WHERE brand_id=? AND entry_id=?
+      ORDER BY created_at_ms DESC LIMIT 1
+    `).get(this.brandId, entryId);
+    return row ? { state: row.state, route: row.route, holdReason: row.hold_reason } : null;
+  }
+
+  /**
+   * Reminder + template-verifier evidence for a public booking (#461):
+   * the visitor's WhatsApp identity, consent moment, locale, and a fresh
+   * signed manage link. Null when the appointment is not a public booking
+   * or carries no phone to deliver to.
+   */
+  publicReminderTarget(appointmentId: string): {
+    chatId: string; name: string; locale: string; consentAtMs: number;
+    managePath: string; serviceTitle: string; providerId: string; timeZone: string;
+  } | null {
+    const row = this.db.query<BookingRow, [string, string]>(`
+      SELECT appointment_id,slug,name,phone,email,contact_id,token_version,consent_at_ms,created_at_ms
+      FROM agenda_public_bookings WHERE brand_id=? AND appointment_id=?
+    `).get(this.brandId, appointmentId);
+    if (!row?.phone) return null;
+    const appointment = this.agenda.getAppointment(appointmentId);
+    if (!appointment) return null;
+    const page = this.pageRow(row.slug);
+    const info = page ? this.agenda.scheduleInfo(page.service_id, page.provider_id) : null;
+    // A booking claimed from the waitlist keeps the visitor's join locale.
+    const waitRow = this.db.query<{ locale: string }, [string, string]>(
+      'SELECT locale FROM agenda_public_waitlist WHERE brand_id=? AND contact_id=?'
+    ).get(this.brandId, row.contact_id);
+    return {
+      chatId: `${row.phone.replace('+', '')}@s.whatsapp.net`,
+      name: row.name,
+      locale: waitRow?.locale ?? 'en',
+      consentAtMs: row.consent_at_ms,
+      managePath: `/book/manage/${this.issueToken(appointmentId, row.token_version, appointment.startMs)}`,
+      serviceTitle: page?.title ?? '',
+      providerId: page?.provider_id ?? appointment.providerId,
+      timeZone: info?.timeZone ?? 'UTC',
+    };
+  }
+
+  /** Consent moment for a public waitlist offer, for the template verifier. */
+  offerConsentAtMs(entryId: string): number | null {
+    return this.waitlistRow(entryId)?.consent_at_ms ?? null;
   }
 
   // --- Owner waitlist surface ------------------------------------------------
@@ -910,12 +1040,16 @@ export class PublicBooking {
       const entry = this.agenda.waitlistEntry(row.entry_id);
       if (!entry) return [];
       const offer = entry.offerAppointmentId ? this.agenda.getAppointment(entry.offerAppointmentId) : undefined;
+      const delivery = this.offerDeliveryState(row.entry_id);
       return [{
         entryId: row.entry_id, slug: row.slug, name: row.name, phone: row.phone, email: row.email,
         status: entry.status, urgency: entry.urgency,
         earliestMs: entry.earliestMs, latestMs: entry.latestMs,
         offerStartMs: offer?.startMs ?? null, offerExpiresAtMs: entry.offerExpiresAtMs,
         offersMissed: entry.offersMissed, createdAtMs: row.created_at_ms,
+        deliveryState: delivery?.state ?? null,
+        deliveryRoute: delivery?.route ?? null,
+        holdReason: delivery?.holdReason ?? null,
       }];
     });
   }

@@ -115,14 +115,29 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
     ['brand_id','entry_id','slug','name','phone','email','contact_id','locale','token_version','consent_at_ms','created_at_ms'],
     ['brand_id','entry_id']),
   table('main', 'agenda_public_offer_deliveries',
-    ['brand_id','entry_id','appointment_id','chat_id','claim_path','state','attempts','created_at_ms','updated_at_ms'],
-    ['brand_id','entry_id','appointment_id'])
+    ['brand_id','entry_id','appointment_id','chat_id','claim_path','state','attempts','route','hold_reason','created_at_ms','updated_at_ms'],
+    ['brand_id','entry_id','appointment_id']),
+  // #461 remainder: Meta template fallback — owner message settings and the
+  // reminder/internal-offer outbound queue move with the agenda.
+  table('main', 'agenda_message_settings',
+    ['brand_id','config'], ['brand_id']),
+  table('main', 'agenda_outbound',
+    ['brand_id','id','kind','appointment_id','entry_id','chat_id','due_ms','expires_ms','state','attempts',
+      'route','hold_reason','consent_ref','opted_in_ms','created_at_ms','updated_at_ms'],
+    ['brand_id','id'])
 ];
 
 const AGENDA_TABLES = new Set([
   'agenda_owner_schedules', 'agenda_reservations', 'agenda_calendar_bindings', 'agenda_waitlist',
   'agenda_public_pages', 'agenda_public_bookings', 'agenda_public_secrets',
   'agenda_public_waitlist', 'agenda_public_offer_deliveries',
+  'agenda_message_settings', 'agenda_outbound',
+]);
+// #461 remainder: message-delivery tables arrived with the template
+// fallback (agenda.message_delivery), so an older source without them is
+// pre-template-fallback, not damaged.
+const MESSAGE_DELIVERY_TABLES = new Set([
+  'agenda_message_settings', 'agenda_outbound',
 ]);
 // #461 remainder: public-booking tables postdate the agenda itself, so a
 // source whose agenda ran before they existed is pre-public-booking, not
@@ -245,6 +260,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (AGENDA_TABLES.has(spec.table) && existing.size === 0 && isPreAgendaSource(db)) return;
   if (PUBLIC_BOOKING_TABLES.has(spec.table) && existing.size === 0 && isPrePublicBookingSource(db)) return;
   if (PUBLIC_WAITLIST_TABLES.has(spec.table) && existing.size === 0 && isPrePublicWaitlistSource(db)) return;
+  if (MESSAGE_DELIVERY_TABLES.has(spec.table) && existing.size === 0 && isPreMessageDeliverySource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -326,6 +342,12 @@ function isPrePublicWaitlistSource(db: Database): boolean {
   const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'agenda.public_booking'").get();
   return isSqlRow(row) && Number(Object.values(row)[0] ?? 0) < 2;
 }
+function isPreMessageDeliverySource(db: Database): boolean {
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'agenda.message_delivery'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -350,6 +372,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (AGENDA_TABLES.has(expected) && !found.has(expected) && isPreAgendaSource(db)) continue;
     if (PUBLIC_BOOKING_TABLES.has(expected) && !found.has(expected) && isPrePublicBookingSource(db)) continue;
     if (PUBLIC_WAITLIST_TABLES.has(expected) && !found.has(expected) && isPrePublicWaitlistSource(db)) continue;
+    if (MESSAGE_DELIVERY_TABLES.has(expected) && !found.has(expected) && isPreMessageDeliverySource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

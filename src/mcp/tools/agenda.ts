@@ -272,6 +272,61 @@ export const agendaTools: McpToolDefinition[] = [
     },
   },
   {
+    name: 'whatsapp_get_agenda_message_settings',
+    description: 'Read the agenda message settings (#461): the approved Meta templates used when a waitlist offer or booking reminder falls outside the 24-hour customer-service window (template name, language, ordered variable bindings from name/service/provider/start/link/minutes_left), whether booking reminders are enabled, and the reminder lead time in minutes. Out-of-window messages with no usable template hold with an owner-visible reason instead of dropping.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      return { settings: agenda.messageSettings() };
+    },
+  },
+  {
+    name: 'whatsapp_set_agenda_message_settings',
+    description: 'Save agenda message settings (#461). offerTemplate/reminderTemplate are {name, language, variables} or null; variables bind the template body {{1}}..{{n}} in order to agenda values (name, service, provider, start, link, minutes_left). Saving validates against the synced Meta template registry and refuses unapproved, missing, header-media, or mis-bound templates with the reason. reminderLeadMinutes is 15..10080 (default 1440).',
+    annotations: { destructiveHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        offerTemplate: {
+          type: ['object', 'null'],
+          description: 'Template for out-of-window waitlist offers, or null',
+          properties: {
+            name: { type: 'string', description: 'Approved Meta template name' },
+            language: { type: 'string', description: 'Template language code, e.g. en_US or ar' },
+            variables: {
+              type: 'array', items: { type: 'string' },
+              description: 'Ordered bindings: name, service, provider, start, link, minutes_left',
+            },
+          },
+          required: ['name', 'language', 'variables'],
+        },
+        reminderTemplate: {
+          type: ['object', 'null'],
+          description: 'Template for out-of-window booking reminders, or null',
+          properties: {
+            name: { type: 'string', description: 'Approved Meta template name' },
+            language: { type: 'string', description: 'Template language code, e.g. en_US or ar' },
+            variables: {
+              type: 'array', items: { type: 'string' },
+              description: 'Ordered bindings: name, service, provider, start, link, minutes_left',
+            },
+          },
+          required: ['name', 'language', 'variables'],
+        },
+        remindersEnabled: { type: 'boolean', description: 'Send booking reminders before confirmed appointments' },
+        reminderLeadMinutes: { type: 'number', description: 'Minutes before start to send the reminder (15..10080)' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      const result = agenda.setMessageSettings(args);
+      if (!result.saved) throw new Error(result.errors.join('; '));
+      return { saved: true, settings: agenda.messageSettings() };
+    },
+  },
+  {
     name: 'whatsapp_list_appointments',
     description: 'List appointments (held, confirmed, attended, no_show) overlapping a time range, with calendar sync state and Meet/Teams meeting link state (meetingUrl when meetingState is created). Times are epoch milliseconds.',
     readOnly: true,

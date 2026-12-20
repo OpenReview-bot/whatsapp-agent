@@ -5,9 +5,9 @@ import {
 } from 'lucide-react';
 import {
   agendaApi, type AgendaAppointmentDto, type AgendaBindingDto, type AgendaBindingHealthDto,
-  type AgendaPublicBookingDto, type AgendaPublicPageDto, type AgendaPublicWaitlistDto,
-  type AgendaScheduleDto, type AgendaSlotDto, type AgendaStatusDto,
-  type AgendaWaitlistEntryDto,
+  type AgendaMessageSettingsDto, type AgendaPublicBookingDto, type AgendaPublicPageDto,
+  type AgendaPublicWaitlistDto, type AgendaScheduleDto, type AgendaSlotDto, type AgendaStatusDto,
+  type AgendaTemplateDto, type AgendaWaitlistEntryDto,
 } from '../api/agenda';
 import { ApiError } from '../api/client';
 import { useLocale } from '../locale-context';
@@ -128,6 +128,12 @@ export function AgendaWeekGrid(props: AgendaWeekGridProps) {
                     ` · ${tr('مزامنة معلّقة', 'sync pending')}`}
                   {appointment.meetingState === 'unavailable' &&
                     ` · ${tr('رابط الاجتماع غير متاح', 'meeting link unavailable')}`}
+                  {appointment.reminderState === 'held' &&
+                    ` · ${tr('التذكير متوقف', 'reminder held')}`}
+                  {appointment.reminderState === 'sent' &&
+                    ` · ${appointment.reminderRoute === 'template'
+                      ? tr('أُرسل التذكير بقالب', 'reminder sent via template')
+                      : tr('أُرسل التذكير', 'reminder sent')}`}
                 </span>
                 {appointment.meetingState === 'created' && appointment.meetingUrl && (
                   <a className="wa-agenda-meeting-link" href={appointment.meetingUrl}
@@ -186,6 +192,170 @@ export function AgendaWeekGrid(props: AgendaWeekGridProps) {
   );
 }
 
+/** Delivery badge for one offer/reminder (#461): held states name their reason. */
+export function AgendaDeliveryBadge(props: {
+  state: string | null; route: string | null; holdReason: string | null;
+}) {
+  const { tr } = useLocale();
+  if (!props.state) return null;
+  if (props.state === 'held') {
+    return (
+      <output className="wa-agenda-delivery is-held">
+        {tr('متوقف مؤقتًا', 'Held')}{props.holdReason ? `: ${props.holdReason}` : ''}
+      </output>
+    );
+  }
+  if (props.state === 'sent') {
+    return (
+      <span className="wa-agenda-delivery is-sent">
+        {props.route === 'template'
+          ? tr('أُرسل بقالب معتمد', 'Sent via approved template')
+          : tr('أُرسل', 'Sent')}
+      </span>
+    );
+  }
+  if (props.state === 'failed') {
+    return <span className="wa-agenda-delivery is-failed">{tr('فشل الإرسال', 'Delivery failed')}</span>;
+  }
+  return <span className="wa-agenda-delivery">{tr('قيد الإرسال', 'Sending…')}</span>;
+}
+
+const AGENDA_VARIABLE_OPTIONS = ['name', 'service', 'provider', 'start', 'link', 'minutes_left'] as const;
+
+function TemplateFields(props: {
+  label: string;
+  value: AgendaTemplateDto | null;
+  onChange: (value: AgendaTemplateDto | null) => void;
+}) {
+  const { tr } = useLocale();
+  const value = props.value;
+  const [rows, setRows] = useState<Array<{ rowId: string; variable: string }>>(
+    () => (value?.variables ?? []).map((variable, index) => ({ rowId: `row-${index}`, variable })));
+  const [nextRowId, setNextRowId] = useState(rows.length);
+  const setVariables = (next: Array<{ rowId: string; variable: string }>) => {
+    setRows(next);
+    if (!value) return;
+    props.onChange({ ...value, variables: next.map(row => row.variable) });
+  };
+  return (
+    <fieldset className="wa-agenda-template-fields">
+      <legend>{props.label}</legend>
+      <label className="wa-agenda-check">
+        <input
+          type="checkbox" checked={value !== null}
+          onChange={event => props.onChange(event.target.checked
+            ? { name: '', language: 'en_US', variables: [] }
+            : null)}
+        />
+        {tr('استخدام قالب معتمد خارج نافذة ٢٤ ساعة', 'Use an approved template outside the 24-hour window')}
+      </label>
+      {value && (
+        <>
+          <label>
+            {tr('اسم القالب', 'Template name')}
+            <input
+              dir="ltr" value={value.name}
+              onChange={event => props.onChange({ ...value, name: event.target.value })}
+              placeholder="agenda_offer"
+            />
+          </label>
+          <label>
+            {tr('لغة القالب', 'Template language')}
+            <input
+              dir="ltr" value={value.language}
+              onChange={event => props.onChange({ ...value, language: event.target.value })}
+              placeholder="en_US"
+            />
+          </label>
+          {rows.map((row, index) => (
+            <label key={row.rowId}>
+              {`{{${index + 1}}}`}
+              <select
+                value={row.variable}
+                onChange={event => setVariables(rows.map(r => (r.rowId === row.rowId ? { ...r, variable: event.target.value } : r)))}
+              >
+                {AGENDA_VARIABLE_OPTIONS.map(option => (
+                  <option key={option} value={option}>{option}</option>
+                ))}
+              </select>
+              <button
+                type="button" className="wa-agenda-mini"
+                onClick={() => setVariables(rows.filter(r => r.rowId !== row.rowId))}
+              >
+                {tr('حذف', 'Remove')}
+              </button>
+            </label>
+          ))}
+          <button
+            type="button" className="wa-agenda-mini"
+            onClick={() => {
+              setVariables([...rows, { rowId: `row-${nextRowId}`, variable: 'name' }]);
+              setNextRowId(nextRowId + 1);
+            }}
+          >
+            {tr('إضافة متغير', 'Add variable')}
+          </button>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+/**
+ * Message settings (#461): approved Meta templates for out-of-window
+ * offers/reminders plus the reminder lead. Saving is registry-validated
+ * server-side; refusals surface verbatim so the owner can fix the template.
+ */
+export function AgendaMessageSettingsPanel(props: {
+  settings: AgendaMessageSettingsDto;
+  onSave: (settings: AgendaMessageSettingsDto) => void;
+}) {
+  const { tr } = useLocale();
+  const [draft, setDraft] = useState<AgendaMessageSettingsDto>(props.settings);
+  return (
+    <section className="wa-agenda-panel" aria-label={tr('رسائل المواعيد', 'Appointment messages')}>
+      <h3>{tr('رسائل المواعيد والتذكيرات', 'Appointment messages & reminders')}</h3>
+      <p className="wa-agent-hint">
+        {tr('خارج نافذة خدمة العملاء (٢٤ ساعة) لا يقبل واتساب الرسائل الحرة؛ تُرسل العروض والتذكيرات بقالب معتمد، وإن تعذّر ذلك تتوقف الرسالة مع إظهار السبب بدل أن تضيع بصمت.',
+          'Outside the 24-hour customer-service window WhatsApp refuses free-form messages; offers and reminders ride an approved template, and when that is impossible the message holds with its reason shown instead of dropping silently.')}
+      </p>
+      <form
+        className="wa-agenda-form"
+        onSubmit={event => {
+          event.preventDefault();
+          props.onSave(draft);
+        }}
+      >
+        <TemplateFields
+          label={tr('قالب عروض قائمة الانتظار', 'Waitlist offer template')}
+          value={draft.offerTemplate}
+          onChange={offerTemplate => setDraft({ ...draft, offerTemplate })}
+        />
+        <TemplateFields
+          label={tr('قالب تذكير الحجز', 'Booking reminder template')}
+          value={draft.reminderTemplate}
+          onChange={reminderTemplate => setDraft({ ...draft, reminderTemplate })}
+        />
+        <label className="wa-agenda-check">
+          <input
+            type="checkbox" checked={draft.remindersEnabled}
+            onChange={event => setDraft({ ...draft, remindersEnabled: event.target.checked })}
+          />
+          {tr('إرسال تذكير قبل الموعد المؤكد', 'Send a reminder before confirmed appointments')}
+        </label>
+        <label>
+          {tr('قبل الموعد بـ (دقيقة)', 'Reminder lead (minutes)')}
+          <input
+            type="number" min={15} max={10080} value={draft.reminderLeadMinutes}
+            onChange={event => setDraft({ ...draft, reminderLeadMinutes: Number(event.target.value) })}
+          />
+        </label>
+        <button type="submit" className="wa-primary-button">{tr('حفظ إعدادات الرسائل', 'Save message settings')}</button>
+      </form>
+    </section>
+  );
+}
+
 export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => void; initialContactId?: string }) {
   const { tr } = useLocale();
   const [status, setStatus] = useState<AgendaStatusDto | null>(null);
@@ -208,6 +378,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
   const [publicPages, setPublicPages] = useState<AgendaPublicPageDto[]>([]);
   const [publicBookings, setPublicBookings] = useState<AgendaPublicBookingDto[]>([]);
   const [publicWaitlist, setPublicWaitlist] = useState<AgendaPublicWaitlistDto[]>([]);
+  const [messageSettings, setMessageSettings] = useState<AgendaMessageSettingsDto | null>(null);
   const [pageForm, setPageForm] = useState({ slug: '', title: '', description: '', enabled: false });
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -250,9 +421,12 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
     let active = true;
     const load = async () => {
       try {
-        const [statusResult, schedulesResult] = await Promise.all([agendaApi.status(), agendaApi.schedules()]);
+        const [statusResult, schedulesResult, settingsResult] = await Promise.all([
+          agendaApi.status(), agendaApi.schedules(), agendaApi.messageSettings(),
+        ]);
         if (!active) return;
         setStatus(statusResult);
+        setMessageSettings(settingsResult.settings);
         setSchedules(schedulesResult.schedules);
         const first = schedulesResult.schedules[0];
         if (first) {
@@ -405,6 +579,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                     {entry.contactId.replace('@s.whatsapp.net', '')} · {entry.status === 'offered'
                       ? tr('عُرض عليه موعد', 'Offered a slot') : tr('في الانتظار', 'Waiting')}
                     {entry.urgency > 0 && ` · ${tr('أولوية', 'urgency')} ${entry.urgency}`}
+                    {' '}<AgendaDeliveryBadge state={entry.deliveryState} route={entry.deliveryRoute} holdReason={entry.holdReason} />
                   </span>
                   <button type="button" className="wa-agenda-mini" onClick={() => void agendaApi.leaveWaitlist(entry.id)
                     .then(() => refresh()).catch(err => setError(describeError(err)))}>
@@ -539,6 +714,19 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
               </form>
             </section>
 
+            {messageSettings && (
+              <AgendaMessageSettingsPanel
+                key={JSON.stringify(messageSettings)}
+                settings={messageSettings}
+                onSave={settings => void agendaApi.saveMessageSettings(settings)
+                  .then(result => {
+                    setMessageSettings(result.settings);
+                    setNotice(tr('حُفظت إعدادات الرسائل.', 'Message settings saved.'));
+                    return refresh();
+                  }).catch(err => setError(describeError(err)))}
+              />
+            )}
+
             <section className="wa-agenda-panel" aria-label={tr('صفحة الحجز العامة', 'Public booking page')}>
               <h3>{tr('صفحة الحجز العامة', 'Public booking page')}</h3>
               <p className="wa-agent-hint">
@@ -618,6 +806,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                     {entry.name} · <span dir="ltr">{entry.phone ?? entry.email ?? ''}</span> · {entry.status}
                     {entry.offerStartMs !== null && <> · {new Date(entry.offerStartMs).toLocaleString()}</>}
                     {entry.offersMissed > 0 && <> · {tr(`عروض فائتة: ${entry.offersMissed}`, `missed offers: ${entry.offersMissed}`)}</>}
+                    {' '}<AgendaDeliveryBadge state={entry.deliveryState} route={entry.deliveryRoute} holdReason={entry.holdReason} />
                   </span>
                   <label>
                     {tr('الأولوية', 'Urgency')}

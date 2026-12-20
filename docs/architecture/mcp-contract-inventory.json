@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 156,
-      "toolListJsonBytes": 79091,
+      "count": 158,
+      "toolListJsonBytes": 81421,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -56,6 +56,7 @@
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_find_free_slots",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
@@ -141,6 +142,7 @@
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
+        "whatsapp_set_agenda_message_settings",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
@@ -174,8 +176,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 76,
-      "toolListJsonBytes": 34159,
+      "count": 77,
+      "toolListJsonBytes": 34758,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -188,6 +190,7 @@
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_find_free_slots",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
@@ -278,8 +281,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 157,
-      "toolListJsonBytes": 79895,
+      "count": 159,
+      "toolListJsonBytes": 82225,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -328,6 +331,7 @@
         "whatsapp_experience_stats",
         "whatsapp_find_free_slots",
         "whatsapp_funnel_scatter_gather",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
@@ -413,6 +417,7 @@
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
+        "whatsapp_set_agenda_message_settings",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
@@ -448,8 +453,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 157,
-      "toolListJsonBytes": 79895,
+      "count": 159,
+      "toolListJsonBytes": 82225,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -498,6 +503,7 @@
         "whatsapp_experience_stats",
         "whatsapp_find_free_slots",
         "whatsapp_funnel_scatter_gather",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
@@ -583,6 +589,7 @@
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
+        "whatsapp_set_agenda_message_settings",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
@@ -616,8 +623,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 156,
-      "toolListJsonBytes": 79091,
+      "count": 158,
+      "toolListJsonBytes": 81421,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -665,6 +672,7 @@
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_find_free_slots",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
@@ -750,6 +758,7 @@
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
+        "whatsapp_set_agenda_message_settings",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
@@ -783,8 +792,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 156,
-      "toolListJsonBytes": 79091,
+      "count": 158,
+      "toolListJsonBytes": 81421,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -832,6 +841,7 @@
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
         "whatsapp_find_free_slots",
+        "whatsapp_get_agenda_message_settings",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
@@ -917,6 +927,7 @@
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
+        "whatsapp_set_agenda_message_settings",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
@@ -3188,6 +3199,39 @@
         "full-meta-cloud"
       ],
       "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_agenda_message_settings",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_get_agenda_message_settings",
+        "description": "Read the agenda message settings (#461): the approved Meta templates used when a waitlist offer or booking reminder falls outside the 24-hour customer-service window (template name, language, ordered variable bindings from name/service/provider/start/link/minutes_left), whether booking reminders are enabled, and the reminder lead time in minutes. Out-of-window messages with no usable template hold with an owner-visible reason instead of dropping.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -6882,6 +6926,105 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_set_agenda_message_settings",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_set_agenda_message_settings",
+        "description": "Save agenda message settings (#461). offerTemplate/reminderTemplate are {name, language, variables} or null; variables bind the template body {{1}}..{{n}} in order to agenda values (name, service, provider, start, link, minutes_left). Saving validates against the synced Meta template registry and refuses unapproved, missing, header-media, or mis-bound templates with the reason. reminderLeadMinutes is 15..10080 (default 1440).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "offerTemplate": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "description": "Template for out-of-window waitlist offers, or null",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Approved Meta template name"
+                },
+                "language": {
+                  "type": "string",
+                  "description": "Template language code, e.g. en_US or ar"
+                },
+                "variables": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Ordered bindings: name, service, provider, start, link, minutes_left"
+                }
+              },
+              "required": [
+                "name",
+                "language",
+                "variables"
+              ]
+            },
+            "reminderTemplate": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "description": "Template for out-of-window booking reminders, or null",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Approved Meta template name"
+                },
+                "language": {
+                  "type": "string",
+                  "description": "Template language code, e.g. en_US or ar"
+                },
+                "variables": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Ordered bindings: name, service, provider, start, link, minutes_left"
+                }
+              },
+              "required": [
+                "name",
+                "language",
+                "variables"
+              ]
+            },
+            "remindersEnabled": {
+              "type": "boolean",
+              "description": "Send booking reminders before confirmed appointments"
+            },
+            "reminderLeadMinutes": {
+              "type": "number",
+              "description": "Minutes before start to send the reminder (15..10080)"
+            }
+          }
+        },
+        "annotations": {
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_set_chat_mode",
       "source": {
         "path": "src/mcp/server.ts",
@@ -8301,6 +8444,7 @@
       "whatsapp_experience_stats",
       "whatsapp_find_free_slots",
       "whatsapp_funnel_scatter_gather",
+      "whatsapp_get_agenda_message_settings",
       "whatsapp_get_ai_traffic",
       "whatsapp_get_brand_quality",
       "whatsapp_get_broadcast",
@@ -8386,6 +8530,7 @@
       "whatsapp_send_interactive",
       "whatsapp_send_message",
       "whatsapp_send_reaction",
+      "whatsapp_set_agenda_message_settings",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
       "whatsapp_set_conversation_status",
@@ -8452,6 +8597,7 @@
       "whatsapp_retry_send_intent",
       "whatsapp_run_agent_plan",
       "whatsapp_send_reaction",
+      "whatsapp_set_agenda_message_settings",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
       "whatsapp_set_conversation_status",
@@ -9093,6 +9239,48 @@
         ]
       },
       {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_get_agenda_message_settings",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_get_ai_traffic",
         "mode": "standalone-managed",
         "absentServices": [
@@ -10314,6 +10502,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "dualMemoryManager"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_agenda_message_settings",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_agenda_message_settings",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_agenda_message_settings",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_agenda_message_settings",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_agenda_message_settings",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
         ]
       },
       {

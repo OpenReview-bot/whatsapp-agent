@@ -73,6 +73,7 @@ test('agenda MCP surface exposes booking tools with read/write split', () => {
     'whatsapp_cancel_appointment',
     'whatsapp_configure_public_booking_page',
     'whatsapp_find_free_slots',
+    'whatsapp_get_agenda_message_settings',
     'whatsapp_join_waitlist',
     'whatsapp_list_appointments',
     'whatsapp_list_public_booking_pages',
@@ -80,8 +81,11 @@ test('agenda MCP surface exposes booking tools with read/write split', () => {
     'whatsapp_remove_public_booking_page',
     'whatsapp_remove_public_waitlist_entry',
     'whatsapp_reschedule_appointment',
+    'whatsapp_set_agenda_message_settings',
     'whatsapp_set_public_waitlist_urgency',
   ]);
+  expect(agendaTools.find(t => t.name === 'whatsapp_get_agenda_message_settings')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_set_agenda_message_settings')?.readOnly).toBeFalsy();
   expect(agendaTools.find(t => t.name === 'whatsapp_find_free_slots')?.readOnly).toBe(true);
   expect(agendaTools.find(t => t.name === 'whatsapp_list_public_booking_pages')?.readOnly).toBe(true);
   expect(agendaTools.find(t => t.name === 'whatsapp_list_public_waitlist')?.readOnly).toBe(true);
@@ -211,6 +215,31 @@ test('public waitlist tools list, reprioritize and remove owner-side entries', a
     const afterEntries = after.json?.entries;
     if (!Array.isArray(afterEntries)) throw new Error('expected entries array');
     expect(afterEntries[0]).toMatchObject({ status: 'left', urgency: 2 });
+  } finally {
+    await client.close();
+  }
+});
+
+test('agenda message settings round-trip through MCP with registry validation', async () => {
+  const client = await connect(agendaFixture());
+  try {
+    const initial = await call(client, 'whatsapp_get_agenda_message_settings');
+    expect(initial.isError).toBe(false);
+    expect(recordField(initial.json, 'settings')).toMatchObject({
+      offerTemplate: null, reminderTemplate: null, remindersEnabled: true, reminderLeadMinutes: 1440,
+    });
+    const saved = await call(client, 'whatsapp_set_agenda_message_settings', {
+      offerTemplate: { name: 'agenda_offer', language: 'ar', variables: ['name', 'service', 'link'] },
+      reminderLeadMinutes: 120,
+    });
+    expect(saved.isError).toBe(false);
+    expect(recordField(saved.json, 'settings')).toMatchObject({ reminderLeadMinutes: 120 });
+    const invalid = await call(client, 'whatsapp_set_agenda_message_settings', {
+      offerTemplate: { name: 'Bad Name', language: 'ar', variables: [] },
+    });
+    expect(invalid.isError).toBe(true);
+    const after = await call(client, 'whatsapp_get_agenda_message_settings');
+    expect(recordField(after.json, 'settings')).toMatchObject({ reminderLeadMinutes: 120 });
   } finally {
     await client.close();
   }
