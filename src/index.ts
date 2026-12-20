@@ -46,7 +46,7 @@ import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
 import { ChatwootBridge } from './integrations/chatwoot/chatwoot-bridge';
 import { chatwootEnvConfig } from './integrations/chatwoot/chatwoot-types';
-import { prepareMediaForSend, resolveMediaRoots } from './media/media-store';
+import { admitMedia, mediaOutboxDir, prepareMediaForSend, resolveMediaRoots, writeOutboxFile } from './media/media-store';
 import { sharedAudioPrep } from './media/audio-prep';
 import { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
@@ -61,7 +61,7 @@ import { planVoiceDesign } from './ai/voice-design-planner';
 import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import {
-  mapBaileysPairingState, mapBaileysReceipt, mapInteractiveSelection, mapMessageDeleted, mapMessageEdited, mapMetaStatusEvent, mapMetaTemplateEvent,
+  mapBaileysPairingState, mapBaileysReceipt, mapInteractiveSelection, mapMessageDeleted, mapMessageEdited, mapMessageReaction, mapMessageSent, mapMetaStatusEvent, mapMetaTemplateEvent,
   type CatalogEmission, type CatalogSource,
 } from './domain/event-catalog';
 import { CallHandler } from './agent/call-handler';
@@ -390,6 +390,8 @@ export async function createFableWhatsAppAgent(options: {
     sendIntents?: SendIntentService;
     broadcastOrchestrator?: BroadcastOrchestrator;
     callHandler?: CallHandler;
+    /** #504 final: set after bridge construction; send staging reads it. */
+    chatwootBridge?: ChatwootBridge;
   } = {};
 
   const ceoSettings = new CeoExecutiveSettingsStore(dataDir);
@@ -1075,7 +1077,7 @@ export async function createFableWhatsAppAgent(options: {
         // #504: stage captured media bytes for the Chatwoot mirror before
         // the catalog emission enqueues its instruction (bytes never ride
         // the catalog itself — only the descriptor does).
-        const mediaKind = msg.type && msg.type !== 'text' ? msg.type : undefined;
+        const mediaKind = msg.mediaKind ?? (msg.type && msg.type !== 'text' ? msg.type : undefined);
         if (mediaKind && msg.mediaBuffer && msg.mediaBuffer.byteLength > 0) {
           chatwootBridge.stageInboundMedia({
             chatId: msg.chatId, waMessageId: msg.id, kind: mediaKind,
@@ -1091,6 +1093,9 @@ export async function createFableWhatsAppAgent(options: {
             ...(msg.text ? { text: msg.text } : {}),
             messageType: msg.type ?? 'text', timestamp: msg.timestamp,
             ...(mediaKind ? { mediaKind, mediaMimeType: msg.mediaMimeType, mediaFileName: msg.mediaFileName } : {}),
+            // #504 final: group mirrors attribute messages to their sender.
+            ...(msg.sender && msg.sender !== msg.chatId ? { senderId: msg.sender } : {}),
+            ...(msg.senderName ? { senderName: msg.senderName } : {}),
           },
         }, catalogSource);
         if (wasNewContact) {
@@ -1245,10 +1250,23 @@ export async function createFableWhatsAppAgent(options: {
       const kind = receipt ?? (status === 'delivered' || status === 'read' ? status : status === 'sent' ? 'sent' : undefined);
       if (kind) emitCatalog(mapBaileysReceipt({ chatId, messageId, receipt: kind }), 'baileys');
     },
-    onReaction: ({ chatId, messageId, emoji }) => {
+    onReaction: ({ chatId, messageId, emoji, fromMe }) => {
       memoryStore.addReaction(chatId, messageId, emoji);
       sse.broadcast('message_reaction', { chatId, messageId, emoji });
       sse.broadcast('chat_updated', { chatId });
+      // #504 final: reactions reach catalog subscribers (the Chatwoot
+      // mirror above all). Customer reactions emit message.reaction;
+      // owner reactions from the phone emit message.sent as a reaction
+      // dispatch. Removals (empty emoji) emit nothing.
+      if (!emoji) return;
+      if (fromMe) {
+        emitCatalog(mapMessageSent({
+          chatId, text: emoji, status: 'sent', sourceKind: 'ui', sourceId: `phone-reaction:${messageId}`,
+          actionKind: 'reaction', reactionEmoji: emoji, reactionTargetMessageId: messageId,
+        }), 'baileys');
+      } else {
+        emitCatalog(mapMessageReaction({ chatId, messageId, reactionEmoji: emoji }), 'baileys');
+      }
     },
     // #495: sender edits correct stored history and replan stale replies.
     onMessageEdit: (event, metadata) => {
@@ -1410,6 +1428,20 @@ export async function createFableWhatsAppAgent(options: {
       });
       // Advisory conversation history only: do not trigger broadcast, CRM or agent work.
       if (message) sse.broadcast('new_message', message);
+      return;
+    }
+    if (event.kind === 'inbound_reaction') {
+      // #504 final: Meta reactions join the same reaction surface as
+      // Baileys — stored, broadcast, and catalogued for mirrors. An
+      // empty emoji is a removal: stored, never mirrored as a reaction.
+      memoryStore.addReaction(event.chatId, event.targetMessageId, event.emoji);
+      sse.broadcast('message_reaction', { chatId: event.chatId, messageId: event.targetMessageId, emoji: event.emoji });
+      sse.broadcast('chat_updated', { chatId: event.chatId });
+      if (event.emoji) {
+        emitCatalog(mapMessageReaction({
+          chatId: event.chatId, messageId: event.targetMessageId, reactionEmoji: event.emoji,
+        }), 'meta-cloud');
+      }
       return;
     }
     if (event.kind === 'unsupported_content') {
@@ -1747,8 +1779,7 @@ export async function createFableWhatsAppAgent(options: {
       }
       return metaClient.sendContacts({ to: chatId, payload, replyToMessageId: sendOptions?.replyToMessageId, lastInboundAtMs: lastInboundAtMs(chatId) });
     },
-    sendSticker: transportMode === 'baileys' && whatsappClient
-      ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
+    sendSticker: transportMode === 'baileys' && whatsappClient      ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
       : undefined,
     // Send the exact inspected bytes. Catalog URL images stay Baileys-only;
     // #584 media-ref images upload by media ID on Meta.
@@ -1817,6 +1848,21 @@ export async function createFableWhatsAppAgent(options: {
         kind: 'audio', buffer: prepared.bytes, mimetype: prepared.mimetype
       }, { replyToMessageId: sendOptions?.replyToMessageId });
     },
+    // #504 final: video file sends on both transports.
+    sendVideoFile: (chatId, prepared, sendOptions) => {
+      if (metaClient) {
+        return metaClient.sendMediaByUpload({
+          to: chatId, kind: 'video', bytes: prepared.bytes, mimeType: prepared.mimetype,
+          caption: sendOptions?.caption,
+          replyToMessageId: sendOptions?.replyToMessageId, lastInboundAtMs: lastInboundAtMs(chatId)
+        });
+      }
+      if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
+      return whatsappClient.sendRichMedia(chatId, {
+        kind: 'video', buffer: prepared.bytes, caption: sendOptions?.caption, mimetype: prepared.mimetype
+      }, { replyToMessageId: sendOptions?.replyToMessageId });
+    },
+    stageSentMedia: (input) => deferredServices.chatwootBridge?.stageOutboundMedia({ ...input, kind: input.mediaKind }),
     publish: (event, data) => sse.broadcast(event, data)
   });
   deferredServices.sendIntents = sendIntents;
@@ -1830,7 +1876,17 @@ export async function createFableWhatsAppAgent(options: {
     store: memoryStore.getChatwootStore(),
     apiToken: chatwootEnv.apiToken,
     webhookSecret: chatwootEnv.webhookSecret,
-    contactName: (chatId) => memoryStore.getDossier(chatId)?.name,
+    // #504 final: group chats name their Chatwoot contact by subject.
+    contactName: (chatId) => memoryStore.getDossier(chatId)?.name ?? memoryStore.getChat(chatId)?.name,
+    // #504 final: Chatwoot attachment bytes enter the same allowlisted
+    // outbox as owner uploads, then re-admit so voice notes carry the
+    // voice kind the PTT preparation requires.
+    admitReplyMedia: async ({ fileName, bytes, forVoice }) => {
+      const outbox = mediaOutboxDir(dataDir);
+      if (!outbox) throw new Error('Media outbox is unavailable');
+      const written = await writeOutboxFile(outbox, fileName, bytes);
+      return forVoice ? admitMedia(written.ref, resolveMediaRoots(dataDir), { forVoice: true }) : written;
+    },
     getDelivery: () => sendIntents,
     setChatMode: (chatId, mode) => memoryStore.setChatMode(chatId, mode),
     expireHeldDrafts: (chatId) => {
@@ -1859,6 +1915,7 @@ export async function createFableWhatsAppAgent(options: {
       return result.ok ? { ok: true, changed: result.changed } : { ok: false, reason: result.reason };
     },
   });
+  deferredServices.chatwootBridge = chatwootBridge;
   memoryStore.getCrmStore().onCatalogEventDurable = (envelope) => chatwootBridge.enqueueCatalogEvent(envelope);
 
   // #500: call handling composes the call log, the send ledger, and the

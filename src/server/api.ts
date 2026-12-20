@@ -430,6 +430,16 @@ export function createApiServer(deps: ApiDependencies): Hono {
           }, { replyToMessageId: options?.replyToMessageId });
         }
       : undefined,
+    // #504 final: video sends + mirror staging parity with the runtime service.
+    sendVideoFile: deps.whatsappClient && deps.transportMode !== 'meta-cloud'
+      ? (chatId, prepared, options) => {
+          if (!deps.whatsappClient) throw new Error('WhatsApp client unavailable');
+          return deps.whatsappClient.sendRichMedia(chatId, {
+            kind: 'video', buffer: prepared.bytes, caption: options?.caption, mimetype: prepared.mimetype
+          }, { replyToMessageId: options?.replyToMessageId });
+        }
+      : undefined,
+    stageSentMedia: (input) => deps.chatwootBridge?.stageOutboundMedia({ ...input, kind: input.mediaKind }),
     publish: (event, data) => deps.sse.broadcast(event, data)
   });
   // WA-023: when the profile disables the funnel, routes answer with explicit disabled
