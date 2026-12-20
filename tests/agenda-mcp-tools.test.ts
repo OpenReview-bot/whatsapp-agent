@@ -76,11 +76,17 @@ test('agenda MCP surface exposes booking tools with read/write split', () => {
     'whatsapp_join_waitlist',
     'whatsapp_list_appointments',
     'whatsapp_list_public_booking_pages',
+    'whatsapp_list_public_waitlist',
     'whatsapp_remove_public_booking_page',
+    'whatsapp_remove_public_waitlist_entry',
     'whatsapp_reschedule_appointment',
+    'whatsapp_set_public_waitlist_urgency',
   ]);
   expect(agendaTools.find(t => t.name === 'whatsapp_find_free_slots')?.readOnly).toBe(true);
   expect(agendaTools.find(t => t.name === 'whatsapp_list_public_booking_pages')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_list_public_waitlist')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_remove_public_waitlist_entry')?.readOnly).toBeFalsy();
+  expect(agendaTools.find(t => t.name === 'whatsapp_set_public_waitlist_urgency')?.readOnly).toBeFalsy();
   expect(agendaTools.find(t => t.name === 'whatsapp_configure_public_booking_page')?.readOnly).toBeFalsy();
   expect(agendaTools.find(t => t.name === 'whatsapp_list_appointments')?.readOnly).toBe(true);
   expect(agendaTools.find(t => t.name === 'whatsapp_book_appointment')?.readOnly).toBeFalsy();
@@ -171,6 +177,40 @@ test('public booking page tools configure, list and remove with the same guards 
     const removed = await call(client, 'whatsapp_remove_public_booking_page', { slug: 'consult' });
     expect(removed.isError).toBe(false);
     expect((await call(client, 'whatsapp_remove_public_booking_page', { slug: 'consult' })).isError).toBe(true);
+  } finally {
+    await client.close();
+  }
+});
+
+test('public waitlist tools list, reprioritize and remove owner-side entries', async () => {
+  const agenda = agendaFixture();
+  const booking = agenda.publicBooking();
+  booking.configurePage({ slug: 'consult', serviceId: 'consult', providerId: 'p1', title: 'Consult', enabled: true });
+  for (const startMs of [SLOT, SLOT + 60 * MIN, SLOT + 120 * MIN]) {
+    const held = await agenda.holdVerified({ serviceId: 'consult', providerId: 'p1', contactId: KNOWN, startMs });
+    await agenda.confirmVerified(held.appointment?.id ?? '');
+  }
+  const joined = await booking.joinWaitlist('consult', {
+    name: 'Sara Nour', phone: '+201012345678', consent: true, earliestMs: NOW, latestMs: NOW + 4 * 60 * MIN,
+  }, 'mcp-test-peer');
+  expect(joined.ok).toBe(true);
+  const client = await connect(agenda);
+  try {
+    const listed = await call(client, 'whatsapp_list_public_waitlist');
+    expect(listed.isError).toBe(false);
+    const entries = listed.json?.entries;
+    if (!Array.isArray(entries)) throw new Error('expected entries array');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ name: 'Sara Nour', status: 'waiting', urgency: 0 });
+    const entryId = entries[0].entryId;
+    expect((await call(client, 'whatsapp_set_public_waitlist_urgency', { entryId, urgency: 9 })).isError).toBe(true);
+    expect((await call(client, 'whatsapp_set_public_waitlist_urgency', { entryId, urgency: 2 })).isError).toBe(false);
+    expect((await call(client, 'whatsapp_remove_public_waitlist_entry', { entryId })).isError).toBe(false);
+    expect((await call(client, 'whatsapp_remove_public_waitlist_entry', { entryId })).isError).toBe(true);
+    const after = await call(client, 'whatsapp_list_public_waitlist');
+    const afterEntries = after.json?.entries;
+    if (!Array.isArray(afterEntries)) throw new Error('expected entries array');
+    expect(afterEntries[0]).toMatchObject({ status: 'left', urgency: 2 });
   } finally {
     await client.close();
   }

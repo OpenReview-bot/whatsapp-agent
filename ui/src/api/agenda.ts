@@ -113,6 +113,22 @@ export interface AgendaPublicBookingDto {
   createdAtMs: number;
 }
 
+export interface AgendaPublicWaitlistDto {
+  entryId: string;
+  slug: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  status: string;
+  urgency: number;
+  earliestMs: number;
+  latestMs: number;
+  offerStartMs: number | null;
+  offerExpiresAtMs: number | null;
+  offersMissed: number;
+  createdAtMs: number;
+}
+
 export interface AgendaStatusDto {
   brandId: string;
   bindings: AgendaBindingDto[];
@@ -208,5 +224,16 @@ export const agendaApi = {
     (v): v is { bookings: AgendaPublicBookingDto[] } => isRecordOf(v) && Array.isArray(v.bookings)),
   revokePublicToken: (appointmentId: string) =>
     agendaJson<{ revoked: boolean }>(`/api/agenda/public-bookings/${encodeURIComponent(appointmentId)}/revoke-token`,
+      (v): v is { revoked: boolean } => isRecordOf(v) && v.revoked === true, post({})),
+  publicWaitlist: () => agendaJson<{ entries: AgendaPublicWaitlistDto[] }>('/api/agenda/public-waitlist',
+    (v): v is { entries: AgendaPublicWaitlistDto[] } => isRecordOf(v) && Array.isArray(v.entries)),
+  removePublicWaitlist: (entryId: string) =>
+    agendaJson<{ left: boolean }>(`/api/agenda/public-waitlist/${encodeURIComponent(entryId)}/leave`,
+      (v): v is { left: boolean } => isRecordOf(v) && v.left === true, post({})),
+  setPublicWaitlistUrgency: (entryId: string, urgency: number) =>
+    agendaJson<{ saved: boolean }>(`/api/agenda/public-waitlist/${encodeURIComponent(entryId)}/urgency`,
+      (v): v is { saved: boolean } => isRecordOf(v) && v.saved === true, post({ urgency })),
+  revokePublicWaitlistToken: (entryId: string) =>
+    agendaJson<{ revoked: boolean }>(`/api/agenda/public-waitlist/${encodeURIComponent(entryId)}/revoke-token`,
       (v): v is { revoked: boolean } => isRecordOf(v) && v.revoked === true, post({})),
 };

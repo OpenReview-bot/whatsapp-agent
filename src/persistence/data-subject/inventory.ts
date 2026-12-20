@@ -96,6 +96,10 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   agenda_public_pages: none('Owner-configured public booking pages; service/provider ids and page copy only'),
   agenda_public_bookings: { kind: 'contact', columns: [phone('phone'), ...cols('email', 'contact_id')] },
   agenda_public_secrets: none('Per-brand manage-token signing secret; no contact identifiers'),
+  // #461 public waitlist: visitor identity mirrors public bookings; offer
+  // deliveries name the WhatsApp chat the claim link was sent to.
+  agenda_public_waitlist: { kind: 'contact', columns: [phone('phone'), ...cols('email', 'contact_id')] },
+  agenda_public_offer_deliveries: { kind: 'contact', columns: cols('chat_id') },
   chats: { kind: 'contact', columns: [...cols('id'), phone('phone_number')] },
   messages: { kind: 'contact', columns: cols('chat_id', 'sender') },
   drafts: { kind: 'contact', columns: cols('chat_id') },

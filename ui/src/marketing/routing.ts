@@ -2,7 +2,8 @@ export type PublicRoute =
   | { type: 'funnel' }
   | { type: 'landing'; vertical: string }
   | { type: 'booking'; slug: string }
-  | { type: 'booking-manage'; token: string };
+  | { type: 'booking-manage'; token: string }
+  | { type: 'booking-waitlist'; token: string };
 
 export function parsePublicRoute(pathname?: string): PublicRoute | null {
   if (typeof window === 'undefined' && !pathname) return null;
@@ -20,6 +21,11 @@ export function parsePublicRoute(pathname?: string): PublicRoute | null {
   if (path.startsWith('/book/manage/')) {
     const token = path.slice('/book/manage/'.length).replace(/\/$/, '');
     return token ? { type: 'booking-manage', token } : null;
+  }
+  // #461 public waitlist: the signed claim link sent over WhatsApp.
+  if (path.startsWith('/book/waitlist/')) {
+    const token = path.slice('/book/waitlist/'.length).replace(/\/$/, '');
+    return token ? { type: 'booking-waitlist', token } : null;
   }
   if (path.startsWith('/book/')) {
     const slug = path.slice(6).replace(/\/$/, '');

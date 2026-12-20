@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 153,
-      "toolListJsonBytes": 77517,
+      "count": 156,
+      "toolListJsonBytes": 79091,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -103,6 +103,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
+        "whatsapp_list_public_waitlist",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
@@ -124,6 +125,7 @@
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
         "whatsapp_remove_public_booking_page",
+        "whatsapp_remove_public_waitlist_entry",
         "whatsapp_render_quick_reply",
         "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
@@ -143,6 +145,7 @@
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_public_waitlist_urgency",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_store_event_log",
@@ -171,8 +174,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 75,
-      "toolListJsonBytes": 33587,
+      "count": 76,
+      "toolListJsonBytes": 34159,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -228,6 +231,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
+        "whatsapp_list_public_waitlist",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
@@ -274,8 +278,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 154,
-      "toolListJsonBytes": 78321,
+      "count": 157,
+      "toolListJsonBytes": 79895,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -371,6 +375,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
+        "whatsapp_list_public_waitlist",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
@@ -392,6 +397,7 @@
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
         "whatsapp_remove_public_booking_page",
+        "whatsapp_remove_public_waitlist_entry",
         "whatsapp_render_quick_reply",
         "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
@@ -411,6 +417,7 @@
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_public_waitlist_urgency",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_store_event_log",
@@ -441,8 +448,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 154,
-      "toolListJsonBytes": 78321,
+      "count": 157,
+      "toolListJsonBytes": 79895,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -538,6 +545,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
+        "whatsapp_list_public_waitlist",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
@@ -559,6 +567,7 @@
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
         "whatsapp_remove_public_booking_page",
+        "whatsapp_remove_public_waitlist_entry",
         "whatsapp_render_quick_reply",
         "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
@@ -578,6 +587,7 @@
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_public_waitlist_urgency",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_store_event_log",
@@ -606,8 +616,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 153,
-      "toolListJsonBytes": 77517,
+      "count": 156,
+      "toolListJsonBytes": 79091,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -702,6 +712,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
+        "whatsapp_list_public_waitlist",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
@@ -723,6 +734,7 @@
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
         "whatsapp_remove_public_booking_page",
+        "whatsapp_remove_public_waitlist_entry",
         "whatsapp_render_quick_reply",
         "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
@@ -742,6 +754,7 @@
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_public_waitlist_urgency",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_store_event_log",
@@ -770,8 +783,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 153,
-      "toolListJsonBytes": 77517,
+      "count": 156,
+      "toolListJsonBytes": 79091,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -866,6 +879,7 @@
         "whatsapp_list_funnel_methods",
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
+        "whatsapp_list_public_waitlist",
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
@@ -887,6 +901,7 @@
         "whatsapp_redrive_webhook_delivery",
         "whatsapp_reject_draft",
         "whatsapp_remove_public_booking_page",
+        "whatsapp_remove_public_waitlist_entry",
         "whatsapp_render_quick_reply",
         "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
@@ -906,6 +921,7 @@
         "whatsapp_set_chat_style",
         "whatsapp_set_conversation_status",
         "whatsapp_set_fast_decision_state",
+        "whatsapp_set_public_waitlist_urgency",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_store_event_log",
@@ -5067,6 +5083,39 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_list_public_waitlist",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_list_public_waitlist",
+        "description": "List public waitlist entries (#461): visitors who joined from a public booking page when no slot was free, with their name, phone/email, queue status (waiting/offered/accepted/expired/left), urgency tier, requested window, live offer slot, and missed-offer count. Promotion is urgency-first, then FIFO; offers are delivered to the visitor over WhatsApp with a signed claim link. Public urgency starts at 0 and is owner-controlled.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_quick_replies",
       "source": {
         "path": "src/mcp/server.ts",
@@ -5966,6 +6015,46 @@
           },
           "required": [
             "slug"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_remove_public_waitlist_entry",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_remove_public_waitlist_entry",
+        "description": "Remove a public waitlist entry by entryId. If the entry currently holds a promotion offer, the hold is released and the next visitor in line is offered the slot.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "entryId": {
+              "type": "string",
+              "description": "Public waitlist entry id (from whatsapp_list_public_waitlist)"
+            }
+          },
+          "required": [
+            "entryId"
           ]
         },
         "annotations": {
@@ -6988,6 +7077,51 @@
         "annotations": {
           "readOnlyHint": false,
           "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_set_public_waitlist_urgency",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_set_public_waitlist_urgency",
+        "description": "Set the urgency tier (0-3) of a waiting public waitlist entry. Higher tiers are offered freed slots first; within a tier the queue is FIFO. Visitors cannot set their own urgency — this is the owner control.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "entryId": {
+              "type": "string",
+              "description": "Public waitlist entry id (from whatsapp_list_public_waitlist)"
+            },
+            "urgency": {
+              "type": "number",
+              "description": "Urgency tier 0-3"
+            }
+          },
+          "required": [
+            "entryId",
+            "urgency"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false
         }
       },
       "observedModes": [
@@ -8214,6 +8348,7 @@
       "whatsapp_list_funnel_methods",
       "whatsapp_list_meta_templates",
       "whatsapp_list_public_booking_pages",
+      "whatsapp_list_public_waitlist",
       "whatsapp_list_quick_replies",
       "whatsapp_list_sales_catalog",
       "whatsapp_list_sales_orders",
@@ -8235,6 +8370,7 @@
       "whatsapp_redrive_webhook_delivery",
       "whatsapp_reject_draft",
       "whatsapp_remove_public_booking_page",
+      "whatsapp_remove_public_waitlist_entry",
       "whatsapp_render_quick_reply",
       "whatsapp_reschedule_appointment",
       "whatsapp_reset_funnel_circuit_breaker",
@@ -8254,6 +8390,7 @@
       "whatsapp_set_chat_style",
       "whatsapp_set_conversation_status",
       "whatsapp_set_fast_decision_state",
+      "whatsapp_set_public_waitlist_urgency",
       "whatsapp_simulate_reply",
       "whatsapp_simulate_sales",
       "whatsapp_store_event_log",
@@ -8319,6 +8456,7 @@
       "whatsapp_set_chat_style",
       "whatsapp_set_conversation_status",
       "whatsapp_set_fast_decision_state",
+      "whatsapp_set_public_waitlist_urgency",
       "whatsapp_sync_meta_templates",
       "whatsapp_task_switch",
       "whatsapp_team_consensus",
@@ -9654,6 +9792,48 @@
         ]
       },
       {
+        "tool": "whatsapp_list_public_waitlist",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_waitlist",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_waitlist",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_waitlist",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_waitlist",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_public_waitlist",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_list_sales_catalog",
         "mode": "standalone-managed",
         "absentServices": [
@@ -9886,6 +10066,41 @@
       },
       {
         "tool": "whatsapp_remove_public_booking_page",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_remove_public_waitlist_entry",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_remove_public_waitlist_entry",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_remove_public_waitlist_entry",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_remove_public_waitlist_entry",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_remove_public_waitlist_entry",
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "ownerAgenda"
@@ -10099,6 +10314,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "dualMemoryManager"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_public_waitlist_urgency",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_public_waitlist_urgency",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_public_waitlist_urgency",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_public_waitlist_urgency",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_set_public_waitlist_urgency",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
         ]
       },
       {

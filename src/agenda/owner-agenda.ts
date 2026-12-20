@@ -19,7 +19,7 @@ import {
   findFreeSlots, type AvailabilityRule, type AvailabilityException, type BusyInterval,
   type DayWindow, type SlotSearchResult,
 } from './slot-engine';
-import { PublicBooking } from './public-booking';
+import { PublicBooking, type PublicOfferDelivery } from './public-booking';
 import { AgendaWaitlist, type WaitlistEntry } from './waitlist';
 
 const MIN = 60_000;
@@ -44,6 +44,12 @@ export interface AgendaEvent {
 export interface OwnerAgendaDeps {
   calendarFactory?: CalendarFactory;
   onAgendaEvent?: (event: AgendaEvent) => void;
+  /**
+   * WhatsApp delivery for public waitlist offers (#461): the runtime wires
+   * this through the SendLedger with a deterministic intent id; returns
+   * false (or throws) to leave the delivery pending for the tick retry.
+   */
+  deliverPublicOffer?: (delivery: PublicOfferDelivery) => Promise<boolean>;
   salesPipeline?: {
     getDeal: (brandId: string, chatId: string) => SalesDealState | null;
     upsertDeal: (deal: DealWriteInput, opts?: { actor?: string; reason?: string }) => SalesDealState;
@@ -376,10 +382,10 @@ export class OwnerAgenda {
     if (external === 'unverified') return { error: 'calendar_unverified' };
     const confirmed = this.confirmLocal(appointmentId, external === 'none' ? [] : external, publicBooking);
     if (!confirmed) return { error: 'unavailable' };
-    if (!publicBooking) {
-      this.waitlist.markAccepted(this.brandId, confirmed.id, this.now());
-      this.moveDealToClosing(confirmed);
-    }
+    // Waitlist acceptance settles for public offers too (#461 public
+    // waitlist); only the CRM stage move stays WhatsApp-contact-only.
+    this.waitlist.markAccepted(this.brandId, confirmed.id, this.now());
+    if (!publicBooking) this.moveDealToClosing(confirmed);
     const synced = await this.writeBackCreate(confirmed);
     this.emit('confirmed', synced);
     return { appointment: synced };
@@ -478,6 +484,29 @@ export class OwnerAgenda {
     }, this.now());
   }
 
+  /**
+   * Public-page waitlist join (#461): the synthetic pub: contact was minted
+   * by the public surface after its consent-literal and abuse checks; the
+   * store re-checks the consent literal, and every queue rule (dedup,
+   * urgency order, lapse settlement) is shared with internal entries.
+   * Public urgency is always 0 — waiters never self-declare priority.
+   */
+  joinPublicWaitlist(input: {
+    serviceId: string; providerId: string; publicContactId: string;
+    earliestMs: number; latestMs: number; consent: unknown;
+  }): WaitlistEntry | undefined {
+    if (!this.readSchedule(input.serviceId, input.providerId)) return undefined;
+    return this.waitlist.join({
+      id: randomUUID(), brandId: this.brandId, serviceId: input.serviceId, providerId: input.providerId,
+      contactId: input.publicContactId, earliestMs: input.earliestMs, latestMs: input.latestMs,
+      urgency: 0, consent: input.consent,
+    }, this.now());
+  }
+
+  setWaitlistUrgency(entryId: string, urgency: number): boolean {
+    return this.waitlist.setUrgency(this.brandId, entryId, urgency, this.now());
+  }
+
   leaveWaitlist(entryId: string): boolean {
     return this.waitlist.leave(this.brandId, entryId, this.now());
   }
@@ -505,16 +534,28 @@ export class OwnerAgenda {
       if (search.status === 'sync_stale') break;
       const slot = search.slots[0];
       if (!slot) continue;
-      const held = await this.holdVerified({
-        serviceId: entry.serviceId, providerId: entry.providerId,
-        contactId: entry.contactId, startMs: slot.startMs,
-      });
+      // Public entries (#461) hold through the public verified path (same
+      // fresh-calendar fail-closed read, 10-minute hold); internal entries
+      // keep the known-contact path. The queue rules above are shared.
+      const held = entry.contactId.startsWith('pub:')
+        ? await this.holdPublicVerified({
+          serviceId: entry.serviceId, providerId: entry.providerId,
+          publicContactId: entry.contactId, startMs: slot.startMs,
+        })
+        : await this.holdVerified({
+          serviceId: entry.serviceId, providerId: entry.providerId,
+          contactId: entry.contactId, startMs: slot.startMs,
+        });
       if (held.error === 'calendar_unverified') break;
       if (!held.appointment) continue;
       if (this.waitlist.markOffered(this.brandId, entry.id, held.appointment.id,
         held.appointment.holdExpiresAtMs, this.now())) {
         promoted++;
         this.emit('promoted', held.appointment);
+        if (entry.contactId.startsWith('pub:')) {
+          const delivery = this.publicBooking().recordOffer(entry, held.appointment);
+          if (delivery) await this.deliverOffer(delivery);
+        }
       } else {
         this.reservations.cancel(this.brandId, held.appointment.id, this.now());
       }
@@ -527,9 +568,27 @@ export class OwnerAgenda {
    * no-shows, retry failed calendar writes, then promote the waitlist.
    * Runs on the runtime's 60s agenda timer; safe to call any time.
    */
+  /** One delivery attempt; failure leaves the record pending for the tick. */
+  private async deliverOffer(delivery: PublicOfferDelivery): Promise<void> {
+    let sent = false;
+    try {
+      sent = await (this.deps.deliverPublicOffer?.(delivery) ?? Promise.resolve(false));
+    } catch {
+      sent = false;
+    }
+    this.publicBooking().markOfferDelivery(delivery.entryId, delivery.appointmentId, sent);
+  }
+
   async tick(nowMs: number = this.now()): Promise<AgendaTickSummary> {
     const expired = this.reservations.expireAll(this.brandId, nowMs);
     const lapsed = this.waitlist.settleLapsedOffers(this.brandId, nowMs);
+    this.waitlist.expireStaleWaiting(this.brandId, nowMs);
+    // Public offer deliveries (#461): lapsed offers stop retrying, live
+    // ones retry until the bounded attempt cap inside the store.
+    this.publicBooking().settleOfferDeliveries(lapsed.map(entry => entry.id));
+    for (const delivery of this.publicBooking().pendingOfferDeliveries(nowMs)) {
+      await this.deliverOffer(delivery);
+    }
     let noShows = 0;
     for (const past of this.reservations.listUnresolvedPast(this.brandId, nowMs)) {
       const resolved = this.reservations.recordOutcome(this.brandId, past.id, 'no_show', nowMs);
@@ -797,4 +856,17 @@ function registerPublicBookingOwnerRoutes(app: Hono, booking: PublicBooking): vo
   app.get('/api/agenda/public-bookings', (c) => c.json({ bookings: booking.ownerBookings() }));
   app.post('/api/agenda/public-bookings/:id/revoke-token', (c) =>
     booking.revokeToken(c.req.param('id')) ? c.json({ revoked: true }) : c.json({ error: 'Public booking unavailable' }, 404));
+  app.get('/api/agenda/public-waitlist', (c) => c.json({ entries: booking.ownerWaitlist() }));
+  app.post('/api/agenda/public-waitlist/:id/leave', async (c) =>
+    await booking.ownerRemoveWaitlist(c.req.param('id')) ? c.json({ left: true }) : c.json({ error: 'Waitlist entry unavailable' }, 409));
+  app.post('/api/agenda/public-waitlist/:id/urgency', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || !keys(body, ['urgency']) || !int(body.urgency, 0, 3)) {
+      return c.json({ error: 'Invalid urgency request' }, 400);
+    }
+    return booking.ownerSetWaitlistUrgency(c.req.param('id'), body.urgency)
+      ? c.json({ saved: true }) : c.json({ error: 'Waitlist entry unavailable' }, 409);
+  });
+  app.post('/api/agenda/public-waitlist/:id/revoke-token', (c) =>
+    booking.revokeWaitlistToken(c.req.param('id')) ? c.json({ revoked: true }) : c.json({ error: 'Waitlist entry unavailable' }, 404));
 }

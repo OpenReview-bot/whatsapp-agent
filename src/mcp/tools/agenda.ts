@@ -218,6 +218,60 @@ export const agendaTools: McpToolDefinition[] = [
     },
   },
   {
+    name: 'whatsapp_list_public_waitlist',
+    description: 'List public waitlist entries (#461): visitors who joined from a public booking page when no slot was free, with their name, phone/email, queue status (waiting/offered/accepted/expired/left), urgency tier, requested window, live offer slot, and missed-offer count. Promotion is urgency-first, then FIFO; offers are delivered to the visitor over WhatsApp with a signed claim link. Public urgency starts at 0 and is owner-controlled.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      return { entries: agenda.publicBooking().ownerWaitlist() };
+    },
+  },
+  {
+    name: 'whatsapp_remove_public_waitlist_entry',
+    description: 'Remove a public waitlist entry by entryId. If the entry currently holds a promotion offer, the hold is released and the next visitor in line is offered the slot.',
+    annotations: { destructiveHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entryId: { type: 'string', description: 'Public waitlist entry id (from whatsapp_list_public_waitlist)' },
+      },
+      required: ['entryId'],
+    },
+    handler: async (args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      if (!await agenda.publicBooking().ownerRemoveWaitlist(requiredString(args.entryId, 'entryId'))) {
+        throw new Error('No public waitlist entry with that id');
+      }
+      return { removed: true };
+    },
+  },
+  {
+    name: 'whatsapp_set_public_waitlist_urgency',
+    description: 'Set the urgency tier (0-3) of a waiting public waitlist entry. Higher tiers are offered freed slots first; within a tier the queue is FIFO. Visitors cannot set their own urgency — this is the owner control.',
+    annotations: { destructiveHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entryId: { type: 'string', description: 'Public waitlist entry id (from whatsapp_list_public_waitlist)' },
+        urgency: { type: 'number', description: 'Urgency tier 0-3' },
+      },
+      required: ['entryId', 'urgency'],
+    },
+    handler: async (args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      const urgency = optionalNumber(args.urgency, 'urgency');
+      if (urgency === undefined || !Number.isSafeInteger(urgency) || urgency < 0 || urgency > 3) {
+        throw new Error('urgency must be an integer between 0 and 3');
+      }
+      if (!agenda.publicBooking().ownerSetWaitlistUrgency(requiredString(args.entryId, 'entryId'), urgency)) {
+        throw new Error('Public waitlist entry is not waiting');
+      }
+      return { saved: true };
+    },
+  },
+  {
     name: 'whatsapp_list_appointments',
     description: 'List appointments (held, confirmed, attended, no_show) overlapping a time range, with calendar sync state and Meet/Teams meeting link state (meetingUrl when meetingState is created). Times are epoch milliseconds.',
     readOnly: true,

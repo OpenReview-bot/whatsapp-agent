@@ -2273,6 +2273,20 @@ export class SqliteStore {
       if (chatId === undefined) this.db.run('DELETE FROM agenda_waitlist');
       else this.db.run('DELETE FROM agenda_waitlist WHERE contact_id=?', [chatId]);
     }
+    // #461 public waitlist: visitor rows key on a pub: hash, so a per-chat
+    // erasure matches by phone digits (the WhatsApp number they joined with)
+    // and offer deliveries by their chat id.
+    if (this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agenda_public_waitlist'").get()) {
+      if (chatId === undefined) this.db.run('DELETE FROM agenda_public_waitlist');
+      else {
+        const digits = (chatId.split('@')[0] ?? '').replace(/\D/g, '');
+        this.db.run("DELETE FROM agenda_public_waitlist WHERE replace(replace(phone,'+',''),' ','')=?", [digits]);
+      }
+    }
+    if (this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agenda_public_offer_deliveries'").get()) {
+      if (chatId === undefined) this.db.run('DELETE FROM agenda_public_offer_deliveries');
+      else this.db.run('DELETE FROM agenda_public_offer_deliveries WHERE chat_id=?', [chatId]);
+    }
     return true;
   }
 
