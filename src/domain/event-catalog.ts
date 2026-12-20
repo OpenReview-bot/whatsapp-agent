@@ -55,8 +55,8 @@ export const EVENT_CATALOG = [
     // #504 final: reactions are conversation facts a mirror must not
     // drop. messageId names the reacted-to message.
     name: 'message.reaction', version: 1, sources: ['baileys', 'meta-cloud'],
-    description: 'A customer reacted to a message with an emoji.',
-    fields: [chat, messageIdField, { name: 'reactionEmoji', type: 'string', required: true }, { name: 'senderId', type: 'string' }, { name: 'senderName', type: 'string' }],
+    description: 'A customer reacted to a message with an emoji, or removed their reaction (reactionRemoved).',
+    fields: [chat, messageIdField, { name: 'reactionEmoji', type: 'string' }, { name: 'reactionRemoved', type: 'boolean' }, { name: 'senderId', type: 'string' }, { name: 'senderName', type: 'string' }],
     sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'wamid.sample', reactionEmoji: '👍' },
   },
   {
@@ -74,6 +74,7 @@ export const EVENT_CATALOG = [
       // #504 final: sticker/reaction/template mirror fields.
       { name: 'mediaFileName', type: 'string' },
       { name: 'reactionEmoji', type: 'string' },
+      { name: 'reactionRemoved', type: 'boolean' },
       { name: 'reactionTargetMessageId', type: 'string' },
       { name: 'templateName', type: 'string' },
       { name: 'templateLanguage', type: 'string' },
@@ -508,6 +509,8 @@ export function mapMessageSent(input: {
   /** #504 final: sticker/reaction/template mirror fields. */
   mediaKind?: 'sticker';
   reactionEmoji?: string;
+  /** #504 remainder: an empty-emoji reaction send removes the reaction. */
+  reactionRemoved?: boolean;
   reactionTargetMessageId?: string;
   templateName?: string;
   templateLanguage?: string;
@@ -527,6 +530,7 @@ export function mapMessageSent(input: {
       ...(input.mediaUrl ? { mediaUrl: input.mediaUrl } : {}),
       ...(input.mediaKind ? { mediaKind: input.mediaKind } : {}),
       ...(input.reactionEmoji ? { reactionEmoji: input.reactionEmoji } : {}),
+      ...(input.reactionRemoved ? { reactionRemoved: true } : {}),
       ...(input.reactionTargetMessageId ? { reactionTargetMessageId: input.reactionTargetMessageId } : {}),
       ...(input.templateName ? { templateName: input.templateName } : {}),
       ...(input.templateLanguage ? { templateLanguage: input.templateLanguage } : {}),
@@ -539,13 +543,17 @@ export function mapMessageReaction(input: {
   chatId: string;
   messageId: string;
   reactionEmoji: string;
+  /** #504 remainder: true when the customer removed their reaction. */
+  reactionRemoved?: boolean;
   senderId?: string;
   senderName?: string;
 }): CatalogEmission {
   return {
     event: 'message.reaction',
     data: {
-      chatId: input.chatId, messageId: input.messageId, reactionEmoji: input.reactionEmoji,
+      chatId: input.chatId, messageId: input.messageId,
+      ...(input.reactionEmoji ? { reactionEmoji: input.reactionEmoji } : {}),
+      ...(input.reactionRemoved ? { reactionRemoved: true } : {}),
       ...(input.senderId ? { senderId: input.senderId } : {}),
       ...(input.senderName ? { senderName: input.senderName } : {}),
     },

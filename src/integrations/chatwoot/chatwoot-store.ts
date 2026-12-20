@@ -37,7 +37,7 @@ export interface ChatwootMapping {
 export interface ChatwootSyncAudit {
   id: string;
   chatId: string;
-  kind: 'labels' | 'assignment' | 'status' | 'media' | 'reaction' | 'template' | 'snooze' | 'route';
+  kind: 'labels' | 'assignment' | 'status' | 'media' | 'reaction' | 'template' | 'snooze' | 'route' | 'location';
   origin: 'whatsapp' | 'chatwoot';
   detail: string;
   createdAt: number;
@@ -64,6 +64,9 @@ export interface ChatwootSyncCounts {
   unmappedAssignments: number;
   /** #504 final counters. */
   reactionsMirrored: number;
+  /** #504 remainder counters. */
+  reactionRemovalsMirrored: number;
+  locationsMirrored: number;
   templatesMirrored: number;
   snoozesExpired: number;
 }
@@ -633,7 +636,7 @@ export class ChatwootStore {
     return rows.map((row) => ({
       id: row.id, chatId: row.chat_id,
       kind: row.kind === 'assignment' || row.kind === 'status' || row.kind === 'media'
-        || row.kind === 'reaction' || row.kind === 'template' || row.kind === 'snooze' || row.kind === 'route'
+        || row.kind === 'reaction' || row.kind === 'template' || row.kind === 'snooze' || row.kind === 'route' || row.kind === 'location'
         ? row.kind : 'labels',
       origin: row.origin === 'chatwoot' ? 'chatwoot' : 'whatsapp',
       detail: row.detail, createdAt: row.created_at,
@@ -648,7 +651,7 @@ export class ChatwootStore {
       .all(this.brandId);
     const counts: ChatwootSyncCounts = {
       labelsSynced: 0, assignmentsSynced: 0, statusSynced: 0, mediaMirrored: 0, mediaFailed: 0, unmappedAssignments: 0,
-      reactionsMirrored: 0, templatesMirrored: 0, snoozesExpired: 0,
+      reactionsMirrored: 0, reactionRemovalsMirrored: 0, locationsMirrored: 0, templatesMirrored: 0, snoozesExpired: 0,
     };
     for (const row of rows) {
       if (row.kind === 'labels' && row.detail.startsWith('applied')) counts.labelsSynced += row.n;
@@ -657,7 +660,9 @@ export class ChatwootStore {
       else if (row.kind === 'status' && row.detail.startsWith('applied')) counts.statusSynced += row.n;
       else if (row.kind === 'media' && row.detail.startsWith('mirrored')) counts.mediaMirrored += row.n;
       else if (row.kind === 'media' && (row.detail.startsWith('failed') || row.detail.startsWith('unavailable') || row.detail.startsWith('unsupported') || row.detail.startsWith('blocked'))) counts.mediaFailed += row.n;
+      else if (row.kind === 'reaction' && row.detail === 'mirrored:reaction_removed') counts.reactionRemovalsMirrored += row.n;
       else if (row.kind === 'reaction' && row.detail.startsWith('mirrored')) counts.reactionsMirrored += row.n;
+      else if (row.kind === 'location' && row.detail.startsWith('mirrored')) counts.locationsMirrored += row.n;
       else if (row.kind === 'template' && row.detail.startsWith('mirrored')) counts.templatesMirrored += row.n;
       else if (row.kind === 'snooze' && row.detail === 'snooze_expired') counts.snoozesExpired += row.n;
     }

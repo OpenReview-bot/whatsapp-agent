@@ -377,8 +377,8 @@ describe('chatwoot depth: attachment reply-back', () => {
   });
 
   test('unsupported attachment kind sends the text, posts a private note to Chatwoot, and records the gap', async () => {
-    // #504 final: file attachments deliver as documents now; location
-    // remains the unsupported kind (#621 owns location sends).
+    // #504 remainder: location attachments deliver as pins now; a pin
+    // with no coordinates blocks fail-closed and records the gap.
     const { bridge, fake, sentTexts, store } = makeBridge();
     const body = JSON.stringify({
       event: 'message_created', id: 6002, content: 'see attached report', message_type: 'outgoing', private: false,
@@ -393,7 +393,7 @@ describe('chatwoot depth: attachment reply-back', () => {
     expect(sentTexts).toEqual([{ chatId: CHAT, text: 'see attached report' }]);
     const note = fake.messages.find((m) => m.isPrivate);
     expect(note?.content).toContain('could not be delivered');
-    expect(store.listAudit(10).some((a) => a.kind === 'media' && a.detail.includes('unsupported'))).toBe(true);
+    expect(store.listAudit(10).some((a) => a.kind === 'location' && a.detail === 'blocked:invalid_location')).toBe(true);
   });
 
   test('attachment URL pointing at a metadata endpoint is blocked by the SSRF guard and nothing is sent', async () => {

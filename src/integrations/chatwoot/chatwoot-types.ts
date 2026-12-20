@@ -266,6 +266,12 @@ export interface ChatwootAttachment {
   dataUrl?: string;
   /** #504 final: reported file name, when the delivery carries one. */
   fileName?: string;
+  /** #504 remainder (location attachments): Chatwoot coordinates_lat. */
+  coordinatesLat?: number;
+  /** #504 remainder (location attachments): Chatwoot coordinates_long. */
+  coordinatesLong?: number;
+  /** #504 remainder (location attachments): Chatwoot fallback_title. */
+  locationTitle?: string;
 }
 
 /** The slice of a Chatwoot webhook delivery the bridge acts on. */
@@ -322,6 +328,16 @@ export function normalizeLabelSet(names: readonly string[]): string[] {
   return [...seen].toSorted();
 }
 
+/** A coordinate as a finite number, or a bounded numeric string; else undefined. */
+function coordinateField(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.length <= 32) {
+    const parsed = Number(value);
+    if (value.trim() !== '' && Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
 function parseAttachments(value: unknown): ChatwootAttachment[] {
   if (!Array.isArray(value)) return [];
   const out: ChatwootAttachment[] = [];
@@ -333,6 +349,9 @@ function parseAttachments(value: unknown): ChatwootAttachment[] {
       fileSize: numberField(item.file_size),
       dataUrl: typeof item.data_url === 'string' ? item.data_url : undefined,
       fileName: typeof item.file_name === 'string' ? item.file_name : undefined,
+      coordinatesLat: coordinateField(item.coordinates_lat),
+      coordinatesLong: coordinateField(item.coordinates_long),
+      locationTitle: typeof item.fallback_title === 'string' ? item.fallback_title.slice(0, 400) : undefined,
     });
   }
   return out;

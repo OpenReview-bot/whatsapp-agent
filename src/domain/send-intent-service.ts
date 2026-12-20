@@ -224,6 +224,8 @@ export class SendIntentService {
     sendVideoFile?: SendMediaFile;
     /** #504 final: stage accepted media bytes for mirror consumers (Chatwoot). */
     stageSentMedia?: (input: StageSentMediaInput) => void;
+    /** #504 remainder: hand an accepted location payload to mirror consumers (Chatwoot). Coordinates never ride the catalog. */
+    stageSentLocation?: (input: { chatId: string; waMessageId: string; sourceId: string; location: LocationPayload }) => void;
     /** Catalog source for media emissions; defaults to the Baileys lane. */
     catalogSource?: 'baileys' | 'meta-cloud';
     sendSticker?: SendVoice;
@@ -477,7 +479,12 @@ export class SendIntentService {
         ...(accepted.actionKind === 'image' && accepted.mediaUrl ? { mediaUrl: accepted.mediaUrl } : {}),
         ...(accepted.actionKind === 'sticker' ? { mediaKind: 'sticker' as const } : {}),
         ...(accepted.actionKind === 'reaction'
-          ? { reactionEmoji: accepted.text, reactionTargetMessageId: accepted.replyToMessageId }
+          ? {
+            reactionEmoji: accepted.text, reactionTargetMessageId: accepted.replyToMessageId,
+            // #504 remainder: an empty-emoji reaction send is a removal;
+            // mirrors must see the retraction, not silence.
+            ...(accepted.text === '' ? { reactionRemoved: true } : {}),
+          }
           : {}),
         ...(accepted.actionKind === 'template' && accepted.template
           ? { templateName: accepted.template.name, templateLanguage: accepted.template.languageCode }
@@ -1041,6 +1048,19 @@ export class SendIntentService {
           });
         } catch (err) {
           logEvent('warn', 'sent_media_stage_failed', { error: describeError(err) });
+        }
+      }
+      // #504 remainder: stage the location payload before the emission
+      // enqueues any mirror instruction (same stage-before-emit order as
+      // media bytes); the catalog event itself stays metadata-only.
+      if (accepted.actionKind === 'location' && accepted.location && accepted.nativeMessageId && accepted.sourceKind !== 'team') {
+        try {
+          this.options.stageSentLocation?.({
+            chatId: accepted.chatId, waMessageId: accepted.nativeMessageId,
+            sourceId: accepted.sourceId, location: accepted.location,
+          });
+        } catch (err) {
+          logEvent('warn', 'sent_location_stage_failed', { error: describeError(err) });
         }
       }
       // #584: accepted media sends emit message.sent with metadata-only fields.

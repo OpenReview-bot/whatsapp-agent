@@ -488,7 +488,10 @@ describe('chatwoot final: media reply-back (Chatwoot -> WhatsApp)', () => {
     expect(sent).toEqual([{ kind: 'sticker', chatId: CHAT, bytes: stickerWebpBytes().length }]);
   });
 
-  test('a location attachment stays unsupported with the #621 tracking note while the text delivers', async () => {
+  test('a location attachment without coordinates fails closed while the text delivers', async () => {
+    // #504 remainder: location reply-back ships through the #498 send
+    // surface; a pin with no coordinates blocks honestly instead of
+    // faking delivery (valid pins are covered in chatwoot-location).
     const { bridge, sent, fake } = makeBridge();
     const body = replyWebhook([{
       id: 5, file_type: 'location', file_size: 0,
@@ -498,7 +501,8 @@ describe('chatwoot final: media reply-back (Chatwoot -> WhatsApp)', () => {
     expect(result.outcome).toBe('sent');
     expect(sent).toEqual([{ kind: 'text', chatId: CHAT, text: 'meet here' }]);
     const note = fake.messages.find((m) => m.isPrivate);
-    expect(note?.content).toContain('#621');
+    expect(note?.content).toContain('location');
+    expect(note?.content).not.toContain('#621');
   });
 });
 

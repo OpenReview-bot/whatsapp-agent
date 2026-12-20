@@ -12,6 +12,7 @@ import {
   type ChatwootAttachment, type ChatwootSettings, type ChatwootWebhookEvent,
 } from './chatwoot-types';
 import { decodeImageBase64, decodeStickerBase64, fetchGuardedImage } from '../../agent/media-bounds';
+import { validateLocationPayload, type LocationPayload } from '../../domain/location-contact-message';
 import type { MediaDescriptor } from '../../media/media-store';
 
 /**
@@ -105,7 +106,8 @@ interface MirrorAttachment {
 
 type MirrorInstruction =
   | { kind: 'message'; direction: 'incoming' | 'outgoing'; text: string; waMessageId?: string; attachment?: MirrorAttachment; template?: boolean }
-  | { kind: 'reaction'; direction: 'incoming' | 'outgoing'; emoji: string; waMessageId?: string; targetWaMessageId?: string; senderName?: string }
+  | { kind: 'reaction'; direction: 'incoming' | 'outgoing'; emoji: string; removed?: boolean; waMessageId?: string; targetWaMessageId?: string; senderName?: string }
+  | { kind: 'location'; direction: 'outgoing'; waMessageId?: string; latitude?: number; longitude?: number; name?: string; address?: string; hasName?: boolean; hasAddress?: boolean }
   | { kind: 'status'; status: 'open' | 'resolved' | 'pending' }
   | { kind: 'labels' }
   | { kind: 'assignment'; assignee: string | null }
@@ -235,6 +237,38 @@ export class ChatwootBridge {
     return this.stageMediaBytes(input, now);
   }
 
+  /**
+   * #504 remainder: stage an accepted outbound location payload for the
+   * mirror. Coordinates never ride the catalog (location.sent is
+   * metadata-only), so the exact validated payload enqueues here at
+   * acceptance — before the catalog emission, whose metadata-only
+   * instruction then dedupes on the same idempotency key. Chatwoot-
+   * originated sends (reply-back) never stage: loop prevention.
+   */
+  stageOutboundLocation(
+    input: { chatId: string; waMessageId: string; sourceId: string; location: LocationPayload },
+    now = Date.now(),
+  ): boolean {
+    const settings = this.settings();
+    if (!settings.enabled || !settings.mediaMirror || !this.settingsComplete(settings)) return false;
+    if (input.sourceId.startsWith('chatwoot:')) return false;
+    const chatKind = chatwootChatKind(input.chatId);
+    if (!chatKind || !chatwootKindEnabled(settings, chatKind)) return false;
+    const validated = validateLocationPayload(input.location);
+    if (!validated.ok) return false;
+    const location = validated.value;
+    return this.deps.store.enqueueOutbox({
+      idempotencyKey: stableKey(['location.sent', input.chatId, input.waMessageId]),
+      event: 'location.sent', chatId: input.chatId,
+      payload: {
+        kind: 'location', direction: 'outgoing', waMessageId: input.waMessageId,
+        latitude: location.latitude, longitude: location.longitude,
+        ...(location.name ? { name: location.name } : {}),
+        ...(location.address ? { address: location.address } : {}),
+      } satisfies MirrorInstruction,
+    }, now);
+  }
+
   private stageMediaBytes(
     input: { chatId: string; waMessageId: string; kind: string; mimeType: string; fileName: string; bytes: Uint8Array },
     now: number,
@@ -296,13 +330,17 @@ export class ChatwootBridge {
       }
       case 'message.reaction': {
         const emoji = str(data.reactionEmoji);
-        if (!emoji) return;
+        // #504 remainder: a removal is a fact the mirror must surface,
+        // not silence — it enqueues with removed: true and no emoji.
+        const removed = data.reactionRemoved === true;
+        if (!emoji && !removed) return;
         const targetWaMessageId = str(data.messageId);
         store.enqueueOutbox({
-          idempotencyKey: stableKey(['message.reaction', chatId, targetWaMessageId ?? '', emoji, envelope.occurredAt]),
+          idempotencyKey: stableKey(['message.reaction', chatId, targetWaMessageId ?? '', removed ? 'removed' : emoji ?? '', envelope.occurredAt]),
           event: envelope.event, chatId,
           payload: {
-            kind: 'reaction', direction: 'incoming', emoji,
+            kind: 'reaction', direction: 'incoming', emoji: emoji ?? '',
+            ...(removed ? { removed: true } : {}),
             ...(targetWaMessageId ? { targetWaMessageId } : {}),
             ...(str(data.senderName) ? { senderName: str(data.senderName) } : {}),
           } satisfies MirrorInstruction,
@@ -317,14 +355,20 @@ export class ChatwootBridge {
         const messageId = str(data.messageId);
         if (messageId && store.findByWaMessageId(messageId)) return;
         const actionKind = str(data.actionKind);
+        // #504 remainder: location sends mirror through location.sent
+        // (staged coordinates win on the shared key); the generic
+        // message.sent text mirror would double-post the pin.
+        if (actionKind === 'location') return;
         if (actionKind === 'reaction') {
           const emoji = str(data.reactionEmoji) ?? str(data.text);
-          if (!emoji) return;
+          const removed = data.reactionRemoved === true;
+          if (!emoji && !removed) return;
           store.enqueueOutbox({
-            idempotencyKey: stableKey(['message.sent.reaction', chatId, messageId ?? hashText(`${sourceId ?? ''}:${envelope.occurredAt}:${emoji}`)]),
+            idempotencyKey: stableKey(['message.sent.reaction', chatId, messageId ?? hashText(`${sourceId ?? ''}:${envelope.occurredAt}:${removed ? 'removed' : emoji ?? ''}`)]),
             event: envelope.event, chatId,
             payload: {
-              kind: 'reaction', direction: 'outgoing', emoji,
+              kind: 'reaction', direction: 'outgoing', emoji: emoji ?? '',
+              ...(removed ? { removed: true } : {}),
               ...(messageId ? { waMessageId: messageId } : {}),
               ...(str(data.reactionTargetMessageId) ? { targetWaMessageId: str(data.reactionTargetMessageId) } : {}),
             } satisfies MirrorInstruction,
@@ -350,6 +394,23 @@ export class ChatwootBridge {
             ...(messageId ? { waMessageId: messageId } : {}),
             ...(attachment ? { attachment } : {}),
             ...(actionKind === 'template' ? { template: true } : {}),
+          } satisfies MirrorInstruction,
+        }, now);
+        return;
+      }
+      case 'location.sent': {
+        // #504 remainder: metadata-only fallback. When stageOutboundLocation
+        // ran first, its coordinate-carrying instruction already owns this
+        // key and this enqueue dedupes; otherwise the pin still mirrors,
+        // honestly without coordinates the catalog never carried.
+        const messageId = str(data.messageId);
+        store.enqueueOutbox({
+          idempotencyKey: stableKey(['location.sent', chatId, messageId ?? hashText(`${str(data.intentId) ?? ''}:${envelope.occurredAt}`)]),
+          event: envelope.event, chatId,
+          payload: {
+            kind: 'location', direction: 'outgoing',
+            ...(messageId ? { waMessageId: messageId } : {}),
+            hasName: data.hasName === true, hasAddress: data.hasAddress === true,
           } satisfies MirrorInstruction,
         }, now);
         return;
@@ -512,7 +573,7 @@ export class ChatwootBridge {
     const payload = delivery.payload;
     const kind = payload.kind;
 
-    if (kind === 'message' || kind === 'reaction') {
+    if (kind === 'message' || kind === 'reaction' || kind === 'location') {
       const waMessageId = str(payload.waMessageId);
       // Delivery-time dedupe: covers the reply-back race where the
       // mapping lands between enqueue and drain.
@@ -607,23 +668,59 @@ export class ChatwootBridge {
     if (kind === 'reaction') {
       // #504 final: Chatwoot has no reaction API, so a reaction mirrors
       // as a private note naming the emoji and the reacted-to message —
-      // visible to agents, never sent to the customer.
+      // visible to agents, never sent to the customer. #504 remainder:
+      // a removal mirrors the same honest way — the note says the
+      // reaction was removed, since there is no surface to retract.
       const emoji = str(payload.emoji) ?? '';
+      const removed = payload.removed === true;
       const targetWaMessageId = str(payload.targetWaMessageId);
       const targetMapping = targetWaMessageId ? store.findByWaMessageId(targetWaMessageId) : undefined;
       const targetRef = targetMapping ? ` (mirrored message #${targetMapping.chatwootMessageId})` : '';
       const actor = payload.direction === 'outgoing'
-        ? 'You reacted'
-        : `${(str(payload.senderName) ?? 'Customer').slice(0, 80)} reacted`;
+        ? 'You'
+        : (str(payload.senderName) ?? 'Customer').slice(0, 80);
+      const content = removed
+        ? `WhatsApp bridge: ${actor} removed ${payload.direction === 'outgoing' ? 'your' : 'their'} reaction from an earlier message${targetRef}.`
+        : `WhatsApp bridge: ${actor} reacted ${emoji} to an earlier message${targetRef}.`;
       const created = await client.createMessage(conversationId, {
-        content: `WhatsApp bridge: ${actor} ${emoji} to an earlier message${targetRef}.`,
+        content,
         messageType: 'outgoing',
         isPrivate: true,
       });
       if (!created.ok) return this.settleFailure(delivery, created, now, random);
       const reactionWaId = str(payload.waMessageId);
       if (reactionWaId) store.recordMessageMapping(reactionWaId, created.data.id, delivery.chatId, 'mirror', now);
-      store.recordAudit({ chatId: delivery.chatId, kind: 'reaction', origin: 'whatsapp', detail: 'mirrored:reaction' }, now);
+      store.recordAudit({ chatId: delivery.chatId, kind: 'reaction', origin: 'whatsapp', detail: removed ? 'mirrored:reaction_removed' : 'mirrored:reaction' }, now);
+      store.settleDelivered(delivery.id, token, now);
+      store.markSynced(now);
+      return 'delivered';
+    }
+
+    if (kind === 'location') {
+      // #504 remainder: an outbound pin mirrors as an outgoing message
+      // carrying the staged coordinates and a maps link agents can open.
+      // The catalog-only fallback (no staged payload) says a pin was
+      // sent without inventing coordinates it never received.
+      const latitude = typeof payload.latitude === 'number' && Number.isFinite(payload.latitude) ? payload.latitude : undefined;
+      const longitude = typeof payload.longitude === 'number' && Number.isFinite(payload.longitude) ? payload.longitude : undefined;
+      const name = str(payload.name);
+      const address = str(payload.address);
+      const content = latitude !== undefined && longitude !== undefined
+        ? [
+          name ? `Location: ${name}` : 'Location pin',
+          ...(address ? [address] : []),
+          `Coordinates: ${latitude}, ${longitude}`,
+          `https://maps.google.com/?q=${latitude},${longitude}`,
+        ].join('\n')
+        : `Location pin sent on WhatsApp${payload.hasName === true || payload.hasAddress === true ? ' (name/address attached on WhatsApp)' : ''}.`;
+      const locationWaId = str(payload.waMessageId);
+      const created = await client.createMessage(conversationId, {
+        content, messageType: 'outgoing', sourceId: locationWaId,
+      });
+      if (!created.ok) return this.settleFailure(delivery, created, now, random);
+      if (locationWaId) store.recordMessageMapping(locationWaId, created.data.id, delivery.chatId, 'mirror', now);
+      if (created.data.senderId !== undefined) store.setBotSenderId(created.data.senderId, now);
+      store.recordAudit({ chatId: delivery.chatId, kind: 'location', origin: 'whatsapp', detail: 'mirrored:location' }, now);
       store.settleDelivered(delivery.id, token, now);
       store.markSynced(now);
       return 'delivered';
@@ -908,9 +1005,10 @@ export class ChatwootBridge {
     // #504 final: attachment reply-back composes the #584 send surfaces.
     // Images and stickers send as bytes-carrying intents; documents,
     // voice notes, and videos admit through the allowlisted media store
-    // and dispatch through the same ledger guards. Kinds with no send
-    // surface in this stack (location — #621 owns location sends) never
-    // fake delivery: the text still goes, the agent gets a private
+    // and dispatch through the same ledger guards. #504 remainder:
+    // location attachments send through the #498 location surface with
+    // fail-closed coordinate validation. Kinds that cannot deliver
+    // never fake it: the text still goes, the agent gets a private
     // note, and the audit names the gap.
     const client = this.client(settings);
     const sentWaIds: string[] = [];
@@ -938,7 +1036,7 @@ export class ChatwootBridge {
     const undeliveredKinds = [...new Set([...unsupportedKinds, ...blockedKinds])];
     if (undeliveredKinds.length > 0 && client) {
       const note = await client.createMessage(event.conversationId, {
-        content: `WhatsApp bridge: an attachment (${undeliveredKinds.join(', ')}) could not be delivered to WhatsApp — location sends are tracked in #621/#622, and refused or oversized files are audited in the bridge sync log. The text part of the message was delivered.`,
+        content: `WhatsApp bridge: an attachment (${undeliveredKinds.join(', ')}) could not be delivered to WhatsApp — refused, oversized, or invalid attachments are audited in the bridge sync log. The text part of the message was delivered.`,
         messageType: 'outgoing',
         isPrivate: true,
       });
@@ -1025,6 +1123,46 @@ export class ChatwootBridge {
       audit(`blocked:${detail}`);
       return { kind: 'blocked', mediaKind };
     };
+
+    if (mediaKind === 'location') {
+      // #504 remainder: a Chatwoot location attachment carries its
+      // coordinates inline (no download). Validation is the shared
+      // #498 contract and fails closed — invalid or missing coordinates
+      // block the pin, the text still delivers, and the audit names it.
+      // A WhatsApp pin has no caption, so the message text never rides
+      // along here; it sends as its own message.
+      const locationAudit = (detail: string) => store.recordAudit({ chatId: mapping.chatId, kind: 'location', origin: 'chatwoot', detail }, now);
+      const title = attachment.locationTitle?.trim().slice(0, 100);
+      const validated = validateLocationPayload({
+        latitude: attachment.coordinatesLat,
+        longitude: attachment.coordinatesLong,
+        ...(title ? { name: title } : {}),
+      });
+      if (!validated.ok) {
+        locationAudit('blocked:invalid_location');
+        return { kind: 'blocked', mediaKind };
+      }
+      try {
+        const result = await delivery.sendLocation({
+          sourceKind: 'ui', sourceId, sourceRevision: 1, actionKind: 'location',
+          chatId: mapping.chatId, text: '', location: validated.value, policyRevision: 1,
+        });
+        if (!SENT_STATES.has(result.intent.state)) {
+          return { kind: 'failed', detail: `send_not_accepted:${result.intent.state}` };
+        }
+        const waMessageId = result.intent.nativeMessageId ?? result.message?.id;
+        if (!waMessageId) return { kind: 'failed', detail: 'missing_message_id' };
+        locationAudit('mirrored:location');
+        return { kind: 'sent', waMessageId, consumesCaption: false };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'send_error';
+        if (message.includes('requires a location intent')) {
+          locationAudit('blocked:no_location_adapter');
+          return { kind: 'blocked', mediaKind };
+        }
+        return { kind: 'failed', detail: message };
+      }
+    }
 
     if (!['image', 'audio', 'video', 'file'].includes(mediaKind)) {
       audit(`unsupported:${mediaKind}`);

@@ -535,6 +535,8 @@ export interface ChatwootSyncDto {
   mediaFailed: number;
   unmappedAssignments: number;
   reactionsMirrored: number;
+  reactionRemovalsMirrored: number;
+  locationsMirrored: number;
   templatesMirrored: number;
   snoozesExpired: number;
 }
@@ -542,7 +544,7 @@ export interface ChatwootSyncDto {
 export interface ChatwootAuditDto {
   id: string;
   chatId: string;
-  kind: 'labels' | 'assignment' | 'status' | 'media' | 'reaction' | 'template' | 'snooze' | 'route';
+  kind: 'labels' | 'assignment' | 'status' | 'media' | 'reaction' | 'template' | 'snooze' | 'route' | 'location';
   origin: 'whatsapp' | 'chatwoot';
   detail: string;
   createdAt: number;

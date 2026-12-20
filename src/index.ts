@@ -1257,15 +1257,18 @@ export async function createFableWhatsAppAgent(options: {
       // #504 final: reactions reach catalog subscribers (the Chatwoot
       // mirror above all). Customer reactions emit message.reaction;
       // owner reactions from the phone emit message.sent as a reaction
-      // dispatch. Removals (empty emoji) emit nothing.
-      if (!emoji) return;
+      // dispatch. #504 remainder: removals (empty emoji) emit too, as
+      // explicit retractions a mirror can surface honestly.
       if (fromMe) {
         emitCatalog(mapMessageSent({
           chatId, text: emoji, status: 'sent', sourceKind: 'ui', sourceId: `phone-reaction:${messageId}`,
           actionKind: 'reaction', reactionEmoji: emoji, reactionTargetMessageId: messageId,
+          ...(emoji ? {} : { reactionRemoved: true }),
         }), 'baileys');
       } else {
-        emitCatalog(mapMessageReaction({ chatId, messageId, reactionEmoji: emoji }), 'baileys');
+        emitCatalog(mapMessageReaction({
+          chatId, messageId, reactionEmoji: emoji, ...(emoji ? {} : { reactionRemoved: true }),
+        }), 'baileys');
       }
     },
     // #495: sender edits correct stored history and replan stale replies.
@@ -1432,16 +1435,16 @@ export async function createFableWhatsAppAgent(options: {
     }
     if (event.kind === 'inbound_reaction') {
       // #504 final: Meta reactions join the same reaction surface as
-      // Baileys — stored, broadcast, and catalogued for mirrors. An
-      // empty emoji is a removal: stored, never mirrored as a reaction.
+      // Baileys — stored, broadcast, and catalogued for mirrors. #504
+      // remainder: an empty emoji is a removal and catalogues as an
+      // explicit retraction, never as silence.
       memoryStore.addReaction(event.chatId, event.targetMessageId, event.emoji);
       sse.broadcast('message_reaction', { chatId: event.chatId, messageId: event.targetMessageId, emoji: event.emoji });
       sse.broadcast('chat_updated', { chatId: event.chatId });
-      if (event.emoji) {
-        emitCatalog(mapMessageReaction({
-          chatId: event.chatId, messageId: event.targetMessageId, reactionEmoji: event.emoji,
-        }), 'meta-cloud');
-      }
+      emitCatalog(mapMessageReaction({
+        chatId: event.chatId, messageId: event.targetMessageId, reactionEmoji: event.emoji,
+        ...(event.emoji ? {} : { reactionRemoved: true }),
+      }), 'meta-cloud');
       return;
     }
     if (event.kind === 'unsupported_content') {
@@ -1869,6 +1872,7 @@ export async function createFableWhatsAppAgent(options: {
       }, { replyToMessageId: sendOptions?.replyToMessageId });
     },
     stageSentMedia: (input) => deferredServices.chatwootBridge?.stageOutboundMedia({ ...input, kind: input.mediaKind }),
+    stageSentLocation: (input) => deferredServices.chatwootBridge?.stageOutboundLocation(input),
     publish: (event, data) => sse.broadcast(event, data)
   });
   deferredServices.sendIntents = sendIntents;
