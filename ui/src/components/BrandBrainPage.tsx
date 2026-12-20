@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, BookOpen, Link2, MessageSquare, Plus, RefreshCw, Search, TrendingUp } from 'lucide-react';
+import { ArrowLeft, BookOpen, Database, Link2, MessageSquare, Plus, RefreshCw, Search, TrendingUp } from 'lucide-react';
 import { ApiError, brandBrainApi, type BrandScope, type BrandSourceInput } from '../api/client';
 import { useLocale } from '../locale-context';
 import { confirmDialog } from './confirm';
 import { PipelineIntelligencePanel } from './PipelineIntelligencePanel';
+import { CatalogSyncPanel } from './CatalogSyncPanel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 
 type Snapshot = Awaited<ReturnType<typeof brandBrainApi.load>>;
 type Source = Snapshot['sources'][number];
 type Retrieval = Awaited<ReturnType<typeof brandBrainApi.retrieve>>;
 type Resolution = Awaited<ReturnType<typeof brandBrainApi.simulate>>;
-type View = 'sources' | 'integrations' | 'test' | 'pipeline';
+type View = 'sources' | 'integrations' | 'test' | 'pipeline' | 'catalog';
 const MAX_SOURCE_BYTES = 1024 * 1024;
 const emptySource: BrandSourceInput = { type: 'faq', authority: 'official', locator: '', content: '' };
 
@@ -83,7 +84,7 @@ export function BrandWorkspace({ scope, initial }: { scope: BrandScope; initial:
     catch { setError(tr('تم حفظ التغيير لكن تعذر تحديث العرض. أعد التحديث.', 'Change saved, but refresh failed. Refresh before continuing.')); }
   };
   const changeView = (value: string) => {
-    if (lock.current || (value !== 'sources' && value !== 'integrations' && value !== 'test' && value !== 'pipeline')) return;
+    if (lock.current || (value !== 'sources' && value !== 'integrations' && value !== 'test' && value !== 'pipeline' && value !== 'catalog')) return;
     setView(value); setConfirm(null); setError(''); setNotice('');
   };
   const cancelEditor = () => { setEditor(null); setReplacing(false); requestAnimationFrame(() => addRef.current?.focus()); };
@@ -138,6 +139,7 @@ export function BrandWorkspace({ scope, initial }: { scope: BrandScope; initial:
     {id:'integrations',label:tr('التكاملات','Integrations'),icon:Link2},
     {id:'test',label:tr('البحث والمحاكاة','Search & simulation'),icon:MessageSquare},
     {id:'pipeline',label:tr('ذكاء خط المبيعات','Pipeline intelligence'),icon:TrendingUp},
+    {id:'catalog',label:tr('مزامنة الكتالوج والمتجر','Catalog & store sync'),icon:Database},
   ];
   return <>
     <div className="bb-scope"><span>{tr('مساحة العمل','Workspace')}: <bdi>{scope.brandId}</bdi></span>
@@ -175,6 +177,10 @@ export function BrandWorkspace({ scope, initial }: { scope: BrandScope; initial:
     <TabsContent value="pipeline" className="bb-panel" aria-labelledby="bb-pipeline-title" aria-busy={busy}>
       <div className="bb-section-head"><div><h2 id="bb-pipeline-title">{tr('ذكاء خط المبيعات','Pipeline intelligence')}</h2><p>{tr('ما الذي سيُغلق هذا الشهر، وأين نخسر ولماذا، وأي الصفقات تتعفن؟ التوقع مرجح لكل عملة على حدة ولا يجمع العملات أبدًا.','What closes this month, where do we lose and why, and which deals are rotting? The forecast is weighted per currency and never sums currencies.')}</p></div></div>
       <PipelineIntelligencePanel scope={scope} />
+    </TabsContent>
+    <TabsContent value="catalog" className="bb-panel" aria-labelledby="bb-catalog-title" aria-busy={busy}>
+      <div className="bb-section-head"><div><h2 id="bb-catalog-title">{tr('مزامنة الكتالوج والمتجر','Catalog & store sync')}</h2><p>{tr('الكتالوج الخارجي مصدر الحقيقة: عاين الفرق قبل أن يتغير أي سعر، واربط المتجر لتصل طلباته إلى المحادثة، وراقب صحة المزامنة من مكان واحد.','The external catalog is the source of truth: preview the diff before any price changes, connect the store so its orders reach the conversation, and watch sync health in one place.')}</p></div></div>
+      <CatalogSyncPanel scope={scope} />
     </TabsContent>
     </Tabs>
   </>;

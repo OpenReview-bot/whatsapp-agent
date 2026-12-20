@@ -248,6 +248,8 @@ The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_apply_catalog_feed` | `brandId?: string`, `sourceId: string`, `content?: string` | Apply the catalog update while holding large price changes for dashboard approval. |
 | `whatsapp_catalog_sync_health` | `brandId?: string` | Report sync status and the number of orders awaiting verification. |
 | `whatsapp_list_sales_orders` | `brandId?: string`, `parked?: boolean`, `chatId?: string` | List order states without customer details. |
+| `whatsapp_store_event_log` | `brandId?: string`, `provider?: string` | Store webhook delivery log: metadata-only summaries, status counts, id-only deliveries awaiting credentials. |
+| `whatsapp_order_timeline` | `brandId?: string`, `orderId: string` | Chronological timeline for one store order, without customer details. |
 | `whatsapp_get_sales_pipeline` | `brandId?: string` | Get active sales deals and pipeline metrics for a brand. |
 | `whatsapp_get_pipeline_intelligence` | `brandId?: string` | Get pipeline intelligence for a brand: per-currency weighted forecast with explicit unknown buckets, suggest-only stage calibration, intentScore calibration, loss analytics by reason/category/stage/currency, at-risk radar with executive alert state, monthly goal progress and the owner next-action inbox. |
 | `whatsapp_get_radar_alerts` | `brandId?: string` | Get active executive radar alerts for a brand (at-risk deals routed to the CEO path) with severity, score, risk codes and alert counts, plus the recent alert decision ledger. Metadata only; never customer text. |
