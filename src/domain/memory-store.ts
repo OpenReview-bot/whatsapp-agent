@@ -25,6 +25,7 @@ import type {
   AgentDraft,
   AgentMode,
   ChatListFilter,
+  ChatListPage,
   ConversationLifecycleEvent,
   ConversationMetrics,
   ConversationStatus,
@@ -166,6 +167,11 @@ export class MemoryStore {
 
   listChats(filter: ChatListFilter = {}): ChatSummary[] {
     return this.sqlite.listChats(filter);
+  }
+
+  /** #585: one page of chat-list discovery (query, keyset cursor, sort). */
+  listChatsPage(filter: ChatListFilter = {}): ChatListPage {
+    return this.sqlite.listChatsPage(filter);
   }
 
   // --- Conversation lifecycle (#419) ---

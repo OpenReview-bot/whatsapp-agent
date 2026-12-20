@@ -18,6 +18,8 @@ import { recordDraftDecision } from '../agent/team-coordinator/executive/owner-p
 import { executeApprovedPlannerAction, PLANNER_DRAFT_SERVER } from '../agent/bounded-planner';
 import { executeApprovedHarnessTool } from '../agent/approved-tool-execution';
 import { isValidAssignee, parseConversationStatus } from '../domain/conversation-lifecycle';
+import { ChatListCursorError, parseChatListSort } from '../domain/chat-list-query';
+import { CONTACT_STAGES } from '../domain/types';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import {
   classifyMcpTool,
@@ -82,6 +84,11 @@ function validateGatedArgs(name: string, args: Record<string, unknown>, runtimeA
   } else if (args.chatId !== undefined) {
     requiredString(args.chatId, 'chatId');
   }
+}
+
+/** #585: a typed tool-error result for caller-input validation failures. */
+function toolError(text: string): { isError: true; content: Array<{ type: 'text'; text: string }> } {
+  return { isError: true, content: [{ type: 'text', text }] };
 }
 
 /** Tools with no persistent or outbound effect. `whatsapp_get_messages` skips its mark-as-read side effect in read-only mode. */
@@ -211,13 +218,43 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
       tools: [
         {
           name: 'whatsapp_list_chats',
-          description: 'List recent WhatsApp chats, contacts, unread message counts, current agent modes, and conversation lifecycle state (status, assignee, first-response times).',
+          description: 'Discover WhatsApp chats by name/phone/JID query with cursor pagination and sort. Returns one page {chats, nextCursor, hasMore, sortBy}: each chat carries unread counts, agent mode, conversation lifecycle state (status, assignee, first-response times), a CRM contact summary (name, stage, tags) when one exists, and a bounded last-message excerpt framed as untrusted data (excerptProvenance). Name-sort cursors stay stable under new messages; last_active/unread cursors are best-effort under reordering. Restart pagination when changing sortBy or filters.',
           inputSchema: {
             type: 'object',
             properties: {
+              query: {
+                type: 'string',
+                description: 'Substring match over chat name, CRM contact name, phone (formatted or digit fragment), and JID; Arabic-normalized (alif/yaa/taa variants and diacritics fold), Latin case-insensitive'
+              },
+              sortBy: {
+                type: 'string',
+                enum: ['last_active', 'name', 'unread'],
+                description: 'Sort order: recent activity (default), normalized name, or unread count then activity'
+              },
+              cursor: {
+                type: 'string',
+                description: 'Opaque nextCursor from the previous page of the same sort and filters'
+              },
               limit: {
                 type: 'number',
-                description: 'Maximum number of chats to return (default 20)'
+                description: 'Page size, integer 1-100 (default 20)'
+              },
+              includeLastMessage: {
+                type: 'boolean',
+                description: 'Include lastMessage and its framed excerpt (default true)'
+              },
+              isGroup: {
+                type: 'boolean',
+                description: 'Filter to group chats (true) or direct chats (false)'
+              },
+              tag: {
+                type: 'string',
+                description: 'Filter by CRM tag name (exact, case-insensitive)'
+              },
+              stage: {
+                type: 'string',
+                enum: ['lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived'],
+                description: 'Filter by CRM contact stage'
               },
               unreadOnly: {
                 type: 'boolean',
@@ -888,26 +925,48 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
     const executeTool = async (): Promise<{ content: Array<{ type: string; text: string }>; isError?: boolean }> => {
     switch (name) {
       case 'whatsapp_list_chats': {
-        const limit = Number(args?.limit ?? 20);
-        const unreadOnly = Boolean(args?.unreadOnly ?? false);
         const status = args?.status === undefined ? undefined : parseConversationStatus(args.status);
-        if (args?.status !== undefined && !status) throw new Error('status must be one of open, pending, resolved');
+        if (args?.status !== undefined && !status) return toolError('status must be one of open, pending, resolved');
         const assignee = args?.assignee === undefined ? undefined : requiredString(args.assignee, 'assignee');
-        if (assignee !== undefined && !isValidAssignee(assignee)) throw new Error('assignee must be owner or a roster member id');
-        let chats = deps.memoryStore.listChats({
-          status, assignee,
-          unassigned: Boolean(args?.unassigned ?? false) || undefined,
-          needsAttention: Boolean(args?.needsAttention ?? false) || undefined,
-        });
-        if (unreadOnly) chats = chats.filter((c) => c.unreadCount > 0);
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify(chats.slice(0, limit), null, 2)
-            }
-          ]
-        };
+        if (assignee !== undefined && !isValidAssignee(assignee)) return toolError('assignee must be owner or a roster member id');
+        const query = args?.query === undefined ? undefined : requiredString(args.query, 'query');
+        if (query !== undefined && query.length > 200) return toolError('query must be at most 200 characters');
+        const sortBy = args?.sortBy === undefined ? undefined : parseChatListSort(args.sortBy);
+        if (args?.sortBy !== undefined && !sortBy) return toolError('sortBy must be one of last_active, name, unread');
+        const stage = args?.stage === undefined ? undefined : CONTACT_STAGES.find((candidate) => candidate === args.stage);
+        if (args?.stage !== undefined && !stage) return toolError(`stage must be one of ${CONTACT_STAGES.join(', ')}`);
+        const tag = args?.tag === undefined ? undefined : requiredString(args.tag, 'tag');
+        const cursor = args?.cursor === undefined ? undefined : requiredString(args.cursor, 'cursor');
+        try {
+          const page = deps.memoryStore.listChatsPage({
+            status, assignee, stage, tag, cursor, sortBy,
+            query,
+            limit: args?.limit === undefined ? undefined : Number(args.limit),
+            unreadOnly: Boolean(args?.unreadOnly ?? false) || undefined,
+            isGroup: args?.isGroup === undefined ? undefined : Boolean(args.isGroup),
+            includeLastMessage: args?.includeLastMessage === undefined ? undefined : Boolean(args.includeLastMessage),
+            unassigned: Boolean(args?.unassigned ?? false) || undefined,
+            needsAttention: Boolean(args?.needsAttention ?? false) || undefined,
+          });
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  chats: page.chats,
+                  ...(page.nextCursor !== undefined ? { nextCursor: page.nextCursor } : {}),
+                  hasMore: page.hasMore,
+                  sortBy: page.sortBy,
+                }, null, 2)
+              }
+            ]
+          };
+        } catch (error) {
+          if (error instanceof ChatListCursorError || (error instanceof Error && error.message.startsWith('limit must'))) {
+            return toolError(error.message);
+          }
+          throw error;
+        }
       }
 
       case 'whatsapp_get_messages': {
