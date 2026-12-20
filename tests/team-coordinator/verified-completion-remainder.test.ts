@@ -62,7 +62,7 @@ function buildHandler(options: { intent?: string; now?: number; sent?: Array<{ c
 
 function lowCriticalityContract() {
   return {
-    deliverable: 'final report PDF', doneWhen: ['PDF in the shared folder'], dueAt: null,
+    deliverable: 'final report PDF', doneWhen: ['PDF in the shared folder'], dueAt: 2_000_000,
     authority: 'report_only' as const, scopeNotes: null, checkInEveryMinutes: null,
     verifier: 'ceo' as const, criticality: 'low' as const, revision: 1,
   };
@@ -374,10 +374,10 @@ describe('#305 remainder: migration and API surfaces', () => {
       const thread = first.upsertFollowUpThread({ chatId: EMPLOYEE_CHAT, taskSummary: 'Quarterly report', ceoChatId: CEO_CHAT });
       first.updateFollowUpThreadState(thread.id, { state: 'awaiting_verification', completionClaimRef: CLAIM }, 900_000);
       first.close();
-      // Roll the database back to its pre-v17 shape: no audit table, no v17 record.
+      // Roll the database back to its pre-v17 shape: no audit table, no v17+ records.
       const db = new Database(join(dir, DATA_FILES.executive.file));
       db.exec('DROP TABLE ceo_completion_claims');
-      db.prepare(`DELETE FROM schema_migrations WHERE version = 17`).run();
+      db.prepare(`DELETE FROM schema_migrations WHERE version >= 17`).run();
       db.close();
 
       const upgraded = new CeoExecutiveSettingsStore(dir);
