@@ -8,6 +8,11 @@ import {TeamPolicyStore,type GrantCommand,type Grant} from './policy-store';
 import type {ProductionTeamCoordinatorHost} from './production-host';
 import type {TaskScope} from './contracts';
 import { runMigrations } from '../../persistence/sqlite/migrations';
+import { scrubCredentials } from '../../domain/credential-scrubber';
+import type {
+  AssigneeVerdict, ConsentAuditEntry, ConsentCheckContext, ConsentState,
+  ConsentedRosterEntry, ConsentedRosterScope, ConsentedRosterSource,
+} from './consented-roster';
 
 type Account={account_id:string;account_jid:string;blocked_at:number|null};
 type Challenge={digest:string;workspace_id:string;project_id:string;enrollment_id:string;account_id:string;contact_id:string;identity_version:number;created_at:number;expires_at:number;consumed_at:number|null};
@@ -17,7 +22,7 @@ const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
 const WINDOW=15*60_000;
 
 /** Production composition. The only external evidence source is the authenticated socket callback. */
-export class ProductionParticipantAuthorization {
+export class ProductionParticipantAuthorization implements ConsentedRosterSource {
  private readonly db:Database;
  private readonly owner:NonNullable<ProductionTeamCoordinatorHost['dashboardOwner']>;
  private readonly directory:ContactIdentityDirectory;
@@ -47,6 +52,15 @@ export class ProductionParticipantAuthorization {
   this.db.run(`CREATE TABLE IF NOT EXISTS tc_host_identity_receipts (
    account_id TEXT NOT NULL,contact_id TEXT NOT NULL,identity_version INTEGER NOT NULL,receipt_id TEXT NOT NULL UNIQUE REFERENCES tc_host_provider_events(receipt_id),
    PRIMARY KEY(account_id,contact_id,identity_version)) STRICT`);
+  }},{version:2,name:'consent_check_audit',up:()=>{
+  // #258 slice 11: every draft-time consent verdict is auditable. Member ids
+  // only — no names, phone numbers, or message text ever land here.
+  this.db.run(`CREATE TABLE IF NOT EXISTS tc_consent_check_audit (
+   id INTEGER PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, member_id TEXT NOT NULL,
+   verdict TEXT NOT NULL CHECK (verdict IN ('consented','refused')), reason TEXT,
+   context TEXT NOT NULL CHECK (context IN ('draft_admission','draft_release','owner_assignment','assignment_resolution','roster_read')),
+   checked_at INTEGER NOT NULL) STRICT`);
+  this.db.run('CREATE INDEX IF NOT EXISTS tc_consent_check_audit_scope ON tc_consent_check_audit(workspace_id, project_id, id)');
   }}]);
   this.directory=new ContactIdentityDirectory({dbPath:identityPath,verifyEvidence:claim=>{
    const active=this.activeIdentityProof;
@@ -144,6 +158,121 @@ export class ProductionParticipantAuthorization {
     return {memberId:row.member_id,displayName:row.display_name??row.member_id,eligible:reason===null,reason};
    }),nextCursor:rows.length>20?rows[19]?.member_id??null:null};
   });
+ }
+ private insertConsentAudit(scope:ConsentedRosterScope,verdicts:readonly AssigneeVerdict[],context:ConsentCheckContext):void{
+  const checkedAt=Date.now();
+  const insert=this.db.query('INSERT INTO tc_consent_check_audit(workspace_id,project_id,member_id,verdict,reason,context,checked_at) VALUES (?,?,?,?,?,?,?)');
+  for(const verdict of verdicts)insert.run(scope.workspaceId,scope.projectId,verdict.memberId,verdict.consented?'consented':'refused',verdict.reason,context,checkedAt);
+ }
+ private verdictFor(scope:ConsentedRosterScope,memberId:string):AssigneeVerdict{
+  const reason=this.participantReason(scope,memberId);
+  const member=reason===null?this.policy()?.readEnrollment(scope,memberId):null;
+  return {memberId,consented:reason===null,reason,consentGeneration:member?.consentGeneration??null};
+ }
+ /** #258 slice 11: verifies each assignee against recorded consent evidence now, inside the caller's transaction. */
+ verifyAssignees(scope:ConsentedRosterScope,memberIds:readonly string[],db:Database,context:ConsentCheckContext):AssigneeVerdict[]{
+  if(db!==this.db)throw Error('consent_check_database_mismatch');
+  if(scope.workspaceId!==this.owner.workspaceId)return memberIds.map(memberId=>({memberId,consented:false,reason:'consent_unverified',consentGeneration:null}));
+  const verdicts=memberIds.map(memberId=>this.verdictFor(scope,memberId));
+  if(db.inTransaction)this.insertConsentAudit(scope,verdicts,context);
+  else sqliteTransaction(db,'immediate',()=>this.insertConsentAudit(scope,verdicts,context));
+  return verdicts;
+ }
+ recordConsentAudit(scope:ConsentedRosterScope,verdicts:readonly AssigneeVerdict[],context:ConsentCheckContext):void{
+  if(scope.workspaceId!==this.owner.workspaceId||verdicts.length===0)return;
+  sqliteTransaction(this.db,'immediate',()=>this.insertConsentAudit(scope,verdicts,context));
+ }
+ consentAudit(scope:ConsentedRosterScope,afterId=0):{items:ConsentAuditEntry[];nextCursor:number|null}{
+  if(scope.workspaceId!==this.owner.workspaceId)return {items:[],nextCursor:null};
+  const rows=this.db.query<{id:number;member_id:string;verdict:string;reason:string|null;context:ConsentCheckContext;checked_at:number},[string,string,number]>(
+   'SELECT id,member_id,verdict,reason,context,checked_at FROM tc_consent_check_audit WHERE workspace_id=? AND project_id=? AND id>? ORDER BY id LIMIT 51')
+   .all(scope.workspaceId,scope.projectId,afterId);
+  const items=rows.slice(0,50).map(row=>({memberId:row.member_id,verdict:row.verdict==='consented'?'consented' as const:'refused' as const,reason:row.reason,context:row.context,checkedAt:row.checked_at}));
+  return {items,nextCursor:rows.length>50?rows[49]?.id??null:null};
+ }
+ private plannerDisplayName(displayName:string|null,memberId:string):string{
+  const name=(displayName??'').trim().slice(0,100);
+  return name&&scrubCredentials(name)===name?name:memberId;
+ }
+ /** Consented-only people for the draft planner, verified and audited at admission time. */
+ assignablePeople(scope:ConsentedRosterScope,db:Database):{id:string;displayName:string}[]{
+  if(db!==this.db)throw Error('consent_check_database_mismatch');
+  if(scope.workspaceId!==this.owner.workspaceId||!this.policy())return [];
+  const rows=this.db.query<{member_id:string;display_name:string|null},[string,string]>(`
+   SELECT e.member_id, r.display_name FROM tc_enrollments e
+   LEFT JOIN tc_contact_consent_evidence c ON c.receipt_id=e.consent_ref AND c.workspace_id=e.workspace_id AND c.project_id=e.project_id
+   LEFT JOIN tc_contact_enrollments r ON r.enrollment_id=c.enrollment_id AND r.workspace_id=e.workspace_id AND r.project_id=e.project_id
+   WHERE e.workspace_id=? AND e.project_id=? AND e.revision=(SELECT MAX(v.revision) FROM tc_enrollments v WHERE v.workspace_id=e.workspace_id AND v.project_id=e.project_id AND v.member_id=e.member_id)
+   ORDER BY e.member_id LIMIT 100`).all(scope.workspaceId,scope.projectId);
+  const verdicts=rows.map(row=>this.verdictFor(scope,row.member_id));
+  if(db.inTransaction)this.insertConsentAudit(scope,verdicts,'draft_admission');
+  else sqliteTransaction(db,'immediate',()=>this.insertConsentAudit(scope,verdicts,'draft_admission'));
+  return rows.filter((_,index)=>verdicts[index]?.consented).slice(0,30)
+   .map(row=>({id:row.member_id,displayName:this.plannerDisplayName(row.display_name,row.member_id)}));
+ }
+ private consentStateFor(reason:string|null):ConsentState{
+  switch(reason){
+   case null:return 'consented';
+   case 'consent_revoked':return 'revoked';
+   case 'identity_changed':return 'identity_changed';
+   case 'provider_unavailable':return 'provider_unavailable';
+   default:return 'consent_unverified';
+  }
+ }
+ /** The full roster surface: consented members plus pending/declined/revoked requests with honest states. */
+ roster(scope:ConsentedRosterScope,after:string):{items:ConsentedRosterEntry[];nextCursor:string|null}|undefined{
+  if(scope.workspaceId!==this.owner.workspaceId)return undefined;
+  return sqliteTransaction(this.db,'deferred',()=>{
+   if(!this.host.canReadProject({...this.owner,projectId:scope.projectId},this.db))return undefined;
+   // policy() constructs the onboarding service, whose migrations own the
+   // contact-enrollment tables; before any account binds they may not exist.
+   const policy=this.policy();
+   const hasTable=(name:string)=>this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)!==null;
+   const members=!hasTable('tc_enrollments')?[]:this.db.query<{member_id:string;display_name:string|null;revision:number},[string,string,string]>(`
+    SELECT e.member_id, r.display_name, e.revision FROM tc_enrollments e
+    LEFT JOIN tc_contact_consent_evidence c ON c.receipt_id=e.consent_ref AND c.workspace_id=e.workspace_id AND c.project_id=e.project_id
+    LEFT JOIN tc_contact_enrollments r ON r.enrollment_id=c.enrollment_id AND r.workspace_id=e.workspace_id AND r.project_id=e.project_id
+    WHERE e.workspace_id=? AND e.project_id=? AND e.member_id>? AND e.revision=(SELECT MAX(v.revision) FROM tc_enrollments v WHERE v.workspace_id=e.workspace_id AND v.project_id=e.project_id AND v.member_id=e.member_id)
+    ORDER BY e.member_id LIMIT 51`).all(scope.workspaceId,scope.projectId,after);
+   const requests=!hasTable('tc_contact_enrollments')||!hasTable('tc_enrollments')||!hasTable('tc_contact_consent_evidence')
+    ?(hasTable('tc_contact_enrollments')?this.db.query<{enrollment_id:string;display_name:string;status:string},[string,string,string]>(
+     'SELECT enrollment_id, display_name, status FROM tc_contact_enrollments WHERE workspace_id=? AND project_id=? AND enrollment_id>? ORDER BY enrollment_id LIMIT 51')
+     .all(scope.workspaceId,scope.projectId,after):[])
+    :this.db.query<{enrollment_id:string;display_name:string;status:string},[string,string,string]>(`
+    SELECT r.enrollment_id, r.display_name, r.status FROM tc_contact_enrollments r
+    WHERE r.workspace_id=? AND r.project_id=? AND r.enrollment_id>?
+    AND NOT EXISTS (SELECT 1 FROM tc_contact_consent_evidence c JOIN tc_enrollments e
+     ON e.member_id=c.contact_id AND e.workspace_id=c.workspace_id AND e.project_id=c.project_id
+     WHERE c.enrollment_id=r.enrollment_id AND c.workspace_id=r.workspace_id AND c.project_id=r.project_id)
+    ORDER BY r.enrollment_id LIMIT 51`).all(scope.workspaceId,scope.projectId,after);
+   const entries:ConsentedRosterEntry[]=[
+    ...members.map(row=>{
+     const reason=this.participantReason(scope,row.member_id);
+     const member=policy?.readEnrollment(scope,row.member_id);
+     return {memberId:row.member_id,enrollmentId:null,displayName:row.display_name??row.member_id,
+      consentState:this.consentStateFor(reason),assignable:reason===null,reason,
+      consentGeneration:member?.consentGeneration??null,revision:row.revision};
+    }),
+    ...requests.map(row=>({
+     memberId:null,enrollmentId:row.enrollment_id,displayName:row.display_name,
+     consentState:(row.status==='pending_consent'?'pending_consent':row.status==='declined'?'declined':row.status==='revoked'?'revoked':'consent_unverified') as ConsentState,
+     assignable:false,reason:row.status==='pending_consent'?'pending_consent':row.status,consentGeneration:null,revision:null,
+    })),
+   ].toSorted((a,b)=>(a.memberId??a.enrollmentId??'').localeCompare(b.memberId??b.enrollmentId??''));
+   const items=entries.slice(0,50);
+   const last=items.at(-1);
+   return {items,nextCursor:entries.length>50&&last?(last.memberId??last.enrollmentId):null};
+  });
+ }
+ summary():{available:boolean;consentedMembers:number}{
+  const available=this.policy()!==undefined&&this.readyAccount()!==undefined;
+  if(!available)return {available:false,consentedMembers:0};
+  const rows=this.db.query<{project_id:string;member_id:string},[string]>(`
+   SELECT e.project_id, e.member_id FROM tc_enrollments e
+   WHERE e.workspace_id=? AND e.active=1 AND e.revision=(SELECT MAX(v.revision) FROM tc_enrollments v WHERE v.workspace_id=e.workspace_id AND v.project_id=e.project_id AND v.member_id=e.member_id)
+   LIMIT 500`).all(this.owner.workspaceId);
+  const consentedMembers=rows.filter(row=>this.participantReason({workspaceId:this.owner.workspaceId,projectId:row.project_id},row.member_id)===null).length;
+  return {available:true,consentedMembers};
  }
  canIssueGrant=(input:GrantCommand,db:Database):boolean=>
   db===this.db&&db.inTransaction&&input.mode==='shadow'&&input.approvedInstructionIds.length===0&&

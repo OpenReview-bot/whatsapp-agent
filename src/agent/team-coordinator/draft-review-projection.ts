@@ -1,7 +1,12 @@
 import { scrubCredentials } from '../../domain/credential-scrubber';
 import { isRecord } from '../../domain/sqlite-values';
 import { isEpochMillis, isTeamCoordinatorId } from './contracts';
-import type { ObjectiveDraft, TrustedObjectiveDraftContext } from './planner';
+import type { AssigneeReason, ObjectiveDraft, TrustedObjectiveDraftContext } from './planner';
+
+const ASSIGNEE_REASONS: readonly AssigneeReason[] = [
+  'assigned', 'model_unresolved', 'no_consented_members', 'consent_revoked',
+  'consent_unverified', 'identity_changed', 'provider_unavailable', 'owner_unassigned',
+];
 
 /** Supply the admitted owner, project, people and structured deadline facts, never the candidate's own claims. */
 export interface TrustedDraftReviewContext extends Pick<TrustedObjectiveDraftContext, 'principal' | 'project'> {
@@ -71,10 +76,19 @@ function task(
   people: ReadonlySet<string>,
   date: Pick<TrustedDraftReviewContext, 'desiredDueAt' | 'deadlineNotRequired'>,
 ): DraftTask | undefined {
-  if (!exactKeys(value, ['key', 'title', 'assigneeId', 'suggestedCriteria', 'dueAt', 'deadlineSource', 'unresolved'])
+  // Pre-slice-11 artifacts carry no assigneeReason; derive it so stored
+  // reviews keep replaying instead of being invalidated by the new field.
+  const legacy = isRecord(value) && !Object.hasOwn(value, 'assigneeReason');
+  if (!exactKeys(value, legacy
+    ? ['key', 'title', 'assigneeId', 'suggestedCriteria', 'dueAt', 'deadlineSource', 'unresolved']
+    : ['key', 'title', 'assigneeId', 'assigneeReason', 'suggestedCriteria', 'dueAt', 'deadlineSource', 'unresolved'])
     || typeof value.key !== 'string' || !TASK_KEY.test(value.key) || !text(value.title, 220)) return undefined;
   const { key, title, assigneeId, dueAt, deadlineSource } = value;
   if (assigneeId !== null && (!isTeamCoordinatorId(assigneeId) || !people.has(assigneeId))) return undefined;
+  const assigneeReason: AssigneeReason | undefined = legacy
+    ? (assigneeId !== null ? 'assigned' : people.size === 0 ? 'no_consented_members' : 'model_unresolved')
+    : ASSIGNEE_REASONS.find(reason => reason === value.assigneeReason);
+  if (!assigneeReason || (assigneeReason === 'assigned') !== (assigneeId !== null)) return undefined;
   if (deadlineSource === 'owner_confirmed') {
     if (!isEpochMillis(dueAt) || dueAt !== date.desiredDueAt) return undefined;
   } else if (dueAt !== null || (deadlineSource !== 'unresolved'
@@ -88,7 +102,7 @@ function task(
   const claimedUnresolved = value.unresolved;
   if (!Array.isArray(claimedUnresolved) || claimedUnresolved.length !== unresolved.length
     || !unresolved.every((label, index) => claimedUnresolved[index] === label)) return undefined;
-  return { key, title, assigneeId, dueAt, deadlineSource, unresolved, suggestedCriteria };
+  return { key, title, assigneeId, assigneeReason, dueAt, deadlineSource, unresolved, suggestedCriteria };
 }
 
 function dependencies(value: unknown, keys: ReadonlySet<string>): Dependency[] | undefined {

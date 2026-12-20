@@ -43,10 +43,26 @@ interface PreparedDraftInput {
 }
 
 type Unresolved = 'assignee' | 'due_date' | 'criteria';
+/**
+ * Why a task's assignee is what it is (#258 slice 11). The planner emits
+ * `assigned`, `model_unresolved`, or `no_consented_members`; consent
+ * degradations and owner decisions appear when the owner assignment flow
+ * re-verifies a stored draft against the consented roster.
+ */
+export type AssigneeReason =
+  | 'assigned'
+  | 'model_unresolved'
+  | 'no_consented_members'
+  | 'consent_revoked'
+  | 'consent_unverified'
+  | 'identity_changed'
+  | 'provider_unavailable'
+  | 'owner_unassigned';
 interface DraftTask {
   key: string;
   title: string;
   assigneeId: string | null;
+  assigneeReason: AssigneeReason;
   suggestedCriteria: string[];
   dueAt: number | null;
   deadlineSource: 'owner_confirmed' | 'owner_no_deadline' | 'unresolved';
@@ -213,7 +229,9 @@ function parseDraftTask(value: unknown, allowedIds: ReadonlySet<string>, date: P
   if (assigneeId === null) unresolved.push('assignee');
   if (deadlineSource === 'unresolved') unresolved.push('due_date');
   unresolved.push('criteria');
-  return { key, title, assigneeId, suggestedCriteria, dueAt, deadlineSource, unresolved };
+  const assigneeReason: AssigneeReason = assigneeId !== null ? 'assigned'
+    : allowedIds.size === 0 ? 'no_consented_members' : 'model_unresolved';
+  return { key, title, assigneeId, assigneeReason, suggestedCriteria, dueAt, deadlineSource, unresolved };
 }
 
 function parseDependencies(value: unknown, keys: ReadonlySet<string>): Dependency[] | null {

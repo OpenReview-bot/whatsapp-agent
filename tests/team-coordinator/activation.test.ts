@@ -25,7 +25,7 @@ const candidate: ObjectiveDraft = {
   ...scope, state: 'draft', activation: 'approval_required', narrativeAuthority: 'unconfirmed_model_proposal',
   proposedBy: owner.actorId, zone: 'UTC', desiredDueAt: null, objective: 'Unapproved objective copy',
   tasks: ['write', 'review'].map(key => ({
-    key, title: 'Unapproved title', assigneeId: null, suggestedCriteria: ['Unapproved criteria'],
+    key, title: 'Unapproved title', assigneeId: null, assigneeReason: 'model_unresolved', suggestedCriteria: ['Unapproved criteria'],
     dueAt: null, deadlineSource: 'unresolved', unresolved: ['assignee', 'due_date', 'criteria'],
   })),
   dependencies: [], questions: [],

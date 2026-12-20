@@ -61,6 +61,7 @@ import { registerTeamCoordinatorGrantRoutes, type TeamCoordinatorGrantRoutes } f
 import { registerProjectEnrollmentRequests, type ProjectEnrollmentConfig } from './team-coordinator-enrollment-requests';
 import { registerProjectLibraryRoutes, type ProjectLibraryConfig } from './team-coordinator-library-routes';
 import { registerTeamCoordinatorDraftProposeRoutes, type TeamCoordinatorDraftProposeRoutes } from './team-coordinator-draft-propose-routes';
+import { registerTeamCoordinatorDraftAssignmentRoutes, type TeamCoordinatorDraftAssignmentRoutes } from './team-coordinator-draft-assignment-routes';
 import { registerTeamCoordinatorContextRoutes } from './team-coordinator-context-routes';
 import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-routes';
 import { registerTeamCoordinatorMutationRoutes, type TeamCoordinatorMutationConfig } from './team-coordinator-mutation-routes';
@@ -247,6 +248,8 @@ export interface ApiDependencies {
   teamCoordinatorApprovalPreview?: boolean;
   teamCoordinatorLibraries?: Pick<ProjectLibraryConfig,'canManageProject'|'readRoomMembers'>;
   teamCoordinatorDraft?: Omit<TeamCoordinatorDraftProposeRoutes,'dashboardOwner'>;
+  /** #258 slice 11: consented-roster reads and owner draft assignments; scope comes from the shared coordinator scope. */
+  teamCoordinatorDraftAssignments?: Pick<TeamCoordinatorDraftAssignmentRoutes,'roster'|'assignments'>;
   teamCoordinatorMutation?: Omit<TeamCoordinatorMutationConfig, 'database' | 'dashboardOwner'>;
   sseHeartbeatMs?: number;
   dualMemoryManager?: DualMemoryManager;
@@ -285,7 +288,7 @@ export interface ApiDependencies {
   safeguardAudits?: ToolSafeguardAuditLedger;
   secretProposals?: SecretProposalStore;
   /** #258: active LLM provider facts for the status surface. */
-  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string }; transcription?: { available: boolean; provider: string }; tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; designedVoices?: number; designedVoiceLifecycle?: { active: number; consentRevoked: number; deleted: number; providerDeleteFailed: number } }; draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean } };
+  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string }; transcription?: { available: boolean; provider: string }; tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; designedVoices?: number; designedVoiceLifecycle?: { active: number; consentRevoked: number; deleted: number; providerDeleteFailed: number } }; draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean; consentedRoster?: { available: boolean; consentedMembers: number } } };
   trafficRadar?: AiTrafficRadar;
   capabilities?: CapabilityEngine;
   salesPipeline?: SalesPipelineStore;
@@ -539,6 +542,13 @@ export function createApiServer(deps: ApiDependencies): Hono {
     sharedCoordinatorScope&&deps.teamCoordinatorLibraries?{...sharedCoordinatorScope,...deps.teamCoordinatorLibraries}:undefined);
   registerTeamCoordinatorDraftProposeRoutes(app,isVerifiedDashboardOwner,
     sharedCoordinatorScope && deps.teamCoordinatorDraft ? {...deps.teamCoordinatorDraft,dashboardOwner:sharedCoordinatorScope.dashboardOwner} : undefined);
+  registerTeamCoordinatorDraftAssignmentRoutes(app,isVerifiedDashboardOwner,
+    sharedCoordinatorScope && deps.teamCoordinatorDraftAssignments ? {
+      database: sharedCoordinatorScope.database,
+      dashboardOwner: sharedCoordinatorScope.dashboardOwner,
+      canReadProject: sharedCoordinatorScope.canReadProject,
+      ...deps.teamCoordinatorDraftAssignments,
+    } : undefined, getEffectiveRequestOrigin);
   registerTeamCoordinatorMutationRoutes(app, isVerifiedDashboardOwner,
     sharedCoordinatorScope && deps.teamCoordinatorMutation ? {
       ...deps.teamCoordinatorMutation,

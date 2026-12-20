@@ -220,7 +220,17 @@ export class TeamDraftRequestReceipts {
       const review = projectDraftForReview(facts, { ...candidate, questions: [],
         provenance: { ...candidate.provenance, modelId: 'persisted-review', attempts: 1, elapsedMs: 0 } });
       if (!review) return undefined;
-      if (JSON.stringify(review) !== bytes) throw new TeamDraftRequestUnavailable();
+      // Pre-slice-11 artifacts serialize tasks without assigneeReason; accept
+      // that exact legacy serialization alongside the canonical one so stored
+      // reviews keep replaying with the derived reason attached.
+      const legacyBytes = JSON.stringify({
+        ...review,
+        tasks: review.tasks.map(task => ({
+          key: task.key, title: task.title, assigneeId: task.assigneeId, dueAt: task.dueAt,
+          deadlineSource: task.deadlineSource, unresolved: task.unresolved, suggestedCriteria: task.suggestedCriteria,
+        })),
+      });
+      if (JSON.stringify(review) !== bytes && legacyBytes !== bytes) throw new TeamDraftRequestUnavailable();
       return { review, artifactDigest: receipt.receiptHash };
     }, 'deferred');
   }

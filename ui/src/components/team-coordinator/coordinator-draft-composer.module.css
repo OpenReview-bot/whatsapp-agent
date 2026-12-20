@@ -63,3 +63,25 @@
 .preview :is(ol, ul) { padding-inline-start: 24px; }
 .preview ol { list-style: decimal; }
 .preview ul { list-style: disc; }
+
+.picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block: 8px;
+}
+
+.picker select {
+  border-radius: 8px;
+  border: 1px solid var(--wa-muted);
+  background: var(--wa-surface);
+  color: var(--wa-ink);
+  padding: 8px 12px;
+  min-block-size: 44px;
+}
+
+.picker select:focus-visible {
+  outline: 3px solid var(--wa-green-dark);
+  outline-offset: 2px;
+}

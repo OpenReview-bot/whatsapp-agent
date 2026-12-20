@@ -11,6 +11,7 @@ import { createInboundPlanner } from './agent/inbound-planner';
 import { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
 import { ProductionTeamCoordinatorHost } from './agent/team-coordinator/production-host';
 import { createProductionDraftMount, resolveDraftZone } from './agent/team-coordinator/production-draft';
+import { DraftAssigneeAssignments } from './agent/team-coordinator/draft-assignee-assignments';
 import type { ProductionHostState } from './server/team-coordinator-host-routes';
 import { ShadowMetaIngress, validateShadowMetaSetup, type ShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
 import { CeoExecutiveSettingsStore } from './agent/team-coordinator/executive/ceo-settings';
@@ -1910,11 +1911,14 @@ export async function createFableWhatsAppAgent(options: {
   // drafting runs through the pinned slot in production instead of staying
   // an unmounted host-supplied adapter. An unavailable slot refuses new
   // draft requests with its reason; stored reviews still replay.
+  // #258 slice 11: the participant authorization is the consented-roster
+  // authority for draft assignees; without it drafts stay honestly unresolved.
   const productionDraftMount = host
     ? createProductionDraftMount({
       host,
       draft: draftSlot,
       resolveZone: () => resolveDraftZone(ceoSettings.getSettings().timeZone),
+      roster: participantAuthorization,
     })
     : undefined;
   if (productionDraftMount) {
@@ -1922,8 +1926,12 @@ export async function createFableWhatsAppAgent(options: {
       draft: productionDraftMount.draft.provider,
       draftAvailable: productionDraftMount.draft.available,
       draftModel: productionDraftMount.draft.modelId ?? 'none',
+      consentedRoster: productionDraftMount.consentedRoster,
     });
   }
+  const productionDraftAssignments = host?.dashboardOwner && participantAuthorization
+    ? new DraftAssigneeAssignments(host.database, host.dashboardOwner, host.canReadProject)
+    : undefined;
   const productionReadScope = host?.dashboardOwner && {
     teamCoordinatorDigest: { database: host.database, dashboardOwner: host.dashboardOwner, canReadProject: host.canReadProject },
     teamCoordinatorContext: true,
@@ -1936,6 +1944,12 @@ export async function createFableWhatsAppAgent(options: {
       teamCoordinatorDraft: {
         workflow: productionDraftMount.workflow,
         resolveCurrentProject: productionDraftMount.resolveCurrentProject,
+      },
+    } : {}),
+    ...(productionDraftAssignments && participantAuthorization ? {
+      teamCoordinatorDraftAssignments: {
+        roster: participantAuthorization,
+        assignments: productionDraftAssignments,
       },
     } : {}),
   };
@@ -2016,6 +2030,9 @@ export async function createFableWhatsAppAgent(options: {
             ...(health.location ? { location: health.location } : {}),
             ...(health.tokenCached !== undefined ? { tokenCached: health.tokenCached } : {}),
           } : {}),
+          // #258 slice 11: whether draft assignees can resolve from the
+          // consented roster, and how many members currently consent.
+          consentedRoster: participantAuthorization?.summary() ?? { available: false, consentedMembers: 0 },
         };
       },
       // #258 slice 9: stored-voice support and the designed voices the

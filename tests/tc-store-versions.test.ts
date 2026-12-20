@@ -95,7 +95,8 @@ describe('Team Coordinator module schema versions (#248)', () => {
     const host = new ProductionTeamCoordinatorHost(path);
     expect(new ProductionParticipantAuthorization(host, join(home, 'contact-identity.sqlite'), () => undefined))
       .toBeInstanceOf(ProductionParticipantAuthorization);
-    expect(readSchemaVersions(host.database)).toContainEqual({ store: 'team_coordinator.host.participants', version: 1 });
+    // Version 2 adds the #258 slice-11 consent-check audit table.
+    expect(readSchemaVersions(host.database)).toContainEqual({ store: 'team_coordinator.host.participants', version: 2 });
     host.database.close();
   });
 });

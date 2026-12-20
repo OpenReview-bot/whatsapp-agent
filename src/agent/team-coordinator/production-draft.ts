@@ -1,6 +1,7 @@
 import type { DraftProvider } from '../../ai/providers/draft';
 import { isValidTimeZone } from '../../domain/zoned-time';
 import { sqliteTransaction } from '../../domain/sqlite-values';
+import type { AssigneeVerdict, ConsentedRosterSource } from './consented-roster';
 import { TeamDraftWorkflow, type DraftAvailability } from './draft-workflow';
 import { ObjectiveDraftPlanner, type TrustedObjectiveDraftContext } from './planner';
 import type { ProductionTeamCoordinatorHost } from './production-host';
@@ -15,11 +16,18 @@ type OwnerProject = Readonly<{ workspaceId: string; actorId: string; projectId: 
  * fallback, verified answering-model identity) holds end to end, and an
  * unavailable slot refuses new requests with its reason before any receipt
  * is reserved.
+ *
+ * #258 slice 11: draft assignees come only from the consented roster.
+ * Admission reads the currently consented members, and the release check
+ * re-verifies every admitted person inside the receipt transaction, so
+ * consent revoked during the model wait holds the draft instead of naming
+ * someone who no longer consents.
  */
 export interface ProductionDraftMount {
   readonly workflow: TeamDraftWorkflow;
   readonly resolveCurrentProject: (scope: OwnerProject) => TrustedObjectiveDraftContext | undefined;
   readonly draft: { readonly available: boolean; readonly provider: string; readonly modelId?: string };
+  readonly consentedRoster: boolean;
 }
 
 /**
@@ -46,44 +54,72 @@ function slotAvailability(draft: DraftProvider): DraftAvailability {
  * Builds the production draft mount, or undefined while the host has no
  * provisioned dashboard owner (setup still required). Draft facts are read
  * live per request: project authority from the host tables, the workspace
- * zone from `resolveZone`, and no assignable people — production enrollment
- * requests are pending-consent records, never consented participants, so
- * drafts propose tasks with the assignee unresolved for owner assignment at
- * approval time instead of naming people who never consented.
+ * zone from `resolveZone`, and assignable people from the consented roster
+ * when one is mounted — members whose recorded consent verifies at admission
+ * time. Without a roster (no participant authorization bound), drafts keep
+ * assignees unresolved with the honest `no_consented_members` reason rather
+ * than naming people whose consent was never recorded.
  */
 export function createProductionDraftMount(options: {
   host: ProductionTeamCoordinatorHost;
   draft: DraftProvider;
   resolveZone: () => string;
+  roster?: ConsentedRosterSource;
 }): ProductionDraftMount | undefined {
-  const { host, draft, resolveZone } = options;
+  const { host, draft, resolveZone, roster } = options;
   const owner = host.dashboardOwner;
   if (!owner) return undefined;
   const planner = new ObjectiveDraftPlanner({ modelId: draft.modelId ?? '', model: draft });
+  // A refused release rolls its receipt transaction back, taking the audit
+  // rows with it; refused verdicts are re-recorded once the transaction has
+  // unwound so a held draft still leaves consent evidence behind.
+  const pendingRefusalAudits: { scope: OwnerProject; verdicts: AssigneeVerdict[] }[] = [];
+  const flushRefusalAudits = () => {
+    if (!roster) return;
+    for (const pending of pendingRefusalAudits.splice(0)) {
+      try {
+        roster.recordConsentAudit(pending.scope, pending.verdicts, 'draft_release');
+      } catch {
+        // The draft stays held either way; a failed audit write must not
+        // turn a consent refusal into a release.
+      }
+    }
+  };
   const workflow = new TeamDraftWorkflow(host.database, owner, planner,
-    (scope, prepared, db) => Object.is(host.canReadProject(scope, db), true)
-      && prepared.project.zone === resolveZone(),
+    (scope, prepared, db) => {
+      if (!Object.is(host.canReadProject(scope, db), true) || prepared.project.zone !== resolveZone()) return false;
+      if (!roster || prepared.allowedPersonIds.length === 0) return true;
+      const verdicts = roster.verifyAssignees(scope, prepared.allowedPersonIds, db, 'draft_release');
+      if (verdicts.every(verdict => verdict.consented)) return true;
+      pendingRefusalAudits.push({ scope, verdicts: verdicts.filter(verdict => !verdict.consented) });
+      queueMicrotask(flushRefusalAudits);
+      return false;
+    },
     () => slotAvailability(draft));
   const resolveCurrentProject = (scope: OwnerProject): TrustedObjectiveDraftContext | undefined => {
+    flushRefusalAudits();
     if (scope.workspaceId !== owner.workspaceId || scope.actorId !== owner.actorId) return undefined;
     try {
-      const readable = sqliteTransaction(host.database, 'deferred', () =>
-        Object.is(host.canReadProject(scope, host.database), true)
-        && host.database.query('SELECT 1 FROM tc_projects WHERE workspace_id=? AND project_id=?')
-          .get(scope.workspaceId, scope.projectId) !== null);
-      if (!readable) return undefined;
+      const facts = sqliteTransaction(host.database, roster ? 'immediate' : 'deferred', () => {
+        if (!Object.is(host.canReadProject(scope, host.database), true)
+          || host.database.query('SELECT 1 FROM tc_projects WHERE workspace_id=? AND project_id=?')
+            .get(scope.workspaceId, scope.projectId) === null) return undefined;
+        return { allowedPeople: roster ? roster.assignablePeople(scope, host.database) : [] };
+      });
+      if (!facts) return undefined;
+      return {
+        principal: { role: 'owner', id: owner.actorId, workspaceId: owner.workspaceId },
+        project: { id: scope.projectId, workspaceId: scope.workspaceId, zone: resolveZone() },
+        allowedPeople: facts.allowedPeople,
+      };
     } catch {
       return undefined;
     }
-    return {
-      principal: { role: 'owner', id: owner.actorId, workspaceId: owner.workspaceId },
-      project: { id: scope.projectId, workspaceId: scope.workspaceId, zone: resolveZone() },
-      allowedPeople: [],
-    };
   };
   return {
     workflow,
     resolveCurrentProject,
     draft: { available: draft.available, provider: draft.id, ...(draft.modelId ? { modelId: draft.modelId } : {}) },
+    consentedRoster: roster !== undefined,
   };
 }
