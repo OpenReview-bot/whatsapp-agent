@@ -66,6 +66,39 @@ class FakeSocket implements WhatsAppSocketPort {
     this.code = CODE_B;
     return this.code;
   }
+
+  // Slice 2 operations.
+  readonly groupCalls: string[] = [];
+
+  async groupCreate(subject: string, participants: string[]) {
+    this.groupCalls.push(`create:${subject}:${participants.length}`);
+    return {
+      id: '120363000000000002@g.us',
+      subject,
+      owner: SELF,
+      announce: false,
+      restrict: false,
+      size: participants.length + 1,
+      participants: [
+        { id: SELF, admin: 'superadmin' as const },
+        ...participants.map((id) => ({ id, admin: null })),
+      ],
+    };
+  }
+
+  async groupParticipantsUpdate(_jid: string, participants: string[], action: string) {
+    this.groupCalls.push(`participants:${action}:${participants.length}`);
+    return participants.map((participant) => ({ jid: participant, status: '200' }));
+  }
+
+  async groupUpdateSubject(_jid: string, subject: string) { this.groupCalls.push(`subject:${subject}`); }
+  async groupUpdateDescription(_jid: string, description?: string) { this.groupCalls.push(`description:${description ?? ''}`); }
+  async updateProfilePicture(_jid: string, content: Uint8Array) { this.groupCalls.push(`picture:${content.byteLength}`); }
+  async groupSettingUpdate(_jid: string, setting: string) { this.groupCalls.push(`setting:${setting}`); }
+  async groupMemberAddMode(_jid: string, mode: string) { this.groupCalls.push(`memberAdd:${mode}`); }
+  async groupJoinApprovalMode(_jid: string, mode: string) { this.groupCalls.push(`joinApproval:${mode}`); }
+  async groupToggleEphemeral(_jid: string, seconds: number) { this.groupCalls.push(`ephemeral:${seconds}`); }
+  async groupLeave(jid: string) { this.groupCalls.push(`leave:${jid}`); }
 }
 
 const registeredCreds: FakeCreds = { registered: true, me: { id: '201000000000:5@s.whatsapp.net' } };
@@ -133,6 +166,43 @@ describe('Baileys group operations (#501)', () => {
       expect(client.getGroupMetadata(GROUP)).rejects.toThrow(/not supported/);
       expect(client.getGroupInviteCode(GROUP)).rejects.toThrow(/not supported/);
       expect(client.revokeGroupInvite(GROUP)).rejects.toThrow(/not supported/);
+    } finally {
+      await client.disconnect();
+      cleanup();
+    }
+  });
+
+  it('delegates slice 2 participant and settings operations to the live socket', async () => {
+    const { client, sock, cleanup } = await started();
+    try {
+      const created = await client.createGroup('New group', ['201000000001@s.whatsapp.net']);
+      expect(created.groupId).toBe('120363000000000002@g.us');
+      expect(created.selfRole).toBe('superadmin');
+      const results = await client.updateGroupParticipants(GROUP, ['201000000001@s.whatsapp.net'], 'promote');
+      expect(results).toEqual([{ jid: '201000000001@s.whatsapp.net', status: '200' }]);
+      await client.updateGroupSubject(GROUP, 'Renamed');
+      await client.updateGroupDescription(GROUP, 'Desc');
+      await client.updateGroupPicture(GROUP, new Uint8Array([0xff, 0xd8, 0xff]));
+      await client.setGroupAnnouncement(GROUP, true);
+      await client.setGroupLocked(GROUP, false);
+      await client.setGroupMemberAddMode(GROUP, true);
+      await client.setGroupJoinApprovalMode(GROUP, true);
+      await client.setGroupEphemeral(GROUP, 604800);
+      await client.leaveGroup(GROUP);
+      expect(sock.groupCalls).toEqual([
+        'create:New group:1',
+        'participants:promote:1',
+        'subject:Renamed',
+        'description:Desc',
+        'picture:3',
+        'setting:announcement',
+        'setting:unlocked',
+        'memberAdd:all_member_add',
+        'joinApproval:on',
+        'ephemeral:604800',
+        `leave:${GROUP}`,
+      ]);
+      expect(client.selfJids()).toContain(SELF);
     } finally {
       await client.disconnect();
       cleanup();

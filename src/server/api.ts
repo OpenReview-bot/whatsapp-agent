@@ -121,9 +121,10 @@ function publicGroup(record: GroupRecord) {
 
 function groupError(c: Context, error: unknown) {
   if (error instanceof GroupAdminError) {
-    const status = error.code === 'invalid_group' || error.code === 'invalid_recipient' ? 400
+    const status = error.code.startsWith('invalid_') ? 400
       : error.code === 'not_admin' || error.code === 'not_participant' ? 403
-      : error.code === 'recipient_opted_out' ? 409
+      : error.code === 'recipient_opted_out' || error.code === 'confirmation_invalid' ? 409
+      : error.code === 'rate_limited' ? 429
       : 502;
     return c.json({ error: error.message, code: error.code }, status);
   }
@@ -1308,6 +1309,178 @@ export function createApiServer(deps: ApiDependencies): Hono {
       });
       c.header('Cache-Control', 'no-store');
       return c.json(result);
+    } catch (error) {
+      return groupError(c, error);
+    }
+  });
+
+  // #501 slice 2: creation, participants, settings, leave, audit. Destructive
+  // calls answer 202 with a single-use confirmation token; repeating the
+  // identical call with the token executes.
+
+  app.post('/api/groups', async (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    const { tooLarge, body } = await readFunnelJson(c, 16_384);
+    if (tooLarge) return c.json({ error: 'Request body too large' }, 413);
+    if (!body || typeof body.subject !== 'string' || !Array.isArray(body.participants)) {
+      return c.json({ error: 'subject and participants are required' }, 400);
+    }
+    try {
+      const participants: string[] = [];
+      for (const entry of body.participants) {
+        if (typeof entry !== 'string') return c.json({ error: 'participants must be JID strings' }, 400);
+        participants.push(deps.whatsappClient?.canonicalizeJid && !entry.endsWith('@lid')
+          ? await deps.whatsappClient.canonicalizeJid(entry)
+          : entry);
+      }
+      const result = await groupAdmin.createGroup({ subject: body.subject, participants }, 'ui');
+      c.header('Cache-Control', 'no-store');
+      return c.json({ group: publicGroup(result.group), added: result.added, refused: result.refused });
+    } catch (error) {
+      return groupError(c, error);
+    }
+  });
+
+  app.post('/api/groups/:groupId/participants', async (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    const { tooLarge, body } = await readFunnelJson(c, 16_384);
+    if (tooLarge) return c.json({ error: 'Request body too large' }, 413);
+    if (!body) return c.json({ error: 'action and participants are required' }, 400);
+    const action = body.action;
+    if (action !== 'add' && action !== 'remove' && action !== 'promote' && action !== 'demote') {
+      return c.json({ error: 'action must be add, remove, promote, or demote' }, 400);
+    }
+    if (!Array.isArray(body.participants)) {
+      return c.json({ error: 'participants must be an array of JIDs' }, 400);
+    }
+    try {
+      const participants: string[] = [];
+      for (const entry of body.participants) {
+        if (typeof entry !== 'string') return c.json({ error: 'participants must be JID strings' }, 400);
+        participants.push(deps.whatsappClient?.canonicalizeJid && !entry.endsWith('@lid')
+          ? await deps.whatsappClient.canonicalizeJid(entry)
+          : entry);
+      }
+      const result = await groupAdmin.updateParticipants(c.req.param('groupId'), action, participants, {
+        source: 'ui',
+        ...(typeof body.confirmationToken === 'string' ? { confirmationToken: body.confirmationToken } : {}),
+      });
+      c.header('Cache-Control', 'no-store');
+      if ('confirmationRequired' in result) return c.json(result, 202);
+      return c.json({ results: result.results, group: publicGroup(result.record), refreshed: result.refreshed });
+    } catch (error) {
+      return groupError(c, error);
+    }
+  });
+
+  app.put('/api/groups/:groupId/subject', async (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    const { tooLarge, body } = await readFunnelJson(c, 4096);
+    if (tooLarge) return c.json({ error: 'Request body too large' }, 413);
+    if (!body || typeof body.subject !== 'string') return c.json({ error: 'subject is required' }, 400);
+    try {
+      const result = await groupAdmin.updateSubject(c.req.param('groupId'), body.subject, 'ui');
+      c.header('Cache-Control', 'no-store');
+      return c.json({ group: publicGroup(result.record), refreshed: result.refreshed, changedFields: result.changedFields });
+    } catch (error) {
+      return groupError(c, error);
+    }
+  });
+
+  app.put('/api/groups/:groupId/description', async (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    const { tooLarge, body } = await readFunnelJson(c, 4096);
+    if (tooLarge) return c.json({ error: 'Request body too large' }, 413);
+    if (!body || (body.description !== null && typeof body.description !== 'string')) {
+      return c.json({ error: 'description must be a string or null' }, 400);
+    }
+    try {
+      const result = await groupAdmin.updateDescription(c.req.param('groupId'), body.description, 'ui');
+      c.header('Cache-Control', 'no-store');
+      return c.json({ group: publicGroup(result.record), refreshed: result.refreshed, changedFields: result.changedFields });
+    } catch (error) {
+      return groupError(c, error);
+    }
+  });
+
+  app.put('/api/groups/:groupId/picture', async (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    const { tooLarge, body } = await readFunnelJson(c, 1_048_576);
+    if (tooLarge) return c.json({ error: 'Request body too large' }, 413);
+    if (!body || typeof body.imageBase64 !== 'string') return c.json({ error: 'imageBase64 is required' }, 400);
+    try {
+      const result = await groupAdmin.updatePicture(c.req.param('groupId'), body.imageBase64, 'ui');
+      c.header('Cache-Control', 'no-store');
+      return c.json({ group: publicGroup(result.record), refreshed: result.refreshed, changedFields: result.changedFields });
+    } catch (error) {
+      return groupError(c, error);
+    }
+  });
+
+  app.put('/api/groups/:groupId/settings', async (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    const { tooLarge, body } = await readFunnelJson(c, 4096);
+    if (tooLarge) return c.json({ error: 'Request body too large' }, 413);
+    if (!body) return c.json({ error: 'settings patch is required' }, 400);
+    const patch: {
+      announce?: boolean; restrict?: boolean; memberAddMode?: boolean;
+      joinApprovalMode?: boolean; ephemeralDuration?: number;
+    } = {};
+    for (const field of ['announce', 'restrict', 'memberAddMode', 'joinApprovalMode'] as const) {
+      if (body[field] !== undefined) {
+        if (typeof body[field] !== 'boolean') return c.json({ error: `${field} must be a boolean` }, 400);
+        patch[field] = body[field];
+      }
+    }
+    if (body.ephemeralDuration !== undefined) {
+      if (typeof body.ephemeralDuration !== 'number') return c.json({ error: 'ephemeralDuration must be a number' }, 400);
+      patch.ephemeralDuration = body.ephemeralDuration;
+    }
+    try {
+      const result = await groupAdmin.updateSettings(c.req.param('groupId'), patch, 'ui');
+      c.header('Cache-Control', 'no-store');
+      return c.json({ group: publicGroup(result.record), refreshed: result.refreshed, changedFields: result.changedFields });
+    } catch (error) {
+      return groupError(c, error);
+    }
+  });
+
+  app.post('/api/groups/:groupId/leave', async (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    const { tooLarge, body } = await readFunnelJson(c, 4096);
+    if (tooLarge) return c.json({ error: 'Request body too large' }, 413);
+    try {
+      const result = await groupAdmin.leaveGroup(c.req.param('groupId'), {
+        source: 'ui',
+        ...(typeof body?.confirmationToken === 'string' ? { confirmationToken: body.confirmationToken } : {}),
+      });
+      c.header('Cache-Control', 'no-store');
+      if ('confirmationRequired' in result) return c.json(result, 202);
+      return c.json({ left: true, group: publicGroup(result.record) });
+    } catch (error) {
+      return groupError(c, error);
+    }
+  });
+
+  app.get('/api/groups/:groupId/audit', (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    const limitParam = c.req.query('limit');
+    const limit = limitParam === undefined ? 50 : Number(limitParam);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      return c.json({ error: 'limit must be an integer between 1 and 200' }, 400);
+    }
+    try {
+      const audit = groupAdmin.listAudit(c.req.param('groupId'), limit);
+      c.header('Cache-Control', 'no-store');
+      return c.json({ audit });
     } catch (error) {
       return groupError(c, error);
     }

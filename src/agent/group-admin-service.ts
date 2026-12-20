@@ -1,18 +1,34 @@
-import type { GroupRecord, GroupStore } from '../domain/group-store';
+import { createHash, randomBytes } from 'node:crypto';
+import type { GroupAdminAction, GroupRecord, GroupStore } from '../domain/group-store';
 import {
+  mapGroupCreated,
   mapGroupInviteRevoked,
+  mapGroupLeft,
   mapGroupMetadataChanged,
+  mapGroupParticipantsChanged,
+  mapGroupSettingsChanged,
   type CatalogEmission,
 } from '../domain/event-catalog';
 import type { SendIntentInput } from '../domain/send-ledger';
 import type { SendResult } from '../domain/send-intent-service';
 import {
+  BULK_REMOVE_THRESHOLD,
+  MAX_GROUP_PICTURE_BYTES,
+  MAX_PARTICIPANTS_PER_CALL,
   inviteLinkForCode,
   isGroupAdminRole,
+  isGroupEphemeralDuration,
   isValidInviteCode,
+  normalizeParticipantJid,
+  normalizeParticipantResults,
   requireGroupJid,
+  stripDevice,
+  validateGroupDescription,
+  validateGroupPicture,
+  validateGroupSubject,
   type GroupMetadataField,
   type GroupMetadataSnapshot,
+  type GroupParticipantAction,
 } from '../transport/group-admin';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 
@@ -35,17 +51,42 @@ export interface GroupTransportPort {
   getGroupMetadata(groupId: string): Promise<GroupMetadataSnapshot>;
   getGroupInviteCode(groupId: string): Promise<string | undefined>;
   revokeGroupInvite(groupId: string): Promise<string | undefined>;
+  /** #501 slice 2: this number's own JIDs, for self-protection guards. */
+  selfJids(): string[];
+  createGroup(subject: string, participants: string[]): Promise<GroupMetadataSnapshot>;
+  updateGroupParticipants(
+    groupId: string,
+    participants: string[],
+    action: GroupParticipantAction,
+  ): Promise<Array<{ jid: string; status: string }>>;
+  updateGroupSubject(groupId: string, subject: string): Promise<void>;
+  updateGroupDescription(groupId: string, description?: string): Promise<void>;
+  updateGroupPicture(groupId: string, image: Uint8Array): Promise<void>;
+  setGroupAnnouncement(groupId: string, announce: boolean): Promise<void>;
+  setGroupLocked(groupId: string, locked: boolean): Promise<void>;
+  setGroupMemberAddMode(groupId: string, allMembers: boolean): Promise<void>;
+  setGroupJoinApprovalMode(groupId: string, on: boolean): Promise<void>;
+  setGroupEphemeral(groupId: string, seconds: number): Promise<void>;
+  leaveGroup(groupId: string): Promise<void>;
 }
 
 export type GroupAdminErrorCode =
   | 'invalid_group'
   | 'invalid_recipient'
+  | 'invalid_participant'
+  | 'invalid_subject'
+  | 'invalid_description'
+  | 'invalid_picture'
+  | 'invalid_settings'
   | 'not_participant'
   | 'not_admin'
   | 'metadata_unavailable'
   | 'invite_unavailable'
   | 'recipient_opted_out'
-  | 'send_failed';
+  | 'send_failed'
+  | 'confirmation_invalid'
+  | 'rate_limited'
+  | 'transport_failed';
 
 export class GroupAdminError extends Error {
   readonly code: GroupAdminErrorCode;
@@ -66,6 +107,56 @@ export interface GroupAdminServiceDeps {
   emitCatalog?: (emission: CatalogEmission) => void;
   now?: () => number;
   metadataTtlMs?: number;
+  /** Slice 2: mutations allowed per group inside the window. */
+  mutationLimit?: number;
+  mutationWindowMs?: number;
+  /** Slice 2: how long a destructive-action confirmation stays valid. */
+  approvalTtlMs?: number;
+}
+
+export interface GroupParticipantOutcome {
+  jid: string;
+  outcome: 'ok' | 'failed' | 'refused';
+  reason?: string;
+  status?: string;
+}
+
+export interface GroupConfirmationRequired {
+  confirmationRequired: true;
+  confirmationToken: string;
+  expiresAt: number;
+  summary: {
+    action: string;
+    groupId: string;
+    targets: string[];
+    destructiveReasons: string[];
+  };
+}
+
+export interface GroupParticipantsResult {
+  results: GroupParticipantOutcome[];
+  record: GroupRecord;
+  refreshed: boolean;
+}
+
+export interface GroupCreateResult {
+  group: GroupRecord;
+  added: string[];
+  refused: Array<{ jid: string; reason: string }>;
+}
+
+export interface GroupSettingsPatch {
+  announce?: boolean;
+  restrict?: boolean;
+  memberAddMode?: boolean;
+  joinApprovalMode?: boolean;
+  ephemeralDuration?: number;
+}
+
+export interface GroupSettingsResult {
+  record: GroupRecord;
+  refreshed: boolean;
+  changedFields: string[];
 }
 
 export interface GroupMetadataResult {
@@ -89,6 +180,19 @@ export interface GroupInviteSendResult extends GroupInviteResult {
 
 const DEFAULT_METADATA_TTL_MS = 5 * 60 * 1000;
 const MAX_INVITE_MESSAGE_CHARS = 1000;
+const DEFAULT_MUTATION_LIMIT = 30;
+const DEFAULT_MUTATION_WINDOW_MS = 60 * 60 * 1000;
+const DEFAULT_APPROVAL_TTL_MS = 10 * 60 * 1000;
+const PARTICIPANT_AUDIT_ACTIONS: Record<GroupParticipantAction, GroupAdminAction> = {
+  add: 'participants_add',
+  remove: 'participants_remove',
+  promote: 'participants_promote',
+  demote: 'participants_demote',
+};
+
+function sha256Hex(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
 
 /** Deterministic invite copy localizes like generated replies (FL-089). */
 const INVITE_TEXT: Record<'ar' | 'en', (subject: string, link: string) => string> = {
@@ -103,10 +207,17 @@ function isDirectChatId(value: string): boolean {
 export class GroupAdminService {
   private readonly now: () => number;
   private readonly metadataTtlMs: number;
+  private readonly mutationLimit: number;
+  private readonly mutationWindowMs: number;
+  private readonly approvalTtlMs: number;
+  private readonly mutationStamps = new Map<string, number[]>();
 
   constructor(private readonly deps: GroupAdminServiceDeps) {
     this.now = deps.now ?? Date.now;
     this.metadataTtlMs = deps.metadataTtlMs ?? DEFAULT_METADATA_TTL_MS;
+    this.mutationLimit = deps.mutationLimit ?? DEFAULT_MUTATION_LIMIT;
+    this.mutationWindowMs = deps.mutationWindowMs ?? DEFAULT_MUTATION_WINDOW_MS;
+    this.approvalTtlMs = deps.approvalTtlMs ?? DEFAULT_APPROVAL_TTL_MS;
   }
 
   listGroups(limit = 50, offset = 0): { groups: GroupRecord[]; total: number; limit: number; offset: number } {
@@ -231,6 +342,432 @@ export class GroupAdminService {
     };
   }
 
+  // #501 slice 2: creation, participants, settings, leave. Every mutation
+  // passes the same guard ladder: fresh-enough metadata, role guard,
+  // per-target pre-checks, rate limit, transport, roster refresh, audit,
+  // catalog event. Destructive actions (leave, removing an admin, bulk
+  // removal) additionally wait on a two-step owner confirmation token.
+
+  async createGroup(
+    input: { subject: string; participants: readonly string[] },
+    source: 'mcp' | 'ui',
+  ): Promise<GroupCreateResult> {
+    const subject = validateGroupSubject(input.subject);
+    if (subject === undefined) {
+      throw new GroupAdminError('invalid_subject', 'subject must be 1-100 characters');
+    }
+    const { accepted, refused } = this.screenParticipants(input.participants, 'add');
+    if (accepted.length === 0) {
+      throw new GroupAdminError('invalid_participant', 'createGroup needs at least one reachable participant');
+    }
+    this.takeMutationSlot('__create__');
+    let snapshot: GroupMetadataSnapshot;
+    try {
+      snapshot = await this.deps.transport.createGroup(subject, accepted);
+    } catch (error) {
+      throw new GroupAdminError('transport_failed', `Group creation failed: ${describeErrorDetail(error)}`);
+    }
+    const { record } = this.deps.store.upsertSnapshot(snapshot);
+    this.adminAudit(record.groupId, 'create', `created:${source}`, accepted);
+    this.emit(mapGroupCreated({
+      groupId: record.groupId, subject: record.subject, participantCount: record.participantCount, actor: 'owner',
+    }));
+    return { group: record, added: accepted, refused };
+  }
+
+  async updateParticipants(
+    groupId: string,
+    action: GroupParticipantAction,
+    participants: readonly string[],
+    options: { source: 'mcp' | 'ui'; confirmationToken?: string },
+  ): Promise<GroupParticipantsResult | GroupConfirmationRequired> {
+    const record = action === 'add'
+      ? await this.requireAddGuard(groupId)
+      : await this.requireAdmin(groupId);
+    const { accepted, refused } = this.screenParticipants(participants, action, record);
+    const auditAction = PARTICIPANT_AUDIT_ACTIONS[action];
+    if (accepted.length === 0 && options.confirmationToken !== undefined) {
+      // A presented token is always validated, even when every target now
+      // refuses: a spent or mismatched token fails closed, never silently.
+      this.confirmationGate(
+        record.groupId, auditAction,
+        { groupId: record.groupId, action, participants: [...accepted].toSorted() },
+        accepted, [], options.confirmationToken, action,
+      );
+    }
+    if (accepted.length === 0) {
+      this.adminAudit(record.groupId, auditAction, 'all_refused', [], refused.map((entry) => entry.reason).join(','));
+      return { results: refused.map((entry) => ({ jid: entry.jid, outcome: 'refused' as const, reason: entry.reason })), record, refreshed: false };
+    }
+    const destructiveReasons = this.destructiveReasons(action, accepted, record);
+    if (destructiveReasons.length > 0 || options.confirmationToken !== undefined) {
+      const gate = this.confirmationGate(
+        record.groupId, auditAction,
+        { groupId: record.groupId, action, participants: [...accepted].toSorted() },
+        accepted, destructiveReasons, options.confirmationToken, action,
+      );
+      if (gate) {
+        this.adminAudit(record.groupId, auditAction, 'confirmation_required', accepted, destructiveReasons.join(','));
+        return gate;
+      }
+    }
+    this.takeMutationSlot(record.groupId);
+    let transportResults: Array<{ jid: string; status: string }>;
+    try {
+      transportResults = await this.deps.transport.updateGroupParticipants(record.groupId, accepted, action);
+    } catch (error) {
+      this.adminAudit(record.groupId, auditAction, 'transport_failed', accepted);
+      throw new GroupAdminError('transport_failed', `Participant ${action} failed: ${describeErrorDetail(error)}`);
+    }
+    const normalized = normalizeParticipantResults(transportResults, accepted);
+    const results: GroupParticipantOutcome[] = [
+      ...refused.map((entry) => ({ jid: entry.jid, outcome: 'refused' as const, reason: entry.reason })),
+      ...normalized.map((entry) => entry.ok
+        ? { jid: entry.jid, outcome: 'ok' as const, status: entry.status }
+        : { jid: entry.jid, outcome: 'failed' as const, status: entry.status }),
+    ];
+    const succeeded = normalized.filter((entry) => entry.ok).length;
+    this.adminAudit(
+      record.groupId, auditAction,
+      succeeded === accepted.length ? `done:${options.source}` : `partial:${options.source}`,
+      accepted, `${succeeded}/${accepted.length} ok`,
+    );
+    this.emit(mapGroupParticipantsChanged({
+      groupId: record.groupId, action,
+      requested: accepted.length, succeeded, failed: accepted.length - succeeded, actor: 'owner',
+    }));
+    const refreshed = await this.refreshAfterMutation(record.groupId);
+    return { results, record: refreshed.record, refreshed: refreshed.refreshed };
+  }
+
+  async updateSubject(groupId: string, subject: string, source: 'mcp' | 'ui'): Promise<GroupSettingsResult> {
+    const record = await this.requireEditGuard(groupId);
+    const valid = validateGroupSubject(subject);
+    if (valid === undefined) {
+      throw new GroupAdminError('invalid_subject', 'subject must be 1-100 characters');
+    }
+    this.takeMutationSlot(record.groupId);
+    try {
+      await this.deps.transport.updateGroupSubject(record.groupId, valid);
+    } catch (error) {
+      this.adminAudit(record.groupId, 'subject', 'transport_failed');
+      throw new GroupAdminError('transport_failed', `Subject update failed: ${describeErrorDetail(error)}`);
+    }
+    this.adminAudit(record.groupId, 'subject', `done:${source}`);
+    this.emit(mapGroupSettingsChanged({ groupId: record.groupId, changedFields: ['subject'], actor: 'owner' }));
+    const refreshed = await this.refreshAfterMutation(record.groupId);
+    return { ...refreshed, changedFields: ['subject'] };
+  }
+
+  async updateDescription(groupId: string, description: string | null, source: 'mcp' | 'ui'): Promise<GroupSettingsResult> {
+    const record = await this.requireEditGuard(groupId);
+    const valid = validateGroupDescription(description);
+    if (valid === undefined) {
+      throw new GroupAdminError('invalid_description', 'description must be at most 512 characters');
+    }
+    this.takeMutationSlot(record.groupId);
+    try {
+      await this.deps.transport.updateGroupDescription(record.groupId, valid ?? undefined);
+    } catch (error) {
+      this.adminAudit(record.groupId, 'description', 'transport_failed');
+      throw new GroupAdminError('transport_failed', `Description update failed: ${describeErrorDetail(error)}`);
+    }
+    this.adminAudit(record.groupId, 'description', `done:${source}`);
+    this.emit(mapGroupSettingsChanged({ groupId: record.groupId, changedFields: ['description'], actor: 'owner' }));
+    const refreshed = await this.refreshAfterMutation(record.groupId);
+    return { ...refreshed, changedFields: ['description'] };
+  }
+
+  async updatePicture(groupId: string, imageBase64: string, source: 'mcp' | 'ui'): Promise<GroupSettingsResult> {
+    const record = await this.requireEditGuard(groupId);
+    const image = this.decodePicture(imageBase64);
+    this.takeMutationSlot(record.groupId);
+    try {
+      await this.deps.transport.updateGroupPicture(record.groupId, image);
+    } catch (error) {
+      this.adminAudit(record.groupId, 'picture', 'transport_failed');
+      throw new GroupAdminError('transport_failed', `Picture update failed: ${describeErrorDetail(error)}`);
+    }
+    this.adminAudit(record.groupId, 'picture', `done:${source}`, [], `${image.byteLength} bytes`);
+    this.emit(mapGroupSettingsChanged({ groupId: record.groupId, changedFields: ['picture'], actor: 'owner' }));
+    const refreshed = await this.refreshAfterMutation(record.groupId);
+    return { ...refreshed, changedFields: ['picture'] };
+  }
+
+  async updateSettings(groupId: string, patch: GroupSettingsPatch, source: 'mcp' | 'ui'): Promise<GroupSettingsResult> {
+    const record = await this.requireAdmin(groupId);
+    const changedFields: string[] = [];
+    const calls: Array<() => Promise<void>> = [];
+    if (patch.announce !== undefined && patch.announce !== record.announce) {
+      changedFields.push('announce');
+      calls.push(() => this.deps.transport.setGroupAnnouncement(record.groupId, patch.announce === true));
+    }
+    if (patch.restrict !== undefined && patch.restrict !== record.restrict) {
+      changedFields.push('restrict');
+      calls.push(() => this.deps.transport.setGroupLocked(record.groupId, patch.restrict === true));
+    }
+    if (patch.memberAddMode !== undefined && patch.memberAddMode !== record.memberAddMode) {
+      changedFields.push('memberAddMode');
+      calls.push(() => this.deps.transport.setGroupMemberAddMode(record.groupId, patch.memberAddMode === true));
+    }
+    if (patch.joinApprovalMode !== undefined && patch.joinApprovalMode !== record.joinApprovalMode) {
+      changedFields.push('joinApprovalMode');
+      calls.push(() => this.deps.transport.setGroupJoinApprovalMode(record.groupId, patch.joinApprovalMode === true));
+    }
+    if (patch.ephemeralDuration !== undefined) {
+      if (!isGroupEphemeralDuration(patch.ephemeralDuration)) {
+        throw new GroupAdminError('invalid_settings', 'ephemeralDuration must be 0, 86400, 604800, or 7776000');
+      }
+      if (patch.ephemeralDuration !== (record.ephemeralDuration ?? 0)) {
+        changedFields.push('ephemeralDuration');
+        const seconds = patch.ephemeralDuration;
+        calls.push(() => this.deps.transport.setGroupEphemeral(record.groupId, seconds));
+      }
+    }
+    if (calls.length === 0) {
+      throw new GroupAdminError('invalid_settings', 'settings patch changes nothing');
+    }
+    this.takeMutationSlot(record.groupId);
+    try {
+      for (const call of calls) await call();
+    } catch (error) {
+      this.adminAudit(record.groupId, 'settings', 'transport_failed', [], changedFields.join(','));
+      throw new GroupAdminError('transport_failed', `Settings update failed: ${describeErrorDetail(error)}`);
+    }
+    this.adminAudit(record.groupId, 'settings', `done:${source}`, [], changedFields.join(','));
+    this.emit(mapGroupSettingsChanged({ groupId: record.groupId, changedFields, actor: 'owner' }));
+    const refreshed = await this.refreshAfterMutation(record.groupId);
+    return { ...refreshed, changedFields };
+  }
+
+  async leaveGroup(
+    groupId: string,
+    options: { source: 'mcp' | 'ui'; confirmationToken?: string },
+  ): Promise<{ record: GroupRecord; left: true } | GroupConfirmationRequired> {
+    const record = await this.requireParticipant(groupId);
+    const gate = this.confirmationGate(
+      record.groupId, 'leave',
+      { groupId: record.groupId, action: 'leave' },
+      [], ['leave_group'], options.confirmationToken,
+    );
+    if (gate) {
+      this.adminAudit(record.groupId, 'leave', 'confirmation_required');
+      return gate;
+    }
+    this.takeMutationSlot(record.groupId);
+    try {
+      await this.deps.transport.leaveGroup(record.groupId);
+    } catch (error) {
+      this.adminAudit(record.groupId, 'leave', 'transport_failed');
+      throw new GroupAdminError('transport_failed', `Leaving the group failed: ${describeErrorDetail(error)}`);
+    }
+    const updated = this.deps.store.markLeft(record.groupId, this.now());
+    this.adminAudit(record.groupId, 'leave', `done:${options.source}`);
+    this.emit(mapGroupLeft({ groupId: record.groupId, actor: 'owner' }));
+    return { record: updated, left: true };
+  }
+
+  listAudit(groupId: string, limit = 50) {
+    const validGroupId = this.validGroup(groupId);
+    return this.deps.store.listAdminAudit(validGroupId, limit);
+  }
+
+  /** Adds follow WhatsApp semantics: any participant when memberAddMode is on, else admins only. */
+  private async requireAddGuard(groupId: string): Promise<GroupRecord> {
+    const record = await this.requireParticipant(groupId);
+    if (!isGroupAdminRole(record.selfRole) && !record.memberAddMode) {
+      throw new GroupAdminError('not_admin', 'Adding participants requires a group admin while member-add mode is off');
+    }
+    return record;
+  }
+
+  /** Subject/description/picture edits follow the restrict flag, like WhatsApp itself. */
+  private async requireEditGuard(groupId: string): Promise<GroupRecord> {
+    const record = await this.requireParticipant(groupId);
+    if (!isGroupAdminRole(record.selfRole) && record.restrict) {
+      throw new GroupAdminError('not_admin', 'Group info edits require a group admin while settings are restricted');
+    }
+    return record;
+  }
+
+  private selfJidSet(): Set<string> {
+    return new Set(this.deps.transport.selfJids().map(stripDevice));
+  }
+
+  /**
+   * Per-target pre-checks that never reach the transport: malformed JIDs,
+   * self targets, opted-out adds, and roster-state no-ops. The stored
+   * roster is capped, so roster-state refusals apply only when the roster
+   * is complete (participantCount within the stored prefix).
+   */
+  private screenParticipants(
+    participants: readonly string[],
+    action: GroupParticipantAction,
+    record?: GroupRecord,
+  ): { accepted: string[]; refused: Array<{ jid: string; reason: string }> } {
+    if (!Array.isArray(participants) || participants.length === 0 || participants.length > MAX_PARTICIPANTS_PER_CALL) {
+      throw new GroupAdminError('invalid_participant', `participants must list 1-${MAX_PARTICIPANTS_PER_CALL} JIDs`);
+    }
+    const self = this.selfJidSet();
+    const roster = new Map((record?.participants ?? []).map((entry) => [entry.jid, entry.role]));
+    const rosterComplete = record !== undefined && record.participantCount <= record.participants.length;
+    const accepted: string[] = [];
+    const refused: Array<{ jid: string; reason: string }> = [];
+    const seen = new Set<string>();
+    for (const raw of participants) {
+      const jid = normalizeParticipantJid(raw);
+      if (jid === undefined) {
+        refused.push({ jid: typeof raw === 'string' ? raw.slice(0, 64) : 'invalid', reason: 'invalid_participant' });
+        continue;
+      }
+      if (seen.has(jid)) continue;
+      seen.add(jid);
+      if (self.has(jid)) {
+        refused.push({ jid, reason: action === 'add' && record === undefined ? 'self' : 'self_protection' });
+        continue;
+      }
+      if (action === 'add' && this.deps.isOptedOut(jid)) {
+        refused.push({ jid, reason: 'recipient_opted_out' });
+        continue;
+      }
+      if (record !== undefined && rosterComplete) {
+        const role = roster.get(jid);
+        if (action === 'add' && role !== undefined) {
+          refused.push({ jid, reason: 'already_participant' });
+          continue;
+        }
+        if (action !== 'add' && role === undefined) {
+          refused.push({ jid, reason: 'not_participant' });
+          continue;
+        }
+        if (action === 'promote' && role !== undefined && role !== 'member') {
+          refused.push({ jid, reason: 'already_admin' });
+          continue;
+        }
+        if (action === 'demote' && role === 'member') {
+          refused.push({ jid, reason: 'not_admin' });
+          continue;
+        }
+        if (action === 'demote' && role === 'superadmin') {
+          refused.push({ jid, reason: 'superadmin' });
+          continue;
+        }
+      }
+      accepted.push(jid);
+    }
+    return { accepted, refused };
+  }
+
+  private destructiveReasons(action: GroupParticipantAction, accepted: readonly string[], record: GroupRecord): string[] {
+    if (action !== 'remove') return [];
+    const reasons: string[] = [];
+    const roster = new Map(record.participants.map((entry) => [entry.jid, entry.role]));
+    if (accepted.some((jid) => roster.get(jid) === 'admin' || roster.get(jid) === 'superadmin')) {
+      reasons.push('admin_removal');
+    }
+    if (accepted.length > BULK_REMOVE_THRESHOLD) reasons.push('bulk_removal');
+    return reasons;
+  }
+
+  /**
+   * Two-step owner confirmation: without a token, mint one bound to the
+   * exact payload digest and return it; with a token, consume it or fail
+   * closed. Returns undefined when the action may proceed.
+   */
+  private confirmationGate(
+    groupId: string,
+    action: string,
+    payload: Record<string, unknown>,
+    targets: readonly string[],
+    destructiveReasons: string[],
+    confirmationToken?: string,
+    summaryAction?: string,
+  ): GroupConfirmationRequired | undefined {
+    const payloadJson = JSON.stringify(payload);
+    const digest = sha256Hex(payloadJson);
+    if (confirmationToken !== undefined) {
+      const consumed = this.deps.store.consumeApproval(
+        sha256Hex(confirmationToken), groupId, action, digest, this.now(),
+      );
+      if (!consumed) {
+        throw new GroupAdminError('confirmation_invalid', 'The confirmation token is invalid, expired, or already used');
+      }
+      return undefined;
+    }
+    const token = randomBytes(24).toString('base64url');
+    const expiresAt = this.now() + this.approvalTtlMs;
+    this.deps.store.createApproval({
+      tokenHash: sha256Hex(token), groupId, action, payloadDigest: digest,
+      payloadJson, createdAt: this.now(), expiresAt,
+    });
+    return {
+      confirmationRequired: true,
+      confirmationToken: token,
+      expiresAt,
+      summary: { action: summaryAction ?? action, groupId, targets: [...targets], destructiveReasons },
+    };
+  }
+
+  private takeMutationSlot(key: string): void {
+    const now = this.now();
+    const stamps = (this.mutationStamps.get(key) ?? []).filter((stamp) => now - stamp < this.mutationWindowMs);
+    if (stamps.length >= this.mutationLimit) {
+      throw new GroupAdminError('rate_limited', 'Group mutation rate limit reached; retry later');
+    }
+    stamps.push(now);
+    this.mutationStamps.set(key, stamps);
+  }
+
+  private decodePicture(imageBase64: string): Uint8Array {
+    if (typeof imageBase64 !== 'string' || imageBase64.length === 0 || imageBase64.length > MAX_GROUP_PICTURE_BYTES * 2) {
+      throw new GroupAdminError('invalid_picture', 'imageBase64 must encode a JPEG, PNG, or WebP image up to 512 KiB');
+    }
+    let bytes: Buffer;
+    try {
+      bytes = Buffer.from(imageBase64, 'base64');
+    } catch {
+      throw new GroupAdminError('invalid_picture', 'imageBase64 is not valid base64');
+    }
+    // Buffer.from tolerates junk characters; a round-trip mismatch means the
+    // payload was not clean base64.
+    if (bytes.toString('base64').replace(/=+$/, '') !== imageBase64.replace(/\s/g, '').replace(/=+$/, '')) {
+      throw new GroupAdminError('invalid_picture', 'imageBase64 is not valid base64');
+    }
+    const image = new Uint8Array(bytes);
+    if (!validateGroupPicture(image)) {
+      throw new GroupAdminError('invalid_picture', 'image must be a JPEG, PNG, or WebP up to 512 KiB');
+    }
+    return image;
+  }
+
+  /** Best-effort roster refresh after a mutation; stale beats absent. */
+  private async refreshAfterMutation(groupId: string): Promise<{ record: GroupRecord; refreshed: boolean }> {
+    try {
+      const { record } = await this.refresh(groupId, true);
+      return { record, refreshed: true };
+    } catch (error) {
+      logEvent('warn', 'group_post_mutation_refresh_failed', {
+        chat: hashChatId(groupId),
+        error: describeErrorDetail(error),
+      });
+      const stored = this.deps.store.get(groupId);
+      if (!stored) throw error;
+      return { record: stored, refreshed: false };
+    }
+  }
+
+  private adminAudit(
+    groupId: string,
+    action: GroupAdminAction,
+    outcome: string,
+    targets: readonly string[] = [],
+    detail = '',
+  ): void {
+    this.deps.store.recordAdminAudit({
+      groupId, action, outcome, targets, detail, createdAt: this.now(),
+    });
+  }
+
   private validGroup(groupId: string): string {
     try {
       return requireGroupJid(groupId);
@@ -289,7 +826,7 @@ export class GroupAdminService {
     if (!isGroupAdminRole(record.selfRole)) {
       throw new GroupAdminError(
         'not_admin',
-        `Invite changes require a group admin; this number is a ${record.selfRole} in the group`,
+        `This group change requires a group admin; this number is a ${record.selfRole} in the group`,
       );
     }
     return record;

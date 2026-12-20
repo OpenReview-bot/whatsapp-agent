@@ -1,6 +1,21 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
-import type { CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, GroupMetadataDto, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
+import type { CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, GroupAuditDto, GroupMetadataDto, GroupParticipantOutcomeDto, GroupSettingsPatchDto, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
+
+/** #501 slice 2: a group mutation either executed or waits on owner confirmation. */
+export interface GroupMutationResult {
+  group?: GroupMetadataDto;
+  refreshed?: boolean;
+  changedFields?: string[];
+  results?: GroupParticipantOutcomeDto[];
+  added?: string[];
+  refused?: Array<{ jid: string; reason: string }>;
+  left?: boolean;
+  confirmationRequired?: boolean;
+  confirmationToken?: string;
+  expiresAt?: number;
+  summary?: { action: string; groupId: string; targets: string[]; destructiveReasons: string[] };
+}
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
 const BASE_URL = '/api';
@@ -713,6 +728,82 @@ export const api = {
   async getGroupMetadata(groupId: string, options?: { signal?: AbortSignal }): Promise<{ group: GroupMetadataDto; refreshed: boolean; changedFields: string[] }> {
     const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/metadata`, { cache: 'no-store', signal: options?.signal });
     return handleResponse(res, 'Failed to fetch group metadata', responseContracts.groupMetadata);
+  },
+
+  // #501 slice 2: group creation and management. Destructive calls answer
+  // with a confirmation payload instead of executing; the caller confirms
+  // with the owner and repeats the call carrying the token.
+  async createGroup(subject: string, participants: string[]): Promise<GroupMutationResult> {
+    const res = await fetch(`${BASE_URL}/groups`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subject, participants }),
+    });
+    return handleResponse(res, 'Failed to create group', responseContracts.groupMutation);
+  },
+
+  async updateGroupParticipants(
+    groupId: string,
+    action: 'add' | 'remove' | 'promote' | 'demote',
+    participants: string[],
+    confirmationToken?: string,
+  ): Promise<GroupMutationResult> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/participants`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, participants, ...(confirmationToken ? { confirmationToken } : {}) }),
+    });
+    return handleResponse(res, 'Failed to update group participants', responseContracts.groupMutation);
+  },
+
+  async updateGroupSubject(groupId: string, subject: string): Promise<GroupMutationResult> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/subject`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subject }),
+    });
+    return handleResponse(res, 'Failed to update group subject', responseContracts.groupMutation);
+  },
+
+  async updateGroupDescription(groupId: string, description: string | null): Promise<GroupMutationResult> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/description`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description }),
+    });
+    return handleResponse(res, 'Failed to update group description', responseContracts.groupMutation);
+  },
+
+  async updateGroupPicture(groupId: string, imageBase64: string): Promise<GroupMutationResult> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/picture`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageBase64 }),
+    });
+    return handleResponse(res, 'Failed to update group picture', responseContracts.groupMutation);
+  },
+
+  async updateGroupSettings(groupId: string, patch: GroupSettingsPatchDto): Promise<GroupMutationResult> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    return handleResponse(res, 'Failed to update group settings', responseContracts.groupMutation);
+  },
+
+  async leaveGroup(groupId: string, confirmationToken?: string): Promise<GroupMutationResult> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/leave`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(confirmationToken ? { confirmationToken } : {}),
+    });
+    return handleResponse(res, 'Failed to leave group', responseContracts.groupMutation);
+  },
+
+  async getGroupAudit(groupId: string, limit = 10): Promise<{ audit: GroupAuditDto[] }> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/audit?limit=${limit}`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to fetch group audit', responseContracts.groupAudit);
   },
 
   async sendMessage(chatId: string, text: string, replyToMessageId?: string, clientMutationId?: string): Promise<{ success: boolean; message?: ChatMessage; state: string; intentId: string }> {

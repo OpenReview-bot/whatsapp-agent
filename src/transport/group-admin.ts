@@ -209,3 +209,88 @@ export function diffGroupMetadata(
 export function isGroupAdminRole(role: GroupSelfRole): boolean {
   return role === 'admin' || role === 'superadmin';
 }
+
+// #501 slice 2: participant/settings management shares these validators and
+// result shapes across the socket, the service, REST, MCP, and the cockpit.
+
+export type GroupParticipantAction = 'add' | 'remove' | 'promote' | 'demote';
+
+export const GROUP_PARTICIPANT_ACTIONS: readonly GroupParticipantAction[] = ['add', 'remove', 'promote', 'demote'];
+
+/** WhatsApp group subjects cap at 100 characters; descriptions at 512. */
+export const MAX_GROUP_SUBJECT_CHARS = 100;
+export const MAX_GROUP_DESCRIPTION_CHARS = 512;
+/** One participants call touches at most this many JIDs. */
+export const MAX_PARTICIPANTS_PER_CALL = 50;
+/** Removals above this count are bulk and need owner confirmation. */
+export const BULK_REMOVE_THRESHOLD = 5;
+/** WhatsApp disappearing-message durations: off, 24 hours, 7 days, 90 days. */
+export const GROUP_EPHEMERAL_DURATIONS: readonly number[] = [0, 86400, 604800, 7776000];
+/** Group pictures are small avatars; anything larger is not a picture upload. */
+export const MAX_GROUP_PICTURE_BYTES = 512 * 1024;
+
+const PARTICIPANT_JID = /^[0-9][0-9-]{2,30}(@s\.whatsapp\.net|@lid)$/;
+
+/** A direct participant JID, device suffix stripped; undefined when invalid. */
+export function normalizeParticipantJid(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 64) return undefined;
+  const stripped = stripDevice(value.trim());
+  return PARTICIPANT_JID.test(stripped) ? stripped : undefined;
+}
+
+export function validateGroupSubject(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const subject = value.trim();
+  return subject.length >= 1 && subject.length <= MAX_GROUP_SUBJECT_CHARS ? subject : undefined;
+}
+
+/** A description to set, or null to clear; undefined when invalid. */
+export function validateGroupDescription(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== 'string') return undefined;
+  const description = value.trim();
+  if (description.length === 0) return null;
+  return description.length <= MAX_GROUP_DESCRIPTION_CHARS ? description : undefined;
+}
+
+export function isGroupEphemeralDuration(value: unknown): value is number {
+  return typeof value === 'number' && GROUP_EPHEMERAL_DURATIONS.includes(value);
+}
+
+/** JPEG, PNG, or WebP by magic bytes, within the avatar size bound. */
+export function validateGroupPicture(bytes: Uint8Array): boolean {
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_GROUP_PICTURE_BYTES) return false;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return true;
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return true;
+  if (bytes.byteLength >= 12) {
+    const riff = String.fromCharCode(bytes[0] ?? 0, bytes[1] ?? 0, bytes[2] ?? 0, bytes[3] ?? 0);
+    const webp = String.fromCharCode(bytes[8] ?? 0, bytes[9] ?? 0, bytes[10] ?? 0, bytes[11] ?? 0);
+    if (riff === 'RIFF' && webp === 'WEBP') return true;
+  }
+  return false;
+}
+
+export interface ParticipantTransportResult {
+  jid: string;
+  ok: boolean;
+  status: string;
+}
+
+/**
+ * Baileys reports one status per participant ('200' is success). A requested
+ * JID with no reported status is a failure, never an assumed success.
+ */
+export function normalizeParticipantResults(
+  raw: readonly { jid?: unknown; status?: unknown }[],
+  requested: readonly string[],
+): ParticipantTransportResult[] {
+  const byJid = new Map<string, string>();
+  for (const entry of raw) {
+    if (typeof entry.jid !== 'string' || entry.jid.length === 0) continue;
+    byJid.set(stripDevice(entry.jid), typeof entry.status === 'string' ? entry.status : 'unknown');
+  }
+  return requested.map((jid) => {
+    const status = byJid.get(stripDevice(jid)) ?? 'no_result';
+    return { jid, ok: status === '200', status };
+  });
+}

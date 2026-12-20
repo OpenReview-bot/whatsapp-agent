@@ -57,3 +57,136 @@
   color: var(--fy-readable-muted);
   font-size: 12px;
 }
+/* #501 slice 2: management rows — flat, pill-shaped, no nested cards. */
+.saas-shell .wa-group-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.saas-shell .wa-group-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.saas-shell fieldset.wa-group-action-row {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+.saas-shell .wa-group-action-row input[type='text'],
+.saas-shell .wa-group-action-row input:not([type]) {
+  flex: 1 1 160px;
+  min-height: 28px;
+  padding: 3px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.saas-shell .wa-group-action-row button,
+.saas-shell .wa-group-participants button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.saas-shell .wa-group-action-row button:disabled,
+.saas-shell .wa-group-participants button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.saas-shell .wa-group-toggle.is-on {
+  border-color: var(--accent, var(--border));
+  font-weight: 600;
+}
+.saas-shell .wa-group-ephemeral {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.saas-shell .wa-group-ephemeral select {
+  min-height: 28px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.saas-shell .wa-group-participants {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.saas-shell .wa-group-participants li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.saas-shell .wa-group-leave {
+  color: var(--danger, #b42318);
+}
+.saas-shell .wa-group-audit {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--fy-readable-muted);
+  font-size: 11px;
+}
+.saas-shell .wa-group-audit li {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+/* #501 slice 2: create-group form in the inbox header. */
+.saas-shell .wa-group-create {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0 2px;
+}
+.saas-shell .wa-group-create input,
+.saas-shell .wa-group-create textarea {
+  padding: 6px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.saas-shell .wa-group-create-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.saas-shell .wa-group-create-actions button {
+  min-height: 28px;
+  padding: 3px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}

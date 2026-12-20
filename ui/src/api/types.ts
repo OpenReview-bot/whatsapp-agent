@@ -437,6 +437,40 @@ export interface CallRecord {
   fallbackAt?: number;
 }
 
+/** #501 slice 2: one participant mutation outcome as the cockpit reads it. */
+export interface GroupParticipantOutcomeDto {
+  jid: string;
+  outcome: 'ok' | 'failed' | 'refused';
+  reason?: string;
+  status?: string;
+}
+
+/** #501 slice 2: a destructive group action waiting on owner confirmation. */
+export interface GroupConfirmationDto {
+  confirmationRequired: true;
+  confirmationToken: string;
+  expiresAt: number;
+  summary: { action: string; groupId: string; targets: string[]; destructiveReasons: string[] };
+}
+
+export interface GroupAuditDto {
+  id: number;
+  groupId: string;
+  action: string;
+  outcome: string;
+  targets: string[];
+  detail: string;
+  createdAt: number;
+}
+
+export interface GroupSettingsPatchDto {
+  announce?: boolean;
+  restrict?: boolean;
+  memberAddMode?: boolean;
+  joinApprovalMode?: boolean;
+  ephemeralDuration?: number;
+}
+
 /** #501 slice 1: durable group snapshot as the cockpit reads it (invite code never rides this shape). */
 export interface GroupMetadataDto {
   groupId: string;

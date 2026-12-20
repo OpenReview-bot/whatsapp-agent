@@ -335,6 +335,8 @@ interface FilePlan {
   readonly cleared: { readonly table: string; readonly columns: readonly string[]; readonly rowids: number[] }[];
   /** #501: group_metadata rows whose roster JSON names the contact; scrubbed, not deleted. */
   readonly rosters: { readonly rowid: number; readonly removed: string[]; readonly scrubbed: string }[];
+  /** #501 slice 2: JSON columns naming the contact inside shared rows; scrubbed, not deleted. */
+  readonly jsonScrubs: { readonly table: string; readonly column: string; readonly rowid: number; readonly scrubbed: string }[];
 }
 
 /** Roster entries naming the contact: exact key, or the phone user part of a JID. */
@@ -355,6 +357,40 @@ function rosterRemovals(participantsJson: string, keySet: ReadonlySet<string>, d
     if (keySet.has(jid) || userPart === digits) removed.push(jid);
   }
   return removed;
+}
+
+function jidNamesContact(jid: string, keySet: ReadonlySet<string>, digits: string): boolean {
+  const userPart = jid.split('@')[0]?.split(':')[0];
+  return keySet.has(jid) || userPart === digits;
+}
+
+/** #501 slice 2: a JSON array of JIDs (group_admin_audit.targets_json) minus the contact. */
+function scrubJidArray(json: string, keySet: ReadonlySet<string>, digits: string): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed)) return undefined;
+  const kept = parsed.filter((entry) => typeof entry !== 'string' || !jidNamesContact(entry, keySet, digits));
+  return kept.length === parsed.length ? undefined : JSON.stringify(kept);
+}
+
+/** #501 slice 2: an approval payload's participants array minus the contact. */
+function scrubApprovalPayload(json: string, keySet: ReadonlySet<string>, digits: string): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+  const participants = Reflect.get(parsed, 'participants');
+  if (!Array.isArray(participants)) return undefined;
+  const kept = participants.filter((entry) => typeof entry !== 'string' || !jidNamesContact(entry, keySet, digits));
+  if (kept.length === participants.length) return undefined;
+  return JSON.stringify({ ...parsed, participants: kept });
 }
 
 function scrubRoster(participantsJson: string, keySet: ReadonlySet<string>, digits: string): string {
@@ -386,7 +422,7 @@ function selectRowids(db: Database, table: string, match: Match): number[] {
 function planFile(db: Database, file: DataFileHandle, contact: ContactKeys, keySet: ReadonlySet<string>, keep: readonly string[] = []): FilePlan {
   const names = tableNames(db);
   const present = new Set(names);
-  const plan: FilePlan = { file, unclassified: [], tables: [], notebooks: [], cleared: [], rosters: [] };
+  const plan: FilePlan = { file, unclassified: [], tables: [], notebooks: [], cleared: [], rosters: [], jsonScrubs: [] };
   for (const table of names) {
     const entry = inventoryEntry(table);
     if (!entry) {
@@ -419,6 +455,26 @@ function planFile(db: Database, file: DataFileHandle, contact: ContactKeys, keyS
         const removed = rosterRemovals(row.participants_json, keySet, contact.digits);
         if (removed.length > 0) {
           plan.rosters.push({ rowid: row.rid, removed, scrubbed: scrubRoster(row.participants_json, keySet, contact.digits) });
+        }
+      }
+    }
+    // #501 slice 2: admin-audit targets and approval payloads name contacts
+    // inside JSON; take the contact out, keep the shared rows.
+    const jsonTargets: Array<{ table: string; column: string; scrub: (json: string) => string | undefined }> = [
+      { table: 'group_admin_audit', column: 'targets_json', scrub: (json) => scrubJidArray(json, keySet, contact.digits) },
+      { table: 'group_action_approvals', column: 'payload_json', scrub: (json) => scrubApprovalPayload(json, keySet, contact.digits) },
+    ];
+    for (const target of jsonTargets) {
+      if (table !== target.table || !columnNames(db, table).has(target.column)) continue;
+      const deleted = new Set(plan.tables.filter((planned) => planned.table === table).flatMap((planned) => planned.rowids));
+      const rows = db.query<{ rid: number; payload: string }, []>(
+        `SELECT rowid AS rid, "${target.column}" AS payload FROM "${table}"`,
+      ).all();
+      for (const row of rows) {
+        if (deleted.has(row.rid)) continue;
+        const scrubbed = target.scrub(row.payload);
+        if (scrubbed !== undefined) {
+          plan.jsonScrubs.push({ table, column: target.column, rowid: row.rid, scrubbed });
         }
       }
     }
@@ -695,6 +751,12 @@ function applyPlan(plan: FilePlan, keySet: ReadonlySet<string>, marker: string, 
         const updated = db.query('UPDATE "group_metadata" SET participants_json = ? WHERE rowid = ?')
           .run(scrubbed, rowid);
         if (updated.changes > 0) add(tally.cleared, `${plan.file.name}/group_metadata`, 1);
+      }
+      // #501 slice 2: same for audit targets and approval payloads.
+      for (const { table, column, rowid, scrubbed } of plan.jsonScrubs) {
+        const updated = db.query(`UPDATE "${table}" SET "${column}" = ? WHERE rowid = ?`)
+          .run(scrubbed, rowid);
+        if (updated.changes > 0) add(tally.cleared, `${plan.file.name}/${table}`, 1);
       }
     }).immediate();
   } finally {

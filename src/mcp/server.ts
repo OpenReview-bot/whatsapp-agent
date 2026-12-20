@@ -163,10 +163,26 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   // catalog emission keeps SSE parity.
   const groupTransport: GroupTransportPort | undefined =
     connection.getGroupMetadata && connection.getGroupInviteCode && connection.revokeGroupInvite
+    && connection.selfJids && connection.createGroup && connection.updateGroupParticipants
+    && connection.updateGroupSubject && connection.updateGroupDescription && connection.updateGroupPicture
+    && connection.setGroupAnnouncement && connection.setGroupLocked && connection.setGroupMemberAddMode
+    && connection.setGroupJoinApprovalMode && connection.setGroupEphemeral && connection.leaveGroup
       ? {
           getGroupMetadata: connection.getGroupMetadata.bind(connection),
           getGroupInviteCode: connection.getGroupInviteCode.bind(connection),
           revokeGroupInvite: connection.revokeGroupInvite.bind(connection),
+          selfJids: connection.selfJids.bind(connection),
+          createGroup: connection.createGroup.bind(connection),
+          updateGroupParticipants: connection.updateGroupParticipants.bind(connection),
+          updateGroupSubject: connection.updateGroupSubject.bind(connection),
+          updateGroupDescription: connection.updateGroupDescription.bind(connection),
+          updateGroupPicture: connection.updateGroupPicture.bind(connection),
+          setGroupAnnouncement: connection.setGroupAnnouncement.bind(connection),
+          setGroupLocked: connection.setGroupLocked.bind(connection),
+          setGroupMemberAddMode: connection.setGroupMemberAddMode.bind(connection),
+          setGroupJoinApprovalMode: connection.setGroupJoinApprovalMode.bind(connection),
+          setGroupEphemeral: connection.setGroupEphemeral.bind(connection),
+          leaveGroup: connection.leaveGroup.bind(connection),
         }
       : undefined;
   const groupAdmin = deps.groupAdmin ?? (groupTransport

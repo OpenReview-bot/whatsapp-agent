@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 149 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 157 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
@@ -137,7 +137,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 149 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 157 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -148,6 +148,14 @@ The MCP server exposes 149 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_group_invite_get` | `groupId: string` | Get the current invite link for a WhatsApp group this number participates in (invite code, chat.whatsapp.com link, invite generation). |
 | `whatsapp_group_invite_revoke` | `groupId: string` | Revoke a WhatsApp group's invite link and rotate its code so the previous link stops admitting anyone. Requires this number to be a group admin. |
 | `whatsapp_group_invite_send` | `groupId: string`, `chatId: string`, `message?: string`, `locale?: string` | Send a group's invite link to one direct chat through the send ledger (pacing and dedupe apply). Requires a group admin role and refuses opted-out recipients. |
+| `whatsapp_group_create` | `subject: string`, `participants: string[]` | Create a WhatsApp group with this number as owner. Opted-out contacts and this number itself are excluded and reported in refused. |
+| `whatsapp_group_participants_update` | `groupId: string`, `action: string`, `participants: string[]`, `confirmationToken?: string` | Add, remove, promote, or demote group participants with per-target outcomes (ok / failed with transport status / refused with reason). Removing an admin or more than 5 participants is two-step: the first call returns a single-use confirmationToken; repeat the identical call with it to execute. |
+| `whatsapp_group_update_subject` | `groupId: string`, `subject: string` | Rename a WhatsApp group (1-100 characters), following the group restrict setting. |
+| `whatsapp_group_update_description` | `groupId: string`, `description: string` | Set or clear a WhatsApp group description (max 512 characters; null/empty clears). |
+| `whatsapp_group_update_picture` | `groupId: string`, `imageBase64: string` | Replace a WhatsApp group picture from base64 JPEG/PNG/WebP bytes (max 512 KiB, magic-byte verified). |
+| `whatsapp_group_update_settings` | `groupId: string`, `announce?: boolean`, `restrict?: boolean`, `memberAddMode?: boolean`, `joinApprovalMode?: boolean`, `ephemeralDuration?: number` | Change group settings: announce, restrict, memberAddMode, joinApprovalMode, ephemeralDuration (0/86400/604800/7776000). Admin-only; only changed fields apply. |
+| `whatsapp_group_leave` | `groupId: string`, `confirmationToken?: string` | Leave a WhatsApp group. Two-step destructive: the first call returns a single-use confirmationToken; repeat with it to leave. |
+| `whatsapp_group_audit` | `groupId: string`, `limit?: number` | Read the group-admin audit trail for one group (every mutation attempt with outcome and targets, newest first). |
 | `whatsapp_get_messages` | `chatId: string`, `limit?: number`, `format?: 'structured' \| 'compact'`, `tokenBudget?: number`, `asOf?: number \| string` | Retrieve conversation history with provenance-tagged, sender-resolved message rendering; compact format renders one framed line per message. Edited messages carry `edited`/`editedAt`/`editCount` with the corrected text (compact: `[edited edits=n]`); deleted messages render as tombstones (`deleted`/`deletedAt`, compact: `[deleted]`) with text, transcription, and media affordance withheld. `asOf` (epoch ms or ISO 8601) reads state as of that instant, marked `historical`, without marking the chat read. |
 | `whatsapp_search_chat_memory` | `chatId: string`, `query: string`, `limit?: number`, `format?: 'structured' \| 'compact'`, `tokenBudget?: number` | Search a single WhatsApp chat in raw messages and summarized historical folds, rendered through the same provenance-tagged layer as `whatsapp_get_messages`. |
 | `whatsapp_search_enterprise_memory` | `scopeId: string`, `query: string`, `scope?: string`, `limit?: number` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. |

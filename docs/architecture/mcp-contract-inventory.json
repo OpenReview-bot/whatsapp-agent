@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 148,
-      "toolListJsonBytes": 73817,
+      "count": 156,
+      "toolListJsonBytes": 79544,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -79,10 +79,18 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_audit",
+        "whatsapp_group_create",
         "whatsapp_group_invite_get",
         "whatsapp_group_invite_revoke",
         "whatsapp_group_invite_send",
+        "whatsapp_group_leave",
         "whatsapp_group_metadata",
+        "whatsapp_group_participants_update",
+        "whatsapp_group_update_description",
+        "whatsapp_group_update_picture",
+        "whatsapp_group_update_settings",
+        "whatsapp_group_update_subject",
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
@@ -166,8 +174,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 74,
-      "toolListJsonBytes": 33035,
+      "count": 75,
+      "toolListJsonBytes": 33472,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -206,6 +214,7 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_audit",
         "whatsapp_group_invite_get",
         "whatsapp_group_metadata",
         "whatsapp_list_agent_tools",
@@ -268,8 +277,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 149,
-      "toolListJsonBytes": 74621,
+      "count": 157,
+      "toolListJsonBytes": 80348,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -341,10 +350,18 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_audit",
+        "whatsapp_group_create",
         "whatsapp_group_invite_get",
         "whatsapp_group_invite_revoke",
         "whatsapp_group_invite_send",
+        "whatsapp_group_leave",
         "whatsapp_group_metadata",
+        "whatsapp_group_participants_update",
+        "whatsapp_group_update_description",
+        "whatsapp_group_update_picture",
+        "whatsapp_group_update_settings",
+        "whatsapp_group_update_subject",
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
@@ -430,8 +447,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 149,
-      "toolListJsonBytes": 74621,
+      "count": 157,
+      "toolListJsonBytes": 80348,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -503,10 +520,18 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_audit",
+        "whatsapp_group_create",
         "whatsapp_group_invite_get",
         "whatsapp_group_invite_revoke",
         "whatsapp_group_invite_send",
+        "whatsapp_group_leave",
         "whatsapp_group_metadata",
+        "whatsapp_group_participants_update",
+        "whatsapp_group_update_description",
+        "whatsapp_group_update_picture",
+        "whatsapp_group_update_settings",
+        "whatsapp_group_update_subject",
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
@@ -590,8 +615,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 148,
-      "toolListJsonBytes": 73817,
+      "count": 156,
+      "toolListJsonBytes": 79544,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -662,10 +687,18 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_audit",
+        "whatsapp_group_create",
         "whatsapp_group_invite_get",
         "whatsapp_group_invite_revoke",
         "whatsapp_group_invite_send",
+        "whatsapp_group_leave",
         "whatsapp_group_metadata",
+        "whatsapp_group_participants_update",
+        "whatsapp_group_update_description",
+        "whatsapp_group_update_picture",
+        "whatsapp_group_update_settings",
+        "whatsapp_group_update_subject",
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
@@ -749,8 +782,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 148,
-      "toolListJsonBytes": 73817,
+      "count": 156,
+      "toolListJsonBytes": 79544,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -821,10 +854,18 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_audit",
+        "whatsapp_group_create",
         "whatsapp_group_invite_get",
         "whatsapp_group_invite_revoke",
         "whatsapp_group_invite_send",
+        "whatsapp_group_leave",
         "whatsapp_group_metadata",
+        "whatsapp_group_participants_update",
+        "whatsapp_group_update_description",
+        "whatsapp_group_update_picture",
+        "whatsapp_group_update_settings",
+        "whatsapp_group_update_subject",
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
@@ -2286,6 +2327,13 @@
                   "call.received",
                   "group.metadata_changed",
                   "group.invite_revoked",
+                  "group.created",
+                  "group.participant_added",
+                  "group.participant_removed",
+                  "group.participant_promoted",
+                  "group.participant_demoted",
+                  "group.settings_changed",
+                  "group.left",
                   "deal.at_risk",
                   "deal.risk_resolved",
                   "team.consensus_escalated",
@@ -3988,6 +4036,93 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_group_audit",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_audit",
+        "description": "Read the group-admin audit trail for one group: every create/participant/settings/leave attempt with its outcome and targets, newest first.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "limit": {
+              "type": "number",
+              "description": "Max entries, 1-200 (default 50)"
+            }
+          },
+          "required": [
+            "groupId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_create",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_create",
+        "description": "Create a WhatsApp group with this number as owner. Participants are direct JIDs (or phone numbers); opted-out contacts and this number itself are excluded and reported in refused. Returns the stored group record (invite code omitted), who was added, and who was refused with reasons.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "subject": {
+              "type": "string",
+              "description": "Group subject, 1-100 characters"
+            },
+            "participants": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "1-50 direct JIDs or phone numbers"
+            }
+          },
+          "required": [
+            "subject",
+            "participants"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_group_invite_get",
       "source": {
         "path": "src/mcp/tools/groups.ts",
@@ -4117,6 +4252,47 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_group_leave",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_leave",
+        "description": "Leave a WhatsApp group. Destructive and two-step: the first call returns confirmationRequired with a single-use confirmationToken; repeat with that token to actually leave. The stored record stops claiming participation afterwards.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "confirmationToken": {
+              "type": "string",
+              "description": "Token from a previous confirmationRequired response for this group"
+            }
+          },
+          "required": [
+            "groupId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_group_metadata",
       "source": {
         "path": "src/mcp/tools/groups.ts",
@@ -4155,6 +4331,256 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_participants_update",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_participants_update",
+        "description": "Add, remove, promote, or demote group participants. Requires this number to be a group admin (adds follow the group member-add mode). Every target gets its own outcome: ok, failed with the transport status, or refused with a reason (opted out, already participant, self-protection). Removing an admin or more than 5 participants is destructive: the first call returns confirmationRequired with a single-use confirmationToken; repeat the identical call with that token to execute.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "add",
+                "remove",
+                "promote",
+                "demote"
+              ]
+            },
+            "participants": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "1-50 direct JIDs or phone numbers"
+            },
+            "confirmationToken": {
+              "type": "string",
+              "description": "Token from a previous confirmationRequired response for this exact call"
+            }
+          },
+          "required": [
+            "groupId",
+            "action",
+            "participants"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_update_description",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_update_description",
+        "description": "Set or clear a WhatsApp group description (max 512 characters; empty string or null clears). Follows the group restrict setting like subject edits.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "New description, or null/empty to clear"
+            }
+          },
+          "required": [
+            "groupId",
+            "description"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_update_picture",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_update_picture",
+        "description": "Replace a WhatsApp group picture from base64-encoded JPEG, PNG, or WebP bytes (max 512 KiB, verified by magic bytes). Follows the group restrict setting like subject edits.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "imageBase64": {
+              "type": "string",
+              "description": "Base64 image bytes (JPEG, PNG, or WebP, max 512 KiB)"
+            }
+          },
+          "required": [
+            "groupId",
+            "imageBase64"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_update_settings",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_update_settings",
+        "description": "Change WhatsApp group settings: announce (only admins post), restrict (only admins edit settings), memberAddMode (all members may add), joinApprovalMode, and ephemeralDuration (0, 86400, 604800, or 7776000 seconds). Admin-only; only fields that actually change are applied, and a patch that changes nothing is refused.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "announce": {
+              "type": "boolean"
+            },
+            "restrict": {
+              "type": "boolean"
+            },
+            "memberAddMode": {
+              "type": "boolean"
+            },
+            "joinApprovalMode": {
+              "type": "boolean"
+            },
+            "ephemeralDuration": {
+              "type": "number",
+              "enum": [
+                0,
+                86400,
+                604800,
+                7776000
+              ]
+            }
+          },
+          "required": [
+            "groupId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_update_subject",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_update_subject",
+        "description": "Rename a WhatsApp group (subject 1-100 characters). Follows the group restrict setting: members may rename when settings are unrestricted, otherwise admins only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "subject": {
+              "type": "string",
+              "description": "New subject, 1-100 characters"
+            }
+          },
+          "required": [
+            "groupId",
+            "subject"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -7083,6 +7509,13 @@
                 "call.received",
                 "group.metadata_changed",
                 "group.invite_revoked",
+                "group.created",
+                "group.participant_added",
+                "group.participant_removed",
+                "group.participant_promoted",
+                "group.participant_demoted",
+                "group.settings_changed",
+                "group.left",
                 "deal.at_risk",
                 "deal.risk_resolved",
                 "team.consensus_escalated",
@@ -7702,6 +8135,13 @@
                   "call.received",
                   "group.metadata_changed",
                   "group.invite_revoked",
+                  "group.created",
+                  "group.participant_added",
+                  "group.participant_removed",
+                  "group.participant_promoted",
+                  "group.participant_demoted",
+                  "group.settings_changed",
+                  "group.left",
                   "deal.at_risk",
                   "deal.risk_resolved",
                   "team.consensus_escalated",
@@ -7891,10 +8331,18 @@
       "whatsapp_get_usage_summary",
       "whatsapp_get_webhook_deliveries",
       "whatsapp_get_workspace_stats",
+      "whatsapp_group_audit",
+      "whatsapp_group_create",
       "whatsapp_group_invite_get",
       "whatsapp_group_invite_revoke",
       "whatsapp_group_invite_send",
+      "whatsapp_group_leave",
       "whatsapp_group_metadata",
+      "whatsapp_group_participants_update",
+      "whatsapp_group_update_description",
+      "whatsapp_group_update_picture",
+      "whatsapp_group_update_settings",
+      "whatsapp_group_update_subject",
       "whatsapp_inbound_archive_requeue",
       "whatsapp_inbound_archive_status",
       "whatsapp_inbound_job_requeue",

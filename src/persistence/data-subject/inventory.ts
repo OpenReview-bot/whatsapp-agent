@@ -119,6 +119,18 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
     columns: cols('target_chat_id'),
     via: [{ parent: 'group_metadata', parentKey: 'group_id', columns: ['group_id'] }],
   },
+  // #501 slice 2: admin audit rows ride their group; target JIDs inside
+  // targets_json are scrubbed by the JSON step in data-subject.ts.
+  group_admin_audit: {
+    kind: 'contact',
+    via: [{ parent: 'group_metadata', parentKey: 'group_id', columns: ['group_id'] }],
+  },
+  // #501 slice 2: pending confirmations ride their group and expire in
+  // minutes; participant JIDs inside payload_json are scrubbed the same way.
+  group_action_approvals: {
+    kind: 'contact',
+    via: [{ parent: 'group_metadata', parentKey: 'group_id', columns: ['group_id'] }],
+  },
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
   inbound_job_clock: none('A single monotonic integer; no contact identifiers or messages'),
   webhook_archive_contacts: { kind: 'contact', columns: cols('chat_id') },

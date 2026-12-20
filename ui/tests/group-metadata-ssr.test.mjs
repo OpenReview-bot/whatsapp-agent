@@ -14,6 +14,7 @@ after(async () => { await vite.close(); });
 
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
 const { ChatThread } = await vite.ssrLoadModule('/src/components/ChatThread.tsx');
+const { ChatList } = await vite.ssrLoadModule('/src/components/ChatList.tsx');
 const noop = async () => {};
 const render = (language, chat) => renderToStaticMarkup(React.createElement(
   LocaleProvider, { initial: language },
@@ -35,4 +36,15 @@ await test('a group chat shows the group card in both languages', () => {
 
 await test('a direct chat has no group card', () => {
   assert.doesNotMatch(render('en', { ...group, id: '201000000000@s.whatsapp.net', isGroup: false }), /Group details/);
+});
+
+// #501 slice 2: the inbox header carries the create-group entry point.
+const renderList = (language) => renderToStaticMarkup(React.createElement(
+  LocaleProvider, { initial: language },
+  React.createElement(ChatList, { chats: [], pendingDraftChatIds: [], onSelectChat: () => {} }),
+));
+
+await test('the chat list offers group creation in both languages', () => {
+  assert.match(renderList('en'), /New group/);
+  assert.match(renderList('ar'), /مجموعة جديدة/);
 });

@@ -1,7 +1,9 @@
 import { GroupAdminError, type GroupAdminService } from '../../agent/group-admin-service';
+import { GROUP_PARTICIPANT_ACTIONS, type GroupParticipantAction } from '../../transport/group-admin';
 import {
   canonicalizeChatId,
   optionalBoolean,
+  optionalNumber,
   optionalString,
   requireService,
   requiredString,
@@ -22,6 +24,56 @@ function groupIdArg(args: Record<string, unknown>): string {
     throw new Error('groupId must be a WhatsApp group id ending in @g.us');
   }
   return groupId;
+}
+
+// #501 slice 2: participant/settings tools. Destructive calls (leave,
+// removing an admin, bulk removal) are two-step: the first call returns a
+// confirmation token bound to the exact payload; the call that carries it
+// executes. Tokens expire in 10 minutes and work once.
+function participantsArg(args: Record<string, unknown>): string[] {
+  const raw = args.participants;
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 50) {
+    throw new Error('participants must be an array of 1-50 JIDs');
+  }
+  return raw.map((entry, index) => {
+    if (typeof entry !== 'string' || entry.trim().length === 0 || entry.length > 64) {
+      throw new Error(`participants[${index}] must be a JID string`);
+    }
+    return entry.trim();
+  });
+}
+
+function actionArg(args: Record<string, unknown>): GroupParticipantAction {
+  const action = requiredString(args.action, 'action');
+  const found = GROUP_PARTICIPANT_ACTIONS.find((candidate) => candidate === action);
+  if (!found) throw new Error('action must be add, remove, promote, or demote');
+  return found;
+}
+
+function confirmationArg(args: Record<string, unknown>): string | undefined {
+  const token = optionalString(args.confirmationToken, 'confirmationToken');
+  if (token !== undefined && (token.length === 0 || token.length > 128)) {
+    throw new Error('confirmationToken must be 1-128 characters');
+  }
+  return token;
+}
+
+async function canonicalParticipants(
+  ctx: Parameters<NonNullable<McpToolDefinition['handler']>>[1],
+  participants: string[],
+): Promise<string[]> {
+  const canonical: string[] = [];
+  for (const participant of participants) {
+    // Full JIDs are already canonical; bare phone numbers resolve through the transport.
+    const isFullJid = participant.endsWith('@s.whatsapp.net') || participant.endsWith('@lid');
+    canonical.push(isFullJid ? participant : await canonicalizeChatId(ctx, participant));
+  }
+  return canonical;
+}
+
+function publicRecord(record: { inviteCode?: string }): Record<string, unknown> {
+  const { inviteCode: _inviteCode, ...rest } = record;
+  return rest;
 }
 
 export const groupTools: McpToolDefinition[] = [
@@ -115,6 +167,179 @@ export const groupTools: McpToolDefinition[] = [
         if (error instanceof GroupAdminError) throw new Error(`${error.code}: ${error.message}`, { cause: error });
         throw error;
       }
+    },
+  },
+  {
+    name: 'whatsapp_group_create',
+    description: 'Create a WhatsApp group with this number as owner. Participants are direct JIDs (or phone numbers); opted-out contacts and this number itself are excluded and reported in refused. Returns the stored group record (invite code omitted), who was added, and who was refused with reasons.',
+    annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        subject: { type: 'string', description: 'Group subject, 1-100 characters' },
+        participants: { type: 'array', items: { type: 'string' }, description: '1-50 direct JIDs or phone numbers' },
+      },
+      required: ['subject', 'participants'],
+    },
+    handler: async (args, ctx) => {
+      const service = groupAdmin(ctx);
+      const participants = await canonicalParticipants(ctx, participantsArg(args));
+      const result = await service.createGroup(
+        { subject: requiredString(args.subject, 'subject'), participants },
+        'mcp',
+      );
+      return { group: publicRecord(result.group), added: result.added, refused: result.refused };
+    },
+  },
+  {
+    name: 'whatsapp_group_participants_update',
+    description: 'Add, remove, promote, or demote group participants. Requires this number to be a group admin (adds follow the group member-add mode). Every target gets its own outcome: ok, failed with the transport status, or refused with a reason (opted out, already participant, self-protection). Removing an admin or more than 5 participants is destructive: the first call returns confirmationRequired with a single-use confirmationToken; repeat the identical call with that token to execute.',
+    annotations: { destructiveHint: true, idempotentHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'Group id ending in @g.us' },
+        action: { type: 'string', enum: ['add', 'remove', 'promote', 'demote'] },
+        participants: { type: 'array', items: { type: 'string' }, description: '1-50 direct JIDs or phone numbers' },
+        confirmationToken: { type: 'string', description: 'Token from a previous confirmationRequired response for this exact call' },
+      },
+      required: ['groupId', 'action', 'participants'],
+    },
+    handler: async (args, ctx) => {
+      const service = groupAdmin(ctx);
+      const participants = await canonicalParticipants(ctx, participantsArg(args));
+      const token = confirmationArg(args);
+      const result = await service.updateParticipants(groupIdArg(args), actionArg(args), participants, {
+        source: 'mcp',
+        ...(token !== undefined ? { confirmationToken: token } : {}),
+      });
+      if ('confirmationRequired' in result) return result;
+      return { results: result.results, group: publicRecord(result.record), refreshed: result.refreshed };
+    },
+  },
+  {
+    name: 'whatsapp_group_update_subject',
+    description: 'Rename a WhatsApp group (subject 1-100 characters). Follows the group restrict setting: members may rename when settings are unrestricted, otherwise admins only.',
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'Group id ending in @g.us' },
+        subject: { type: 'string', description: 'New subject, 1-100 characters' },
+      },
+      required: ['groupId', 'subject'],
+    },
+    handler: async (args, ctx) => {
+      const service = groupAdmin(ctx);
+      const result = await service.updateSubject(groupIdArg(args), requiredString(args.subject, 'subject'), 'mcp');
+      return { group: publicRecord(result.record), refreshed: result.refreshed, changedFields: result.changedFields };
+    },
+  },
+  {
+    name: 'whatsapp_group_update_description',
+    description: 'Set or clear a WhatsApp group description (max 512 characters; empty string or null clears). Follows the group restrict setting like subject edits.',
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'Group id ending in @g.us' },
+        description: { type: ['string', 'null'], description: 'New description, or null/empty to clear' },
+      },
+      required: ['groupId', 'description'],
+    },
+    handler: async (args, ctx) => {
+      const service = groupAdmin(ctx);
+      const raw = args.description;
+      if (raw !== null && typeof raw !== 'string') throw new Error('description must be a string or null');
+      const result = await service.updateDescription(groupIdArg(args), raw, 'mcp');
+      return { group: publicRecord(result.record), refreshed: result.refreshed, changedFields: result.changedFields };
+    },
+  },
+  {
+    name: 'whatsapp_group_update_picture',
+    description: 'Replace a WhatsApp group picture from base64-encoded JPEG, PNG, or WebP bytes (max 512 KiB, verified by magic bytes). Follows the group restrict setting like subject edits.',
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'Group id ending in @g.us' },
+        imageBase64: { type: 'string', description: 'Base64 image bytes (JPEG, PNG, or WebP, max 512 KiB)' },
+      },
+      required: ['groupId', 'imageBase64'],
+    },
+    handler: async (args, ctx) => {
+      const service = groupAdmin(ctx);
+      const result = await service.updatePicture(groupIdArg(args), requiredString(args.imageBase64, 'imageBase64'), 'mcp');
+      return { group: publicRecord(result.record), refreshed: result.refreshed, changedFields: result.changedFields };
+    },
+  },
+  {
+    name: 'whatsapp_group_update_settings',
+    description: 'Change WhatsApp group settings: announce (only admins post), restrict (only admins edit settings), memberAddMode (all members may add), joinApprovalMode, and ephemeralDuration (0, 86400, 604800, or 7776000 seconds). Admin-only; only fields that actually change are applied, and a patch that changes nothing is refused.',
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'Group id ending in @g.us' },
+        announce: { type: 'boolean' },
+        restrict: { type: 'boolean' },
+        memberAddMode: { type: 'boolean' },
+        joinApprovalMode: { type: 'boolean' },
+        ephemeralDuration: { type: 'number', enum: [0, 86400, 604800, 7776000] },
+      },
+      required: ['groupId'],
+    },
+    handler: async (args, ctx) => {
+      const service = groupAdmin(ctx);
+      const result = await service.updateSettings(groupIdArg(args), {
+        ...(optionalBoolean(args.announce, 'announce') !== undefined ? { announce: optionalBoolean(args.announce, 'announce') } : {}),
+        ...(optionalBoolean(args.restrict, 'restrict') !== undefined ? { restrict: optionalBoolean(args.restrict, 'restrict') } : {}),
+        ...(optionalBoolean(args.memberAddMode, 'memberAddMode') !== undefined ? { memberAddMode: optionalBoolean(args.memberAddMode, 'memberAddMode') } : {}),
+        ...(optionalBoolean(args.joinApprovalMode, 'joinApprovalMode') !== undefined ? { joinApprovalMode: optionalBoolean(args.joinApprovalMode, 'joinApprovalMode') } : {}),
+        ...(optionalNumber(args.ephemeralDuration, 'ephemeralDuration') !== undefined ? { ephemeralDuration: optionalNumber(args.ephemeralDuration, 'ephemeralDuration') } : {}),
+      }, 'mcp');
+      return { group: publicRecord(result.record), refreshed: result.refreshed, changedFields: result.changedFields };
+    },
+  },
+  {
+    name: 'whatsapp_group_leave',
+    description: 'Leave a WhatsApp group. Destructive and two-step: the first call returns confirmationRequired with a single-use confirmationToken; repeat with that token to actually leave. The stored record stops claiming participation afterwards.',
+    annotations: { destructiveHint: true, idempotentHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'Group id ending in @g.us' },
+        confirmationToken: { type: 'string', description: 'Token from a previous confirmationRequired response for this group' },
+      },
+      required: ['groupId'],
+    },
+    handler: async (args, ctx) => {
+      const service = groupAdmin(ctx);
+      const token = confirmationArg(args);
+      const result = await service.leaveGroup(groupIdArg(args), {
+        source: 'mcp',
+        ...(token !== undefined ? { confirmationToken: token } : {}),
+      });
+      if ('confirmationRequired' in result) return result;
+      return { left: true, group: publicRecord(result.record) };
+    },
+  },
+  {
+    name: 'whatsapp_group_audit',
+    description: 'Read the group-admin audit trail for one group: every create/participant/settings/leave attempt with its outcome and targets, newest first.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'Group id ending in @g.us' },
+        limit: { type: 'number', description: 'Max entries, 1-200 (default 50)' },
+      },
+      required: ['groupId'],
+    },
+    handler: async (args, ctx) => {
+      const service = groupAdmin(ctx);
+      return { audit: service.listAudit(groupIdArg(args), optionalNumber(args.limit, 'limit') ?? 50) };
     },
   },
 ];

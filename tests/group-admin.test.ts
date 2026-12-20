@@ -125,6 +125,21 @@ class FakeGroupTransport implements GroupTransportPort {
     this.code = CODE_B;
     return this.code;
   }
+
+  // Slice 2 port surface: slice 1 tests never drive these; they fail loudly
+  // if a slice 1 path ever reaches for them.
+  selfJids(): string[] { return [SELF]; }
+  async createGroup(): Promise<GroupMetadataSnapshot> { throw new Error('not used in slice 1 tests'); }
+  async updateGroupParticipants(): Promise<Array<{ jid: string; status: string }>> { throw new Error('not used in slice 1 tests'); }
+  async updateGroupSubject(): Promise<void> { throw new Error('not used in slice 1 tests'); }
+  async updateGroupDescription(): Promise<void> { throw new Error('not used in slice 1 tests'); }
+  async updateGroupPicture(): Promise<void> { throw new Error('not used in slice 1 tests'); }
+  async setGroupAnnouncement(): Promise<void> { throw new Error('not used in slice 1 tests'); }
+  async setGroupLocked(): Promise<void> { throw new Error('not used in slice 1 tests'); }
+  async setGroupMemberAddMode(): Promise<void> { throw new Error('not used in slice 1 tests'); }
+  async setGroupJoinApprovalMode(): Promise<void> { throw new Error('not used in slice 1 tests'); }
+  async setGroupEphemeral(): Promise<void> { throw new Error('not used in slice 1 tests'); }
+  async leaveGroup(): Promise<void> { throw new Error('not used in slice 1 tests'); }
 }
 
 function makeService(transport: FakeGroupTransport, options: { optedOut?: boolean; memoryStore?: MemoryStore } = {}) {

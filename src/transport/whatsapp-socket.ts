@@ -165,6 +165,21 @@ export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpd
   groupMetadata?: (jid: string) => Promise<unknown>;
   groupInviteCode?: (jid: string) => Promise<string | undefined>;
   groupRevokeInvite?: (jid: string) => Promise<string | undefined>;
+  /** #501 slice 2: participant/settings management, same optional-port rule. */
+  groupCreate?: (subject: string, participants: string[]) => Promise<unknown>;
+  groupParticipantsUpdate?: (
+    jid: string,
+    participants: string[],
+    action: 'add' | 'remove' | 'promote' | 'demote',
+  ) => Promise<Array<{ jid?: string; status?: string }>>;
+  groupUpdateSubject?: (jid: string, subject: string) => Promise<void>;
+  groupUpdateDescription?: (jid: string, description?: string) => Promise<void>;
+  updateProfilePicture?: (jid: string, content: Buffer) => Promise<void>;
+  groupSettingUpdate?: (jid: string, setting: 'announcement' | 'not_announcement' | 'locked' | 'unlocked') => Promise<void>;
+  groupMemberAddMode?: (jid: string, mode: 'admin_add' | 'all_member_add') => Promise<void>;
+  groupJoinApprovalMode?: (jid: string, mode: 'on' | 'off') => Promise<void>;
+  groupToggleEphemeral?: (jid: string, ephemeralExpiration: number) => Promise<void>;
+  groupLeave?: (jid: string) => Promise<void>;
   ev: Pick<WASocket['ev'], 'on' | 'removeAllListeners'>;
   authState: { creds: Pick<AuthenticationState['creds'], 'registered'> };
   user?: Pick<NonNullable<WASocket['user']>, 'id' | 'lid' | 'name'>;
@@ -1583,6 +1598,11 @@ export class WhatsAppSocketClient {
   }
 
   /** #501: the account's own identities (phone + LID), device-stripped. */
+  /** #501 slice 2: the group-admin port's self-identity view. */
+  selfJids(): string[] {
+    return this.getSelfJids();
+  }
+
   getSelfJids(): string[] {
     const user = this.sock?.user;
     const jids: string[] = [];
@@ -1636,6 +1656,145 @@ export class WhatsAppSocketClient {
     const code = await socketAtEntry.groupRevokeInvite(targetJid);
     this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
     return code;
+  }
+
+  /** #501 slice 2: create a group; the returned metadata names the new group. */
+  async createGroup(subject: string, participants: string[]): Promise<GroupMetadataSnapshot> {
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupCreate) {
+      throw new Error('Group creation is not supported by this socket');
+    }
+    const raw = await socketAtEntry.groupCreate(subject, participants);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+    return normalizeGroupMetadata(raw, this.getSelfJids(), Date.now());
+  }
+
+  /** #501 slice 2: one participant mutation; Baileys answers per participant. */
+  async updateGroupParticipants(
+    groupId: string,
+    participants: string[],
+    action: 'add' | 'remove' | 'promote' | 'demote',
+  ): Promise<Array<{ jid: string; status: string }>> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupParticipantsUpdate) {
+      throw new Error('Group participant updates are not supported by this socket');
+    }
+    const targetJid = this.transportJids.get(validGroupId) || validGroupId;
+    const raw = await socketAtEntry.groupParticipantsUpdate(targetJid, participants, action);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+    return raw.map((entry) => ({
+      jid: typeof entry.jid === 'string' ? entry.jid : '',
+      status: typeof entry.status === 'string' ? entry.status : 'unknown',
+    }));
+  }
+
+  /** #501 slice 2: rename the group. */
+  async updateGroupSubject(groupId: string, subject: string): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupUpdateSubject) {
+      throw new Error('Group subject updates are not supported by this socket');
+    }
+    await socketAtEntry.groupUpdateSubject(this.transportJids.get(validGroupId) || validGroupId, subject);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: set or clear (undefined) the group description. */
+  async updateGroupDescription(groupId: string, description?: string): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupUpdateDescription) {
+      throw new Error('Group description updates are not supported by this socket');
+    }
+    await socketAtEntry.groupUpdateDescription(this.transportJids.get(validGroupId) || validGroupId, description);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: replace the group picture (Baileys profile-picture upload). */
+  async updateGroupPicture(groupId: string, image: Uint8Array): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.updateProfilePicture) {
+      throw new Error('Group picture updates are not supported by this socket');
+    }
+    await socketAtEntry.updateProfilePicture(this.transportJids.get(validGroupId) || validGroupId, Buffer.from(image));
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: announcement mode — only admins may post. */
+  async setGroupAnnouncement(groupId: string, announce: boolean): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupSettingUpdate) {
+      throw new Error('Group setting updates are not supported by this socket');
+    }
+    await socketAtEntry.groupSettingUpdate(
+      this.transportJids.get(validGroupId) || validGroupId,
+      announce ? 'announcement' : 'not_announcement',
+    );
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: locked mode — only admins may change group settings. */
+  async setGroupLocked(groupId: string, locked: boolean): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupSettingUpdate) {
+      throw new Error('Group setting updates are not supported by this socket');
+    }
+    await socketAtEntry.groupSettingUpdate(
+      this.transportJids.get(validGroupId) || validGroupId,
+      locked ? 'locked' : 'unlocked',
+    );
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: who may add participants. */
+  async setGroupMemberAddMode(groupId: string, allMembers: boolean): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupMemberAddMode) {
+      throw new Error('Group member-add mode is not supported by this socket');
+    }
+    await socketAtEntry.groupMemberAddMode(
+      this.transportJids.get(validGroupId) || validGroupId,
+      allMembers ? 'all_member_add' : 'admin_add',
+    );
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: join-approval mode for invite-link requests. */
+  async setGroupJoinApprovalMode(groupId: string, on: boolean): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupJoinApprovalMode) {
+      throw new Error('Group join-approval mode is not supported by this socket');
+    }
+    await socketAtEntry.groupJoinApprovalMode(this.transportJids.get(validGroupId) || validGroupId, on ? 'on' : 'off');
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: disappearing-message duration in seconds (0 disables). */
+  async setGroupEphemeral(groupId: string, seconds: number): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupToggleEphemeral) {
+      throw new Error('Group ephemeral settings are not supported by this socket');
+    }
+    await socketAtEntry.groupToggleEphemeral(this.transportJids.get(validGroupId) || validGroupId, seconds);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 2: leave the group; irreversible from this number. */
+  async leaveGroup(groupId: string): Promise<void> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupLeave) {
+      throw new Error('Leaving groups is not supported by this socket');
+    }
+    await socketAtEntry.groupLeave(this.transportJids.get(validGroupId) || validGroupId);
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
   }
 
   async markRead(chatId: string, messageId: string): Promise<boolean> {

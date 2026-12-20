@@ -24,7 +24,7 @@ import type { McpClientManager } from './client-manager';
 import { isRecord } from './records';
 
 export type McpToolTransport = Pick<WhatsAppSocketClient, 'getState' | 'sendMessage' | 'sendReaction'>
-  & Partial<Pick<WhatsAppSocketClient, 'canonicalizeJid' | 'start' | 'disconnect' | 'sendSticker' | 'sendVoiceNote' | 'getGroupMetadata' | 'getGroupInviteCode' | 'revokeGroupInvite'>>;
+  & Partial<Pick<WhatsAppSocketClient, 'canonicalizeJid' | 'start' | 'disconnect' | 'sendSticker' | 'sendVoiceNote' | 'getGroupMetadata' | 'getGroupInviteCode' | 'revokeGroupInvite' | 'selfJids' | 'createGroup' | 'updateGroupParticipants' | 'updateGroupSubject' | 'updateGroupDescription' | 'updateGroupPicture' | 'setGroupAnnouncement' | 'setGroupLocked' | 'setGroupMemberAddMode' | 'setGroupJoinApprovalMode' | 'setGroupEphemeral' | 'leaveGroup'>>;
 
 /** #246: what tools see of the transport. Sends go through ctx.getDelivery() and the send ledger. */
 export type McpToolConnection = Pick<WhatsAppSocketClient, 'getState'>

@@ -472,6 +472,37 @@ export const responseContracts = {
     }),
     refreshed: boolean, changedFields: strings,
   }),
+  // #501 slice 2: mutation responses share the group shape; destructive calls
+  // may instead carry a confirmation token (all fields optional covers both).
+  groupMutation: fields({
+    group: optional(fields({
+      groupId: string, subject: string, description: optionalString, ownerJid: optionalString,
+      announce: boolean, restrict: boolean, memberAddMode: boolean, joinApprovalMode: boolean,
+      ephemeralDuration: optionalNumber, participantCount: number,
+      participants: array(fields({ jid: string, role: oneOf('superadmin', 'admin', 'member') })),
+      selfRole: oneOf('superadmin', 'admin', 'member', 'not_participant'),
+      inviteGeneration: number, inviteUpdatedAt: optionalNumber, fetchedAt: number, updatedAt: number,
+    })),
+    refreshed: optional(boolean), changedFields: optional(strings),
+    results: optional(array(fields({
+      jid: string, outcome: oneOf('ok', 'failed', 'refused'), reason: optionalString, status: optionalString,
+    }))),
+    added: optional(strings),
+    refused: optional(array(fields({ jid: string, reason: string }))),
+    left: optional(boolean),
+    confirmationRequired: optional(boolean),
+    confirmationToken: optionalString,
+    expiresAt: optionalNumber,
+    summary: optional(fields({
+      action: string, groupId: string, targets: strings, destructiveReasons: strings,
+    })),
+  }),
+  groupAudit: fields({
+    audit: array(fields({
+      id: number, groupId: string, action: string, outcome: string,
+      targets: strings, detail: string, createdAt: number,
+    })),
+  }),
   calls: fields({
     calls: array(fields({
       callId: string, chatId: string, callerJid: string, direction: oneOf('inbound'),

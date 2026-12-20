@@ -171,9 +171,158 @@ function recordToSnapshot(record: GroupRecord): GroupMetadataSnapshot {
   };
 }
 
+// #501 slice 2: every participant/settings mutation is audited, and
+// destructive actions wait on a short-lived owner confirmation. Approvals
+// store only the token hash plus the payload digest the token was minted
+// for, so a leaked database row cannot confirm anything.
+const TABLE_SQL_V2 = `
+  CREATE TABLE IF NOT EXISTS group_admin_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    targets_json TEXT NOT NULL DEFAULT '[]',
+    detail TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_group_admin_audit_group ON group_admin_audit(group_id, id DESC);
+  CREATE TABLE IF NOT EXISTS group_action_approvals (
+    token_hash TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    consumed_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_group_action_approvals_group ON group_action_approvals(group_id, expires_at);
+`;
+
+export type GroupAdminAction =
+  | 'create' | 'participants_add' | 'participants_remove' | 'participants_promote' | 'participants_demote'
+  | 'subject' | 'description' | 'picture' | 'settings' | 'leave';
+
+export interface GroupAdminAudit {
+  id: number;
+  groupId: string;
+  action: GroupAdminAction;
+  outcome: string;
+  targets: string[];
+  detail: string;
+  createdAt: number;
+}
+
+const ADMIN_ACTIONS: readonly GroupAdminAction[] = [
+  'create', 'participants_add', 'participants_remove', 'participants_promote', 'participants_demote',
+  'subject', 'description', 'picture', 'settings', 'leave',
+];
+
+function decodeTargets(json: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter((entry): entry is string => typeof entry === 'string');
+}
+
 export class GroupStore {
   constructor(private readonly db: Database) {
-    runMigrations(db, 'groups.admin', [{ version: 1, name: 'baseline', up: () => { db.exec(TABLE_SQL); } }]);
+    runMigrations(db, 'groups.admin', [
+      { version: 1, name: 'baseline', up: () => { db.exec(TABLE_SQL); } },
+      { version: 2, name: 'admin-actions', up: () => { db.exec(TABLE_SQL_V2); } },
+    ]);
+  }
+
+  /** Slice 2: one audit row per mutation attempt, whatever its outcome. */
+  recordAdminAudit(input: {
+    groupId: string;
+    action: GroupAdminAction;
+    outcome: string;
+    targets?: readonly string[];
+    detail?: string;
+    createdAt: number;
+  }): void {
+    this.db.prepare(`
+      INSERT INTO group_admin_audit (group_id, action, outcome, targets_json, detail, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      input.groupId, input.action, input.outcome.slice(0, 120),
+      JSON.stringify((input.targets ?? []).slice(0, 64)), (input.detail ?? '').slice(0, 240), input.createdAt,
+    );
+    this.db.prepare(`
+      DELETE FROM group_admin_audit WHERE group_id = ? AND id NOT IN (
+        SELECT id FROM group_admin_audit WHERE group_id = ? ORDER BY id DESC LIMIT ?
+      )
+    `).run(input.groupId, input.groupId, AUDIT_KEEP);
+  }
+
+  listAdminAudit(groupId: string, limit = 50): GroupAdminAudit[] {
+    const bounded = Math.min(200, Math.max(1, Math.trunc(limit)));
+    const rows = this.db.prepare(
+      'SELECT * FROM group_admin_audit WHERE group_id = ? ORDER BY id DESC LIMIT ?',
+    ).all(groupId, bounded);
+    return rows.map((row) => {
+      const record = readSqliteRow(row);
+      return {
+        id: readSqliteNumber(record, 'id'),
+        groupId: readSqliteText(record, 'group_id'),
+        action: readChoice(record.action, ADMIN_ACTIONS, 'group admin action'),
+        outcome: readSqliteText(record, 'outcome'),
+        targets: decodeTargets(readSqliteText(record, 'targets_json')),
+        detail: readSqliteText(record, 'detail'),
+        createdAt: readSqliteNumber(record, 'created_at'),
+      };
+    });
+  }
+
+  /** Mints one pending confirmation; expired and consumed rows are pruned first. */
+  createApproval(input: {
+    tokenHash: string;
+    groupId: string;
+    action: string;
+    payloadDigest: string;
+    payloadJson: string;
+    createdAt: number;
+    expiresAt: number;
+  }): void {
+    sqliteTransaction(this.db, 'immediate', () => {
+      this.db.prepare(
+        'DELETE FROM group_action_approvals WHERE expires_at <= ? OR consumed_at IS NOT NULL',
+      ).run(input.createdAt);
+      this.db.prepare(`
+        INSERT INTO group_action_approvals (token_hash, group_id, action, payload_digest, payload_json, created_at, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(input.tokenHash, input.groupId, input.action, input.payloadDigest, input.payloadJson.slice(0, 4096), input.createdAt, input.expiresAt);
+    });
+  }
+
+  /**
+   * Consumes a confirmation exactly once: the hash, group, action, and
+   * payload digest must all match the minting request, inside its expiry.
+   */
+  consumeApproval(tokenHash: string, groupId: string, action: string, payloadDigest: string, now: number): boolean {
+    this.db.prepare(
+      'DELETE FROM group_action_approvals WHERE expires_at <= ? OR consumed_at IS NOT NULL',
+    ).run(now);
+    const updated = this.db.prepare(`
+      UPDATE group_action_approvals SET consumed_at = ?
+      WHERE token_hash = ? AND group_id = ? AND action = ? AND payload_digest = ?
+        AND consumed_at IS NULL AND expires_at > ?
+    `).run(now, tokenHash, groupId, action, payloadDigest, now);
+    return updated.changes === 1;
+  }
+
+  /** After leaving, the durable record stops claiming participation. */
+  markLeft(groupId: string, now: number): GroupRecord {
+    const updated = this.db.prepare(`
+      UPDATE group_metadata SET self_role = 'not_participant', updated_at = ? WHERE group_id = ?
+    `).run(now, groupId);
+    if (updated.changes === 0) throw new Error(`Group record vanished: ${groupId}`);
+    return this.require(groupId);
   }
 
   /**
