@@ -33,6 +33,7 @@ whose denial is exercised by a test.
 | postgres-store | store | partial | high | blocked |
 | send-ledger | queue | proven | medium | ready |
 | inbound-jobs | queue | partial | medium | blocked |
+| media-store | store | partial | medium | blocked |
 | broadcast | store | partial | medium | blocked |
 | enterprise-memory | store | proven | medium | ready |
 | identity-directory | store | proven | low | ready |
@@ -98,6 +99,13 @@ whose denial is exercised by a test.
 - Owner: `src/domain/inbound-job-ledger.ts`
 - Scope key today: Jobs keyed by chat JID; the receiving account is implied by the single transport.
 - Migration risk: medium — Job rows need the receiving account stamped at ingest so workers never process another account's inbound work.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### media-store
+
+- Owner: `src/media/media-store.ts`
+- Scope key today: Allowlisted roots are the single process data directory outbox (`<dataDir>/media-outbox`) plus owner-configured `WHATSAPP_MEDIA_ROOTS`; media refs are root-relative names with no account component.
+- Migration risk: medium — Multiplexing needs per-account media roots and outbox namespacing so one account cannot reference or overwrite another account's media refs; admission already canonicalizes refs and hash-proves bytes before dispatch.
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ### broadcast

@@ -110,6 +110,16 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     negativeTest: null,
   },
   {
+    id: 'media-store',
+    category: 'store',
+    ownerPaths: ['src/media/media-store.ts'],
+    scopeKey: 'Allowlisted roots are the single process data directory outbox (<dataDir>/media-outbox) plus owner-configured WHATSAPP_MEDIA_ROOTS; media refs are root-relative names with no account component.',
+    migrationRisk: 'medium',
+    migrationNote: 'Multiplexing needs per-account media roots and outbox namespacing so one account cannot reference or overwrite another account\'s media refs; admission already canonicalizes refs and hash-proves bytes before dispatch.',
+    proof: 'partial',
+    negativeTest: null,
+  },
+  {
     id: 'broadcast',
     category: 'store',
     ownerPaths: ['src/domain/broadcast-store.ts', 'src/domain/broadcast-types.ts'],
