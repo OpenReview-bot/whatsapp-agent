@@ -376,7 +376,9 @@ describe('OpenAiCompatibleTtsProvider (#258 slice 7)', () => {
     await rejects(oversized.provider.synthesizeVoice('مرحبا'), /exceeded/);
   });
 
-  it('transcodes WAV to real Ogg Opus through the ffmpeg pipeline', async () => {
+  // Real-binary integration: canonical CI installs ffmpeg (ci.yml/lint-gate.yml), but the
+  // Sonar macOS job does not — skip there like the cwebp sticker test. Production stays fail-closed.
+  it.skipIf(!Bun.which('ffmpeg'))('transcodes WAV to real Ogg Opus through the ffmpeg pipeline', async () => {
     const provider = new OpenAiCompatibleTtsProvider(
       resolveOpenAiTtsConfig({ ...baseEnv, OPENAI_COMPATIBLE_TTS_FORMAT: 'wav' }),
       {
