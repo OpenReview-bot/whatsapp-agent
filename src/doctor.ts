@@ -50,6 +50,12 @@ export interface DoctorProbes {
     episodeAgeMs: number;
     recycleAttemptsInWindow: number;
   } | undefined;
+  /** #453: durable CRM webhook alert counts; undefined when storage is unavailable. */
+  webhookAlerts?: () => {
+    active: number;
+    acknowledged: number;
+    oldestActiveAgeMs?: number;
+  } | undefined;
   /** #494: tunnels to the WhatsApp endpoint through the configured egress proxy; only consulted in baileys mode with a valid proxy config. */
   egressProxyProbe?: (config: EgressProxyConfig) => Promise<EgressProxyProbeResult>;
   /** #417: synced Meta template lifecycle summary; undefined when storage is unavailable. */
@@ -77,6 +83,24 @@ export function verifyBaileysPatch(validatorSource: string): boolean {
   const lidRemoved = /\/\*\s*lidDbMigrated removed\s*\*\//.test(validatorSource);
   const lidStillPresent = /lidDbMigrated:\s*false/.test(validatorSource);
   return passivePatched && lidRemoved && !lidStillPresent;
+}
+
+/**
+ * FL-057: the offline queue must drain fully. Since Baileys 7.2.x upstream
+ * loops OFFLINE_BATCH_SIZE batches until the CB:ib,,offline end marker, so
+ * the runtime check verifies that loop (or the legacy dynamic-count patch
+ * on a downgraded tree) instead of a rewritten count. Keep these markers
+ * in sync with the drain guard in patch-baileys.mjs.
+ */
+export function verifyOfflineDrain(socketSource: string): boolean {
+  const upstreamLoop =
+    /requestOfflineBatch/.test(socketSource) &&
+    /noteOfflineStanza\(frame\)/.test(socketSource) &&
+    /offlineCatchUpActive/.test(socketSource) &&
+    /CB:ib,,offline_preview/.test(socketSource) &&
+    /CB:ib,,offline'/.test(socketSource);
+  const legacyDynamicCount = /offline_batch.*offline_preview/.test(socketSource);
+  return upstreamLoop || legacyDynamicCount;
 }
 
 export interface DoctorReport {
@@ -343,6 +367,26 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         }
       } catch (err) {
         add({ id: 'transport-mute', section: 'live', level: 'warn', label: 'Transport health could not be read', detail: printable(err instanceof Error ? err.message : String(err)) });
+      }
+    }
+
+    // #453: a tripped webhook circuit-breaker or dead-letter backlog is
+    // operator-actionable but never an app outage — warn, don't fail.
+    if (probes.webhookAlerts) {
+      try {
+        const alerts = probes.webhookAlerts();
+        if (alerts) {
+          if (alerts.active > 0) {
+            const minutes = Math.round((alerts.oldestActiveAgeMs ?? 0) / 60_000);
+            add({ id: 'crm-webhook-alerts', section: 'live', level: 'warn', label: `${alerts.active} CRM webhook alert(s) need attention (oldest ${minutes}m)`, detail: 'A webhook endpoint is paused by its circuit-breaker or holds dead-letter deliveries. Open the CRM webhooks panel, fix the endpoint, then resume or redrive; alerts resolve automatically on recovery.' });
+          } else if (alerts.acknowledged > 0) {
+            add({ id: 'crm-webhook-alerts', section: 'live', level: 'pass', label: `${alerts.acknowledged} CRM webhook alert(s) acknowledged, none awaiting attention` });
+          } else {
+            add({ id: 'crm-webhook-alerts', section: 'live', level: 'pass', label: 'No active CRM webhook alerts' });
+          }
+        }
+      } catch (err) {
+        add({ id: 'crm-webhook-alerts', section: 'live', level: 'warn', label: 'CRM webhook alerts could not be read', detail: printable(err instanceof Error ? err.message : String(err)) });
       }
     }
 

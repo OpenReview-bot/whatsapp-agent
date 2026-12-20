@@ -11,11 +11,13 @@ import {
   type AuthenticationState,
   type WASocket,
   proto,
-  type WAMessage
+  type WAMessage,
+  type WAUrlInfo
 } from '@whiskeysockets/baileys';
 import QRCode from 'qrcode';
 import type { Readable } from 'node:stream';
 import { readStreamWithCap, MediaTooLargeError } from '../agent/media-bounds';
+import type { LinkPreviewOutcome, ResolvedLinkPreview } from '../agent/link-preview';
 import pino from 'pino';
 import { SessionOwnership } from './session-ownership';
 import { isRecord } from '../domain/sqlite-values';
@@ -184,6 +186,11 @@ export type WhatsAppSocketOptions = {
    * `none`/absent preserves direct egress.
    */
   egressProxy?: EgressProxyResolution;
+  /**
+   * #503: SSRF-guarded link-preview resolution for direct socket sends
+   * (broadcasts). Ledger sends pass their resolved preview explicitly.
+   */
+  resolveLinkPreview?: (text: string) => Promise<LinkPreviewOutcome>;
 } & ({
   socketFactory?: undefined;
   authStateFactory?: AuthStateFactory<AuthenticationState>;
@@ -384,6 +391,7 @@ export class WhatsAppSocketClient {
   private readonly mediaDownloader: (message: WAMessage) => Promise<Readable>;
   // #494: one agent for the client's life — reconnects and watchdog
   // recycles reuse it, so proxied egress cannot lapse between generations.
+  private readonly resolveLinkPreview?: (text: string) => Promise<LinkPreviewOutcome>;
   private readonly egressProxyResolution: EgressProxyResolution;
   private readonly egressProxyAgent?: EgressProxyAgent;
   private egressProxyOutcome?: { reachable: boolean; at: number; error?: string };
@@ -410,6 +418,7 @@ export class WhatsAppSocketClient {
       }
       return fetchLatestBaileysVersion();
     });
+    this.resolveLinkPreview = options.resolveLinkPreview;
     this.reconnectDelays = options.reconnectDelays ?? { baseMs: 500, maxMs: 15_000 };
     this.egressProxyResolution = options.egressProxy ?? { kind: 'none' };
     if (this.egressProxyResolution.kind === 'configured') {
@@ -1404,12 +1413,29 @@ export class WhatsAppSocketClient {
   async sendMessage(
     chatId: string,
     text: string,
-    options: { replyToMessageId?: string; simulatedDelayMs?: number } = {}
+    options: {
+      replyToMessageId?: string;
+      simulatedDelayMs?: number;
+      /** #503: caller-resolved preview; explicit null means "no preview". */
+      linkPreview?: ResolvedLinkPreview | null;
+    } = {}
   ): Promise<{ messageId: string }> {
     const generationAtEntry = this.socketGeneration;
     const socketAtEntry = this.assertCurrentSocket(this.sock, generationAtEntry);
 
     const targetJid = this.transportJids.get(chatId) || chatId;
+
+    // #503: resolve the guarded preview alongside the presence/delay work
+    // below. Baileys fetches previews itself only when linkPreview is
+    // undefined, so the content always carries an explicit value — our
+    // SSRF-guarded preview or null, never Baileys' own fetcher.
+    const previewPromise = options.linkPreview !== undefined
+      ? Promise.resolve(options.linkPreview)
+      : this.resolveLinkPreview
+        ? this.resolveLinkPreview(text)
+          .then((outcome) => (outcome.kind === 'attached' ? outcome.preview : null))
+          .catch(() => null)
+        : Promise.resolve(null);
 
     // Emit composing presence indicator
     try {
@@ -1440,7 +1466,17 @@ export class WhatsAppSocketClient {
       }
     }
 
-    const sent = await socketAtEntry.sendMessage(targetJid, { text }, quoted ? { quoted } : undefined);
+    const preview = await previewPromise;
+    const linkPreview: WAUrlInfo | null = preview
+      ? {
+        'matched-text': preview.matchedText,
+        'canonical-url': preview.canonicalUrl,
+        title: preview.title,
+        ...(preview.description ? { description: preview.description } : {}),
+        ...(preview.jpegThumbnail ? { jpegThumbnail: preview.jpegThumbnail } : {}),
+      }
+      : null;
+    const sent = await socketAtEntry.sendMessage(targetJid, { text, linkPreview }, quoted ? { quoted } : undefined);
 
     const messageId = sent?.key?.id;
     if (!messageId) {

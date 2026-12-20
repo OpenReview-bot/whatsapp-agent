@@ -1,5 +1,6 @@
 import type { Context, Hono } from 'hono';
 import type { CampaignRevenueReport } from './rollup';
+import type { ConversionSuppressionCounts } from './store';
 import type { PaymentEvidencePreview } from '../sales/payment-evidence';
 
 export interface OwnerAttributionReport {
@@ -9,7 +10,12 @@ export interface OwnerAttributionReport {
    * #463: what was planned for the ad platforms, what went and what did not. Optional so a
    * runtime without the conversion outbox answers exactly as it did before.
    */
-  ledger?: () => { idempotencyKey: string; eventName: string; state: string; attempts: number }[];
+  ledger?: () => { idempotencyKey: string; eventName: string; state: string; attempts: number; suppressionReason?: string }[];
+  /**
+   * #463: how many conversions suppression held back, by reason. The owner sees the
+   * conversions that deliberately never left, not only the ones that did.
+   */
+  suppressionCounts?: () => ConversionSuppressionCounts;
   readPaymentPreview?: () => PaymentEvidencePreview;
 }
 
@@ -25,6 +31,7 @@ export function registerOwnerAttributionReport(
         ...report.read(),
         valueBasis: 'reported_deal_value_not_payments',
         ...(report.ledger ? { conversions: report.ledger() } : {}),
+        ...(report.suppressionCounts ? { suppression: report.suppressionCounts() } : {}),
       });
     } catch {
       return context.json({ error: 'Attribution report unavailable' }, 503);

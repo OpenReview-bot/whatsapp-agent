@@ -31,7 +31,8 @@ import type { FollowUpTrigger } from './agent/follow-ups';
 import { AudioTranscriber } from './ai/audio-transcriber';
 import type { GeminiClient } from './ai/gemini-client';
 import { createGeminiClient, resolveGeminiProviderConfig } from './ai/provider-config';
-import { ModeratorAgent } from './ai/moderator-agent';
+import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-agent';
+import { AiUsageLedger } from './ai/usage-ledger';
 import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
@@ -68,6 +69,7 @@ import { isWhatsAppServiceChat } from './transport/service-chats';
 import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent, type MetaCloudDeliverySource } from './transport/meta-cloud-api';
 import { metaInboundMediaMessage } from './transport/meta-inbound-media';
 import { fetchGuardedImage, sharedMediaLimiter } from './agent/media-bounds';
+import { createLinkPreviewResolver } from './agent/link-preview';
 import { registerMetaCloudWebhookRoutes } from './server/meta-cloud-routes';
 import { ContactIdentityDirectory } from './identity/contact-directory';
 import { createDefaultFunnelEngine } from './funnel/default-engine';
@@ -88,7 +90,7 @@ import { existsSync } from 'node:fs';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
 import { toNativeChoiceReceipt } from './domain/interactive-message';
-import { AttributionStore, campaignRevenue, captureMetaReferral, captureOrganic, flushConversions, metaSenderFromEnv, syncConversions } from './attribution';
+import { AttributionStore, campaignRevenue, captureMetaReferral, captureOrganic, createOptOutSuppressionChecker, flushConversions, metaSenderFromEnv, platformWindowsFromEnv, syncConversions } from './attribution';
 import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
@@ -232,19 +234,36 @@ export async function createFableWhatsAppAgent(options: {
   // are configured; without them the conversions wait in the outbox as pending rather than
   // going to an endpoint nobody configured, and a repeat sync cannot enqueue one twice.
   const conversionSender = metaSenderFromEnv(process.env);
+  // #463: a conversion never leaves for a contact who opted out, and never on a click older
+  // than its platform window. The verdict reads the two opt-out records that already exist -
+  // broadcast opt-outs by chat, follow-up opt-outs by brand and contact (asked under both the
+  // chat id and its directory contact id) - and a record that cannot answer defers the send
+  // instead of clearing it.
+  const conversionSuppression = createOptOutSuppressionChecker({
+    isBroadcastOptedOut: (chatId) => memoryStore.getBroadcastStore().isOptedOut(chatId),
+    isFollowUpOptedOut: (optOutBrandId, contactId) => capabilities.followups.isOptedOut(optOutBrandId, contactId),
+    resolveContactId: directoryContactId,
+  });
+  const conversionWindows = platformWindowsFromEnv(process.env);
   const conversionSyncTimer = attributionStore && brandId
     ? setInterval(() => {
         void (async () => {
           try {
-            syncConversions(attributionStore, capabilities.salesPipeline.listPipeline(brandId, 500));
+            syncConversions(attributionStore, capabilities.salesPipeline.listPipeline(brandId, 500), undefined, {
+              suppression: conversionSuppression,
+              windows: conversionWindows,
+            });
           } catch (error) {
             logEvent('warn', 'attribution_conversion_sync_failed', { error: describeError(error) });
             return;
           }
           if (!conversionSender) return;
           try {
-            const flushed = await flushConversions(attributionStore, conversionSender);
-            if (flushed.sent || flushed.failed || flushed.dead) {
+            const flushed = await flushConversions(attributionStore, conversionSender, Date.now(), 25, {
+              suppression: conversionSuppression,
+              windows: conversionWindows,
+            });
+            if (flushed.sent || flushed.failed || flushed.dead || flushed.suppressed || flushed.expired || flushed.deferred) {
               logEvent('info', 'attribution_conversions_flushed', { ...flushed });
             }
           } catch (error) {
@@ -324,6 +343,9 @@ export async function createFableWhatsAppAgent(options: {
   const mcpClientManager = new McpClientManager({ brandId: learningBrandId });
   await mcpClientManager.initialize();
 
+  // #459: one usage ledger shared by moderator turns (prompt-stamped) and the ops surface.
+  const promptUsageLedger = new AiUsageLedger();
+
   const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore, {
     requirePersonaSetup: true,
     dualMemoryManager,
@@ -332,7 +354,14 @@ export async function createFableWhatsAppAgent(options: {
     toolRegistry: capabilities.registry,
     knowledge: capabilities.knowledge,
     intelligenceStore: proactiveIntelligenceStore,
-    brandId: learningBrandId
+    brandId: learningBrandId,
+    // #459: persona text lives in immutable versions; turns pin published versions.
+    promptVersions: capabilities.promptVersions,
+    usageLedger: promptUsageLedger,
+    promptGateContext: () => ({
+      providerConfigured: geminiClient.isConfigured(),
+      channelConnected: Boolean(metaClient) || whatsappClient?.getState().state === 'connected',
+    }),
   });
 
   capabilities.salesAgent?.setGroundingSettingsProvider(() => moderatorAgent.getPersona());
@@ -591,6 +620,10 @@ export async function createFableWhatsAppAgent(options: {
               }
               const sendIntents = deferredServices.sendIntents;
               if (!sendIntents) throw new Error('SendIntentService not initialized');
+              // #459: every send this turn produces carries the prompt stamp that wrote it.
+              const turnPromptStamp: { promptHash?: string; promptVersionIds?: string[] } = result.decision.promptStamp
+                ? { promptHash: result.decision.promptStamp.hash, promptVersionIds: result.decision.promptStamp.layers.map((layer) => layer.versionId) }
+                : {};
 
               // 1. #329: the reaction is a ledgered send; it is recorded only after the transport accepted it.
               const emoji = result.decision.suggestedReaction;
@@ -606,7 +639,8 @@ export async function createFableWhatsAppAgent(options: {
                     chatId: fusedMsg.chatId,
                     text: emoji,
                     replyToMessageId: fusedMsg.id,
-                    policyRevision: moderatorAgent.getPolicy().version
+                    policyRevision: moderatorAgent.getPolicy().version,
+                    ...turnPromptStamp
                   });
                   reactionNotSent = reaction.intent.state === 'failed';
                   if (reaction.intent.state !== 'accepted') {
@@ -640,7 +674,8 @@ export async function createFableWhatsAppAgent(options: {
                     text: validated.value.body,
                     interactive: validated.value,
                     replyToMessageId: fusedMsg.id,
-                    policyRevision: moderatorAgent.getPolicy().version
+                    policyRevision: moderatorAgent.getPolicy().version,
+                    ...turnPromptStamp
                   });
                   if (!['accepted', 'delivered', 'read'].includes(interactiveResult.intent.state)) {
                     logEvent('warn', 'interactive_delivery_pending', { state: interactiveResult.intent.state });
@@ -661,7 +696,8 @@ export async function createFableWhatsAppAgent(options: {
                   chatId: fusedMsg.chatId,
                   text: replyText,
                   replyToMessageId: fusedMsg.id,
-                  policyRevision: moderatorAgent.getPolicy().version
+                  policyRevision: moderatorAgent.getPolicy().version,
+                  ...turnPromptStamp
                 });
                 if (voiceResult.intent.state !== 'accepted') {
                   logEvent('warn', 'voice_delivery_pending', { state: voiceResult.intent.state });
@@ -703,7 +739,9 @@ export async function createFableWhatsAppAgent(options: {
                 replyToMessageId: i === 0 ? fusedMsg.id : undefined,
                 simulatedDelayMs: typingDelays[i] ?? bubble.simulatedDelayMs,
                 answeredIngress: answeredIngress > 0 ? answeredIngress : undefined,
-                policyRevision: moderatorAgent.getPolicy().version
+                policyRevision: moderatorAgent.getPolicy().version,
+                promptHash: turnPromptStamp.promptHash,
+                promptVersionIds: turnPromptStamp.promptVersionIds
               })));
 
               const delivery = await sendIntents.withLiveBatch(batch, () => deliverBubbles(batch, {
@@ -999,6 +1037,14 @@ export async function createFableWhatsAppAgent(options: {
   const heldDraftExpiryTimer = setInterval(expireHeldDrafts, 60_000);
   heldDraftExpiryTimer.unref();
 
+  // #503: one resolver (one cache) for ledger sends, direct socket sends,
+  // and Meta broadcasts. Meta generates previews server-side, so the Meta
+  // outcome only asserts preview_url; Baileys previews ride guardedFetch.
+  const linkPreviewResolver = createLinkPreviewResolver({
+    enabled: () => moderatorAgent.getPersona().linkPreviews !== false,
+    transport: transportMode === 'meta-cloud' ? 'meta' : 'baileys',
+  });
+
   // WA-023: the Baileys wrapper exists only for the Baileys transport. Meta mode never
   // constructs it, in any profile.
   if (runtimeProfile.baileysWrapperEnabled(transportMode)) {
@@ -1017,6 +1063,7 @@ export async function createFableWhatsAppAgent(options: {
     sessionDir: join(dataDir, DATA_DIRECTORIES.session.dir),
     audioTranscriber,
     egressProxy,
+    resolveLinkPreview: (text) => linkPreviewResolver.resolve(text),
     onStateChange: (state) => {
       logEvent('info', 'whatsapp_state_changed', { state: state.state, egress: egressProxy.kind === 'configured' ? 'proxy' : 'direct' });
       transportHealth.recordState(state.state, Date.now());
@@ -1482,8 +1529,12 @@ export async function createFableWhatsAppAgent(options: {
         if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
         return whatsappClient.sendMessage(chatId, text, sendOptions);
       }
-      return metaClient.sendText({ to: chatId, text, lastInboundAtMs: lastInboundAtMs(chatId) });
+      return metaClient.sendText({
+        to: chatId, text, lastInboundAtMs: lastInboundAtMs(chatId),
+        previewUrl: sendOptions?.previewUrl === true,
+      });
     },
+    prepareLinkPreview: (text) => linkPreviewResolver.resolve(text),
     sendReaction: sendChatReaction,
     sendSticker: transportMode === 'baileys' && whatsappClient
       ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
@@ -1643,6 +1694,7 @@ export async function createFableWhatsAppAgent(options: {
     }),
     whatsappClient,
     metaClient,
+    resolveLinkPreview: (text) => linkPreviewResolver.resolve(text),
     templateStore: memoryStore.getMetaTemplateStore(),
     voiceSynthesizer,
     voiceName: (chatId) => selectVoiceProfile(moderatorAgent.getPersona(), chatId),
@@ -1737,6 +1789,7 @@ export async function createFableWhatsAppAgent(options: {
     ownerAttributionReport: captureAttribution && brandId && attributionStore ? {
       brandId,
       ledger: () => attributionStore.listConversions(brandId, 100),
+      suppressionCounts: () => attributionStore.conversionSuppressionCounts(brandId),
       readPaymentPreview: () => capabilities.salesOrders.paymentEvidencePreview(brandId),
       read: () => {
         const cutoff = Date.now() - 30 * 86_400_000;
@@ -1759,6 +1812,19 @@ export async function createFableWhatsAppAgent(options: {
     voiceDesignPlanner: brief => planVoiceDesign(geminiClient,brief),
     fablePatchPlanner: (brief, current) => planFablePatch(geminiClient, brief, current),
     funnelEngine,
+    usageLedger: promptUsageLedger,
+    // #459: operator surface for prompt versions, sharing the one store.
+    ownerPromptReport: {
+      store: capabilities.promptVersions,
+      platformText: STRICT_PERSONA_LOCK_HIERARCHY,
+      gateContext: () => ({
+        providerConfigured: geminiClient.isConfigured(),
+        channelConnected: Boolean(metaClient) || whatsappClient?.getState().state === 'connected',
+      }),
+      onPointerMoved: (_scopeId, layer) => {
+        if (layer === 'tenant') moderatorAgent.refreshPromptText();
+      },
+    },
     dashboardToken,
     bindHost: options.bindHost ?? process.env.HOST,
     teamCoordinatorProductionHost: productionHost,
@@ -1831,8 +1897,14 @@ export async function createFableWhatsAppAgent(options: {
   // the ladder, and dead-letters with an operator alert. It runs
   // regardless of WhatsApp connectivity — receivers are independent.
   const crmWebhookStore = memoryStore.getCrmStore();
+  // #453: log sink here; registerCrmRoutes composes the live SSE broadcast
+  // onto these sinks (mirroring transport_alert) when it owns the stream.
   crmWebhookStore.onWebhookAlert = (alert) =>
     logEvent('warn', 'crm_webhook_alert', { endpointId: alert.endpointId, kind: alert.kind, message: alert.message });
+  crmWebhookStore.onWebhookAlertResolved = (alert) =>
+    logEvent('info', 'crm_webhook_alert_resolved', { endpointId: alert.endpointId, kind: alert.kind });
+  crmWebhookStore.onWebhookAlertAcknowledged = (alert) =>
+    logEvent('info', 'crm_webhook_alert_acknowledged', { endpointId: alert.endpointId, kind: alert.kind });
   let webhookDrain: Promise<void> | undefined;
   let webhookDrainStopping = false;
   const drainWebhooks = () => {

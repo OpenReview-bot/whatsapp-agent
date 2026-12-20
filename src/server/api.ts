@@ -65,6 +65,7 @@ import type { CapabilityEngine } from '../agent/capabilities-api';
 import { executeApprovedPlannerAction, PLANNER_DRAFT_SERVER } from '../agent/bounded-planner';
 import { executeApprovedHarnessTool } from '../agent/approved-tool-execution';
 import { createMcpHttpHandler, registerMcpHttpRoute, type McpHttpRouteDeps } from '../mcp/http-endpoint';
+import { grantTrifectaApproval, isTrifectaDraft } from '../mcp/trifecta-guard';
 import { runtimeAttachAllowedTools, type RuntimeReadMcpHandler } from './runtime-attach';
 import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
 import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
@@ -947,6 +948,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
       // the endpoint is credential-free (scheme://host:port).
       egressProxy,
     };
+    // #453: webhook alert counts ride the status the owner already polls,
+    // so a tripped breaker is visible before any SSE event arrives.
+    const webhookAlerts = deps.memoryStore.getCrmStore().webhookAlertSummary();
     if (!deps.whatsappClient) {
       return c.json({
         state: 'disabled',
@@ -954,6 +958,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
         metaCloudConfigured: deps.transportMode === 'meta-cloud',
         reason: 'Baileys transport is not enabled in this runtime profile',
         transportHealth,
+        webhookAlerts,
         ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
       });
     }
@@ -967,6 +972,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       inboundArchive: deps.memoryStore.getWebhookArchive().summary(Date.now()),
       inboundJobs: { failed: deps.memoryStore.getInboundJobLedger().failedCount() },
       transportHealth,
+      webhookAlerts,
       ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
     });
   });
@@ -1869,6 +1875,22 @@ export function createApiServer(deps: ApiDependencies): Hono {
         !(typeof body.editedText === 'string' && body.editedText.trim())) {
       return c.json({ error: 'Write a reply before approving this handoff', code: 'reply_required' }, 400);
     }
+    // #581: a trifecta approval draft grants one gated MCP call; approving it
+    // sends nothing. The MCP client retries the exact call to execute it.
+    if (draft.status === 'pending' && isTrifectaDraft(draft)) {
+      if (!grantTrifectaApproval(deps.memoryStore, draftId)) {
+        return c.json({ error: 'Draft already processed' }, 409);
+      }
+      deps.sse.broadcast('draft_updated', { draftId, status: 'approved' });
+      logEvent('info', 'mcp_trifecta_approval_granted', { draft: draftId, tool: draft.toolCall?.toolName });
+      return c.json({
+        success: true,
+        approvalGranted: true,
+        draftId,
+        tool: draft.toolCall?.toolName,
+        message: 'MCP approval granted. The MCP client retries the exact call to execute it once.'
+      });
+    }
     let replyText = String(body.editedText || body.replyText || draft.proposedReply || '');
     const asVoice = Boolean(deps.voiceSynthesizer) &&
       (body.asVoice !== undefined ? Boolean(body.asVoice) : Boolean(draft.sendAsVoiceNote));
@@ -2193,7 +2215,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
       success: true,
       persona: deps.moderatorAgent.getPersona(),
       policy: deps.moderatorAgent.getPolicy(),
-      personaConfigured: deps.moderatorAgent.isPersonaConfigured()
+      personaConfigured: deps.moderatorAgent.isPersonaConfigured(),
+      // #459: persona text edits land as drafts; the live text changes on publish.
+      promptDraft: deps.moderatorAgent.getPromptDraftState()
     });
   });
 

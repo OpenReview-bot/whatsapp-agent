@@ -100,6 +100,14 @@ export const brandBrainApi = {
   },
 };
 
+/** #509: follow-ups cannot be scheduled with the current config; null when they can. */
+export interface SalesFollowUpConfigWarningDto {
+  code: 'missing_template' | 'invalid_template';
+  reason: 'no_followup_template' | 'invalid_followup_template';
+  message: string;
+  field: 'followUpTemplate';
+}
+
 export interface SalesPlaybookConfigDto {
   brandId: string;
   enabled: boolean;
@@ -112,6 +120,7 @@ export interface SalesPlaybookConfigDto {
   valueProposition: string;
   guaranteeStatement: string;
   updatedAt: number;
+  followUpConfigWarning: SalesFollowUpConfigWarningDto | null;
 }
 
 export interface SalesCatalogItemDto {
@@ -375,6 +384,9 @@ export const salesAgentApi = {
       brandRequest(scope, brandPath(scope, '/sales/pipeline'), (v): v is { deals: SalesDealDto[]; metrics: SalesPipelineMetricsDto } => isRecordObj(v) && Array.isArray(v.deals) && isRecordObj(v.metrics)),
     ]);
     return { config: cfg.config, items: cat.items, deals: pipe.deals, metrics: pipe.metrics };
+  },
+  getConfig(scope: BrandScope) {
+    return brandRequest(scope, brandPath(scope, '/sales/config'), (v): v is { config: SalesPlaybookConfigDto } => isRecordObj(v) && isRecordObj(v.config));
   },
   saveConfig(scope: BrandScope, patch: Partial<SalesPlaybookConfigDto>) {
     return brandRequest(scope, brandPath(scope, '/sales/config'), (v): v is { config: SalesPlaybookConfigDto } => isRecordObj(v) && isRecordObj(v.config), 'PUT', patch);
@@ -907,6 +919,49 @@ export const api = {
       body: JSON.stringify(input),
     });
     return handleResponse(res, 'Fast-decision state change refused', responseContracts.fastDecisionState);
+  },
+
+  /** #459: prompt version operator surface (tenant layer of the default scope). */
+  async getPromptVersions(layer: 'tenant' | 'campaign' = 'tenant') {
+    const res = await fetch(`${BASE_URL}/prompts/default/versions?layer=${layer}`);
+    return handleResponse(res, 'Failed to load prompt versions', responseContracts.promptVersions);
+  },
+
+  async getPromptVersion(versionId: string) {
+    const res = await fetch(`${BASE_URL}/prompts/default/versions/${encodeURIComponent(versionId)}`);
+    return handleResponse(res, 'Failed to load prompt version', responseContracts.promptVersionDetail);
+  },
+
+  async getPromptDiff(from: string, to: string) {
+    const res = await fetch(`${BASE_URL}/prompts/default/diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+    return handleResponse(res, 'Failed to load prompt diff', responseContracts.promptDiff);
+  },
+
+  async testPromptVersion(versionId: string) {
+    const res = await fetch(`${BASE_URL}/prompts/default/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ versionId }),
+    });
+    return handleResponse(res, 'Prompt version test failed', responseContracts.promptTest);
+  },
+
+  async publishPromptVersion(versionId: string) {
+    const res = await fetch(`${BASE_URL}/prompts/default/publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ versionId }),
+    });
+    return handleResponse(res, 'Prompt publish refused', responseContracts.promptPublish);
+  },
+
+  async rollbackPromptLayer(layer: 'tenant' | 'campaign') {
+    const res = await fetch(`${BASE_URL}/prompts/default/rollback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ layer }),
+    });
+    return handleResponse(res, 'Prompt rollback refused', responseContracts.promptRollback);
   },
 
   async getWorkspaceStats(): Promise<WorkspaceStats> {

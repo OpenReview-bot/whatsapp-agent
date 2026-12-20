@@ -91,7 +91,7 @@ export function registerSalesRoutes(
   app.get('/api/brands/:brandId/sales/config', (c) => {
     const brandId = c.req.param('brandId');
     if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
-    return c.json({ config: deps.pipeline.getConfig(brandId) });
+    return c.json({ config: deps.pipeline.getConfigView(brandId) });
   });
 
   app.put('/api/brands/:brandId/sales/config', async (c) => {
@@ -125,7 +125,9 @@ export function registerSalesRoutes(
       patch.guaranteeStatement = raw.guaranteeStatement.trim();
     }
     try {
-      return c.json({ config: deps.pipeline.saveConfig(brandId, patch) });
+      const config = deps.pipeline.saveConfig(brandId, patch);
+      // #459: sales text edits land as campaign drafts; publish moves the live text.
+      return c.json({ config, campaignDraftId: deps.pipeline.getCampaignDraftId() ?? null });
     } catch (error) {
       if (error instanceof InvalidSalesConfigError) return c.json({ error: error.message }, 400);
       throw error;

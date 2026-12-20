@@ -128,7 +128,7 @@ export function determineUpdateKind(localVer: string, upstreamVer: string, commi
  */
 export function readLocalRepoConfig(repoRoot: string): { pinnedVersion: string; pinnedFamilyRegex: string } {
   const pkgPath = join(repoRoot, 'package.json');
-  let pinnedVersion = '7.1.1';
+  let pinnedVersion = '7.2.4';
   try {
     const raw: unknown = JSON.parse(readFileSync(pkgPath, 'utf8'));
     if (isRecord(raw) && isRecord(raw.dependencies) && typeof raw.dependencies['@whiskeysockets/baileys'] === 'string') {
@@ -178,7 +178,7 @@ export async function fetchNpmMetadata(): Promise<BaileysNpmMetadata> {
     if (typeof val === 'string') distTags[key] = val;
   }
 
-  const latestVersion = distTags.latest ?? '7.1.1';
+  const latestVersion = distTags.latest ?? '7.2.4';
   const modifiedAt = isRecord(data.time) && typeof data.time.modified === 'string'
     ? data.time.modified
     : new Date().toISOString();
@@ -361,7 +361,7 @@ git push origin deps/baileys-v${upstreamVersion}
 
 #### Verification & Safety Checklist
 - [ ] Pinned family check in \`patch-baileys.mjs\` passes with \`${upstreamVersion}\`.
-- [ ] \`patch-baileys.mjs\` cleanly applies passive, lidDbMigrated, and offline_batch replacements.
+- [ ] \`patch-baileys.mjs\` cleanly applies passive and lidDbMigrated replacements and the FL-057 offline drain guard passes.
 - [ ] Unit & regression tests pass: \`bun test\`.
 - [ ] UI SSR & Vite build pass: \`cd ui && bun test:ui && bun run build\`.
 - [ ] No regression on credentials auto-flush loop (FL-055).

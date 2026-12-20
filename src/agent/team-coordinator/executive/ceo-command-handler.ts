@@ -17,7 +17,7 @@ import { composeEmployeeFollowUp, type AssistantIdentity } from './employee-foll
 import { formatUntrustedEmployeeMessage, neutralizeUntrustedInlineText, sanitizeUntrustedPromptLabel } from '../../../ai/context-tiers';
 import { buildStatusFacts, fallbackStatusAnswer, renderStatusFacts, ungroundedTimeClaims } from './status-facts';
 import {
-  collectCompletionEvidence, parseVerificationDecision, renderVerificationRejection, renderVerificationRequest,
+  collectCompletionEvidence, detectPartialCompletion, parseVerificationDecision, renderVerificationRejection, renderVerificationRequest,
   type VerificationDecision,
 } from './completion-verification';
 
@@ -610,6 +610,7 @@ export class CeoCommandHandler {
   private async decideCompletionClaim(decision: VerificationDecision, message: ChatMessage): Promise<DecisionResult> {
     const settlement = this.deps.store.settleCompletionClaim({
       ref: decision.ref, ceoChatId: message.chatId, sender: message.sender, approve: decision.decision === 'approve',
+      reason: decision.decision === 'reject' ? decision.reason : null,
     }, this.deps.now?.() ?? Date.now());
     if (settlement.kind === 'unmatched') return buildReplyDecision('طلب التحقق ده مش متاح للمراجعة هنا.', 'executive_completion_unmatched');
     if (settlement.kind === 'stale') {
@@ -751,16 +752,23 @@ export class CeoCommandHandler {
     // A file's caption is never one: the file itself may be the finished work.
     const acknowledgement = message.type === 'text' && isAcknowledgementOnly(replyText);
     const recentLines = this.recentLines(thread);
-    const classified: ClassifiedEmployeeReply = acknowledgement
-      ? { intent: 'general_update', etaMinutesFromNow: null, blockerReason: null, peerNameOrRole: null, ceoSummary: null }
+    const classifiedRaw: ClassifiedEmployeeReply = acknowledgement
+      ? { intent: 'general_update', etaMinutesFromNow: null, blockerReason: null, peerNameOrRole: null, ceoSummary: null, remainingWork: null }
       : await classifyEmployeeReply(this.deps.geminiClient, {
         employeeLabel: label,
         taskSummary: thread.taskSummary,
         messageText: replyText,
         rosterNames: this.deps.store.listRoster(true).map((m) => m.context.trim() ? `${m.name} (${m.role}; responsible for: ${m.context.replace(/\s+/g, ' ').trim().slice(0, 160)})` : `${m.name} (${m.role})`),
         ceoLanguage: EXECUTIVE_LOCALE_LANGUAGE[settings.messageLocale],
+        // #305: "done" is read against the contract's criteria, so partial coverage is progress.
+        ...(thread.contract?.doneWhen.length ? { doneWhen: thread.contract.doneWhen } : {}),
         recentLines,
       });
+    // #305: the deterministic guard only demotes. A model "done" over partial words ("first part
+    // done", "خلصت الجزء الأول") is progress, so it can never open a completion claim.
+    const classified: ClassifiedEmployeeReply = classifiedRaw.intent === 'done' && detectPartialCompletion(replyText)
+      ? { ...classifiedRaw, intent: 'progress', remainingWork: classifiedRaw.remainingWork ?? null }
+      : classifiedRaw;
     const current = this.deps.store.getFollowUpThread(thread.id);
     if (!current || current.status !== 'active' || current.state !== thread.state ||
       current.updatedAt !== thread.updatedAt || current.completionClaimRef !== thread.completionClaimRef) return;
@@ -780,7 +788,10 @@ export class CeoCommandHandler {
       ? null
       : classified.intent === 'done'
         ? classified.ceoSummary?.replace(/https?:\/\/[^\s<>"']+/gi, '[link omitted]') ?? null
-        : classified.ceoSummary;
+        // #305: a progress line names what remains, so the digest shows the remainder, not just motion.
+        : classified.intent === 'progress'
+          ? classified.ceoSummary ?? classified.remainingWork
+          : classified.ceoSummary;
     const source = { chatId: thread.chatId, taskKey: thread.taskKey, messageId: message.id, routing: route.routing, reason: route.reason, summary };
     const record = (messagedCeo: boolean) => this.deps.store.recordReplyRouting({ ...source, messagedCeo }, now);
 
@@ -836,6 +847,16 @@ export class CeoCommandHandler {
       // stays active and keeps its next look, so a claim nobody answers never quietly ends follow-up.
       nextState = 'awaiting_verification';
       badge = '⏳ بانتظار مراجعتك';
+    } else if (classified.intent === 'progress') {
+      // #305: part of the work is finished and part remains. The task stays in follow-up; a claim
+      // already waiting is withdrawn (superseded by this progress), and the next claim links it.
+      nextState = 'replied';
+      badge = '📩 تقدم جزئي';
+      if (thread.state === 'eta_committed' && thread.etaAt !== null && thread.etaAt > now && thread.checkInSentAt === null) {
+        nextState = 'eta_committed';
+        etaAt = thread.etaAt;
+        nextNudgeAt = thread.nextNudgeAt ?? thread.etaAt + 30 * 60_000;
+      }
     } else if (classified.intent === 'sick_leave') {
       nextState = 'sick_snoozed';
       snoozedUntil = now + 24 * 60 * 60_000;
@@ -878,12 +899,21 @@ export class CeoCommandHandler {
       nextNudgeAt = now + firstInterval;
     }
 
+    // #305: the claim's audit evidence is what the employee sent since the task went out, kept
+    // privacy-filtered: file kinds only, and links only under the owner's "all" policy (#306).
+    const claimEvidence = completionClaimRef ? (() => {
+      const collected = collectCompletionEvidence(this.deps.memoryStore.getMessages(thread.chatId, 50), thread.createdAt);
+      return settings.notifyPolicy === 'all'
+        ? collected
+        : { files: collected.files.map((file) => file.split(':')[0] ?? file), links: [], messagesSinceStart: collected.messagesSinceStart };
+    })() : null;
     const updatedThread = this.deps.store.updateFollowUpThreadState(thread.id || thread.chatId, {
       state: nextState,
       completionClaimRef,
       // #304: the claim answers the contract as it stands now; an approval settles that revision only.
       completionClaimRevision: completionClaimRef ? thread.contract?.revision ?? null : null,
-      ...(completionClaimRef ? { completionSource: source } : {}),
+      ...(completionClaimRef ? { completionSource: source, ...(claimEvidence ? { completionEvidence: claimEvidence } : {}) } : {}),
+      ...(classified.intent === 'progress' && thread.state === 'awaiting_verification' ? { completionSupersededByProgress: true } : {}),
       etaAt,
       snoozedUntil,
       nextNudgeAt,

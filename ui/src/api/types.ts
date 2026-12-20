@@ -260,6 +260,12 @@ export interface SystemStatus {
   transportMode?: string;
   metaCloudConfigured?: boolean;
   reason?: string;
+  /** #453: CRM webhook alert counts — active needs the owner's attention. */
+  webhookAlerts?: {
+    active: number;
+    acknowledged: number;
+    oldestActiveAgeMs?: number;
+  };
   /** #451: silent-dead session facts — connected is not the same as flowing. */
   transportHealth?: {
     mute: boolean;
@@ -424,6 +430,7 @@ export interface ModeratorPersona {
   callAutoReject?: boolean;
   callFallbackText?: string;
   callFallbackCooldownMinutes?: number;
+  linkPreviews?: boolean;
 }
 
 export interface DisclosurePolicy {

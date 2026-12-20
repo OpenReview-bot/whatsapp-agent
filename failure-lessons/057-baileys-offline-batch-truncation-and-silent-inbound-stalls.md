@@ -34,6 +34,7 @@ System lacked mechanical compile-time or preflight boundary validation.
 
 1. Extended `patch-baileys.mjs` to patch `Socket/socket.js` so `CB:ib,,offline_preview` responds with `count: String(Math.max(100, Number(getBinaryNodeChild(node, 'offline_preview')?.attrs?.count || 100)))`, draining the entire offline queue in one shot so `CB:ib,,offline` fires immediately.
 2. Updated `src/transport/whatsapp-socket.ts` to default Pino logging to `process.env.BAILEYS_LOG_LEVEL || 'warn'` (instead of `'silent'`) and log skipped `messages.upsert` entries that lack `raw.message` (`stubType`).
+3. Baileys 7.2.x (#400) fixed the truncation upstream: `requestOfflineBatch` requests `OFFLINE_BATCH_SIZE` (100) at a time, `noteOfflineStanza` re-arms the next request as offline stanzas arrive, a failed request retries while the catch-up is active, and only the `CB:ib,,offline` end marker stops the loop — so any `offline_preview` count drains in `ceil(count / 100)` requests. The dynamic-count rewrite was retired; `patch-baileys.mjs` now guards the loop's presence (fail-loud) and `verifyOfflineDrain` in `src/doctor.ts` re-checks it at runtime.
 
 ## Verification
 
@@ -43,7 +44,7 @@ bun test tests/patch-baileys.test.ts tests/whatsapp-lifecycle.test.ts
 
 ## Prevention rule
 
-- **Rule**: "Always drain the full `offline_preview` count in Baileys `offline_batch` requests (`Math.max(100, Number(preview.attrs.count || 100))`) via `patch-baileys.mjs`, and never set Baileys' Pino logger to `'silent'` in production/dev without a `warn` default and stubbed-message logging."
+- **Rule**: "Always drain the full `offline_preview` count: on Baileys ≥7.2 the upstream `requestOfflineBatch` loop does this, and `patch-baileys.mjs` plus `verifyOfflineDrain` must keep failing loudly if that loop disappears (the pre-7.2 dynamic-count patch is the fallback shape); never set Baileys' Pino logger to `'silent'` in production/dev without a `warn` default and stubbed-message logging."
 - **Enforcement Level**: Mandated in `AGENTS.md` and enforced via automated test or hook.
 
 ## Reusable lesson

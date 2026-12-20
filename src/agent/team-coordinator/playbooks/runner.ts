@@ -1,3 +1,9 @@
+/**
+ * @experimental Not reachable from any production entry (see
+ * docs/architecture/team-follow-up-verifier-wiring-inventory.md). Kept for the #260
+ * unification decision (docs/adr/0001-unify-team-follow-up-systems.md); do not wire into
+ * production without updating that inventory and tests/team-coordinator/module-inventory.test.ts.
+ */
 import { randomUUID } from 'node:crypto';
 import type { PlaybookCapability } from './contracts';
 import type { PlaybookRepository } from './repository';

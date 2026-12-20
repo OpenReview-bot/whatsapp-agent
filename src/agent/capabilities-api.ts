@@ -33,6 +33,7 @@ import type { SalesFollowUpContactResolver } from '../sales/follow-up-routing';
 import { registerOfferLabTools } from './harness-tools';
 import { registerRufloHarnessTools } from './ruflo-harness-tools';
 import { TaskSwitchEngine } from './task-switch-engine';
+import { PromptVersionStore } from '../prompts/prompt-versions';
 import { dataFilePath, existingDataFilePath, type DataFileId } from '../persistence/sqlite/data-files';
 
 const validBrand=(id:string)=>/^[A-Za-z0-9_-]{1,64}$/.test(id);
@@ -72,6 +73,9 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  const quality=new QualityLoop({dbPath:path('quality')});
  const salesCatalog=new SalesCatalogStore({dbPath:path('salesCatalog')});
  const salesPipeline=new SalesPipelineStore({dbPath:path('salesPipeline')});
+ // #459: one prompt-version store shared by the moderator (tenant), sales (campaign) and operator routes.
+ const promptVersions=new PromptVersionStore({dbPath:path('promptVersions')});
+ salesPipeline.setPromptVersionStore(promptVersions);
  // #464: store orders share the pipeline database file under their own migration stream.
  const salesOrders=new SalesOrdersStore({dbPath:path('salesPipeline')});
  // #462: commercial proposals share the pipeline file under their own migration stream.
@@ -115,8 +119,8 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
- return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,proposals,salesAgent,documents,registry,operator,planner,webScout,registerSheet,
-  close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();proposals.close();taskEngine.close();}
+ return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,proposals,salesAgent,documents,registry,operator,planner,webScout,registerSheet,promptVersions,
+  close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();proposals.close();taskEngine.close();promptVersions.close();}
  };
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;

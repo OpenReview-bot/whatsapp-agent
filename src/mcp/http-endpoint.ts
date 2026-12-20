@@ -1,6 +1,7 @@
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import type { Context, Hono } from 'hono';
 import { createWhatsAppMcpServer, type WhatsAppMcpServerDeps } from './server';
+import { createTrifectaState } from './trifecta-guard';
 import type { McpToolTransport } from './tool-registry';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 
@@ -20,6 +21,9 @@ export interface McpHttpRouteDeps extends Omit<WhatsAppMcpServerDeps, 'whatsappC
 }
 
 export function createMcpHttpHandler(deps: Omit<McpHttpRouteDeps, 'isAuthorized'>) {
+  // #581: stateless HTTP creates a server per request, so the trifecta
+  // session state (taint) is shared across this handler's requests.
+  const trifectaState = deps.trifectaState ?? createTrifectaState();
   return async (request: Request): Promise<Response> => {
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
@@ -27,6 +31,7 @@ export function createMcpHttpHandler(deps: Omit<McpHttpRouteDeps, 'isAuthorized'
     });
     const server = createWhatsAppMcpServer({
       ...deps,
+      trifectaState,
       whatsappClient: deps.whatsappClient ?? FALLBACK_TRANSPORT,
     });
     await server.connect(transport);

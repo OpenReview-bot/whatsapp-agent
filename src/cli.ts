@@ -7,7 +7,7 @@ import { probeEgressProxy, resolveEgressProxyConfig } from './transport/egress-p
 import { isPairedCreds } from './transport/paired-creds';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { formatDoctorReport, runDoctor, verifyBaileysPatch } from './doctor';
+import { formatDoctorReport, runDoctor, verifyBaileysPatch, verifyOfflineDrain } from './doctor';
 import { syncMetaTemplateLifecycle, templateSendBlockReason } from './domain/meta-template-lifecycle';
 import { MetaCloudApi } from './transport/meta-cloud-api';
 import { RECYCLE_WINDOW_MS, evaluateMuteSignal } from './transport/mute-signal';
@@ -60,7 +60,8 @@ async function doctor(flags: string[]) {
     baileysPatched: () => {
       try {
         const content = readFileSync('./node_modules/@whiskeysockets/baileys/lib/Utils/validate-connection.js', 'utf8');
-        return verifyBaileysPatch(content);
+        const socketSource = readFileSync('./node_modules/@whiskeysockets/baileys/lib/Socket/socket.js', 'utf8');
+        return verifyBaileysPatch(content) && verifyOfflineDrain(socketSource);
       } catch {
         return false;
       }
@@ -117,6 +118,15 @@ async function doctor(flags: string[]) {
             .filter((template) => templateSendBlockReason(template, sync, template.name) !== null)
             .map((template) => ({ name: template.name, language: template.language, status: template.status })),
         };
+      } finally {
+        store.close();
+      }
+    },
+    // #453: durable CRM webhook alert counts for the doctor warning.
+    webhookAlerts: () => {
+      const store = new MemoryStore({ dataDir });
+      try {
+        return store.getCrmStore().webhookAlertSummary();
       } finally {
         store.close();
       }

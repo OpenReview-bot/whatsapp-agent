@@ -51,6 +51,15 @@ import type { ProactiveIntelligenceStore } from '../agent/proactive-intelligence
 import { classifyCommitmentParty, inferCommitmentDueAt } from '../agent/proactive-detectors';
 import { deriveConversationGoalState, evaluatePreDecisionWorldGate, formatGoalStatePrompt } from './proactive-intelligence';
 import { checkRegister } from './register-check';
+import type { PromptVersionStore, PromptLayer, PromptVersion } from '../prompts/prompt-versions';
+import { publishVersion, type PublishResult } from '../prompts/publish';
+import { runVersionTest } from '../prompts/version-test';
+import {
+  migratePromptVersions,
+  resolveTurnPrompt,
+  serializePersonaPrompt,
+  type TurnPrompt,
+} from '../prompts/wiring';
 
 /** #335: the commercial claims a reply carries, in the order they appear, for the parity test. */
 function claimTexts(text: string): string {
@@ -212,6 +221,10 @@ export class ModeratorAgent {
   private runBrake?: AutonomousRunBrake;
   private budgetPolicies?: BudgetPolicyStore;
   private usageLedger?: AiUsageLedger;
+  /** #459: when present, persona text lives in immutable versions and turns resolve through them. */
+  private promptVersions?: PromptVersionStore;
+  private promptGateContext?: () => { providerConfigured?: boolean; channelConnected?: boolean };
+  private lastPromptDraftId?: string;
   private brandId?: string;
   private now: () => number;
   private timezone: string;
@@ -238,6 +251,10 @@ export class ModeratorAgent {
       runBrake?: AutonomousRunBrake;
       budgetPolicies?: BudgetPolicyStore;
       usageLedger?: AiUsageLedger;
+      /** #459: immutable prompt versions; persona edits become drafts, turns pin published versions. */
+      promptVersions?: PromptVersionStore;
+      /** #459: live publish-gate facts (provider configured, channel connected) for prompt publishes. */
+      promptGateContext?: () => { providerConfigured?: boolean; channelConnected?: boolean };
       brandId?: string;
       now?: () => number;
       timezone?: string;
@@ -269,7 +286,19 @@ export class ModeratorAgent {
     this.runBrake = options.runBrake;
     this.budgetPolicies = options.budgetPolicies;
     this.usageLedger = options.usageLedger;
+    this.promptVersions = options.promptVersions;
+    this.promptGateContext = options.promptGateContext;
     this.brandId = options.brandId;
+    if (this.promptVersions) {
+      // #459: current settings become published v1 (idempotent), then the published
+      // tenant text is the live persona text from this boot on.
+      migratePromptVersions(this.promptVersions, {
+        scopeId: this.brandId ?? 'default',
+        platformText: STRICT_PERSONA_LOCK_HIERARCHY,
+        persona: { systemPrompt: this.persona.systemPrompt, rules: this.persona.rules },
+      });
+      this.applyPublishedPersonaText();
+    }
     this.now = options.now ?? Date.now;
     this.timezone = options.timezone ?? process.env.AGENT_TIMEZONE ?? 'system';
     this.contextFoldEngine = options.contextFoldEngine ?? (
@@ -338,10 +367,94 @@ export class ModeratorAgent {
     const persona = {...this.persona,...updates.persona};
     const policy = {...this.policy,...updates.policy};
     if (persona.minTypingDelayMs > persona.maxTypingDelayMs) throw new TypeError('Invalid response delay range');
+    if (this.promptVersions) {
+      // #459 shim: persona text edits become drafts. The live text stays the published
+      // version until the draft passes the gate and its pointer moves; every other
+      // setting (model, delays, policy) still applies at once.
+      const nextText = serializePersonaPrompt({ systemPrompt: persona.systemPrompt, rules: persona.rules });
+      const liveText = serializePersonaPrompt({ systemPrompt: this.persona.systemPrompt, rules: this.persona.rules });
+      if (nextText !== liveText) {
+        const versions = this.promptVersions.listVersions(this.brandId ?? 'default', 'tenant');
+        const newest = versions[versions.length - 1];
+        try {
+          const draft = this.promptVersions.createDraft({
+            scopeId: this.brandId ?? 'default',
+            layer: 'tenant',
+            content: nextText,
+            ...(newest ? { baseVersionId: newest.id } : {}),
+          });
+          this.lastPromptDraftId = draft.id;
+        } catch (error) {
+          // Re-saving the same draft text is not a new draft; point at the existing one.
+          if (newest && newest.content === nextText) this.lastPromptDraftId = newest.id;
+          else throw error;
+        }
+      }
+      persona.systemPrompt = this.persona.systemPrompt;
+      persona.rules = [...this.persona.rules];
+    }
     this.memoryStore.saveAssistantSettings(this.brandId ?? 'default',{persona,policy});
     this.personaConfigured = true;
     this.persona = persona;
     this.policy = policy;
+  }
+
+  /** #459: the live persona text is whatever the tenant pointer names. */
+  private applyPublishedPersonaText(): void {
+    if (!this.promptVersions) return;
+    const resolved = resolveTurnPrompt(this.promptVersions, this.brandId ?? 'default', {
+      platformText: STRICT_PERSONA_LOCK_HIERARCHY,
+    });
+    if (resolved.tenant) {
+      this.persona = { ...this.persona, systemPrompt: resolved.tenant.systemPrompt, rules: [...resolved.tenant.rules] };
+    }
+  }
+
+  /** #459: re-read the published tenant text after an external publish/rollback moved the pointer. */
+  refreshPromptText(): void {
+    if (!this.promptVersions) return;
+    this.applyPublishedPersonaText();
+    this.memoryStore.saveAssistantSettings(this.brandId ?? 'default', { persona: this.persona, policy: this.policy });
+  }
+
+  /** #459: draft/published state of the tenant prompt, for operator surfaces. */
+  getPromptDraftState(): { draftVersionId?: string; publishedVersionId?: string; publishedVersion?: number } {
+    if (!this.promptVersions) return {};
+    const published = this.promptVersions.pointedVersion(this.brandId ?? 'default', 'tenant');
+    return {
+      ...(this.lastPromptDraftId ? { draftVersionId: this.lastPromptDraftId } : {}),
+      ...(published ? { publishedVersionId: published.id, publishedVersion: published.version } : {}),
+    };
+  }
+
+  /** #459: publish a prompt draft through the gate (version test included), then go live. */
+  async publishPromptDraft(versionId: string): Promise<PublishResult> {
+    if (!this.promptVersions) throw new Error('Prompt versions are not wired');
+    const store = this.promptVersions;
+    const result = await publishVersion(store, {
+      versionId,
+      gate: {
+        versionTest: (version) => runVersionTest(store, { versionId: version.id }),
+        ...this.promptGateContext?.(),
+      },
+    });
+    if (result.published) {
+      this.applyPublishedPersonaText();
+      this.memoryStore.saveAssistantSettings(this.brandId ?? 'default', { persona: this.persona, policy: this.policy });
+      if (this.lastPromptDraftId === versionId) this.lastPromptDraftId = undefined;
+    }
+    return result;
+  }
+
+  /** #459: roll a prompt layer back to its previous published version; the next turn runs it. */
+  rollbackPromptLayer(layer: PromptLayer): PromptVersion {
+    if (!this.promptVersions) throw new Error('Prompt versions are not wired');
+    const rolled = this.promptVersions.rollbackPointer(this.brandId ?? 'default', layer);
+    if (layer === 'tenant') {
+      this.applyPublishedPersonaText();
+      this.memoryStore.saveAssistantSettings(this.brandId ?? 'default', { persona: this.persona, policy: this.policy });
+    }
+    return rolled;
   }
 
   /**
@@ -353,6 +466,13 @@ export class ModeratorAgent {
     shouldSendImmediately: boolean;
   }> {
     const inboundText = message.text || message.transcription || '';
+
+    // #459: pin the published prompt versions at turn start. A publish mid-turn
+    // changes the next turn, never this one; the stamp rides the decision, any
+    // draft, and the usage-ledger entry so the reply can be audited to its prompt.
+    const turnPrompt: TurnPrompt | undefined = this.promptVersions
+      ? resolveTurnPrompt(this.promptVersions, this.brandId ?? 'default', { platformText: STRICT_PERSONA_LOCK_HIERARCHY })
+      : undefined;
 
     // 0. Boundary & Dignity Defense Check
     const dignityResult = this.dignityGuardian.evaluateTurn(message.chatId, inboundText);
@@ -495,7 +615,7 @@ export class ModeratorAgent {
     const tapSelection = message.interactiveSelection?.status === 'matched' ? message.interactiveSelection : undefined;
 
     // #333: thanks, "تمام", "ثواني وهرد عليك" or a friendly emoji answered in code, with no model call.
-    const acknowledgement = tapSelection ? undefined : this.acknowledgementTurn(message, inboundText, agentMode, Boolean(options.dryRun));
+    const acknowledgement = tapSelection ? undefined : this.acknowledgementTurn(message, inboundText, agentMode, Boolean(options.dryRun), turnPrompt);
     if (acknowledgement) return acknowledgement;
 
     // 2. Build Gemini prompt with history and persona (applying CCR for oversized content)
@@ -799,7 +919,12 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     );
     const turnBudget = planTurnBudget(customerStyle, 'answer');
 
-    const systemInstruction = `${STRICT_PERSONA_LOCK_HIERARCHY}\n\n${this.persona.systemPrompt}\nDefault response language (adapt to explicit customer language requests): ${this.persona.language}\n${dialectStyleFragment(this.persona.language)}\nالنبرة المطلوبة: ${this.persona.tone}\n${styleDirective}\n\n${humanRealismLayer}\n\nالقواعد:\n${this.persona.rules.map((r) => `- ${r}`).join('\n')}${workbookRulesPrompt}\n\n${compileDisclosureRules(disclosure, this.persona)}\n\n${describeTurnBudget(turnBudget, this.persona.language.toLowerCase().startsWith('en') ? 'en' : 'ar')}`;
+    // #459: with versions wired, the platform and tenant text come from the pinned
+    // published versions (composed below so the stamp's hash covers what ran);
+    // language, tone and the runtime layers stay live settings around them.
+    const liveSystemPrompt = turnPrompt?.tenant?.systemPrompt ?? this.persona.systemPrompt;
+    const liveRules = turnPrompt?.tenant?.rules ?? this.persona.rules;
+    const systemInstruction = `${turnPrompt?.platformText ?? STRICT_PERSONA_LOCK_HIERARCHY}\n\n${liveSystemPrompt}\nDefault response language (adapt to explicit customer language requests): ${this.persona.language}\n${dialectStyleFragment(this.persona.language)}\nالنبرة المطلوبة: ${this.persona.tone}\n${styleDirective}\n\n${humanRealismLayer}\n\nالقواعد:\n${liveRules.map((r) => `- ${r}`).join('\n')}${workbookRulesPrompt}\n\n${compileDisclosureRules(disclosure, this.persona)}\n\n${describeTurnBudget(turnBudget, this.persona.language.toLowerCase().startsWith('en') ? 'en' : 'ar')}`;
 
     let parsedDecision: AgentDecision;
 
@@ -1037,6 +1162,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
             status: 'pending',
             createdAt: Date.now(),
             modelRouting: routing,
+            ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {}),
             toolCall: {
               namespacedName: pending.namespacedName,
               serverName: pending.serverName,
@@ -1481,7 +1607,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         createdAt: Date.now(),
         modelRouting: routing,
         claimGate: parsedDecision.claimGate,
-        ruleTrace: parsedDecision.ruleTrace
+        ruleTrace: parsedDecision.ruleTrace,
+        ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {})
       };
       if (!options.dryRun) this.memoryStore.saveDraft(draftCreated);
       shouldSendImmediately = false;
@@ -1509,6 +1636,26 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       }
     }
 
+    // #459: the decision carries the pinned prompt stamp, and the turn's usage-ledger
+    // entry records the composed hash + version ids that produced it. Token counts
+    // stay 0: the tool loop does not surface provider usage, and an estimate would
+    // be a fabricated cost.
+    if (turnPrompt) {
+      parsedDecision.promptStamp = turnPrompt.stamp;
+      if (!options.dryRun) {
+        this.usageLedger?.record({
+          accountId: this.brandId ?? 'default',
+          provider: 'gemini',
+          model: orchestration.selectedModel,
+          promptTokens: 0,
+          completionTokens: 0,
+          executionDeliveryId: `turn:${message.id}`,
+          promptHash: turnPrompt.stamp.hash,
+          promptVersionIds: turnPrompt.stamp.layers.map((layer) => layer.versionId),
+        }, this.now());
+      }
+    }
+
     // #330: the wait text delivery will apply to this reply, as sent (after disclosure is added).
     parsedDecision.simulatedDelayMs = shouldSendImmediately && !parsedDecision.sendAsVoiceNote && parsedDecision.replyText
       ? planReplyBubbles(parsedDecision.replyText, this.persona, message.id).reduce((total, bubble) => total + bubble.simulatedDelayMs, 0)
@@ -1533,7 +1680,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     message: ChatMessage,
     inboundText: string,
     agentMode: AgentMode,
-    dryRun: boolean
+    dryRun: boolean,
+    turnPrompt?: TurnPrompt
   ): { decision: AgentDecision; draftCreated?: AgentDraft; shouldSendImmediately: boolean } | undefined {
     const preference = this.persona.acknowledgements ?? 'off';
     if (preference === 'off' || agentMode !== 'autopilot' || message.chatId.endsWith('@g.us')) return undefined;
@@ -1636,7 +1784,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         reasoning: `Closing turn (${kind}); the owner's acknowledgement rule holds it for approval`,
         confidence: 1,
         status: 'pending',
-        createdAt: Date.now()
+        createdAt: Date.now(),
+        ...(turnPrompt ? { promptStamp: turnPrompt.stamp } : {})
       };
       if (!dryRun) this.memoryStore.saveDraft(draftCreated);
       logEvent('info', 'acknowledgement_turn', { kind, mode: 'draft' });

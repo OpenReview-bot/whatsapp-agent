@@ -1,4 +1,8 @@
-import { verificationInstructions } from './completion-verification';
+import {
+  autoAcceptedDigestMark, claimStaleStageFor, isAutoAcceptEligible, renderAutoAcceptedNotice,
+  renderClaimParkedEmployeeNote, renderClaimParkedNotice, renderClaimStaleEscalation,
+  renderClaimStaleReminder, verificationInstructions,
+} from './completion-verification';
 import type { MemoryStore } from '../../../domain/memory-store';
 import { saveExecutiveDraft, startSentCommandFollowUps } from './executive-drafts';
 import type { SSEEventType } from '../../../server/sse';
@@ -105,8 +109,8 @@ export class FollowUpAutopilot {
     }
   }
 
-  async tick(nowOverride?: number): Promise<{ nudged: number; escalated: number; digestSent: boolean; radarAlerted: number }> {
-    if (this.isTicking) return { nudged: 0, escalated: 0, digestSent: false, radarAlerted: 0 };
+  async tick(nowOverride?: number): Promise<{ nudged: number; escalated: number; digestSent: boolean; radarAlerted: number; claimsAutoAccepted: number; claimsStaleNotified: number; claimsParked: number }> {
+    if (this.isTicking) return { nudged: 0, escalated: 0, digestSent: false, radarAlerted: 0, claimsAutoAccepted: 0, claimsStaleNotified: 0, claimsParked: 0 };
     this.isTicking = true;
     try {
       const nowMs = nowOverride ?? this.now();
@@ -125,6 +129,22 @@ export class FollowUpAutopilot {
         await this.deps.resumeMediations?.().catch((err: unknown) => {
           logEvent('warn', 'executive_mediation_resume_failed', { error: describeErrorDetail(err) });
         });
+      }
+
+      // #305 remainder: unanswered completion claims age on this tick — auto-accept for
+      // low-criticality claims under the owner's setting, otherwise reminder → escalation → park.
+      // CEO-facing rungs respect quiet hours, so the sweep waits for the morning like mediation.
+      let claimsAutoAccepted = 0;
+      let claimsStaleNotified = 0;
+      let claimsParked = 0;
+      if (settings.ceoPhone && !isInsideQuietHours(zonedSlot(nowMs, settings.timeZone).hour, settings.quietStartHour, settings.quietEndHour)) {
+        const sweep = await this.sweepCompletionClaims(nowMs, settings).catch((err: unknown) => {
+          logEvent('warn', 'executive_claim_sweep_failed', { error: describeErrorDetail(err) });
+          return { autoAccepted: 0, staleNotified: 0, parked: 0 };
+        });
+        claimsAutoAccepted = sweep.autoAccepted;
+        claimsStaleNotified = sweep.staleNotified;
+        claimsParked = sweep.parked;
       }
 
       // #465 remainder: radar alerts ride this tick, under their own owner
@@ -328,7 +348,7 @@ export class FollowUpAutopilot {
       }
 
       const digestSent = await this.maybeSendDailyDigest(nowMs);
-      return { nudged, escalated, digestSent, radarAlerted };
+      return { nudged, escalated, digestSent, radarAlerted, claimsAutoAccepted, claimsStaleNotified, claimsParked };
     } finally {
       this.isTicking = false;
     }
@@ -536,6 +556,78 @@ export class FollowUpAutopilot {
     return sent;
   }
 
+  /**
+   * #305 remainder: ages every open completion claim. Auto-accept settles first when the owner's
+   * setting allows it; otherwise the stale ladder reminds, escalates, and finally parks the claim
+   * back into follow-up. Each rung sends once (the stage is recorded before the next tick reads it).
+   */
+  private async sweepCompletionClaims(nowMs: number, settings: CeoExecutiveSettings): Promise<{ autoAccepted: number; staleNotified: number; parked: number }> {
+    let autoAccepted = 0;
+    let staleNotified = 0;
+    let parked = 0;
+    const thresholds = {
+      remindHours: settings.claimStaleRemindHours,
+      escalateHours: settings.claimStaleEscalateHours,
+      parkHours: settings.claimStaleParkHours,
+    };
+    for (const claim of this.deps.store.listOpenCompletionClaims()) {
+      const thread = this.deps.store.getFollowUpThread(claim.threadId);
+      if (!thread || thread.completionClaimRef !== claim.ref) continue;
+      const label = thread.employeeName ? `${thread.employeeName} (+${thread.chatId.replace(/@.*/, '')})` : `+${thread.chatId.replace(/@.*/, '')}`;
+      const revisionCurrent = claim.contractRevision === (thread.contract?.revision ?? null);
+      if (isAutoAcceptEligible({
+        criticality: claim.criticality, claimedAt: claim.claimedAt, now: nowMs,
+        autoAcceptHours: settings.claimAutoAcceptHours, revisionCurrent,
+      })) {
+        const settlement = this.deps.store.autoAcceptCompletionClaim(claim.ref, nowMs);
+        if (settlement.kind === 'settled') {
+          autoAccepted++;
+          await this.deps.sendDirectMessage(
+            thread.ceoChatId,
+            renderAutoAcceptedNotice({ locale: settings.messageLocale, label, task: thread.taskSummary }),
+            `claim_auto_accepted:${claim.ref}`
+          ).catch((err: unknown) => logEvent('warn', 'executive_claim_auto_accept_notify_failed', { error: describeError(err) }));
+          this.deps.publishSse('chat_updated', { chatId: thread.chatId });
+          continue;
+        }
+      }
+      const stage = claimStaleStageFor(nowMs - claim.claimedAt, thresholds);
+      if (stage === 'parked' && claim.staleStage !== 'parked') {
+        const settlement = this.deps.store.parkCompletionClaim(claim.ref, nowMs);
+        if (settlement.kind !== 'settled') continue;
+        parked++;
+        await this.deps.sendDirectMessage(
+          thread.ceoChatId,
+          renderClaimParkedNotice({ locale: settings.messageLocale, label, task: thread.taskSummary }),
+          `claim_parked:${claim.ref}`
+        ).catch((err: unknown) => logEvent('warn', 'executive_claim_park_notify_failed', { error: describeError(err) }));
+        await this.deps.sendDirectMessage(
+          thread.chatId,
+          renderClaimParkedEmployeeNote({ locale: settings.messageLocale, task: thread.taskSummary }),
+          `claim_parked_employee:${claim.ref}`
+        ).catch((err: unknown) => logEvent('warn', 'executive_claim_park_employee_failed', { error: describeError(err) }));
+        this.deps.publishSse('chat_updated', { chatId: thread.chatId });
+      } else if (stage === 'escalated' && claim.staleStage !== 'escalated' && claim.staleStage !== 'parked') {
+        this.deps.store.advanceCompletionClaimStale(claim.ref, 'escalated', nowMs);
+        staleNotified++;
+        await this.deps.sendDirectMessage(
+          thread.ceoChatId,
+          renderClaimStaleEscalation({ locale: settings.messageLocale, label, task: thread.taskSummary, ref: claim.ref }),
+          `claim_stale_escalation:${claim.ref}`
+        ).catch((err: unknown) => logEvent('warn', 'executive_claim_stale_notify_failed', { error: describeError(err) }));
+      } else if (stage === 'reminded' && claim.staleStage === 'none') {
+        this.deps.store.advanceCompletionClaimStale(claim.ref, 'reminded', nowMs);
+        staleNotified++;
+        await this.deps.sendDirectMessage(
+          thread.ceoChatId,
+          renderClaimStaleReminder({ locale: settings.messageLocale, label, task: thread.taskSummary, ref: claim.ref }),
+          `claim_stale_reminder:${claim.ref}`
+        ).catch((err: unknown) => logEvent('warn', 'executive_claim_stale_notify_failed', { error: describeError(err) }));
+      }
+    }
+    return { autoAccepted, staleNotified, parked };
+  }
+
   private async maybeSendDailyDigest(nowMs: number): Promise<boolean> {
     const settings = this.deps.store.getSettings();
     if (!settings.ceoPhone || settings.digestTimes.length === 0) return false;
@@ -583,7 +675,9 @@ export class FollowUpAutopilot {
     for (const t of completed) {
       const label = t.employeeName || t.chatId.replace(/@.*/, '');
       const summary = summaries.get(t.taskKey) ?? summaries.get(t.chatId);
-      done.push(`• ${label}: ${t.taskSummary}${summary ? ` · ${summary}` : ''}`);
+      // #305 AC4: a completion nobody reviewed is labelled as such, never blended into reviewed work.
+      const autoAccepted = this.deps.store.completionDecisionForThread(t.id)?.decision === 'auto_accepted';
+      done.push(`• ${label}: ${t.taskSummary}${summary ? ` · ${summary}` : ''}${autoAccepted ? ` · ${autoAcceptedDigestMark(settings.messageLocale)}` : ''}`);
     }
     for (const t of rankedOpen) {
       const label = t.employeeName || t.chatId.replace(/@.*/, '');
@@ -596,7 +690,11 @@ export class FollowUpAutopilot {
       const latest = `${eta}${goal}${summary ? ` · ${summary}` : ''}`;
       if (t.state === 'awaiting_verification') {
         if (!t.completionClaimRef || t.ceoChatId !== `${settings.ceoPhone}@s.whatsapp.net`) continue;
-        blocked.push(`• ${label}: ${t.taskSummary}${latest}\n${verificationInstructions(settings.messageLocale, t.completionClaimRef)}`);
+        // #305: the digest shows how long the claim has waited, so staleness is visible daily.
+        const claim = this.deps.store.getCompletionClaim(t.completionClaimRef);
+        const waitedHours = claim ? Math.max(0, Math.floor((nowMs - claim.claimedAt) / 3_600_000)) : 0;
+        const waited = waitedHours > 0 ? ` · ⏳ ${waitedHours}h` : '';
+        blocked.push(`• ${label}: ${t.taskSummary}${latest}${waited}\n${verificationInstructions(settings.messageLocale, t.completionClaimRef)}`);
       } else if (t.state === 'blocked' || t.state === 'sick_snoozed' || t.state === 'escalated') {
         // The summary usually restates the blocker, so the line shows one or the other.
         const why = summary ? '' : t.blockerReason ? ` · ${t.blockerReason}` : '';

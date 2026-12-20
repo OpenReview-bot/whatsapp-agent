@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowLeft, Clipboard, Download, KeyRound, Plus, RefreshCw, Search, Tag, Trash2, Upload, Webhook, Workflow, Zap } from 'lucide-react';
-import { crmApi, type ContactStage, type WebhookDeliveryDto } from '../api/crm';
+import { crmApi, type ContactStage, type WebhookAlertDto, type WebhookDeliveryDto } from '../api/crm';
 import { useLocale } from '../locale-context';
 import { IdentityReviewPanel } from './IdentityReviewPanel';
 import { confirmDialog, confirmThen } from './confirm';
@@ -152,8 +152,38 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
   const automations = useCrmResource(tab === 'automations', crmApi.listAutomations, revision);
   const apiKeys = useCrmResource(tab === 'developer', crmApi.listApiKeys, revision);
   const webhooks = useCrmResource(tab === 'developer', crmApi.listWebhooks, revision);
+  const webhookAlerts = useCrmResource(tab === 'developer', crmApi.listWebhookAlerts, revision);
   const eventCatalog = webhooks.data?.catalog?.length ? webhooks.data.catalog : FALLBACK_CATALOG;
   const refresh = () => setRevision(value => value + 1);
+
+  // #453: webhook alerts arrive live over SSE; refetch so the panel and
+  // endpoint pause states reconcile from the authoritative API.
+  const [alertsNowMs, setAlertsNowMs] = useState(0);
+  useEffect(() => {
+    if (tab !== 'developer') return undefined;
+    const firstTick = setTimeout(() => setAlertsNowMs(Date.now()), 0);
+    const ticker = setInterval(() => setAlertsNowMs(Date.now()), 60_000);
+    if (typeof EventSource === 'undefined') {
+      return () => {
+        clearTimeout(firstTick);
+        clearInterval(ticker);
+      };
+    }
+    const events = new EventSource('/api/events');
+    const onAlertEvent = () => setRevision(value => value + 1);
+    events.addEventListener('crm_webhook_alert', onAlertEvent);
+    events.addEventListener('crm_webhook_alert_resolved', onAlertEvent);
+    return () => {
+      clearTimeout(firstTick);
+      clearInterval(ticker);
+      events.close();
+    };
+  }, [tab]);
+
+  const alertEndpointUrl = (alert: WebhookAlertDto) =>
+    webhooks.data?.webhooks.find(webhook => webhook.id === alert.endpointId)?.url ?? alert.endpointId;
+  const activeAlerts = (webhookAlerts.data?.alerts ?? []).filter(alert => !alert.resolvedAt);
+  const resolvedAlerts = (webhookAlerts.data?.alerts ?? []).filter(alert => alert.resolvedAt).slice(0, 5);
 
   async function runAction(action: () => Promise<void>, failure: string, reload = true) {
     if (mutationLock.current) return;
@@ -340,6 +370,11 @@ export function CrmHubPage({ onClose }: { onClose: () => void }) {
             <form className="crm-form" onSubmit={createKey}><fieldset disabled={busy || apiKeys.loading || apiKeys.error || !!revealedKey}><Field label={tr('اسم التكامل', 'Integration name')}><input value={keyName} onChange={e => setKeyName(e.target.value)} placeholder="n8n-crm" required/></Field><fieldset className="crm-check-group"><legend>{tr('الصلاحيات', 'Permissions')}</legend><div className="crm-check-grid">{AVAILABLE_SCOPES.map(scope => <label key={scope}><input type="checkbox" checked={keyScopes.includes(scope)} onChange={e => setKeyScopes(prev => e.target.checked ? [...prev, scope] : prev.filter(value => value !== scope))}/><code dir="ltr">{scope}</code></label>)}</div></fieldset><button className="crm-button crm-primary" type="submit" disabled={!keyName.trim() || !keyScopes.length}><Plus size={16}/>{tr('إنشاء مفتاح', 'Create API key')}</button></fieldset></form>
             <ResourceState {...apiKeys} loadingText={tr('جارٍ تحميل المفاتيح…', 'Loading API keys…')} onRetry={refresh}/>
             {apiKeys.data && <div className="crm-list">{apiKeys.data.apiKeys.length === 0 ? <p className="crm-state">{tr('لا توجد مفاتيح API بعد.', 'No API keys yet.')}</p> : apiKeys.data.apiKeys.map(key => <div className="crm-record" key={key.id}><div className="crm-record-text"><strong dir="auto">{key.name}</strong> <code dir="ltr">{key.keyPrefix}…</code><p><bdi>{key.scopes.join(', ')}</bdi></p><small>{key.revokedAt ? tr('ملغى', 'Revoked') : tr('نشط', 'Active')}</small></div>{!key.revokedAt && <button type="button" className="crm-button crm-danger" disabled={busy} onClick={() => confirmAction(tr('إلغاء هذا المفتاح؟ سيفقد التكامل إمكانية الوصول.', 'Revoke this key? The integration will lose access.'), async () => { if (!(await crmApi.revokeApiKey(key.id)).revoked) throw new Error('not revoked'); }, tr('تعذر إلغاء المفتاح.', 'Could not revoke API key.'), tr('إلغاء المفتاح', 'Revoke key'))}>{tr('إلغاء المفتاح', 'Revoke key')}</button>}</div>)}</div>}
+          </section>
+          <section className="crm-integration"><div className="crm-section-heading"><div><h3>{tr('تنبيهات الويب هوك', 'Webhook alerts')}</h3><p>{webhookAlerts.data ? tr(`${webhookAlerts.data.summary.active} تحتاج انتباهًا · ${webhookAlerts.data.summary.acknowledged} مكتومة`, `${webhookAlerts.data.summary.active} need attention · ${webhookAlerts.data.summary.acknowledged} acknowledged`) : tr('تنبيهات قاطع الدائرة والتسليمات الميتة.', 'Circuit-breaker and dead-letter alerts.')}</p></div></div>
+            <ResourceState loading={webhookAlerts.loading} error={webhookAlerts.error} loadingText={tr('جارٍ تحميل التنبيهات...', 'Loading alerts...')} onRetry={refresh}/>
+            {webhookAlerts.data && (activeAlerts.length === 0 ? <p className="crm-state">{tr('لا توجد تنبيهات نشطة — كل الوجهات سليمة.', 'No active alerts — every endpoint is healthy.')}</p> : <div className="crm-list">{activeAlerts.map(alert => <div className="crm-record" key={alert.id} role={alert.acknowledgedAt ? undefined : 'alert'}><div className="crm-record-text"><p><bdi>{alert.kind === 'circuit_open' ? tr('قاطع الدائرة مفتوح', 'Circuit-breaker open') : tr('تسليم ميت', 'Dead-letter delivery')}</bdi> · <code dir="ltr">{alertEndpointUrl(alert)}</code></p><small>{alert.message} · {tr(`منذ ${formatDurationMinutes(alertsNowMs - alert.createdAt)}`, `${formatDurationMinutes(alertsNowMs - alert.createdAt)} ago`)}{alert.acknowledgedAt ? <> · {tr('مكتوم', 'acknowledged')}</> : null}</small></div>{!alert.acknowledgedAt && <div className="crm-actions"><button type="button" className="crm-button" disabled={busy} onClick={() => { void runAction(async () => { await crmApi.acknowledgeWebhookAlert(alert.id); setNotice(tr('كُتم التنبيه؛ سيُغلق تلقائيًا عند تعافي الوجهة.', 'Alert acknowledged; it resolves automatically when the endpoint recovers.')); }, tr('تعذر كتم التنبيه.', 'Could not acknowledge alert.')); }}>{tr('كتم', 'Acknowledge')}</button></div>}</div>)}</div>)}
+            {resolvedAlerts.length > 0 && <div className="crm-list">{resolvedAlerts.map(alert => <div className="crm-record" key={alert.id}><div className="crm-record-text"><p><bdi>{alert.kind === 'circuit_open' ? tr('قاطع الدائرة مفتوح', 'Circuit-breaker open') : tr('تسليم ميت', 'Dead-letter delivery')}</bdi> · <code dir="ltr">{alertEndpointUrl(alert)}</code></p><small>{tr('أُغلق بعد التعافي', 'Resolved after recovery')} · <bdi>{new Date(alert.resolvedAt ?? alert.createdAt).toLocaleTimeString()}</bdi></small></div></div>)}</div>}
           </section>
           <section className="crm-integration"><div className="crm-section-heading"><div><h3><Webhook size={18}/>{tr('ويب هوك صادرة', 'Outbound webhooks')}</h3><p>HMAC-SHA256 · {webhooks.data ? tr(`${webhooks.data.webhooks.filter(webhook => webhook.enabled).length} نشطة`, `${webhooks.data.webhooks.filter(webhook => webhook.enabled).length} active`) : tr('إشعارات موقّعة للأحداث المحددة.', 'Signed notifications for selected events.')}</p></div></div>
             {credential(revealedSecret, () => setRevealedSecret(''))}

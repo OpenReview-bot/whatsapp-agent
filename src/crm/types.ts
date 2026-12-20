@@ -142,6 +142,18 @@ export interface WebhookAlert {
   message: string;
   createdAt: number;
   resolvedAt?: number;
+  /** Operator muted this alert; it stays unresolved (and deduped) until recovery. */
+  acknowledgedAt?: number;
+}
+
+/** Operator-facing webhook alert counts: `active` still needs attention. */
+export interface WebhookAlertSummary {
+  /** Unresolved and unacknowledged alerts. */
+  active: number;
+  /** Unresolved alerts the operator already muted. */
+  acknowledged: number;
+  /** Age of the oldest unresolved alert, when any. */
+  oldestActiveAgeMs?: number;
 }
 
 export interface CrmOverview {
@@ -153,6 +165,8 @@ export interface CrmOverview {
   totalAutomationRuns: number;
   activeApiKeys: number;
   activeWebhooks: number;
+  /** #453: unresolved, unacknowledged webhook alerts needing operator attention. */
+  activeWebhookAlerts: number;
   recentDeliveries: {
     total: number;
     succeeded: number;

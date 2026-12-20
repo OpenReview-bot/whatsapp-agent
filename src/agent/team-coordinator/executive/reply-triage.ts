@@ -97,6 +97,8 @@ export function isAcknowledgementOnly(text: string): boolean {
 
 const ROUTE_BY_INTENT: Record<EmployeeReplyIntent, { routing: ReplyRouting; reason: ReplyRoutingReason }> = {
   done: { routing: 'notify', reason: 'completion_claim' },
+  // #305: partial progress is routine news for the digest, never a decision for the CEO.
+  progress: { routing: 'digest', reason: 'progress_update' },
   sick_leave: { routing: 'notify', reason: 'absence' },
   blocked: { routing: 'decide', reason: 'blocker' },
   waiting_on_peer: { routing: 'notify', reason: 'waiting_on_peer' },

@@ -3,6 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { addColumnIfMissing, migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { isMetaTemplateName } from '../domain/meta-template-name';
+import { logEvent } from '../observability/safe-log';
+import { resolveFollowUpConfigWarning } from './followup-config-warning';
 import { isRecord as isRecordValue, sqliteTransaction } from '../domain/sqlite-values';
 import {
   isBuyingSignal,
@@ -25,10 +27,14 @@ import {
   type SalesPersonaStyle,
   type SalesPipelineMetrics,
   type SalesPlaybookConfig,
+  type SalesPlaybookConfigView,
   type SalesStage
 } from './types';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { dataFilePath } from '../persistence/sqlite/data-files';
+import type { PromptStamp } from '../domain/types';
+import type { PromptVersionStore } from '../prompts/prompt-versions';
+import { resolveTurnPrompt, serializeSalesPrompt } from '../prompts/wiring';
 import {
   assertConcreteNextAction,
   INITIAL_STAGE,
@@ -498,6 +504,36 @@ export type DealWriteInput = Omit<SalesDealState, 'lastUpdatedAt' | 'turnCount' 
 
 export class SalesPipelineStore {
   private readonly db: Database;
+  /** #459: when wired, sales text lives in campaign prompt versions; edits become drafts. */
+  private promptVersions?: PromptVersionStore;
+  private lastCampaignDraftId?: string;
+
+  setPromptVersionStore(store: PromptVersionStore): void {
+    this.promptVersions = store;
+  }
+
+  /** #459: the prompt stamp a sales turn for this brand runs under, when versions are wired. */
+  promptStampFor(brandId: string): PromptStamp | undefined {
+    if (!this.promptVersions) return undefined;
+    this.ensureCampaignSeeded(brandId, this.readConfigRow(brandId));
+    return resolveTurnPrompt(this.promptVersions, brandId, { platformText: '' }).stamp;
+  }
+
+  /** #459: the campaign draft the last saveConfig created, for operator surfaces. */
+  getCampaignDraftId(): string | undefined {
+    return this.lastCampaignDraftId;
+  }
+
+  private ensureCampaignSeeded(brandId: string, config: SalesPlaybookConfig): void {
+    if (!this.promptVersions) return;
+    if (this.promptVersions.listVersions(brandId, 'campaign').length > 0) return;
+    const version = this.promptVersions.createVersion({
+      scopeId: brandId,
+      layer: 'campaign',
+      content: serializeSalesPrompt(config),
+    });
+    this.promptVersions.movePointer({ scopeId: brandId, layer: 'campaign', versionId: version.id });
+  }
 
   constructor({ dbPath = dataFilePath('salesPipeline') }: { dbPath?: string } = {}) {
     if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
@@ -743,6 +779,24 @@ export class SalesPipelineStore {
   }
 
   getConfig(brandId: string): SalesPlaybookConfig {
+    const config = this.readConfigRow(brandId);
+    if (!this.promptVersions) return config;
+    // #459: the text the model reads is the published campaign version. The row
+    // keeps the numeric guardrails, which code enforces deterministically and
+    // which are therefore settings, not prompt text.
+    this.ensureCampaignSeeded(brandId, config);
+    const campaign = resolveTurnPrompt(this.promptVersions, brandId, { platformText: '' }).campaign;
+    if (!campaign) return config;
+    return {
+      ...config,
+      personaStyle: isSalesPersonaStyle(campaign.personaStyle) ? campaign.personaStyle : config.personaStyle,
+      dialect: isSalesDialect(campaign.dialect) ? campaign.dialect : config.dialect,
+      valueProposition: campaign.valueProposition,
+      guaranteeStatement: campaign.guaranteeStatement,
+    };
+  }
+
+  private readConfigRow(brandId: string): SalesPlaybookConfig {
     const row = this.db
       .query<RawConfigRow, [string]>('SELECT * FROM sales_configs WHERE brand_id=? LIMIT 1')
       .get(brandId);
@@ -764,21 +818,56 @@ export class SalesPipelineStore {
     };
   }
 
-  saveConfig(brandId: string, patch: Partial<Omit<SalesPlaybookConfig, 'brandId' | 'updatedAt'>>): SalesPlaybookConfig {
-    // An empty name clears the setting.
-    if (patch.followUpTemplate && !isMetaTemplateName(patch.followUpTemplate)) {
+  /** Stored config plus its derived #509 follow-up warning, as owner-facing surfaces see it. */
+  getConfigView(brandId: string): SalesPlaybookConfigView {
+    const config = this.getConfig(brandId);
+    return { ...config, followUpConfigWarning: resolveFollowUpConfigWarning(config) };
+  }
+
+  saveConfig(brandId: string, patch: Partial<Omit<SalesPlaybookConfig, 'brandId' | 'updatedAt'>>): SalesPlaybookConfigView {
+    // An empty (or whitespace-only) name clears the setting; any other value
+    // must be a Meta template name. Enabling without a template still saves:
+    // the returned view carries the #509 warning instead of failing the save.
+    const followUpTemplate = patch.followUpTemplate?.trim();
+    if (followUpTemplate && !isMetaTemplateName(followUpTemplate)) {
       throw new InvalidSalesConfigError('followUpTemplate must be a Meta template name');
     }
     const current = this.getConfig(brandId);
     const next: SalesPlaybookConfig = {
       ...current,
       ...patch,
+      ...(followUpTemplate !== undefined ? { followUpTemplate } : {}),
       brandId,
       maxDiscountPct: Math.max(0, Math.min(50, Math.round(patch.maxDiscountPct ?? current.maxDiscountPct))),
       requireApprovalAboveCents: Math.max(0, Math.round(patch.requireApprovalAboveCents ?? current.requireApprovalAboveCents)),
       autoFollowUpHours: Math.max(1, Math.min(168, Math.round(patch.autoFollowUpHours ?? current.autoFollowUpHours))),
       updatedAt: Date.now()
     };
+    if (this.promptVersions) {
+      // #459 shim: sales text edits become campaign drafts; the row keeps the
+      // published text until the draft passes the gate and its pointer moves.
+      const nextText = serializeSalesPrompt(next);
+      if (nextText !== serializeSalesPrompt(current)) {
+        const versions = this.promptVersions.listVersions(brandId, 'campaign');
+        const newest = versions[versions.length - 1];
+        try {
+          const draft = this.promptVersions.createDraft({
+            scopeId: brandId,
+            layer: 'campaign',
+            content: nextText,
+            ...(newest ? { baseVersionId: newest.id } : {}),
+          });
+          this.lastCampaignDraftId = draft.id;
+        } catch (error) {
+          if (newest && newest.content === nextText) this.lastCampaignDraftId = newest.id;
+          else throw error;
+        }
+      }
+      next.personaStyle = current.personaStyle;
+      next.dialect = current.dialect;
+      next.valueProposition = current.valueProposition;
+      next.guaranteeStatement = current.guaranteeStatement;
+    }
     this.db
       .query(
         `INSERT INTO sales_configs (
@@ -810,7 +899,26 @@ export class SalesPipelineStore {
         next.guaranteeStatement,
         next.updatedAt
       );
-    return next;
+    // #509: log warning transitions at the single write path, so the API,
+    // MCP and fable-patch saves all surface the same raised/cleared events.
+    const previousWarning = resolveFollowUpConfigWarning(current);
+    const followUpConfigWarning = resolveFollowUpConfigWarning(next);
+    if (followUpConfigWarning && followUpConfigWarning.code !== previousWarning?.code) {
+      logEvent('warn', 'sales_followup_config_warning_raised', {
+        brand: brandId,
+        code: followUpConfigWarning.code,
+        reason: followUpConfigWarning.reason,
+        field: followUpConfigWarning.field
+      });
+    } else if (!followUpConfigWarning && previousWarning) {
+      logEvent('warn', 'sales_followup_config_warning_cleared', {
+        brand: brandId,
+        code: previousWarning.code,
+        reason: previousWarning.reason,
+        field: previousWarning.field
+      });
+    }
+    return { ...next, followUpConfigWarning };
   }
 
   // ---------------------------------------------------------- pipeline settings

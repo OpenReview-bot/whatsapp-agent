@@ -8,6 +8,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 import { isRecord } from '../src/domain/sqlite-values';
 import { createWhatsAppMcpServer } from '../src/mcp/server';
+import { grantTrifectaApproval } from '../src/mcp/trifecta-guard';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
@@ -27,6 +28,14 @@ async function callJson(client: Client, name: string, args: Record<string, unkno
   const parsed: unknown = JSON.parse(item.text);
   if (!isRecord(parsed)) throw new Error(`Expected JSON object response from ${name}`);
   return parsed;
+}
+
+/** #581: gated calls are held for owner approval; grant it as the dashboard would, then retry. */
+async function callJsonApproved(client: Client, memory: MemoryStore, name: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  const first = await callJson(client, name, args);
+  if (first.status !== 'approval_required') return first;
+  expect(grantTrifectaApproval(memory, String(first.approvalId))).toBe(true);
+  return callJson(client, name, args);
 }
 
 describe('MCP Full App Control Upgrade', () => {
@@ -78,11 +87,12 @@ describe('MCP Full App Control Upgrade', () => {
 
       // 3. Contact Dossier & CRM Stage & Tags & API Keys (masked)
       const chatId = '201000000001@s.whatsapp.net';
-      await callJson(client, 'whatsapp_update_contact_dossier', {
+      const dossierRes = await callJsonApproved(client, memory, 'whatsapp_update_contact_dossier', {
         chatId,
         name: 'أحمد علي',
         addFact: 'يفضل الدفع عند الاستلام',
       });
+      expect(dossierRes.dossier).toMatchObject({ name: 'أحمد علي' });
       const stageRes = await callJson(client, 'whatsapp_update_contact_stage', {
         chatId,
         stage: 'qualified',
@@ -92,7 +102,7 @@ describe('MCP Full App Control Upgrade', () => {
       const tagRes = await callJson(client, 'whatsapp_create_tag', { name: 'VIP', color: '#10b981' });
       expect(tagRes.tag).toMatchObject({ name: 'VIP' });
 
-      const keyCreated = await callJson(client, 'whatsapp_create_api_key', {
+      const keyCreated = await callJsonApproved(client, memory, 'whatsapp_create_api_key', {
         name: 'agent-test-key',
         scopes: ['contacts:read'],
       });

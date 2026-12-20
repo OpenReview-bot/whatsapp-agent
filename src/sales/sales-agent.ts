@@ -578,6 +578,7 @@ export class SalesAgent {
       .map((sku) => this.deps.catalog.getItem(brandId, sku))
       .filter((item): item is CatalogItem => item !== undefined);
     const mediaAttachments = finalAction === 'reply' ? buildMediaAttachments(recommendedItems) : [];
+    const promptStamp = this.deps.pipeline.promptStampFor(brandId);
 
     return {
       decision: {
@@ -596,7 +597,9 @@ export class SalesAgent {
         contactStage: CONTACT_STAGE_MAP[effectiveStage],
         ...(grounding.trace ? { grounding: grounding.trace } : {}),
         claimGate: claimGate.claims.length > 0 ? claimGate : undefined,
-        ...(mediaAttachments.length ? { mediaAttachments } : {})
+        ...(mediaAttachments.length ? { mediaAttachments } : {}),
+        // #459: the campaign prompt versions this sales turn ran under.
+        ...(promptStamp ? { promptStamp } : {})
       },
       shouldSendImmediately: finalAction === 'reply' && agentMode === 'autopilot',
       deal,

@@ -1,0 +1,263 @@
+# Account isolation inventory (#216, AC-21)
+
+Baseline: `08d154c` (upstream main, 2026-12-20). Source of truth:
+`src/persistence/account-isolation-inventory.ts` — this doc is its human
+projection, and `tests/account-isolation-inventory.test.ts` fails when a
+scope is missing here, when a new store/cache/worker/queue/table appears
+uninventoried, or when a scope claimed proven cites no existing negative test.
+
+AC-21: every scope has an owner, a migration risk, and a negative test;
+unproven scopes block multiplexing. This inventory records facts only — the
+scope-owner and multiplexing design picks belong to #205 (typed principals)
+and #215 (scoped admission and budgets).
+
+## Verdict at baseline
+
+- Scopes inventoried: 28
+- Proven by negative test: 10
+- Blocking multiplexing (partial or unproven): 18
+
+Multiplexing (more than one WhatsApp account in one runtime) is **blocked**
+today: the session, credential, store, worker, and cache scopes below marked
+blocked must each gain an account key and a negative test first. The proven
+scopes are the ones whose keying already separates accounts or brands and
+whose denial is exercised by a test.
+
+## Scopes
+
+| Scope | Category | Proof | Migration risk | Multiplexing |
+|---|---|---|---|---|
+| baileys-session | transport-session | proven | high | ready |
+| meta-cloud-transport | transport-session | proven | medium | ready |
+| sqlite-main-store | store | partial | high | blocked |
+| postgres-store | store | partial | high | blocked |
+| send-ledger | queue | proven | medium | ready |
+| inbound-jobs | queue | partial | medium | blocked |
+| broadcast | store | partial | medium | blocked |
+| enterprise-memory | store | proven | medium | ready |
+| identity-directory | store | proven | low | ready |
+| crm | store | partial | medium | blocked |
+| sales | store | partial | medium | blocked |
+| attribution | store | partial | medium | blocked |
+| agenda | store | partial | medium | blocked |
+| agenda-calendar-cache | cache | unproven | medium | blocked |
+| budget-policies | store | proven | low | ready |
+| usage-ledger | store | proven | low | ready |
+| rate-limiter | queue | proven | low | ready |
+| execution-queue | queue | partial | medium | blocked |
+| decision-queues | queue | partial | medium | blocked |
+| reflection-worker | worker | proven | medium | ready |
+| proactive-workers | worker | partial | high | blocked |
+| team-coordinator | store | partial | medium | blocked |
+| owner-credentials | credential | partial | high | blocked |
+| connector-credentials | credential | partial | high | blocked |
+| caches | cache | unproven | medium | blocked |
+| data-subject-exports | export | proven | medium | ready |
+| transport-health | store | partial | low | blocked |
+| auxiliary-stores | store | partial | medium | blocked |
+
+## Per-scope detail
+
+### baileys-session
+
+- Owner: `src/transport/whatsapp-socket.ts`, `src/transport/session-ownership.ts`, `src/transport/paired-creds.ts`
+- Scope key today: One session directory per process; Baileys creds carry the paired account identity (creds.me.id).
+- Migration risk: high — Multiplexing needs one owned session directory and socket lifecycle per account; credential files must never be shared or copied between accounts.
+- Proof: proven — negative test: `tests/session-ownership.test.ts :: rejects a competing process before socket construction, even through a symlink, while distinct sessions work`
+
+### meta-cloud-transport
+
+- Owner: `src/transport/meta-cloud-api.ts`, `src/transport/meta-inbound-media.ts`, `src/transport/egress-proxy.ts`
+- Scope key today: Single configured phoneNumberId; inbound webhooks are matched to it and sends stamp transportAccountId.
+- Migration risk: medium — Per-account phoneNumberId routing and webhook fan-out; the transportAccountId stamp already exists on send intents.
+- Proof: proven — negative test: `tests/meta-runtime-composition.test.ts :: owner sends one native prompt and sees only the verified canonical selection (wrong transportAccountId rejected with 400)`
+
+### sqlite-main-store
+
+- Owner: `src/domain/db.ts`, `src/domain/data-dir.ts`, `src/persistence/sqlite/datastore.ts`, `src/persistence/sqlite/migrations.ts`, `src/persistence/sqlite/data-files.ts`, `src/persistence/data-directory-use.ts`
+- Scope key today: One data directory per process (DATA_DIR); chats/messages keyed by chat JID with no account column.
+- Migration risk: high — Either one data directory per account or an account column plus backfill on every chat-keyed table; JIDs collide across accounts (same customer, two numbers).
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### postgres-store
+
+- Owner: `src/persistence/postgres/learning-store.ts`, `src/persistence/postgres/migrate.ts`, `src/persistence/postgres/runtime-selection.ts`, `src/persistence/postgres/sqlite-import.ts`, `src/persistence/postgres/action-journal.ts`
+- Scope key today: wa_agent schema; brand_id leads primary keys (PRIMARY KEY (brand_id, id)); no account column.
+- Migration risk: high — Brand is not account: two accounts under one brand would share rows. Needs an account key or a schema-per-account decision (#205).
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### send-ledger
+
+- Owner: `src/domain/send-ledger.ts`, `src/domain/send-intent-service.ts`
+- Scope key today: Send intents stamp transportAccountId at creation; dispatch denies when the live transport account differs.
+- Migration risk: medium — Dispatch must select the transport by the stamped account instead of comparing against the single live one.
+- Proof: proven — negative test: `tests/meta-runtime-composition.test.ts :: owner sends one native prompt and sees only the verified canonical selection (wrong transportAccountId rejected with 400)`
+
+### inbound-jobs
+
+- Owner: `src/domain/inbound-job-ledger.ts`
+- Scope key today: Jobs keyed by chat JID; the receiving account is implied by the single transport.
+- Migration risk: medium — Job rows need the receiving account stamped at ingest so workers never process another account's inbound work.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### broadcast
+
+- Owner: `src/domain/broadcast-store.ts`, `src/domain/broadcast-types.ts`
+- Scope key today: Campaigns and recipients carry brand_id and chat_id; opt-outs are chat-keyed.
+- Migration risk: medium — Opt-outs and recipient eligibility are per sending number in WhatsApp policy; brand keying alone does not separate two numbers of one brand.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### enterprise-memory
+
+- Owner: `src/domain/enterprise-memory.ts`, `src/domain/memory-store.ts`, `src/domain/aspect-memory.ts`, `src/domain/entity-graph.ts`, `src/domain/fold-repository.ts`, `src/domain/learning-memory.ts`, `src/agent/brand-knowledge.ts`, `src/agent/customer-context.ts`
+- Scope key today: brand_id + scope + scope_id on every memory row and index; credential screening fails closed before writes.
+- Migration risk: medium — Brand-scoped today; account multiplexing needs the account folded into scope_id or a new key column, plus cache re-keying (see caches).
+- Proof: proven — negative test: `tests/enterprise-memory.test.ts :: isolates memories by brandId and scope and excludes expired memories`
+
+### identity-directory
+
+- Owner: `src/identity/contact-directory.ts`
+- Scope key today: brand_id on every table; UNIQUE(brand_id, jid) on aliases; resolution joins on brand.
+- Migration risk: low — Brand keying is complete and enforced by constraints; account multiplexing maps account→brand or adds an account key beside brand_id.
+- Proof: proven — negative test: `tests/account-isolation-negative.test.ts :: identity directory: a JID observed under brand A does not resolve under brand B`
+
+### crm
+
+- Owner: `src/crm/crm-store.ts`
+- Scope key today: brand_id on contacts, tags, merges, automations, webhook endpoints; crm_api_keys hold per-brand credentials.
+- Migration risk: medium — Brand-complete rows; API keys and webhook deliveries must additionally bind to the sending account before multiplexing.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### sales
+
+- Owner: `src/sales/catalog-store.ts`, `src/sales/orders-store.ts`, `src/sales/pipeline-store.ts`, `src/sales/proposal-store.ts`, `src/sales/predictive-scorer.ts`, `src/sales/store-webhooks.ts`
+- Scope key today: brand_id throughout orders, catalog, pipeline, and proposals.
+- Migration risk: medium — Brand-complete; order confirmation sends must route through the owning account's transport (composes with send-ledger).
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### attribution
+
+- Owner: `src/attribution/store.ts`, `src/attribution/meta-capi.ts`
+- Scope key today: brand_id on touches and conversions; attribution_secret stores the per-brand signing secret.
+- Migration risk: medium — Secrets are brand-keyed; conversion events must not be attributed across accounts sharing a brand.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### agenda
+
+- Owner: `src/agenda/reservations.ts`, `src/agenda/owner-agenda.ts`
+- Scope key today: brand_id on reservations; owner schedules are single-owner rows.
+- Migration risk: medium — Owner schedules assume one operator; multiplexing needs per-account owner rows or an account key.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### agenda-calendar-cache
+
+- Owner: `src/agenda/calendar-listing-cache.ts`
+- Scope key today: Cache key is the requested time range only — no brand or account component.
+- Migration risk: medium — Safe only while one calendar is served; the key must gain the calendar/account identity before a second account reads listings.
+- Proof: unproven — no negative test yet; blocks multiplexing
+
+### budget-policies
+
+- Owner: `src/ai/budget-policy-store.ts`
+- Scope key today: Policy key is workspaceId:scopeType:scopeId:windowKind with scopeType workspace|account|channel.
+- Migration risk: low — Account scope already exists in the key; durability and per-agent identity are #215's surface, not an isolation gap.
+- Proof: proven — negative test: `tests/account-isolation-negative.test.ts :: budget policies: account A hard-stop does not deny account B`
+
+### usage-ledger
+
+- Owner: `src/ai/usage-ledger.ts`
+- Scope key today: Every record carries accountId; spend and admission filter by it.
+- Migration risk: low — In-memory and bounded (eviction lowers recorded spend — #215); account keying itself is complete.
+- Proof: proven — negative test: `tests/account-isolation-negative.test.ts :: usage ledger: account A spend never counts against account B`
+
+### rate-limiter
+
+- Owner: `src/domain/rate-limiter.ts`
+- Scope key today: Per-chat timestamp windows, duplicate hashes, and serialized send queues keyed by chatId.
+- Migration risk: low — Chat keys must become account-qualified when two accounts can message the same JID; queue eviction already prevents unbounded growth.
+- Proof: proven — negative test: `tests/account-isolation-negative.test.ts :: rate limiter: chat A exhausting its quota and queue does not throttle chat B`
+
+### execution-queue
+
+- Owner: `src/agent/execution-queue.ts`
+- Scope key today: Per-key serialized execution ownership; keys are conversation-scoped by callers.
+- Migration risk: medium — Key composition is caller-chosen; multiplexing needs account-qualified keys at every call site or the queue takes an account dimension.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### decision-queues
+
+- Owner: `src/domain/decision-queues.ts`
+- Scope key today: Decision items keyed by chat/queue identity under the single owner session.
+- Migration risk: medium — Human decisions must route to the owning account's operator surface; no account stamp on items today.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### reflection-worker
+
+- Owner: `src/agent/reflection-worker.ts`
+- Scope key today: Per-chat activity map; brandId defaults to 'default'; writes go through scoped memory consolidation.
+- Migration risk: medium — Worker instances are per-process; multiplexing needs one worker (or account-stamped activity) per account so cold-thread reflection never crosses accounts.
+- Proof: proven — negative test: `tests/reflection-isolation.test.ts :: a foreign chatId in customerInsights never writes another customer profile, while valid same-chat facts still land`
+
+### proactive-workers
+
+- Owner: `src/agent/proactive-coordinator.ts`, `src/agent/proactive-intelligence-store.ts`, `src/agent/follow-ups.ts`, `src/agent/conversation-initiator.ts`, `src/agent/inbound-planner.ts`
+- Scope key today: Follow-ups, initiations, and proactive detections keyed by brand/chat under the single transport.
+- Migration risk: high — Autonomous sends are the highest-risk multiplexing surface: every scheduled action needs the owning account stamped and re-checked at dispatch.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### team-coordinator
+
+- Owner: `src/agent/team-coordinator/policy-store.ts`, `src/agent/team-coordinator/approval-store.ts`, `src/agent/team-coordinator/schema.ts`, `src/agent/team-coordinator/activation-schema.ts`, `src/agent/team-coordinator/approval-schema.ts`, `src/agent/team-coordinator/dependency-schema.ts`, `src/agent/team-coordinator/draft-request-receipts.ts`, `src/agent/team-coordinator/routing.ts`, `src/agent/team-coordinator/scheduler.ts`, `src/agent/team-coordinator/production-host.ts`, `src/agent/team-coordinator/production-participant-authorization.ts`, `src/agent/team-coordinator/executive/ceo-priorities.ts`, `src/agent/team-coordinator/executive/ceo-reminders.ts`, `src/agent/team-coordinator/executive/ceo-settings.ts`, `src/agent/team-coordinator/executive/enrollment.ts`, `src/agent/team-coordinator/executive/owner-challenge.ts`, `src/agent/team-coordinator/executive/owner-preferences.ts`, `src/agent/team-coordinator/executive/room-binding.ts`, `src/agent/team-coordinator/executive/team-consensus-engine.ts`, `src/agent/team-coordinator/learning/reflection.ts`, `src/agent/team-coordinator/learning/repository.ts`, `src/agent/team-coordinator/playbooks/repository.ts`, `src/agent/team-coordinator/playbooks/triggers.ts`
+- Scope key today: Grants, approvals, and routing carry accountId; executive state is single-owner.
+- Migration risk: medium — Policy/approval mechanics are account-aware; executive singletons (priorities, reminders, settings) need per-account rows.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### owner-credentials
+
+- Owner: `src/server/dashboard-auth.ts`, `src/server/runtime-attach.ts`
+- Scope key today: One owner session principal (wa_owner_session); attach write grants are HMAC proofs over a per-process key.
+- Migration risk: high — A second account has no principal today: typed principals and per-grant revocation are #205's decision, and this scope blocks multiplexing until they land.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### connector-credentials
+
+- Owner: `src/agent/connector-settings.ts`, `src/security/secret-proposals.ts`
+- Scope key today: Connector settings and secret proposals stored per brand/connector in the main store.
+- Migration risk: high — Provider keys (model, Meta, CRM) must bind to an account scope so one account's key is never spent or leaked by another.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### caches
+
+- Owner: `src/domain/redis-cache.ts`, `src/domain/content-cached-retrieval.ts`
+- Scope key today: Content- and query-keyed caches; keys carry no account or brand component.
+- Migration risk: medium — Cached retrieval can serve one account's content to another once two accounts share a process; keys must gain the scope identity.
+- Proof: unproven — no negative test yet; blocks multiplexing
+
+### data-subject-exports
+
+- Owner: `src/persistence/data-subject/data-subject.ts`, `src/persistence/data-subject/inventory.ts`, `src/persistence/data-subject/notebook.ts`, `src/persistence/backup.ts`
+- Scope key today: Per-contact export/erase walks the contact-data inventory; backups are whole-data-directory snapshots under session ownership.
+- Migration risk: medium — Export/erase is contact-scoped and proven; whole-directory backups must become per-account before a shared directory is possible.
+- Proof: proven — negative test: `tests/data-subject.test.ts :: exports every row about the contact and nothing about anyone else`
+
+### transport-health
+
+- Owner: `src/transport/transport-health-store.ts`
+- Scope key today: Health and recycle state for the single live transport.
+- Migration risk: low — Rows need the transport/account identity when more than one transport exists; no cross-account data is held.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### auxiliary-stores
+
+- Owner: `src/domain/assistant-settings-store.ts`, `src/domain/call-log-store.ts`, `src/domain/experience-ledger.ts`, `src/domain/rsi-ledger.ts`, `src/domain/fable-patch-store.ts`, `src/domain/idempotency-receipts.ts`, `src/domain/webhook-archive.ts`, `src/domain/meta-template-lifecycle.ts`, `src/prompts/prompt-versions.ts`, `src/agent/quality-loop.ts`, `src/agent/task-switch-engine.ts`, `src/agent/tools.ts`, `src/ai/fast-decision/observation-store.ts`
+- Scope key today: Settings, call log, ledgers, receipts, archives, and prompt versions keyed by chat, brand, or singleton rows under the single account.
+- Migration risk: medium — Singleton settings and chat-keyed ledgers each need an account stamp or per-account instances; idempotency receipts must not dedupe across accounts.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+## How to extend
+
+Adding a store, cache, worker, queue, or table: add its owner file to an
+existing scope or add a scope entry (owner, scope key, migration risk), mark
+it proven only with a negative test that drives scope A and asserts scope B
+is denied or unaffected, and regenerate this doc's table from the inventory
+module. The guard test enforces all three.

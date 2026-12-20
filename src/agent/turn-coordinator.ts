@@ -139,7 +139,9 @@ export class AgentTurnCoordinator {
       confidence: decision.confidence,
       status: 'pending',
       createdAt: Date.now(),
-      claimGate: decision.claimGate
+      claimGate: decision.claimGate,
+      // #459: the sales draft carries the prompt versions that produced it.
+      ...(decision.promptStamp ? { promptStamp: decision.promptStamp } : {})
     };
     try {
       this.deps.memory.saveDraft(draftCreated);

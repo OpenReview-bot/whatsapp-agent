@@ -11,6 +11,7 @@ import { VoiceNotesSettings } from './VoiceNotesSettings';
 import { FablePatchPanel } from './FablePatchPanel';
 import { LearningCompactionPanel } from './LearningCompactionPanel';
 import { FastDecisionPanel } from './FastDecisionPanel';
+import { PromptVersionsPanel } from './PromptVersionsPanel';
 
 type SettingsSection = 'general' | 'assistant' | 'models' | 'patches' | 'data';
 
@@ -583,11 +584,13 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                   </section>
                   <VoiceNotesSettings onDesignBusy={setVoiceDesignBusy} key={voiceReset} profiles={persona.voiceProfiles ?? []} legacyVoice={persona.voiceName} onChange={profiles=>setField('voiceProfiles', profiles)} onLegacyChange={voice=>setField('voiceName',voice)} />
                   <FastDecisionPanel />
+                  <PromptVersionsPanel />
                   <section className="wa-ps-card">
                     <div className="wa-ps-card-head"><div><h2>{tr('التحكم في الاستجابة', 'Response controls')}</h2><p>{tr('اضبط شروط الرد والتوقيت في المحادثات', 'Fine-tune when and how the agent responds')}</p></div></div>
                     <div className="wa-ps-section-body">
                     <label className="wa-ps-range"><span>{tr('الحد الأدنى للثقة', 'Minimum confidence')}</span><strong dir="ltr">{Math.round(persona.minConfidence * 100)}%</strong><input type="range" min="0" max="1" step="0.01" value={persona.minConfidence} onChange={(event) => setField('minConfidence', Number(event.target.value))} /><small>{tr('يُطبق الحد الأعلى بين هذه القيمة وسياسة الصلاحيات', 'The stricter of this value and the permission policy is applied')}</small></label>
                     <label className="wa-ps-switch-row" htmlFor="wa-ps-typing-delay" aria-labelledby="wa-ps-typing-delay-label"><span><strong id="wa-ps-typing-delay-label">{tr('محاكاة الكتابة الطبيعية', 'Natural typing delay')}</strong><small>{tr('انتظار قصير قبل إرسال الردود التلقائية', 'Pause briefly before sending automatic replies')}</small></span><input id="wa-ps-typing-delay" type="checkbox" role="switch" aria-checked={persona.simulateTypingDelay} checked={persona.simulateTypingDelay} onChange={(event) => setField('simulateTypingDelay', event.target.checked)} /></label>
+                    <label className="wa-ps-switch-row" htmlFor="wa-ps-link-previews" aria-labelledby="wa-ps-link-previews-label"><span><strong id="wa-ps-link-previews-label">{tr('معاينة الروابط', 'Link previews')}</strong><small>{tr('إظهار عنوان وصورة الرابط في الرسائل الصادرة', 'Show a link title and image on outbound messages')}</small></span><input id="wa-ps-link-previews" type="checkbox" role="switch" aria-checked={persona.linkPreviews !== false} checked={persona.linkPreviews !== false} onChange={(event) => setField('linkPreviews', event.target.checked)} /></label>
                     </div>
                   </section>
                   <section className="wa-ps-card">

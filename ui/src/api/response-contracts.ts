@@ -118,6 +118,13 @@ const transportHealth = fields({
   })),
 });
 
+// #453: CRM webhook operator alert counts on the status payload.
+const webhookAlerts = fields({
+  active: number,
+  acknowledged: number,
+  oldestActiveAgeMs: optionalNumber,
+});
+
 const pairingStatus = fields({
   state: connectionState,
   qrDataUrl: optionalString,
@@ -127,6 +134,7 @@ const pairingStatus = fields({
   pendingDraftsCount: number,
   updatedAt: number,
   transportHealth: optional(transportHealth),
+  webhookAlerts: optional(webhookAlerts),
   metaPhoneHealth: optional(metaPhoneHealth),
 });
 const disabledStatus = fields({
@@ -135,6 +143,7 @@ const disabledStatus = fields({
   metaCloudConfigured: boolean,
   reason: string,
   transportHealth: optional(transportHealth),
+  webhookAlerts: optional(webhookAlerts),
   metaPhoneHealth: optional(metaPhoneHealth),
 });
 
@@ -245,6 +254,7 @@ const persona = fields({
   temperature: number, minConfidence: number, simulateTypingDelay: boolean, minTypingDelayMs: number,
   maxTypingDelayMs: number, voiceName: optionalString, reactions: optional(oneOf('on', 'off')),
   callAutoReject: optional(boolean), callFallbackText: optionalString, callFallbackCooldownMinutes: optionalNumber,
+  linkPreviews: optional(boolean),
   voiceProfiles: optional(array(fields({id:string,name:string,voice:string,model:oneOf("gemini-3.8-flash-tts","gemini-3.8-flash-lite-tts"),style:string,enabled:boolean}))),
 });
 const policy = fields({
@@ -385,7 +395,38 @@ const sendInteractive: ResponseContract<ContractOutput<typeof interactiveSendSha
   && value.intentId.trim().length > 0
   && value.success === ['accepted', 'delivered', 'read'].includes(value.state)
   && value.needsReconciliation === (value.state === 'uncertain');
+const promptVersionSummary = fields({
+  id: string,
+  layer: oneOf('platform', 'tenant', 'campaign'),
+  version: number,
+  contentHash: string,
+  createdAt: number,
+  publishedAt: optionalNumber,
+  baseVersionId: optionalString,
+  pointed: boolean,
+});
+
 export const responseContracts = {
+  promptVersions: fields({
+    scopeId: string,
+    layer: oneOf('platform', 'tenant', 'campaign'),
+    pointedVersionId: nullable(string),
+    versions: array(promptVersionSummary),
+  }),
+  promptVersionDetail: fields({ version: fields({
+    id: string, layer: oneOf('platform', 'tenant', 'campaign'), version: number,
+    contentHash: string, createdAt: number, publishedAt: optionalNumber,
+    baseVersionId: optionalString, pointed: boolean, content: string,
+  }) }),
+  promptDiff: fields({ from: string, to: string, layer: oneOf('platform', 'tenant', 'campaign'), added: strings, removed: strings }),
+  promptTest: fields({
+    versionId: string,
+    outcome: oneOf('pass', 'regression', 'inconclusive'),
+    failingCaseIds: optional(strings),
+    detail: optionalString,
+  }),
+  promptPublish: fields({ published: boolean, version: nullable(promptVersionSummary) }),
+  promptRollback: fields({ rolledBack: boolean, version: promptVersionSummary }),
   fastDecisions: fields({ tasks: array(fastDecisionCard) }),
   fastDecisionState: fields({ task: fastDecisionCard }),
   brandSources: fields({sources:array(brandSource)}),

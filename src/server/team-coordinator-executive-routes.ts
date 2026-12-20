@@ -8,7 +8,7 @@ import { isNotifyPolicy } from '../agent/team-coordinator/executive/reply-triage
 import type { ExecutiveRoomBindingStore } from '../agent/team-coordinator/executive/room-binding';
 import type { MemoryCurator } from '../agent/team-coordinator/learning/curator';
 import type { ExecutiveMemoryRepository } from '../agent/team-coordinator/learning/repository';
-import { MAX_MEDIATION_MIN_WAIT_MINUTES, MAX_ROSTER_CONTEXT, normalizePhoneDigits, type CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
+import { MAX_CLAIM_AUTO_ACCEPT_HOURS, MAX_CLAIM_STALE_HOURS, MAX_MEDIATION_MIN_WAIT_MINUTES, MAX_ROSTER_CONTEXT, normalizePhoneDigits, type CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
 import type { RadarAlertRecord } from '../sales/pipeline-store';
 import { isRecord } from '../domain/sqlite-values';
 import { MAX_PREFERENCE_LENGTH } from '../agent/team-coordinator/executive/owner-preferences';
@@ -23,6 +23,9 @@ export interface TeamCoordinatorExecutiveRoutesConfig {
 const PREFIX = '/api/team-coordinator/v1/executive';
 const validPhone = (value: string) => /^[+]?\d[\d ()-]*$/.test(value.trim()) && value.replace(/\D/g, '').replace(/^00/, '').length >= 8 && value.replace(/\D/g, '').replace(/^00/, '').length <= 15;
 const validHour = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 23;
+/** #305: a stale-claim threshold is absent or whole hours inside the owner's bound. */
+const validClaimStaleHours = (value: unknown) => value === undefined ||
+  (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_CLAIM_STALE_HOURS);
 
 
 export function registerTeamCoordinatorExecutiveRoutes(
@@ -227,6 +230,19 @@ export function registerCeoExecutiveSettingsRoutes(
       return c.json({ error: 'invalid_mediation_min_wait' }, 400);
     }
     const mediationMinWaitMinutes = typeof minWait === 'number' ? minWait : undefined;
+    // #305: auto-accept hours for low-criticality claims (null keeps it off) and the stale ladder.
+    const autoAccept = body.claimAutoAcceptHours;
+    if (autoAccept !== undefined && autoAccept !== null &&
+        !(typeof autoAccept === 'number' && Number.isInteger(autoAccept) && autoAccept >= 1 && autoAccept <= MAX_CLAIM_AUTO_ACCEPT_HOURS)) {
+      return c.json({ error: 'invalid_claim_auto_accept' }, 400);
+    }
+    const claimAutoAcceptHours = autoAccept === null || typeof autoAccept === 'number' ? autoAccept : undefined;
+    if (!validClaimStaleHours(body.claimStaleRemindHours) || !validClaimStaleHours(body.claimStaleEscalateHours) || !validClaimStaleHours(body.claimStaleParkHours)) {
+      return c.json({ error: 'invalid_claim_stale' }, 400);
+    }
+    const claimStaleRemindHours = typeof body.claimStaleRemindHours === 'number' ? body.claimStaleRemindHours : undefined;
+    const claimStaleEscalateHours = typeof body.claimStaleEscalateHours === 'number' ? body.claimStaleEscalateHours : undefined;
+    const claimStaleParkHours = typeof body.claimStaleParkHours === 'number' ? body.claimStaleParkHours : undefined;
     const autoFollowUpEnabled = typeof body.autoFollowUpEnabled === 'boolean' ? body.autoFollowUpEnabled : undefined;
     const quietStartHour = typeof body.quietStartHour === 'number' ? body.quietStartHour : undefined;
     const quietEndHour = typeof body.quietEndHour === 'number' ? body.quietEndHour : undefined;
@@ -251,6 +267,10 @@ export function registerCeoExecutiveSettingsRoutes(
         messageTemplates,
         notifyPolicy,
         mediationMinWaitMinutes,
+        claimAutoAcceptHours,
+        claimStaleRemindHours,
+        claimStaleEscalateHours,
+        claimStaleParkHours,
       });
       return c.json({
         ...updated,
@@ -385,7 +405,18 @@ export function registerCeoExecutiveSettingsRoutes(
       nextNudgeAt: null,
     });
     if (!updated) return c.json({ error: 'not_found' }, 404);
+    // #305: a completion recorded directly by the owner leaves the same audit row as a verified one.
+    store.recordManualCompletion(thread.id, updated.completedAt ?? Date.now());
     return c.json({ thread: updated, activeThreads: store.listFollowUpThreads() }, 200);
+  });
+
+  // #305: the claim audit for one task — who claimed, who verified, and what was decided.
+  app.get(`${PREFIX}/followups/:chatId/completion-claims`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    const thread = store.getFollowUpThread(c.req.param('chatId'));
+    if (!thread) return c.json({ error: 'not_found' }, 404);
+    return c.json({ claims: store.listCompletionClaims(thread.id) }, 200);
   });
 
   // #302: the CEO has seen an escalation. It leaves the digest's decision list; the task stays open.

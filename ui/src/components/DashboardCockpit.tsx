@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { BookOpen, Kanban, MessageCircle, PanelRight, Radio, Settings2, Smartphone, Users, Wifi, WifiOff, X } from 'lucide-react';
+import { BookOpen, Kanban, MessageCircle, PanelRight, Radio, Settings2, Smartphone, Users, Webhook, Wifi, WifiOff, X } from 'lucide-react';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { AppShell } from './layout/AppShell';
 import type { SidebarGroup, SidebarItem } from './layout/AppSidebar';
@@ -421,6 +421,32 @@ export function DashboardCockpit() {
         transportHealth: { ...prev.transportHealth, mute: false, alertActive: false },
       } : prev);
     });
+
+    // #453: webhook alert transitions update the sidebar badge live; the
+    // payload summary is authoritative, the next status load reconciles.
+    const onWebhookAlertEvent = (e: MessageEvent) => {
+      try {
+        const update = readEvent(e);
+        const summary = update && typeof update === 'object' ? (update as { summary?: unknown }).summary : undefined;
+        if (!summary || typeof summary !== 'object') return;
+        const { active, acknowledged, oldestActiveAgeMs } = summary as {
+          active?: unknown; acknowledged?: unknown; oldestActiveAgeMs?: unknown;
+        };
+        if (typeof active !== 'number' || typeof acknowledged !== 'number') return;
+        setStatus((prev) => prev ? {
+          ...prev,
+          webhookAlerts: {
+            active,
+            acknowledged,
+            ...(typeof oldestActiveAgeMs === 'number' ? { oldestActiveAgeMs } : {}),
+          },
+        } : prev);
+      } catch {
+        console.debug('[Dashboard] Ignored malformed webhook alert event');
+      }
+    };
+    eventSource.addEventListener('crm_webhook_alert', onWebhookAlertEvent);
+    eventSource.addEventListener('crm_webhook_alert_resolved', onWebhookAlertEvent);
 
     eventSource.addEventListener('open', () => {
       syncRef.current.noteStreamOpen();
@@ -950,7 +976,28 @@ export function DashboardCockpit() {
           ? tr('بروكسي الخروج: غير متاح — الاتصال متوقف', 'Egress proxy: unreachable — connection refused')
           : `${tr('بروكسي الخروج', 'Egress proxy')} ${egressProxy.endpoint ?? ''}`;
 
+  // #453: a tripped webhook breaker must be visible where the owner looks,
+  // not only inside the CRM hub. Acknowledged alerts stay quiet here.
+  const webhookAlertsActive = status?.webhookAlerts?.active ?? 0;
+  const webhookAlertsLabel = webhookAlertsActive > 0
+    ? tr(`${webhookAlertsActive} تنبيه ويب هوك يحتاج انتباهًا`, `${webhookAlertsActive} webhook alert(s) need attention`)
+    : '';
+
   const sidebarFooterItems: SidebarItem[] = [
+    ...(webhookAlertsActive > 0 ? [{
+      id: 'webhook-alerts',
+      label: tr('تنبيهات الويب هوك', 'Webhook Alerts'),
+      ariaLabel: webhookAlertsLabel,
+      icon: <Webhook size={17} />,
+      trailing: (
+        <StatusDot
+          variant="neutral"
+          label={webhookAlertsLabel}
+          isPulsing
+        />
+      ),
+      onClick: () => guardNavigation(openCrm),
+    }] : []),
     ...(egressProxy?.configured ? [{
       id: 'egress-proxy',
       label: tr('بروكسي الخروج', 'Egress Proxy'),
