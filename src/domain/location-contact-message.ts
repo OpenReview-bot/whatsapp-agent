@@ -651,3 +651,187 @@ export function haversineMeters(
     + Math.cos(a.latitude * rad) * Math.cos(b.latitude * rad) * Math.sin(dLng / 2) ** 2;
   return 6_371_000 * 2 * Math.asin(Math.min(1, Math.sqrt(s)));
 }
+
+// --- Owner live-location send (#504 remainder) ------------------------------
+
+/**
+ * Baileys has no typed live-location send content, so the owner share
+ * rides the raw proto message through `relayMessage`. The field names
+ * mirror what `parseBaileysShareable` reads back inbound, so our own
+ * echoes parse through the same validator that guards customer shares.
+ */
+export interface BaileysLiveLocationMessage {
+  liveLocationMessage: {
+    degreesLatitude: number;
+    degreesLongitude: number;
+    caption?: string;
+    accuracyInMeters?: number;
+    speedInMps?: number;
+    sequenceNumber: number;
+    timeOffset?: number;
+  };
+}
+
+export function buildBaileysLiveLocationMessage(update: LiveLocationUpdate): BaileysLiveLocationMessage {
+  return {
+    liveLocationMessage: {
+      degreesLatitude: update.latitude,
+      degreesLongitude: update.longitude,
+      ...(update.caption ? { caption: update.caption } : {}),
+      ...(update.accuracyInMeters !== undefined ? { accuracyInMeters: update.accuracyInMeters } : {}),
+      ...(update.speedInMps !== undefined ? { speedInMps: update.speedInMps } : {}),
+      sequenceNumber: update.sequenceNumber,
+      ...(update.timeOffsetSeconds !== undefined ? { timeOffset: update.timeOffsetSeconds } : {}),
+    },
+  };
+}
+
+/** Owner share bounds: WhatsApp offers 15 min / 1 h / 8 h; the window stays inside that envelope. */
+export const LIVE_SHARE_LIMITS = {
+  durationMinSeconds: 60,
+  durationMaxSeconds: 28_800,
+} as const;
+
+/**
+ * Wire-send bounds for owner shares, at parity with the inbound mirror:
+ * an update reaches WhatsApp only after a minute with ≥25 m of movement,
+ * or as a five-minute heartbeat. GPS ticks inside the bound coalesce
+ * into session state (the settlement position stays current) without
+ * spending a send.
+ */
+export const LIVE_SEND_MIN_INTERVAL_MS = 60_000;
+export const LIVE_SEND_MIN_MOVE_M = 25;
+export const LIVE_SEND_HEARTBEAT_MS = 300_000;
+/** An owner share with no client update for this long settles as inactive. */
+export const LIVE_SHARE_INACTIVITY_END_MS = 900_000;
+
+export function liveSendDecision(input: {
+  lastSentAt: number;
+  lastSentLatitude: number;
+  lastSentLongitude: number;
+  now: number;
+  latitude: number;
+  longitude: number;
+}): 'send' | 'coalesce' {
+  const sinceSent = input.now - input.lastSentAt;
+  if (sinceSent >= LIVE_SEND_HEARTBEAT_MS) return 'send';
+  if (sinceSent < LIVE_SEND_MIN_INTERVAL_MS) return 'coalesce';
+  const moved = haversineMeters(
+    { latitude: input.lastSentLatitude, longitude: input.lastSentLongitude },
+    { latitude: input.latitude, longitude: input.longitude },
+  );
+  return moved >= LIVE_SEND_MIN_MOVE_M ? 'send' : 'coalesce';
+}
+
+export interface LiveShareStartInput {
+  latitude: number;
+  longitude: number;
+  caption?: string;
+  accuracyInMeters?: number;
+  speedInMps?: number;
+  durationSeconds: number;
+  clientSequence?: number;
+}
+
+export type LiveShareStartValidationResult =
+  | { ok: true; value: LiveShareStartInput }
+  | { ok: false; errors: LocationContactValidationError[] };
+
+export interface LiveShareClientUpdate {
+  latitude: number;
+  longitude: number;
+  accuracyInMeters?: number;
+  speedInMps?: number;
+  /** Monotonic per-client sequence: replays and out-of-order ticks drop as stale. */
+  clientSequence: number;
+}
+
+export type LiveShareUpdateValidationResult =
+  | { ok: true; value: LiveShareClientUpdate }
+  | { ok: false; errors: LocationContactValidationError[] };
+
+function liveShareCoords(v: Validator, input: Record<string, unknown>): { latitude: number; longitude: number } | undefined {
+  const latitude = input.latitude;
+  const longitude = input.longitude;
+  if (typeof latitude !== 'number' || !Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+    v.fail('latitude', 'must be a finite number between -90 and 90');
+  }
+  if (typeof longitude !== 'number' || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+    v.fail('longitude', 'must be a finite number between -180 and 180');
+  }
+  if (typeof latitude !== 'number' || typeof longitude !== 'number') return undefined;
+  return { latitude, longitude };
+}
+
+function liveShareMetrics(v: Validator, input: Record<string, unknown>): { accuracyInMeters?: number; speedInMps?: number } {
+  const metrics: { accuracyInMeters?: number; speedInMps?: number } = {};
+  if (input.accuracyInMeters !== undefined) {
+    if (typeof input.accuracyInMeters !== 'number' || !Number.isFinite(input.accuracyInMeters)
+      || input.accuracyInMeters < 0 || input.accuracyInMeters > LIVE_LOCATION_LIMITS.accuracyMaxMeters) {
+      v.fail('accuracyInMeters', `must be a finite number between 0 and ${LIVE_LOCATION_LIMITS.accuracyMaxMeters}`);
+    } else metrics.accuracyInMeters = input.accuracyInMeters;
+  }
+  if (input.speedInMps !== undefined) {
+    if (typeof input.speedInMps !== 'number' || !Number.isFinite(input.speedInMps)
+      || input.speedInMps < 0 || input.speedInMps > LIVE_LOCATION_LIMITS.speedMaxMps) {
+      v.fail('speedInMps', `must be a finite number between 0 and ${LIVE_LOCATION_LIMITS.speedMaxMps}`);
+    } else metrics.speedInMps = input.speedInMps;
+  }
+  return metrics;
+}
+
+function clientSequenceOf(v: Validator, value: unknown, required: boolean): number | undefined {
+  if (value === undefined) {
+    if (required) v.fail('clientSequence', 'is required');
+    return undefined;
+  }
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    v.fail('clientSequence', 'must be a non-negative safe integer');
+    return undefined;
+  }
+  return value;
+}
+
+export function validateLiveShareStart(input: unknown): LiveShareStartValidationResult {
+  const v = new Validator();
+  if (!isRecord(input)) {
+    return { ok: false, errors: [{ field: 'liveShare', message: 'must be an object with latitude, longitude and durationSeconds' }] };
+  }
+  v.unknownKeys(input, ['latitude', 'longitude', 'caption', 'accuracyInMeters', 'speedInMps', 'durationSeconds', 'clientSequence'], '');
+  const coords = liveShareCoords(v, input);
+  const caption = v.text(input.caption, 'caption', LIVE_LOCATION_LIMITS.captionMax, false);
+  const metrics = liveShareMetrics(v, input);
+  const durationSeconds = input.durationSeconds;
+  if (typeof durationSeconds !== 'number' || !Number.isSafeInteger(durationSeconds)
+    || durationSeconds < LIVE_SHARE_LIMITS.durationMinSeconds || durationSeconds > LIVE_SHARE_LIMITS.durationMaxSeconds) {
+    v.fail('durationSeconds', `must be an integer between ${LIVE_SHARE_LIMITS.durationMinSeconds} and ${LIVE_SHARE_LIMITS.durationMaxSeconds}`);
+  }
+  const clientSequence = clientSequenceOf(v, input.clientSequence, false);
+  if (!coords || v.errors.length > 0 || typeof durationSeconds !== 'number') {
+    return { ok: false, errors: v.errors };
+  }
+  return {
+    ok: true,
+    value: {
+      ...coords, durationSeconds,
+      ...(caption ? { caption } : {}),
+      ...metrics,
+      ...(clientSequence !== undefined ? { clientSequence } : {}),
+    },
+  };
+}
+
+export function validateLiveShareUpdate(input: unknown): LiveShareUpdateValidationResult {
+  const v = new Validator();
+  if (!isRecord(input)) {
+    return { ok: false, errors: [{ field: 'liveShare', message: 'must be an object with latitude, longitude and clientSequence' }] };
+  }
+  v.unknownKeys(input, ['latitude', 'longitude', 'accuracyInMeters', 'speedInMps', 'clientSequence'], '');
+  const coords = liveShareCoords(v, input);
+  const metrics = liveShareMetrics(v, input);
+  const clientSequence = clientSequenceOf(v, input.clientSequence, true);
+  if (!coords || clientSequence === undefined || v.errors.length > 0) {
+    return { ok: false, errors: v.errors };
+  }
+  return { ok: true, value: { ...coords, ...metrics, clientSequence } };
+}

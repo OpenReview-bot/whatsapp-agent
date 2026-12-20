@@ -197,6 +197,10 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // #504 remainder: live mirror sessions carry the contact's own
   // coordinates, so they export and erase with the contact.
   chatwoot_live_sessions: { kind: 'contact', columns: cols('chat_id', 'sender_id') },
+  // #504 remainder: owner live-share sessions name the chat they were
+  // shared with (the coordinates are the owner's own trail); they
+  // export and erase with that contact like the messages they anchor.
+  live_share_sessions: { kind: 'contact', columns: cols('chat_id') },
   // Stored API responses can carry the contact's own words (a sent text, a
   // created dossier), so receipts about a contact export and erase with
   // them; receipts with no chat_id (API keys, webhooks, tags) hold no

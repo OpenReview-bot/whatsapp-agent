@@ -25,9 +25,9 @@ import { isPairedCreds } from './paired-creds';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
 import {
-  buildBaileysContactsContent, buildBaileysLocationContent,
+  buildBaileysContactsContent, buildBaileysLiveLocationMessage, buildBaileysLocationContent,
   renderContactSummary, renderLiveLocationSummary, renderLocationSummary,
-  type ContactCardPayload, type LiveLocationPayload, type LocationPayload,
+  type ContactCardPayload, type LiveLocationPayload, type LiveLocationUpdate, type LocationPayload,
 } from '../domain/location-contact-message';
 import { parseBaileysShareable } from '../domain/shareable-sources';
 import { resolveDataPath } from '../domain/data-dir';
@@ -157,6 +157,8 @@ export const MAX_QR_CYCLES = 20;
 
 /** The provider operations used by this client, not the full Baileys API. */
 export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpdate' | 'requestPairingCode' | 'end'> & {
+  /** #504: raw proto relay for live-location sends; optional like readMessages. */
+  relayMessage?: WASocket['relayMessage'];
   /** #331: optional so a provider without read receipts (and a test fake) can leave it out. */
   readMessages?: (keys: Array<{ remoteJid: string; id: string; fromMe?: boolean }>) => Promise<void>;
   /** #500: optional like readMessages; rejectCall fails honestly when a port leaves it out. */
@@ -1995,6 +1997,33 @@ export class WhatsAppSocketClient {
       throw missingMessageIdError();
     }
     if (sent.message) this.boundedCacheSet(this.rawMessages, this.quoteKey(targetJid, messageId), sent, WhatsAppSocketClient.MAX_RAW_MESSAGES);
+    return { messageId };
+  }
+
+  /**
+   * #504: sends one sequenced owner live-location update. Baileys has
+   * no typed live-location send content, so the proto message rides
+   * `relayMessage` directly; the returned id is the update's own
+   * message id (the start's id becomes the session anchor). Wire
+   * caveat, stated honestly: live framing could not be exercised
+   * against a live phone here — the sequence discipline mirrors the
+   * inbound model, and our own echoes fold stale against the anchor.
+   */
+  async sendLiveLocation(
+    chatId: string,
+    update: LiveLocationUpdate
+  ): Promise<{ messageId: string }> {
+    const socket = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socket.relayMessage) throw this.notConnectedError();
+    const targetJid = this.transportJids.get(chatId) || chatId;
+    const messageId = await socket.relayMessage(
+      targetJid,
+      buildBaileysLiveLocationMessage(update),
+      {}
+    );
+    if (!messageId) {
+      throw missingMessageIdError();
+    }
     return { messageId };
   }
 

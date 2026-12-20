@@ -1,6 +1,6 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
 import {
-  validateContactCardPayload, validateLocationPayload,
+  validateContactCardPayload, validateLiveShareStart, validateLiveShareUpdate, validateLocationPayload,
   type ContactCardPayload, type LocationPayload,
 } from '../../../src/domain/location-contact-message';
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
@@ -759,6 +759,49 @@ export const api = {
       body: JSON.stringify({ contact: validated.value })
     });
     return handleResponse(res, 'Failed to send contact card', responseContracts.sendLocationContact);
+  },
+
+  /** #504: start an owner live-location share (Baileys only). */
+  async startLiveShare(chatId: string, input: { latitude: number; longitude: number; durationSeconds: number; caption?: string; accuracyInMeters?: number; speedInMps?: number }, mutationId: string) {
+    const validated = validateLiveShareStart(input);
+    if (!validated.ok || !mutationId.trim()) throw new ApiError('Invalid live-location start', 400);
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/live-location/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': mutationId },
+      redirect: 'error',
+      body: JSON.stringify(validated.value)
+    });
+    return handleResponse(res, 'Failed to start live location', responseContracts.liveShareStart);
+  },
+
+  /** #504: one GPS tick for the active share; the server bounds the wire rate. */
+  async updateLiveShare(chatId: string, input: { latitude: number; longitude: number; clientSequence: number; accuracyInMeters?: number; speedInMps?: number }) {
+    const validated = validateLiveShareUpdate(input);
+    if (!validated.ok) throw new ApiError('Invalid live-location update', 400);
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/live-location/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      redirect: 'error',
+      body: JSON.stringify(validated.value)
+    });
+    return handleResponse(res, 'Failed to update live location', responseContracts.liveShareUpdate);
+  },
+
+  /** #504: stop the active share; sends the final update server-side. */
+  async stopLiveShare(chatId: string) {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/live-location/stop`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      redirect: 'error',
+      body: JSON.stringify({})
+    });
+    return handleResponse(res, 'Failed to stop live location', responseContracts.liveShareStop);
+  },
+
+  /** #504: the active share for a chat, if any. */
+  async getLiveShare(chatId: string) {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/live-location`, { redirect: 'error' });
+    return handleResponse(res, 'Failed to fetch live location', responseContracts.liveShareStatus);
   },
 
   /** #622: send a configured location/card by id; the payload stays server-side. */

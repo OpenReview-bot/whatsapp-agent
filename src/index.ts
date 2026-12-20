@@ -44,6 +44,7 @@ import { pacingDelays, planPacing } from './domain/pacing-plan';
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
+import { LiveShareService } from './domain/live-share-service';
 import { ChatwootBridge } from './integrations/chatwoot/chatwoot-bridge';
 import { chatwootEnvConfig } from './integrations/chatwoot/chatwoot-types';
 import { admitMedia, mediaOutboxDir, prepareMediaForSend, resolveMediaRoots, writeOutboxFile } from './media/media-store';
@@ -1932,6 +1933,15 @@ export async function createFableWhatsAppAgent(options: {
       }
       return metaClient.sendContacts({ to: chatId, payload, replyToMessageId: sendOptions?.replyToMessageId, lastInboundAtMs: lastInboundAtMs(chatId) });
     },
+    // #504: owner live shares are Baileys-only — Meta has no live
+    // surface, so meta mode leaves the adapter unwired and the
+    // capability row says so honestly.
+    ...(metaClient ? {} : {
+      sendLiveLocation: (chatId: string, update: LiveLocationUpdate) => {
+        if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
+        return whatsappClient.sendLiveLocation(chatId, update);
+      },
+    }),
     sendSticker: metaClient
       ? (chatId, bytes, sendOptions) => metaClient.sendSticker({
         to: chatId, bytes, replyToMessageId: sendOptions?.replyToMessageId,
@@ -2023,6 +2033,7 @@ export async function createFableWhatsAppAgent(options: {
     },
     stageSentMedia: (input) => deferredServices.chatwootBridge?.stageOutboundMedia({ ...input, kind: input.mediaKind }),
     stageSentLocation: (input) => deferredServices.chatwootBridge?.stageOutboundLocation(input),
+    stageSentLiveLocation: (input) => deferredServices.chatwootBridge?.stageOwnerLiveLocationUpdate(input),
     publish: (event, data) => sse.broadcast(event, data)
   });
   deferredServices.sendIntents = sendIntents;
@@ -2336,6 +2347,14 @@ export async function createFableWhatsAppAgent(options: {
     proactiveCoordinator.startPeriodicSweep(5 * 60_000);
   }
 
+  // #504: owner live-share sessions over the same store + delivery;
+  // the sweep settles expired/inactive shares beside the mirror drain.
+  const liveShares = new LiveShareService({ store: memoryStore, delivery: sendIntents });
+  const liveShareSweepTimer = setInterval(() => {
+    void liveShares.sweep().catch((error) => logEvent('warn', 'live_share_sweep_failed', { error: describeError(error) }));
+  }, 30_000);
+  liveShareSweepTimer.unref();
+
   // Create API App
   const app = createApiServer({
     proactiveCoordinator,
@@ -2360,6 +2379,7 @@ export async function createFableWhatsAppAgent(options: {
     whatsappClient,
     moderatorAgent,
     sendIntents,
+    liveShares,
     chatwootBridge,
     diagnostics,
     retention: retentionScheduler,
@@ -2521,6 +2541,7 @@ export async function createFableWhatsAppAgent(options: {
     const webhookDrainFinished = stopWebhookDrain();
     void stopChatwootDrain();
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
+    clearInterval(liveShareSweepTimer);
     clearInterval(inboundRecoveryTimer);
     clearInterval(heldDraftExpiryTimer);
     clearInterval(broadcastFollowUpTimer);

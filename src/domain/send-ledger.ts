@@ -9,8 +9,9 @@ import { isTeamSendProvenance, isTeamTextInput, teamApprovalDigest,
   type TeamDeliveryVerifier, type TeamSendProvenance } from '../agent/team-coordinator/delivery';
 import { resolveInteractiveTap, validateInteractivePayload, type InteractivePayload, type InteractiveSelection, type InteractiveTap } from './interactive-message';
 import {
-  renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLocationPayload,
-  type ContactCardPayload, type LocationPayload,
+  renderContactSummary, renderLiveLocationSummary, renderLocationSummary, validateContactCardPayload,
+  validateLiveLocationUpdate, validateLocationPayload,
+  type ContactCardPayload, type LiveLocationUpdate, type LocationPayload,
 } from './location-contact-message';
 import { checkOutboundUrl } from '../security/ssrf-guard';
 import { isValidMediaDescriptor, type MediaDescriptor } from '../media/media-store';
@@ -33,8 +34,8 @@ export interface PersistedSendSummary {
   states: Record<SendIntentState, number>;
   oldestUncertainAgeMs: number;
 }
-export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive' | 'location' | 'contact' | 'document';
-const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive', 'location', 'contact', 'document'];
+export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive' | 'location' | 'contact' | 'document' | 'live-location';
+const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive', 'location', 'contact', 'document', 'live-location'];
 const isSendActionKind = (value: unknown): value is SendActionKind => SEND_ACTION_KINDS.some((kind) => kind === value);
 
 /** #329: a reaction carries one emoji (no spaces, Meta's 32-unit limit) and the message it reacts to. */
@@ -91,6 +92,8 @@ export interface SendIntentInput {
   location?: LocationPayload;
   /** #498: validated contact card carried by a 'contact' intent; text holds its summary. */
   contact?: ContactCardPayload;
+  /** #504: one sequenced live update carried by a 'live-location' intent; text holds its summary. */
+  live?: LiveLocationUpdate;
   /**
    * #492: marks a text intent that carries a numbered interactive prompt
    * (Baileys fallback), so prompt lifecycle events survive retries/restarts.
@@ -276,6 +279,10 @@ const payloadHash = (input: SendIntentInput): string => {
     const validated = validateContactCardPayload(input.contact);
     parts.push(validated.ok ? validated.value : null);
   }
+  if (input.actionKind === 'live-location') {
+    const validated = validateLiveLocationUpdate(input.live);
+    parts.push(validated.ok ? validated.value : null);
+  }
   if (input.interactiveFallback) parts.push(input.interactiveFallback);
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 };
@@ -441,7 +448,7 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, imageBase64, media, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, location, contact, promptHash, promptVersionIds } = data;
+    const { text, stickerBase64, mediaUrl, imageBase64, media, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, location, contact, live, promptHash, promptVersionIds } = data;
     // #459: the prompt stamp is audit metadata; a malformed one invalidates the payload
     // rather than silently dropping the audit trail.
     const promptStampInvalid =
@@ -478,6 +485,13 @@ export class SendLedger {
         ? !validatedContact?.ok || renderContactSummary(validatedContact.value) !== text
         : contact !== undefined))
       : contact !== undefined;
+    const validatedLive = actionKind === 'live-location' && payloadRedactedAt === undefined
+      ? validateLiveLocationUpdate(live) : undefined;
+    const invalidLive = actionKind === 'live-location'
+      ? (sourceKind === 'team' || sourceKind === 'autopilot' || sourceKind === 'draft' || (payloadRedactedAt === undefined
+        ? !validatedLive?.ok || renderLiveLocationSummary(validatedLive.value) !== text
+        : live !== undefined))
+      : live !== undefined;
     const stickerInvalid = actionKind === 'sticker'
       ? sourceKind !== 'ui' || (payloadRedactedAt === undefined ? !decodeStickerBase64(stickerBase64) : stickerBase64 !== undefined)
       : stickerBase64 !== undefined;
@@ -486,7 +500,7 @@ export class SendLedger {
     if (typeof text !== 'string' ||
         (stickerBase64 !== undefined && typeof stickerBase64 !== 'string') ||
         mediaPayloadInvalid(actionKind, media, payloadRedactedAt !== undefined) ||
-        stickerInvalid || invalidInteractive || invalidLocation || invalidContact ||
+        stickerInvalid || invalidInteractive || invalidLocation || invalidContact || invalidLive ||
         reactionInvalid ||
         (actionKind === 'image'
           ? (payloadRedactedAt === undefined
@@ -523,6 +537,7 @@ export class SendLedger {
         ? { interactive: validatedInteractive.value, transportAccountId } : {}),
       ...(validatedLocation?.ok ? { location: validatedLocation.value } : {}),
       ...(validatedContact?.ok ? { contact: validatedContact.value } : {}),
+      ...(validatedLive?.ok ? { live: validatedLive.value } : {}),
       ...(isInteractiveFallback(interactiveFallback) ? { interactiveFallback } : {}),
       ...(typeof answeredIngress === 'number' ? { answeredIngress } : {}),
       ...(isTeamSendProvenance(team) ? { team } : {}),
@@ -793,6 +808,20 @@ export class SendLedger {
     } else if (input.contact !== undefined) {
       throw new Error('Contact data requires a contact intent');
     }
+    const liveResult = input.actionKind === 'live-location' ? validateLiveLocationUpdate(input.live) : undefined;
+    if (input.actionKind === 'live-location') {
+      // A live share broadcasts the owner's own position: only an owner
+      // surface (dashboard UI, MCP) may start one — never autopilot,
+      // a draft approval, or a team send.
+      if (input.sourceKind !== 'ui' && input.sourceKind !== 'mcp') {
+        throw new Error('Live-location sends are owner-initiated only');
+      }
+      if (!liveResult?.ok || renderLiveLocationSummary(liveResult.value) !== input.text) {
+        throw new Error('Live-location intent requires a validated live update and its summary text');
+      }
+    } else if (input.live !== undefined) {
+      throw new Error('Live-location data requires a live-location intent');
+    }
     if (input.interactiveFallback !== undefined &&
         (input.actionKind !== 'text' || !isInteractiveFallback(input.interactiveFallback))) {
       throw new Error('Interactive fallback marker requires a text intent with a valid prompt shape');
@@ -818,6 +847,7 @@ export class SendLedger {
         ...(interactiveResult?.ok ? { interactive: interactiveResult.value, transportAccountId: input.transportAccountId } : {}),
         ...(locationResult?.ok ? { location: locationResult.value } : {}),
         ...(contactResult?.ok ? { contact: contactResult.value } : {}),
+        ...(liveResult?.ok ? { live: liveResult.value } : {}),
         ...(input.interactiveFallback ? { interactiveFallback: input.interactiveFallback } : {}),
         ...(input.promptHash ? { promptHash: input.promptHash } : {}),
         ...(input.promptVersionIds ? { promptVersionIds: input.promptVersionIds } : {}),

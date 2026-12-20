@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
-import { runMigrations } from '../../persistence/sqlite/migrations';
+import { addColumnIfMissing, runMigrations } from '../../persistence/sqlite/migrations';
 import { WEBHOOK_CLAIM_LEASE_MS, WEBHOOK_MAX_ATTEMPTS, WEBHOOK_MAX_QUEUE_AGE_MS } from '../../crm/webhook-dispatcher';
 import { DEFAULT_CHATWOOT_SETTINGS, withChatwootDefaults, type ChatwootInboxRoute, type ChatwootSettings, type ChatwootSettingsInput } from './chatwoot-types';
 
@@ -92,6 +92,8 @@ export interface ChatwootSyncCounts {
 export interface ChatwootLiveSession {
   chatId: string;
   senderId: string;
+  /** 'incoming' customer shares; 'outgoing' owner shares (senderId 'owner'). */
+  direction: 'incoming' | 'outgoing';
   /** Group attribution for settlement messages the sweep enqueues. */
   senderName?: string;
   anchorWaMessageId: string;
@@ -405,6 +407,16 @@ export class ChatwootStore {
           `);
         },
       },
+      {
+        // #504 remainder: owner live shares mirror as outgoing sessions
+        // beside the incoming customer ones; direction survives restarts
+        // so the settlement sweep renders the right side.
+        version: 5,
+        name: 'chatwoot-live-session-direction',
+        up: (database) => {
+          addColumnIfMissing(database, 'chatwoot_live_sessions', 'direction', "direction TEXT NOT NULL DEFAULT 'incoming'");
+        },
+      },
     ]);
   }
 
@@ -648,12 +660,12 @@ export class ChatwootStore {
   getLiveSession(chatId: string, senderId: string): ChatwootLiveSession | undefined {
     const row = this.db
       .query<{
-        chat_id: string; sender_id: string; sender_name: string | null; anchor_wa_message_id: string; last_sequence: number;
+        chat_id: string; sender_id: string; direction: string; sender_name: string | null; anchor_wa_message_id: string; last_sequence: number;
         mirrored_latitude: number; mirrored_longitude: number; last_latitude: number; last_longitude: number;
         last_mirrored_at: number; last_update_at: number; started_at: number;
         expires_at: number | null; ended_at: number | null;
       }, [string, string, string]>(
-        `SELECT chat_id, sender_id, sender_name, anchor_wa_message_id, last_sequence, mirrored_latitude, mirrored_longitude,
+        `SELECT chat_id, sender_id, direction, sender_name, anchor_wa_message_id, last_sequence, mirrored_latitude, mirrored_longitude,
                 last_latitude, last_longitude, last_mirrored_at, last_update_at, started_at, expires_at, ended_at
          FROM chatwoot_live_sessions WHERE brand_id = ? AND chat_id = ? AND sender_id = ? LIMIT 1`,
       )
@@ -661,6 +673,7 @@ export class ChatwootStore {
     if (!row) return undefined;
     return {
       chatId: row.chat_id, senderId: row.sender_id,
+      direction: row.direction === 'outgoing' ? 'outgoing' : 'incoming',
       ...(row.sender_name ? { senderName: row.sender_name } : {}),
       anchorWaMessageId: row.anchor_wa_message_id,
       lastSequence: row.last_sequence,
@@ -675,11 +688,12 @@ export class ChatwootStore {
   upsertLiveSession(session: ChatwootLiveSession, now = Date.now()): void {
     this.db
       .query(
-        `INSERT INTO chatwoot_live_sessions(brand_id, chat_id, sender_id, sender_name, anchor_wa_message_id, last_sequence,
+        `INSERT INTO chatwoot_live_sessions(brand_id, chat_id, sender_id, direction, sender_name, anchor_wa_message_id, last_sequence,
            mirrored_latitude, mirrored_longitude, last_latitude, last_longitude, last_mirrored_at, last_update_at,
            started_at, expires_at, ended_at, updated_at)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(brand_id, chat_id, sender_id) DO UPDATE SET
+           direction = excluded.direction,
            sender_name = COALESCE(excluded.sender_name, chatwoot_live_sessions.sender_name),
            anchor_wa_message_id = excluded.anchor_wa_message_id,
            last_sequence = excluded.last_sequence,
@@ -694,7 +708,7 @@ export class ChatwootStore {
            ended_at = excluded.ended_at,
            updated_at = excluded.updated_at`,
       )
-      .run(this.brandId, session.chatId, session.senderId, session.senderName ?? null, session.anchorWaMessageId, session.lastSequence,
+      .run(this.brandId, session.chatId, session.senderId, session.direction, session.senderName ?? null, session.anchorWaMessageId, session.lastSequence,
         session.mirroredLatitude, session.mirroredLongitude, session.lastLatitude, session.lastLongitude,
         session.lastMirroredAt, session.lastUpdateAt, session.startedAt,
         session.expiresAt ?? null, session.endedAt ?? null, now);
@@ -819,7 +833,7 @@ export class ChatwootStore {
       else if (row.kind === 'location' && row.detail === 'mirrored:location') counts.locationsMirrored += row.n;
       else if (row.kind === 'contact' && row.detail === 'mirrored:inbound_contact_card') counts.inboundContactCardsMirrored += row.n;
       else if (row.kind === 'contact' && row.origin === 'whatsapp' && row.detail === 'blocked:invalid_contact_card') counts.inboundContactCardsBlocked += row.n;
-      else if (row.kind === 'live-location' && row.detail === 'mirrored:live_end') { counts.liveUpdatesMirrored += row.n; counts.liveLocationsEnded += row.n; }
+      else if (row.kind === 'live-location' && (row.detail === 'mirrored:live_end' || row.detail === 'mirrored:live_sent_end')) { counts.liveUpdatesMirrored += row.n; counts.liveLocationsEnded += row.n; }
       else if (row.kind === 'live-location' && row.detail.startsWith('mirrored:live_')) counts.liveUpdatesMirrored += row.n;
       else if (row.kind === 'live-location' && row.detail === 'coalesced:live_update') counts.liveUpdatesCoalesced += row.n;
       else if (row.kind === 'live-location' && row.detail === 'stale:live_update') counts.liveUpdatesStale += row.n;

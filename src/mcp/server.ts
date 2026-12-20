@@ -5,9 +5,11 @@ import {
   ListToolsRequestSchema
 } from '@modelcontextprotocol/sdk/types.js';
 import { SendIntentService } from '../domain/send-intent-service';
+import { LiveShareService } from '../domain/live-share-service';
 import { validateInteractivePayload } from '../domain/interactive-message';
 import {
-  renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLocationPayload,
+  renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLiveShareStart,
+  validateLiveShareUpdate, validateLocationPayload,
 } from '../domain/location-contact-message';
 import { parseShareSelection, resolveSharePayload, shareSourceMetadata } from '../domain/shareable-sources';
 import { UserMemoryManager } from '../domain/user-memory';
@@ -182,6 +184,8 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
     // rate limits, dedupe and receipts.
     sendLocation: deps.whatsappClient.sendLocation?.bind(deps.whatsappClient),
     sendContact: deps.whatsappClient.sendContact?.bind(deps.whatsappClient),
+    // #504: owner live shares ride the same ledger; Baileys-only.
+    sendLiveLocation: deps.whatsappClient.sendLiveLocation?.bind(deps.whatsappClient),
     // #584: media sends ride the same ledger in the standalone MCP runtime.
     prepareMedia: (media) => prepareMediaForSend(media, resolveMediaRoots(deps.dataDir)),
     prepareVoice: deps.voiceSynthesizer
@@ -230,6 +234,12 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
           }, { replyToMessageId: options?.replyToMessageId });
         }
       : undefined
+  });
+  // #504: owner live-share sessions over the same delivery + store.
+  let liveShares: LiveShareService | undefined;
+  const getLiveShares = () => liveShares ??= new LiveShareService({
+    store: deps.memoryStore,
+    delivery: getDelivery(),
   });
   // #246: tools get the connection only; every send goes through getDelivery and the ledger.
   const connection = deps.whatsappClient;
@@ -677,6 +687,52 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               mutationId: { type: 'string', description: 'Stable mutation ID for safe retries of this send action' }
             },
             required: ['chatId', 'displayName', 'phones']
+          }
+        },
+        {
+          name: 'whatsapp_live_location_start',
+          description: 'Start an owner live-location share to a chat (Baileys only; Meta has no live surface). Sequenced updates follow via whatsapp_live_location_update; the share settles on stop, window expiry, or client inactivity. One active share per chat — a new start supersedes the old one.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              latitude: { type: 'number', description: 'Latitude between -90 and 90' },
+              longitude: { type: 'number', description: 'Longitude between -180 and 180' },
+              durationSeconds: { type: 'number', description: 'Sharing window in seconds (60-28800; WhatsApp offers 900, 3600, 28800)' },
+              caption: { type: 'string', description: 'Optional caption (max 300 chars)' },
+              accuracyInMeters: { type: 'number', description: 'Optional GPS accuracy in metres' },
+              speedInMps: { type: 'number', description: 'Optional speed in m/s' },
+              clientSequence: { type: 'number', description: 'Optional monotonic client sequence for ordering' },
+              mutationId: { type: 'string', description: 'Stable mutation ID for safe retries of this start' }
+            },
+            required: ['chatId', 'latitude', 'longitude', 'durationSeconds']
+          }
+        },
+        {
+          name: 'whatsapp_live_location_update',
+          description: 'Send one position tick for the active owner live share in a chat. Ticks inside the wire bound (moved <25 m or <60 s since the last send, 5-minute heartbeat) coalesce without a send; out-of-order clientSequence values drop as stale.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              latitude: { type: 'number', description: 'Latitude between -90 and 90' },
+              longitude: { type: 'number', description: 'Longitude between -180 and 180' },
+              clientSequence: { type: 'number', description: 'Monotonic client sequence; must exceed the last accepted one' },
+              accuracyInMeters: { type: 'number', description: 'Optional GPS accuracy in metres' },
+              speedInMps: { type: 'number', description: 'Optional speed in m/s' }
+            },
+            required: ['chatId', 'latitude', 'longitude', 'clientSequence']
+          }
+        },
+        {
+          name: 'whatsapp_live_location_stop',
+          description: 'Stop the active owner live-location share in a chat: sends the final update and settles the share. Idempotent when no share is active.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' }
+            },
+            required: ['chatId']
           }
         },
         {
@@ -1436,6 +1492,80 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               state: result.intent.state,
               messageId: result.intent.nativeMessageId ?? null,
               needsReconciliation: result.intent.state === 'uncertain'
+            })
+          }]
+        };
+      }
+
+      case 'whatsapp_live_location_start': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const validated = validateLiveShareStart({
+          latitude: args?.latitude, longitude: args?.longitude, caption: args?.caption,
+          accuracyInMeters: args?.accuracyInMeters, speedInMps: args?.speedInMps,
+          durationSeconds: args?.durationSeconds, clientSequence: args?.clientSequence,
+        });
+        if (!validated.ok) {
+          throw new Error(`Invalid live-location start: ${validated.errors.map((e) => `${e.field}: ${e.message}`).join('; ')}`);
+        }
+        const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const started = await getLiveShares().start(chatId, validated.value, { sourceKind: 'mcp', sourceId: mutationId });
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              sessionId: started.session.id, state: started.session.state,
+              anchorMessageId: started.session.anchorMessageId ?? null,
+              expiresAt: started.session.expiresAt,
+              ...(started.superseded ? { supersededSessionId: started.superseded.id } : {}),
+            })
+          }]
+        };
+      }
+
+      case 'whatsapp_live_location_update': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const validated = validateLiveShareUpdate({
+          latitude: args?.latitude, longitude: args?.longitude,
+          accuracyInMeters: args?.accuracyInMeters, speedInMps: args?.speedInMps,
+          clientSequence: args?.clientSequence,
+        });
+        if (!validated.ok) {
+          throw new Error(`Invalid live-location update: ${validated.errors.map((e) => `${e.field}: ${e.message}`).join('; ')}`);
+        }
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const result = await getLiveShares().update(chatId, validated.value);
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              outcome: result.outcome,
+              sessionId: result.session?.id ?? null,
+              state: result.session?.state ?? null,
+              lastSequence: result.session?.lastSequence ?? null,
+            })
+          }]
+        };
+      }
+
+      case 'whatsapp_live_location_stop': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const result = await getLiveShares().stop(chatId);
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              outcome: result.outcome,
+              sessionId: result.session?.id ?? null,
+              state: result.session?.state ?? null,
+              endReason: result.session?.endReason ?? null,
             })
           }]
         };

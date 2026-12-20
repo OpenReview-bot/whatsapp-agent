@@ -175,6 +175,9 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_send_file': { tier: 'exfil' },
   'whatsapp_send_interactive': { tier: 'exfil' },
   'whatsapp_send_location': { tier: 'exfil' },
+  'whatsapp_live_location_start': { tier: 'exfil' },
+  'whatsapp_live_location_stop': { tier: 'exfil' },
+  'whatsapp_live_location_update': { tier: 'exfil' },
   'whatsapp_send_shareable_contact': { tier: 'exfil' },
   'whatsapp_send_shareable_location': { tier: 'exfil' },
   'whatsapp_send_message': { tier: 'exfil' },
@@ -293,7 +296,10 @@ const SEND_TOOLS = new Set([
   'whatsapp_send_file',
   'whatsapp_send_voice_note',
   'whatsapp_send_shareable_location',
-  'whatsapp_send_shareable_contact'
+  'whatsapp_send_shareable_contact',
+  'whatsapp_live_location_start',
+  'whatsapp_live_location_update',
+  'whatsapp_live_location_stop'
 ]);
 
 function sendPayloadText(args: Record<string, unknown>): string {

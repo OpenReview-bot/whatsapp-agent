@@ -29,9 +29,11 @@ import { resolveDataDir } from '../domain/data-dir';
 import { isValidReaction } from '../domain/send-ledger';
 import { renderInteractiveSummary, validateInteractivePayload } from '../domain/interactive-message';
 import {
-  renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLocationPayload,
+  renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLiveShareStart,
+  validateLiveShareUpdate, validateLocationPayload,
 } from '../domain/location-contact-message';
 import { SendIntentService } from '../domain/send-intent-service';
+import type { LiveShareService } from '../domain/live-share-service';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatListFilter, ChatMessage } from '../domain/types';
 import { parsedRulePreview, ruleTextValuesIssue } from '../domain/conditional-rules';
@@ -263,6 +265,8 @@ export interface ApiDependencies {
   rsiOrchestrator?: RsiCycleOrchestrator;
   jepaWorldModel?: JepaWorldModel;
   sendIntents?: SendIntentService;
+  /** #504: owner live-share sessions; routes answer 503 when unwired. */
+  liveShares?: LiveShareService;
   /** #504: Chatwoot bridge; routes register only when the runtime wires it. */
   chatwootBridge?: ChatwootBridge;
   diagnostics?: DiagnosticsCore;
@@ -319,6 +323,21 @@ function archiveRowView(row: WebhookArchiveRow, includeRaw = false): Record<stri
     rawBytes: row.rawBody.length,
     ...(includeRaw ? { rawBody: row.rawBody, headers: row.headers } : {}),
   };
+}
+
+/** #504: the wire view of a live-share session (coordinates are the owner's own). */
+function liveShareSessionView(session: ReturnType<LiveShareService['getActive']>) {
+  return session ? {
+    id: session.id, chatId: session.chatId, state: session.state,
+    ...(session.anchorMessageId ? { anchorMessageId: session.anchorMessageId } : {}),
+    ...(session.caption ? { caption: session.caption } : {}),
+    durationSeconds: session.durationSeconds, startedAt: session.startedAt, expiresAt: session.expiresAt,
+    ...(session.endedAt !== undefined ? { endedAt: session.endedAt } : {}),
+    ...(session.endReason ? { endReason: session.endReason } : {}),
+    lastSequence: session.lastSequence, lastClientSequence: session.lastClientSequence,
+    latitude: session.lastLatitude, longitude: session.lastLongitude,
+    lastSentAt: session.lastSentAt, lastUpdateAt: session.lastUpdateAt,
+  } : null;
 }
 
 export function createApiServer(deps: ApiDependencies): Hono {
@@ -1030,13 +1049,16 @@ export function createApiServer(deps: ApiDependencies): Hono {
     const enabled = isVerifiedDashboardOwner(c) && interactiveDelivery() !== undefined;
     const locationContactCapability = 'owner:location-contact-send';
     const locationContactEnabled = isVerifiedDashboardOwner(c) && delivery?.locationContactAvailable === true;
+    const liveLocationCapability = 'owner:live-location-send';
+    const liveLocationEnabled = isVerifiedDashboardOwner(c) && deps.liveShares?.available === true;
     c.header('Cache-Control', 'private, no-store');
     return c.json({
       profile: deps.runtimeProfile ?? 'FULL',
       capabilities: [
-        ...(deps.capabilityMatrix ?? []).filter((row) => row.capability !== capability && row.capability !== locationContactCapability),
+        ...(deps.capabilityMatrix ?? []).filter((row) => row.capability !== capability && row.capability !== locationContactCapability && row.capability !== liveLocationCapability),
         { capability, enabled, reason: enabled ? 'configured owner delivery' : 'requires verified owner and configured Meta delivery' },
-        { capability: locationContactCapability, enabled: locationContactEnabled, reason: locationContactEnabled ? 'configured owner delivery' : 'requires verified owner and a configured location/contact transport' }
+        { capability: locationContactCapability, enabled: locationContactEnabled, reason: locationContactEnabled ? 'configured owner delivery' : 'requires verified owner and a configured location/contact transport' },
+        { capability: liveLocationCapability, enabled: liveLocationEnabled, reason: liveLocationEnabled ? 'configured owner delivery' : 'requires verified owner and a Baileys live-location transport' }
       ]
     });
   });
@@ -1655,6 +1677,68 @@ export function createApiServer(deps: ApiDependencies): Hono {
       }
     });
     return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  // #504: owner live-location shares. Baileys-only (Meta has no live
+  // surface); the service enforces sequence discipline and the bounded
+  // wire rate, and every send rides the ledger like a location pin.
+  const liveShareChatId = async (c: Context): Promise<string> => {
+    let chatId: string = c.req.param('chatId') ?? '';
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    return chatId;
+  };
+  app.post('/api/chats/:chatId/live-location/start', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    const liveShares = deps.liveShares;
+    if (!liveShares?.available) return c.json({ error: 'Live-location delivery unavailable' }, 503);
+    const chatId = await liveShareChatId(c);
+    const body: unknown = await c.req.json().catch(() => null);
+    const validated = validateLiveShareStart(body);
+    if (!validated.ok) return c.json({ error: 'Invalid live-location start', fields: validated.errors }, 400);
+    const keyInfo = normalizeIdempotencyKey(c.req.header('Idempotency-Key'));
+    if (!keyInfo.key || keyInfo.invalid) return c.json({ error: 'A valid Idempotency-Key is required' }, 400);
+    const scope = `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/live-location/start`;
+    const sourceId = 'live-start:' + createHash('sha256').update(JSON.stringify([scope, keyInfo.key])).digest('hex');
+    const outcome = await runIdempotent(idempotency, {
+      scope, key: keyInfo.key, invalidKey: keyInfo.invalid, identity: { chatId, start: validated.value },
+      chatId, route: 'POST /api/chats/:chatId/live-location/start'
+    }, async () => {
+      try {
+        const started = await liveShares.start(chatId, validated.value, { sourceKind: 'ui', sourceId });
+        supersedeHeldDraftsAfterHumanSend(chatId, 'accepted', started.session.createdAt);
+        return { status: 200, body: { session: liveShareSessionView(started.session) } };
+      } catch (error) {
+        return { status: 409, body: { error: error instanceof Error ? error.message : 'Unable to start live location' }, store: false };
+      }
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  app.post('/api/chats/:chatId/live-location/update', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    if (!deps.liveShares?.available) return c.json({ error: 'Live-location delivery unavailable' }, 503);
+    const chatId = await liveShareChatId(c);
+    const body: unknown = await c.req.json().catch(() => null);
+    const validated = validateLiveShareUpdate(body);
+    if (!validated.ok) return c.json({ error: 'Invalid live-location update', fields: validated.errors }, 400);
+    const result = await deps.liveShares.update(chatId, validated.value);
+    if (result.outcome === 'no_active_session') return c.json({ error: 'No active live-location session', outcome: result.outcome }, 409);
+    return c.json({ outcome: result.outcome, session: liveShareSessionView(result.session) });
+  });
+
+  app.post('/api/chats/:chatId/live-location/stop', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    if (!deps.liveShares) return c.json({ error: 'Live-location delivery unavailable' }, 503);
+    const chatId = await liveShareChatId(c);
+    const result = await deps.liveShares.stop(chatId);
+    return c.json({ outcome: result.outcome, session: liveShareSessionView(result.session) });
+  });
+
+  app.get('/api/chats/:chatId/live-location', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    if (!deps.liveShares) return c.json({ error: 'Live-location delivery unavailable' }, 503);
+    const chatId = await liveShareChatId(c);
+    return c.json({ session: liveShareSessionView(deps.liveShares.getActive(chatId)) });
   });
 
   // #498: owner-sent contact card. Only the fields in the payload reach the

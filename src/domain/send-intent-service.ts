@@ -1,9 +1,10 @@
 import { interactiveChoices, renderInteractiveFallbackText, renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
 import {
-  renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLocationPayload,
-  type ContactCardPayload, type LocationPayload,
+  renderContactSummary, renderLiveLocationSummary, renderLocationSummary, validateContactCardPayload,
+  validateLiveLocationUpdate, validateLocationPayload,
+  type ContactCardPayload, type LiveLocationUpdate, type LocationPayload,
 } from './location-contact-message';
-import { mapContactSent, mapInteractivePromptSent, mapLocationSent, mapMediaMessageSent, mapMessageSent, mapShareSent, type CatalogSource } from './event-catalog';
+import { mapContactSent, mapInteractivePromptSent, mapLiveLocationSent, mapLocationSent, mapMediaMessageSent, mapMessageSent, mapShareSent, type CatalogSource } from './event-catalog';
 import type { ShareSelection } from './shareable-sources';
 import type { MediaDescriptor, PreparedMediaSend } from '../media/media-store';
 import { oggOpusDurationSeconds } from '../media/ogg-opus';
@@ -93,6 +94,12 @@ type SendContact = (
   chatId: string,
   payload: ContactCardPayload,
   options?: { replyToMessageId?: string }
+) => Promise<{ messageId: string }>;
+
+/** #504: one sequenced owner live-location update on the wire (Baileys only). */
+type SendLiveLocation = (
+  chatId: string,
+  update: LiveLocationUpdate
 ) => Promise<{ messageId: string }>;
 
 type SendVoice = (
@@ -227,12 +234,15 @@ export class SendIntentService {
     stageSentMedia?: (input: StageSentMediaInput) => void;
     /** #504 remainder: hand an accepted location payload to mirror consumers (Chatwoot). Coordinates never ride the catalog. */
     stageSentLocation?: (input: { chatId: string; waMessageId: string; sourceId: string; location: LocationPayload }) => void;
+    /** #504: hand an accepted owner live update to mirror consumers (Chatwoot). Coordinates never ride the catalog. */
+    stageSentLiveLocation?: (input: { chatId: string; waMessageId: string; sourceId: string; live: LiveLocationUpdate; updatedAt: number }) => void;
     /** Catalog source for media emissions; defaults to the Baileys lane. */
     catalogSource?: 'baileys' | 'meta-cloud';
     sendSticker?: SendVoice;
     sendReaction?: SendReaction;
     sendLocation?: SendLocation;
     sendContact?: SendContact;
+    sendLiveLocation?: SendLiveLocation;
     /** Transport family for catalog emissions; location/contact ride both. */
     locationContactSource?: 'baileys' | 'meta-cloud';
     interactiveTransport?: {
@@ -250,7 +260,7 @@ export class SendIntentService {
     retryBaseMs?: number;
     claimLeaseMs?: number;
     random?: () => number;
-    publish?: (event: 'new_message' | 'send_intent' | 'message_reaction', data: unknown) => void;
+    publish?: (event: 'new_message' | 'send_intent' | 'message_reaction' | 'message_updated', data: unknown) => void;
     outboundLimits?: OutboundLimits;
     cancelOnNewMessage?: () => 'remaining_bubbles' | 'never' | undefined;
   }) {
@@ -351,6 +361,30 @@ export class SendIntentService {
     this.requireAutopilotMode(input);
     const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
       ...input, contact: validated.value, text: renderContactSummary(validated.value),
+    }));
+    if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
+  get liveLocationAvailable(): boolean {
+    return Boolean(this.options.sendLiveLocation);
+  }
+
+  /**
+   * #504: one owner live-location update through the ledger. The ledger
+   * itself refuses non-owner sources; dispatch still applies the
+   * outbound budget (per-chat rate cap) while sequence discipline —
+   * not text-duplicate suppression — dedupes replays, since every
+   * update in a share legitimately carries the same summary text.
+   */
+  async sendLiveLocation(input: SendIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'live-location' || !this.options.sendLiveLocation) {
+      throw new Error('Live-location delivery requires a live-location intent and a transport that sends live locations');
+    }
+    const validated = validateLiveLocationUpdate(input.live);
+    if (!validated.ok) throw new Error('Invalid live-location payload');
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
+      ...input, live: validated.value, text: renderLiveLocationSummary(validated.value),
     }));
     if (created) this.observeCreated(intent);
     return this.dispatch(intent.id);
@@ -555,6 +589,27 @@ export class SendIntentService {
         base.event, { ...mediaEmission.data, ...base.data }, { source: this.options.catalogSource ?? 'baileys' });
     } catch (err) {
       logEvent('warn', 'catalog_event_emit_failed', { event: 'message.sent', error: describeError(err) });
+    }
+  }
+
+  /** #504: owner live sends emit phase/sequence metadata only — never coordinates. */
+  private emitLiveLocationSent(accepted: SendIntent): void {
+    try {
+      const live = accepted.live;
+      if (!live) return;
+      const emission = mapLiveLocationSent({
+        chatId: accepted.chatId, intentId: accepted.id, messageId: accepted.nativeMessageId,
+        phase: live.final ? 'end' : live.sequenceNumber === 0 ? 'start' : 'update',
+        sequenceNumber: live.sequenceNumber,
+        ...(live.durationSeconds !== undefined ? { durationSeconds: live.durationSeconds } : {}),
+        hasCaption: Boolean(live.caption),
+        state: accepted.state,
+      });
+      this.options.memoryStore.getCrmStore().enqueueWebhookEvent(
+        emission.event, emission.data, { source: 'baileys' },
+      );
+    } catch (err) {
+      logEvent('warn', 'catalog_event_emit_failed', { event: 'live-location.sent', error: describeError(err) });
     }
   }
 
@@ -991,6 +1046,13 @@ export class SendIntentService {
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendContact(destination, intent.contact, { replyToMessageId: intent.replyToMessageId });
+      } else if (intent.actionKind === 'live-location') {
+        if (!this.options.sendLiveLocation || !intent.live) throw new Error('Live-location adapter or payload unavailable');
+        const destination = this.destinationFor(intent);
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        sent = await this.options.sendLiveLocation(destination, intent.live);
       } else if (intent.actionKind === 'interactive') {
         const transport = this.options.interactiveTransport;
         if (!this.interactiveAvailable || !transport || !intent.interactive || transport.accountId !== intent.transportAccountId) {
@@ -1083,6 +1145,18 @@ export class SendIntentService {
           logEvent('warn', 'sent_location_stage_failed', { error: describeError(err) });
         }
       }
+      // #504: stage the accepted owner live update before the emission,
+      // same order as locations — the mirror session sequences from it.
+      if (accepted.actionKind === 'live-location' && accepted.live && accepted.nativeMessageId) {
+        try {
+          this.options.stageSentLiveLocation?.({
+            chatId: accepted.chatId, waMessageId: accepted.nativeMessageId,
+            sourceId: accepted.sourceId, live: accepted.live, updatedAt: accepted.updatedAt,
+          });
+        } catch (err) {
+          logEvent('warn', 'sent_live_location_stage_failed', { error: describeError(err) });
+        }
+      }
       // #584: accepted media sends emit message.sent with metadata-only fields.
       if (sentMedia) this.emitMediaSent(accepted, sentMedia);
       else this.emitMessageSent(accepted);
@@ -1093,6 +1167,8 @@ export class SendIntentService {
         this.emitLocationContactSent(accepted);
       } else if (accepted.actionKind === 'contact' && accepted.contact) {
         this.emitLocationContactSent(accepted);
+      } else if (accepted.actionKind === 'live-location' && accepted.live) {
+        this.emitLiveLocationSent(accepted);
       }
       // #622: a share send also names the configured source it came from.
       if ((accepted.actionKind === 'location' || accepted.actionKind === 'contact') && accepted.sourceId.includes(':share:')) {
@@ -1390,6 +1466,89 @@ export class SendIntentService {
       return { intent, ...(sentMedia ? { media: sentMedia } : {}) };
     }
     let message = this.options.memoryStore.getMessage(intent.chatId, intent.nativeMessageId);
+    // #504: an owner live share is one anchor bubble. The start persists
+    // the anchor with its sequenced payload; updates and the final fold
+    // into it (sequence discipline drops out-of-order sends) and publish
+    // a replacement instead of a new bubble per GPS tick.
+    if (intent.actionKind === 'live-location' && intent.live) {
+      const live = intent.live;
+      const isStart = live.sequenceNumber === 0 && !live.final;
+      if (!message && isStart) {
+        message = this.options.memoryStore.addMessage({
+          id: intent.nativeMessageId,
+          chatId: intent.chatId,
+          sender: 'me',
+          text: intent.text,
+          timestamp: intent.updatedAt,
+          isFromMe: true,
+          type: 'live-location',
+          liveLocation: {
+            latitude: live.latitude, longitude: live.longitude,
+            ...(live.caption ? { caption: live.caption } : {}),
+            ...(live.accuracyInMeters !== undefined ? { accuracyInMeters: live.accuracyInMeters } : {}),
+            ...(live.speedInMps !== undefined ? { speedInMps: live.speedInMps } : {}),
+            sequenceNumber: live.sequenceNumber,
+            ...(live.timeOffsetSeconds !== undefined ? { timeOffsetSeconds: live.timeOffsetSeconds } : {}),
+            ...(live.durationSeconds !== undefined ? { durationSeconds: live.durationSeconds } : {}),
+            startedAt: intent.updatedAt, updatedAt: intent.updatedAt,
+          },
+          status: intent.state === 'read' ? 'read' : intent.state === 'delivered' ? 'delivered' : 'sent',
+        });
+        this.options.publish?.('new_message', message);
+      } else if (!isStart) {
+        const folded = this.options.memoryStore.applyLiveLocationUpdate({
+          id: intent.nativeMessageId,
+          chatId: intent.chatId,
+          sender: 'me',
+          text: intent.text,
+          timestamp: intent.updatedAt,
+          isFromMe: true,
+          type: 'live-location',
+          liveLocation: {
+            latitude: live.latitude, longitude: live.longitude,
+            ...(live.caption ? { caption: live.caption } : {}),
+            ...(live.accuracyInMeters !== undefined ? { accuracyInMeters: live.accuracyInMeters } : {}),
+            ...(live.speedInMps !== undefined ? { speedInMps: live.speedInMps } : {}),
+            sequenceNumber: live.sequenceNumber,
+            ...(live.timeOffsetSeconds !== undefined ? { timeOffsetSeconds: live.timeOffsetSeconds } : {}),
+            ...(live.durationSeconds !== undefined ? { durationSeconds: live.durationSeconds } : {}),
+            startedAt: intent.updatedAt, updatedAt: intent.updatedAt,
+            ...(live.final ? { endedAt: intent.updatedAt } : {}),
+          },
+        });
+        if (folded.message) {
+          message = folded.message;
+          this.options.publish?.('message_updated', folded.message);
+        } else if (folded.anchorId) {
+          message = this.options.memoryStore.getMessage(intent.chatId, folded.anchorId);
+        } else if (folded.outcome === 'start') {
+          // No anchor on record (its start echo was lost): this accepted
+          // update becomes the anchor rather than a bare text bubble.
+          message = this.options.memoryStore.addMessage({
+            id: intent.nativeMessageId,
+            chatId: intent.chatId,
+            sender: 'me',
+            text: intent.text,
+            timestamp: intent.updatedAt,
+            isFromMe: true,
+            type: 'live-location',
+            liveLocation: {
+              latitude: live.latitude, longitude: live.longitude,
+              ...(live.caption ? { caption: live.caption } : {}),
+              ...(live.accuracyInMeters !== undefined ? { accuracyInMeters: live.accuracyInMeters } : {}),
+              ...(live.speedInMps !== undefined ? { speedInMps: live.speedInMps } : {}),
+              sequenceNumber: live.sequenceNumber,
+              ...(live.timeOffsetSeconds !== undefined ? { timeOffsetSeconds: live.timeOffsetSeconds } : {}),
+              ...(live.durationSeconds !== undefined ? { durationSeconds: live.durationSeconds } : {}),
+              startedAt: intent.updatedAt, updatedAt: intent.updatedAt,
+              ...(live.final ? { endedAt: intent.updatedAt } : {}),
+            },
+            status: 'sent',
+          });
+          this.options.publish?.('new_message', message);
+        }
+      }
+    }
     if (!message) {
       const mediaKind = sentMedia?.mediaKind ?? intent.media?.kind;
       message = this.options.memoryStore.addMessage({

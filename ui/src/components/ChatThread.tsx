@@ -7,6 +7,8 @@ import { InteractiveComposer } from './InteractiveComposer';
 import { canComposeInteractive } from '../lib/interactive-composer';
 import { LocationContactComposer } from './LocationContactComposer';
 import { canComposeLocationContact } from '../lib/location-contact-composer';
+import { LiveShareControl } from './LiveShareControl';
+import { canShareLiveLocation } from '../lib/live-share';
 import { mapsLink } from '../lib/shareable-sources';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
 import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus, ConversationStatus, GroupPolicy } from '../api/types';
@@ -46,6 +48,8 @@ interface ChatThreadProps {
   interactiveEnabled?: boolean;
   /** #498: owner location/contact sends enabled by the capability row. */
   locationContactEnabled?: boolean;
+  /** #504: owner live-location shares enabled by the capability row (Baileys only). */
+  liveLocationEnabled?: boolean;
   onChangeMode: (mode: AgentMode) => Promise<void>;
   /** #292: sets when the assistant may speak in a group chat. */
   onChangeGroupPolicy?: (policy: GroupPolicy) => Promise<void>;
@@ -109,7 +113,7 @@ function isMediaMarker(text:string,type:ChatMessage['type']) {
     type==='video'?/^(?:🎥\s*)?\[(?:فيديو|video)\]$/i.test(text.trim()):false;
 }
 
-export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true, interactiveEnabled = false, locationContactEnabled = false }: ChatThreadProps) {
+export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true, interactiveEnabled = false, locationContactEnabled = false, liveLocationEnabled = false }: ChatThreadProps) {
   const { language, tr, direction } = useLocale();
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
@@ -754,6 +758,9 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
       )}
       {canComposeLocationContact(locationContactEnabled) && (
         <LocationContactComposer key={`lc-${chat.id}`} chatId={chat.id} />
+      )}
+      {canShareLiveLocation(liveLocationEnabled) && (
+        <LiveShareControl key={`live-${chat.id}`} chatId={chat.id} />
       )}
       {showManageModal && (
         <div

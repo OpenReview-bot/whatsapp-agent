@@ -36,7 +36,9 @@ import type {
   ContactDossier,
   ContactStage
 , DecisionRuleTrace } from './types';
-import type { AssignConversationResult, SetConversationStatusResult } from './db';
+import type { AssignConversationResult, LiveShareSession, SetConversationStatusResult } from './db';
+
+export type { LiveShareSession } from './db';
 import { DATA_DIRECTORIES, DATA_FILES } from '../persistence/sqlite/data-files';
 
 export interface MemoryStoreOptions {
@@ -620,6 +622,28 @@ export class MemoryStore {
   /** #504: fold a live-location update into the sender's anchor pin. */
   applyLiveLocationUpdate(msg: ChatMessage) {
     return this.sqlite.applyLiveLocationUpdate(msg);
+  }
+
+  // --- Owner live-share sessions (#504 remainder) --------------------------
+
+  createLiveShareSession(session: LiveShareSession) {
+    return this.sqlite.createLiveShareSession(session);
+  }
+
+  updateLiveShareSession(session: LiveShareSession) {
+    return this.sqlite.updateLiveShareSession(session);
+  }
+
+  getLiveShareSession(id: string) {
+    return this.sqlite.getLiveShareSession(id);
+  }
+
+  getActiveLiveShareSession(chatId: string) {
+    return this.sqlite.getActiveLiveShareSession(chatId);
+  }
+
+  listActiveLiveShareSessions(limit?: number) {
+    return this.sqlite.listActiveLiveShareSessions(limit);
   }
 
   deleteChat(chatId: string): boolean {

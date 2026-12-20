@@ -112,7 +112,7 @@ type MirrorInstruction =
   | { kind: 'reaction'; direction: 'incoming' | 'outgoing'; emoji: string; removed?: boolean; waMessageId?: string; targetWaMessageId?: string; senderName?: string }
   | { kind: 'location'; direction: 'incoming' | 'outgoing'; waMessageId?: string; latitude?: number; longitude?: number; name?: string; address?: string; hasName?: boolean; hasAddress?: boolean; text?: string; invalid?: boolean; senderName?: string }
   | { kind: 'contact-card'; direction: 'incoming'; waMessageId?: string; cards?: ContactCardPayload[]; droppedCount?: number; text?: string; invalid?: boolean; senderName?: string }
-  | { kind: 'live-location'; direction: 'incoming'; phase: 'start' | 'update' | 'end'; waMessageId?: string; sequenceNumber?: number; latitude?: number; longitude?: number; caption?: string; accuracyInMeters?: number; speedInMps?: number; durationSeconds?: number; startedAt?: number; updatedAt?: number; expired?: boolean; inactive?: boolean; text?: string; invalid?: boolean; senderName?: string }
+  | { kind: 'live-location'; direction: 'incoming' | 'outgoing'; phase: 'start' | 'update' | 'end'; waMessageId?: string; sequenceNumber?: number; latitude?: number; longitude?: number; caption?: string; accuracyInMeters?: number; speedInMps?: number; durationSeconds?: number; startedAt?: number; updatedAt?: number; expired?: boolean; inactive?: boolean; text?: string; invalid?: boolean; senderName?: string }
   | { kind: 'status'; status: 'open' | 'resolved' | 'pending' }
   | { kind: 'labels' }
   | { kind: 'assignment'; assignee: string | null }
@@ -401,6 +401,31 @@ export class ChatwootBridge {
     input: { chatId: string; waMessageId: string; senderId: string; senderName?: string; live: LiveLocationUpdate; updatedAt: number },
     now = Date.now(),
   ): boolean {
+    return this.stageLiveUpdate({ ...input, direction: 'incoming' }, now);
+  }
+
+  /**
+   * #504 remainder: stage one accepted owner live update. Same session
+   * discipline as inbound (ordering, bounded rate, settlement), mirrored
+   * as outgoing so agents see the owner's share move beside the
+   * conversation it belongs to. The owner session keys on senderId
+   * 'owner' so a customer share and an owner share in the same chat
+   * never collide.
+   */
+  stageOwnerLiveLocationUpdate(
+    input: { chatId: string; waMessageId: string; live: LiveLocationUpdate; updatedAt: number },
+    now = Date.now(),
+  ): boolean {
+    return this.stageLiveUpdate({ ...input, senderId: 'owner', direction: 'outgoing' }, now);
+  }
+
+  private stageLiveUpdate(
+    input: { chatId: string; waMessageId: string; senderId: string; senderName?: string; live: LiveLocationUpdate; updatedAt: number; direction: 'incoming' | 'outgoing' },
+    now: number,
+  ): boolean {
+    const startKey = input.direction === 'incoming' ? 'live.received' : 'live.sent';
+    const updateKey = input.direction === 'incoming' ? 'live.update' : 'live.sent.update';
+    const endKey = input.direction === 'incoming' ? 'live.end' : 'live.sent.end';
     const settings = this.settings();
     if (!settings.enabled || !settings.mediaMirror || !this.settingsComplete(settings)) return false;
     const chatKind = chatwootChatKind(input.chatId);
@@ -422,7 +447,7 @@ export class ChatwootBridge {
       ? (active?.startedAt ?? input.updatedAt) + live.durationSeconds * 1000
       : active?.expiresAt;
     const basePayload = {
-      kind: 'live-location' as const, direction: 'incoming' as const, waMessageId: active?.anchorWaMessageId ?? input.waMessageId,
+      kind: 'live-location' as const, direction: input.direction, waMessageId: active?.anchorWaMessageId ?? input.waMessageId,
       sequenceNumber: live.sequenceNumber, latitude: live.latitude, longitude: live.longitude,
       ...(live.caption ? { caption: live.caption } : {}),
       ...(live.accuracyInMeters !== undefined ? { accuracyInMeters: live.accuracyInMeters } : {}),
@@ -440,7 +465,7 @@ export class ChatwootBridge {
         return false;
       }
       store.upsertLiveSession({
-        chatId: input.chatId, senderId: input.senderId,
+        chatId: input.chatId, senderId: input.senderId, direction: input.direction,
         ...(input.senderName ? { senderName: input.senderName } : {}),
         anchorWaMessageId: input.waMessageId,
         lastSequence: live.sequenceNumber,
@@ -451,13 +476,13 @@ export class ChatwootBridge {
         ...(live.final ? { endedAt: input.updatedAt } : {}),
       }, now);
       store.enqueueOutbox({
-        idempotencyKey: stableKey(['live.received', input.chatId, input.waMessageId]),
+        idempotencyKey: stableKey([startKey, input.chatId, input.waMessageId]),
         event: 'message.received', chatId: input.chatId,
         payload: { ...basePayload, phase: 'start' } satisfies MirrorInstruction,
       }, now);
       if (live.final) {
         store.enqueueOutbox({
-          idempotencyKey: stableKey(['live.end', input.chatId, input.waMessageId]),
+          idempotencyKey: stableKey([endKey, input.chatId, input.waMessageId]),
           event: 'message.received', chatId: input.chatId,
           payload: { ...basePayload, phase: 'end' } satisfies MirrorInstruction,
         }, now);
@@ -480,7 +505,7 @@ export class ChatwootBridge {
         ...(expiresAt !== undefined ? { expiresAt } : {}),
       }, now);
       store.enqueueOutbox({
-        idempotencyKey: stableKey(['live.end', input.chatId, anchor]),
+        idempotencyKey: stableKey([endKey, input.chatId, anchor]),
         event: 'message.received', chatId: input.chatId,
         payload: { ...basePayload, phase: 'end' } satisfies MirrorInstruction,
       }, now);
@@ -508,7 +533,7 @@ export class ChatwootBridge {
       return true;
     }
     store.enqueueOutbox({
-      idempotencyKey: stableKey(['live.update', input.chatId, anchor, String(live.sequenceNumber)]),
+      idempotencyKey: stableKey([updateKey, input.chatId, anchor, String(live.sequenceNumber)]),
       event: 'message.received', chatId: input.chatId,
       payload: { ...basePayload, phase: 'update' } satisfies MirrorInstruction,
     }, now);
@@ -527,10 +552,10 @@ export class ChatwootBridge {
       const expired = session.expiresAt !== undefined && session.expiresAt <= now;
       store.upsertLiveSession({ ...session, endedAt: now }, now);
       store.enqueueOutbox({
-        idempotencyKey: stableKey(['live.end', session.chatId, session.anchorWaMessageId]),
+        idempotencyKey: stableKey([session.direction === 'outgoing' ? 'live.sent.end' : 'live.end', session.chatId, session.anchorWaMessageId]),
         event: 'message.received', chatId: session.chatId,
         payload: {
-          kind: 'live-location', direction: 'incoming', phase: 'end',
+          kind: 'live-location', direction: session.direction, phase: 'end',
           waMessageId: session.anchorWaMessageId, sequenceNumber: session.lastSequence,
           latitude: session.lastLatitude, longitude: session.lastLongitude,
           startedAt: session.startedAt, updatedAt: session.lastUpdateAt, expired,
@@ -681,6 +706,10 @@ export class ChatwootBridge {
         // (staged coordinates win on the shared key); the generic
         // message.sent text mirror would double-post the pin.
         if (actionKind === 'location') return;
+        // #504: owner live sends mirror through the staged live session
+        // (live-location.sent is the metadata fallback); the generic
+        // text mirror would post one bubble per GPS tick.
+        if (actionKind === 'live-location') return;
         if (actionKind === 'reaction') {
           const emoji = str(data.reactionEmoji) ?? str(data.text);
           const removed = data.reactionRemoved === true;
@@ -733,6 +762,36 @@ export class ChatwootBridge {
             kind: 'location', direction: 'outgoing',
             ...(messageId ? { waMessageId: messageId } : {}),
             hasName: data.hasName === true, hasAddress: data.hasAddress === true,
+          } satisfies MirrorInstruction,
+        }, now);
+        return;
+      }
+      case 'live-location.sent': {
+        // #504: metadata-only fallback, same contract as location.sent.
+        // stageOwnerLiveLocationUpdate ran first at acceptance and its
+        // coordinate-carrying instruction owns the start key; this
+        // fallback mirrors honestly without coordinates when staging
+        // was unavailable (bridge enabled mid-share, staging failure).
+        const messageId = str(data.messageId);
+        const phase = data.phase === 'update' ? 'update' : data.phase === 'end' ? 'end' : 'start';
+        // When the staged session is tracking this share, staging owns
+        // every phase (its update keys anchor on the session, which the
+        // catalog cannot name) — the fallback only speaks for shares
+        // staging never saw.
+        const ownerSession = store.getLiveSession(chatId, 'owner');
+        if (ownerSession && (phase !== 'start' || ownerSession.anchorWaMessageId === messageId)) return;
+        const key = phase === 'start'
+          ? stableKey(['live.sent', chatId, messageId ?? hashText(`${str(data.intentId) ?? ''}:${envelope.occurredAt}`)])
+          : stableKey([phase === 'end' ? 'live.sent.end' : 'live.sent.update', chatId, messageId ?? hashText(`${str(data.intentId) ?? ''}:${envelope.occurredAt}`)]);
+        store.enqueueOutbox({
+          idempotencyKey: key,
+          event: envelope.event, chatId,
+          payload: {
+            kind: 'live-location', direction: 'outgoing', phase,
+            ...(messageId ? { waMessageId: messageId } : {}),
+            ...(typeof data.sequenceNumber === 'number' ? { sequenceNumber: data.sequenceNumber } : {}),
+            ...(typeof data.durationSeconds === 'number' ? { durationSeconds: data.durationSeconds } : {}),
+            text: '📍 Live location shared on WhatsApp.',
           } satisfies MirrorInstruction,
         }, now);
         return;
@@ -1150,12 +1209,15 @@ export class ChatwootBridge {
     }
 
     if (kind === 'live-location') {
-      // #504 live shares: start / bounded update / settlement, each an
-      // incoming message carrying the position as of its update time —
-      // agents always see how old the pin is, and a settled share says
-      // so instead of leaving a dead pin looking live.
+      // #504 live shares: start / bounded update / settlement, each a
+      // message carrying the position as of its update time — agents
+      // always see how old the pin is, and a settled share says so
+      // instead of leaving a dead pin looking live. Owner shares
+      // mirror as outgoing and never reopen a resolved conversation:
+      // the owner sharing a pin is not customer activity.
       const phase = payload.phase === 'update' ? 'update' : payload.phase === 'end' ? 'end' : 'start';
-      if (phase === 'start' && (mapping.lastStatus === 'resolved' || mapping.snoozeUntil !== undefined)) {
+      const outgoing = payload.direction === 'outgoing';
+      if (!outgoing && phase === 'start' && (mapping.lastStatus === 'resolved' || mapping.snoozeUntil !== undefined)) {
         const reopened = await client.toggleStatus(conversationId, 'open');
         if (!reopened.ok) return this.settleFailure(delivery, reopened, now, random);
         mapping = store.upsertMapping(delivery.chatId, { lastStatus: 'open', statusOrigin: 'whatsapp', snoozeUntil: null }, now);
@@ -1166,7 +1228,7 @@ export class ChatwootBridge {
         && validateLocationPayload({ latitude, longitude }).ok;
       const invalid = payload.invalid === true
         || (latitude !== undefined && longitude !== undefined && !coordsValid);
-      const groupPrefix = chatwootChatKind(delivery.chatId) === 'group'
+      const groupPrefix = !outgoing && chatwootChatKind(delivery.chatId) === 'group'
         ? `[${(str(payload.senderName) ?? 'Participant').slice(0, 80)}] `
         : '';
       const liveWaId = str(payload.waMessageId);
@@ -1194,7 +1256,7 @@ export class ChatwootBridge {
         ];
         if (phase === 'start') {
           content = `${groupPrefix}${[
-            '📍 Live location shared on WhatsApp.',
+            outgoing ? '📍 Live location shared from WhatsApp.' : '📍 Live location shared on WhatsApp.',
             ...pin, ...extras,
             ...(typeof payload.durationSeconds === 'number' ? [`Sharing for about ${liveDurationLabel(payload.durationSeconds)}.`] : []),
             'Position updates will follow here as it moves.',
@@ -1220,13 +1282,13 @@ export class ChatwootBridge {
         }
       }
       const created = await client.createMessage(conversationId, {
-        content, messageType: 'incoming', sourceId: liveWaId,
+        content, messageType: outgoing ? 'outgoing' : 'incoming', sourceId: liveWaId,
       });
       if (!created.ok) return this.settleFailure(delivery, created, now, random);
       if (phase === 'start' && liveWaId) store.recordMessageMapping(liveWaId, created.data.id, delivery.chatId, 'mirror', now);
       store.recordAudit({
         chatId: delivery.chatId, kind: 'live-location', origin: 'whatsapp',
-        detail: invalid ? 'blocked:invalid_live_location' : `mirrored:live_${phase}`,
+        detail: invalid ? 'blocked:invalid_live_location' : outgoing ? `mirrored:live_sent_${phase}` : `mirrored:live_${phase}`,
       }, now);
       store.settleDelivered(delivery.id, token, now);
       store.markSynced(now);

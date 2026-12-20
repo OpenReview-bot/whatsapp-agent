@@ -234,6 +234,21 @@ export const EVENT_CATALOG = [
     sample: { chatId: '201001234567@s.whatsapp.net', intentId: 'intent-sample', messageId: 'wamid.sample', hasName: true, hasAddress: true, state: 'accepted' },
   },
   {
+    name: 'live-location.sent', version: 1, sources: ['baileys'],
+    description: 'One owner live-location update was accepted by the transport. Metadata only: the share phase and sequence — coordinates are never event data.',
+    fields: [
+      chat,
+      { name: 'intentId', type: 'string', required: true },
+      { name: 'messageId', type: 'string' },
+      { name: 'phase', type: 'string', values: ['start', 'update', 'end'] },
+      { name: 'sequenceNumber', type: 'number' },
+      { name: 'durationSeconds', type: 'number' },
+      { name: 'hasCaption', type: 'boolean' },
+      { name: 'state', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', intentId: 'intent-sample', messageId: 'wamid.sample', phase: 'start', sequenceNumber: 0, durationSeconds: 3600, hasCaption: false, state: 'accepted' },
+  },
+  {
     name: 'contact.sent', version: 1, sources: ['baileys', 'meta-cloud'],
     description: 'A contact-card message was accepted by the transport. Metadata only: field counts — phone numbers and emails are never event data.',
     fields: [
@@ -740,6 +755,29 @@ export function mapContactSent(input: {
       ...(input.messageId ? { messageId: input.messageId } : {}),
       phoneCount: input.phoneCount, emailCount: input.emailCount,
       hasOrganization: input.hasOrganization, state: input.state,
+    },
+  };
+}
+
+/** #504: owner live-share sends; phase/sequence metadata only, never coordinates. */
+export function mapLiveLocationSent(input: {
+  chatId: string;
+  intentId: string;
+  messageId?: string;
+  phase: 'start' | 'update' | 'end';
+  sequenceNumber: number;
+  durationSeconds?: number;
+  hasCaption: boolean;
+  state: string;
+}): CatalogEmission {
+  return {
+    event: 'live-location.sent',
+    data: {
+      chatId: input.chatId, intentId: input.intentId,
+      ...(input.messageId ? { messageId: input.messageId } : {}),
+      phase: input.phase, sequenceNumber: input.sequenceNumber,
+      ...(input.durationSeconds !== undefined ? { durationSeconds: input.durationSeconds } : {}),
+      hasCaption: input.hasCaption, state: input.state,
     },
   };
 }

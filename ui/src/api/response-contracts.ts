@@ -449,6 +449,24 @@ const promptVersionSummary = fields({
 /** #498: location/contact owner sends answer with the same receipt shape. */
 const sendLocationContact: ResponseContract<ContractOutput<typeof interactiveSendShape>> = sendInteractive;
 
+// #504: owner live-share session views and outcomes.
+const liveShareSession = fields({
+  id: string, chatId: string, state: oneOf('active', 'ended'),
+  anchorMessageId: optionalString, caption: optionalString,
+  durationSeconds: number, startedAt: number, expiresAt: number,
+  endedAt: optionalNumber, endReason: optionalString,
+  lastSequence: number, lastClientSequence: number,
+  latitude: number, longitude: number, lastSentAt: number, lastUpdateAt: number,
+});
+const liveShareStart: ResponseContract<{ session: ContractOutput<typeof liveShareSession> }> =
+  fields({ session: liveShareSession });
+const liveShareUpdate: ResponseContract<{ outcome: string; session: ContractOutput<typeof liveShareSession> | null }> =
+  fields({ outcome: string, session: nullable(liveShareSession) });
+const liveShareStop: ResponseContract<{ outcome: string; session: ContractOutput<typeof liveShareSession> | null }> =
+  fields({ outcome: string, session: nullable(liveShareSession) });
+const liveShareStatus: ResponseContract<{ session: ContractOutput<typeof liveShareSession> | null }> =
+  fields({ session: nullable(liveShareSession) });
+
 /** #622: share sends answer with the same receipt plus the source id. */
 const shareSendShape = fields({
   success: boolean,
@@ -534,6 +552,10 @@ export const responseContracts = {
   chatMessages: fields({ messages: array(chatMessage) }),
   sendInteractive,
   sendLocationContact,
+  liveShareStart,
+  liveShareUpdate,
+  liveShareStop,
+  liveShareStatus,
   sendShareable,
   shareAudit: fields({
     sends: array(fields({

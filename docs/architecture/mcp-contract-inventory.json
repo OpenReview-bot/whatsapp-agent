@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 153,
-      "toolListJsonBytes": 78528,
+      "count": 156,
+      "toolListJsonBytes": 81170,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -105,6 +105,9 @@
         "whatsapp_list_tags",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_stop",
+        "whatsapp_live_location_update",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
         "whatsapp_memory_consolidate",
@@ -273,8 +276,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 154,
-      "toolListJsonBytes": 79332,
+      "count": 157,
+      "toolListJsonBytes": 81974,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -372,6 +375,9 @@
         "whatsapp_list_tags",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_stop",
+        "whatsapp_live_location_update",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
         "whatsapp_memory_consolidate",
@@ -440,8 +446,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 154,
-      "toolListJsonBytes": 79332,
+      "count": 157,
+      "toolListJsonBytes": 81974,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -539,6 +545,9 @@
         "whatsapp_list_tags",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_stop",
+        "whatsapp_live_location_update",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
         "whatsapp_memory_consolidate",
@@ -605,8 +614,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 153,
-      "toolListJsonBytes": 78528,
+      "count": 156,
+      "toolListJsonBytes": 81170,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -703,6 +712,9 @@
         "whatsapp_list_tags",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_stop",
+        "whatsapp_live_location_update",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
         "whatsapp_memory_consolidate",
@@ -769,8 +781,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 153,
-      "toolListJsonBytes": 78528,
+      "count": 156,
+      "toolListJsonBytes": 81170,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -867,6 +879,9 @@
         "whatsapp_list_tags",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_stop",
+        "whatsapp_live_location_update",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
         "whatsapp_memory_consolidate",
@@ -2369,6 +2384,7 @@
                   "template.status_changed",
                   "interactive.prompt_sent",
                   "location.sent",
+                  "live-location.sent",
                   "contact.sent",
                   "share.sent",
                   "interactive.selection_matched",
@@ -5012,6 +5028,181 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_live_location_start",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_live_location_start",
+        "description": "Start an owner live-location share to a chat (Baileys only; Meta has no live surface). Sequenced updates follow via whatsapp_live_location_update; the share settles on stop, window expiry, or client inactivity. One active share per chat — a new start supersedes the old one.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "latitude": {
+              "type": "number",
+              "description": "Latitude between -90 and 90"
+            },
+            "longitude": {
+              "type": "number",
+              "description": "Longitude between -180 and 180"
+            },
+            "durationSeconds": {
+              "type": "number",
+              "description": "Sharing window in seconds (60-28800; WhatsApp offers 900, 3600, 28800)"
+            },
+            "caption": {
+              "type": "string",
+              "description": "Optional caption (max 300 chars)"
+            },
+            "accuracyInMeters": {
+              "type": "number",
+              "description": "Optional GPS accuracy in metres"
+            },
+            "speedInMps": {
+              "type": "number",
+              "description": "Optional speed in m/s"
+            },
+            "clientSequence": {
+              "type": "number",
+              "description": "Optional monotonic client sequence for ordering"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this start"
+            }
+          },
+          "required": [
+            "chatId",
+            "latitude",
+            "longitude",
+            "durationSeconds"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_live_location_stop",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_live_location_stop",
+        "description": "Stop the active owner live-location share in a chat: sends the final update and settles the share. Idempotent when no share is active.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            }
+          },
+          "required": [
+            "chatId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_live_location_update",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_live_location_update",
+        "description": "Send one position tick for the active owner live share in a chat. Ticks inside the wire bound (moved <25 m or <60 s since the last send, 5-minute heartbeat) coalesce without a send; out-of-order clientSequence values drop as stale.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "latitude": {
+              "type": "number",
+              "description": "Latitude between -90 and 90"
+            },
+            "longitude": {
+              "type": "number",
+              "description": "Longitude between -180 and 180"
+            },
+            "clientSequence": {
+              "type": "number",
+              "description": "Monotonic client sequence; must exceed the last accepted one"
+            },
+            "accuracyInMeters": {
+              "type": "number",
+              "description": "Optional GPS accuracy in metres"
+            },
+            "speedInMps": {
+              "type": "number",
+              "description": "Optional speed in m/s"
+            }
+          },
+          "required": [
+            "chatId",
+            "latitude",
+            "longitude",
+            "clientSequence"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_manage_contact_tags",
       "source": {
         "path": "src/mcp/server.ts",
@@ -7418,6 +7609,7 @@
                 "template.status_changed",
                 "interactive.prompt_sent",
                 "location.sent",
+                "live-location.sent",
                 "contact.sent",
                 "share.sent",
                 "interactive.selection_matched",
@@ -8040,6 +8232,7 @@
                   "template.status_changed",
                   "interactive.prompt_sent",
                   "location.sent",
+                  "live-location.sent",
                   "contact.sent",
                   "share.sent",
                   "interactive.selection_matched",
@@ -8261,6 +8454,9 @@
       "whatsapp_list_tags",
       "whatsapp_list_webhook_alerts",
       "whatsapp_list_webhooks",
+      "whatsapp_live_location_start",
+      "whatsapp_live_location_stop",
+      "whatsapp_live_location_update",
       "whatsapp_manage_contact_tags",
       "whatsapp_manage_memory",
       "whatsapp_memory_consolidate",
