@@ -7,7 +7,7 @@ describe('G08 MCP contract inventory', () => {
     const inventory = await captureMcpContractInventory();
     const names = inventory.contracts.map(contract => contract.name);
     expect(new Set(names).size).toBe(names.length);
-    expect(names.length).toBe(161);
+    expect(names.length).toBe(163);
     expect(inventory.gaps.sourceDefinitionsNotAdvertised).toEqual([]);
     expect(inventory.gaps.advertisedWithoutSource).toEqual([]);
     for (const mode of inventory.modes) {
@@ -15,12 +15,12 @@ describe('G08 MCP contract inventory', () => {
       expect(mode.toolListJsonBytes).toBeGreaterThan(0);
     }
     expect(inventory.contracts.filter(contract => contract.source === null)).toEqual([]);
-    expect(inventory.modes.find(mode => mode.id === 'standalone-managed')?.count).toBe(160);
-    expect(inventory.modes.find(mode => mode.id === 'standalone-none')?.count).toBe(78);
-    expect(inventory.modes.find(mode => mode.id === 'full-baileys')?.count).toBe(161);
-    expect(inventory.modes.find(mode => mode.id === 'full-meta-cloud')?.count).toBe(161);
-    expect(inventory.modes.find(mode => mode.id === 'core-minimal-baileys')?.count).toBe(160);
-    expect(inventory.modes.find(mode => mode.id === 'core-minimal-meta-cloud')?.count).toBe(160);
+    expect(inventory.modes.find(mode => mode.id === 'standalone-managed')?.count).toBe(162);
+    expect(inventory.modes.find(mode => mode.id === 'standalone-none')?.count).toBe(79);
+    expect(inventory.modes.find(mode => mode.id === 'full-baileys')?.count).toBe(163);
+    expect(inventory.modes.find(mode => mode.id === 'full-meta-cloud')?.count).toBe(163);
+    expect(inventory.modes.find(mode => mode.id === 'core-minimal-baileys')?.count).toBe(162);
+    expect(inventory.modes.find(mode => mode.id === 'core-minimal-meta-cloud')?.count).toBe(162);
     expect(inventory.modes.find(mode => mode.id === 'g04-scoped-reader')?.names).toEqual([
       'whatsapp_get_messages', 'whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_search_chat_memory',
     ]);

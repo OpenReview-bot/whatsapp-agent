@@ -77,8 +77,10 @@ test('agenda MCP surface exposes booking tools with read/write split', () => {
     'whatsapp_join_waitlist',
     'whatsapp_list_agenda_consent_aliases',
     'whatsapp_list_appointments',
+    'whatsapp_list_booking_offers',
     'whatsapp_list_public_booking_pages',
     'whatsapp_list_public_waitlist',
+    'whatsapp_offer_booking_slots',
     'whatsapp_remove_public_booking_page',
     'whatsapp_remove_public_waitlist_entry',
     'whatsapp_reschedule_appointment',
@@ -98,6 +100,8 @@ test('agenda MCP surface exposes booking tools with read/write split', () => {
   expect(agendaTools.find(t => t.name === 'whatsapp_book_appointment')?.readOnly).toBeFalsy();
   expect(agendaTools.find(t => t.name === 'whatsapp_list_agenda_consent_aliases')?.readOnly).toBe(true);
   expect(agendaTools.find(t => t.name === 'whatsapp_revoke_agenda_consent_alias')?.readOnly).toBeFalsy();
+  expect(agendaTools.find(t => t.name === 'whatsapp_list_booking_offers')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_offer_booking_slots')?.readOnly).toBeFalsy();
 });
 
 test('find_free_slots and book_appointment run check+hold+confirm in one call', async () => {

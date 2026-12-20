@@ -138,6 +138,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_list_catalog_feed_sources': { tier: 'read' },
   'whatsapp_list_chats': { tier: 'read' },
   'whatsapp_list_agenda_consent_aliases': { tier: 'read' },
+  'whatsapp_list_booking_offers': { tier: 'read' },
   'whatsapp_list_crm_contacts': { tier: 'read' },
   'whatsapp_list_drafts': { tier: 'read' },
   'whatsapp_list_external_mcp': { tier: 'read' },
@@ -157,6 +158,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_memory_history': { tier: 'read' },
   'whatsapp_memory_search_federated': { tier: 'read' },
   'whatsapp_memory_smart_search': { tier: 'read' },
+  'whatsapp_offer_booking_slots': { tier: 'exfil' },
   'whatsapp_order_timeline': { tier: 'read' },
   'whatsapp_pause_outbound': { tier: 'mutate' },
   'whatsapp_plan_catalog_feed': { tier: 'mutate' },
@@ -296,7 +298,8 @@ const SEND_TOOLS = new Set([
   'whatsapp_send_message',
   'whatsapp_send_interactive',
   'whatsapp_chat_initiate',
-  'whatsapp_send_poll'
+  'whatsapp_send_poll',
+  'whatsapp_offer_booking_slots'
 ]);
 
 function sendPayloadText(args: Record<string, unknown>): string {

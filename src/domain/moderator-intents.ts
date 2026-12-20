@@ -14,11 +14,15 @@ export const ACKNOWLEDGEMENT_INTENT = 'acknowledgement';
 /** #418: a matched interactive tap; the selection id is the intent, never a model guess. */
 export const INTERACTIVE_SELECTION_INTENT = 'interactive_selection';
 
+/** #461: a booking request read by the deterministic booking lane; the model may only name a service id. */
+export const BOOKING_REQUEST_INTENT = 'booking_request';
+
 /**
  * Intents assigned by the system, never offered to the model: the
- * acknowledgement lane (#333) and a matched interactive tap (#418).
+ * acknowledgement lane (#333), a matched interactive tap (#418) and the
+ * booking lane (#461).
  */
-export const SYSTEM_INTENTS: readonly string[] = [ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT];
+export const SYSTEM_INTENTS: readonly string[] = [ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, BOOKING_REQUEST_INTENT];
 
 /** Intents a policy rule may name: every offered intent, system intents, or '*' for all of them. */
 export const POLICY_RULE_INTENTS: readonly string[] = [...MODERATOR_INTENTS, ...SYSTEM_INTENTS, '*'];

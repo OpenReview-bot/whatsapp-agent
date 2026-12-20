@@ -1,4 +1,5 @@
 import type { InteractivePayload, InteractiveSelection, NativeChoiceReceipt } from './interactive-message';
+import type { BookingTrace } from './booking-lane';
 import type { CustomerTurnState } from './customer-state';
 import type { ChatListSort } from './chat-list-query';
 
@@ -352,6 +353,10 @@ export interface AgentDecision {
   promptStamp?: PromptStamp;
   /** #418: the matched tap this turn answers, when the customer tapped a choice. */
   interactiveSelection?: InteractiveSelection;
+  /** #461: set when the booking lane answered this turn (offer, hold, confirm, …). */
+  booking?: BookingTrace;
+  /** #461: the bookable service the model named by id, before the lane resolves it. */
+  bookingSelection?: { serviceId: string; providerId: string };
   /** #415: set when a deterministic automation already replied this turn and the moderator stood down. */
   automationStandDown?: AutomationStandDownTrace;
   /** #320: the commercial claims a reply states and which of them nothing in the turn backs up. */

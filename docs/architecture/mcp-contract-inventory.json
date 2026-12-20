@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 160,
-      "toolListJsonBytes": 82588,
+      "count": 162,
+      "toolListJsonBytes": 84140,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -93,6 +93,7 @@
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
         "whatsapp_list_automations",
+        "whatsapp_list_booking_offers",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
@@ -118,6 +119,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_offer_booking_slots",
         "whatsapp_order_timeline",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
@@ -178,8 +180,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 78,
-      "toolListJsonBytes": 35342,
+      "count": 79,
+      "toolListJsonBytes": 35806,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -225,6 +227,7 @@
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
         "whatsapp_list_automations",
+        "whatsapp_list_booking_offers",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
@@ -284,8 +287,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 161,
-      "toolListJsonBytes": 83392,
+      "count": 163,
+      "toolListJsonBytes": 84944,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -371,6 +374,7 @@
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
         "whatsapp_list_automations",
+        "whatsapp_list_booking_offers",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
@@ -396,6 +400,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_offer_booking_slots",
         "whatsapp_order_timeline",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
@@ -458,8 +463,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 161,
-      "toolListJsonBytes": 83392,
+      "count": 163,
+      "toolListJsonBytes": 84944,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -545,6 +550,7 @@
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
         "whatsapp_list_automations",
+        "whatsapp_list_booking_offers",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
@@ -570,6 +576,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_offer_booking_slots",
         "whatsapp_order_timeline",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
@@ -630,8 +637,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 160,
-      "toolListJsonBytes": 82588,
+      "count": 162,
+      "toolListJsonBytes": 84140,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -716,6 +723,7 @@
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
         "whatsapp_list_automations",
+        "whatsapp_list_booking_offers",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
@@ -741,6 +749,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_offer_booking_slots",
         "whatsapp_order_timeline",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
@@ -801,8 +810,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 160,
-      "toolListJsonBytes": 82588,
+      "count": 162,
+      "toolListJsonBytes": 84140,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -887,6 +896,7 @@
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
         "whatsapp_list_automations",
+        "whatsapp_list_booking_offers",
         "whatsapp_list_brand_conflicts",
         "whatsapp_list_brand_sources",
         "whatsapp_list_broadcasts",
@@ -912,6 +922,7 @@
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
         "whatsapp_memory_smart_search",
+        "whatsapp_offer_booking_slots",
         "whatsapp_order_timeline",
         "whatsapp_plan_catalog_feed",
         "whatsapp_plan_retrieval",
@@ -4661,6 +4672,39 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_list_booking_offers",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_list_booking_offers",
+        "description": "List in-chat booking offers (#461): each offer shows its chat, service/provider, mode (book or reschedule), the verified slots it carried, its state (offered, held, confirmed, lapsed, superseded, cancelled), the appointment it produced, and its expiry. Use it to audit what the moderator offered and how each offer settled.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_brand_conflicts",
       "source": {
         "path": "src/mcp/tools/brand-brain.ts",
@@ -5745,6 +5789,61 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_offer_booking_slots",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_offer_booking_slots",
+        "description": "Send a customer an interactive booking offer (#461 moderator booking lane): verified free slots for a service/provider as tappable choices (native buttons/list on Meta, numbered text on Baileys). The customer taps a slot, the system holds it with a fresh calendar verification, and a confirm tap books it — a slot taken in between re-offers fresh times instead of double-booking. Only verified slots are ever offered; when the calendar cannot be verified the offer is refused and the owner must confirm manually. chatId must be a known direct WhatsApp chat id.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "Known direct contact chat id (…@s.whatsapp.net)"
+            },
+            "serviceId": {
+              "type": "string",
+              "description": "Configured service id"
+            },
+            "providerId": {
+              "type": "string",
+              "description": "Configured provider id"
+            },
+            "locale": {
+              "type": "string",
+              "description": "Offer language: ar or en (default ar)"
+            }
+          },
+          "required": [
+            "chatId",
+            "serviceId",
+            "providerId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -8565,6 +8664,7 @@
       "whatsapp_list_api_keys",
       "whatsapp_list_appointments",
       "whatsapp_list_automations",
+      "whatsapp_list_booking_offers",
       "whatsapp_list_brand_conflicts",
       "whatsapp_list_brand_sources",
       "whatsapp_list_broadcasts",
@@ -8590,6 +8690,7 @@
       "whatsapp_memory_history",
       "whatsapp_memory_search_federated",
       "whatsapp_memory_smart_search",
+      "whatsapp_offer_booking_slots",
       "whatsapp_order_timeline",
       "whatsapp_plan_catalog_feed",
       "whatsapp_plan_retrieval",
@@ -8673,6 +8774,7 @@
       "whatsapp_manage_contact_tags",
       "whatsapp_manage_memory",
       "whatsapp_memory_consolidate",
+      "whatsapp_offer_booking_slots",
       "whatsapp_plan_catalog_feed",
       "whatsapp_recompute_predictive_scores",
       "whatsapp_redrive_webhook_delivery",
@@ -9912,6 +10014,48 @@
         ]
       },
       {
+        "tool": "whatsapp_list_booking_offers",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_booking_offers",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_booking_offers",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_booking_offers",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_booking_offers",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_booking_offers",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_list_brand_conflicts",
         "mode": "standalone-managed",
         "absentServices": [
@@ -10231,6 +10375,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "capabilities"
+        ]
+      },
+      {
+        "tool": "whatsapp_offer_booking_slots",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_offer_booking_slots",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_offer_booking_slots",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_offer_booking_slots",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_offer_booking_slots",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
         ]
       },
       {

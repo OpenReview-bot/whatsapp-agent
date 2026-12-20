@@ -375,4 +375,51 @@ export const agendaTools: McpToolDefinition[] = [
       return { appointments: agenda.listAppointments(requiredMs(args.fromMs, 'fromMs'), requiredMs(args.toMs, 'toMs')) };
     },
   },
+  {
+    name: 'whatsapp_offer_booking_slots',
+    description: 'Send a customer an interactive booking offer (#461 moderator booking lane): verified free slots for a service/provider as tappable choices (native buttons/list on Meta, numbered text on Baileys). The customer taps a slot, the system holds it with a fresh calendar verification, and a confirm tap books it — a slot taken in between re-offers fresh times instead of double-booking. Only verified slots are ever offered; when the calendar cannot be verified the offer is refused and the owner must confirm manually. chatId must be a known direct WhatsApp chat id.',
+    annotations: { destructiveHint: false, idempotentHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        chatId: { type: 'string', description: 'Known direct contact chat id (…@s.whatsapp.net)' },
+        serviceId: { type: 'string', description: 'Configured service id' },
+        providerId: { type: 'string', description: 'Configured provider id' },
+        locale: { type: 'string', description: 'Offer language: ar or en (default ar)' },
+      },
+      required: ['chatId', 'serviceId', 'providerId'],
+    },
+    handler: async (args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      const chatId = requiredString(args.chatId, 'chatId');
+      if (!/^[0-9]{5,20}@s\.whatsapp\.net$/.test(chatId)) {
+        throw new Error('chatId must be a direct phone chat id (digits@s.whatsapp.net)');
+      }
+      const locale = args.locale === undefined ? 'ar' : args.locale;
+      if (locale !== 'ar' && locale !== 'en') throw new Error('locale must be ar or en');
+      const result = await agenda.sendBookingOffer({
+        chatId,
+        serviceId: requiredString(args.serviceId, 'serviceId'),
+        providerId: requiredString(args.providerId, 'providerId'),
+        locale,
+      });
+      if (!('offer' in result)) {
+        throw new Error(result.error === 'sync_stale'
+          ? 'Calendar availability could not be verified; the owner must confirm this booking'
+          : `Booking offer refused: ${result.error}`);
+      }
+      return { offer: result.offer, delivered: result.delivered };
+    },
+  },
+  {
+    name: 'whatsapp_list_booking_offers',
+    description: 'List in-chat booking offers (#461): each offer shows its chat, service/provider, mode (book or reschedule), the verified slots it carried, its state (offered, held, confirmed, lapsed, superseded, cancelled), the appointment it produced, and its expiry. Use it to audit what the moderator offered and how each offer settled.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      return { offers: agenda.listBookingOffers() };
+    },
+  },
 ];

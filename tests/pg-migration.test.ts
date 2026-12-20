@@ -35,9 +35,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(36);
+    expect(SQLITE_TABLES).toHaveLength(37);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(36);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(37);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -456,6 +456,17 @@ test('offline import carries the agenda so bookings survive cutover (#461)', asy
       serviceId: 'consult', providerId: 'p1', contactId: '201234567890@s.whatsapp.net',
       earliestMs: monday, latestMs: monday + 7_200_000, urgency: 1, consent: true,
     })?.status).toBe('waiting');
+    // p1 carries the Google binding (its verified read goes stale without a
+    // provider), so the offer rides a second, unbound provider schedule.
+    expect(agenda.configure({
+      serviceId: 'consult', providerId: 'p2', durationMin: 30, timeZone: 'UTC',
+      weekly: { 1: [{ start: '09:00', end: '12:00' }] }, exceptions: [],
+      slotStepMin: 30, bufferBeforeMin: 0, bufferAfterMin: 0, minLeadMin: 0, horizonDays: 7,
+    })).toBe(true);
+    const offered = await agenda.offerBookingSlots({
+      chatId: '201234567890@s.whatsapp.net', serviceId: 'consult', providerId: 'p2',
+    });
+    expect(offered.status).toBe('offered');
     store.close();
     const historical = new Database(join(data, 'fable_whatsapp.db'));
     historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
@@ -489,7 +500,11 @@ test('offline import carries the agenda so bookings survive cutover (#461)', asy
     expect(reservations[0]?.status).toBe('confirmed');
     expect(pg.tables.get('agenda_calendar_bindings')?.[0]?.token_env).toBe('WA_CAL_TOKEN');
     expect(pg.tables.get('agenda_waitlist')).toHaveLength(1);
-    expect(pg.tables.get('agenda_owner_schedules')).toHaveLength(1);
+    expect(pg.tables.get('agenda_owner_schedules')).toHaveLength(2);
+    const offers = pg.tables.get('agenda_booking_offers') ?? [];
+    expect(offers).toHaveLength(1);
+    expect(offers[0]?.state).toBe('offered');
+    expect(offers[0]?.chat_id).toBe('201234567890@s.whatsapp.net');
   });
 });
 

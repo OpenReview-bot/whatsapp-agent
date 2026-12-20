@@ -124,6 +124,12 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'agenda_outbound',
     ['brand_id','id','kind','appointment_id','entry_id','chat_id','due_ms','expires_ms','state','attempts',
       'route','hold_reason','consent_ref','opted_in_ms','created_at_ms','updated_at_ms'],
+    ['brand_id','id']),
+  // #461 remainder: in-chat booking offers move with the agenda so a live
+  // offer (and the hold it claimed) survives the cutover.
+  table('main', 'agenda_booking_offers',
+    ['brand_id','id','chat_id','service_id','provider_id','mode','appointment_id','claimed_start_ms',
+      'slots_json','state','expires_ms','created_at_ms','updated_at_ms'],
     ['brand_id','id'])
 ];
 
@@ -131,7 +137,13 @@ const AGENDA_TABLES = new Set([
   'agenda_owner_schedules', 'agenda_reservations', 'agenda_calendar_bindings', 'agenda_waitlist',
   'agenda_public_pages', 'agenda_public_bookings', 'agenda_public_secrets',
   'agenda_public_waitlist', 'agenda_public_offer_deliveries',
-  'agenda_message_settings', 'agenda_outbound',
+  'agenda_message_settings', 'agenda_outbound', 'agenda_booking_offers',
+]);
+// #461 remainder: booking-offer tables arrived with the moderator booking
+// lane (agenda.booking_offers), so an older source without them is
+// pre-booking-lane, not damaged.
+const BOOKING_OFFERS_TABLES = new Set([
+  'agenda_booking_offers',
 ]);
 // #461 remainder: message-delivery tables arrived with the template
 // fallback (agenda.message_delivery), so an older source without them is
@@ -261,6 +273,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (PUBLIC_BOOKING_TABLES.has(spec.table) && existing.size === 0 && isPrePublicBookingSource(db)) return;
   if (PUBLIC_WAITLIST_TABLES.has(spec.table) && existing.size === 0 && isPrePublicWaitlistSource(db)) return;
   if (MESSAGE_DELIVERY_TABLES.has(spec.table) && existing.size === 0 && isPreMessageDeliverySource(db)) return;
+  if (BOOKING_OFFERS_TABLES.has(spec.table) && existing.size === 0 && isPreBookingOffersSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -348,6 +361,12 @@ function isPreMessageDeliverySource(db: Database): boolean {
   const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'agenda.message_delivery'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
 }
+function isPreBookingOffersSource(db: Database): boolean {
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'agenda.booking_offers'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -373,6 +392,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (PUBLIC_BOOKING_TABLES.has(expected) && !found.has(expected) && isPrePublicBookingSource(db)) continue;
     if (PUBLIC_WAITLIST_TABLES.has(expected) && !found.has(expected) && isPrePublicWaitlistSource(db)) continue;
     if (MESSAGE_DELIVERY_TABLES.has(expected) && !found.has(expected) && isPreMessageDeliverySource(db)) continue;
+    if (BOOKING_OFFERS_TABLES.has(expected) && !found.has(expected) && isPreBookingOffersSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

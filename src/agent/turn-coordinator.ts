@@ -12,6 +12,7 @@ import type {SalesAgent} from '../sales/sales-agent';
 import type {CeoCommandHandler} from './team-coordinator/executive/ceo-command-handler';
 import {ConversationQueueError, ExecutionQueue} from './execution-queue';
 import {hashChatId, logEvent} from '../observability/safe-log';
+import {isBookingSelectionId} from '../domain/booking-lane';
 
 export type DecisionResult=Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>;
 type CoordinatorDependencies={
@@ -260,7 +261,10 @@ export class AgentTurnCoordinator {
     // #418: a matched tap already carries its deterministic intent. Command
     // parsing, planning, sales and operator lanes must not reinterpret the
     // tapped title as free text; the moderator answers the selection itself.
-    if (message.interactiveSelection?.status === 'matched' && !message.isFromMe) {
+    // #461: booking taps take the same direct route in every resolver state,
+    // so a stale slot tap re-offers instead of falling into free-text lanes.
+    if (!message.isFromMe && (message.interactiveSelection?.status === 'matched' ||
+        (message.interactiveSelection && isBookingSelectionId(message.interactiveSelection.selectedId)))) {
       return this.deps.moderator.processInboundMessage(message, burstSize ? { burstSize } : undefined);
     }
     if (this.deps.ceoCommand && !message.isFromMe) {
