@@ -1,0 +1,856 @@
+{
+  "schemaVersion": 1,
+  "issue": 207,
+  "study": "option-1B decision-free baseline (feeds #206 decision 4)",
+  "method": {
+    "bytes": "Buffer.byteLength(JSON.stringify({ tools })) over the real SDK tools/list result via InMemoryTransport, same construction as scripts/mcp-contract-inventory.ts (#203)",
+    "tokenCounting": "estimated tokens = ceil(code points / 4) (chars/4 heuristic) over the exact payload text; bytes are exact, tokens are an estimate, no provider usage measured",
+    "latency": "tools/list: warmup 5, then sequential client.listTools() samples over InMemoryTransport (no network); describeCapabilities: batches of 1000 in-process calls, reported per call",
+    "paging": "simulated over today's flat advertised order, sequential page fetches until every needed tool is seen; per-tool JSON bytes summed, wrapper excluded",
+    "scopeStates": "permitsTool quadrants: readOnly on/off x allowedTools unset/reader/reader+write/empty, allowlists read from runtimeAttachAllowedTools"
+  },
+  "scopeStates": [
+    {
+      "id": "full",
+      "permits": "readOnly off, no allowlist (standalone-managed)",
+      "count": 140,
+      "toolListJsonBytes": 62388,
+      "estimatedTokens": 15592,
+      "names": [
+        "whatsapp_list_chats",
+        "whatsapp_get_messages",
+        "whatsapp_search_chat_memory",
+        "whatsapp_search_enterprise_memory",
+        "whatsapp_consolidate_memory",
+        "whatsapp_get_memory_graph",
+        "whatsapp_get_chat_folds",
+        "whatsapp_get_context_status",
+        "whatsapp_compress_context_now",
+        "whatsapp_decompress_fold",
+        "whatsapp_send_message",
+        "whatsapp_send_reaction",
+        "whatsapp_send_interactive",
+        "whatsapp_get_status",
+        "whatsapp_inbound_archive_status",
+        "whatsapp_inbound_archive_requeue",
+        "whatsapp_inbound_job_requeue",
+        "whatsapp_set_chat_mode",
+        "whatsapp_set_conversation_status",
+        "whatsapp_assign_conversation",
+        "whatsapp_get_conversation_metrics",
+        "whatsapp_get_conversation_lifecycle",
+        "whatsapp_approve_draft",
+        "whatsapp_manage_memory",
+        "whatsapp_set_chat_style",
+        "whatsapp_get_current_time",
+        "whatsapp_check_temporal_freshness",
+        "whatsapp_get_crm_overview",
+        "whatsapp_list_quick_replies",
+        "whatsapp_create_quick_reply",
+        "whatsapp_list_tags",
+        "whatsapp_manage_contact_tags",
+        "whatsapp_list_automations",
+        "whatsapp_toggle_automation",
+        "whatsapp_audit_key_transparency",
+        "whatsapp_check_reply_window",
+        "whatsapp_get_usage_summary",
+        "whatsapp_query_sql_readonly",
+        "whatsapp_get_persona_settings",
+        "whatsapp_update_persona_settings",
+        "whatsapp_design_voice_ai",
+        "whatsapp_create_designed_voice",
+        "whatsapp_connect_whatsapp",
+        "whatsapp_disconnect_whatsapp",
+        "whatsapp_get_runtime_capabilities",
+        "whatsapp_simulate_reply",
+        "whatsapp_list_drafts",
+        "whatsapp_reject_draft",
+        "whatsapp_retry_send_intent",
+        "whatsapp_delete_chat",
+        "whatsapp_clear_chat_messages",
+        "whatsapp_get_contact_dossier",
+        "whatsapp_update_contact_dossier",
+        "whatsapp_get_predictive_scores",
+        "whatsapp_recompute_predictive_scores",
+        "whatsapp_get_learning_state",
+        "whatsapp_add_learning_rule",
+        "whatsapp_trigger_reflection",
+        "whatsapp_compact_learning",
+        "whatsapp_get_rsi_status",
+        "whatsapp_rollback_rsi_generation",
+        "whatsapp_search_learning_harness",
+        "whatsapp_list_crm_contacts",
+        "whatsapp_update_contact_stage",
+        "whatsapp_create_tag",
+        "whatsapp_delete_tag",
+        "whatsapp_update_quick_reply",
+        "whatsapp_delete_quick_reply",
+        "whatsapp_render_quick_reply",
+        "whatsapp_create_automation",
+        "whatsapp_delete_automation",
+        "whatsapp_list_webhooks",
+        "whatsapp_create_webhook",
+        "whatsapp_update_webhook_events",
+        "whatsapp_test_webhook",
+        "whatsapp_delete_webhook",
+        "whatsapp_get_webhook_deliveries",
+        "whatsapp_redrive_webhook_delivery",
+        "whatsapp_resume_webhook",
+        "whatsapp_list_api_keys",
+        "whatsapp_create_api_key",
+        "whatsapp_delete_api_key",
+        "whatsapp_list_broadcasts",
+        "whatsapp_get_broadcast",
+        "whatsapp_preview_broadcast_audience",
+        "whatsapp_create_broadcast",
+        "whatsapp_control_broadcast",
+        "whatsapp_list_meta_templates",
+        "whatsapp_sync_meta_templates",
+        "whatsapp_tick_broadcast_followups",
+        "whatsapp_get_sales_config",
+        "whatsapp_update_sales_config",
+        "whatsapp_list_sales_catalog",
+        "whatsapp_upsert_sales_product",
+        "whatsapp_delete_sales_product",
+        "whatsapp_get_sales_pipeline",
+        "whatsapp_get_pipeline_intelligence",
+        "whatsapp_get_radar_alerts",
+        "whatsapp_update_radar_alert_settings",
+        "whatsapp_update_sales_deal",
+        "whatsapp_simulate_sales",
+        "whatsapp_list_catalog_feed_sources",
+        "whatsapp_plan_catalog_feed",
+        "whatsapp_apply_catalog_feed",
+        "whatsapp_catalog_sync_health",
+        "whatsapp_list_sales_orders",
+        "whatsapp_list_brand_sources",
+        "whatsapp_add_brand_source",
+        "whatsapp_delete_brand_source",
+        "whatsapp_retrieve_brand_knowledge",
+        "whatsapp_list_brand_conflicts",
+        "whatsapp_list_agent_tools",
+        "whatsapp_connect_google_sheets",
+        "whatsapp_run_agent_plan",
+        "whatsapp_get_brand_quality",
+        "whatsapp_context_find",
+        "whatsapp_context_inspect",
+        "whatsapp_plan_retrieval",
+        "whatsapp_experience_recall",
+        "whatsapp_experience_stats",
+        "whatsapp_memory_history",
+        "whatsapp_memory_search_federated",
+        "whatsapp_memory_smart_search",
+        "whatsapp_memory_consolidate",
+        "whatsapp_task_switch",
+        "whatsapp_chat_initiate",
+        "whatsapp_team_consensus",
+        "whatsapp_get_ceo_settings",
+        "whatsapp_update_ceo_settings",
+        "whatsapp_get_workspace_stats",
+        "whatsapp_clean_workspace",
+        "whatsapp_reset_workspace",
+        "whatsapp_list_funnel_methods",
+        "whatsapp_reset_funnel_circuit_breaker",
+        "whatsapp_list_external_mcp",
+        "whatsapp_call_external_mcp_tool",
+        "whatsapp_get_ai_traffic",
+        "whatsapp_get_fast_decision_tasks",
+        "whatsapp_set_fast_decision_state",
+        "whatsapp_list_calls"
+      ]
+    },
+    {
+      "id": "read-only",
+      "permits": "readOnly on, no allowlist (standalone-none)",
+      "count": 69,
+      "toolListJsonBytes": 25604,
+      "estimatedTokens": 6401,
+      "names": [
+        "whatsapp_list_chats",
+        "whatsapp_get_messages",
+        "whatsapp_search_chat_memory",
+        "whatsapp_search_enterprise_memory",
+        "whatsapp_get_memory_graph",
+        "whatsapp_get_chat_folds",
+        "whatsapp_get_context_status",
+        "whatsapp_decompress_fold",
+        "whatsapp_get_status",
+        "whatsapp_get_conversation_metrics",
+        "whatsapp_get_conversation_lifecycle",
+        "whatsapp_get_current_time",
+        "whatsapp_check_temporal_freshness",
+        "whatsapp_get_crm_overview",
+        "whatsapp_list_quick_replies",
+        "whatsapp_list_tags",
+        "whatsapp_list_automations",
+        "whatsapp_audit_key_transparency",
+        "whatsapp_check_reply_window",
+        "whatsapp_get_usage_summary",
+        "whatsapp_query_sql_readonly",
+        "whatsapp_get_persona_settings",
+        "whatsapp_design_voice_ai",
+        "whatsapp_get_runtime_capabilities",
+        "whatsapp_simulate_reply",
+        "whatsapp_list_drafts",
+        "whatsapp_get_contact_dossier",
+        "whatsapp_get_predictive_scores",
+        "whatsapp_get_learning_state",
+        "whatsapp_get_rsi_status",
+        "whatsapp_search_learning_harness",
+        "whatsapp_list_crm_contacts",
+        "whatsapp_render_quick_reply",
+        "whatsapp_list_webhooks",
+        "whatsapp_get_webhook_deliveries",
+        "whatsapp_list_api_keys",
+        "whatsapp_list_broadcasts",
+        "whatsapp_get_broadcast",
+        "whatsapp_preview_broadcast_audience",
+        "whatsapp_list_meta_templates",
+        "whatsapp_get_sales_config",
+        "whatsapp_list_sales_catalog",
+        "whatsapp_get_sales_pipeline",
+        "whatsapp_get_pipeline_intelligence",
+        "whatsapp_get_radar_alerts",
+        "whatsapp_simulate_sales",
+        "whatsapp_list_catalog_feed_sources",
+        "whatsapp_catalog_sync_health",
+        "whatsapp_list_sales_orders",
+        "whatsapp_list_brand_sources",
+        "whatsapp_retrieve_brand_knowledge",
+        "whatsapp_list_brand_conflicts",
+        "whatsapp_list_agent_tools",
+        "whatsapp_get_brand_quality",
+        "whatsapp_context_find",
+        "whatsapp_context_inspect",
+        "whatsapp_plan_retrieval",
+        "whatsapp_experience_recall",
+        "whatsapp_experience_stats",
+        "whatsapp_memory_history",
+        "whatsapp_memory_search_federated",
+        "whatsapp_memory_smart_search",
+        "whatsapp_get_ceo_settings",
+        "whatsapp_get_workspace_stats",
+        "whatsapp_list_funnel_methods",
+        "whatsapp_list_external_mcp",
+        "whatsapp_get_ai_traffic",
+        "whatsapp_get_fast_decision_tasks",
+        "whatsapp_list_calls"
+      ]
+    },
+    {
+      "id": "allowlist-reader",
+      "permits": "allowlist = reader set, readOnly off",
+      "count": 4,
+      "toolListJsonBytes": 1927,
+      "estimatedTokens": 482,
+      "names": [
+        "whatsapp_list_chats",
+        "whatsapp_get_messages",
+        "whatsapp_search_chat_memory",
+        "whatsapp_get_status"
+      ]
+    },
+    {
+      "id": "allowlist-reader-write",
+      "permits": "allowlist = reader+write set, readOnly off",
+      "count": 6,
+      "toolListJsonBytes": 2848,
+      "estimatedTokens": 712,
+      "names": [
+        "whatsapp_list_chats",
+        "whatsapp_get_messages",
+        "whatsapp_search_chat_memory",
+        "whatsapp_send_message",
+        "whatsapp_get_status",
+        "whatsapp_approve_draft"
+      ]
+    },
+    {
+      "id": "read-only+allowlist-reader",
+      "permits": "readOnly on, allowlist = reader set (g04-scoped-reader)",
+      "count": 4,
+      "toolListJsonBytes": 1927,
+      "estimatedTokens": 482,
+      "names": [
+        "whatsapp_list_chats",
+        "whatsapp_get_messages",
+        "whatsapp_search_chat_memory",
+        "whatsapp_get_status"
+      ]
+    },
+    {
+      "id": "read-only+allowlist-reader-write",
+      "permits": "readOnly on, allowlist = reader+write set (read filter dominates)",
+      "count": 4,
+      "toolListJsonBytes": 1927,
+      "estimatedTokens": 482,
+      "names": [
+        "whatsapp_list_chats",
+        "whatsapp_get_messages",
+        "whatsapp_search_chat_memory",
+        "whatsapp_get_status"
+      ]
+    },
+    {
+      "id": "allowlist-empty",
+      "permits": "allowlist = empty set, readOnly off",
+      "count": 0,
+      "toolListJsonBytes": 12,
+      "estimatedTokens": 3,
+      "names": []
+    }
+  ],
+  "pageSizes": [
+    5,
+    10,
+    20,
+    50
+  ],
+  "topToolsBySchemaBytes": [
+    {
+      "name": "whatsapp_send_interactive",
+      "bytes": 1560,
+      "estimatedTokens": 388
+    },
+    {
+      "name": "whatsapp_update_sales_deal",
+      "bytes": 1261,
+      "estimatedTokens": 316
+    },
+    {
+      "name": "whatsapp_upsert_sales_product",
+      "bytes": 1145,
+      "estimatedTokens": 287
+    },
+    {
+      "name": "whatsapp_create_webhook",
+      "bytes": 1120,
+      "estimatedTokens": 280
+    },
+    {
+      "name": "whatsapp_update_persona_settings",
+      "bytes": 1114,
+      "estimatedTokens": 279
+    },
+    {
+      "name": "whatsapp_set_fast_decision_state",
+      "bytes": 1047,
+      "estimatedTokens": 262
+    },
+    {
+      "name": "whatsapp_test_webhook",
+      "bytes": 928,
+      "estimatedTokens": 232
+    },
+    {
+      "name": "whatsapp_context_find",
+      "bytes": 918,
+      "estimatedTokens": 230
+    },
+    {
+      "name": "whatsapp_create_broadcast",
+      "bytes": 903,
+      "estimatedTokens": 226
+    },
+    {
+      "name": "whatsapp_update_webhook_events",
+      "bytes": 890,
+      "estimatedTokens": 223
+    }
+  ],
+  "tasks": [
+    {
+      "id": "triage-unread",
+      "description": "Find unread chats and read the newest thread",
+      "tools": [
+        "whatsapp_list_chats",
+        "whatsapp_get_messages"
+      ],
+      "fullMode": {
+        "calls": 1,
+        "bytesTransferred": 62388,
+        "estimatedTokens": 15592
+      },
+      "paging": {
+        "5": {
+          "calls": 1,
+          "bytesTransferred": 2817,
+          "pagesTotal": 28
+        },
+        "10": {
+          "calls": 1,
+          "bytesTransferred": 5132,
+          "pagesTotal": 14
+        },
+        "20": {
+          "calls": 1,
+          "bytesTransferred": 10550,
+          "pagesTotal": 7
+        },
+        "50": {
+          "calls": 1,
+          "bytesTransferred": 21486,
+          "pagesTotal": 3
+        }
+      }
+    },
+    {
+      "id": "status-check",
+      "description": "Check connection and runtime status",
+      "tools": [
+        "whatsapp_get_status"
+      ],
+      "fullMode": {
+        "calls": 1,
+        "bytesTransferred": 62388,
+        "estimatedTokens": 15592
+      },
+      "paging": {
+        "5": {
+          "calls": 3,
+          "bytesTransferred": 8373,
+          "pagesTotal": 28
+        },
+        "10": {
+          "calls": 2,
+          "bytesTransferred": 10550,
+          "pagesTotal": 14
+        },
+        "20": {
+          "calls": 1,
+          "bytesTransferred": 10550,
+          "pagesTotal": 7
+        },
+        "50": {
+          "calls": 1,
+          "bytesTransferred": 21486,
+          "pagesTotal": 3
+        }
+      }
+    },
+    {
+      "id": "memory-recall",
+      "description": "Recall prior context about a contact",
+      "tools": [
+        "whatsapp_search_chat_memory",
+        "whatsapp_get_contact_dossier"
+      ],
+      "fullMode": {
+        "calls": 1,
+        "bytesTransferred": 62388,
+        "estimatedTokens": 15592
+      },
+      "paging": {
+        "5": {
+          "calls": 11,
+          "bytesTransferred": 23353,
+          "pagesTotal": 28
+        },
+        "10": {
+          "calls": 6,
+          "bytesTransferred": 25006,
+          "pagesTotal": 14
+        },
+        "20": {
+          "calls": 3,
+          "bytesTransferred": 25006,
+          "pagesTotal": 7
+        },
+        "50": {
+          "calls": 2,
+          "bytesTransferred": 43860,
+          "pagesTotal": 3
+        }
+      }
+    },
+    {
+      "id": "crm-overview",
+      "description": "Review CRM totals and conversation metrics",
+      "tools": [
+        "whatsapp_get_crm_overview",
+        "whatsapp_get_conversation_metrics"
+      ],
+      "fullMode": {
+        "calls": 1,
+        "bytesTransferred": 62388,
+        "estimatedTokens": 15592
+      },
+      "paging": {
+        "5": {
+          "calls": 6,
+          "bytesTransferred": 14514,
+          "pagesTotal": 28
+        },
+        "10": {
+          "calls": 3,
+          "bytesTransferred": 14514,
+          "pagesTotal": 14
+        },
+        "20": {
+          "calls": 2,
+          "bytesTransferred": 18096,
+          "pagesTotal": 7
+        },
+        "50": {
+          "calls": 1,
+          "bytesTransferred": 21486,
+          "pagesTotal": 3
+        }
+      }
+    },
+    {
+      "id": "sales-pipeline-review",
+      "description": "Inspect the sales pipeline",
+      "tools": [
+        "whatsapp_get_sales_pipeline"
+      ],
+      "fullMode": {
+        "calls": 1,
+        "bytesTransferred": 62388,
+        "estimatedTokens": 15592
+      },
+      "paging": {
+        "5": {
+          "calls": 20,
+          "bytesTransferred": 43860,
+          "pagesTotal": 28
+        },
+        "10": {
+          "calls": 10,
+          "bytesTransferred": 43860,
+          "pagesTotal": 14
+        },
+        "20": {
+          "calls": 5,
+          "bytesTransferred": 43860,
+          "pagesTotal": 7
+        },
+        "50": {
+          "calls": 2,
+          "bytesTransferred": 43860,
+          "pagesTotal": 3
+        }
+      }
+    },
+    {
+      "id": "approve-draft",
+      "description": "Review the queue and approve a drafted reply",
+      "tools": [
+        "whatsapp_list_chats",
+        "whatsapp_approve_draft"
+      ],
+      "fullMode": {
+        "calls": 1,
+        "bytesTransferred": 62388,
+        "estimatedTokens": 15592
+      },
+      "paging": {
+        "5": {
+          "calls": 5,
+          "bytesTransferred": 12741,
+          "pagesTotal": 28
+        },
+        "10": {
+          "calls": 3,
+          "bytesTransferred": 14514,
+          "pagesTotal": 14
+        },
+        "20": {
+          "calls": 2,
+          "bytesTransferred": 18096,
+          "pagesTotal": 7
+        },
+        "50": {
+          "calls": 1,
+          "bytesTransferred": 21486,
+          "pagesTotal": 3
+        }
+      }
+    },
+    {
+      "id": "send-followup",
+      "description": "Read a thread and send a follow-up message",
+      "tools": [
+        "whatsapp_get_messages",
+        "whatsapp_send_message"
+      ],
+      "fullMode": {
+        "calls": 1,
+        "bytesTransferred": 62388,
+        "estimatedTokens": 15592
+      },
+      "paging": {
+        "5": {
+          "calls": 3,
+          "bytesTransferred": 8373,
+          "pagesTotal": 28
+        },
+        "10": {
+          "calls": 2,
+          "bytesTransferred": 10550,
+          "pagesTotal": 14
+        },
+        "20": {
+          "calls": 1,
+          "bytesTransferred": 10550,
+          "pagesTotal": 7
+        },
+        "50": {
+          "calls": 1,
+          "bytesTransferred": 21486,
+          "pagesTotal": 3
+        }
+      }
+    },
+    {
+      "id": "tag-management",
+      "description": "List tags and create a new one",
+      "tools": [
+        "whatsapp_list_tags",
+        "whatsapp_create_tag"
+      ],
+      "fullMode": {
+        "calls": 1,
+        "bytesTransferred": 62388,
+        "estimatedTokens": 15592
+      },
+      "paging": {
+        "5": {
+          "calls": 13,
+          "bytesTransferred": 26953,
+          "pagesTotal": 28
+        },
+        "10": {
+          "calls": 7,
+          "bytesTransferred": 29296,
+          "pagesTotal": 14
+        },
+        "20": {
+          "calls": 4,
+          "bytesTransferred": 34430,
+          "pagesTotal": 7
+        },
+        "50": {
+          "calls": 2,
+          "bytesTransferred": 43860,
+          "pagesTotal": 3
+        }
+      }
+    },
+    {
+      "id": "automation-setup",
+      "description": "List automations and create a new one",
+      "tools": [
+        "whatsapp_list_automations",
+        "whatsapp_create_automation"
+      ],
+      "fullMode": {
+        "calls": 1,
+        "bytesTransferred": 62388,
+        "estimatedTokens": 15592
+      },
+      "paging": {
+        "5": {
+          "calls": 14,
+          "bytesTransferred": 29296,
+          "pagesTotal": 28
+        },
+        "10": {
+          "calls": 7,
+          "bytesTransferred": 29296,
+          "pagesTotal": 14
+        },
+        "20": {
+          "calls": 4,
+          "bytesTransferred": 34430,
+          "pagesTotal": 7
+        },
+        "50": {
+          "calls": 2,
+          "bytesTransferred": 43860,
+          "pagesTotal": 3
+        }
+      }
+    },
+    {
+      "id": "usage-audit",
+      "description": "Audit usage and run a read-only SQL check",
+      "tools": [
+        "whatsapp_get_usage_summary",
+        "whatsapp_query_sql_readonly"
+      ],
+      "fullMode": {
+        "calls": 1,
+        "bytesTransferred": 62388,
+        "estimatedTokens": 15592
+      },
+      "paging": {
+        "5": {
+          "calls": 8,
+          "bytesTransferred": 18096,
+          "pagesTotal": 28
+        },
+        "10": {
+          "calls": 4,
+          "bytesTransferred": 18096,
+          "pagesTotal": 14
+        },
+        "20": {
+          "calls": 2,
+          "bytesTransferred": 18096,
+          "pagesTotal": 7
+        },
+        "50": {
+          "calls": 1,
+          "bytesTransferred": 21486,
+          "pagesTotal": 3
+        }
+      }
+    },
+    {
+      "id": "reader-attach",
+      "description": "The G04 scoped-reader attach surface",
+      "tools": [
+        "whatsapp_get_status",
+        "whatsapp_list_chats",
+        "whatsapp_get_messages",
+        "whatsapp_search_chat_memory"
+      ],
+      "fullMode": {
+        "calls": 1,
+        "bytesTransferred": 62388,
+        "estimatedTokens": 15592
+      },
+      "paging": {
+        "5": {
+          "calls": 3,
+          "bytesTransferred": 8373,
+          "pagesTotal": 28
+        },
+        "10": {
+          "calls": 2,
+          "bytesTransferred": 10550,
+          "pagesTotal": 14
+        },
+        "20": {
+          "calls": 1,
+          "bytesTransferred": 10550,
+          "pagesTotal": 7
+        },
+        "50": {
+          "calls": 1,
+          "bytesTransferred": 21486,
+          "pagesTotal": 3
+        }
+      }
+    },
+    {
+      "id": "catalog-upsert",
+      "description": "Upsert a sales product (late in advertised order)",
+      "tools": [
+        "whatsapp_get_sales_pipeline",
+        "whatsapp_upsert_sales_product"
+      ],
+      "fullMode": {
+        "calls": 1,
+        "bytesTransferred": 62388,
+        "estimatedTokens": 15592
+      },
+      "paging": {
+        "5": {
+          "calls": 20,
+          "bytesTransferred": 43860,
+          "pagesTotal": 28
+        },
+        "10": {
+          "calls": 10,
+          "bytesTransferred": 43860,
+          "pagesTotal": 14
+        },
+        "20": {
+          "calls": 5,
+          "bytesTransferred": 43860,
+          "pagesTotal": 7
+        },
+        "50": {
+          "calls": 2,
+          "bytesTransferred": 43860,
+          "pagesTotal": 3
+        }
+      }
+    }
+  ],
+  "inventory": {
+    "fileBytes": 265818,
+    "contractCount": 141,
+    "contractSchemaBytesTotal": 62869,
+    "modes": [
+      {
+        "id": "standalone-managed",
+        "count": 140,
+        "toolListJsonBytes": 62388
+      },
+      {
+        "id": "standalone-none",
+        "count": 69,
+        "toolListJsonBytes": 25604
+      },
+      {
+        "id": "g04-scoped-reader",
+        "count": 4,
+        "toolListJsonBytes": 1927
+      },
+      {
+        "id": "full-baileys",
+        "count": 141,
+        "toolListJsonBytes": 63021
+      },
+      {
+        "id": "full-meta-cloud",
+        "count": 141,
+        "toolListJsonBytes": 63021
+      },
+      {
+        "id": "core-minimal-baileys",
+        "count": 140,
+        "toolListJsonBytes": 62388
+      },
+      {
+        "id": "core-minimal-meta-cloud",
+        "count": 140,
+        "toolListJsonBytes": 62388
+      }
+    ]
+  },
+  "capabilities": {
+    "payloadBytes": 397,
+    "payloadBytesNonePresent": 523,
+    "estimatedTokens": 100
+  },
+  "latency": {
+    "toolsList": {
+      "samples": 100,
+      "minMs": 0.253,
+      "p50Ms": 0.334,
+      "p95Ms": 1.66,
+      "maxMs": 42.11,
+      "meanMs": 0.905
+    },
+    "describeCapabilitiesAllPresent": {
+      "samples": 20,
+      "minMs": 0,
+      "p50Ms": 0,
+      "p95Ms": 0.002,
+      "maxMs": 0.002,
+      "meanMs": 0
+    },
+    "describeCapabilitiesNonePresent": {
+      "samples": 20,
+      "minMs": 0,
+      "p50Ms": 0,
+      "p95Ms": 0.001,
+      "maxMs": 0.001,
+      "meanMs": 0
+    }
+  }
+}
