@@ -269,6 +269,35 @@ describe('#297 draft outcome recording', () => {
     expect(body.totals.rejected).toBe(1);
     const bad = await app.request('/api/drafts/calibration?threshold=2');
     expect(bad.status).toBe(400);
+    // #297 slice 1b: the cockpit panel consumes this exact shape — every field
+    // it renders must be present and typed, with the threshold echoed back.
+    expect(body.threshold).toBe(0.75);
+    expect(body.minSample).toBe(50);
+    expect(body.coverage === null || typeof body.coverage === 'number').toBe(true);
+    expect(body.acceptanceRate === null || typeof body.acceptanceRate === 'number').toBe(true);
+    if (!isRecord(body.estimatedErrorAtThreshold)) throw new Error('threshold error missing');
+    expect(typeof body.estimatedErrorAtThreshold.decided).toBe('number');
+    expect(typeof body.estimatedErrorAtThreshold.errors).toBe('number');
+    if (!Array.isArray(body.buckets) || body.buckets.length !== 9) throw new Error('buckets missing');
+    for (const bucket of body.buckets) {
+      if (!isRecord(bucket)) throw new Error('bucket malformed');
+      for (const key of ['min', 'max', 'decided', 'acceptedAsIs', 'acceptedEdited', 'rejected', 'wilsonLowerBound']) {
+        expect(typeof bucket[key]).toBe('number');
+      }
+      expect(bucket.acceptanceRate === null || typeof bucket.acceptanceRate === 'number').toBe(true);
+    }
+    if (!Array.isArray(body.intents)) throw new Error('intents missing');
+    for (const intent of body.intents) {
+      if (!isRecord(intent)) throw new Error('intent malformed');
+      expect(typeof intent.intent).toBe('string');
+      expect(typeof intent.calibrationReady).toBe('boolean');
+      expect(typeof intent.wilsonLowerBound).toBe('number');
+      if (!isRecord(intent.estimatedErrorAtThreshold)) throw new Error('intent threshold error missing');
+    }
+    const echoed = await app.request('/api/drafts/calibration?threshold=0.9');
+    const echoedBody: unknown = await echoed.json();
+    if (!isRecord(echoedBody)) throw new Error('echoed calibration malformed');
+    expect(echoedBody.threshold).toBe(0.9);
     const status = await app.request('/api/status');
     const statusBody: unknown = await status.json();
     if (!isRecord(statusBody) || !isRecord(statusBody.draftOutcomes)) throw new Error('status response malformed');

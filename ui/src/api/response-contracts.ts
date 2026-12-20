@@ -416,6 +416,24 @@ const promptVersionSummary = fields({
   pointed: boolean,
 });
 
+const calibrationBucket = fields({
+  min: number, max: number, decided: number, acceptedAsIs: number,
+  acceptedEdited: number, rejected: number,
+  acceptanceRate: nullable(number), wilsonLowerBound: number,
+});
+const calibrationThresholdError = fields({
+  decided: number, errors: number, rate: nullable(number),
+});
+const calibrationIntent = fields({
+  intent: string, decisions: number, drafted: number, autoSent: number,
+  coverage: nullable(number), decided: number, acceptedAsIs: number,
+  acceptedEdited: number, rejected: number, expired: number, pending: number,
+  acceptanceRate: nullable(number), wilsonLowerBound: number,
+  estimatedErrorAtThreshold: calibrationThresholdError,
+  calibrationReady: boolean, customerReplyRate: nullable(number),
+  buckets: array(calibrationBucket),
+});
+
 export const responseContracts = {
   promptVersions: fields({
     scopeId: string,
@@ -437,6 +455,21 @@ export const responseContracts = {
   }),
   promptPublish: fields({ published: boolean, version: nullable(promptVersionSummary) }),
   promptRollback: fields({ rolledBack: boolean, version: promptVersionSummary }),
+  draftCalibration: fields({
+    generatedAt: number, brandId: string, since: number, until: number,
+    threshold: number, minSample: number,
+    totals: fields({
+      decisions: number, drafted: number, autoSent: number, decided: number,
+      pending: number, superseded: number, acceptedAsIs: number,
+      acceptedEdited: number, rejected: number, expired: number,
+      toolDrafts: number, deterministic: number,
+      customerOutcomesRecorded: number, customerReplied: number,
+    }),
+    coverage: nullable(number), acceptanceRate: nullable(number),
+    estimatedErrorAtThreshold: calibrationThresholdError,
+    buckets: array(calibrationBucket),
+    intents: array(calibrationIntent),
+  }),
   fastDecisions: fields({ tasks: array(fastDecisionCard) }),
   fastDecisionState: fields({ task: fastDecisionCard }),
   brandSources: fields({sources:array(brandSource)}),

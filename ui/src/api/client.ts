@@ -57,6 +57,70 @@ export interface FastDecisionCardDto {
   lastObservationAt: number | null;
 }
 
+/** #297: one accuracy-by-confidence bucket of the calibration report. */
+export interface DraftCalibrationBucketDto {
+  min: number;
+  max: number;
+  decided: number;
+  acceptedAsIs: number;
+  acceptedEdited: number;
+  rejected: number;
+  acceptanceRate: number | null;
+  wilsonLowerBound: number;
+}
+
+/** #297: per-intent calibration evidence (shadow mode; never feeds the gate). */
+export interface DraftCalibrationIntentDto {
+  intent: string;
+  decisions: number;
+  drafted: number;
+  autoSent: number;
+  coverage: number | null;
+  decided: number;
+  acceptedAsIs: number;
+  acceptedEdited: number;
+  rejected: number;
+  expired: number;
+  pending: number;
+  acceptanceRate: number | null;
+  wilsonLowerBound: number;
+  estimatedErrorAtThreshold: { decided: number; errors: number; rate: number | null };
+  calibrationReady: boolean;
+  customerReplyRate: number | null;
+  buckets: DraftCalibrationBucketDto[];
+}
+
+/** #297: GET /api/drafts/calibration response. */
+export interface DraftCalibrationReportDto {
+  generatedAt: number;
+  brandId: string;
+  since: number;
+  until: number;
+  threshold: number;
+  minSample: number;
+  totals: {
+    decisions: number;
+    drafted: number;
+    autoSent: number;
+    decided: number;
+    pending: number;
+    superseded: number;
+    acceptedAsIs: number;
+    acceptedEdited: number;
+    rejected: number;
+    expired: number;
+    toolDrafts: number;
+    deterministic: number;
+    customerOutcomesRecorded: number;
+    customerReplied: number;
+  };
+  coverage: number | null;
+  acceptanceRate: number | null;
+  estimatedErrorAtThreshold: { decided: number; errors: number; rate: number | null };
+  buckets: DraftCalibrationBucketDto[];
+  intents: DraftCalibrationIntentDto[];
+}
+
 export interface BrandScope { brandId: string; token?: string }
 export interface BrandSourceInput { type: 'faq' | 'text' | 'csv'; authority: 'official' | 'working' | 'external'; locator: string; content: string }
 
@@ -969,6 +1033,12 @@ export const api = {
       method: 'DELETE'
     });
     return handleResponse(res, 'Failed to clear chat messages', responseContracts.chatMutation);
+  },
+
+  /** #297: shadow-mode calibration report over recorded draft outcomes. Read-only. */
+  async getDraftCalibration(threshold: number): Promise<DraftCalibrationReportDto> {
+    const res = await fetch(`${BASE_URL}/drafts/calibration?threshold=${encodeURIComponent(String(threshold))}`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to load draft calibration', responseContracts.draftCalibration);
   },
 
   async getPendingCompaction(): Promise<CompactionProposal | null> {
