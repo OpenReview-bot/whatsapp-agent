@@ -14,6 +14,21 @@ export type DraftWorkflowResult =
   | { status: 'completed'; artifact: DraftReviewArtifact }
   | { status: 'pending' | 'failed' | 'uncertain' };
 
+/** Slot availability at propose time; unavailable carries the operator-facing reason. */
+export type DraftAvailability = { available: true } | { available: false; reason: string };
+
+/**
+ * Typed refusal for a new draft request while the draft slot is unavailable.
+ * Raised before any receipt is reserved, so the request ID stays usable once
+ * the slot is configured; stored outcomes still replay without a live slot.
+ */
+export class TeamDraftSlotUnavailable extends Error {
+  constructor(readonly reason: string) {
+    super('Objective draft generation is unavailable');
+    this.name = 'TeamDraftSlotUnavailable';
+  }
+}
+
 function receiptOperation<T>(operation: () => T): T {
   try {
     return operation();
@@ -32,7 +47,8 @@ export class TeamDraftWorkflow {
   private readonly owner: Owner;
 
   constructor(private readonly db: Database, owner: Owner, private readonly planner: ObjectiveDraftPlanner,
-    private readonly checkCurrent: CheckCurrent) {
+    private readonly checkCurrent: CheckCurrent,
+    private readonly draftAvailability: () => DraftAvailability = () => ({ available: true })) {
     if (!isTeamCoordinatorId(owner.workspaceId) || !isTeamCoordinatorId(owner.actorId)) {
       throw new TypeError('Invalid configured draft owner');
     }
@@ -50,6 +66,12 @@ export class TeamDraftWorkflow {
     const receipts = receiptOperation(() => new TeamDraftRequestReceipts(this.db, this.owner,
       (scope, transaction) => this.checkCurrent(scope, facts, transaction)));
     const key = { requestId, projectId: facts.project.id, requestDigest: prepared.requestDigest };
+    // A stored outcome replays without a live slot; only a genuinely new
+    // request demands one, and its refusal reserves no receipt.
+    if (!receiptOperation(() => receipts.existing(key))) {
+      const availability = this.draftAvailability();
+      if (!availability.available) throw new TeamDraftSlotUnavailable(availability.reason);
+    }
     const reservation = receiptOperation(() => receipts.reserve(key));
     if (!reservation.took) {
       if (reservation.status !== 'completed') return { status: reservation.status };

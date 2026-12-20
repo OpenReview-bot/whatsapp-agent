@@ -114,6 +114,21 @@ export class TeamDraftRequestReceipts {
     runMigrations(db, 'team_coordinator.draft_requests', [{ version: 1, name: 'baseline', up: () => { db.exec(migration); } }]);
   }
 
+  /**
+   * Read-only lookup of an already-recorded receipt for this exact request.
+   * Lets the workflow replay a stored outcome without first demanding a live
+   * draft slot, while a conflicting digest still refuses as a conflict.
+   */
+  existing(request: DraftRequestKey): Receipt | undefined {
+    checkKey(request);
+    return this.withProject(request.projectId, (scope) => {
+      const row = this.find(scope, request.requestId);
+      if (!row) return undefined;
+      if (row.request_digest !== request.requestDigest) throw new TeamDraftRequestConflict();
+      return persistedReceipt(row);
+    }, 'deferred');
+  }
+
   reserve(request: DraftRequestKey): DraftRequestReservation {
     checkKey(request);
     return this.withProject(request.projectId, (scope) => {

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { DraftModelRequest, DraftModelResponse, ObjectiveDraftModel } from '../../ai/providers/draft';
+import { DraftUnavailableError, type DraftModelRequest, type DraftModelResponse, type ObjectiveDraftModel } from '../../ai/providers/draft';
 import { scrubCredentials } from '../../domain/credential-scrubber';
 import { isRecord } from '../../domain/sqlite-values';
 import { logEvent } from '../../observability/safe-log';
@@ -84,7 +84,7 @@ export interface ObjectiveDraft extends DraftProposal {
 
 type DraftResult =
   | { status: 'draft'; draft: ObjectiveDraft }
-  | { status: 'deferred'; reason: 'invalid_model_configuration'; attempts: 0 }
+  | { status: 'deferred'; reason: 'invalid_model_configuration' | 'draft_unavailable'; attempts: 0 }
   | { status: 'deferred'; reason: 'invalid_proposal' | 'model_unavailable'; attempts: 1 | 2 };
 
 type InputErrorCode = 'owner_required' | 'scope_mismatch' | 'invalid_input' | 'invalid_prepared_request';
@@ -319,6 +319,11 @@ export class ObjectiveDraftPlanner {
           signal: AbortSignal.timeout(remaining),
         });
       } catch (err) {
+        // An unavailable slot refuses before any provider call, so no model
+        // attempt happened and the outcome is configuration, not uncertainty.
+        if (err instanceof DraftUnavailableError) {
+          return { status: 'deferred', reason: 'draft_unavailable', attempts: 0 };
+        }
         logEvent('warn', 'objective_draft_model_unavailable', {
           workspaceId,
           projectId,

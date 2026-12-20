@@ -59,6 +59,16 @@ await test('accepts only exact durable states and refuses stale scope or malform
   await assert.rejects(api.propose(payload, { signal: controller.signal, expectedWorkspaceId: workspaceId }), { name: 'AbortError' });
 });
 
+await test('surfaces the typed slot-unavailable refusal code for an honest composer notice', async () => {
+  const api = createTeamCoordinatorDraftClient(async () =>
+    Response.json({ error: 'TEAM_DRAFT_SLOT_UNAVAILABLE', reason: 'provider lacks draftGeneration' }, { status: 503 }));
+  await assert.rejects(api.propose(payload, { expectedWorkspaceId: workspaceId }),
+    { name: 'ApiError', status: 503, code: 'TEAM_DRAFT_SLOT_UNAVAILABLE' });
+  const generic = createTeamCoordinatorDraftClient(async () => Response.json({ error: 'TEAM_DRAFT_UNAVAILABLE' }, { status: 503 }));
+  await assert.rejects(generic.propose(payload, { expectedWorkspaceId: workspaceId }),
+    { name: 'ApiError', status: 503, code: 'TEAM_DRAFT_UNAVAILABLE' });
+});
+
 await test('form is localized; preview renders returned narrative without activation or sending buttons', () => {
   const en = render(CoordinatorDraftComposer, { projectId: payload.projectId, workspaceId });
   const ar = render(CoordinatorDraftComposer, { projectId: payload.projectId, workspaceId }, 'ar');

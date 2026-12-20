@@ -10,6 +10,7 @@ import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
 import { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
 import { ProductionTeamCoordinatorHost } from './agent/team-coordinator/production-host';
+import { createProductionDraftMount, resolveDraftZone } from './agent/team-coordinator/production-draft';
 import type { ProductionHostState } from './server/team-coordinator-host-routes';
 import { ShadowMetaIngress, validateShadowMetaSetup, type ShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
 import { CeoExecutiveSettingsStore } from './agent/team-coordinator/executive/ceo-settings';
@@ -1892,6 +1893,24 @@ export async function createFableWhatsAppAgent(options: {
     }
   }
   const host = productionHost?.state === 'configured' ? productionHost.host : undefined;
+  // #258 slice 5: the production host mounts the draft slot, so objective
+  // drafting runs through the pinned slot in production instead of staying
+  // an unmounted host-supplied adapter. An unavailable slot refuses new
+  // draft requests with its reason; stored reviews still replay.
+  const productionDraftMount = host
+    ? createProductionDraftMount({
+      host,
+      draft: draftSlot,
+      resolveZone: () => resolveDraftZone(ceoSettings.getSettings().timeZone),
+    })
+    : undefined;
+  if (productionDraftMount) {
+    logEvent('info', 'team_draft_mounted', {
+      draft: productionDraftMount.draft.provider,
+      draftAvailable: productionDraftMount.draft.available,
+      draftModel: productionDraftMount.draft.modelId ?? 'none',
+    });
+  }
   const productionReadScope = host?.dashboardOwner && {
     teamCoordinatorDigest: { database: host.database, dashboardOwner: host.dashboardOwner, canReadProject: host.canReadProject },
     teamCoordinatorContext: true,
@@ -1900,6 +1919,12 @@ export async function createFableWhatsAppAgent(options: {
     teamCoordinatorRoster: true,
     teamCoordinatorEnrollment: { canManageProject: host.canReadProject },
     teamCoordinatorProjects: { readProjectPage: host.readProjectPage },
+    ...(productionDraftMount ? {
+      teamCoordinatorDraft: {
+        workflow: productionDraftMount.workflow,
+        resolveCurrentProject: productionDraftMount.resolveCurrentProject,
+      },
+    } : {}),
   };
 
   const ownerAgenda = (options.ownerAgendaEnabled ?? process.env.WA_OWNER_AGENDA_ENABLED === '1') &&

@@ -346,7 +346,13 @@ export function createTeamCoordinatorDraftClient(sendDraft: ReadFetch = (url, in
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId, requestId, brief }),
       });
       signal?.throwIfAborted();
-      if (!response.ok) throw new ApiError('Team draft request unavailable', response.status);
+      if (!response.ok) {
+        // Surface the API's typed refusal (e.g. TEAM_DRAFT_SLOT_UNAVAILABLE)
+        // so the composer can say drafting is unconfigured, not just down.
+        const failure: unknown = await response.json().catch(() => null);
+        const code = record(failure) && typeof failure.error === 'string' ? failure.error : undefined;
+        throw new ApiError('Team draft request unavailable', response.status, code);
+      }
       const invalid = () => new ApiError('Invalid team draft response', response.status);
       if (!/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get('content-type') ?? '')) throw invalid();
       let value: unknown;

@@ -8,11 +8,14 @@ const BASE_URL = '/api';
 /** WA-026: HTTP failures carry their status so callers can classify them (401 vs 503 vs offline). */
 export class ApiError extends Error {
   readonly status?: number;
+  /** Machine-readable error code from the response body, when the API sent one. */
+  readonly code?: string;
 
-  constructor(message: string, status?: number) {
+  constructor(message: string, status?: number, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -25,6 +28,7 @@ async function handleResponse<T>(res: Response, fallbackError: string, matches: 
     throw new ApiError(
       (typeof error === 'string' && error) || (typeof message === 'string' && message) || fallbackError,
       res.status,
+      typeof error === 'string' && error ? error : undefined,
     );
   }
   if (contentType && !contentType.includes('application/json')) {

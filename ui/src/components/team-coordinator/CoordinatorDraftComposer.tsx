@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { ApiError } from '../../api/client';
 import { TEAM_DRAFT_BRIEF_LIMIT, teamCoordinatorDraftApi, type TeamCoordinatorDraftArtifact, type TeamCoordinatorDraftResult } from '../../api/team-coordinator';
 import { useLocale } from '../../locale-context';
 import styles from './coordinator-draft-composer.module.css';
 
 interface ProjectScope { projectId: string; workspaceId: string }
-type Status = TeamCoordinatorDraftResult['status'] | 'idle' | 'loading' | 'unavailable';
+type Status = TeamCoordinatorDraftResult['status'] | 'idle' | 'loading' | 'unavailable' | 'slot_unavailable';
 
 export function CoordinatorDraftComposer(props: ProjectScope) {
   return <ProjectDraftComposer key={JSON.stringify([props.workspaceId, props.projectId])} {...props} />;
@@ -45,8 +46,10 @@ function ProjectDraftComposer({ projectId, workspaceId }: ProjectScope) {
       if (controller.signal.aborted) return;
       setStatus(result.status);
       if (result.status === 'completed') setArtifact(result.artifact);
-    } catch {
-      if (!controller.signal.aborted) setStatus('unavailable');
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setStatus(error instanceof ApiError && error.code === 'TEAM_DRAFT_SLOT_UNAVAILABLE' ? 'slot_unavailable' : 'unavailable');
+      }
     } finally {
       if (pending.current === controller) pending.current = null;
     }
@@ -60,6 +63,7 @@ function ProjectDraftComposer({ projectId, workspaceId }: ProjectScope) {
     failed: tr('لم تكتمل المسودة. عدّل الوصف لبدء طلب جديد', 'Draft did not complete. Edit the brief to start a new request'),
     uncertain: tr('نتيجة الطلب غير معروفة. التحقق لا يبدأ طلبًا جديدًا', 'Draft outcome is unknown. Checking does not start another request'),
     unavailable: tr('تعذّر تحميل المسودة الآن', 'Draft unavailable right now'),
+    slot_unavailable: tr('إنشاء المسودات غير مهيّأ حاليًا. راجع إعدادات مزوّد النموذج ثم أعد المحاولة', 'Draft generation is not configured. Check the model provider settings, then try again'),
   }[status];
 
   return (
