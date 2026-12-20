@@ -43,7 +43,7 @@ await test('#461 agenda week grid renders slots and draggable appointment chips'
   assert.match(html, /verified against the external calendar/);
   // #461 remainder: the chip carries the Meet join link.
   assert.match(html, /wa-agenda-meeting-link/);
-  assert.match(html, /https:\/\/meet\.google\.com\/ui-link/);
+  assert.match(html, /href="https:\/\/meet\.google\.com\/ui-link"/);
   assert.match(html, /Join meeting/);
 });
 
