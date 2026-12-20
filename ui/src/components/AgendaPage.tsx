@@ -7,8 +7,9 @@ import {
   agendaApi, personFilterPersonsFromText, reminderLeadsFromText,
   type AgendaAppointmentDto, type AgendaBindingDto, type AgendaBindingHealthDto,
   type AgendaOAuthResultDto, type AgendaPersonFilterDto, type AgendaReminderChannelsDto,
-  type AgendaReminderDeliveryDto, type AgendaReminderDeliveryState, type AgendaReminderStatusDto,
-  type AgendaReminderSuppressionDto, type AgendaReminderTransportsDto,
+  type AgendaReminderDeliveryDto, type AgendaReminderDeliveryState, type AgendaReminderOptoutEventDto,
+  type AgendaReminderStatusDto, type AgendaReminderSuppressionDto, type AgendaReminderTransportsDto,
+  type AgendaSuppressionSource,
   type AgendaScheduleDto, type AgendaSlotDto,
   type AgendaStatusDto, type AgendaWaitlistEntryDto,
 } from '../api/agenda';
@@ -291,6 +292,18 @@ function isReminderDeliveryState(value: string): value is AgendaReminderDelivery
   return value in REMINDER_STATE_LABELS;
 }
 
+const SUPPRESSION_SOURCE_LABELS: Record<AgendaSuppressionSource, [string, string]> = {
+  owner: ['سجّله المالك', 'recorded by owner'],
+  sms_webhook: ['رسالة STOP واردة', 'inbound STOP'],
+  email_unsubscribe: ['رابط إلغاء البريد', 'email unsubscribe'],
+};
+
+const OPTOUT_ACTION_LABELS: Record<AgendaReminderOptoutEventDto['action'], [string, string]> = {
+  suppressed: ['تم الإيقاف', 'Suppressed'],
+  unsuppressed: ['أعيد التفعيل', 'Re-enabled'],
+  ignored: ['رسالة عادية — بلا تغيير', 'Ordinary message — no change'],
+};
+
 const REMINDER_STATE_LABELS: Record<AgendaReminderDeliveryState, [string, string]> = {
   pending: ['قيد الانتظار', 'Pending'],
   sent: ['تم الإرسال', 'Sent'],
@@ -314,6 +327,7 @@ export function ReminderChannelsPanel(props: {
   status: AgendaReminderStatusDto | null;
   deliveries: AgendaReminderDeliveryDto[];
   suppressions: AgendaReminderSuppressionDto[];
+  optoutEvents: AgendaReminderOptoutEventDto[];
   onSaveChannels: (channels: AgendaReminderChannelsDto | null) => void;
   onSaveTransports: (transports: AgendaReminderTransportsDto) => void;
   onSuppress: (channel: 'email' | 'sms', address: string) => void;
@@ -335,6 +349,11 @@ export function ReminderChannelsPanel(props: {
     userEnv: smtp?.userEnv ?? '', passEnv: smtp?.passEnv ?? '', fromEnv: smtp?.fromEnv ?? '',
   });
   const [smsForm, setSmsForm] = useState({ urlEnv: smsHook?.urlEnv ?? '', secretEnv: smsHook?.secretEnv ?? '' });
+  const optout = props.status?.transports.optout;
+  const [optoutForm, setOptoutForm] = useState({
+    smsSecretEnv: optout?.smsSecretEnv ?? '', emailSecretEnv: optout?.emailSecretEnv ?? '',
+    publicBaseUrlEnv: optout?.publicBaseUrlEnv ?? '',
+  });
   const [suppressForm, setSuppressForm] = useState({ channel: 'email' as 'email' | 'sms', address: '' });
   const [testForm, setTestForm] = useState({ channel: 'email' as 'email' | 'sms', address: '' });
   const counts = props.status?.deliveryCounts ?? {};
@@ -351,6 +370,9 @@ export function ReminderChannelsPanel(props: {
         {props.status && ` ${tr('البريد', 'Email')}: ${props.status.emailConfigured
           ? tr('مهيأ', 'configured') : tr('غير مهيأ', 'not configured')} · SMS: ${props.status.smsConfigured
           ? tr('مهيأة', 'configured') : tr('غير مهيأة', 'not configured')}.`}
+        {props.status && ` ${tr('استقبال الإلغاء', 'Opt-out ingestion')}: SMS STOP ${props.status.optout.smsInboundConfigured
+          ? tr('يعمل', 'on') : tr('متوقف', 'off')} · ${tr('رابط إلغاء البريد', 'email unsubscribe')} ${props.status.optout.emailUnsubscribeConfigured
+          ? tr('يعمل', 'on') : tr('متوقف', 'off')}.`}
         {countText && ` ${countText}.`}
       </p>
       <form
@@ -392,6 +414,12 @@ export function ReminderChannelsPanel(props: {
             } : null,
             smsWebhook: smsForm.urlEnv.trim() ? {
               urlEnv: smsForm.urlEnv.trim(), secretEnv: smsForm.secretEnv.trim(),
+            } : null,
+            optout: (optoutForm.smsSecretEnv.trim() || optoutForm.emailSecretEnv.trim() ||
+              optoutForm.publicBaseUrlEnv.trim()) ? {
+              smsSecretEnv: optoutForm.smsSecretEnv.trim() || null,
+              emailSecretEnv: optoutForm.emailSecretEnv.trim() || null,
+              publicBaseUrlEnv: optoutForm.publicBaseUrlEnv.trim() || null,
             } : null,
           });
         }}
@@ -442,6 +470,21 @@ export function ReminderChannelsPanel(props: {
           {tr('متغير سر توقيع SMS', 'SMS signing-secret env-var')}
           <input value={smsForm.secretEnv} dir="ltr" placeholder="WA_REMINDER_SMS_SECRET"
             onChange={event => setSmsForm({ ...smsForm, secretEnv: event.target.value })} />
+        </label>
+        <label>
+          {tr('متغير سر SMS الوارد (STOP)', 'Inbound SMS secret env-var (STOP)')}
+          <input value={optoutForm.smsSecretEnv} dir="ltr" placeholder="WA_REMINDER_SMS_IN_SECRET"
+            onChange={event => setOptoutForm({ ...optoutForm, smsSecretEnv: event.target.value })} />
+        </label>
+        <label>
+          {tr('متغير سر رابط إلغاء البريد', 'Email unsubscribe secret env-var')}
+          <input value={optoutForm.emailSecretEnv} dir="ltr" placeholder="WA_REMINDER_UNSUB_SECRET"
+            onChange={event => setOptoutForm({ ...optoutForm, emailSecretEnv: event.target.value })} />
+        </label>
+        <label>
+          {tr('متغير الرابط العام الأساسي', 'Public base URL env-var')}
+          <input value={optoutForm.publicBaseUrlEnv} dir="ltr" placeholder="WA_REMINDER_PUBLIC_BASE"
+            onChange={event => setOptoutForm({ ...optoutForm, publicBaseUrlEnv: event.target.value })} />
         </label>
         <button type="submit" className="wa-primary-button">{tr('حفظ إعدادات النقل', 'Save transports')}</button>
       </form>
@@ -513,12 +556,28 @@ export function ReminderChannelsPanel(props: {
       {props.suppressions.map(suppression => (
         <div key={`${suppression.channel}:${suppression.address}`} className="wa-agenda-row">
           <span dir="ltr">{suppression.channel} · {suppression.address}</span>
+          <span>{tr(...SUPPRESSION_SOURCE_LABELS[suppression.source])}</span>
           <button type="button" className="wa-agenda-mini"
             onClick={() => props.onUnsuppress(suppression.channel, suppression.address)}>
             {tr('رفع الإيقاف', 'Unsuppress')}
           </button>
         </div>
       ))}
+      {props.optoutEvents.length > 0 && (
+        <div aria-label={tr('سجل أحداث الإلغاء', 'Opt-out event log')}>
+          {props.optoutEvents.slice(-8).map(event => (
+            <div key={event.id} className="wa-agenda-row">
+              <span>
+                {tr(...OPTOUT_ACTION_LABELS[event.action])} ·{' '}
+                {event.channel === 'email' ? tr('بريد', 'Email') : 'SMS'} ·{' '}
+                {tr(...SUPPRESSION_SOURCE_LABELS[event.source])}
+                {event.keyword && ` · ${event.keyword}`}
+              </span>
+              <span dir="ltr">{event.address}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -589,6 +648,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
   const [reminderStatus, setReminderStatus] = useState<AgendaReminderStatusDto | null>(null);
   const [reminderDeliveries, setReminderDeliveries] = useState<AgendaReminderDeliveryDto[]>([]);
   const [reminderSuppressions, setReminderSuppressions] = useState<AgendaReminderSuppressionDto[]>([]);
+  const [reminderOptoutEvents, setReminderOptoutEvents] = useState<AgendaReminderOptoutEventDto[]>([]);
   const [oauthResult, setOauthResult] = useState<AgendaOAuthResultDto | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -623,12 +683,14 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
   }, []);
 
   const loadReminders = useCallback(async () => {
-    const [statusResult, deliveriesResult, suppressionsResult] = await Promise.all([
+    const [statusResult, deliveriesResult, suppressionsResult, eventsResult] = await Promise.all([
       agendaApi.reminderStatus(), agendaApi.reminderDeliveries(), agendaApi.reminderSuppressions(),
+      agendaApi.reminderOptoutEvents(),
     ]);
     setReminderStatus(statusResult);
     setReminderDeliveries(deliveriesResult.deliveries);
     setReminderSuppressions(suppressionsResult.suppressions);
+    setReminderOptoutEvents(eventsResult.events);
   }, []);
 
   useEffect(() => {
@@ -1033,6 +1095,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
             status={reminderStatus}
             deliveries={reminderDeliveries}
             suppressions={reminderSuppressions}
+            optoutEvents={reminderOptoutEvents}
             onSaveChannels={channels => void (async () => {
               try {
                 await agendaApi.saveSchedule({ ...schedule, reminderChannels: channels });

@@ -33,8 +33,14 @@ import {
 } from './reminder-channels';
 import {
   ReminderStore, REMINDER_MAX_ATTEMPTS, REMINDER_RETRY_LADDER_MS,
-  type ReminderContact, type ReminderDelivery, type ReminderSuppression,
+  type ReminderContact, type ReminderDelivery, type ReminderOptoutEvent, type ReminderSuppression,
 } from './reminder-deliveries';
+import {
+  buildUnsubscribeUrl, FixedWindowLimiter, mintUnsubscribeToken, parseOptoutKeyword,
+  resolveOptoutConfig, verifyInboundSmsSignature, verifyUnsubscribeToken,
+} from './reminder-optouts';
+import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
+import { getConnInfo } from 'hono/bun';
 import type { DnsLookup, GuardedSender } from '../security/ssrf-guard';
 
 const MIN = 60_000;
@@ -678,17 +684,24 @@ export class OwnerAgenda {
     const transports = this.reminders.getTransports(this.brandId);
     const serviceSchedule = this.readSchedule(reservation.serviceId, reservation.providerId);
     const locale: ReminderLocale = contact?.locale ?? this.deps.contactLocale?.(delivery.contactId) ?? 'en';
+    // Opt-out copy rides only when its surface resolves: the email gets
+    // a signed unsubscribe link (footer + List-Unsubscribe headers), the
+    // SMS names STOP only while the inbound webhook can hear it.
+    const unsubscribeUrl = delivery.channel === 'email' ? this.unsubscribeUrlFor('email', address) : null;
     const { subject, text } = renderReminderText({
       serviceId: reservation.serviceId, startMs: reservation.startMs,
       timeZone: serviceSchedule?.timeZone ?? 'UTC',
       meetingUrl: reservation.meetingState === 'created' ? reservation.meetingUrl : null,
       nowMs, locale,
+      unsubscribeUrl,
+      smsStopHint: delivery.channel === 'sms' && this.smsInboundConfigured(),
     });
     let result: { ok: true; code: 'sent' } | { ok: false; permanent: boolean; code: string };
     if (delivery.channel === 'email') {
       const smtp = transports.smtp ? resolveSmtp(transports.smtp, env) : null;
       if (!smtp) return settle('unconfigured', address, 'smtp_unconfigured');
-      result = await sendSmtpMail(smtp, { to: address, subject, text }, this.deps.smtpSocketFactory);
+      result = await sendSmtpMail(smtp,
+        { to: address, subject, text, listUnsubscribeUrl: unsubscribeUrl }, this.deps.smtpSocketFactory);
     } else {
       const webhook = transports.smsWebhook ? resolveSmsWebhook(transports.smsWebhook, env) : null;
       if (!webhook) return settle('unconfigured', address, 'sms_unconfigured');
@@ -730,13 +743,113 @@ export class OwnerAgenda {
   reminderStatus() {
     const env = this.deps.env ?? process.env;
     const transports = this.reminders.getTransports(this.brandId);
+    const optout = resolveOptoutConfig(transports, env);
     return {
       transports,
       emailConfigured: transports.smtp !== null && resolveSmtp(transports.smtp, env) !== null,
       smsConfigured: transports.smsWebhook !== null && resolveSmsWebhook(transports.smsWebhook, env) !== null,
       deliveryCounts: this.reminders.countsByState(this.brandId),
       suppressions: this.reminders.listSuppressions(this.brandId).length,
+      optout: {
+        smsInboundConfigured: optout.smsSecret !== null,
+        emailUnsubscribeConfigured: optout.emailSecret !== null,
+        events: this.reminders.listOptoutEvents(this.brandId, 500).length,
+      },
     };
+  }
+
+  private resolvedOptout() {
+    return resolveOptoutConfig(this.reminders.getTransports(this.brandId), this.deps.env ?? process.env);
+  }
+
+  /** Signed unsubscribe link for one address, or null when the surface is unconfigured. */
+  unsubscribeUrlFor(channel: ReminderChannel, address: string): string | null {
+    const optout = this.resolvedOptout();
+    if (!optout.emailSecret || !optout.publicBaseUrl) return null;
+    return buildUnsubscribeUrl(optout.publicBaseUrl,
+      mintUnsubscribeToken(optout.emailSecret, this.brandId, channel, address, this.now()));
+  }
+
+  /** Verify an inbound SMS webhook signature against the resolved secret. */
+  verifySmsInbound(timestamp: string | undefined, signature: string | undefined, rawBody: string): boolean {
+    const secret = this.resolvedOptout().smsSecret;
+    if (!secret) return false;
+    return verifyInboundSmsSignature(secret, timestamp, signature, rawBody, this.now());
+  }
+
+  smsInboundConfigured(): boolean {
+    return this.resolvedOptout().smsSecret !== null;
+  }
+
+  /**
+   * Ingest one verified inbound SMS: STOP suppresses, START reverses,
+   * ordinary chatter is audited as ignored. A repeated provider message
+   * id is a duplicate, never a second event. The suppression lands in
+   * the same store the dispatcher checks before transport, so it is
+   * effective on the very next attempt.
+   */
+  ingestSmsOptout(input: { from: unknown; text: unknown; providerMessageId?: string | null }):
+    { outcome: 'suppressed' | 'unsuppressed' | 'ignored' | 'duplicate' | 'invalid_address'; keyword: string | null } {
+    const providerMessageId = typeof input.providerMessageId === 'string' && input.providerMessageId
+      ? input.providerMessageId.slice(0, 128) : null;
+    if (providerMessageId && this.reminders.optoutEventByProviderId(this.brandId, providerMessageId)) {
+      return { outcome: 'duplicate', keyword: null };
+    }
+    const address = this.reminders.normalizeAddress('sms', input.from);
+    if (!address) return { outcome: 'invalid_address', keyword: null };
+    const match = parseOptoutKeyword(input.text);
+    const now = this.now();
+    if (!match) {
+      this.reminders.recordIgnoredOptout(this.brandId, 'sms', address, 'sms_webhook', providerMessageId, now);
+      return { outcome: 'ignored', keyword: null };
+    }
+    if (match.action === 'stop') {
+      this.reminders.suppress(this.brandId, 'sms', address, `inbound ${match.keyword}`, now,
+        'sms_webhook', match.keyword, providerMessageId);
+      return { outcome: 'suppressed', keyword: match.keyword };
+    }
+    this.reminders.unsuppress(this.brandId, 'sms', address, 'sms_webhook', match.keyword, providerMessageId, now);
+    return { outcome: 'unsuppressed', keyword: match.keyword };
+  }
+
+  /**
+   * Apply a signed unsubscribe token: unsubscribe suppresses the bound
+   * address, resubscribe reverses it. A token that fails verification,
+   * or names another brand, changes nothing.
+   */
+  applyUnsubscribeToken(token: unknown, action: 'unsubscribe' | 'resubscribe'):
+    { ok: true; channel: ReminderChannel; address: string; suppressed: boolean } | { ok: false } {
+    const secret = this.resolvedOptout().emailSecret;
+    if (!secret) return { ok: false };
+    const payload = verifyUnsubscribeToken(secret, token);
+    if (!payload || payload.brandId !== this.brandId) return { ok: false };
+    const address = this.reminders.normalizeAddress(payload.channel, payload.address);
+    if (!address || address !== payload.address) return { ok: false };
+    const now = this.now();
+    if (action === 'unsubscribe') {
+      this.reminders.suppress(this.brandId, payload.channel, address, 'email unsubscribe', now, 'email_unsubscribe');
+      return { ok: true, channel: payload.channel, address, suppressed: true };
+    }
+    this.reminders.unsuppress(this.brandId, payload.channel, address, 'email_unsubscribe', null, null, now);
+    return { ok: true, channel: payload.channel, address, suppressed: false };
+  }
+
+  /** Read-only token check for the confirm page (GET never mutates). */
+  peekUnsubscribeToken(token: unknown): { channel: ReminderChannel; address: string; suppressed: boolean } | null {
+    const secret = this.resolvedOptout().emailSecret;
+    if (!secret) return null;
+    const payload = verifyUnsubscribeToken(secret, token);
+    if (!payload || payload.brandId !== this.brandId) return null;
+    const address = this.reminders.normalizeAddress(payload.channel, payload.address);
+    if (!address || address !== payload.address) return null;
+    return {
+      channel: payload.channel, address,
+      suppressed: this.reminders.isSuppressed(this.brandId, payload.channel, address),
+    };
+  }
+
+  listOptoutEvents(limit = 100): ReminderOptoutEvent[] {
+    return this.reminders.listOptoutEvents(this.brandId, limit);
   }
 
   setReminderContact(contactId: string, input: {
@@ -779,7 +892,9 @@ export class OwnerAgenda {
     if (channel === 'email') {
       const smtp = transports.smtp ? resolveSmtp(transports.smtp, env) : null;
       if (!smtp) return { sent: false, code: 'smtp_unconfigured' };
-      const result = await sendSmtpMail(smtp, { to: normalized, subject, text }, this.deps.smtpSocketFactory);
+      const result = await sendSmtpMail(smtp, {
+        to: normalized, subject, text, listUnsubscribeUrl: this.unsubscribeUrlFor('email', normalized),
+      }, this.deps.smtpSocketFactory);
       return { sent: result.ok, code: result.code };
     }
     const webhook = transports.smsWebhook ? resolveSmsWebhook(transports.smsWebhook, env) : null;
@@ -1101,6 +1216,8 @@ export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwne
   });
   app.get('/api/agenda/reminders/suppressions', (c) =>
     c.json({ suppressions: agenda.listReminderSuppressions() }));
+  app.get('/api/agenda/reminders/optout-events', (c) =>
+    c.json({ events: agenda.listOptoutEvents() }));
   app.delete('/api/agenda/reminders/suppressions', async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     if (!isRecord(body) || !keys(body, ['channel', 'address']) ||
@@ -1118,4 +1235,156 @@ export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwne
     }
     return c.json(await agenda.testReminder(body.channel, body.address));
   });
+  registerReminderOptoutRoutes(app, agenda);
+}
+
+// --- inbound opt-out surfaces (#461 remainder) --------------------------------
+// Public by design and outside the /api/agenda owner gate: the SMS
+// webhook proves itself with the shared X-WA HMAC scheme, the
+// unsubscribe link with its signed token. Both are body-bounded before
+// parsing (FL-072) and rate-limited per peer; every refusal fails closed
+// with no state change and no oracle detail.
+
+const SMS_INBOUND_BODY_CAP = 16_384;
+
+function optoutPeer(c: Context): string {
+  try {
+    return getConnInfo(c).remote.address ?? 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, ch =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch);
+}
+
+function unsubscribePage(c: Context, body: { title: string; lines: string[]; form?: string }): Response {
+  const ar = (c.req.header('accept-language') ?? '').toLowerCase().includes('ar');
+  const html = `<!doctype html><html lang="${ar ? 'ar' : 'en'}" dir="${ar ? 'rtl' : 'ltr'}">` +
+    `<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
+    `<title>${escapeHtml(body.title)}</title></head><body>` +
+    `<h1>${escapeHtml(body.title)}</h1>` +
+    body.lines.map(line => `<p>${escapeHtml(line)}</p>`).join('') +
+    (body.form ?? '') +
+    `</body></html>`;
+  c.header('Cache-Control', 'no-store');
+  c.header('Referrer-Policy', 'no-referrer');
+  return c.html(html);
+}
+
+export function registerReminderOptoutRoutes(app: Hono, agenda: OwnerAgenda): void {
+  const smsLimiter = new FixedWindowLimiter(120, 60_000);
+  const smsGlobalLimiter = new FixedWindowLimiter(600, 60_000);
+  const unsubscribeLimiter = new FixedWindowLimiter(30, 60_000);
+
+  app.post('/api/webhooks/sms-inbound', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!agenda.smsInboundConfigured()) {
+      return c.json({ error: 'sms_inbound_unconfigured' }, 503);
+    }
+    const peer = optoutPeer(c);
+    const now = Date.now();
+    for (const limiter of [smsLimiter, smsGlobalLimiter]) {
+      const verdict = limiter.allow(limiter === smsLimiter ? peer : 'global', now);
+      if (!verdict.ok) {
+        c.header('Retry-After', String(Math.ceil(verdict.retryAfterMs / 1000)));
+        return c.json({ error: 'rate_limited' }, 429);
+      }
+    }
+    let rawBody: string;
+    try {
+      rawBody = await readRequestBodyTextWithCap(c.req.raw, SMS_INBOUND_BODY_CAP);
+    } catch (err) {
+      if (err instanceof MediaTooLargeError) return c.json({ error: 'payload_too_large' }, 413);
+      throw err;
+    }
+    if (!agenda.verifySmsInbound(c.req.header('x-wa-timestamp'), c.req.header('x-wa-signature-256'), rawBody)) {
+      return c.json({ error: 'invalid_signature' }, 401);
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawBody);
+    } catch {
+      return c.json({ error: 'malformed_payload' }, 400);
+    }
+    const data = isRecord(parsed) && isRecord(parsed.data) ? parsed.data : parsed;
+    if (!isRecord(data) || typeof data.from !== 'string' || data.from.length > 64 ||
+        typeof data.text !== 'string' || data.text.length > 1024 ||
+        (data.id !== undefined && (typeof data.id !== 'string' || data.id.length > 128))) {
+      return c.json({ error: 'malformed_payload' }, 400);
+    }
+    const result = agenda.ingestSmsOptout({
+      from: data.from, text: data.text,
+      providerMessageId: typeof data.id === 'string' ? data.id : null,
+    });
+    // An unparseable sender is acknowledged, not retried forever: no
+    // state changed, and the provider has nothing to fix by resending.
+    return c.json({ ok: true, outcome: result.outcome === 'invalid_address' ? 'ignored' : result.outcome });
+  });
+
+  app.get('/unsubscribe/:token', (c) => {
+    const peek = agenda.peekUnsubscribeToken(c.req.param('token'));
+    const ar = (c.req.header('accept-language') ?? '').toLowerCase().includes('ar');
+    if (!peek) {
+      return unsubscribePage(c, {
+        title: ar ? 'رابط غير صالح' : 'Invalid link',
+        lines: [ar ? 'الرابط ده مش صالح أو منتهي.' : 'This link is not valid.'],
+      });
+    }
+    // GET never mutates: mail scanners prefetch links, so the state
+    // change waits for the explicit POST below.
+    if (peek.suppressed) {
+      return unsubscribePage(c, {
+        title: ar ? 'تم إيقاف التذكيرات' : 'Reminders are off',
+        lines: [ar
+          ? `تذكيرات ${peek.address} متوقفة بالفعل.`
+          : `Reminders for ${peek.address} are already off.`],
+        form: `<form method="post" action="/unsubscribe/${escapeHtml(c.req.param('token'))}/resubscribe">` +
+          `<button type="submit">${ar ? 'إعادة التفعيل' : 'Turn reminders back on'}</button></form>`,
+      });
+    }
+    return unsubscribePage(c, {
+      title: ar ? 'إيقاف تذكيرات المواعيد' : 'Stop appointment reminders',
+      lines: [ar
+        ? `هنوقف تذكيرات المواعيد عن ${peek.address}.`
+        : `We will stop appointment reminders to ${peek.address}.`],
+      form: `<form method="post" action="/unsubscribe/${escapeHtml(c.req.param('token'))}">` +
+        `<button type="submit">${ar ? 'إيقاف التذكيرات' : 'Stop reminders'}</button></form>`,
+    });
+  });
+
+  const applyToken = (action: 'unsubscribe' | 'resubscribe') => (c: Context) => {
+    const verdict = unsubscribeLimiter.allow(optoutPeer(c), Date.now());
+    if (!verdict.ok) {
+      c.header('Retry-After', String(Math.ceil(verdict.retryAfterMs / 1000)));
+      return c.json({ error: 'rate_limited' }, 429);
+    }
+    const token = c.req.param('token') ?? '';
+    const result = agenda.applyUnsubscribeToken(token, action);
+    const ar = (c.req.header('accept-language') ?? '').toLowerCase().includes('ar');
+    if (!result.ok) {
+      c.header('Cache-Control', 'no-store');
+      return c.json({ error: 'invalid_token' }, 400);
+    }
+    if (action === 'unsubscribe') {
+      return unsubscribePage(c, {
+        title: ar ? 'تم إيقاف التذكيرات' : 'Reminders stopped',
+        lines: [ar
+          ? `مش هنبعت تذكيرات مواعيد تاني إلى ${result.address}.`
+          : `We will not send appointment reminders to ${result.address} again.`],
+        form: `<form method="post" action="/unsubscribe/${escapeHtml(token)}/resubscribe">` +
+          `<button type="submit">${ar ? 'تراجع — إعادة التفعيل' : 'Undo — turn reminders back on'}</button></form>`,
+      });
+    }
+    return unsubscribePage(c, {
+      title: ar ? 'تمت إعادة التفعيل' : 'Reminders are back on',
+      lines: [ar
+        ? `تذكيرات المواعيد إلى ${result.address} شغالة تاني.`
+        : `Appointment reminders to ${result.address} are on again.`],
+    });
+  };
+  app.post('/unsubscribe/:token', applyToken('unsubscribe'));
+  app.post('/unsubscribe/:token/resubscribe', applyToken('resubscribe'));
 }

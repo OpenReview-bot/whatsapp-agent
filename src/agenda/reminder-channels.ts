@@ -69,9 +69,21 @@ export interface SmsWebhookConfig {
   secretEnv: string;
 }
 
+/**
+ * Inbound opt-out surfaces (#461 remainder), env names only like every
+ * transport: the SMS inbound webhook HMAC secret, the email unsubscribe
+ * signing secret, and the public base URL unsubscribe links are built on.
+ */
+export interface OptoutConfig {
+  smsSecretEnv: string | null;
+  emailSecretEnv: string | null;
+  publicBaseUrlEnv: string | null;
+}
+
 export interface ReminderTransports {
   smtp: SmtpTransportConfig | null;
   smsWebhook: SmsWebhookConfig | null;
+  optout: OptoutConfig | null;
 }
 
 function envName(value: unknown): string | null | undefined {
@@ -107,14 +119,31 @@ function parseSmsWebhook(value: unknown): SmsWebhookConfig | null | undefined {
   return { urlEnv, secretEnv };
 }
 
+function parseOptout(value: unknown): OptoutConfig | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value)) return undefined;
+  if (!Object.keys(value).every(key =>
+    ['smsSecretEnv', 'emailSecretEnv', 'publicBaseUrlEnv'].includes(key))) return undefined;
+  const smsSecretEnv = envName(value.smsSecretEnv);
+  const emailSecretEnv = envName(value.emailSecretEnv);
+  const publicBaseUrlEnv = envName(value.publicBaseUrlEnv);
+  if (smsSecretEnv === undefined || emailSecretEnv === undefined || publicBaseUrlEnv === undefined) {
+    return undefined;
+  }
+  // An empty optout object configures nothing; store it as absent.
+  if (!smsSecretEnv && !emailSecretEnv && !publicBaseUrlEnv) return null;
+  return { smsSecretEnv, emailSecretEnv, publicBaseUrlEnv };
+}
+
 /** Brand-level transport config: env-var names only, never values. */
 export function parseReminderTransports(value: unknown): ParseResult<ReminderTransports> {
   if (!isRecord(value)) return { ok: false };
-  if (!Object.keys(value).every(key => ['smtp', 'smsWebhook'].includes(key))) return { ok: false };
+  if (!Object.keys(value).every(key => ['smtp', 'smsWebhook', 'optout'].includes(key))) return { ok: false };
   const smtp = parseSmtp(value.smtp);
   const smsWebhook = parseSmsWebhook(value.smsWebhook);
-  if (smtp === undefined || smsWebhook === undefined) return { ok: false };
-  return { ok: true, value: { smtp, smsWebhook } };
+  const optout = parseOptout(value.optout);
+  if (smtp === undefined || smsWebhook === undefined || optout === undefined) return { ok: false };
+  return { ok: true, value: { smtp, smsWebhook, optout } };
 }
 
 // --- addresses (linear scans, no backtracking regex over untrusted input) --
@@ -172,6 +201,10 @@ export interface ReminderTextInput {
   meetingUrl: string | null;
   nowMs: number;
   locale: ReminderLocale;
+  /** Signed email unsubscribe link; present only when that surface resolves. */
+  unsubscribeUrl?: string | null;
+  /** Name the SMS STOP path; true only when the inbound webhook resolves. */
+  smsStopHint?: boolean;
 }
 
 function zonedDateTime(startMs: number, timeZone: string): { date: string; time: string } {
@@ -204,6 +237,17 @@ export function renderReminderText(input: ReminderTextInput): { subject: string;
     ];
   if (input.meetingUrl) {
     lines.push(ar ? `رابط الاجتماع: ${input.meetingUrl}` : `Join link: ${input.meetingUrl}`);
+  }
+  // Opt-out copy is promised only when the surface behind it is live:
+  // an unsubscribe link with no verifier, or a STOP hint with no inbound
+  // webhook, would tell the customer a path exists that does not.
+  if (input.unsubscribeUrl) {
+    lines.push(ar
+      ? `لإيقاف تذكيرات البريد: ${input.unsubscribeUrl}`
+      : `Stop email reminders: ${input.unsubscribeUrl}`);
+  }
+  if (input.smsStopHint) {
+    lines.push(ar ? 'لإيقاف رسائل التذكير رد بـ STOP.' : 'Reply STOP to end reminder texts.');
   }
   return { subject, text: lines.join('\n') };
 }
@@ -310,7 +354,7 @@ function encodeSubject(subject: string): string {
  */
 export async function sendSmtpMail(
   config: ResolvedSmtp,
-  mail: { to: string; subject: string; text: string },
+  mail: { to: string; subject: string; text: string; listUnsubscribeUrl?: string | null },
   socketFactory: SmtpSocketFactory = defaultSmtpSocketFactory,
 ): Promise<SendResult> {
   let socket: SmtpSocket | null = null;
@@ -354,9 +398,17 @@ export async function sendSmtpMail(
     await socket.write('DATA\r\n');
     await expectReply(socket, [354], new SmtpFailure(false, 'data_refused'));
     const body = mail.text.replace(/\r?\n/g, '\r\n').replace(/(^|\r\n)\./g, '$1..');
+    // RFC 8058 one-click unsubscribe, header parity with the footer link.
+    // The URL is built by us from a validated base + base64url token, and
+    // anything outside a strict URL charset drops the headers entirely
+    // rather than risking header injection.
+    const unsubscribe = mail.listUnsubscribeUrl &&
+      /^https:\/\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$/.test(mail.listUnsubscribeUrl)
+      ? `List-Unsubscribe: <${mail.listUnsubscribeUrl}>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n`
+      : '';
     await socket.write(
       `From: <${config.from}>\r\nTo: <${mail.to}>\r\nSubject: ${encodeSubject(mail.subject)}\r\n` +
-      `Date: ${new Date().toUTCString()}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}\r\n.\r\n`);
+      `Date: ${new Date().toUTCString()}\r\n${unsubscribe}Content-Type: text/plain; charset=utf-8\r\n\r\n${body}\r\n.\r\n`);
     await expectReply(socket, [250], new SmtpFailure(false, 'data_refused'));
     await socket.write('QUIT\r\n').catch(() => undefined);
     return { ok: true, code: 'sent' };

@@ -159,7 +159,7 @@ export const agendaTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_get_reminder_channels',
-    description: 'Read the appointment reminder channel state: per-service email/SMS enablement and lead minutes (WhatsApp reminders are always on via the proactive path), transport readiness (SMTP/SMS webhook configured by env-var name only — values are never returned), delivery counts by honest state (sent, failed, dead, suppressed, unconfigured, no_address, missed), and the suppression count.',
+    description: 'Read the appointment reminder channel state: per-service email/SMS enablement and lead minutes (WhatsApp reminders are always on via the proactive path), transport readiness (SMTP/SMS webhook configured by env-var name only — values are never returned), inbound opt-out readiness (signed SMS STOP webhook and email unsubscribe link configured or not), delivery counts by honest state (sent, failed, dead, suppressed, unconfigured, no_address, missed), and the suppression count.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },
@@ -188,7 +188,7 @@ export const agendaTools: McpToolDefinition[] = [
         },
         transports: {
           type: 'object',
-          description: 'Brand transports by env-var name: { smtp: { hostEnv, portEnv?, secure: tls|starttls|plain, userEnv?, passEnv?, fromEnv } | null, smsWebhook: { urlEnv, secretEnv } | null }',
+          description: 'Brand transports by env-var name: { smtp: { hostEnv, portEnv?, secure: tls|starttls|plain, userEnv?, passEnv?, fromEnv } | null, smsWebhook: { urlEnv, secretEnv } | null, optout?: { smsSecretEnv?, emailSecretEnv?, publicBaseUrlEnv? } | null } — optout names the inbound SMS webhook secret, the email unsubscribe signing secret, and the public base URL for unsubscribe links',
         },
       },
     },
@@ -271,6 +271,27 @@ export const agendaTools: McpToolDefinition[] = [
         return { suppressions: agenda.listReminderSuppressions() };
       }
       throw new Error('action must be suppress, unsuppress, or set_contact');
+    },
+  },
+  {
+    name: 'whatsapp_list_reminder_optouts',
+    description: 'List the email/SMS reminder opt-out audit trail and current suppressions. Events record every accepted inbound opt-out (SMS STOP/START keywords ar/en via the signed webhook, email unsubscribe clicks and reversals) and owner suppression actions, with the normalized keyword that matched — never raw message text. Suppressions carry their source (owner, sms_webhook, email_unsubscribe) and take effect before the next transport attempt.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', description: 'Max events to return (default 100, max 500)' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      const limit = optionalNumber(args.limit, 'limit');
+      return {
+        optout: agenda.reminderStatus().optout,
+        suppressions: agenda.listReminderSuppressions(),
+        events: agenda.listOptoutEvents(limit ?? 100),
+      };
     },
   },
   {

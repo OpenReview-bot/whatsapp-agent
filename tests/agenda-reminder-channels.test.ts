@@ -52,7 +52,7 @@ test('reminder channel config: absent is WhatsApp-only, valid parses, bad shapes
 
 test('transport config stores env names only and refuses secret-shaped values', () => {
   expect(parseReminderTransports(transports).ok).toBe(true);
-  expect(parseReminderTransports({ smtp: null, smsWebhook: null })).toEqual({ ok: true, value: { smtp: null, smsWebhook: null } });
+  expect(parseReminderTransports({ smtp: null, smsWebhook: null })).toEqual({ ok: true, value: { smtp: null, smsWebhook: null, optout: null } });
   expect(parseReminderTransports({ smtp: { ...transports.smtp, passEnv: 'hunter2!' }, smsWebhook: null }).ok).toBe(false);
   expect(parseReminderTransports({ smtp: { ...transports.smtp, secure: 'ssl' }, smsWebhook: null }).ok).toBe(false);
   expect(parseReminderTransports({ smtp: { hostEnv: 'WA_REM_SMTP_HOST', secure: 'tls', fromEnv: 'WA_REM_SMTP_FROM' }, smsWebhook: null }).ok).toBe(true);

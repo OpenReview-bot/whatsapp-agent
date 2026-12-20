@@ -40,10 +40,30 @@ export interface ReminderContact {
   locale: ReminderLocale | null;
 }
 
+export type SuppressionSource = 'owner' | 'sms_webhook' | 'email_unsubscribe';
+
 export interface ReminderSuppression {
   channel: ReminderChannel;
   address: string;
   reason: string | null;
+  /** Who recorded the opt-out: the owner, an inbound STOP, or an unsubscribe click. */
+  source: SuppressionSource;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type OptoutEventAction = 'suppressed' | 'unsuppressed' | 'ignored';
+
+/** One audited opt-out event: a state change, a reversal, or an ignored inbound. */
+export interface ReminderOptoutEvent {
+  id: string;
+  channel: ReminderChannel;
+  address: string;
+  action: OptoutEventAction;
+  source: SuppressionSource;
+  /** Normalized keyword that matched (SMS), never the raw message body. */
+  keyword: string | null;
+  providerMessageId: string | null;
   createdAtMs: number;
 }
 
@@ -110,6 +130,33 @@ export class ReminderStore {
         CREATE INDEX IF NOT EXISTS idx_agenda_reminder_contact
           ON agenda_reminder_deliveries(brand_id, contact_id);
       `),
+    }, {
+      // #461 remainder: inbound opt-out ingestion. Suppressions record who
+      // opted the address out, and every accepted inbound event (STOP,
+      // START reversal, ignored chatter, owner action) is audited.
+      version: 2, name: 'reminder_optout_ingestion', up: () => db.exec(`
+        ALTER TABLE agenda_reminder_suppressions
+          ADD COLUMN source TEXT NOT NULL DEFAULT 'owner'
+          CHECK(source IN ('owner', 'sms_webhook', 'email_unsubscribe'));
+        ALTER TABLE agenda_reminder_suppressions ADD COLUMN updated_at_ms INTEGER;
+        CREATE TABLE IF NOT EXISTS agenda_reminder_optout_events (
+          brand_id TEXT NOT NULL,
+          id TEXT NOT NULL,
+          channel TEXT NOT NULL CHECK(channel IN ('email', 'sms')),
+          address TEXT NOT NULL,
+          action TEXT NOT NULL CHECK(action IN ('suppressed', 'unsuppressed', 'ignored')),
+          source TEXT NOT NULL CHECK(source IN ('owner', 'sms_webhook', 'email_unsubscribe')),
+          keyword TEXT,
+          provider_message_id TEXT,
+          created_at_ms INTEGER NOT NULL,
+          PRIMARY KEY (brand_id, id)
+        ) STRICT;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_agenda_optout_provider_msg
+          ON agenda_reminder_optout_events(brand_id, provider_message_id)
+          WHERE provider_message_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_agenda_optout_recent
+          ON agenda_reminder_optout_events(brand_id, created_at_ms);
+      `),
     }]);
   }
 
@@ -118,13 +165,13 @@ export class ReminderStore {
   getTransports(brand: string): ReminderTransports {
     const row = this.db.query<{ config: string }, [string]>(
       'SELECT config FROM agenda_reminder_transports WHERE brand_id=?').get(brand);
-    if (!row) return { smtp: null, smsWebhook: null };
+    if (!row) return { smtp: null, smsWebhook: null, optout: null };
     try {
       const parsed = parseReminderTransports(JSON.parse(row.config));
       // A corrupt stored config reads as unconfigured — the safe direction.
-      return parsed.ok ? parsed.value : { smtp: null, smsWebhook: null };
+      return parsed.ok ? parsed.value : { smtp: null, smsWebhook: null, optout: null };
     } catch {
-      return { smtp: null, smsWebhook: null };
+      return { smtp: null, smsWebhook: null, optout: null };
     }
   }
 
@@ -167,24 +214,98 @@ export class ReminderStore {
     return channel === 'email' ? normalizeEmail(address) : normalizePhone(address);
   }
 
-  suppress(brand: string, channel: ReminderChannel, address: unknown, reason: string | null, now: number): boolean {
+  suppress(
+    brand: string, channel: ReminderChannel, address: unknown, reason: string | null, now: number,
+    source: SuppressionSource = 'owner', keyword: string | null = null,
+    providerMessageId: string | null = null,
+  ): boolean {
     const normalized = this.normalizeAddress(channel, address);
     if (!normalized) return false;
     const boundedReason = reason === null ? null : reason.slice(0, 200);
-    this.db.run(`
-      INSERT INTO agenda_reminder_suppressions (brand_id, channel, address, reason, created_at_ms)
-      VALUES (?,?,?,?,?) ON CONFLICT(brand_id, channel, address) DO UPDATE SET reason=excluded.reason
-    `, [brand, channel, normalized, boundedReason, now]);
+    // Suppression and its audit event commit together (FL-079): the
+    // owner must never see an opt-out with no trail, or a trail with
+    // no opt-out behind it.
+    this.db.transaction(() => {
+      this.db.run(`
+        INSERT INTO agenda_reminder_suppressions
+          (brand_id, channel, address, reason, source, created_at_ms, updated_at_ms)
+        VALUES (?,?,?,?,?,?,?) ON CONFLICT(brand_id, channel, address) DO UPDATE SET
+          reason=excluded.reason, source=excluded.source, updated_at_ms=excluded.updated_at_ms
+      `, [brand, channel, normalized, boundedReason, source, now, now]);
+      this.insertOptoutEvent(brand, {
+        channel, address: normalized, action: 'suppressed', source, keyword, providerMessageId,
+      }, now);
+    })();
     return true;
   }
 
-  unsuppress(brand: string, channel: ReminderChannel, address: unknown): boolean {
+  unsuppress(
+    brand: string, channel: ReminderChannel, address: unknown,
+    source: SuppressionSource = 'owner', keyword: string | null = null,
+    providerMessageId: string | null = null, now?: number,
+  ): boolean {
     const normalized = this.normalizeAddress(channel, address);
     if (!normalized) return false;
-    const changed = this.db.run(
-      'DELETE FROM agenda_reminder_suppressions WHERE brand_id=? AND channel=? AND address=?',
-      [brand, channel, normalized]);
-    return changed.changes === 1;
+    const at = now ?? Date.now();
+    let removed = false;
+    this.db.transaction(() => {
+      const changed = this.db.run(
+        'DELETE FROM agenda_reminder_suppressions WHERE brand_id=? AND channel=? AND address=?',
+        [brand, channel, normalized]);
+      removed = changed.changes === 1;
+      // A reversal is audited even when nothing was suppressed: the
+      // inbound START happened, and the trail should say so.
+      this.insertOptoutEvent(brand, {
+        channel, address: normalized, action: 'unsuppressed', source, keyword, providerMessageId,
+      }, at);
+    })();
+    return removed;
+  }
+
+  // --- opt-out audit events ---------------------------------------------------
+
+  private insertOptoutEvent(brand: string, event: {
+    channel: ReminderChannel; address: string; action: OptoutEventAction;
+    source: SuppressionSource; keyword: string | null; providerMessageId: string | null;
+  }, now: number): void {
+    // A provider message id makes the event id deterministic, so a
+    // webhook retry collides with the unique index instead of doubling.
+    const id = event.providerMessageId ? `opt:${event.providerMessageId}` : `opt:${crypto.randomUUID()}`;
+    this.db.run(`
+      INSERT INTO agenda_reminder_optout_events
+        (brand_id, id, channel, address, action, source, keyword, provider_message_id, created_at_ms)
+      VALUES (?,?,?,?,?,?,?,?,?)
+    `, [brand, id, event.channel, event.address, event.action, event.source,
+      event.keyword, event.providerMessageId, now]);
+  }
+
+  /** Record an accepted inbound that changed nothing (ordinary chatter). */
+  recordIgnoredOptout(brand: string, channel: ReminderChannel, address: unknown,
+    source: SuppressionSource, providerMessageId: string | null, now: number): boolean {
+    const normalized = this.normalizeAddress(channel, address);
+    if (!normalized) return false;
+    this.insertOptoutEvent(brand, {
+      channel, address: normalized, action: 'ignored', source, keyword: null, providerMessageId,
+    }, now);
+    return true;
+  }
+
+  optoutEventByProviderId(brand: string, providerMessageId: string): ReminderOptoutEvent | undefined {
+    return this.db.query<ReminderOptoutEvent, [string, string]>(
+      `SELECT id, channel, address, action, source, keyword,
+         provider_message_id AS providerMessageId, created_at_ms AS createdAtMs
+       FROM agenda_reminder_optout_events WHERE brand_id=? AND provider_message_id=?`
+    ).get(brand, providerMessageId) ?? undefined;
+  }
+
+  listOptoutEvents(brand: string, limit = 100): ReminderOptoutEvent[] {
+    const bounded = Math.min(Math.max(Math.round(limit), 1), 500);
+    return this.db.query<ReminderOptoutEvent, [string, number]>(
+      `SELECT id, channel, address, action, source, keyword,
+         provider_message_id AS providerMessageId, created_at_ms AS createdAtMs
+       FROM agenda_reminder_optout_events WHERE brand_id=?
+       ORDER BY created_at_ms ASC, rowid ASC LIMIT ?`
+    ).all(brand, bounded);
   }
 
   isSuppressed(brand: string, channel: ReminderChannel, normalizedAddress: string): boolean {
@@ -195,7 +316,8 @@ export class ReminderStore {
 
   listSuppressions(brand: string): ReminderSuppression[] {
     return this.db.query<ReminderSuppression, [string]>(
-      `SELECT channel, address, reason, created_at_ms AS createdAtMs
+      `SELECT channel, address, reason, source, created_at_ms AS createdAtMs,
+         COALESCE(updated_at_ms, created_at_ms) AS updatedAtMs
        FROM agenda_reminder_suppressions WHERE brand_id=? ORDER BY channel, address`
     ).all(brand);
   }

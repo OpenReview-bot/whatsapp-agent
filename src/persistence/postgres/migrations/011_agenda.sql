@@ -87,9 +87,25 @@ CREATE TABLE IF NOT EXISTS wa_agent.agenda_reminder_suppressions (
   channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
   address TEXT NOT NULL,
   reason TEXT,
+  source TEXT NOT NULL DEFAULT 'owner' CHECK (source IN ('owner', 'sms_webhook', 'email_unsubscribe')),
   created_at_ms BIGINT NOT NULL,
+  updated_at_ms BIGINT,
   PRIMARY KEY (brand_id, channel, address)
 );
+CREATE TABLE IF NOT EXISTS wa_agent.agenda_reminder_optout_events (
+  brand_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+  address TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('suppressed', 'unsuppressed', 'ignored')),
+  source TEXT NOT NULL CHECK (source IN ('owner', 'sms_webhook', 'email_unsubscribe')),
+  keyword TEXT,
+  provider_message_id TEXT,
+  created_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (brand_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wa_agenda_optout_provider_msg ON wa_agent.agenda_reminder_optout_events (brand_id, provider_message_id) WHERE provider_message_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_wa_agenda_optout_recent ON wa_agent.agenda_reminder_optout_events (brand_id, created_at_ms);
 CREATE TABLE IF NOT EXISTS wa_agent.agenda_reminder_deliveries (
   brand_id TEXT NOT NULL,
   id TEXT NOT NULL,

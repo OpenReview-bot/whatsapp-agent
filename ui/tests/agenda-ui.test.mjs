@@ -134,13 +134,18 @@ const renderReminders = (language, props) => renderToStaticMarkup(React.createEl
       },
       emailConfigured: true, smsConfigured: false,
       deliveryCounts: { sent: 2, suppressed: 1 }, suppressions: 1,
+      optout: { smsInboundConfigured: true, emailUnsubscribeConfigured: true, events: 2 },
     },
     deliveries: [{
       id: 'rem:a', reservationId: 'a', contactId: '201111222333@s.whatsapp.net', channel: 'sms',
       leadMinutes: 60, startMs: SLOT, address: '201111222333', state: 'unconfigured',
       attempts: 0, nextAttemptMs: null, lastError: 'sms_unconfigured',
     }],
-    suppressions: [{ channel: 'email', address: 'person@example.test', reason: 'unsubscribe', createdAtMs: SLOT }],
+    suppressions: [{ channel: 'email', address: 'person@example.test', reason: 'unsubscribe', source: 'email_unsubscribe', createdAtMs: SLOT, updatedAtMs: SLOT }],
+    optoutEvents: [
+      { id: 'opt:1', channel: 'sms', address: '201111222333', action: 'suppressed', source: 'sms_webhook', keyword: 'stop', providerMessageId: 'm-1', createdAtMs: SLOT },
+      { id: 'opt:2', channel: 'sms', address: '201111222333', action: 'unsuppressed', source: 'sms_webhook', keyword: 'start', providerMessageId: 'm-2', createdAtMs: SLOT },
+    ],
     onSaveChannels: () => {}, onSaveTransports: () => {}, onSuppress: () => {},
     onUnsuppress: () => {}, onTest: () => {},
     ...props,
@@ -153,9 +158,16 @@ await test('#461 reminder channels panel renders config, ledger states, and supp
   assert.match(en, /Channel unconfigured/);
   assert.match(en, /person@example\.test/);
   assert.match(en, /WA_REMINDER_SMTP_HOST/);
+  assert.match(en, /Opt-out ingestion/);
+  assert.match(en, /email unsubscribe/);
+  assert.match(en, /Suppressed/);
+  assert.match(en, /Re-enabled/);
+  assert.match(en, /inbound STOP/);
   const ar = renderReminders('ar', {});
   assert.match(ar, /تذكيرات البريد والرسائل النصية/);
   assert.match(ar, /القناة غير مهيأة/);
+  assert.match(ar, /استقبال الإلغاء/);
+  assert.match(ar, /أعيد التفعيل/);
   assert.deepEqual(reminderLeadsFromText('1440, 60; nope'), [1440, 60]);
   assert.deepEqual(reminderLeadsFromText(''), []);
 });

@@ -28,6 +28,9 @@ export interface AgendaReminderTransportsDto {
     userEnv: string | null; passEnv: string | null; fromEnv: string;
   } | null;
   smsWebhook: { urlEnv: string; secretEnv: string } | null;
+  optout: {
+    smsSecretEnv: string | null; emailSecretEnv: string | null; publicBaseUrlEnv: string | null;
+  } | null;
 }
 
 export interface AgendaReminderStatusDto {
@@ -36,6 +39,11 @@ export interface AgendaReminderStatusDto {
   smsConfigured: boolean;
   deliveryCounts: Record<string, number>;
   suppressions: number;
+  optout: {
+    smsInboundConfigured: boolean;
+    emailUnsubscribeConfigured: boolean;
+    events: number;
+  };
 }
 
 export type AgendaReminderDeliveryState =
@@ -56,10 +64,25 @@ export interface AgendaReminderDeliveryDto {
   lastError: string | null;
 }
 
+export type AgendaSuppressionSource = 'owner' | 'sms_webhook' | 'email_unsubscribe';
+
 export interface AgendaReminderSuppressionDto {
   channel: 'email' | 'sms';
   address: string;
   reason: string | null;
+  source: AgendaSuppressionSource;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface AgendaReminderOptoutEventDto {
+  id: string;
+  channel: 'email' | 'sms';
+  address: string;
+  action: 'suppressed' | 'unsuppressed' | 'ignored';
+  source: AgendaSuppressionSource;
+  keyword: string | null;
+  providerMessageId: string | null;
   createdAtMs: number;
 }
 
@@ -292,6 +315,9 @@ export const agendaApi = {
   reminderSuppressions: () =>
     agendaJson<{ suppressions: AgendaReminderSuppressionDto[] }>('/api/agenda/reminders/suppressions',
       (v): v is { suppressions: AgendaReminderSuppressionDto[] } => isRecordOf(v) && Array.isArray(v.suppressions)),
+  reminderOptoutEvents: () =>
+    agendaJson<{ events: AgendaReminderOptoutEventDto[] }>('/api/agenda/reminders/optout-events',
+      (v): v is { events: AgendaReminderOptoutEventDto[] } => isRecordOf(v) && Array.isArray(v.events)),
   suppressReminder: (channel: 'email' | 'sms', address: string, reason?: string) =>
     agendaJson<{ suppressed: boolean }>('/api/agenda/reminders/suppressions',
       (v): v is { suppressed: boolean } => isRecordOf(v) && v.suppressed === true,

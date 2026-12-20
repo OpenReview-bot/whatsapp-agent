@@ -76,6 +76,7 @@ test('agenda MCP surface exposes booking tools with read/write split', () => {
     'whatsapp_join_waitlist',
     'whatsapp_list_appointments',
     'whatsapp_list_reminder_deliveries',
+    'whatsapp_list_reminder_optouts',
     'whatsapp_manage_reminder_suppression',
     'whatsapp_reschedule_appointment',
     'whatsapp_set_reminder_channels',
@@ -118,6 +119,17 @@ test('reminder channel tools round-trip config, contacts, and suppressions', asy
     const deliveries = await call(client, 'whatsapp_list_reminder_deliveries', { limit: 10 });
     expect(deliveries.isError).toBe(false);
     expect(deliveries.json?.deliveries).toEqual([]);
+    // The owner suppression above is in the opt-out audit trail with its source.
+    const optouts = await call(client, 'whatsapp_list_reminder_optouts', { limit: 10 });
+    expect(optouts.isError).toBe(false);
+    const events = optouts.json?.events;
+    if (!Array.isArray(events)) throw new Error('expected events array');
+    expect(events).toHaveLength(1);
+    expect(isRecord(events[0]) && events[0].action).toBe('suppressed');
+    expect(isRecord(events[0]) && events[0].source).toBe('owner');
+    const suppressions = optouts.json?.suppressions;
+    if (!Array.isArray(suppressions)) throw new Error('expected suppressions array');
+    expect(isRecord(suppressions[0]) && suppressions[0].source).toBe('owner');
   } finally {
     await client.close();
   }

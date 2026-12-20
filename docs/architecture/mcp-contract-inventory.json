@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 154,
-      "toolListJsonBytes": 79448,
+      "count": 155,
+      "toolListJsonBytes": 80414,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -104,6 +104,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
+        "whatsapp_list_reminder_optouts",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
@@ -172,8 +173,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 76,
-      "toolListJsonBytes": 34644,
+      "count": 77,
+      "toolListJsonBytes": 35406,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -231,6 +232,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
+        "whatsapp_list_reminder_optouts",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
@@ -276,8 +278,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 155,
-      "toolListJsonBytes": 80252,
+      "count": 156,
+      "toolListJsonBytes": 81218,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -374,6 +376,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
+        "whatsapp_list_reminder_optouts",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
@@ -444,8 +447,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 155,
-      "toolListJsonBytes": 80252,
+      "count": 156,
+      "toolListJsonBytes": 81218,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -542,6 +545,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
+        "whatsapp_list_reminder_optouts",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
@@ -610,8 +614,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 154,
-      "toolListJsonBytes": 79448,
+      "count": 155,
+      "toolListJsonBytes": 80414,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -707,6 +711,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
+        "whatsapp_list_reminder_optouts",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
@@ -775,8 +780,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 154,
-      "toolListJsonBytes": 79448,
+      "count": 155,
+      "toolListJsonBytes": 80414,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -872,6 +877,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
+        "whatsapp_list_reminder_optouts",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
@@ -3884,7 +3890,7 @@
       },
       "schema": {
         "name": "whatsapp_get_reminder_channels",
-        "description": "Read the appointment reminder channel state: per-service email/SMS enablement and lead minutes (WhatsApp reminders are always on via the proactive path), transport readiness (SMTP/SMS webhook configured by env-var name only — values are never returned), delivery counts by honest state (sent, failed, dead, suppressed, unconfigured, no_address, missed), and the suppression count.",
+        "description": "Read the appointment reminder channel state: per-service email/SMS enablement and lead minutes (WhatsApp reminders are always on via the proactive path), transport readiness (SMTP/SMS webhook configured by env-var name only — values are never returned), inbound opt-out readiness (signed SMS STOP webhook and email unsubscribe link configured or not), delivery counts by honest state (sent, failed, dead, suppressed, unconfigured, no_address, missed), and the suppression count.",
         "inputSchema": {
           "type": "object",
           "properties": {}
@@ -5060,6 +5066,44 @@
             "limit": {
               "type": "number",
               "description": "Max deliveries to return (default 100, max 500)"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_list_reminder_optouts",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_list_reminder_optouts",
+        "description": "List the email/SMS reminder opt-out audit trail and current suppressions. Events record every accepted inbound opt-out (SMS STOP/START keywords ar/en via the signed webhook, email unsubscribe clicks and reversals) and owner suppression actions, with the normalized keyword that matched — never raw message text. Suppressions carry their source (owner, sms_webhook, email_unsubscribe) and take effect before the next transport attempt.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "number",
+              "description": "Max events to return (default 100, max 500)"
             }
           }
         },
@@ -7039,7 +7083,7 @@
             },
             "transports": {
               "type": "object",
-              "description": "Brand transports by env-var name: { smtp: { hostEnv, portEnv?, secure: tls|starttls|plain, userEnv?, passEnv?, fromEnv } | null, smsWebhook: { urlEnv, secretEnv } | null }"
+              "description": "Brand transports by env-var name: { smtp: { hostEnv, portEnv?, secure: tls|starttls|plain, userEnv?, passEnv?, fromEnv } | null, smsWebhook: { urlEnv, secretEnv } | null, optout?: { smsSecretEnv?, emailSecretEnv?, publicBaseUrlEnv? } | null } — optout names the inbound SMS webhook secret, the email unsubscribe signing secret, and the public base URL for unsubscribe links"
             }
           }
         },
@@ -8272,6 +8316,7 @@
       "whatsapp_list_meta_templates",
       "whatsapp_list_quick_replies",
       "whatsapp_list_reminder_deliveries",
+      "whatsapp_list_reminder_optouts",
       "whatsapp_list_sales_catalog",
       "whatsapp_list_sales_orders",
       "whatsapp_list_tags",
@@ -9714,6 +9759,48 @@
       },
       {
         "tool": "whatsapp_list_reminder_deliveries",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_optouts",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_optouts",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_optouts",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_optouts",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_optouts",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_reminder_optouts",
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "ownerAgenda"

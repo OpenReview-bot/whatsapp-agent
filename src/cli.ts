@@ -127,6 +127,8 @@ async function doctor(flags: string[]) {
         return {
           emailConfigured: status.emailConfigured,
           smsConfigured: status.smsConfigured,
+          smsInboundConfigured: status.optout.smsInboundConfigured,
+          emailUnsubscribeConfigured: status.optout.emailUnsubscribeConfigured,
           servicesEnabled: agenda.listSchedules().filter(s =>
             s.reminderChannels && (s.reminderChannels.email || s.reminderChannels.sms)).length,
         };
