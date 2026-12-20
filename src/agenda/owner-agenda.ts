@@ -9,7 +9,7 @@ import type { DealWriteInput } from '../sales/pipeline-store';
 import type { SalesDealState } from '../sales/types';
 import {
   CalendarBindings, defaultCalendarFactory, parseCalendarBinding,
-  type CalendarBinding, type CalendarFactory,
+  type CalendarBinding, type CalendarBindingHealth, type CalendarFactory,
 } from './calendar-binding';
 import { CalendarListingCache } from './calendar-listing-cache';
 import { isSyncStale } from './calendar-sync';
@@ -539,17 +539,42 @@ export class OwnerAgenda {
     }
   }
 
+  /** Per-binding credential health for the doctor and the Agenda UI; never carries token material. */
+  async bindingHealthAll(): Promise<CalendarBindingHealth[]> {
+    const results: CalendarBindingHealth[] = [];
+    for (const binding of this.bindings.list(this.brandId)) {
+      const client = this.calendarFactory(binding);
+      results.push(client.health
+        ? await client.health()
+        : {
+          providerId: binding.providerId, kind: binding.kind, mode: 'static',
+          state: 'transient_error', expiresAtMs: null, refreshRotated: false,
+          detail: 'Calendar client exposes no health probe',
+        });
+    }
+    return results;
+  }
+
   private async writeBackCreate(appointment: AgendaReservation): Promise<AgendaReservation> {
     const binding = this.bindings.get(this.brandId, appointment.providerId);
     if (!binding?.writeEnabled || appointment.status !== 'confirmed') return appointment;
     try {
-      const { externalId } = await this.calendarFactory(binding).writer
-        .createEvent(agendaEventInput(appointment), AbortSignal.timeout(CALENDAR_DEADLINE_MS));
+      const result = await this.calendarFactory(binding).writer.createEvent(
+        { ...agendaEventInput(appointment), requestMeeting: binding.meetingEnabled },
+        AbortSignal.timeout(CALENDAR_DEADLINE_MS));
       this.listingCaches.get(appointment.providerId)?.invalidate();
-      return this.reservations.setSync(this.brandId, appointment.id, 'synced', externalId, false) ?? appointment;
+      const synced = this.reservations.setSync(this.brandId, appointment.id, 'synced', result.externalId, false)
+        ?? appointment;
+      if (result.meetingState === 'none') return synced;
+      return this.reservations.setMeeting(this.brandId, appointment.id,
+        result.meetingState, result.meetingUrl) ?? synced;
     } catch {
-      return this.reservations.setSync(this.brandId, appointment.id, 'write_failed',
+      const failed = this.reservations.setSync(this.brandId, appointment.id, 'write_failed',
         appointment.externalEventId, true) ?? appointment;
+      // The tick retry re-attempts the meeting with the write; mark it owed.
+      return binding.meetingEnabled
+        ? this.reservations.setMeeting(this.brandId, appointment.id, 'failed', null) ?? failed
+        : failed;
     }
   }
 
@@ -558,11 +583,17 @@ export class OwnerAgenda {
     if (!binding?.writeEnabled || appointment.status !== 'confirmed') return appointment;
     if (!appointment.externalEventId) return this.writeBackCreate(appointment);
     try {
-      await this.calendarFactory(binding).writer.moveEvent(
-        appointment.externalEventId, agendaEventInput(appointment), AbortSignal.timeout(CALENDAR_DEADLINE_MS));
+      const result = await this.calendarFactory(binding).writer.moveEvent(
+        appointment.externalEventId,
+        { ...agendaEventInput(appointment), requestMeeting: binding.meetingEnabled },
+        AbortSignal.timeout(CALENDAR_DEADLINE_MS));
       this.listingCaches.get(appointment.providerId)?.invalidate();
-      return this.reservations.setSync(this.brandId, appointment.id, 'synced', appointment.externalEventId, false)
+      const synced = this.reservations.setSync(this.brandId, appointment.id, 'synced', result.externalId, false)
         ?? appointment;
+      // 'none' from a move means the existing conference survived the patch.
+      if (result.meetingState === 'none') return synced;
+      return this.reservations.setMeeting(this.brandId, appointment.id,
+        result.meetingState, result.meetingUrl) ?? synced;
     } catch {
       return this.reservations.setSync(this.brandId, appointment.id, 'move_failed',
         appointment.externalEventId, true) ?? appointment;
@@ -620,6 +651,7 @@ export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwne
     return agenda.removeCalendar(providerId) ? c.json({ removed: true }) : c.json({ error: 'No calendar binding' }, 404);
   });
   app.get('/api/agenda/status', (c) => c.json(agenda.status()));
+  app.get('/api/agenda/calendar/health', async (c) => c.json({ health: await agenda.bindingHealthAll() }));
   app.post('/api/agenda/slots', async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     if (!isRecord(body) || !keys(body, ['serviceId', 'providerId', 'fromMs', 'toMs']) ||

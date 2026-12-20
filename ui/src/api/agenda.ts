@@ -48,6 +48,8 @@ export interface AgendaAppointmentDto {
   externalEventId: string | null;
   syncAttempts: number;
   outcomeAtMs: number | null;
+  meetingState: 'none' | 'created' | 'unavailable' | 'failed';
+  meetingUrl: string | null;
 }
 
 export interface AgendaWaitlistEntryDto {
@@ -71,7 +73,21 @@ export interface AgendaBindingDto {
   calendarId: string;
   tokenEnv: string;
   writeEnabled: boolean;
+  meetingEnabled: boolean;
+  refreshTokenEnv: string | null;
+  clientIdEnv: string | null;
+  clientSecretEnv: string | null;
   updatedAtMs: number;
+}
+
+export interface AgendaBindingHealthDto {
+  providerId: string;
+  kind: 'google' | 'microsoft';
+  mode: 'static' | 'oauth_refresh';
+  state: 'ok' | 'missing' | 'revoked' | 'transient_error';
+  expiresAtMs: number | null;
+  refreshRotated: boolean;
+  detail: string;
 }
 
 export interface AgendaStatusDto {
@@ -142,7 +158,14 @@ export const agendaApi = {
   leaveWaitlist: (id: string) =>
     agendaJson<{ left: boolean }>(`/api/agenda/waitlist/${encodeURIComponent(id)}/leave`,
       (v): v is { left: boolean } => isRecordOf(v) && v.left === true, post({})),
-  saveBinding: (binding: { providerId: string; kind: 'google' | 'microsoft'; calendarId: string; tokenEnv: string; writeEnabled: boolean }) =>
+  calendarHealth: () =>
+    agendaJson<{ health: AgendaBindingHealthDto[] }>('/api/agenda/calendar/health',
+      (v): v is { health: AgendaBindingHealthDto[] } => isRecordOf(v) && Array.isArray(v.health)),
+  saveBinding: (binding: {
+    providerId: string; kind: 'google' | 'microsoft'; calendarId: string; tokenEnv: string;
+    writeEnabled: boolean; meetingEnabled: boolean;
+    refreshTokenEnv: string | null; clientIdEnv: string | null; clientSecretEnv: string | null;
+  }) =>
     agendaJson<{ saved: boolean }>('/api/agenda/calendar',
       (v): v is { saved: boolean } => isRecordOf(v) && v.saved === true,
       { method: 'PUT', body: JSON.stringify(binding) }),

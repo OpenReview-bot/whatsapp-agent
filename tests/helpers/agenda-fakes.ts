@@ -1,6 +1,6 @@
 import type { BusyInterval } from '../../src/agenda/slot-engine';
 import type { CalendarBusyResult, CalendarProvider } from '../../src/agenda/calendar-sync';
-import type { CalendarEventInput, CalendarWriter } from '../../src/agenda/calendar-write';
+import type { CalendarEventInput, CalendarWriteResult, CalendarWriter } from '../../src/agenda/calendar-write';
 import type { CalendarBinding, CalendarBindingClient } from '../../src/agenda/calendar-binding';
 
 /** Controllable in-memory calendar: reader + writer over one event map. */
@@ -28,7 +28,9 @@ export class FakeCalendar implements CalendarProvider, CalendarWriter {
     return { busy, syncedAtMs: this.staleRead ? this.now() - 120_000 : this.now() };
   }
 
-  async createEvent(input: CalendarEventInput): Promise<{ externalId: string }> {
+  meetingRefused = false;
+
+  async createEvent(input: CalendarEventInput): Promise<CalendarWriteResult> {
     this.creates++;
     if (this.failWrites > 0) {
       this.failWrites--;
@@ -37,16 +39,20 @@ export class FakeCalendar implements CalendarProvider, CalendarWriter {
     if (!this.events.has(input.eventId)) {
       this.events.set(input.eventId, { startMs: input.startMs, endMs: input.endMs, summary: input.summary });
     }
-    return { externalId: input.eventId };
+    if (!input.requestMeeting) return { externalId: input.eventId, meetingUrl: null, meetingState: 'none' };
+    return this.meetingRefused
+      ? { externalId: input.eventId, meetingUrl: null, meetingState: 'unavailable' }
+      : { externalId: input.eventId, meetingUrl: 'https://meet.google.com/fake-link', meetingState: 'created' };
   }
 
-  async moveEvent(externalId: string, input: CalendarEventInput): Promise<void> {
+  async moveEvent(externalId: string, input: CalendarEventInput): Promise<CalendarWriteResult> {
     if (this.failWrites > 0) {
       this.failWrites--;
       throw new Error('move failed');
     }
-    if (!this.events.has(externalId)) throw new Error('event missing');
+    if (!this.events.has(externalId)) return this.createEvent(input);
     this.events.set(externalId, { startMs: input.startMs, endMs: input.endMs, summary: input.summary });
+    return { externalId, meetingUrl: null, meetingState: 'none' };
   }
 
   async deleteEvent(externalId: string): Promise<void> {

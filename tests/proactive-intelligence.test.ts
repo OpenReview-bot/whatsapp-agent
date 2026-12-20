@@ -118,10 +118,12 @@ describe('Proactive Intelligence & Commitment Tracker', () => {
           bufferAfterMin: 0,
           holdExpiresAtMs: now + hour,
           status: 'confirmed',
-          syncState: 'none',
-          externalEventId: null,
+          syncState: 'synced',
+          externalEventId: 'ext-1',
           syncAttempts: 0,
           outcomeAtMs: null,
+          meetingState: 'created',
+          meetingUrl: 'https://meet.google.com/reminder-link',
         },
       ],
       orders: [
@@ -143,6 +145,9 @@ describe('Proactive Intelligence & Commitment Tracker', () => {
     });
 
     expect(candidates.map((c) => c.kind)).toEqual(['proposal_unanswered', 'reservation_upcoming']);
+    // #461: the reminder carries the Meet join link when one was created.
+    expect(candidates.find((c) => c.kind === 'reservation_upcoming')?.suggestedMessage)
+      .toContain('https://meet.google.com/reminder-link');
     expect(candidates.some((c) => c.chatId.endsWith('@g.us'))).toBe(false);
     expect(candidates.some((c) => c.chatId === '201099999999@s.whatsapp.net')).toBe(false);
   });

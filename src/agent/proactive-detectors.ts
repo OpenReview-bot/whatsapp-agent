@@ -217,9 +217,12 @@ export function detectProactiveOpportunities(input: DetectionInputs): Opportunit
       sourceRef: `res:${r.id}`,
       title: ar ? `تذكير بموعد قريب (خلال ${hoursAway} س)` : `Upcoming reservation reminder (${hoursAway}h)`,
       reason: `Confirmed reservation starts in ${hoursAway}h`,
-      suggestedMessage: ar
+      suggestedMessage: (ar
         ? `تذكير لطيف بموعدك المؤكد معنا خلال ${hoursAway} ساعة. لو حابب تأكد أو تعدل الموعد بلغنا.`
-        : `Friendly reminder about your confirmed appointment in ${hoursAway} hours. Let us know if you need any changes.`,
+        : `Friendly reminder about your confirmed appointment in ${hoursAway} hours. Let us know if you need any changes.`)
+        + (r.meetingState === 'created' && r.meetingUrl
+          ? (ar ? `\nرابط الاجتماع: ${r.meetingUrl}` : `\nJoin link: ${r.meetingUrl}`)
+          : ''),
       estimatedValue: 150,
       priorityScore: 92,
       dueAt: now,

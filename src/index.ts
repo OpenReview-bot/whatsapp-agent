@@ -1897,6 +1897,7 @@ export async function createFableWhatsAppAgent(options: {
       onAgendaEvent: (event) => sse.broadcast('agenda_updated', {
         type: event.type, appointmentId: event.appointment.id,
         status: event.appointment.status, startMs: event.appointment.startMs,
+        meetingState: event.appointment.meetingState, meetingUrl: event.appointment.meetingUrl,
       }),
     })
     : undefined;

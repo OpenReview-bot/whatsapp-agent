@@ -31,6 +31,32 @@ describe('doctor', () => {
     expect(out).not.toContain('Ready to start');
   });
 
+  it('reports calendar binding health: revoked fails, missing warns, ok passes (#461)', async () => {
+    const revoked = await runDoctor(base({
+      checkCalendarBindings: async () => [{
+        providerId: 'p1', kind: 'google', mode: 'oauth_refresh', state: 'revoked',
+        detail: 'Refresh grant revoked or expired; re-authorize the calendar binding',
+      }],
+    }));
+    expect(revoked.checks.find((c) => c.id === 'calendar-p1')?.level).toBe('fail');
+    expect(revoked.exitCode).toBe(1);
+    const missing = await runDoctor(base({
+      checkCalendarBindings: async () => [{
+        providerId: 'p1', kind: 'microsoft', mode: 'static', state: 'missing',
+        detail: 'Static token env var is empty or unset',
+      }],
+    }));
+    expect(missing.checks.find((c) => c.id === 'calendar-p1')?.level).toBe('warn');
+    const ok = await runDoctor(base({
+      checkCalendarBindings: async () => [{
+        providerId: 'p1', kind: 'google', mode: 'oauth_refresh', state: 'ok',
+        detail: 'Refresh exchange healthy',
+      }],
+    }));
+    expect(ok.checks.find((c) => c.id === 'calendar-p1')?.level).toBe('pass');
+    expect(ok.exitCode).toBe(0);
+  });
+
   it('accepts gcloud ADC when no key is set', async () => {
     const r = await runDoctor(base({ env: {}, gcloudAuthenticated: async () => true }));
     expect(r.exitCode).toBe(0);

@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS wa_agent.agenda_reservations (
   external_event_id TEXT,
   sync_attempts BIGINT NOT NULL DEFAULT 0 CHECK (sync_attempts >= 0),
   outcome_at_ms BIGINT,
+  meeting_state TEXT NOT NULL DEFAULT 'none' CHECK (meeting_state IN ('none', 'created', 'unavailable', 'failed')),
+  meeting_url TEXT,
   PRIMARY KEY (brand_id, id)
 );
 CREATE INDEX IF NOT EXISTS idx_wa_agenda_reserved_time ON wa_agent.agenda_reservations (brand_id, provider_id, blocked_start_ms) WHERE status IN ('held', 'confirmed');
@@ -39,6 +41,10 @@ CREATE TABLE IF NOT EXISTS wa_agent.agenda_calendar_bindings (
   calendar_id TEXT NOT NULL,
   token_env TEXT NOT NULL,
   write_enabled BIGINT NOT NULL DEFAULT 1 CHECK (write_enabled IN (0, 1)),
+  meeting_enabled BIGINT NOT NULL DEFAULT 0 CHECK (meeting_enabled IN (0, 1)),
+  refresh_token_env TEXT,
+  client_id_env TEXT,
+  client_secret_env TEXT,
   updated_at_ms BIGINT NOT NULL,
   PRIMARY KEY (brand_id, provider_id)
 );

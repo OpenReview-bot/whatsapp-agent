@@ -44,7 +44,7 @@ export const agendaTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_book_appointment',
-    description: 'Book an appointment for a known direct contact in one call: fresh calendar verification, time-boxed hold, confirmation, and idempotent calendar write-back. Fails when the slot is unavailable or calendar availability cannot be verified (the owner must confirm manually in that case). contactId must be a known direct WhatsApp chat id.',
+    description: 'Book an appointment for a known direct contact in one call: fresh calendar verification, time-boxed hold, confirmation, and idempotent calendar write-back. When the calendar binding has meetings enabled, the confirmed appointment carries a Meet/Teams join link (meetingUrl, meetingState created); meetingState unavailable means the provider refused conferencing but the booking stands. Fails when the slot is unavailable or calendar availability cannot be verified (the owner must confirm manually in that case). contactId must be a known direct WhatsApp chat id.',
     annotations: { destructiveHint: false, idempotentHint: false },
     inputSchema: {
       type: 'object',
@@ -159,7 +159,7 @@ export const agendaTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_list_appointments',
-    description: 'List appointments (held, confirmed, attended, no_show) overlapping a time range, with calendar sync state. Times are epoch milliseconds.',
+    description: 'List appointments (held, confirmed, attended, no_show) overlapping a time range, with calendar sync state and Meet/Teams meeting link state (meetingUrl when meetingState is created). Times are epoch milliseconds.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: {

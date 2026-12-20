@@ -20,6 +20,8 @@ export interface ReservationInput {
 
 export type ReservationStatus = 'held' | 'confirmed' | 'cancelled' | 'expired' | 'attended' | 'no_show';
 export type ReservationSyncState = 'none' | 'synced' | 'write_failed' | 'move_failed' | 'delete_failed';
+/** Meet/Teams link state (#461): 'unavailable' = provider refused conferencing, booking stands. */
+export type ReservationMeetingState = 'none' | 'created' | 'unavailable' | 'failed';
 
 export interface AgendaReservation extends ReservationInput {
   status: ReservationStatus;
@@ -28,13 +30,16 @@ export interface AgendaReservation extends ReservationInput {
   externalEventId: string | null;
   syncAttempts: number;
   outcomeAtMs: number | null;
+  meetingState: ReservationMeetingState;
+  meetingUrl: string | null;
 }
 
 const SELECT = `id, brand_id AS brandId, provider_id AS providerId,
   service_id AS serviceId, contact_id AS contactId, start_ms AS startMs, end_ms AS endMs,
   before_min AS bufferBeforeMin, after_min AS bufferAfterMin, expires_ms AS holdExpiresAtMs, status,
   sync_state AS syncState, external_event_id AS externalEventId,
-  sync_attempts AS syncAttempts, outcome_at_ms AS outcomeAtMs`;
+  sync_attempts AS syncAttempts, outcome_at_ms AS outcomeAtMs,
+  meeting_state AS meetingState, meeting_url AS meetingUrl`;
 
 function validTime(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE;
@@ -114,6 +119,13 @@ export class AgendaReservations {
         CREATE INDEX idx_agenda_sync_pending
           ON agenda_reservations(brand_id, sync_state)
           WHERE sync_state IN ('write_failed', 'move_failed', 'delete_failed');
+      `),
+    }, {
+      // #461 remainder: Meet/Teams join-link lifecycle on the reservation.
+      version: 3, name: 'meeting_links', up: () => db.exec(`
+        ALTER TABLE agenda_reservations ADD COLUMN meeting_state TEXT NOT NULL DEFAULT 'none'
+          CHECK(meeting_state IN ('none', 'created', 'unavailable', 'failed'));
+        ALTER TABLE agenda_reservations ADD COLUMN meeting_url TEXT;
       `),
     }]);
   }
@@ -197,9 +209,12 @@ export class AgendaReservations {
     return this.atomic(() => {
       this.expire(brand, now);
       const changed = this.db.run(`
-        UPDATE agenda_reservations SET status=? WHERE brand_id=? AND id=? AND start_ms>?
+        UPDATE agenda_reservations SET status=?,
+          meeting_url=CASE WHEN ?='cancelled' THEN NULL ELSE meeting_url END,
+          meeting_state=CASE WHEN ?='cancelled' THEN 'none' ELSE meeting_state END
+        WHERE brand_id=? AND id=? AND start_ms>?
           AND (status='held' OR (?='cancelled' AND status='confirmed'))
-      `, [status, brand, id, now, status]);
+      `, [status, status, status, brand, id, now, status]);
       return changed.changes === 1 ? this.get(brand, id) : undefined;
     });
   }
@@ -282,6 +297,17 @@ export class AgendaReservations {
         sync_attempts=sync_attempts+?
       WHERE brand_id=? AND id=?
     `, [syncState, externalEventId, countAttempt ? 1 : 0, brand, id]);
+    return changed.changes === 1 ? this.get(brand, id) : undefined;
+  }
+
+  /** Record the Meet/Teams outcome; a URL is stored only with state 'created'. */
+  setMeeting(brand: string, id: string, meetingState: ReservationMeetingState,
+    meetingUrl: string | null): AgendaReservation | undefined {
+    const url = meetingState === 'created' ? meetingUrl : null;
+    if (meetingState === 'created' && !url) return undefined;
+    const changed = this.db.run(`
+      UPDATE agenda_reservations SET meeting_state=?, meeting_url=? WHERE brand_id=? AND id=?
+    `, [meetingState, url, brand, id]);
     return changed.changes === 1 ? this.get(brand, id) : undefined;
   }
 

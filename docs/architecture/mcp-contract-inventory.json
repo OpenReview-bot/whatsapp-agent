@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 150,
-      "toolListJsonBytes": 75430,
+      "toolListJsonBytes": 75736,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -169,7 +169,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 74,
-      "toolListJsonBytes": 33244,
+      "toolListJsonBytes": 33320,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -271,7 +271,7 @@
         "funnelEngine"
       ],
       "count": 151,
-      "toolListJsonBytes": 76234,
+      "toolListJsonBytes": 76540,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -435,7 +435,7 @@
         "funnelEngine"
       ],
       "count": 151,
-      "toolListJsonBytes": 76234,
+      "toolListJsonBytes": 76540,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -597,7 +597,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 150,
-      "toolListJsonBytes": 75430,
+      "toolListJsonBytes": 75736,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -758,7 +758,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 150,
-      "toolListJsonBytes": 75430,
+      "toolListJsonBytes": 75736,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1247,7 +1247,7 @@
       },
       "schema": {
         "name": "whatsapp_book_appointment",
-        "description": "Book an appointment for a known direct contact in one call: fresh calendar verification, time-boxed hold, confirmation, and idempotent calendar write-back. Fails when the slot is unavailable or calendar availability cannot be verified (the owner must confirm manually in that case). contactId must be a known direct WhatsApp chat id.",
+        "description": "Book an appointment for a known direct contact in one call: fresh calendar verification, time-boxed hold, confirmation, and idempotent calendar write-back. When the calendar binding has meetings enabled, the confirmed appointment carries a Meet/Teams join link (meetingUrl, meetingState created); meetingState unavailable means the provider refused conferencing but the booking stands. Fails when the slot is unavailable or calendar availability cannot be verified (the owner must confirm manually in that case). contactId must be a known direct WhatsApp chat id.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -4411,7 +4411,7 @@
       },
       "schema": {
         "name": "whatsapp_list_appointments",
-        "description": "List appointments (held, confirmed, attended, no_show) overlapping a time range, with calendar sync state. Times are epoch milliseconds.",
+        "description": "List appointments (held, confirmed, attended, no_show) overlapping a time range, with calendar sync state and Meet/Teams meeting link state (meetingUrl when meetingState is created). Times are epoch milliseconds.",
         "inputSchema": {
           "type": "object",
           "properties": {

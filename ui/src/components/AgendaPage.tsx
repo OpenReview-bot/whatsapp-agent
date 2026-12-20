@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarClock, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3,
-  RefreshCw, UserX, X,
+  RefreshCw, UserX, Video, X,
 } from 'lucide-react';
 import {
-  agendaApi, type AgendaAppointmentDto, type AgendaBindingDto,
+  agendaApi, type AgendaAppointmentDto, type AgendaBindingDto, type AgendaBindingHealthDto,
   type AgendaScheduleDto, type AgendaSlotDto, type AgendaStatusDto,
   type AgendaWaitlistEntryDto,
 } from '../api/agenda';
@@ -125,7 +125,15 @@ export function AgendaWeekGrid(props: AgendaWeekGridProps) {
                   {statusLabel(appointment)} · {appointment.contactId.replace('@s.whatsapp.net', '')}
                   {appointment.syncState !== 'none' && appointment.syncState !== 'synced' &&
                     ` · ${tr('مزامنة معلّقة', 'sync pending')}`}
+                  {appointment.meetingState === 'unavailable' &&
+                    ` · ${tr('رابط الاجتماع غير متاح', 'meeting link unavailable')}`}
                 </span>
+                {appointment.meetingState === 'created' && appointment.meetingUrl && (
+                  <a className="wa-agenda-meeting-link" href={appointment.meetingUrl}
+                    target="_blank" rel="noopener noreferrer">
+                    <Video size={12} /> {tr('انضم للاجتماع', 'Join meeting')}
+                  </a>
+                )}
                 <span className="wa-agenda-chip-actions">
                   {appointment.status === 'confirmed' && appointment.startMs <= Date.now() && (
                     <>
@@ -191,7 +199,11 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
   const [contactId, setContactId] = useState(initialContactId);
   const [consent, setConsent] = useState(false);
   const [urgency, setUrgency] = useState(0);
-  const [bindingForm, setBindingForm] = useState({ kind: 'google' as 'google' | 'microsoft', calendarId: '', tokenEnv: '', writeEnabled: true });
+  const [bindingForm, setBindingForm] = useState({
+    kind: 'google' as 'google' | 'microsoft', calendarId: '', tokenEnv: '', writeEnabled: true,
+    meetingEnabled: false, refreshTokenEnv: '', clientIdEnv: '', clientSecretEnv: '',
+  });
+  const [bindingHealth, setBindingHealth] = useState<AgendaBindingHealthDto[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
@@ -256,6 +268,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
     try {
       await loadWeek(schedule, weekStartKey);
       setStatus(await agendaApi.status());
+      setBindingHealth((await agendaApi.calendarHealth()).health);
     } catch (err) {
       setError(describeError(err));
     }
@@ -421,8 +434,17 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                 <p className="wa-agent-hint">
                   {binding.kind} · {binding.calendarId || tr('التقويم الافتراضي', 'default calendar')} ·{' '}
                   {tr('متغير الرمز', 'token variable')} <code dir="ltr">{binding.tokenEnv}</code>
+                  {binding.meetingEnabled && ` · ${tr('روابط اجتماع مفعّلة', 'meeting links on')}`}
+                  {binding.refreshTokenEnv && ` · ${tr('تجديد OAuth مفعّل', 'OAuth refresh on')}`}
                   {status && status.counts.syncPending > 0 &&
                     ` · ${status.counts.syncPending} ${tr('مزامنة معلّقة', 'sync writes pending')}`}
+                  {(() => {
+                    const health = bindingHealth.find(h => h.providerId === binding.providerId);
+                    if (!health) return null;
+                    return health.state === 'ok'
+                      ? ` · ${tr('بيانات الاعتماد سليمة', 'credentials healthy')}`
+                      : ` · ${tr('مشكلة في بيانات الاعتماد', 'credential problem')}: ${health.detail}`;
+                  })()}
                 </p>
               ) : (
                 <p className="wa-agent-hint">
@@ -434,8 +456,20 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                 className="wa-agenda-form"
                 onSubmit={event => {
                   event.preventDefault();
-                  void agendaApi.saveBinding({ providerId: schedule.providerId, ...bindingForm })
-                    .then(() => refresh()).catch(err => setError(describeError(err)));
+                  const oauth = bindingForm.refreshTokenEnv.trim() || bindingForm.clientIdEnv.trim() ||
+                    bindingForm.clientSecretEnv.trim()
+                    ? {
+                      refreshTokenEnv: bindingForm.refreshTokenEnv.trim() || null,
+                      clientIdEnv: bindingForm.clientIdEnv.trim() || null,
+                      clientSecretEnv: bindingForm.clientSecretEnv.trim() || null,
+                    }
+                    : { refreshTokenEnv: null, clientIdEnv: null, clientSecretEnv: null };
+                  void agendaApi.saveBinding({
+                    providerId: schedule.providerId,
+                    kind: bindingForm.kind, calendarId: bindingForm.calendarId,
+                    tokenEnv: bindingForm.tokenEnv, writeEnabled: bindingForm.writeEnabled,
+                    meetingEnabled: bindingForm.meetingEnabled, ...oauth,
+                  }).then(() => refresh()).catch(err => setError(describeError(err)));
                 }}
               >
                 <label>
@@ -460,6 +494,26 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                   <input type="checkbox" checked={bindingForm.writeEnabled}
                     onChange={event => setBindingForm({ ...bindingForm, writeEnabled: event.target.checked })} />
                   {tr('كتابة الحجوزات المؤكدة في التقويم', 'Write confirmed bookings to the calendar')}
+                </label>
+                <label className="wa-agenda-check">
+                  <input type="checkbox" checked={bindingForm.meetingEnabled}
+                    onChange={event => setBindingForm({ ...bindingForm, meetingEnabled: event.target.checked })} />
+                  {tr('إنشاء رابط Meet/Teams للحجوزات المؤكدة', 'Create a Meet/Teams link for confirmed bookings')}
+                </label>
+                <label>
+                  {tr('اسم متغير رمز التجديد (OAuth، اختياري)', 'Refresh-token env-var name (OAuth, optional)')}
+                  <input value={bindingForm.refreshTokenEnv} dir="ltr" placeholder="WA_CALENDAR_REFRESH"
+                    onChange={event => setBindingForm({ ...bindingForm, refreshTokenEnv: event.target.value })} />
+                </label>
+                <label>
+                  {tr('اسم متغير معرّف العميل (OAuth)', 'Client-id env-var name (OAuth)')}
+                  <input value={bindingForm.clientIdEnv} dir="ltr" placeholder="WA_CALENDAR_CLIENT_ID"
+                    onChange={event => setBindingForm({ ...bindingForm, clientIdEnv: event.target.value })} />
+                </label>
+                <label>
+                  {tr('اسم متغير سر العميل (OAuth)', 'Client-secret env-var name (OAuth)')}
+                  <input value={bindingForm.clientSecretEnv} dir="ltr" placeholder="WA_CALENDAR_CLIENT_SECRET"
+                    onChange={event => setBindingForm({ ...bindingForm, clientSecretEnv: event.target.value })} />
                 </label>
                 <span className="wa-agenda-form-actions">
                   <button type="submit" className="wa-primary-button">{tr('حفظ الربط', 'Save binding')}</button>

@@ -27,6 +27,7 @@ const baseProps = {
     contactId: '201234567890@s.whatsapp.net', startMs: SLOT + 120 * 60_000,
     endMs: SLOT + 150 * 60_000, status: 'confirmed', syncState: 'synced',
     externalEventId: 'wa123', syncAttempts: 0, outcomeAtMs: null,
+    meetingState: 'created', meetingUrl: 'https://meet.google.com/ui-link',
   }],
   slotsStatus: 'ok',
   calendarState: 'verified',
@@ -40,6 +41,10 @@ await test('#461 agenda week grid renders slots and draggable appointment chips'
   assert.match(html, /draggable="true"/);
   assert.match(html, /201234567890/);
   assert.match(html, /verified against the external calendar/);
+  // #461 remainder: the chip carries the Meet join link.
+  assert.match(html, /wa-agenda-meeting-link/);
+  assert.match(html, /https:\/\/meet\.google\.com\/ui-link/);
+  assert.match(html, /Join meeting/);
 });
 
 await test('#461 agenda grid fails closed visibly when the calendar is stale', () => {

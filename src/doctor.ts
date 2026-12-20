@@ -38,6 +38,10 @@ export interface DoctorProbes {
   verifyModelKey?: () => Promise<boolean>;
   /** Optional external MCP client health check (returns empty array when unconfigured). */
   checkExternalMcp?: () => Promise<Array<{ name: string; status: string; toolCount: number; lastError?: string }>>;
+  /** #461: per-binding calendar credential health (static env presence or OAuth refresh exchange); never carries token material. */
+  checkCalendarBindings?: () => Promise<Array<{
+    providerId: string; kind: string; mode: string; state: string; detail: string;
+  }>>;
   /** #452: local database and per-table sizes for the retention size warning. */
   storageSize?: () => StorageSizeProbe;
   /** #413: reads Meta phone quality + messaging tier; only consulted in meta-cloud mode with complete variables. */
@@ -427,6 +431,23 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         }
       } catch (err) {
         add({ id: 'mcp-external', section: 'live', level: 'warn', label: 'External MCP check failed', detail: printable(err instanceof Error ? err.message : String(err)) });
+      }
+    }
+
+    if (probes.checkCalendarBindings) {
+      try {
+        for (const binding of await probes.checkCalendarBindings()) {
+          const id = `calendar-${binding.providerId}`;
+          if (binding.state === 'ok') {
+            add({ id, section: 'live', level: 'pass', label: `Calendar binding '${binding.providerId}' (${binding.kind}, ${binding.mode}) healthy` });
+          } else if (binding.state === 'revoked') {
+            add({ id, section: 'live', level: 'fail', label: `Calendar binding '${binding.providerId}' OAuth grant revoked — bookings fail closed`, detail: printable(binding.detail) });
+          } else {
+            add({ id, section: 'live', level: 'warn', label: `Calendar binding '${binding.providerId}' credential ${binding.state} — bookings fail closed until fixed`, detail: printable(binding.detail) });
+          }
+        }
+      } catch (err) {
+        add({ id: 'calendar-bindings', section: 'live', level: 'warn', label: 'Calendar binding check failed', detail: printable(err instanceof Error ? err.message : String(err)) });
       }
     }
   }

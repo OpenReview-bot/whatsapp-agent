@@ -105,6 +105,17 @@ async function doctor(flags: string[]) {
     }).fetchPhoneHealth(),
     // #494: prove the configured egress proxy can tunnel to WhatsApp.
     egressProxyProbe: (config) => probeEgressProxy(config),
+    // #461: calendar binding credential health (OAuth refresh exchange or static env presence).
+    checkCalendarBindings: async () => {
+      const brandId = process.env.AGENT_AUTOPILOT_BRAND_ID?.trim();
+      if (!brandId || process.env.WA_OWNER_AGENDA_ENABLED !== '1') return [];
+      const store = new MemoryStore({ dataDir, brandId });
+      try {
+        return await store.createOwnerAgenda(brandId, () => false).bindingHealthAll();
+      } finally {
+        store.close();
+      }
+    },
     metaTemplateHealth: () => {
       const store = new MemoryStore({ dataDir });
       try {
