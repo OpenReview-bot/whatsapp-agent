@@ -20,7 +20,7 @@ import { TeamConsensusEngine } from './agent/team-coordinator/executive/team-con
 import { RadarAlertEngine } from './sales/radar-alerts';
 import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
 import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
-import { ProactiveIntelligenceStore } from './agent/proactive-intelligence-store';
+import { ProactiveIntelligenceStore, deterministicOpportunityId } from './agent/proactive-intelligence-store';
 import { createDefaultProactiveEligibility } from './agent/proactive-detectors';
 import { ProactiveCoordinator } from './agent/proactive-coordinator';
 import { BroadcastComposer } from './agent/broadcast-composer';
@@ -1897,6 +1897,66 @@ export async function createFableWhatsAppAgent(options: {
       // #461 reminder channels: global engagement opt-out suppresses
       // email/SMS too; copy locale follows the chat's Arabic signal.
       isContactOptedOut: (jid) => capabilities.followups.isOptedOut(brandId, jid),
+      // #461 ledger unification: WhatsApp reminders send through the
+      // SendLedger under the agenda delivery id as source identity.
+      whatsappReminder: {
+        submit: async ({ deliveryId, chatId, text, revision, expiresAtMs }) => {
+          const result = await sendIntents.sendSystemText({
+            sourceKind: 'autopilot', sourceId: deliveryId, sourceRevision: revision,
+            actionKind: 'text', chatId, text,
+            policyRevision: moderatorAgent.getPolicy().version, expiresAt: expiresAtMs,
+          });
+          return {
+            intentId: result.intent.id, state: result.intent.state,
+            nativeMessageId: result.intent.nativeMessageId ?? null,
+          };
+        },
+        lookupBySource: ({ deliveryId, revision }) => {
+          const saved = memoryStore.getSendLedger().getBySource({
+            sourceKind: 'autopilot', sourceId: deliveryId, sourceRevision: revision, actionKind: 'text',
+          });
+          return saved ? {
+            intentId: saved.id, state: saved.state, nativeMessageId: saved.nativeMessageId ?? null,
+          } : undefined;
+        },
+        lookupById: (intentId) => {
+          const saved = memoryStore.getSendLedger().getIntent(intentId);
+          return saved ? {
+            intentId: saved.id, state: saved.state, nativeMessageId: saved.nativeMessageId ?? null,
+          } : undefined;
+        },
+      },
+      // Backfill: what the pre-unification proactive path already did
+      // with this reservation's reminder (opportunity → follow-up/draft).
+      legacyWhatsAppReminder: (reservationId, contactId) => {
+        const opportunity = proactiveIntelligenceStore.getOpportunity(
+          deterministicOpportunityId('reservation_upcoming', learningBrandId, contactId, `res:${reservationId}`));
+        if (!opportunity) return { state: 'none' as const };
+        if (opportunity.state === 'sent') {
+          const trigger = capabilities.followups.getByWorkflow(learningBrandId, opportunity.id);
+          const intent = trigger ? memoryStore.getSendLedger().getBySource({
+            sourceKind: 'autopilot', sourceId: `a08:${trigger.triggerId}`,
+            sourceRevision: 1, actionKind: 'template',
+          }) : undefined;
+          return { state: 'sent' as const, intentId: intent?.id ?? null };
+        }
+        if (opportunity.state === 'drafted') {
+          const draftId = `draft_proactive_${opportunity.id}`;
+          const outcome = memoryStore.getDraftOutcome(draftId);
+          if (outcome === 'sent') {
+            const intent = memoryStore.getSendLedger().getBySource({
+              sourceKind: 'draft', sourceId: draftId, sourceRevision: 1, actionKind: 'text',
+            }) ?? memoryStore.getSendLedger().getBySource({
+              sourceKind: 'draft', sourceId: draftId, sourceRevision: 1, actionKind: 'voice',
+            });
+            return { state: 'sent' as const, intentId: intent?.id ?? null };
+          }
+          return outcome === 'waiting'
+            ? { state: 'draft_pending' as const }
+            : { state: 'none' as const };
+        }
+        return { state: 'none' as const };
+      },
       contactLocale: (jid) => {
         const chat = memoryStore.getChat(jid);
         return /\p{Script=Arabic}/u.test(`${chat?.name ?? ''} ${chat?.lastMessage ?? ''}`) ? 'ar' : 'en';
@@ -1929,6 +1989,9 @@ export async function createFableWhatsAppAgent(options: {
     ordersStore: capabilities.salesOrders,
     agendaReservations: ownerAgenda,
     followups: capabilities.followups,
+    // #461 unification: with the agenda live, its ledger owns WhatsApp
+    // reservation reminders; the proactive sweep stands down for them.
+    agendaOwnsWhatsAppReminders: ownerAgenda !== undefined,
     worldModel: jepaWorldModel,
     publishSse: (event, data) => sse.broadcast(event, data),
   });

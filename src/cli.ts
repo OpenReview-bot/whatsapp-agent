@@ -127,10 +127,13 @@ async function doctor(flags: string[]) {
         return {
           emailConfigured: status.emailConfigured,
           smsConfigured: status.smsConfigured,
+          // WhatsApp reminders ride the main WhatsApp transport (checked
+          // separately); readiness here is channel enablement.
+          whatsappConfigured: agenda.listSchedules().some(s => s.reminderChannels?.whatsapp ?? true),
           smsInboundConfigured: status.optout.smsInboundConfigured,
           emailUnsubscribeConfigured: status.optout.emailUnsubscribeConfigured,
           servicesEnabled: agenda.listSchedules().filter(s =>
-            s.reminderChannels && (s.reminderChannels.email || s.reminderChannels.sms)).length,
+            (s.reminderChannels?.whatsapp ?? true) || s.reminderChannels?.email || s.reminderChannels?.sms).length,
         };
       } finally {
         store.close();

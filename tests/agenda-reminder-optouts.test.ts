@@ -30,7 +30,7 @@ const baseSchedule = {
     6: [{ start: '08:00', end: '20:00' }] }, exceptions: [],
   slotStepMin: 30, bufferBeforeMin: 0, bufferAfterMin: 10, minLeadMin: 0, horizonDays: 7,
 };
-const channels = { leadMinutes: [60, 1440], email: true, sms: true };
+const channels = { leadMinutes: [60, 1440], email: true, sms: true, whatsapp: false };
 const transports = {
   smtp: { hostEnv: 'WA_REM_SMTP_HOST', portEnv: 'WA_REM_SMTP_PORT', secure: 'starttls',
     userEnv: 'WA_REM_SMTP_USER', passEnv: 'WA_REM_SMTP_PASS', fromEnv: 'WA_REM_SMTP_FROM' },

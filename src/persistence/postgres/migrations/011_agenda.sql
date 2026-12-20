@@ -111,17 +111,21 @@ CREATE TABLE IF NOT EXISTS wa_agent.agenda_reminder_deliveries (
   id TEXT NOT NULL,
   reservation_id TEXT NOT NULL,
   contact_id TEXT NOT NULL,
-  channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+  channel TEXT NOT NULL CHECK (channel IN ('email', 'sms', 'whatsapp')),
   lead_min BIGINT NOT NULL CHECK (lead_min BETWEEN 5 AND 10080),
   start_ms BIGINT NOT NULL,
   address TEXT,
   state TEXT NOT NULL CHECK (state IN
-    ('pending', 'sent', 'failed', 'dead', 'suppressed', 'unconfigured', 'no_address', 'skipped_cancelled', 'missed')),
+    ('pending', 'sent', 'failed', 'dead', 'suppressed', 'unconfigured', 'no_address', 'skipped_cancelled', 'missed', 'uncertain', 'held')),
   attempts BIGINT NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   next_attempt_ms BIGINT,
   last_error TEXT,
+  -- #461 ledger unification: WhatsApp rows link to their SendLedger intent.
+  send_intent_id TEXT,
+  send_revision BIGINT CHECK (send_revision IS NULL OR send_revision >= 1),
   created_at_ms BIGINT NOT NULL,
   updated_at_ms BIGINT NOT NULL,
   PRIMARY KEY (brand_id, id)
 );
 CREATE INDEX IF NOT EXISTS idx_wa_agenda_reminder_due ON wa_agent.agenda_reminder_deliveries (brand_id, state, next_attempt_ms) WHERE state IN ('pending', 'failed');
+CREATE INDEX IF NOT EXISTS idx_wa_agenda_reminder_send_intent ON wa_agent.agenda_reminder_deliveries (brand_id, send_intent_id) WHERE send_intent_id IS NOT NULL;

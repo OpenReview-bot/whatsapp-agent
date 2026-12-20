@@ -20,7 +20,7 @@ const baseSchedule = {
     6: [{ start: '08:00', end: '20:00' }] }, exceptions: [],
   slotStepMin: 30, bufferBeforeMin: 0, bufferAfterMin: 10, minLeadMin: 0, horizonDays: 7,
 };
-const channels = { leadMinutes: [60, 1440], email: true, sms: true };
+const channels = { leadMinutes: [60, 1440], email: true, sms: true, whatsapp: false };
 const transports = {
   smtp: { hostEnv: 'WA_REM_SMTP_HOST', portEnv: 'WA_REM_SMTP_PORT', secure: 'starttls',
     userEnv: 'WA_REM_SMTP_USER', passEnv: 'WA_REM_SMTP_PASS', fromEnv: 'WA_REM_SMTP_FROM' },
@@ -38,7 +38,7 @@ const env = {
 test('reminder channel config: absent is WhatsApp-only, valid parses, bad shapes refuse whole', () => {
   expect(parseReminderChannels(undefined)).toEqual({ ok: true, value: null });
   expect(parseReminderChannels(null)).toEqual({ ok: true, value: null });
-  expect(parseReminderChannels(channels)).toEqual({ ok: true, value: { leadMinutes: [1440, 60], email: true, sms: true } });
+  expect(parseReminderChannels(channels)).toEqual({ ok: true, value: { leadMinutes: [1440, 60], email: true, sms: true, whatsapp: false } });
   expect(parseReminderChannels({ leadMinutes: [60], email: false, sms: false }).ok).toBe(true);
   expect(parseReminderChannels({ leadMinutes: [], email: true, sms: false }).ok).toBe(false); // channel on, no lead
   expect(parseReminderChannels({ leadMinutes: [60, 60], email: true, sms: false }).ok).toBe(false); // duplicate lead
@@ -46,7 +46,7 @@ test('reminder channel config: absent is WhatsApp-only, valid parses, bad shapes
   expect(parseReminderChannels({ leadMinutes: [10081], email: true, sms: false }).ok).toBe(false); // lead too large
   expect(parseReminderChannels({ leadMinutes: [60, 120, 180, 240], email: true, sms: false }).ok).toBe(false); // >3 leads
   expect(parseReminderChannels({ leadMinutes: [60], email: 'yes', sms: false }).ok).toBe(false);
-  expect(parseReminderChannels({ leadMinutes: [60], email: true, sms: false, whatsapp: true }).ok).toBe(false); // unknown key
+  expect(parseReminderChannels({ leadMinutes: [60], email: true, sms: false, telegram: true }).ok).toBe(false); // unknown key
   expect(parseReminderChannels({ leadMinutes: [60.5], email: true, sms: false }).ok).toBe(false);
 });
 
@@ -345,7 +345,7 @@ test('reschedule settles stale pending deliveries and creates fresh ones for the
   expect(h.smsCalls).toHaveLength(2);
 });
 
-test('whatsapp-only services (no reminderChannels) create no deliveries', async () => {
+test('whatsapp-only services (no reminderChannels) schedule the default WhatsApp reminder', async () => {
   const db = new Database(':memory:');
   const agenda = new OwnerAgenda(db, 'owner-brand', id => id === known, () => now, { env });
   expect(agenda.configure(baseSchedule)).toBe(true);
@@ -354,7 +354,12 @@ test('whatsapp-only services (no reminderChannels) create no deliveries', async 
   });
   await agenda.confirmVerified(held.appointment?.id ?? '');
   await agenda.tick(now + 25 * 60 * mins);
-  expect(agenda.listReminderDeliveries()).toEqual([]);
+  // Unified ledger: the default 1440m WhatsApp row exists and settles
+  // honestly (no SendLedger port wired in this harness).
+  const deliveries = agenda.listReminderDeliveries();
+  expect(deliveries.map(d => [d.channel, d.leadMinutes, d.state])).toEqual([
+    ['whatsapp', 1440, 'unconfigured'],
+  ]);
 });
 
 // --- REST surface ---------------------------------------------------------------

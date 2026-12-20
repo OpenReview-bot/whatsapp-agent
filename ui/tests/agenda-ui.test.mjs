@@ -126,20 +126,26 @@ await test('#461 person filter fields explain the fail-closed rule in both local
 const renderReminders = (language, props) => renderToStaticMarkup(React.createElement(
   LocaleProvider, { initial: language },
   React.createElement(ReminderChannelsPanel, {
-    channels: { leadMinutes: [1440, 60], email: true, sms: true },
+    channels: { leadMinutes: [1440, 60], email: true, sms: true, whatsapp: true },
     status: {
       transports: {
         smtp: { hostEnv: 'WA_REMINDER_SMTP_HOST', portEnv: null, secure: 'starttls', userEnv: null, passEnv: null, fromEnv: 'WA_REMINDER_SMTP_FROM' },
         smsWebhook: null,
       },
-      emailConfigured: true, smsConfigured: false,
-      deliveryCounts: { sent: 2, suppressed: 1 }, suppressions: 1,
+      whatsappConfigured: true, emailConfigured: true, smsConfigured: false,
+      deliveryCounts: { sent: 2, suppressed: 1, uncertain: 1 }, suppressions: 1,
       optout: { smsInboundConfigured: true, emailUnsubscribeConfigured: true, events: 2 },
     },
     deliveries: [{
       id: 'rem:a', reservationId: 'a', contactId: '201111222333@s.whatsapp.net', channel: 'sms',
       leadMinutes: 60, startMs: SLOT, address: '201111222333', state: 'unconfigured',
       attempts: 0, nextAttemptMs: null, lastError: 'sms_unconfigured',
+    }, {
+      id: 'rem:b', reservationId: 'a', contactId: '201111222333@s.whatsapp.net', channel: 'whatsapp',
+      leadMinutes: 1440, startMs: SLOT, address: null, state: 'uncertain',
+      attempts: 1, nextAttemptMs: null, lastError: 'send_uncertain',
+      sendIntentId: 'intent-1', sendRevision: 1, sendState: 'uncertain',
+      nativeMessageId: null, unifiedState: 'uncertain',
     }],
     suppressions: [{ channel: 'email', address: 'person@example.test', reason: 'unsubscribe', source: 'email_unsubscribe', createdAtMs: SLOT, updatedAtMs: SLOT }],
     optoutEvents: [
@@ -153,8 +159,10 @@ const renderReminders = (language, props) => renderToStaticMarkup(React.createEl
 
 await test('#461 reminder channels panel renders config, ledger states, and suppressions in both locales', () => {
   const en = renderReminders('en', {});
-  assert.match(en, /Email &amp; SMS reminders/);
-  assert.match(en, /WhatsApp reminder always runs/);
+  assert.match(en, /Appointment reminders/);
+  assert.match(en, /WhatsApp reminders/);
+  assert.match(en, /WhatsApp: on/);
+  assert.match(en, /Uncertain — may have arrived/);
   assert.match(en, /Channel unconfigured/);
   assert.match(en, /person@example\.test/);
   assert.match(en, /WA_REMINDER_SMTP_HOST/);
@@ -164,7 +172,8 @@ await test('#461 reminder channels panel renders config, ledger states, and supp
   assert.match(en, /Re-enabled/);
   assert.match(en, /inbound STOP/);
   const ar = renderReminders('ar', {});
-  assert.match(ar, /تذكيرات البريد والرسائل النصية/);
+  assert.match(ar, /تذكيرات المواعيد/);
+  assert.match(ar, /تذكير واتساب/);
   assert.match(ar, /القناة غير مهيأة/);
   assert.match(ar, /استقبال الإلغاء/);
   assert.match(ar, /أعيد التفعيل/);

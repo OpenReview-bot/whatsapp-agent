@@ -19,13 +19,20 @@ const MAX_LEAD_MIN = 10_080; // 7 days
 const MAX_LEADS = 3;
 
 export type ReminderChannel = 'email' | 'sms';
+/** Every channel the delivery ledger schedules, WhatsApp included (#461 unification). */
+export type ReminderDeliveryChannel = ReminderChannel | 'whatsapp';
 export type ReminderLocale = 'ar' | 'en';
+
+/** WhatsApp reminder lead when a service has no reminder-channel config (the shipped 24h proactive lead). */
+export const DEFAULT_WHATSAPP_LEAD_MINUTES = 1440;
 
 export interface ReminderChannels {
   /** Minutes before start at which each enabled channel fires, descending. */
   leadMinutes: number[];
   email: boolean;
   sms: boolean;
+  /** WhatsApp reminder via the unified ledger; defaults on for pre-unification configs. */
+  whatsapp: boolean;
 }
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false };
@@ -38,9 +45,13 @@ export type ParseResult<T> = { ok: true; value: T } | { ok: false };
 export function parseReminderChannels(value: unknown): ParseResult<ReminderChannels | null> {
   if (value === undefined || value === null) return { ok: true, value: null };
   if (!isRecord(value)) return { ok: false };
-  if (!Object.keys(value).every(key => ['leadMinutes', 'email', 'sms'].includes(key))) return { ok: false };
+  if (!Object.keys(value).every(key => ['leadMinutes', 'email', 'sms', 'whatsapp'].includes(key))) return { ok: false };
   const { leadMinutes, email, sms } = value;
-  if (typeof email !== 'boolean' || typeof sms !== 'boolean') return { ok: false };
+  // Pre-unification stored configs carry no whatsapp key: WhatsApp was the
+  // always-on default channel, so absence means on; a present non-boolean
+  // refuses whole like every other malformed shape.
+  const whatsapp = value.whatsapp === undefined ? true : value.whatsapp;
+  if (typeof email !== 'boolean' || typeof sms !== 'boolean' || typeof whatsapp !== 'boolean') return { ok: false };
   if (!Array.isArray(leadMinutes) || leadMinutes.length > MAX_LEADS) return { ok: false };
   const leads: number[] = [];
   for (const lead of leadMinutes) {
@@ -48,9 +59,9 @@ export function parseReminderChannels(value: unknown): ParseResult<ReminderChann
         lead < MIN_LEAD_MIN || lead > MAX_LEAD_MIN || leads.includes(lead)) return { ok: false };
     leads.push(lead);
   }
-  if ((email || sms) && leads.length === 0) return { ok: false };
+  if ((email || sms || whatsapp) && leads.length === 0) return { ok: false };
   leads.sort((a, b) => b - a);
-  return { ok: true, value: { leadMinutes: leads, email, sms } };
+  return { ok: true, value: { leadMinutes: leads, email, sms, whatsapp } };
 }
 
 export type SmtpSecureMode = 'tls' | 'starttls' | 'plain';

@@ -100,6 +100,13 @@ export class FollowUpStore {
    status,receiptId:receipt_id??undefined,decisionReason:decision_reason??undefined
   };
  }
+ /** The trigger a workflow scheduled, if any (#461 legacy reminder backfill). */
+ getByWorkflow(brandId:string,sourceWorkflowId:string):FollowUpTrigger|null {
+  const row=this.db.query<{trigger_id:string}, [string,string]>(
+   'SELECT trigger_id FROM engagement_triggers WHERE brand_id=? AND source_workflow_id=? ORDER BY updated_at DESC,rowid DESC LIMIT 1'
+  ).get(brandId,sourceWorkflowId);
+  return row?this.get(row.trigger_id):null;
+ }
  /** A brand's follow-ups, most recently changed first, so the owner can see what happened to each. */
  page(brandId:string,{status,offset,limit}:{status?:FollowUpStatus;offset:number;limit:number}) {
   const where=status?'brand_id=? AND status=?':'brand_id=?';

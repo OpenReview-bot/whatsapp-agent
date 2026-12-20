@@ -2,24 +2,38 @@ import type { Database } from 'bun:sqlite';
 import { runMigrations } from '../persistence/sqlite/migrations';
 import {
   parseReminderTransports, normalizeEmail, normalizePhone,
-  type ReminderChannel, type ReminderLocale, type ReminderTransports,
+  type ReminderChannel, type ReminderDeliveryChannel, type ReminderLocale, type ReminderTransports,
 } from './reminder-channels';
 
-// #461 remainder: durable reminder delivery ledger. Every due email/SMS
-// reminder becomes a row with a deterministic id (FL-067) and an honest
-// terminal state — sent, dead, suppressed, unconfigured, no_address,
+// #461 remainder: durable reminder delivery ledger. Every due reminder
+// becomes a row with a deterministic id (FL-067) and an honest terminal
+// state — sent, dead, suppressed, unconfigured, no_address,
 // skipped_cancelled, or missed — so a reminder is never silently dropped
 // and a restart can never double-send.
+//
+// #461 ledger unification: WhatsApp reminders are rows here too. This
+// ledger owns scheduling and suppression state; the SendLedger owns send
+// state. A WhatsApp row links to its SendLedger intent (sendIntentId +
+// sendRevision, the deterministic source identity), and reconciliation
+// maps the intent's state back: accepted/delivered/read → sent, uncertain
+// → uncertain (never auto-resent), failed → the retry ladder. 'held'
+// parks a row whose reminder a legacy proactive draft still owns.
 
 export type ReminderDeliveryState =
   | 'pending' | 'sent' | 'failed' | 'dead' | 'suppressed'
-  | 'unconfigured' | 'no_address' | 'skipped_cancelled' | 'missed';
+  | 'unconfigured' | 'no_address' | 'skipped_cancelled' | 'missed'
+  | 'uncertain' | 'held';
+
+/** States no transition may leave: the reminder's fate is decided. */
+export const TERMINAL_DELIVERY_STATES: ReadonlySet<ReminderDeliveryState> = new Set([
+  'sent', 'dead', 'suppressed', 'unconfigured', 'no_address', 'skipped_cancelled', 'missed',
+]);
 
 export interface ReminderDelivery {
   id: string;
   reservationId: string;
   contactId: string;
-  channel: ReminderChannel;
+  channel: ReminderDeliveryChannel;
   leadMinutes: number;
   startMs: number;
   /** Normalized destination (email or phone digits); null until first attempt resolves it. */
@@ -29,6 +43,10 @@ export interface ReminderDelivery {
   nextAttemptMs: number | null;
   /** Typed failure code (never provider prose, which can echo addresses). */
   lastError: string | null;
+  /** Linked SendLedger intent (WhatsApp rows); the send-state source of truth. */
+  sendIntentId: string | null;
+  /** Deterministic source revision of the linked intent (attempt number). */
+  sendRevision: number | null;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -74,9 +92,10 @@ export const REMINDER_MAX_ATTEMPTS = REMINDER_RETRY_LADDER_MS.length + 1;
 const SELECT = `id, reservation_id AS reservationId, contact_id AS contactId, channel,
   lead_min AS leadMinutes, start_ms AS startMs, address, state, attempts,
   next_attempt_ms AS nextAttemptMs, last_error AS lastError,
+  send_intent_id AS sendIntentId, send_revision AS sendRevision,
   created_at_ms AS createdAtMs, updated_at_ms AS updatedAtMs`;
 
-export function reminderDeliveryId(reservationId: string, startMs: number, channel: ReminderChannel, leadMinutes: number): string {
+export function reminderDeliveryId(reservationId: string, startMs: number, channel: ReminderDeliveryChannel, leadMinutes: number): string {
   return `rem:${reservationId}:${startMs}:${channel}:${leadMinutes}`;
 }
 
@@ -156,6 +175,51 @@ export class ReminderStore {
           WHERE provider_message_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS idx_agenda_optout_recent
           ON agenda_reminder_optout_events(brand_id, created_at_ms);
+      `),
+    }, {
+      // #461 ledger unification: WhatsApp deliveries join this ledger,
+      // linked to SendLedger intents. The STRICT table's CHECKs widen via
+      // a rebuild; existing email/SMS rows carry over with null links
+      // (their sends never had intents), and upcoming WhatsApp rows are
+      // backfilled by the tick, which settles legacy proactive sends
+      // instead of re-sending them.
+      version: 3, name: 'reminder_ledger_unification', up: () => db.exec(`
+        CREATE TABLE agenda_reminder_deliveries_v3 (
+          brand_id TEXT NOT NULL,
+          id TEXT NOT NULL,
+          reservation_id TEXT NOT NULL,
+          contact_id TEXT NOT NULL,
+          channel TEXT NOT NULL CHECK(channel IN ('email', 'sms', 'whatsapp')),
+          lead_min INTEGER NOT NULL CHECK(lead_min BETWEEN 5 AND 10080),
+          start_ms INTEGER NOT NULL,
+          address TEXT,
+          state TEXT NOT NULL CHECK(state IN
+            ('pending', 'sent', 'failed', 'dead', 'suppressed', 'unconfigured', 'no_address', 'skipped_cancelled', 'missed', 'uncertain', 'held')),
+          attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+          next_attempt_ms INTEGER,
+          last_error TEXT,
+          send_intent_id TEXT,
+          send_revision INTEGER CHECK(send_revision IS NULL OR send_revision >= 1),
+          created_at_ms INTEGER NOT NULL,
+          updated_at_ms INTEGER NOT NULL,
+          PRIMARY KEY (brand_id, id)
+        ) STRICT;
+        INSERT INTO agenda_reminder_deliveries_v3
+          (brand_id, id, reservation_id, contact_id, channel, lead_min, start_ms,
+           address, state, attempts, next_attempt_ms, last_error, created_at_ms, updated_at_ms)
+          SELECT brand_id, id, reservation_id, contact_id, channel, lead_min, start_ms,
+           address, state, attempts, next_attempt_ms, last_error, created_at_ms, updated_at_ms
+          FROM agenda_reminder_deliveries;
+        DROP TABLE agenda_reminder_deliveries;
+        ALTER TABLE agenda_reminder_deliveries_v3 RENAME TO agenda_reminder_deliveries;
+        CREATE INDEX IF NOT EXISTS idx_agenda_reminder_due
+          ON agenda_reminder_deliveries(brand_id, state, next_attempt_ms)
+          WHERE state IN ('pending', 'failed');
+        CREATE INDEX IF NOT EXISTS idx_agenda_reminder_contact
+          ON agenda_reminder_deliveries(brand_id, contact_id);
+        CREATE INDEX IF NOT EXISTS idx_agenda_reminder_send_intent
+          ON agenda_reminder_deliveries(brand_id, send_intent_id)
+          WHERE send_intent_id IS NOT NULL;
       `),
     }]);
   }
@@ -326,7 +390,7 @@ export class ReminderStore {
 
   /** Idempotent row creation: the deterministic id makes re-ticks no-ops. */
   ensureDelivery(brand: string, input: {
-    reservationId: string; contactId: string; channel: ReminderChannel;
+    reservationId: string; contactId: string; channel: ReminderDeliveryChannel;
     leadMinutes: number; startMs: number;
   }, now: number): ReminderDelivery {
     const id = reminderDeliveryId(input.reservationId, input.startMs, input.channel, input.leadMinutes);
@@ -371,6 +435,51 @@ export class ReminderStore {
         attempts=attempts+?, next_attempt_ms=?, last_error=?, updated_at_ms=?
       WHERE brand_id=? AND id=? AND state IN ('pending', 'failed')
     `, [outcome.state, outcome.address, outcome.countAttempt ? 1 : 0,
+      outcome.nextAttemptMs, outcome.lastError, now, brand, id]);
+    return changed.changes === 1 ? this.getDelivery(brand, id) : undefined;
+  }
+
+  /** Link a WhatsApp row to its SendLedger intent (idempotent per revision). */
+  linkSendIntent(brand: string, id: string, sendIntentId: string, sendRevision: number, now: number): ReminderDelivery | undefined {
+    const changed = this.db.run(`
+      UPDATE agenda_reminder_deliveries SET send_intent_id=?, send_revision=?, updated_at_ms=?
+      WHERE brand_id=? AND id=? AND state IN ('pending', 'failed', 'uncertain', 'held')
+    `, [sendIntentId, sendRevision, now, brand, id]);
+    return changed.changes === 1 ? this.getDelivery(brand, id) : undefined;
+  }
+
+  /**
+   * WhatsApp rows whose send state needs reconciliation against the
+   * SendLedger: linked intents in flight or uncertain, plus held rows
+   * still owned by a legacy proactive draft.
+   */
+  listReconcilable(brand: string, limit = 50): ReminderDelivery[] {
+    const bounded = Math.min(Math.max(Math.round(limit), 1), 200);
+    return this.db.query<ReminderDelivery, [string, number]>(
+      `SELECT ${SELECT} FROM agenda_reminder_deliveries
+       WHERE brand_id=? AND channel='whatsapp'
+         AND state IN ('pending', 'failed', 'uncertain', 'held')
+         AND (send_intent_id IS NOT NULL OR state='held')
+       ORDER BY start_ms ASC, id ASC LIMIT ?`
+    ).all(brand, bounded);
+  }
+
+  /**
+   * Reconciliation transition: maps SendLedger/legacy truth onto a
+   * non-terminal row. Terminal rows never move (a settled reminder is
+   * never resurrected), and uncertain rows only leave via evidence.
+   */
+  reconcileOutcome(brand: string, id: string, outcome: {
+    state: ReminderDeliveryState;
+    countAttempt: boolean;
+    nextAttemptMs: number | null;
+    lastError: string | null;
+  }, now: number): ReminderDelivery | undefined {
+    const changed = this.db.run(`
+      UPDATE agenda_reminder_deliveries SET state=?,
+        attempts=attempts+?, next_attempt_ms=?, last_error=?, updated_at_ms=?
+      WHERE brand_id=? AND id=? AND state IN ('pending', 'failed', 'uncertain', 'held')
+    `, [outcome.state, outcome.countAttempt ? 1 : 0,
       outcome.nextAttemptMs, outcome.lastError, now, brand, id]);
     return changed.changes === 1 ? this.getDelivery(brand, id) : undefined;
   }

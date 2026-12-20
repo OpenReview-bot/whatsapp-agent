@@ -314,13 +314,25 @@ const REMINDER_STATE_LABELS: Record<AgendaReminderDeliveryState, [string, string
   no_address: ['لا يوجد عنوان', 'No address on file'],
   skipped_cancelled: ['تخطي (ألغي الحجز)', 'Skipped (booking changed)'],
   missed: ['فات الموعد', 'Missed window'],
+  uncertain: ['غير مؤكد — قد يكون وصل', 'Uncertain — may have arrived'],
+  held: ['محجوز لمسودة سابقة', 'Held by an earlier draft'],
 };
 
+/** Unified (agenda + SendLedger) state label for one delivery row. */
+function unifiedStateLabel(delivery: AgendaReminderDeliveryDto): [string, string] {
+  if (delivery.unifiedState === 'sending') return ['جارٍ الإرسال', 'Sending'];
+  if (delivery.unifiedState && isReminderDeliveryState(delivery.unifiedState)) {
+    return REMINDER_STATE_LABELS[delivery.unifiedState];
+  }
+  return REMINDER_STATE_LABELS[delivery.state];
+}
+
 /**
- * Email/SMS reminder channels (#461 remainder): per-service enablement beside
- * the default WhatsApp reminder, env-name transport config, the audited
- * delivery ledger, and opt-out suppressions. A delivery that cannot send
- * records its honest state instead of dropping silently.
+ * Reminder channels (#461, unified ledger): per-service WhatsApp/email/SMS
+ * enablement, env-name transport config, the audited delivery ledger with
+ * unified SendLedger state for WhatsApp rows, and opt-out suppressions. A
+ * delivery that cannot send records its honest state instead of dropping
+ * silently.
  */
 export function ReminderChannelsPanel(props: {
   channels: AgendaReminderChannelsDto | null;
@@ -335,6 +347,7 @@ export function ReminderChannelsPanel(props: {
   onTest: (channel: 'email' | 'sms', address: string) => void;
 }) {
   const { tr } = useLocale();
+  const [whatsappOn, setWhatsappOn] = useState(props.channels?.whatsapp ?? true);
   const [emailOn, setEmailOn] = useState(props.channels?.email ?? false);
   const [smsOn, setSmsOn] = useState(props.channels?.sms ?? false);
   const [leadsText, setLeadsText] = useState((props.channels?.leadMinutes ?? [1440, 60]).join(', '));
@@ -362,12 +375,13 @@ export function ReminderChannelsPanel(props: {
       ? REMINDER_STATE_LABELS[state] : [state, state] as [string, string]))}`)
     .join(' · ');
   return (
-    <section className="wa-agenda-panel" aria-label={tr('قنوات تذكير البريد والرسائل', 'Email and SMS reminder channels')}>
-      <h3>{tr('تذكيرات البريد والرسائل النصية', 'Email & SMS reminders')}</h3>
+    <section className="wa-agenda-panel" aria-label={tr('قنوات تذكير المواعيد', 'Appointment reminder channels')}>
+      <h3>{tr('تذكيرات المواعيد', 'Appointment reminders')}</h3>
       <p className="wa-agent-hint">
-        {tr('تذكير واتساب يعمل دائمًا. البريد والرسائل النصية قنوات إضافية اختيارية لكل خدمة؛ أي تذكير لا يمكن إرساله يُسجَّل بحالته الصريحة بدل أن يضيع بصمت.',
-          'The WhatsApp reminder always runs. Email and SMS are optional extra channels per service; a reminder that cannot send records its honest state instead of dropping silently.')}
-        {props.status && ` ${tr('البريد', 'Email')}: ${props.status.emailConfigured
+        {tr('كل قنوات التذكير (واتساب والبريد والرسائل النصية) تعمل من سجل توصيل واحد؛ تذكيرات واتساب تُرسَل عبر سجل الإرسال بحالة موحدة، وأي تذكير لا يمكن إرساله يُسجَّل بحالته الصريحة بدل أن يضيع بصمت.',
+          'Every reminder channel (WhatsApp, email, SMS) runs from one delivery ledger; WhatsApp reminders send through the send ledger with a unified state, and a reminder that cannot send records its honest state instead of dropping silently.')}
+        {props.status && ` ${tr('واتساب', 'WhatsApp')}: ${props.status.whatsappConfigured
+          ? tr('يعمل', 'on') : tr('غير مهيأ', 'not configured')} · ${tr('البريد', 'Email')}: ${props.status.emailConfigured
           ? tr('مهيأ', 'configured') : tr('غير مهيأ', 'not configured')} · SMS: ${props.status.smsConfigured
           ? tr('مهيأة', 'configured') : tr('غير مهيأة', 'not configured')}.`}
         {props.status && ` ${tr('استقبال الإلغاء', 'Opt-out ingestion')}: SMS STOP ${props.status.optout.smsInboundConfigured
@@ -379,11 +393,16 @@ export function ReminderChannelsPanel(props: {
         className="wa-agenda-form"
         onSubmit={event => {
           event.preventDefault();
-          props.onSaveChannels(emailOn || smsOn
-            ? { leadMinutes: reminderLeadsFromText(leadsText), email: emailOn, sms: smsOn }
-            : null);
+          props.onSaveChannels({
+            leadMinutes: reminderLeadsFromText(leadsText),
+            email: emailOn, sms: smsOn, whatsapp: whatsappOn,
+          });
         }}
       >
+        <label className="wa-agenda-check">
+          <input type="checkbox" checked={whatsappOn} onChange={event => setWhatsappOn(event.target.checked)} />
+          {tr('تذكير واتساب', 'WhatsApp reminders')}
+        </label>
         <label className="wa-agenda-check">
           <input type="checkbox" checked={emailOn} onChange={event => setEmailOn(event.target.checked)} />
           {tr('تذكير بالبريد الإلكتروني', 'Email reminders')}
@@ -392,7 +411,7 @@ export function ReminderChannelsPanel(props: {
           <input type="checkbox" checked={smsOn} onChange={event => setSmsOn(event.target.checked)} />
           {tr('تذكير برسالة نصية SMS', 'SMS reminders')}
         </label>
-        {(emailOn || smsOn) && (
+        {(whatsappOn || emailOn || smsOn) && (
           <label>
             {tr('قبل الموعد بـ (دقائق، حتى ٣ قيم)', 'Minutes before start (up to 3 values)')}
             <input value={leadsText} dir="ltr" placeholder="1440, 60"
@@ -518,10 +537,12 @@ export function ReminderChannelsPanel(props: {
           {props.deliveries.slice(-8).map(delivery => (
             <div key={delivery.id} className="wa-agenda-row">
               <span>
-                {delivery.channel === 'email' ? tr('بريد', 'Email') : 'SMS'} ·{' '}
-                {tr(...REMINDER_STATE_LABELS[delivery.state])} ·{' '}
+                {delivery.channel === 'whatsapp' ? tr('واتساب', 'WhatsApp')
+                  : delivery.channel === 'email' ? tr('بريد', 'Email') : 'SMS'} ·{' '}
+                {tr(...unifiedStateLabel(delivery))} ·{' '}
                 {delivery.leadMinutes} {tr('دقيقة قبل', 'min before')}
                 {delivery.attempts > 1 && ` · ${delivery.attempts} ${tr('محاولات', 'attempts')}`}
+                {delivery.nativeMessageId && ` · ${delivery.nativeMessageId}`}
                 {delivery.lastError && ` · ${delivery.lastError}`}
               </span>
             </div>

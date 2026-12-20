@@ -45,6 +45,7 @@ export interface DoctorProbes {
   /** #461: reminder channel readiness (env-name resolution + enabled services); never carries secret values. */
   checkReminderChannels?: () => Promise<{
     emailConfigured: boolean; smsConfigured: boolean; servicesEnabled: number;
+    whatsappConfigured?: boolean;
     smsInboundConfigured?: boolean; emailUnsubscribeConfigured?: boolean;
   } | null>;
   /** #452: local database and per-table sizes for the retention size warning. */
@@ -460,8 +461,8 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
       try {
         const reminders = await probes.checkReminderChannels();
         if (reminders && reminders.servicesEnabled > 0) {
-          if (reminders.emailConfigured || reminders.smsConfigured) {
-            add({ id: 'reminder-channels', section: 'live', level: 'pass', label: `Reminder channels ready (email ${reminders.emailConfigured ? 'configured' : 'off'}, SMS ${reminders.smsConfigured ? 'configured' : 'off'}, opt-out ingestion SMS ${reminders.smsInboundConfigured ? 'on' : 'off'} / email ${reminders.emailUnsubscribeConfigured ? 'on' : 'off'}, ${reminders.servicesEnabled} service(s) enabled)` });
+          if (reminders.emailConfigured || reminders.smsConfigured || reminders.whatsappConfigured) {
+            add({ id: 'reminder-channels', section: 'live', level: 'pass', label: `Reminder channels ready (WhatsApp ${reminders.whatsappConfigured ? 'on' : 'off'}, email ${reminders.emailConfigured ? 'configured' : 'off'}, SMS ${reminders.smsConfigured ? 'configured' : 'off'}, opt-out ingestion SMS ${reminders.smsInboundConfigured ? 'on' : 'off'} / email ${reminders.emailUnsubscribeConfigured ? 'on' : 'off'}, ${reminders.servicesEnabled} service(s) enabled)` });
           } else {
             add({ id: 'reminder-channels', section: 'live', level: 'warn', label: 'Reminder channels enabled on a service but no transport resolves — deliveries will record unconfigured', detail: 'Set the env vars named in the reminder transport config' });
           }

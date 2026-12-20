@@ -74,6 +74,8 @@ export class ProactiveCoordinator {
         listNoShows: (brand: string, fromMs: number, toMs: number, limit?: number) => AgendaReservation[];
       };
       followups?: Pick<FollowUpStore, 'schedule' | 'isOptedOut'>;
+      /** #461 unification: the agenda delivery ledger owns WhatsApp reservation reminders. */
+      agendaOwnsWhatsAppReminders?: boolean;
       worldModel?: JepaWorldModel;
       isExcludedChat?: (chatId: string) => boolean;
       sendOwnerWhatsApp?: (text: string) => Promise<void>;
@@ -113,18 +115,24 @@ export class ProactiveCoordinator {
       this.deps.agendaReservations?.listNoShows(brandId, now - 7 * 24 * 60 * 60_000, now, 100) ?? [];
     const commitments = store.listDueCommitments(brandId, now, 100);
 
-    const candidates = detectProactiveOpportunities({
+    // #461 unification: reservation reminders are transactional sends the
+    // agenda ledger schedules and the SendLedger delivers; detecting them
+    // here too would double-remind. No-show reactivation stays proactive.
+    const detected = detectProactiveOpportunities({
       brandId,
       now,
       proposals,
       deals,
-      reservations,
+      reservations: this.deps.agendaOwnsWhatsAppReminders ? [] : reservations,
       noShows,
       orders,
       commitments,
       chatsById,
       isExcludedChat: this.deps.isExcludedChat,
     });
+    const candidates = this.deps.agendaOwnsWhatsAppReminders
+      ? detected.filter(candidate => candidate.kind !== 'reservation_upcoming')
+      : detected;
 
     for (const candidate of candidates) {
       const variantId = selectPlaybookVariant(store, brandId, candidate.kind, APPROVED_VARIANTS[candidate.kind]);
@@ -143,6 +151,12 @@ export class ProactiveCoordinator {
     let scheduledCount = 0;
 
     for (const opp of ranked) {
+      if (this.deps.agendaOwnsWhatsAppReminders && opp.kind === 'reservation_upcoming') {
+        // Pre-unification leftovers retire to the agenda ledger, which
+        // backfills their send state instead of re-sending.
+        store.transitionOpportunity(opp.id, 'dismissed', { outcomeReason: 'agenda_reminder_ledger' }, now);
+        continue;
+      }
       if (this.deps.followups?.isOptedOut(brandId, opp.contactId)) {
         store.transitionOpportunity(opp.id, 'opted_out', { outcomeReason: 'contact_opted_out' }, now);
         continue;

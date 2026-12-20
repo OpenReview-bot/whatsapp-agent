@@ -69,6 +69,12 @@ export interface SendIntentInput {
   replyToMessageId?: string;
   /** Internal admission boundary for an automated reply batch. Not supplied by API handlers. */
   answeredIngress?: number;
+  /**
+   * #461: owner-configured transactional text (agenda reminders). The
+   * customer booked and the owner enabled the channel, so the per-chat
+   * autopilot-mode gate for conversational replies does not apply.
+   */
+  transactional?: boolean;
   simulatedDelayMs?: number;
   policyRevision: number;
   expiresAt?: number;
@@ -249,6 +255,7 @@ const payloadHash = (input: SendIntentInput): string => {
     parts.push(validated.ok ? validated.value : null, input.transportAccountId ?? null);
   }
   if (input.interactiveFallback) parts.push(input.interactiveFallback);
+  if (input.transactional) parts.push('transactional');
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 };
 
@@ -405,7 +412,7 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds } = data;
+    const { text, stickerBase64, mediaUrl, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, transactional, promptHash, promptVersionIds } = data;
     // #459: the prompt stamp is audit metadata; a malformed one invalidates the payload
     // rather than silently dropping the audit trail.
     const promptStampInvalid =
@@ -440,6 +447,7 @@ export class SendLedger {
         (actionKind === 'image' ? (payloadRedactedAt === undefined ? !isValidImageMediaUrl(mediaUrl) : mediaUrl !== undefined) : mediaUrl !== undefined) ||
         (answeredIngress !== undefined && (sourceKind !== 'autopilot' || actionKind !== 'text' ||
           typeof answeredIngress !== 'number' || !Number.isSafeInteger(answeredIngress) || answeredIngress < 1)) ||
+        (transactional !== undefined && (transactional !== true || sourceKind !== 'autopilot' || actionKind !== 'text')) ||
         (replyToMessageId !== undefined && typeof replyToMessageId !== 'string') ||
         (simulatedDelayMs !== undefined && typeof simulatedDelayMs !== 'number') ||
         (recipientBinding !== undefined && !isRecipientBinding(recipientBinding)) ||
@@ -466,6 +474,7 @@ export class SendLedger {
         ? { interactive: validatedInteractive.value, transportAccountId } : {}),
       ...(isInteractiveFallback(interactiveFallback) ? { interactiveFallback } : {}),
       ...(typeof answeredIngress === 'number' ? { answeredIngress } : {}),
+      ...(transactional === true ? { transactional } : {}),
       ...(isTeamSendProvenance(team) ? { team } : {}),
       ...(typeof promptHash === 'string' ? { promptHash } : {}),
       ...(Array.isArray(promptVersionIds) ? { promptVersionIds: promptVersionIds.filter((id): id is string => typeof id === 'string') } : {}),
@@ -627,6 +636,9 @@ export class SendLedger {
         (input.actionKind !== 'text' || !isInteractiveFallback(input.interactiveFallback))) {
       throw new Error('Interactive fallback marker requires a text intent with a valid prompt shape');
     }
+    if (input.transactional && (input.sourceKind !== 'autopilot' || input.actionKind !== 'text')) {
+      throw new Error('Transactional marker requires an autopilot text intent');
+    }
     if (!Number.isSafeInteger(input.sourceRevision) || !Number.isSafeInteger(input.policyRevision)) {
       throw new Error('Invalid send intent revision');
     }
@@ -644,6 +656,7 @@ export class SendLedger {
         text: input.text, stickerBase64: input.stickerBase64, mediaUrl: input.mediaUrl, replyToMessageId: input.replyToMessageId,
         simulatedDelayMs: input.simulatedDelayMs,
         answeredIngress: input.answeredIngress,
+        ...(input.transactional ? { transactional: true } : {}),
         recipientBinding: input.recipientBinding,
         ...(interactiveResult?.ok ? { interactive: interactiveResult.value, transportAccountId: input.transportAccountId } : {}),
         ...(input.interactiveFallback ? { interactiveFallback: input.interactiveFallback } : {}),

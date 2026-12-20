@@ -110,7 +110,8 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
     ['brand_id','channel','address','reason','source','created_at_ms','updated_at_ms'], ['brand_id','channel','address']),
   table('main', 'agenda_reminder_deliveries',
     ['brand_id','id','reservation_id','contact_id','channel','lead_min','start_ms','address',
-      'state','attempts','next_attempt_ms','last_error','created_at_ms','updated_at_ms'],
+      'state','attempts','next_attempt_ms','last_error','send_intent_id','send_revision',
+      'created_at_ms','updated_at_ms'],
     ['brand_id','id']),
   // #461 remainder: inbound opt-out audit events (STOP/START/unsubscribe).
   table('main', 'agenda_reminder_optout_events',

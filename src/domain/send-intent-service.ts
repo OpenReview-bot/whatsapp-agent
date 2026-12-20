@@ -176,6 +176,24 @@ export class SendIntentService {
     return this.dispatch(intent.id);
   }
 
+  /**
+   * #461: owner-configured transactional text (agenda reminders). The
+   * customer booked the appointment and the owner enabled the channel, so
+   * the per-chat autopilot-mode gate for conversational replies does not
+   * apply; every other guard does — ledger idempotency by source identity,
+   * recipient capture, claim fencing, rate limits, and honest
+   * uncertain/failed states.
+   */
+  async sendSystemText(input: SendIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'text' || input.sourceKind !== 'autopilot') {
+      throw new Error('System text delivery requires an autopilot text intent');
+    }
+    const { intent, created } = this.options.memoryStore.getSendLedger()
+      .createIntentWithStatus(this.captureRecipient({ ...input, transactional: true }));
+    if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
   async sendVoice(input: SendIntentInput): Promise<SendResult> {
     if (input.actionKind !== 'voice') throw new Error('Voice delivery requires a voice intent');
     this.requireAutopilotMode(input);
@@ -538,7 +556,7 @@ export class SendIntentService {
       }
     }
 
-    if (current.actionKind !== 'template' && current.sourceKind === 'autopilot' && this.options.memoryStore.getChat(current.chatId)?.agentMode !== 'autopilot') {
+    if (current.actionKind !== 'template' && current.sourceKind === 'autopilot' && !current.transactional && this.options.memoryStore.getChat(current.chatId)?.agentMode !== 'autopilot') {
       const stopped = ledger.failQueued(id, 'chat_mode_revoked', now);
       if (stopped) this.notify(stopped);
       return this.result(stopped ?? this.requireIntent(id));

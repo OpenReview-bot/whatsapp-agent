@@ -28,13 +28,55 @@ import { AgendaWaitlist, type WaitlistEntry } from './waitlist';
 import {
   parseReminderChannels, parseReminderTransports, renderReminderText, renderTestText,
   resolveSmtp, resolveSmsWebhook, sendSmtpMail, sendSmsWebhook, normalizePhone,
+  DEFAULT_WHATSAPP_LEAD_MINUTES,
   type ReminderChannel, type ReminderChannels, type ReminderLocale, type ReminderTransports,
   type SmtpSocketFactory,
 } from './reminder-channels';
 import {
-  ReminderStore, REMINDER_MAX_ATTEMPTS, REMINDER_RETRY_LADDER_MS,
-  type ReminderContact, type ReminderDelivery, type ReminderOptoutEvent, type ReminderSuppression,
+  ReminderStore, REMINDER_MAX_ATTEMPTS, REMINDER_RETRY_LADDER_MS, TERMINAL_DELIVERY_STATES,
+  type ReminderContact, type ReminderDelivery, type ReminderDeliveryState,
+  type ReminderOptoutEvent, type ReminderSuppression,
 } from './reminder-deliveries';
+
+/** SendLedger intent states, mirrored so the agenda never imports the ledger. */
+export type WhatsAppSendState =
+  | 'queued' | 'attempting' | 'accepted' | 'delivered' | 'read' | 'uncertain' | 'failed' | 'superseded';
+
+export interface WhatsAppSendSnapshot {
+  intentId: string;
+  state: WhatsAppSendState;
+  nativeMessageId: string | null;
+}
+
+/**
+ * #461 ledger unification port: the agenda schedules WhatsApp reminders
+ * and the SendLedger sends them. Submission is keyed by the delivery id
+ * plus revision (the ledger's deterministic source identity), so a
+ * duplicate tick replays the same intent and a crash between intent
+ * creation and link persistence is recovered by lookupBySource.
+ */
+export interface WhatsAppReminderPort {
+  submit(input: {
+    deliveryId: string; chatId: string; text: string;
+    revision: number; expiresAtMs: number; nowMs: number;
+  }): Promise<WhatsAppSendSnapshot>;
+  lookupBySource(input: { deliveryId: string; revision: number }): WhatsAppSendSnapshot | undefined;
+  lookupById(intentId: string): WhatsAppSendSnapshot | undefined;
+}
+
+/** What the pre-unification proactive path already did with this reservation's reminder. */
+export type LegacyWhatsAppReminder =
+  | { state: 'sent'; intentId: string | null }
+  | { state: 'draft_pending' }
+  | { state: 'none' };
+
+/** A delivery row joined with its SendLedger truth for owner surfaces. */
+export interface ReminderDeliveryView extends ReminderDelivery {
+  sendState: WhatsAppSendState | null;
+  nativeMessageId: string | null;
+  /** One honest state across both ledgers: sending/sent/uncertain/… */
+  unifiedState: string;
+}
 import {
   buildUnsubscribeUrl, FixedWindowLimiter, mintUnsubscribeToken, parseOptoutKeyword,
   resolveOptoutConfig, verifyInboundSmsSignature, verifyUnsubscribeToken,
@@ -81,6 +123,10 @@ export interface OwnerAgendaDeps {
   smsLookup?: DnsLookup;
   /** Global engagement opt-out: suppresses email/SMS reminders too (parity). */
   isContactOptedOut?: (chatId: string) => boolean;
+  /** SendLedger-backed WhatsApp reminder sender (#461 unification); absent settles rows unconfigured. */
+  whatsappReminder?: WhatsAppReminderPort;
+  /** Pre-unification proactive reminder state for backfill (sent/draft/none). */
+  legacyWhatsAppReminder?: (reservationId: string, contactId: string) => LegacyWhatsAppReminder;
   /** Contact language for reminder copy when no per-contact locale is set. */
   contactLocale?: (chatId: string) => ReminderLocale;
   onAgendaEvent?: (event: AgendaEvent) => void;
@@ -608,50 +654,113 @@ export class OwnerAgenda {
   }
 
   /**
-   * Email/SMS reminder dispatch (#461): create due delivery rows for
-   * confirmed reservations whose service enabled a channel, then attempt
-   * due rows with suppression, transport, and retry semantics. WhatsApp
-   * reminders stay on the proactive/follow-up path; these channels are
-   * additional and owner-enabled per service.
+   * Reminder dispatch (#461, unified): create due delivery rows for
+   * confirmed reservations on every enabled channel — WhatsApp included,
+   * at the service's leads (default 1440m when unconfigured, the shipped
+   * proactive lead) — reconcile in-flight WhatsApp sends against the
+   * SendLedger, then attempt due rows with suppression, transport, and
+   * retry semantics.
    */
   private async dispatchReminders(nowMs: number): Promise<{
     remindersSent: number; remindersFailed: number; remindersSettled: number;
   }> {
     const counts = { remindersSent: 0, remindersFailed: 0, remindersSettled: 0 };
-    const schedules = this.listSchedules().filter(s =>
-      s.reminderChannels && (s.reminderChannels.email || s.reminderChannels.sms));
+    const tally = (outcome: ReminderDeliveryState) => {
+      if (outcome === 'sent') counts.remindersSent++;
+      else if (outcome === 'failed' || outcome === 'dead') counts.remindersFailed++;
+      else if (outcome !== 'pending') counts.remindersSettled++;
+    };
+    const schedules = this.listSchedules();
     if (schedules.length > 0) {
-      const maxLeadMs = Math.max(...schedules.flatMap(s => s.reminderChannels?.leadMinutes ?? [])) * MIN;
+      const maxLeadMs = Math.max(DEFAULT_WHATSAPP_LEAD_MINUTES,
+        ...schedules.flatMap(s => s.reminderChannels?.leadMinutes ?? [])) * MIN;
       const upcoming = this.reservations.listUpcoming(this.brandId, nowMs, nowMs + maxLeadMs, 200);
       for (const reservation of upcoming) {
         const config = schedules.find(s =>
           s.serviceId === reservation.serviceId && s.providerId === reservation.providerId);
-        const channels = config?.reminderChannels;
-        if (!channels) continue;
-        for (const lead of channels.leadMinutes) {
+        if (!config) continue;
+        const channels = config.reminderChannels;
+        const leads = channels?.leadMinutes ?? [DEFAULT_WHATSAPP_LEAD_MINUTES];
+        for (const lead of leads) {
           if (reservation.startMs - lead * MIN > nowMs) continue;
-          if (channels.email) {
+          if (channels?.email) {
             this.reminders.ensureDelivery(this.brandId, {
               reservationId: reservation.id, contactId: reservation.contactId,
               channel: 'email', leadMinutes: lead, startMs: reservation.startMs,
             }, nowMs);
           }
-          if (channels.sms) {
+          if (channels?.sms) {
             this.reminders.ensureDelivery(this.brandId, {
               reservationId: reservation.id, contactId: reservation.contactId,
               channel: 'sms', leadMinutes: lead, startMs: reservation.startMs,
             }, nowMs);
           }
+          if (channels?.whatsapp ?? true) {
+            this.reminders.ensureDelivery(this.brandId, {
+              reservationId: reservation.id, contactId: reservation.contactId,
+              channel: 'whatsapp', leadMinutes: lead, startMs: reservation.startMs,
+            }, nowMs);
+          }
         }
       }
     }
+    for (const delivery of this.reminders.listReconcilable(this.brandId, 50)) {
+      tally(this.reconcileWhatsAppDelivery(delivery, nowMs));
+    }
     for (const delivery of this.reminders.listDue(this.brandId, nowMs, 20)) {
-      const outcome = await this.attemptReminder(delivery, nowMs);
-      if (outcome === 'sent') counts.remindersSent++;
-      else if (outcome === 'failed' || outcome === 'dead') counts.remindersFailed++;
-      else counts.remindersSettled++;
+      tally(await this.attemptReminder(delivery, nowMs));
     }
     return counts;
+  }
+
+  /**
+   * Map SendLedger (or legacy proactive) truth onto a WhatsApp row.
+   * Send state is never invented here: accepted/delivered/read settle
+   * sent, uncertain stays uncertain and is never resent, failed joins
+   * the retry ladder under a fresh revision.
+   */
+  private reconcileWhatsAppDelivery(delivery: ReminderDelivery, nowMs: number): ReminderDeliveryState {
+    if (TERMINAL_DELIVERY_STATES.has(delivery.state)) return delivery.state;
+    const settle = (state: ReminderDeliveryState, countAttempt: boolean,
+      nextAttemptMs: number | null, lastError: string | null) => {
+      this.reminders.reconcileOutcome(this.brandId, delivery.id,
+        { state, countAttempt, nextAttemptMs, lastError }, nowMs);
+      return state;
+    };
+    if (delivery.state === 'held') {
+      const legacy = this.deps.legacyWhatsAppReminder?.(delivery.reservationId, delivery.contactId);
+      if (legacy?.state === 'sent') {
+        if (legacy.intentId) {
+          this.reminders.linkSendIntent(this.brandId, delivery.id, legacy.intentId, 1, nowMs);
+        }
+        return settle('sent', true, null, 'legacy_proactive');
+      }
+      if (legacy?.state === 'draft_pending') return 'held';
+      return settle('pending', false, nowMs, null); // draft dropped: the ledger sends it
+    }
+    const port = this.deps.whatsappReminder;
+    if (!port || !delivery.sendIntentId) return delivery.state;
+    const snapshot = port.lookupById(delivery.sendIntentId);
+    if (!snapshot) return delivery.state;
+    switch (snapshot.state) {
+      case 'accepted': case 'delivered': case 'read':
+        return settle('sent', false, null, null);
+      case 'uncertain':
+        return settle('uncertain', false, null, 'send_uncertain');
+      case 'failed': case 'superseded': {
+        // Already mapped onto the ladder: never push the retry clock again.
+        if (delivery.state === 'failed') return 'failed';
+        const attempts = Math.max(delivery.attempts, delivery.sendRevision ?? 1);
+        if (attempts >= REMINDER_MAX_ATTEMPTS) {
+          return settle('dead', false, null, `send_${snapshot.state}`);
+        }
+        const delay = REMINDER_RETRY_LADDER_MS[attempts - 1] ??
+          REMINDER_RETRY_LADDER_MS[REMINDER_RETRY_LADDER_MS.length - 1] ?? 0;
+        return settle('failed', false, nowMs + delay, `send_${snapshot.state}`);
+      }
+      default: // queued | attempting: still in flight, claim nothing
+        return delivery.state;
+    }
   }
 
   private async attemptReminder(
@@ -667,16 +776,19 @@ export class OwnerAgenda {
       return settle('skipped_cancelled', delivery.address, 'reservation_changed');
     }
     if (nowMs >= reservation.startMs) return settle('missed', delivery.address, 'window_passed');
+    // Suppression parity: a global engagement opt-out blocks every
+    // channel before any transport runs.
+    if (this.deps.isContactOptedOut?.(delivery.contactId)) {
+      return settle('suppressed', delivery.address, 'contact_opted_out');
+    }
+    if (delivery.channel === 'whatsapp') {
+      return this.attemptWhatsAppReminder(delivery, reservation, nowMs);
+    }
     const contact = this.reminders.getContact(this.brandId, delivery.contactId);
     const address = delivery.channel === 'email'
       ? contact?.email ?? null
       : contact?.smsPhone ?? normalizePhone(delivery.contactId);
     if (!address) return settle('no_address', null, 'no_address_on_file');
-    // Suppression parity: a global engagement opt-out and per-channel
-    // email/SMS opt-outs both block the send before any transport runs.
-    if (this.deps.isContactOptedOut?.(delivery.contactId)) {
-      return settle('suppressed', address, 'contact_opted_out');
-    }
     if (this.reminders.isSuppressed(this.brandId, delivery.channel, address)) {
       return settle('suppressed', address, 'address_suppressed');
     }
@@ -726,6 +838,80 @@ export class OwnerAgenda {
     return 'failed';
   }
 
+  /**
+   * WhatsApp attempt (#461 unification): the SendLedger sends, this
+   * ledger schedules. Lookup precedes submit at every revision, so a
+   * crash between intent creation and link persistence replays the
+   * same intent instead of sending a second copy.
+   */
+  private async attemptWhatsAppReminder(
+    delivery: ReminderDelivery, reservation: AgendaReservation, nowMs: number,
+  ): Promise<ReminderDeliveryState> {
+    const settle = (state: ReminderDeliveryState, lastError: string | null, countAttempt = false) => {
+      this.reminders.reconcileOutcome(this.brandId, delivery.id,
+        { state, countAttempt, nextAttemptMs: null, lastError }, nowMs);
+      return state;
+    };
+    // Backfill: a reminder the pre-unification proactive path already
+    // sent (or still holds as an owner draft) is never sent again.
+    if (delivery.attempts === 0 && !delivery.sendIntentId) {
+      const legacy = this.deps.legacyWhatsAppReminder?.(delivery.reservationId, delivery.contactId);
+      if (legacy?.state === 'sent') {
+        if (legacy.intentId) {
+          this.reminders.linkSendIntent(this.brandId, delivery.id, legacy.intentId, 1, nowMs);
+        }
+        return settle('sent', 'legacy_proactive', true);
+      }
+      if (legacy?.state === 'draft_pending') return settle('held', 'legacy_draft_pending');
+    }
+    const port = this.deps.whatsappReminder;
+    if (!port) return settle('unconfigured', 'whatsapp_unconfigured');
+    const revision = delivery.attempts + 1;
+    const existing = port.lookupBySource({ deliveryId: delivery.id, revision });
+    if (existing) {
+      this.reminders.linkSendIntent(this.brandId, delivery.id, existing.intentId, revision, nowMs);
+      const linked = this.reminders.getDelivery(this.brandId, delivery.id) ?? delivery;
+      return this.reconcileWhatsAppDelivery(linked, nowMs);
+    }
+    const contact = this.reminders.getContact(this.brandId, delivery.contactId);
+    const serviceSchedule = this.readSchedule(reservation.serviceId, reservation.providerId);
+    const locale: ReminderLocale = contact?.locale ?? this.deps.contactLocale?.(delivery.contactId) ?? 'en';
+    const { text } = renderReminderText({
+      serviceId: reservation.serviceId, startMs: reservation.startMs,
+      timeZone: serviceSchedule?.timeZone ?? 'UTC',
+      meetingUrl: reservation.meetingState === 'created' ? reservation.meetingUrl : null,
+      nowMs, locale,
+    });
+    let snapshot: WhatsAppSendSnapshot;
+    try {
+      snapshot = await port.submit({
+        deliveryId: delivery.id, chatId: delivery.contactId, text,
+        revision, expiresAtMs: reservation.startMs, nowMs,
+      });
+    } catch {
+      // A submit that throws may still have persisted the intent; the
+      // next tick's lookup recovers the link. Never claim an outcome.
+      const recovered = port.lookupBySource({ deliveryId: delivery.id, revision });
+      if (!recovered) {
+        const attempts = delivery.attempts + 1;
+        if (attempts >= REMINDER_MAX_ATTEMPTS) return settle('dead', 'send_submit_failed', true);
+        const delay = REMINDER_RETRY_LADDER_MS[attempts - 1] ??
+          REMINDER_RETRY_LADDER_MS[REMINDER_RETRY_LADDER_MS.length - 1] ?? 0;
+        this.reminders.reconcileOutcome(this.brandId, delivery.id,
+          { state: 'failed', countAttempt: true, nextAttemptMs: nowMs + delay, lastError: 'send_submit_failed' }, nowMs);
+        return 'failed';
+      }
+      snapshot = recovered;
+    }
+    this.reminders.linkSendIntent(this.brandId, delivery.id, snapshot.intentId, revision, nowMs);
+    const linked = this.reminders.getDelivery(this.brandId, delivery.id) ?? delivery;
+    // Count the attempt once, at submission; reconciliation only maps state.
+    this.reminders.reconcileOutcome(this.brandId, delivery.id,
+      { state: linked.state, countAttempt: true, nextAttemptMs: linked.nextAttemptMs, lastError: linked.lastError }, nowMs);
+    const counted = this.reminders.getDelivery(this.brandId, delivery.id) ?? linked;
+    return this.reconcileWhatsAppDelivery(counted, nowMs);
+  }
+
   // --- reminder channel surfaces (REST/MCP/UI share these) -------------------
 
   configureReminderTransports(value: unknown): boolean {
@@ -746,6 +932,7 @@ export class OwnerAgenda {
     const optout = resolveOptoutConfig(transports, env);
     return {
       transports,
+      whatsappConfigured: this.deps.whatsappReminder !== undefined,
       emailConfigured: transports.smtp !== null && resolveSmtp(transports.smtp, env) !== null,
       smsConfigured: transports.smsWebhook !== null && resolveSmsWebhook(transports.smsWebhook, env) !== null,
       deliveryCounts: this.reminders.countsByState(this.brandId),
@@ -875,8 +1062,35 @@ export class OwnerAgenda {
     return this.reminders.listSuppressions(this.brandId);
   }
 
-  listReminderDeliveries(limit = 100): ReminderDelivery[] {
-    return this.reminders.listDeliveries(this.brandId, limit);
+  /**
+   * Owner deliveries view: every channel's rows with WhatsApp rows
+   * joined to live SendLedger truth — one honest unified state, never
+   * a stale agenda-side claim about a send.
+   */
+  listReminderDeliveries(limit = 100): ReminderDeliveryView[] {
+    const views: ReminderDeliveryView[] = [];
+    for (const delivery of this.reminders.listDeliveries(this.brandId, limit)) {
+      const snapshot = delivery.channel === 'whatsapp' && delivery.sendIntentId
+        ? this.deps.whatsappReminder?.lookupById(delivery.sendIntentId)
+        : undefined;
+      if (!snapshot) {
+        views.push(Object.assign({}, delivery, {
+          sendState: null, nativeMessageId: null, unifiedState: delivery.state,
+        }));
+        continue;
+      }
+      const unifiedState = snapshot.state === 'accepted' || snapshot.state === 'delivered' || snapshot.state === 'read'
+        ? 'sent'
+        : snapshot.state === 'queued' || snapshot.state === 'attempting'
+          ? 'sending'
+          : snapshot.state === 'uncertain'
+            ? 'uncertain'
+            : delivery.state;
+      views.push(Object.assign({}, delivery, {
+        sendState: snapshot.state, nativeMessageId: snapshot.nativeMessageId, unifiedState,
+      }));
+    }
+    return views;
   }
 
   /** Owner test send: proves a transport end-to-end; suppression still applies. */

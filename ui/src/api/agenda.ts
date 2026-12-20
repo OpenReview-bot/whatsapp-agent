@@ -14,6 +14,8 @@ export interface AgendaReminderChannelsDto {
   leadMinutes: number[];
   email: boolean;
   sms: boolean;
+  /** WhatsApp reminder via the unified ledger; absent in pre-unification payloads means on. */
+  whatsapp?: boolean;
 }
 
 /** Parse the lead-minutes text field ("1440, 60") into the wire list (server re-validates). */
@@ -35,6 +37,7 @@ export interface AgendaReminderTransportsDto {
 
 export interface AgendaReminderStatusDto {
   transports: AgendaReminderTransportsDto;
+  whatsappConfigured?: boolean;
   emailConfigured: boolean;
   smsConfigured: boolean;
   deliveryCounts: Record<string, number>;
@@ -48,13 +51,14 @@ export interface AgendaReminderStatusDto {
 
 export type AgendaReminderDeliveryState =
   | 'pending' | 'sent' | 'failed' | 'dead' | 'suppressed'
-  | 'unconfigured' | 'no_address' | 'skipped_cancelled' | 'missed';
+  | 'unconfigured' | 'no_address' | 'skipped_cancelled' | 'missed'
+  | 'uncertain' | 'held';
 
 export interface AgendaReminderDeliveryDto {
   id: string;
   reservationId: string;
   contactId: string;
-  channel: 'email' | 'sms';
+  channel: 'email' | 'sms' | 'whatsapp';
   leadMinutes: number;
   startMs: number;
   address: string | null;
@@ -62,6 +66,13 @@ export interface AgendaReminderDeliveryDto {
   attempts: number;
   nextAttemptMs: number | null;
   lastError: string | null;
+  /** SendLedger link for WhatsApp rows (#461 unification). */
+  sendIntentId?: string | null;
+  sendRevision?: number | null;
+  sendState?: string | null;
+  nativeMessageId?: string | null;
+  /** One honest state across both ledgers (sending/sent/uncertain/…). */
+  unifiedState?: string;
 }
 
 export type AgendaSuppressionSource = 'owner' | 'sms_webhook' | 'email_unsubscribe';

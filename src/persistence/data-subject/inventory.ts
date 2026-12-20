@@ -94,6 +94,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   agenda_reminder_contacts: { kind: 'contact', columns: [...cols('contact_id'), phone('sms_phone')] },
   agenda_reminder_suppressions: { kind: 'contact', columns: [phone('address')] },
   agenda_reminder_deliveries: { kind: 'contact', columns: [...cols('contact_id'), phone('address')] },
+  // Transient rebuild target of the v3 unification migration (renamed in place).
+  agenda_reminder_deliveries_v3: { kind: 'contact', columns: [...cols('contact_id'), phone('address')] },
   agenda_reminder_optout_events: { kind: 'contact', columns: [phone('address')] },
   chats: { kind: 'contact', columns: [...cols('id'), phone('phone_number')] },
   messages: { kind: 'contact', columns: cols('chat_id', 'sender') },

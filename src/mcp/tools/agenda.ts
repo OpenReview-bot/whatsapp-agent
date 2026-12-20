@@ -159,7 +159,7 @@ export const agendaTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_get_reminder_channels',
-    description: 'Read the appointment reminder channel state: per-service email/SMS enablement and lead minutes (WhatsApp reminders are always on via the proactive path), transport readiness (SMTP/SMS webhook configured by env-var name only — values are never returned), inbound opt-out readiness (signed SMS STOP webhook and email unsubscribe link configured or not), delivery counts by honest state (sent, failed, dead, suppressed, unconfigured, no_address, missed), and the suppression count.',
+    description: 'Read the appointment reminder channel state: per-service WhatsApp/email/SMS enablement and lead minutes (WhatsApp reminders run through the unified delivery ledger and the SendLedger; unconfigured services default to a 1440-minute WhatsApp lead), WhatsApp send readiness, transport readiness (SMTP/SMS webhook configured by env-var name only — values are never returned), inbound opt-out readiness (signed SMS STOP webhook and email unsubscribe link configured or not), delivery counts by honest state (sent, failed, dead, suppressed, unconfigured, no_address, missed, uncertain, held), and the suppression count.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },
@@ -175,7 +175,7 @@ export const agendaTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_set_reminder_channels',
-    description: 'Configure email/SMS appointment reminders. Set reminderChannels on a service schedule (leadMinutes 1-3 values between 5 and 10080, email/sms booleans; null restores WhatsApp-only) and/or the brand transports (SMTP and SMS webhook referenced by env-var NAME only — secret values are refused). Sends fail closed as unconfigured until the named env vars resolve; every attempt is audited in the delivery ledger.',
+    description: 'Configure appointment reminders on every channel. Set reminderChannels on a service schedule (leadMinutes 1-3 values between 5 and 10080; whatsapp/email/sms booleans, whatsapp defaults on; null restores the default 1440-minute WhatsApp reminder) and/or the brand transports (SMTP and SMS webhook referenced by env-var NAME only — secret values are refused). WhatsApp reminders send through the SendLedger as deterministic intents linked to their delivery rows; email/SMS sends fail closed as unconfigured until the named env vars resolve; every attempt is audited in the delivery ledger.',
     annotations: { destructiveHint: false },
     inputSchema: {
       type: 'object',
@@ -184,7 +184,7 @@ export const agendaTools: McpToolDefinition[] = [
         providerId: { type: 'string', description: 'Provider id (required with reminderChannels)' },
         reminderChannels: {
           type: 'object',
-          description: 'Per-service channels: { leadMinutes: number[], email: boolean, sms: boolean } or null for WhatsApp-only',
+          description: 'Per-service channels: { leadMinutes: number[], email: boolean, sms: boolean, whatsapp?: boolean } or null for the default WhatsApp reminder',
         },
         transports: {
           type: 'object',
@@ -211,7 +211,7 @@ export const agendaTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_list_reminder_deliveries',
-    description: 'List audited email/SMS reminder deliveries with honest states (pending, sent, failed with retry time, dead, suppressed, unconfigured, no_address, skipped_cancelled, missed), attempt counts, and typed failure codes. WhatsApp reminders are tracked by the proactive opportunity states, not this ledger.',
+    description: 'List audited reminder deliveries on every channel (WhatsApp, email, SMS) with honest states (pending, sent, failed with retry time, dead, suppressed, unconfigured, no_address, skipped_cancelled, missed, uncertain, held), attempt counts, and typed failure codes. WhatsApp rows link to their SendLedger intent (sendIntentId, sendRevision) and carry the live unified state (unifiedState: sending/sent/uncertain/…) with the SendLedger state and native message id — the SendLedger is the send-state source of truth, this ledger owns scheduling and suppression.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: {
