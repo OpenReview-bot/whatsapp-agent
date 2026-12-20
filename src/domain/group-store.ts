@@ -12,6 +12,10 @@ import {
 } from './sqlite-values';
 import {
   diffGroupMetadata,
+  type GroupJoinRequestAction,
+  type GroupJoinRequestEventAction,
+  type GroupJoinRequestInfo,
+  type GroupJoinRequestMethod,
   type GroupMetadataField,
   type GroupMetadataSnapshot,
   type GroupParticipantInfo,
@@ -201,7 +205,8 @@ const TABLE_SQL_V2 = `
 
 export type GroupAdminAction =
   | 'create' | 'participants_add' | 'participants_remove' | 'participants_promote' | 'participants_demote'
-  | 'subject' | 'description' | 'picture' | 'settings' | 'leave';
+  | 'subject' | 'description' | 'picture' | 'settings' | 'leave'
+  | 'join_approve' | 'join_reject' | 'join_requests_refresh';
 
 export interface GroupAdminAudit {
   id: number;
@@ -216,7 +221,100 @@ export interface GroupAdminAudit {
 const ADMIN_ACTIONS: readonly GroupAdminAction[] = [
   'create', 'participants_add', 'participants_remove', 'participants_promote', 'participants_demote',
   'subject', 'description', 'picture', 'settings', 'leave',
+  'join_approve', 'join_reject', 'join_requests_refresh',
 ];
+
+// #501 slice 3: the durable join-request queue. One row per (group,
+// requester). The generation fences decisions: it increments whenever a
+// resolved request reappears as pending, and a decision claim binds to the
+// generation it claimed, so a stale claim can never decide a newer request.
+// Claims are short-lived (DECISION_CLAIM_TTL_MS) — a crashed decider's claim
+// expires instead of wedging the row forever.
+const TABLE_SQL_V3 = `
+  CREATE TABLE IF NOT EXISTS group_join_requests (
+    group_id TEXT NOT NULL,
+    participant_jid TEXT NOT NULL,
+    participant_lid TEXT,
+    method TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    source TEXT NOT NULL DEFAULT 'poll',
+    generation INTEGER NOT NULL DEFAULT 1,
+    requested_at INTEGER NOT NULL,
+    first_seen_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    decided_at INTEGER,
+    decision_action TEXT,
+    last_error TEXT,
+    claim_action TEXT,
+    claim_generation INTEGER,
+    claimed_at INTEGER,
+    PRIMARY KEY (group_id, participant_jid)
+  );
+  CREATE INDEX IF NOT EXISTS idx_group_join_requests_group ON group_join_requests(group_id, status, requested_at);
+`;
+
+export type GroupJoinRequestStatus =
+  | 'pending' | 'approved' | 'rejected' | 'revoked' | 'resolved_external';
+
+export interface GroupJoinRequestRecord {
+  groupId: string;
+  jid: string;
+  participantLid?: string;
+  method?: GroupJoinRequestMethod;
+  status: GroupJoinRequestStatus;
+  source: 'poll' | 'event';
+  generation: number;
+  requestedAt: number;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  decidedAt?: number;
+  decisionAction?: GroupJoinRequestAction;
+  lastError?: string;
+  claimAction?: GroupJoinRequestAction;
+  claimedAt?: number;
+}
+
+export const DECISION_CLAIM_TTL_MS = 2 * 60 * 1000;
+const JOIN_REQUEST_KEEP_RESOLVED = 500;
+
+const JOIN_REQUEST_STATUSES: readonly GroupJoinRequestStatus[] = [
+  'pending', 'approved', 'rejected', 'revoked', 'resolved_external',
+];
+const JOIN_REQUEST_METHOD_VALUES: readonly GroupJoinRequestMethod[] = [
+  'invite_link', 'linked_group_join', 'non_admin_add',
+];
+
+function joinRequestMethodValue(value: string | null): GroupJoinRequestMethod | undefined {
+  return JOIN_REQUEST_METHOD_VALUES.find((candidate) => candidate === value);
+}
+
+function decodeJoinRequest(row: unknown): GroupJoinRequestRecord {
+  const record = readSqliteRow(row);
+  const participantLid = readNullableSqliteText(record, 'participant_lid');
+  const method = joinRequestMethodValue(readNullableSqliteText(record, 'method'));
+  const decidedAt = readNullableSqliteNumber(record, 'decided_at');
+  const decisionAction = readNullableSqliteText(record, 'decision_action');
+  const lastError = readNullableSqliteText(record, 'last_error');
+  const claimAction = readNullableSqliteText(record, 'claim_action');
+  const claimedAt = readNullableSqliteNumber(record, 'claimed_at');
+  return {
+    groupId: readSqliteText(record, 'group_id'),
+    jid: readSqliteText(record, 'participant_jid'),
+    ...(participantLid !== null ? { participantLid } : {}),
+    ...(method !== undefined ? { method } : {}),
+    status: readChoice(record.status, JOIN_REQUEST_STATUSES, 'group join request status'),
+    source: readChoice(record.source, ['poll', 'event'], 'group join request source'),
+    generation: readSqliteNumber(record, 'generation'),
+    requestedAt: readSqliteNumber(record, 'requested_at'),
+    firstSeenAt: readSqliteNumber(record, 'first_seen_at'),
+    lastSeenAt: readSqliteNumber(record, 'last_seen_at'),
+    ...(decidedAt !== null ? { decidedAt } : {}),
+    ...(decisionAction === 'approve' || decisionAction === 'reject' ? { decisionAction } : {}),
+    ...(lastError !== null ? { lastError } : {}),
+    ...(claimAction === 'approve' || claimAction === 'reject' ? { claimAction } : {}),
+    ...(claimedAt !== null ? { claimedAt } : {}),
+  };
+}
 
 function decodeTargets(json: string): string[] {
   let parsed: unknown;
@@ -234,6 +332,7 @@ export class GroupStore {
     runMigrations(db, 'groups.admin', [
       { version: 1, name: 'baseline', up: () => { db.exec(TABLE_SQL); } },
       { version: 2, name: 'admin-actions', up: () => { db.exec(TABLE_SQL_V2); } },
+      { version: 3, name: 'join-requests', up: () => { db.exec(TABLE_SQL_V3); } },
     ]);
   }
 
@@ -449,6 +548,247 @@ export class GroupStore {
       audit.push(entry);
     }
     return audit;
+  }
+
+  // #501 slice 3: join-request queue. The poll is authoritative: rows the
+  // poll no longer lists resolve externally (decided elsewhere or withdrawn);
+  // a resolved row that reappears starts a new generation so decisions
+  // claimed against the old request can never land on the new one.
+
+  reconcileJoinRequests(
+    groupId: string,
+    polled: readonly GroupJoinRequestInfo[],
+    now: number,
+  ): { requests: GroupJoinRequestRecord[]; newCount: number; resolvedCount: number } {
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const polledJids = new Set(polled.map((entry) => entry.jid));
+      let newCount = 0;
+      for (const entry of polled) {
+        const existing = this.getJoinRequest(groupId, entry.jid);
+        if (!existing) {
+          this.db.prepare(`
+            INSERT INTO group_join_requests (
+              group_id, participant_jid, method, status, source, generation,
+              requested_at, first_seen_at, last_seen_at
+            ) VALUES (?, ?, ?, 'pending', 'poll', 1, ?, ?, ?)
+          `).run(groupId, entry.jid, entry.method ?? null, entry.requestedAt, now, now);
+          newCount++;
+        } else if (existing.status === 'pending') {
+          this.db.prepare(`
+            UPDATE group_join_requests
+            SET last_seen_at = ?, method = COALESCE(?, method)
+            WHERE group_id = ? AND participant_jid = ?
+          `).run(now, entry.method ?? null, groupId, entry.jid);
+        } else {
+          this.db.prepare(`
+            UPDATE group_join_requests
+            SET status = 'pending', source = 'poll', generation = generation + 1,
+              method = ?, requested_at = ?, first_seen_at = ?, last_seen_at = ?,
+              decided_at = NULL, decision_action = NULL, last_error = NULL,
+              claim_action = NULL, claim_generation = NULL, claimed_at = NULL
+            WHERE group_id = ? AND participant_jid = ?
+          `).run(entry.method ?? null, entry.requestedAt, now, now, groupId, entry.jid);
+          newCount++;
+        }
+      }
+      let resolvedCount = 0;
+      const pending = this.db.prepare(
+        "SELECT participant_jid FROM group_join_requests WHERE group_id = ? AND status = 'pending'",
+      ).all(groupId);
+      for (const row of pending) {
+        const jid = readSqliteText(readSqliteRow(row), 'participant_jid');
+        if (polledJids.has(jid)) continue;
+        const updated = this.db.prepare(`
+          UPDATE group_join_requests
+          SET status = 'resolved_external', decided_at = ?,
+            claim_action = NULL, claim_generation = NULL, claimed_at = NULL
+          WHERE group_id = ? AND participant_jid = ? AND status = 'pending'
+        `).run(now, groupId, jid);
+        resolvedCount += updated.changes;
+      }
+      this.pruneResolvedJoinRequests(groupId);
+      return { requests: this.listJoinRequests(groupId), newCount, resolvedCount };
+    });
+  }
+
+  /** Fast path from the Baileys event; the next poll reconciles authoritatively. */
+  ingestJoinRequestEvent(input: {
+    groupId: string;
+    participantJid: string;
+    participantLid?: string;
+    action: GroupJoinRequestEventAction;
+    method?: GroupJoinRequestMethod;
+    now: number;
+  }): { request: GroupJoinRequestRecord; created: boolean } {
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const existing = this.getJoinRequest(input.groupId, input.participantJid);
+      if (input.action === 'created') {
+        if (!existing) {
+          this.db.prepare(`
+            INSERT INTO group_join_requests (
+              group_id, participant_jid, participant_lid, method, status, source, generation,
+              requested_at, first_seen_at, last_seen_at
+            ) VALUES (?, ?, ?, ?, 'pending', 'event', 1, ?, ?, ?)
+          `).run(
+            input.groupId, input.participantJid, input.participantLid ?? null,
+            input.method ?? null, input.now, input.now, input.now,
+          );
+          return { request: this.requireJoinRequest(input.groupId, input.participantJid), created: true };
+        }
+        if (existing.status !== 'pending') {
+          this.db.prepare(`
+            UPDATE group_join_requests
+            SET status = 'pending', source = 'event', generation = generation + 1,
+              participant_lid = COALESCE(?, participant_lid), method = ?,
+              requested_at = ?, first_seen_at = ?, last_seen_at = ?,
+              decided_at = NULL, decision_action = NULL, last_error = NULL,
+              claim_action = NULL, claim_generation = NULL, claimed_at = NULL
+            WHERE group_id = ? AND participant_jid = ?
+          `).run(
+            input.participantLid ?? null, input.method ?? null, input.now, input.now, input.now,
+            input.groupId, input.participantJid,
+          );
+          return { request: this.requireJoinRequest(input.groupId, input.participantJid), created: true };
+        }
+        this.db.prepare(`
+          UPDATE group_join_requests
+          SET last_seen_at = ?, participant_lid = COALESCE(?, participant_lid),
+            method = COALESCE(?, method)
+          WHERE group_id = ? AND participant_jid = ?
+        `).run(input.now, input.participantLid ?? null, input.method ?? null, input.groupId, input.participantJid);
+        return { request: this.requireJoinRequest(input.groupId, input.participantJid), created: false };
+      }
+      const status: GroupJoinRequestStatus = input.action === 'revoked' ? 'revoked' : 'rejected';
+      if (!existing) {
+        this.db.prepare(`
+          INSERT INTO group_join_requests (
+            group_id, participant_jid, participant_lid, method, status, source, generation,
+            requested_at, first_seen_at, last_seen_at, decided_at
+          ) VALUES (?, ?, ?, ?, ?, 'event', 1, ?, ?, ?, ?)
+        `).run(
+          input.groupId, input.participantJid, input.participantLid ?? null,
+          input.method ?? null, status, input.now, input.now, input.now, input.now,
+        );
+        return { request: this.requireJoinRequest(input.groupId, input.participantJid), created: false };
+      }
+      if (existing.status === 'pending') {
+        this.db.prepare(`
+          UPDATE group_join_requests
+          SET status = ?, decided_at = ?, last_seen_at = ?,
+            claim_action = NULL, claim_generation = NULL, claimed_at = NULL
+          WHERE group_id = ? AND participant_jid = ?
+        `).run(status, input.now, input.now, input.groupId, input.participantJid);
+      }
+      return { request: this.requireJoinRequest(input.groupId, input.participantJid), created: false };
+    });
+  }
+
+  getJoinRequest(groupId: string, jid: string): GroupJoinRequestRecord | undefined {
+    const row = this.db.prepare(
+      'SELECT * FROM group_join_requests WHERE group_id = ? AND participant_jid = ?',
+    ).get(groupId, jid);
+    return row === null ? undefined : decodeJoinRequest(row);
+  }
+
+  listJoinRequests(
+    groupId: string,
+    options: { includeResolved?: boolean; limit?: number } = {},
+  ): GroupJoinRequestRecord[] {
+    const limit = Math.min(500, Math.max(1, Math.trunc(options.limit ?? 200)));
+    const rows = options.includeResolved
+      ? this.db.prepare(
+        'SELECT * FROM group_join_requests WHERE group_id = ? ORDER BY requested_at ASC, participant_jid ASC LIMIT ?',
+      ).all(groupId, limit)
+      : this.db.prepare(
+        "SELECT * FROM group_join_requests WHERE group_id = ? AND status = 'pending' ORDER BY requested_at ASC, participant_jid ASC LIMIT ?",
+      ).all(groupId, limit);
+    return rows.map(decodeJoinRequest);
+  }
+
+  pendingJoinRequestCount(groupId: string): number {
+    const row = readSqliteRow(this.db.prepare(
+      "SELECT COUNT(*) AS c FROM group_join_requests WHERE group_id = ? AND status = 'pending'",
+    ).get(groupId));
+    return readSqliteNumber(row, 'c');
+  }
+
+  /**
+   * Claims pending rows for one decision, bound to their current
+   * generation. A row under a live claim (younger than the claim TTL) is
+   * not claimable again — concurrent deciders refuse instead of deciding
+   * twice. Returns the JIDs actually claimed.
+   */
+  claimJoinRequests(
+    groupId: string,
+    jids: readonly string[],
+    action: GroupJoinRequestAction,
+    now: number,
+  ): string[] {
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const claimed: string[] = [];
+      for (const jid of jids) {
+        const updated = this.db.prepare(`
+          UPDATE group_join_requests
+          SET claim_action = ?, claim_generation = generation, claimed_at = ?
+          WHERE group_id = ? AND participant_jid = ? AND status = 'pending'
+            AND (claimed_at IS NULL OR claimed_at <= ?)
+        `).run(action, now, groupId, jid, now - DECISION_CLAIM_TTL_MS);
+        if (updated.changes === 1) claimed.push(jid);
+      }
+      return claimed;
+    });
+  }
+
+  /** Finalizes claimed rows the transport confirmed; the generation fence must still hold. */
+  finalizeJoinRequestDecisions(
+    groupId: string,
+    jids: readonly string[],
+    action: GroupJoinRequestAction,
+    now: number,
+  ): string[] {
+    const status: GroupJoinRequestStatus = action === 'approve' ? 'approved' : 'rejected';
+    const finalized: string[] = [];
+    for (const jid of jids) {
+      const updated = this.db.prepare(`
+        UPDATE group_join_requests
+        SET status = ?, decided_at = ?, decision_action = ?, last_error = NULL,
+          claim_action = NULL, claim_generation = NULL, claimed_at = NULL
+        WHERE group_id = ? AND participant_jid = ? AND status = 'pending'
+          AND claim_action = ? AND claim_generation = generation
+      `).run(status, now, action, groupId, jid, action);
+      if (updated.changes === 1) finalized.push(jid);
+    }
+    if (finalized.length > 0) this.pruneResolvedJoinRequests(groupId);
+    return finalized;
+  }
+
+  /** Releases claims after a failed decision; the requests stay pending. */
+  releaseJoinRequestClaims(groupId: string, jids: readonly string[], lastError?: string): void {
+    for (const jid of jids) {
+      this.db.prepare(`
+        UPDATE group_join_requests
+        SET claim_action = NULL, claim_generation = NULL, claimed_at = NULL,
+          last_error = COALESCE(?, last_error)
+        WHERE group_id = ? AND participant_jid = ? AND status = 'pending'
+      `).run(lastError?.slice(0, 60) ?? null, groupId, jid);
+    }
+  }
+
+  private pruneResolvedJoinRequests(groupId: string): void {
+    this.db.prepare(`
+      DELETE FROM group_join_requests
+      WHERE group_id = ? AND status != 'pending' AND participant_jid NOT IN (
+        SELECT participant_jid FROM group_join_requests
+        WHERE group_id = ? AND status != 'pending'
+        ORDER BY decided_at DESC, participant_jid DESC LIMIT ?
+      )
+    `).run(groupId, groupId, JOIN_REQUEST_KEEP_RESOLVED);
+  }
+
+  private requireJoinRequest(groupId: string, jid: string): GroupJoinRequestRecord {
+    const record = this.getJoinRequest(groupId, jid);
+    if (!record) throw new Error(`Group join request vanished: ${groupId}`);
+    return record;
   }
 
   get(groupId: string): GroupRecord | undefined {

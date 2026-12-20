@@ -1,6 +1,6 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
-import type { CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, GroupAuditDto, GroupMetadataDto, GroupParticipantOutcomeDto, GroupSettingsPatchDto, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
+import type { CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, GroupAuditDto, GroupJoinDecisionDto, GroupJoinRequestsDto, GroupMetadataDto, GroupParticipantOutcomeDto, GroupSettingsPatchDto, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 
 /** #501 slice 2: a group mutation either executed or waits on owner confirmation. */
 export interface GroupMutationResult {
@@ -804,6 +804,26 @@ export const api = {
   async getGroupAudit(groupId: string, limit = 10): Promise<{ audit: GroupAuditDto[] }> {
     const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/audit?limit=${limit}`, { cache: 'no-store' });
     return handleResponse(res, 'Failed to fetch group audit', responseContracts.groupAudit);
+  },
+
+  // #501 slice 3: the join-request approval queue. refresh polls WhatsApp
+  // authoritatively; decisions answer per-request outcomes.
+  async getGroupJoinRequests(groupId: string, refresh = false): Promise<GroupJoinRequestsDto> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/join-requests${refresh ? '?refresh=1' : ''}`, { cache: 'no-store' });
+    return handleResponse(res, 'Failed to fetch group join requests', responseContracts.groupJoinRequests);
+  },
+
+  async decideGroupJoinRequests(
+    groupId: string,
+    action: 'approve' | 'reject',
+    participants: string[],
+  ): Promise<GroupJoinDecisionDto> {
+    const res = await fetch(`${BASE_URL}/groups/${encodeURIComponent(groupId)}/join-requests/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, participants }),
+    });
+    return handleResponse(res, 'Failed to decide group join requests', responseContracts.groupJoinDecision);
   },
 
   async sendMessage(chatId: string, text: string, replyToMessageId?: string, clientMutationId?: string): Promise<{ success: boolean; message?: ChatMessage; state: string; intentId: string }> {

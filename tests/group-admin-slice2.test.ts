@@ -197,6 +197,9 @@ class FakeGroupTransport implements GroupTransportPort {
     this.leaveCalls++;
     this.metadata = { ...this.metadata, selfRole: 'not_participant' };
   }
+
+  async listGroupJoinRequests(): Promise<never> { throw new Error('not used in slice 2 tests'); }
+  async updateGroupJoinRequests(): Promise<never> { throw new Error('not used in slice 2 tests'); }
 }
 
 function makeService(

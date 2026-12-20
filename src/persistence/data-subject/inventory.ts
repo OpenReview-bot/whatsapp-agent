@@ -131,6 +131,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
     kind: 'contact',
     via: [{ parent: 'group_metadata', parentKey: 'group_id', columns: ['group_id'] }],
   },
+  // #501 slice 3: a join-request row is about its requester; erasure deletes
+  // the row outright (the queue entry is the contact's own request).
+  group_join_requests: { kind: 'contact', columns: cols('participant_jid', 'participant_lid') },
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
   inbound_job_clock: none('A single monotonic integer; no contact identifiers or messages'),
   webhook_archive_contacts: { kind: 'contact', columns: cols('chat_id') },

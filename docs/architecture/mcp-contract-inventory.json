@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 156,
-      "toolListJsonBytes": 79544,
+      "count": 158,
+      "toolListJsonBytes": 81647,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -84,6 +84,8 @@
         "whatsapp_group_invite_get",
         "whatsapp_group_invite_revoke",
         "whatsapp_group_invite_send",
+        "whatsapp_group_join_request_decide",
+        "whatsapp_group_join_requests",
         "whatsapp_group_leave",
         "whatsapp_group_metadata",
         "whatsapp_group_participants_update",
@@ -174,8 +176,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 75,
-      "toolListJsonBytes": 33472,
+      "count": 76,
+      "toolListJsonBytes": 34406,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -216,6 +218,7 @@
         "whatsapp_get_workspace_stats",
         "whatsapp_group_audit",
         "whatsapp_group_invite_get",
+        "whatsapp_group_join_requests",
         "whatsapp_group_metadata",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
@@ -277,8 +280,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 157,
-      "toolListJsonBytes": 80348,
+      "count": 159,
+      "toolListJsonBytes": 82451,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -355,6 +358,8 @@
         "whatsapp_group_invite_get",
         "whatsapp_group_invite_revoke",
         "whatsapp_group_invite_send",
+        "whatsapp_group_join_request_decide",
+        "whatsapp_group_join_requests",
         "whatsapp_group_leave",
         "whatsapp_group_metadata",
         "whatsapp_group_participants_update",
@@ -447,8 +452,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 157,
-      "toolListJsonBytes": 80348,
+      "count": 159,
+      "toolListJsonBytes": 82451,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -525,6 +530,8 @@
         "whatsapp_group_invite_get",
         "whatsapp_group_invite_revoke",
         "whatsapp_group_invite_send",
+        "whatsapp_group_join_request_decide",
+        "whatsapp_group_join_requests",
         "whatsapp_group_leave",
         "whatsapp_group_metadata",
         "whatsapp_group_participants_update",
@@ -615,8 +622,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 156,
-      "toolListJsonBytes": 79544,
+      "count": 158,
+      "toolListJsonBytes": 81647,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -692,6 +699,8 @@
         "whatsapp_group_invite_get",
         "whatsapp_group_invite_revoke",
         "whatsapp_group_invite_send",
+        "whatsapp_group_join_request_decide",
+        "whatsapp_group_join_requests",
         "whatsapp_group_leave",
         "whatsapp_group_metadata",
         "whatsapp_group_participants_update",
@@ -782,8 +791,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 156,
-      "toolListJsonBytes": 79544,
+      "count": 158,
+      "toolListJsonBytes": 81647,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -859,6 +868,8 @@
         "whatsapp_group_invite_get",
         "whatsapp_group_invite_revoke",
         "whatsapp_group_invite_send",
+        "whatsapp_group_join_request_decide",
+        "whatsapp_group_join_requests",
         "whatsapp_group_leave",
         "whatsapp_group_metadata",
         "whatsapp_group_participants_update",
@@ -2334,6 +2345,9 @@
                   "group.participant_demoted",
                   "group.settings_changed",
                   "group.left",
+                  "group.join_request_received",
+                  "group.join_request_approved",
+                  "group.join_request_rejected",
                   "deal.at_risk",
                   "deal.risk_resolved",
                   "team.consensus_escalated",
@@ -4249,6 +4263,105 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_join_request_decide",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_join_request_decide",
+        "description": "Approve or reject pending join requests for a WhatsApp group. Requires this number to be a group admin. Per-request outcomes are honest: ok, failed with the transport status (the request stays pending), or refused with a reason (not pending, already a participant, opted out — approvals only; rejecting sends nothing and stays allowed — self, or a decision already in flight). Every attempt is audited.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "approve",
+                "reject"
+              ]
+            },
+            "participants": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "1-50 requester JIDs from whatsapp_group_join_requests"
+            }
+          },
+          "required": [
+            "groupId",
+            "action",
+            "participants"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-external",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_join_requests",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_join_requests",
+        "description": "List pending join requests for a WhatsApp group whose join-approval mode is on: requester JID, request method (invite_link/linked_group_join/non_admin_add when known), requested time, and queue generation, oldest first. Requires this number to be a group admin. Serves the durable queue; pass refresh=true to poll WhatsApp first (the poll is authoritative — requests decided elsewhere resolve out of the queue). Pass includeResolved=true to also see recently approved/rejected/revoked requests.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "refresh": {
+              "type": "boolean",
+              "description": "Poll WhatsApp for the current pending list before answering"
+            },
+            "includeResolved": {
+              "type": "boolean",
+              "description": "Also return recently decided/withdrawn requests"
+            }
+          },
+          "required": [
+            "groupId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -7516,6 +7629,9 @@
                 "group.participant_demoted",
                 "group.settings_changed",
                 "group.left",
+                "group.join_request_received",
+                "group.join_request_approved",
+                "group.join_request_rejected",
                 "deal.at_risk",
                 "deal.risk_resolved",
                 "team.consensus_escalated",
@@ -8142,6 +8258,9 @@
                   "group.participant_demoted",
                   "group.settings_changed",
                   "group.left",
+                  "group.join_request_received",
+                  "group.join_request_approved",
+                  "group.join_request_rejected",
                   "deal.at_risk",
                   "deal.risk_resolved",
                   "team.consensus_escalated",
@@ -8336,6 +8455,8 @@
       "whatsapp_group_invite_get",
       "whatsapp_group_invite_revoke",
       "whatsapp_group_invite_send",
+      "whatsapp_group_join_request_decide",
+      "whatsapp_group_join_requests",
       "whatsapp_group_leave",
       "whatsapp_group_metadata",
       "whatsapp_group_participants_update",

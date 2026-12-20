@@ -1246,6 +1246,17 @@ export async function createFableWhatsAppAgent(options: {
         });
       }
     },
+    // #501 slice 3: join-request events feed the durable queue; the service
+    // is constructed after the client, so route through deferredServices
+    // like the group-metadata inbound refresh does.
+    onGroupJoinRequest: (event) => {
+      void deferredServices.groupAdmin?.ingestJoinRequestEvent(event).catch((error: unknown) => {
+        logEvent('warn', 'group_join_request_ingest_failed', {
+          chat: hashChatId(event.groupId),
+          error: describeError(error),
+        });
+      });
+    },
     onCall: (event) => {
       void deferredServices.callHandler?.handle(event);
     },

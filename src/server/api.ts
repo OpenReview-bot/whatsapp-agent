@@ -1486,6 +1486,55 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
   });
 
+  // #501 slice 3: the join-request approval queue. Reads and decisions are
+  // admin-only in the service; refresh=1 polls WhatsApp authoritatively.
+
+  app.get('/api/groups/:groupId/join-requests', async (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    try {
+      const result = await groupAdmin.listJoinRequests(c.req.param('groupId'), {
+        refresh: c.req.query('refresh') === '1',
+        includeResolved: c.req.query('includeResolved') === '1',
+      });
+      c.header('Cache-Control', 'no-store');
+      return c.json(result);
+    } catch (error) {
+      return groupError(c, error);
+    }
+  });
+
+  app.post('/api/groups/:groupId/join-requests/decide', async (c) => {
+    const groupAdmin = deps.groupAdmin;
+    if (!groupAdmin) return groupAdminUnavailable(c);
+    const { tooLarge, body } = await readFunnelJson(c, 16_384);
+    if (tooLarge) return c.json({ error: 'Request body too large' }, 413);
+    if (!body) return c.json({ error: 'action and participants are required' }, 400);
+    const action = body.action;
+    if (action !== 'approve' && action !== 'reject') {
+      return c.json({ error: 'action must be approve or reject' }, 400);
+    }
+    if (!Array.isArray(body.participants)) {
+      return c.json({ error: 'participants must be an array of JIDs' }, 400);
+    }
+    try {
+      const participants: string[] = [];
+      for (const entry of body.participants) {
+        if (typeof entry !== 'string') return c.json({ error: 'participants must be JID strings' }, 400);
+        participants.push(deps.whatsappClient?.canonicalizeJid && !entry.endsWith('@lid')
+          ? await deps.whatsappClient.canonicalizeJid(entry)
+          : entry);
+      }
+      const result = await groupAdmin.decideJoinRequests(c.req.param('groupId'), action, participants, {
+        source: 'ui',
+      });
+      c.header('Cache-Control', 'no-store');
+      return c.json(result);
+    } catch (error) {
+      return groupError(c, error);
+    }
+  });
+
   app.get('/api/predictive/scores', (c) => {
     const scores = deps.memoryStore.getPredictiveScoreStore().list('default', 200);
     const hotLeads = scores.filter((s) => s.classification === 'hot_lead').length;

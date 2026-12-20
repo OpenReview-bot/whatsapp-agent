@@ -167,6 +167,7 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
     && connection.updateGroupSubject && connection.updateGroupDescription && connection.updateGroupPicture
     && connection.setGroupAnnouncement && connection.setGroupLocked && connection.setGroupMemberAddMode
     && connection.setGroupJoinApprovalMode && connection.setGroupEphemeral && connection.leaveGroup
+    && connection.listGroupJoinRequests && connection.updateGroupJoinRequests
       ? {
           getGroupMetadata: connection.getGroupMetadata.bind(connection),
           getGroupInviteCode: connection.getGroupInviteCode.bind(connection),
@@ -183,6 +184,8 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
           setGroupJoinApprovalMode: connection.setGroupJoinApprovalMode.bind(connection),
           setGroupEphemeral: connection.setGroupEphemeral.bind(connection),
           leaveGroup: connection.leaveGroup.bind(connection),
+          listGroupJoinRequests: connection.listGroupJoinRequests.bind(connection),
+          updateGroupJoinRequests: connection.updateGroupJoinRequests.bind(connection),
         }
       : undefined;
   const groupAdmin = deps.groupAdmin ?? (groupTransport

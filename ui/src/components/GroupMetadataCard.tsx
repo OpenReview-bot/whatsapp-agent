@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ImagePlus, Link2, Lock, LogOut, Megaphone, ShieldCheck, Timer, UserCheck, UserMinus, UserPlus, Users } from 'lucide-react';
 import { api, ApiError, type GroupMutationResult } from '../api/client';
-import type { GroupAuditDto, GroupMetadataDto } from '../api/types';
+import type { GroupAuditDto, GroupJoinRequestDto, GroupMetadataDto } from '../api/types';
 import { useLocale } from '../locale-context';
 import { confirmDialog } from './confirm';
 
@@ -51,6 +51,17 @@ export function GroupMetadataCard({ groupId }: { groupId: string }) {
   const [descriptionDraft, setDescriptionDraft] = useState('');
   const [addDraft, setAddDraft] = useState('');
   const [audit, setAudit] = useState<GroupAuditDto[]>([]);
+  // #501 slice 3: pending join requests; null until the first queue load.
+  const [joinRequests, setJoinRequests] = useState<GroupJoinRequestDto[] | null>(null);
+
+  const loadJoinRequests = useCallback(async (refresh: boolean) => {
+    try {
+      const queue = await api.getGroupJoinRequests(groupId, refresh);
+      setJoinRequests(queue.requests);
+    } catch {
+      setJoinRequests((current) => current ?? []);
+    }
+  }, [groupId]);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -60,6 +71,9 @@ export function GroupMetadataCard({ groupId }: { groupId: string }) {
       setDescriptionDraft(group.description ?? '');
       const auditResult = await api.getGroupAudit(groupId, 5).catch(() => ({ audit: [] as GroupAuditDto[] }));
       setAudit(auditResult.audit);
+      if (group.selfRole === 'admin' || group.selfRole === 'superadmin') {
+        await loadJoinRequests(false);
+      }
     } catch (error) {
       if (signal?.aborted) return;
       setResult({
@@ -67,7 +81,7 @@ export function GroupMetadataCard({ groupId }: { groupId: string }) {
         state: error instanceof ApiError && error.status === 501 ? { kind: 'unavailable' } : { kind: 'error' },
       });
     }
-  }, [groupId]);
+  }, [groupId, loadJoinRequests]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -79,6 +93,9 @@ export function GroupMetadataCard({ groupId }: { groupId: string }) {
         setDescriptionDraft(group.description ?? '');
         const auditResult = await api.getGroupAudit(groupId, 5).catch(() => ({ audit: [] as GroupAuditDto[] }));
         setAudit(auditResult.audit);
+        if (group.selfRole === 'admin' || group.selfRole === 'superadmin') {
+          await loadJoinRequests(false);
+        }
       } catch (error) {
         if (controller.signal.aborted) return;
         setResult({
@@ -89,7 +106,7 @@ export function GroupMetadataCard({ groupId }: { groupId: string }) {
     };
     void loadGroup();
     return () => controller.abort();
-  }, [groupId]);
+  }, [groupId, loadJoinRequests]);
 
   const state: CardState | null = result?.groupId === groupId ? result.state : null;
 
@@ -122,6 +139,30 @@ export function GroupMetadataCard({ groupId }: { groupId: string }) {
       setNote(failed.length > 0
         ? tr(`خلص مع ${failed.length} نتيجة مش ناجحة.`, `Done with ${failed.length} unsuccessful result(s).`)
         : tr('تم.', 'Done.'));
+      const auditResult = await api.getGroupAudit(groupId, 5).catch(() => ({ audit: [] as GroupAuditDto[] }));
+      setAudit(auditResult.audit);
+    } catch (error) {
+      setNote(error instanceof ApiError ? error.message : tr('حصلت مشكلة، جرّب تاني.', 'Something went wrong, try again.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // #501 slice 3: decide one queued request; the response carries the
+  // refreshed queue, and an approval also refreshes the roster.
+  const decideJoinRequest = async (action: 'approve' | 'reject', jid: string) => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const outcome = await api.decideGroupJoinRequests(groupId, action, [jid]);
+      setJoinRequests(outcome.requests);
+      const failed = outcome.results.filter((entry) => entry.outcome !== 'ok');
+      setNote(failed.length > 0
+        ? tr(`الطلب لسه مستني: ${failed[0]?.reason ?? failed[0]?.status ?? ''}`, `Request still pending: ${failed[0]?.reason ?? failed[0]?.status ?? ''}`)
+        : action === 'approve'
+          ? tr('تمت الموافقة على الطلب.', 'Join request approved.')
+          : tr('تم رفض الطلب.', 'Join request rejected.'));
+      if (action === 'approve' && failed.length === 0) await load();
       const auditResult = await api.getGroupAudit(groupId, 5).catch(() => ({ audit: [] as GroupAuditDto[] }));
       setAudit(auditResult.audit);
     } catch (error) {
@@ -300,6 +341,51 @@ export function GroupMetadataCard({ groupId }: { groupId: string }) {
               </li>
             ))}
           </ul>
+
+          {(group.joinApprovalMode || (joinRequests?.length ?? 0) > 0) && (
+            <div className="wa-group-join-queue">
+              <div className="wa-group-action-row">
+                <span>
+                  <UserCheck size={13} aria-hidden="true" />{' '}
+                  {tr(`طلبات الانضمام (${joinRequests?.length ?? 0})`, `Join requests (${joinRequests?.length ?? 0})`)}
+                </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void loadJoinRequests(true)}
+                >
+                  {tr('تحديث', 'Refresh')}
+                </button>
+              </div>
+              {joinRequests !== null && joinRequests.length === 0 && (
+                <p className="wa-group-card-note">{tr('مفيش طلبات مستنية.', 'No pending requests.')}</p>
+              )}
+              <ul className="wa-group-participants" aria-label={tr('طلبات الانضمام المستنية', 'Pending join requests')}>
+                {(joinRequests ?? []).map((request) => (
+                  <li key={`${request.jid}:${request.generation}`}>
+                    <span dir="ltr">{shortJid(request.jid)}</span>
+                    <span className="wa-group-card-role">
+                      {request.method === 'invite_link'
+                        ? tr('رابط دعوة', 'Invite link')
+                        : request.method === 'non_admin_add'
+                          ? tr('إضافة عضو', 'Member add')
+                          : request.method === 'linked_group_join'
+                            ? tr('مجموعة مرتبطة', 'Linked group')
+                            : tr('طلب انضمام', 'Join request')}
+                      {' · '}
+                      {new Date(request.requestedAt).toLocaleString(language === 'ar' ? 'ar-EG' : 'en-US', { dateStyle: 'short', timeStyle: 'short' })}
+                    </span>
+                    <button type="button" disabled={busy} onClick={() => void decideJoinRequest('approve', request.jid)}>
+                      <UserCheck size={12} aria-hidden="true" /> {tr('موافقة', 'Approve')}
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => void decideJoinRequest('reject', request.jid)}>
+                      <UserMinus size={12} aria-hidden="true" /> {tr('رفض', 'Reject')}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <label className="wa-group-action-row">
             <span><UserPlus size={13} aria-hidden="true" /> {tr('إضافة', 'Add')}</span>

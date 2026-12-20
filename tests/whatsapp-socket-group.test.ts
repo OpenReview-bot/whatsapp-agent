@@ -99,15 +99,31 @@ class FakeSocket implements WhatsAppSocketPort {
   async groupJoinApprovalMode(_jid: string, mode: string) { this.groupCalls.push(`joinApproval:${mode}`); }
   async groupToggleEphemeral(_jid: string, seconds: number) { this.groupCalls.push(`ephemeral:${seconds}`); }
   async groupLeave(jid: string) { this.groupCalls.push(`leave:${jid}`); }
+
+  // Slice 3 operations.
+  async groupRequestParticipantsList(_jid: string): Promise<Array<Record<string, string>>> {
+    this.groupCalls.push('joinRequests:list');
+    return [
+      { jid: '201000000010@s.whatsapp.net', request_time: '1700000000', request_method: 'invite_link' },
+      { jid: 'junk' },
+    ];
+  }
+
+  async groupRequestParticipantsUpdate(_jid: string, participants: string[], action: 'approve' | 'reject') {
+    this.groupCalls.push(`joinRequests:${action}:${participants.length}`);
+    return participants.map((participant) => ({ jid: participant, status: '200' }));
+  }
 }
 
 const registeredCreds: FakeCreds = { registered: true, me: { id: '201000000000:5@s.whatsapp.net' } };
 
 function makeClient(withGroupOps = true) {
   const sockets: FakeSocket[] = [];
+  const joinRequestEvents: unknown[] = [];
   const sessionDir = mkdtempSync(join(tmpdir(), 'wa-group-'));
   const client = new WhatsAppSocketClient({
     sessionDir,
+    onGroupJoinRequest: (event) => joinRequestEvents.push(event),
     socketFactory: () => {
       const sock = new FakeSocket(registeredCreds, withGroupOps);
       sockets.push(sock);
@@ -120,7 +136,7 @@ function makeClient(withGroupOps = true) {
     versionProvider: async () => ({ version: [2, 3000, 0] }),
     reconnectDelays: { baseMs: 5, maxMs: 20 },
   });
-  return { client, sockets, cleanup: () => rmSync(sessionDir, { recursive: true, force: true }) };
+  return { client, sockets, joinRequestEvents, cleanup: () => rmSync(sessionDir, { recursive: true, force: true }) };
 }
 
 async function started(withGroupOps = true) {
@@ -203,6 +219,58 @@ describe('Baileys group operations (#501)', () => {
         `leave:${GROUP}`,
       ]);
       expect(client.selfJids()).toContain(SELF);
+    } finally {
+      await client.disconnect();
+      cleanup();
+    }
+  });
+
+  it('delegates slice 3 join-request poll and decisions, normalizing the attrs', async () => {
+    const { client, sock, cleanup } = await started();
+    try {
+      const pending = await client.listGroupJoinRequests(GROUP);
+      expect(pending).toEqual([
+        { jid: '201000000010@s.whatsapp.net', requestedAt: 1_700_000_000_000, method: 'invite_link' },
+      ]);
+      const results = await client.updateGroupJoinRequests(GROUP, ['201000000010@s.whatsapp.net'], 'approve');
+      expect(results).toEqual([{ jid: '201000000010@s.whatsapp.net', status: '200' }]);
+      expect(sock.groupCalls).toEqual(['joinRequests:list', 'joinRequests:approve:1']);
+      expect(client.listGroupJoinRequests(SELF)).rejects.toThrow(/group/i);
+    } finally {
+      await client.disconnect();
+      cleanup();
+    }
+  });
+
+  it('fails honestly when the port leaves join-request operations out', async () => {
+    const { client, sock, cleanup } = await started();
+    try {
+      Object.defineProperty(sock, 'groupRequestParticipantsList', { value: undefined });
+      Object.defineProperty(sock, 'groupRequestParticipantsUpdate', { value: undefined });
+      expect(client.listGroupJoinRequests(GROUP)).rejects.toThrow(/not supported/);
+      expect(client.updateGroupJoinRequests(GROUP, ['201000000010@s.whatsapp.net'], 'reject'))
+        .rejects.toThrow(/not supported/);
+    } finally {
+      await client.disconnect();
+      cleanup();
+    }
+  });
+
+  it('normalizes group.join-request events into the callback and drops malformed ones', async () => {
+    const { client, sock, joinRequestEvents, cleanup } = await started();
+    try {
+      await sock.ev.emit('group.join-request', {
+        id: GROUP, author: '201000000002@s.whatsapp.net',
+        participant: '88481234567891@lid', participantPn: '201000000010@s.whatsapp.net',
+        action: 'created', method: 'non_admin_add',
+      });
+      await sock.ev.emit('group.join-request', {
+        id: GROUP, author: '201000000002@s.whatsapp.net', participant: 'junk', action: 'created', method: undefined,
+      });
+      expect(joinRequestEvents).toEqual([{
+        groupId: GROUP, participantJid: '201000000010@s.whatsapp.net',
+        participantLid: '88481234567891@lid', action: 'created', method: 'non_admin_add',
+      }]);
     } finally {
       await client.disconnect();
       cleanup();

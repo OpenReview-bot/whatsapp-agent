@@ -1,5 +1,10 @@
 import { GroupAdminError, type GroupAdminService } from '../../agent/group-admin-service';
-import { GROUP_PARTICIPANT_ACTIONS, type GroupParticipantAction } from '../../transport/group-admin';
+import {
+  GROUP_JOIN_REQUEST_ACTIONS,
+  GROUP_PARTICIPANT_ACTIONS,
+  type GroupJoinRequestAction,
+  type GroupParticipantAction,
+} from '../../transport/group-admin';
 import {
   canonicalizeChatId,
   optionalBoolean,
@@ -47,6 +52,13 @@ function actionArg(args: Record<string, unknown>): GroupParticipantAction {
   const action = requiredString(args.action, 'action');
   const found = GROUP_PARTICIPANT_ACTIONS.find((candidate) => candidate === action);
   if (!found) throw new Error('action must be add, remove, promote, or demote');
+  return found;
+}
+
+function joinRequestActionArg(args: Record<string, unknown>): GroupJoinRequestAction {
+  const action = requiredString(args.action, 'action');
+  const found = GROUP_JOIN_REQUEST_ACTIONS.find((candidate) => candidate === action);
+  if (!found) throw new Error('action must be approve or reject');
   return found;
 }
 
@@ -340,6 +352,54 @@ export const groupTools: McpToolDefinition[] = [
     handler: async (args, ctx) => {
       const service = groupAdmin(ctx);
       return { audit: service.listAudit(groupIdArg(args), optionalNumber(args.limit, 'limit') ?? 50) };
+    },
+  },
+  {
+    name: 'whatsapp_group_join_requests',
+    description: 'List pending join requests for a WhatsApp group whose join-approval mode is on: requester JID, request method (invite_link/linked_group_join/non_admin_add when known), requested time, and queue generation, oldest first. Requires this number to be a group admin. Serves the durable queue; pass refresh=true to poll WhatsApp first (the poll is authoritative — requests decided elsewhere resolve out of the queue). Pass includeResolved=true to also see recently approved/rejected/revoked requests.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'Group id ending in @g.us' },
+        refresh: { type: 'boolean', description: 'Poll WhatsApp for the current pending list before answering' },
+        includeResolved: { type: 'boolean', description: 'Also return recently decided/withdrawn requests' },
+      },
+      required: ['groupId'],
+    },
+    handler: async (args, ctx) => {
+      const service = groupAdmin(ctx);
+      const result = await service.listJoinRequests(groupIdArg(args), {
+        refresh: optionalBoolean(args.refresh, 'refresh') ?? false,
+        includeResolved: optionalBoolean(args.includeResolved, 'includeResolved') ?? false,
+      });
+      return {
+        requests: result.requests, pendingCount: result.pendingCount,
+        refreshed: result.refreshed, newCount: result.newCount, resolvedCount: result.resolvedCount,
+      };
+    },
+  },
+  {
+    name: 'whatsapp_group_join_request_decide',
+    description: 'Approve or reject pending join requests for a WhatsApp group. Requires this number to be a group admin. Per-request outcomes are honest: ok, failed with the transport status (the request stays pending), or refused with a reason (not pending, already a participant, opted out — approvals only; rejecting sends nothing and stays allowed — self, or a decision already in flight). Every attempt is audited.',
+    annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'Group id ending in @g.us' },
+        action: { type: 'string', enum: ['approve', 'reject'] },
+        participants: { type: 'array', items: { type: 'string' }, description: '1-50 requester JIDs from whatsapp_group_join_requests' },
+      },
+      required: ['groupId', 'action', 'participants'],
+    },
+    handler: async (args, ctx) => {
+      const service = groupAdmin(ctx);
+      const participants = await canonicalParticipants(ctx, participantsArg(args));
+      const result = await service.decideJoinRequests(
+        groupIdArg(args), joinRequestActionArg(args), participants, { source: 'mcp' },
+      );
+      return { results: result.results, requests: result.requests, pendingCount: result.pendingCount };
     },
   },
 ];

@@ -190,3 +190,10 @@
   font-weight: 500;
   cursor: pointer;
 }
+
+/* #501 slice 3: join-request queue rows reuse the participant row rhythm. */
+.saas-shell .wa-group-join-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

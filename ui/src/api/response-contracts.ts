@@ -503,6 +503,38 @@ export const responseContracts = {
       targets: strings, detail: string, createdAt: number,
     })),
   }),
+  // #501 slice 3: the join-request queue and its decision outcomes.
+  groupJoinRequests: fields({
+    requests: array(fields({
+      groupId: string, jid: string, participantLid: optionalString,
+      method: optional(oneOf('invite_link', 'linked_group_join', 'non_admin_add')),
+      status: oneOf('pending', 'approved', 'rejected', 'revoked', 'resolved_external'),
+      source: oneOf('poll', 'event'), generation: number,
+      requestedAt: number, firstSeenAt: number, lastSeenAt: number,
+      decidedAt: optionalNumber,
+      decisionAction: optional(oneOf('approve', 'reject')),
+      lastError: optionalString,
+      claimAction: optional(oneOf('approve', 'reject')), claimedAt: optionalNumber,
+    })),
+    pendingCount: number, refreshed: boolean, newCount: number, resolvedCount: number,
+  }),
+  groupJoinDecision: fields({
+    results: array(fields({
+      jid: string, outcome: oneOf('ok', 'failed', 'refused'), reason: optionalString, status: optionalString,
+    })),
+    requests: array(fields({
+      groupId: string, jid: string, participantLid: optionalString,
+      method: optional(oneOf('invite_link', 'linked_group_join', 'non_admin_add')),
+      status: oneOf('pending', 'approved', 'rejected', 'revoked', 'resolved_external'),
+      source: oneOf('poll', 'event'), generation: number,
+      requestedAt: number, firstSeenAt: number, lastSeenAt: number,
+      decidedAt: optionalNumber,
+      decisionAction: optional(oneOf('approve', 'reject')),
+      lastError: optionalString,
+      claimAction: optional(oneOf('approve', 'reject')), claimedAt: optionalNumber,
+    })),
+    pendingCount: number,
+  }),
   calls: fields({
     calls: array(fields({
       callId: string, chatId: string, callerJid: string, direction: oneOf('inbound'),

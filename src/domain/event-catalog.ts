@@ -339,6 +339,42 @@ export const EVENT_CATALOG = [
     sample: { chatId: '120363000000000001@g.us', actor: 'owner' },
   },
   {
+    name: 'group.join_request_received', version: 1, sources: ['baileys'],
+    description: 'New pending join requests entered a group approval queue (poll or Baileys join-request event). Counts only — requester JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'newCount', type: 'number', required: true },
+      { name: 'pendingCount', type: 'number', required: true },
+    ],
+    sample: { chatId: '120363000000000001@g.us', newCount: 1, pendingCount: 3 },
+  },
+  {
+    name: 'group.join_request_approved', version: 1, sources: ['baileys'],
+    description: 'Pending join requests were approved through the group-admin queue. Counts only — requester JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'requested', type: 'number', required: true },
+      { name: 'succeeded', type: 'number', required: true },
+      { name: 'failed', type: 'number', required: true },
+      { name: 'pendingCount', type: 'number' },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', requested: 2, succeeded: 2, failed: 0, pendingCount: 1, actor: 'owner' },
+  },
+  {
+    name: 'group.join_request_rejected', version: 1, sources: ['baileys'],
+    description: 'Pending join requests were rejected through the group-admin queue. Counts only — requester JIDs are never event data.',
+    fields: [
+      chat,
+      { name: 'requested', type: 'number', required: true },
+      { name: 'succeeded', type: 'number', required: true },
+      { name: 'failed', type: 'number', required: true },
+      { name: 'pendingCount', type: 'number' },
+      { name: 'actor', type: 'string', required: true, values: ['owner', 'external'] },
+    ],
+    sample: { chatId: '120363000000000001@g.us', requested: 1, succeeded: 1, failed: 0, pendingCount: 0, actor: 'owner' },
+  },
+  {
     name: 'deal.at_risk', version: 1, sources: ['crm'],
     description: 'A sales deal crossed the owner radar-alert threshold and an executive alert was raised, reminded or escalated. Metadata only: stage, severity band, score and risk codes — never customer text.',
     fields: [
@@ -951,6 +987,49 @@ export function mapGroupLeft(input: GroupLeftLike): CatalogEmission {
     event: 'group.left',
     data: {
       chatId: input.groupId,
+      actor: input.actor ?? 'owner',
+    },
+  };
+}
+
+export interface GroupJoinRequestReceivedLike {
+  groupId: string;
+  newCount: number;
+  pendingCount: number;
+}
+
+/** #501 slice 3: queue arrivals announce counts only — requester JIDs stay in the queue store. */
+export function mapGroupJoinRequestReceived(input: GroupJoinRequestReceivedLike): CatalogEmission {
+  return {
+    event: 'group.join_request_received',
+    data: {
+      chatId: input.groupId,
+      newCount: input.newCount,
+      pendingCount: input.pendingCount,
+    },
+  };
+}
+
+export interface GroupJoinRequestDecidedLike {
+  groupId: string;
+  action: 'approve' | 'reject';
+  requested: number;
+  succeeded: number;
+  failed: number;
+  pendingCount?: number;
+  actor?: 'owner' | 'external';
+}
+
+/** #501 slice 3: decisions announce counts only, like participant mutations. */
+export function mapGroupJoinRequestDecided(input: GroupJoinRequestDecidedLike): CatalogEmission {
+  return {
+    event: input.action === 'approve' ? 'group.join_request_approved' : 'group.join_request_rejected',
+    data: {
+      chatId: input.groupId,
+      requested: input.requested,
+      succeeded: input.succeeded,
+      failed: input.failed,
+      ...(input.pendingCount !== undefined ? { pendingCount: input.pendingCount } : {}),
       actor: input.actor ?? 'owner',
     },
   };

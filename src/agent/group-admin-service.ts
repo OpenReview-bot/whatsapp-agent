@@ -1,8 +1,16 @@
 import { createHash, randomBytes } from 'node:crypto';
-import type { GroupAdminAction, GroupRecord, GroupStore } from '../domain/group-store';
+import {
+  DECISION_CLAIM_TTL_MS,
+  type GroupAdminAction,
+  type GroupJoinRequestRecord,
+  type GroupRecord,
+  type GroupStore,
+} from '../domain/group-store';
 import {
   mapGroupCreated,
   mapGroupInviteRevoked,
+  mapGroupJoinRequestDecided,
+  mapGroupJoinRequestReceived,
   mapGroupLeft,
   mapGroupMetadataChanged,
   mapGroupParticipantsChanged,
@@ -26,6 +34,9 @@ import {
   validateGroupDescription,
   validateGroupPicture,
   validateGroupSubject,
+  type GroupJoinRequestAction,
+  type GroupJoinRequestEventInfo,
+  type GroupJoinRequestInfo,
   type GroupMetadataField,
   type GroupMetadataSnapshot,
   type GroupParticipantAction,
@@ -68,6 +79,13 @@ export interface GroupTransportPort {
   setGroupJoinApprovalMode(groupId: string, on: boolean): Promise<void>;
   setGroupEphemeral(groupId: string, seconds: number): Promise<void>;
   leaveGroup(groupId: string): Promise<void>;
+  /** #501 slice 3: pending join requests, normalized from the Baileys poll. */
+  listGroupJoinRequests(groupId: string): Promise<GroupJoinRequestInfo[]>;
+  updateGroupJoinRequests(
+    groupId: string,
+    participants: string[],
+    action: GroupJoinRequestAction,
+  ): Promise<Array<{ jid: string; status: string }>>;
 }
 
 export type GroupAdminErrorCode =
@@ -163,6 +181,20 @@ export interface GroupMetadataResult {
   record: GroupRecord;
   refreshed: boolean;
   changedFields: GroupMetadataField[];
+}
+
+export interface GroupJoinRequestsResult {
+  requests: GroupJoinRequestRecord[];
+  pendingCount: number;
+  refreshed: boolean;
+  newCount: number;
+  resolvedCount: number;
+}
+
+export interface GroupJoinDecisionResult {
+  results: GroupParticipantOutcome[];
+  requests: GroupJoinRequestRecord[];
+  pendingCount: number;
 }
 
 export interface GroupInviteResult {
@@ -570,6 +602,219 @@ export class GroupAdminService {
   listAudit(groupId: string, limit = 50) {
     const validGroupId = this.validGroup(groupId);
     return this.deps.store.listAdminAudit(validGroupId, limit);
+  }
+
+  // #501 slice 3: the join-request queue. Reads and decisions are
+  // admin-only (WhatsApp only serves the approval queue to admins, and a
+  // decision admits or refuses a person). The poll is authoritative; the
+  // Baileys event is a fast path between polls. Decisions claim their rows
+  // (generation-fenced) before touching the transport, so concurrent
+  // deciders refuse instead of deciding twice, and any transport failure
+  // releases the claim with the request still pending — an unknown outcome
+  // never reads as a decision.
+
+  async listJoinRequests(
+    groupId: string,
+    options: { refresh?: boolean; includeResolved?: boolean } = {},
+  ): Promise<GroupJoinRequestsResult> {
+    const record = await this.requireAdmin(groupId);
+    const stored = this.deps.store.listJoinRequests(record.groupId, {
+      includeResolved: options.includeResolved,
+    });
+    if (!options.refresh) {
+      return {
+        requests: stored,
+        pendingCount: this.deps.store.pendingJoinRequestCount(record.groupId),
+        refreshed: false, newCount: 0, resolvedCount: 0,
+      };
+    }
+    let polled: GroupJoinRequestInfo[];
+    try {
+      polled = await this.deps.transport.listGroupJoinRequests(record.groupId);
+    } catch (error) {
+      this.adminAudit(record.groupId, 'join_requests_refresh', 'transport_failed');
+      // Stale beats absent once any queue state exists; a failed first poll
+      // (no rows, no earlier successful refresh) fails closed.
+      const hadQueue = stored.length > 0
+        || this.deps.store.listJoinRequests(record.groupId, { includeResolved: true }).length > 0
+        || this.deps.store.listAdminAudit(record.groupId)
+          .some((entry) => entry.action === 'join_requests_refresh' && entry.outcome === 'done');
+      if (!hadQueue) {
+        throw new GroupAdminError('transport_failed', `Join-request poll failed: ${describeErrorDetail(error)}`);
+      }
+      logEvent('warn', 'group_join_requests_poll_failed_serving_stale', {
+        chat: hashChatId(record.groupId),
+        error: describeErrorDetail(error),
+      });
+      return {
+        requests: stored,
+        pendingCount: this.deps.store.pendingJoinRequestCount(record.groupId),
+        refreshed: false, newCount: 0, resolvedCount: 0,
+      };
+    }
+    const { newCount, resolvedCount } = this.deps.store.reconcileJoinRequests(
+      record.groupId, polled, this.now(),
+    );
+    const pendingCount = this.deps.store.pendingJoinRequestCount(record.groupId);
+    this.adminAudit(
+      record.groupId, 'join_requests_refresh', 'done', [], `${pendingCount} pending, ${newCount} new`,
+    );
+    if (newCount > 0) {
+      this.emit(mapGroupJoinRequestReceived({ groupId: record.groupId, newCount, pendingCount }));
+    }
+    return {
+      requests: this.deps.store.listJoinRequests(record.groupId, {
+        includeResolved: options.includeResolved,
+      }),
+      pendingCount, refreshed: true, newCount, resolvedCount,
+    };
+  }
+
+  async decideJoinRequests(
+    groupId: string,
+    action: GroupJoinRequestAction,
+    participants: readonly string[],
+    options: { source: 'mcp' | 'ui' },
+  ): Promise<GroupJoinDecisionResult> {
+    const record = await this.requireAdmin(groupId);
+    const auditAction: GroupAdminAction = action === 'approve' ? 'join_approve' : 'join_reject';
+    const { accepted, refused } = this.screenJoinRequests(participants, action, record);
+    if (accepted.length === 0) {
+      this.adminAudit(record.groupId, auditAction, 'all_refused', [], refused.map((entry) => entry.reason).join(','));
+      return {
+        results: refused.map((entry) => ({ jid: entry.jid, outcome: 'refused' as const, reason: entry.reason })),
+        requests: this.deps.store.listJoinRequests(record.groupId),
+        pendingCount: this.deps.store.pendingJoinRequestCount(record.groupId),
+      };
+    }
+    this.takeMutationSlot(record.groupId);
+    const claimed = this.deps.store.claimJoinRequests(record.groupId, accepted, action, this.now());
+    const unclaimed = accepted.filter((jid) => !claimed.includes(jid));
+    for (const jid of unclaimed) refused.push({ jid, reason: 'decision_in_flight' });
+    if (claimed.length === 0) {
+      this.adminAudit(record.groupId, auditAction, 'all_refused', [], 'decision_in_flight');
+      return {
+        results: refused.map((entry) => ({ jid: entry.jid, outcome: 'refused' as const, reason: entry.reason })),
+        requests: this.deps.store.listJoinRequests(record.groupId),
+        pendingCount: this.deps.store.pendingJoinRequestCount(record.groupId),
+      };
+    }
+    let transportResults: Array<{ jid: string; status: string }>;
+    try {
+      transportResults = await this.deps.transport.updateGroupJoinRequests(record.groupId, claimed, action);
+    } catch (error) {
+      this.deps.store.releaseJoinRequestClaims(record.groupId, claimed);
+      this.adminAudit(record.groupId, auditAction, 'transport_failed', claimed);
+      throw new GroupAdminError('transport_failed', `Join-request ${action} failed: ${describeErrorDetail(error)}`);
+    }
+    const normalized = normalizeParticipantResults(transportResults, claimed);
+    const succeeded = normalized.filter((entry) => entry.ok).map((entry) => entry.jid);
+    const failed = normalized.filter((entry) => !entry.ok);
+    this.deps.store.finalizeJoinRequestDecisions(record.groupId, succeeded, action, this.now());
+    for (const entry of failed) {
+      this.deps.store.releaseJoinRequestClaims(record.groupId, [entry.jid], entry.status);
+    }
+    const results: GroupParticipantOutcome[] = [
+      ...refused.map((entry) => ({ jid: entry.jid, outcome: 'refused' as const, reason: entry.reason })),
+      ...normalized.map((entry) => entry.ok
+        ? { jid: entry.jid, outcome: 'ok' as const, status: entry.status }
+        : { jid: entry.jid, outcome: 'failed' as const, status: entry.status }),
+    ];
+    this.adminAudit(
+      record.groupId, auditAction,
+      failed.length === 0 ? `done:${options.source}` : `partial:${options.source}`,
+      claimed, `${succeeded.length}/${claimed.length} ok`,
+    );
+    const pendingCount = this.deps.store.pendingJoinRequestCount(record.groupId);
+    this.emit(mapGroupJoinRequestDecided({
+      groupId: record.groupId, action,
+      requested: claimed.length, succeeded: succeeded.length, failed: failed.length,
+      pendingCount, actor: 'owner',
+    }));
+    if (action === 'approve' && succeeded.length > 0) {
+      // Approvals change the roster; refresh it so later guards see the new members.
+      await this.refreshAfterMutation(record.groupId);
+    }
+    return {
+      results,
+      requests: this.deps.store.listJoinRequests(record.groupId),
+      pendingCount,
+    };
+  }
+
+  /** Baileys 'group.join-request' fast path; never throws into the socket handler. */
+  async ingestJoinRequestEvent(event: GroupJoinRequestEventInfo): Promise<void> {
+    const validGroupId = this.validGroup(event.groupId);
+    const { created } = this.deps.store.ingestJoinRequestEvent({
+      groupId: validGroupId,
+      participantJid: event.participantJid,
+      ...(event.participantLid !== undefined ? { participantLid: event.participantLid } : {}),
+      action: event.action,
+      ...(event.method !== undefined ? { method: event.method } : {}),
+      now: this.now(),
+    });
+    if (created) {
+      this.emit(mapGroupJoinRequestReceived({
+        groupId: validGroupId,
+        newCount: 1,
+        pendingCount: this.deps.store.pendingJoinRequestCount(validGroupId),
+      }));
+    }
+  }
+
+  /**
+   * Per-request pre-checks that never reach the transport: malformed JIDs,
+   * self, already-participant (approve), opted-out approvals (admitting
+   * someone who opted out of this number's messages would put them in a
+   * group this number speaks in; rejecting them sends nothing and stays
+   * allowed), requests that are not pending, and live decision claims.
+   */
+  private screenJoinRequests(
+    participants: readonly string[],
+    action: GroupJoinRequestAction,
+    record: GroupRecord,
+  ): { accepted: string[]; refused: Array<{ jid: string; reason: string }> } {
+    if (!Array.isArray(participants) || participants.length === 0 || participants.length > MAX_PARTICIPANTS_PER_CALL) {
+      throw new GroupAdminError('invalid_participant', `participants must list 1-${MAX_PARTICIPANTS_PER_CALL} JIDs`);
+    }
+    const self = this.selfJidSet();
+    const roster = new Set(record.participants.map((entry) => entry.jid));
+    const rosterComplete = record.participantCount <= record.participants.length;
+    const accepted: string[] = [];
+    const refused: Array<{ jid: string; reason: string }> = [];
+    const seen = new Set<string>();
+    for (const raw of participants) {
+      const jid = normalizeParticipantJid(raw);
+      if (jid === undefined) {
+        refused.push({ jid: typeof raw === 'string' ? raw.slice(0, 64) : 'invalid', reason: 'invalid_participant' });
+        continue;
+      }
+      if (seen.has(jid)) continue;
+      seen.add(jid);
+      if (self.has(jid)) {
+        refused.push({ jid, reason: 'self_protection' });
+        continue;
+      }
+      if (action === 'approve' && rosterComplete && roster.has(jid)) {
+        refused.push({ jid, reason: 'already_participant' });
+        continue;
+      }
+      if (action === 'approve' && this.deps.isOptedOut(jid)) {
+        refused.push({ jid, reason: 'recipient_opted_out' });
+        continue;
+      }
+      const queued = this.deps.store.getJoinRequest(record.groupId, jid);
+      if (!queued || queued.status !== 'pending') {
+        refused.push({ jid, reason: 'not_pending' });
+        continue;
+      }
+      if (queued.claimedAt !== undefined && this.now() - queued.claimedAt <= DECISION_CLAIM_TTL_MS) {
+        refused.push({ jid, reason: 'decision_in_flight' });
+        continue;
+      }
+      accepted.push(jid);
+    }
+    return { accepted, refused };
   }
 
   /** Adds follow WhatsApp semantics: any participant when memberAddMode is on, else admins only. */

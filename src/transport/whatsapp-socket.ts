@@ -31,8 +31,13 @@ import { canonicalizeParticipantJid, samePhoneIdentity } from '../crm/phone';
 import { callerPnJid, normalizeCallEvent, type NormalizedCallEvent } from './call-events';
 import {
   normalizeGroupMetadata,
+  normalizeJoinRequestEvent,
+  normalizeJoinRequestList,
   requireGroupJid,
   stripDevice,
+  type GroupJoinRequestAction,
+  type GroupJoinRequestEventInfo,
+  type GroupJoinRequestInfo,
   type GroupMetadataSnapshot,
 } from './group-admin';
 import {
@@ -180,6 +185,13 @@ export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpd
   groupJoinApprovalMode?: (jid: string, mode: 'on' | 'off') => Promise<void>;
   groupToggleEphemeral?: (jid: string, ephemeralExpiration: number) => Promise<void>;
   groupLeave?: (jid: string) => Promise<void>;
+  /** #501 slice 3: join-request queue, same optional-port rule. */
+  groupRequestParticipantsList?: (jid: string) => Promise<Array<Record<string, string>>>;
+  groupRequestParticipantsUpdate?: (
+    jid: string,
+    participants: string[],
+    action: 'approve' | 'reject',
+  ) => Promise<Array<{ jid?: string; status?: string }>>;
   ev: Pick<WASocket['ev'], 'on' | 'removeAllListeners'>;
   authState: { creds: Pick<AuthenticationState['creds'], 'registered'> };
   user?: Pick<NonNullable<WASocket['user']>, 'id' | 'lid' | 'name'>;
@@ -217,6 +229,8 @@ export type WhatsAppSocketOptions = {
   onMessageDelete?: (event: WhatsAppMessageDeleteEvent, metadata?: { historical: boolean }) => void;
   /** #500: normalized inbound call events with canonical chat ids. */
   onCall?: (event: NormalizedCallEvent) => void;
+  /** #501 slice 3: normalized group join-request events (created/revoked/rejected). */
+  onGroupJoinRequest?: (event: GroupJoinRequestEventInfo) => void;
   /**
    * Normalization drops that used to vanish silently (undecryptable/stub
    * bodies, unresolved LIDs, unsupported types, parse exceptions). The
@@ -347,6 +361,7 @@ export class WhatsAppSocketClient {
   private onMessageEditCallback?: WhatsAppSocketOptions['onMessageEdit'];
   private onMessageDeleteCallback?: WhatsAppSocketOptions['onMessageDelete'];
   private onCallCallback?: (event: NormalizedCallEvent) => void;
+  private onGroupJoinRequestCallback?: (event: GroupJoinRequestEventInfo) => void;
   // WA-016: every insertion path into these caches enforces the bound (FIFO eviction).
   private static readonly MAX_RAW_MESSAGES = 500;
   private static readonly MAX_TRANSPORT_JIDS = 1000;
@@ -465,6 +480,7 @@ export class WhatsAppSocketClient {
     this.onMessageEditCallback = options.onMessageEdit;
     this.onMessageDeleteCallback = options.onMessageDelete;
     this.onCallCallback = options.onCall;
+    this.onGroupJoinRequestCallback = options.onGroupJoinRequest;
     this.loadSocket = options.socketFactory
       ? prepareSocket(options.authStateFactory ?? useMultiFileAuthState, options.socketFactory)
       : prepareSocket(options.authStateFactory ?? useMultiFileAuthState, makeWASocket);
@@ -1028,6 +1044,24 @@ export class WhatsAppSocketClient {
           } catch (error) {
             logEvent('warn', 'whatsapp_call_event_failed', { error: describeErrorDetail(error) });
           }
+        }
+      });
+
+      // #501 slice 3: group join-request events. Baileys wires this event
+      // only for the non-admin-add stub today, so it is a fast path into
+      // the queue — the membership_approval_requests poll stays
+      // authoritative. Malformed payloads drop with a log line.
+      sock.ev.on('group.join-request', (raw) => {
+        if (generation !== this.socketGeneration) return;
+        try {
+          const normalized = normalizeJoinRequestEvent(raw);
+          if (!normalized) {
+            logEvent('warn', 'whatsapp_group_join_request_event_malformed');
+            return;
+          }
+          this.onGroupJoinRequestCallback?.(normalized);
+        } catch (error) {
+          logEvent('warn', 'whatsapp_group_join_request_event_failed', { error: describeErrorDetail(error) });
         }
       });
 
@@ -1795,6 +1829,41 @@ export class WhatsAppSocketClient {
     }
     await socketAtEntry.groupLeave(this.transportJids.get(validGroupId) || validGroupId);
     this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+  }
+
+  /** #501 slice 3: pending join requests from the authoritative Baileys poll. */
+  async listGroupJoinRequests(groupId: string): Promise<GroupJoinRequestInfo[]> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupRequestParticipantsList) {
+      throw new Error('Group join requests are not supported by this socket');
+    }
+    const raw = await socketAtEntry.groupRequestParticipantsList(
+      this.transportJids.get(validGroupId) || validGroupId,
+    );
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+    return normalizeJoinRequestList(raw, Date.now());
+  }
+
+  /** #501 slice 3: approve or reject pending join requests; per-request statuses verbatim. */
+  async updateGroupJoinRequests(
+    groupId: string,
+    participants: string[],
+    action: GroupJoinRequestAction,
+  ): Promise<Array<{ jid: string; status: string }>> {
+    const validGroupId = requireGroupJid(groupId);
+    const socketAtEntry = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    if (!socketAtEntry.groupRequestParticipantsUpdate) {
+      throw new Error('Group join requests are not supported by this socket');
+    }
+    const raw = await socketAtEntry.groupRequestParticipantsUpdate(
+      this.transportJids.get(validGroupId) || validGroupId, participants, action,
+    );
+    this.assertCurrentSocket(socketAtEntry, this.socketGeneration);
+    return raw.map((entry) => ({
+      jid: typeof entry.jid === 'string' ? entry.jid : '',
+      status: typeof entry.status === 'string' ? entry.status : 'unknown',
+    }));
   }
 
   async markRead(chatId: string, messageId: string): Promise<boolean> {

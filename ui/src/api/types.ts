@@ -453,6 +453,37 @@ export interface GroupConfirmationDto {
   summary: { action: string; groupId: string; targets: string[]; destructiveReasons: string[] };
 }
 
+/** #501 slice 3: one queued join request as the cockpit reads it. */
+export interface GroupJoinRequestDto {
+  groupId: string;
+  jid: string;
+  participantLid?: string;
+  method?: 'invite_link' | 'linked_group_join' | 'non_admin_add';
+  status: 'pending' | 'approved' | 'rejected' | 'revoked' | 'resolved_external';
+  source: 'poll' | 'event';
+  generation: number;
+  requestedAt: number;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  decidedAt?: number;
+  decisionAction?: 'approve' | 'reject';
+  lastError?: string;
+}
+
+export interface GroupJoinRequestsDto {
+  requests: GroupJoinRequestDto[];
+  pendingCount: number;
+  refreshed: boolean;
+  newCount: number;
+  resolvedCount: number;
+}
+
+export interface GroupJoinDecisionDto {
+  results: GroupParticipantOutcomeDto[];
+  requests: GroupJoinRequestDto[];
+  pendingCount: number;
+}
+
 export interface GroupAuditDto {
   id: number;
   groupId: string;

@@ -140,6 +140,8 @@ class FakeGroupTransport implements GroupTransportPort {
   async setGroupJoinApprovalMode(): Promise<void> { throw new Error('not used in slice 1 tests'); }
   async setGroupEphemeral(): Promise<void> { throw new Error('not used in slice 1 tests'); }
   async leaveGroup(): Promise<void> { throw new Error('not used in slice 1 tests'); }
+  async listGroupJoinRequests(): Promise<never> { throw new Error('not used in slice 1 tests'); }
+  async updateGroupJoinRequests(): Promise<never> { throw new Error('not used in slice 1 tests'); }
 }
 
 function makeService(transport: FakeGroupTransport, options: { optedOut?: boolean; memoryStore?: MemoryStore } = {}) {

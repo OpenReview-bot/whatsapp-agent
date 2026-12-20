@@ -294,3 +294,94 @@ export function normalizeParticipantResults(
     return { jid, ok: status === '200', status };
   });
 }
+
+// #501 slice 3: the join-request queue. Baileys lists pending requests via
+// groupRequestParticipantsList (membership_approval_request node attrs) and
+// decides them via groupRequestParticipantsUpdate; its 'group.join-request'
+// event (created/revoked/rejected) is wired only for the non-admin-add stub
+// today, so the poll is authoritative and the event is a fast path.
+
+export type GroupJoinRequestAction = 'approve' | 'reject';
+
+export const GROUP_JOIN_REQUEST_ACTIONS: readonly GroupJoinRequestAction[] = ['approve', 'reject'];
+
+export type GroupJoinRequestMethod = 'invite_link' | 'linked_group_join' | 'non_admin_add';
+
+const JOIN_REQUEST_METHODS: readonly GroupJoinRequestMethod[] = [
+  'invite_link', 'linked_group_join', 'non_admin_add',
+];
+
+export interface GroupJoinRequestInfo {
+  jid: string;
+  /** WhatsApp-side request time when Baileys reports one, else first-seen. */
+  requestedAt: number;
+  method?: GroupJoinRequestMethod;
+}
+
+function joinRequestMethod(value: unknown): GroupJoinRequestMethod | undefined {
+  return JOIN_REQUEST_METHODS.find((candidate) => candidate === value);
+}
+
+function requestedAtMs(value: unknown, fallback: number): number {
+  const seconds = typeof value === 'string' ? Number(value) : value;
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return fallback;
+  // Baileys attrs carry epoch seconds; tolerate a millisecond value too.
+  return Math.trunc(seconds < 1e12 ? seconds * 1000 : seconds);
+}
+
+/**
+ * Normalize one groupRequestParticipantsList payload. Entries without a
+ * valid participant JID are dropped, never stored — a malformed request
+ * must not become a decidable queue row.
+ */
+export function normalizeJoinRequestList(raw: unknown, now: number): GroupJoinRequestInfo[] {
+  if (!Array.isArray(raw)) return [];
+  const byJid = new Map<string, GroupJoinRequestInfo>();
+  for (const entry of raw) {
+    if (!isRecordValue(entry)) continue;
+    const jid = normalizeParticipantJid(entry.jid);
+    if (jid === undefined || byJid.has(jid)) continue;
+    const method = joinRequestMethod(entry.request_method ?? entry.method);
+    byJid.set(jid, {
+      jid,
+      requestedAt: requestedAtMs(entry.request_time ?? entry.t ?? entry.timestamp, now),
+      ...(method !== undefined ? { method } : {}),
+    });
+  }
+  return [...byJid.values()];
+}
+
+export type GroupJoinRequestEventAction = 'created' | 'revoked' | 'rejected';
+
+export interface GroupJoinRequestEventInfo {
+  groupId: string;
+  participantJid: string;
+  participantLid?: string;
+  action: GroupJoinRequestEventAction;
+  method?: GroupJoinRequestMethod;
+}
+
+/**
+ * Normalize one Baileys 'group.join-request' event. The phone-number JID
+ * wins over the LID when both ride along; an event naming neither a valid
+ * group nor a valid participant is dropped.
+ */
+export function normalizeJoinRequestEvent(raw: unknown): GroupJoinRequestEventInfo | undefined {
+  if (!isRecordValue(raw)) return undefined;
+  if (!isGroupJid(raw.id)) return undefined;
+  const action = (['created', 'revoked', 'rejected'] as const).find((candidate) => candidate === raw.action);
+  if (action === undefined) return undefined;
+  const participantPn = normalizeParticipantJid(raw.participantPn);
+  const participant = normalizeParticipantJid(raw.participant);
+  const participantJid = participantPn ?? participant;
+  if (participantJid === undefined) return undefined;
+  const participantLid = participant !== undefined && participant.endsWith('@lid') ? participant : undefined;
+  const method = joinRequestMethod(raw.method);
+  return {
+    groupId: raw.id,
+    participantJid,
+    ...(participantLid !== undefined ? { participantLid } : {}),
+    action,
+    ...(method !== undefined ? { method } : {}),
+  };
+}
