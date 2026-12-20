@@ -5,6 +5,16 @@ import { record, type ResponseContract } from './response-contracts';
 // paths; a 503 calendar_unverified surfaces as ApiError with that code so
 // the UI can say "owner confirms" instead of pretending the slot is free.
 
+export interface AgendaPersonFilterDto {
+  enabled: boolean;
+  persons: string[];
+}
+
+/** Parse the persons textarea into the wire list (server re-validates). */
+export function personFilterPersonsFromText(text: string): string[] {
+  return text.split(/[\n,;]+/u).map(entry => entry.trim()).filter(entry => entry.length > 0);
+}
+
 export interface AgendaScheduleDto {
   serviceId: string;
   providerId: string;
@@ -17,6 +27,8 @@ export interface AgendaScheduleDto {
   bufferAfterMin: number;
   minLeadMin: number;
   horizonDays: number;
+  /** Person-filter override for this service; null inherits the binding filter. */
+  personFilter: AgendaPersonFilterDto | null;
 }
 
 export interface AgendaSlotDto {
@@ -31,6 +43,8 @@ export interface AgendaSlotsDto {
   slots: AgendaSlotDto[];
   timeZone: string | null;
   calendar: 'none' | 'verified' | 'stale';
+  /** Effective person filter the external busy data was read under. */
+  personFilter: AgendaPersonFilterDto;
 }
 
 export type AgendaAppointmentStatus = 'held' | 'confirmed' | 'cancelled' | 'expired' | 'attended' | 'no_show';
@@ -78,6 +92,7 @@ export interface AgendaBindingDto {
   clientIdEnv: string | null;
   clientSecretEnv: string | null;
   microsoftTenant: string | null;
+  personFilter: AgendaPersonFilterDto;
   updatedAtMs: number;
 }
 
@@ -111,7 +126,10 @@ export interface AgendaOAuthResultDto {
 export interface AgendaStatusDto {
   brandId: string;
   bindings: AgendaBindingDto[];
-  schedules: Array<{ serviceId: string; providerId: string; durationMin: number; timeZone: string }>;
+  schedules: Array<{
+    serviceId: string; providerId: string; durationMin: number; timeZone: string;
+    personFilter: AgendaPersonFilterDto | null;
+  }>;
   counts: {
     held: number; confirmed: number; attended: number; noShows: number;
     waitlistWaiting: number; waitlistOffered: number; syncPending: number;
@@ -184,6 +202,7 @@ export const agendaApi = {
     writeEnabled: boolean; meetingEnabled: boolean;
     refreshTokenEnv: string | null; clientIdEnv: string | null; clientSecretEnv: string | null;
     microsoftTenant: string | null;
+    personFilter: AgendaPersonFilterDto;
   }) =>
     agendaJson<{ saved: boolean }>('/api/agenda/calendar',
       (v): v is { saved: boolean } => isRecordOf(v) && v.saved === true,

@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 150,
-      "toolListJsonBytes": 75736,
+      "toolListJsonBytes": 76001,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -169,7 +169,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 74,
-      "toolListJsonBytes": 33320,
+      "toolListJsonBytes": 33585,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -271,7 +271,7 @@
         "funnelEngine"
       ],
       "count": 151,
-      "toolListJsonBytes": 76540,
+      "toolListJsonBytes": 76805,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -435,7 +435,7 @@
         "funnelEngine"
       ],
       "count": 151,
-      "toolListJsonBytes": 76540,
+      "toolListJsonBytes": 76805,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -597,7 +597,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 150,
-      "toolListJsonBytes": 75736,
+      "toolListJsonBytes": 76001,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -758,7 +758,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 150,
-      "toolListJsonBytes": 75736,
+      "toolListJsonBytes": 76001,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -3000,7 +3000,7 @@
       },
       "schema": {
         "name": "whatsapp_find_free_slots",
-        "description": "Find verified free appointment slots for a service/provider in a time range. Merges local reservations with the bound external calendar (Google/Microsoft) when configured; returns status sync_stale with no slots when calendar availability cannot be verified, no_hours_published when no schedule is published, and no_slots when published hours are fully booked. Times are epoch milliseconds; slots carry the schedule timezone.",
+        "description": "Find verified free appointment slots for a service/provider in a time range. Merges local reservations with the bound external calendar (Google/Microsoft) when configured; when a person filter is configured for the binding or schedule, external events block only when they verifiably involve a listed person (organizer or non-declined attendee) and the result carries the effective personFilter — unverifiable party data still blocks. Returns status sync_stale with no slots when calendar availability cannot be verified, no_hours_published when no schedule is published, and no_slots when published hours are fully booked. Times are epoch milliseconds; slots carry the schedule timezone.",
         "inputSchema": {
           "type": "object",
           "properties": {

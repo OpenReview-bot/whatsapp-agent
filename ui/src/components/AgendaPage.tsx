@@ -4,9 +4,9 @@ import {
   Copy, KeyRound, RefreshCw, UserX, Video, X,
 } from 'lucide-react';
 import {
-  agendaApi, type AgendaAppointmentDto, type AgendaBindingDto, type AgendaBindingHealthDto,
-  type AgendaOAuthResultDto, type AgendaScheduleDto, type AgendaSlotDto, type AgendaStatusDto,
-  type AgendaWaitlistEntryDto,
+  agendaApi, personFilterPersonsFromText, type AgendaAppointmentDto, type AgendaBindingDto, type AgendaBindingHealthDto,
+  type AgendaOAuthResultDto, type AgendaPersonFilterDto, type AgendaScheduleDto, type AgendaSlotDto,
+  type AgendaStatusDto, type AgendaWaitlistEntryDto,
 } from '../api/agenda';
 import { ApiError } from '../api/client';
 import { useLocale } from '../locale-context';
@@ -48,6 +48,8 @@ export interface AgendaWeekGridProps {
   appointments: AgendaAppointmentDto[];
   slotsStatus: string;
   calendarState: 'none' | 'verified' | 'stale';
+  /** Effective person filter the slots were read under (#461 remainder). */
+  personFilter?: AgendaPersonFilterDto;
   onBookSlot?: (slot: AgendaSlotDto) => void;
   onReschedule?: (appointmentId: string, startMs: number) => void;
   onCancel?: (appointmentId: string) => void;
@@ -180,6 +182,8 @@ export function AgendaWeekGrid(props: AgendaWeekGridProps) {
           ? tr('المواعيد متحقق منها مقابل التقويم الخارجي. اسحب حجزًا إلى موعد آخر لإعادة الجدولة.',
             'Slots are verified against the external calendar. Drag a booking onto another slot to reschedule.')
           : tr('اسحب حجزًا إلى موعد آخر لإعادة الجدولة.', 'Drag a booking onto another slot to reschedule.')}
+        {props.personFilter?.enabled &&
+          ` ${tr('تصفية حسب الشخص مفعّلة', 'Person filter on')} (${props.personFilter.persons.join(', ')}).`}
       </p>
     </div>
   );
@@ -225,6 +229,47 @@ export function MicrosoftTenantPicker(props: {
             onChange={event => props.onCustomGuid(event.target.value)}
           />
         </label>
+      )}
+    </>
+  );
+}
+
+/**
+ * Cross-provider person filter (#461 remainder): when on, external events
+ * block this provider only when they verifiably involve a listed person.
+ * Unverifiable events still block — the hint says so in both locales.
+ */
+export function PersonFilterFields(props: {
+  enabled: boolean;
+  personsText: string;
+  onEnabled: (enabled: boolean) => void;
+  onPersonsText: (text: string) => void;
+}) {
+  const { tr } = useLocale();
+  return (
+    <>
+      <label className="wa-agenda-check">
+        <input type="checkbox" checked={props.enabled}
+          onChange={event => props.onEnabled(event.target.checked)} />
+        {tr('تصفية الأحداث حسب الشخص (تقويم مشترك)', 'Filter events by person (shared calendar)')}
+      </label>
+      {props.enabled && (
+        <>
+          <label>
+            {tr('الأشخاص (بريد إلكتروني أو رقم واتساب، واحد في كل سطر)', 'People (email or WhatsApp number, one per line)')}
+            <textarea
+              value={props.personsText}
+              dir="ltr"
+              rows={3}
+              placeholder={'dr@example.com\n201111222333@s.whatsapp.net'}
+              onChange={event => props.onPersonsText(event.target.value)}
+            />
+          </label>
+          <p className="wa-agent-hint">
+            {tr('الأحداث التي لا تخص أي شخص مدرج لن تحجب المواعيد. الأحداث التي لا يمكن التحقق من أطرافها تظل حاجبة دائمًا.',
+              'Events involving none of the listed people will not block slots. Events whose parties cannot be verified always still block.')}
+          </p>
+        </>
       )}
     </>
   );
@@ -289,7 +334,9 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
     kind: 'google' as 'google' | 'microsoft', calendarId: '', tokenEnv: '', writeEnabled: true,
     meetingEnabled: false, refreshTokenEnv: '', clientIdEnv: '', clientSecretEnv: '',
     tenantChoice: 'common' as MicrosoftTenantChoice, tenantGuid: '',
+    personFilterEnabled: false, personFilterPersons: '',
   });
+  const [slotsPersonFilter, setSlotsPersonFilter] = useState<AgendaPersonFilterDto>({ enabled: false, persons: [] });
   const [bindingHealth, setBindingHealth] = useState<AgendaBindingHealthDto[]>([]);
   const [oauthResult, setOauthResult] = useState<AgendaOAuthResultDto | null>(null);
   const [error, setError] = useState('');
@@ -319,6 +366,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
     setSlots(slotsResult.slots);
     setSlotsStatus(slotsResult.status);
     setCalendarState(slotsResult.calendar);
+    setSlotsPersonFilter(slotsResult.personFilter ?? { enabled: false, persons: [] });
     setAppointments(appointmentsResult.appointments.filter(a => a.providerId === active.providerId));
     setWaitlist(waitlistResult.entries);
   }, []);
@@ -521,6 +569,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
             appointments={appointments}
             slotsStatus={slotsStatus}
             calendarState={calendarState}
+            personFilter={slotsPersonFilter}
             onBookSlot={slot => void bookSlot(slot)}
             onReschedule={(id, startMs) => void agendaApi.reschedule(id, startMs)
               .then(() => refresh()).catch(err => setError(describeError(err)))}
@@ -584,6 +633,11 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                   {binding.refreshTokenEnv && ` · ${tr('تجديد OAuth مفعّل', 'OAuth refresh on')}`}
                   {binding.kind === 'microsoft' && binding.microsoftTenant &&
                     ` · ${tr('المستأجر', 'tenant')} ${binding.microsoftTenant}`}
+                  {binding.personFilter?.enabled &&
+                    ` · ${tr('تصفية حسب الشخص', 'person filter')} (${binding.personFilter.persons.join(', ')})`}
+                  {schedule.personFilter &&
+                    ` · ${tr('تجاوز الخدمة', 'service override')}: ${schedule.personFilter.enabled
+                      ? schedule.personFilter.persons.join(', ') : tr('مغلقة', 'off')}`}
                   {status && status.counts.syncPending > 0 &&
                     ` · ${status.counts.syncPending} ${tr('مزامنة معلّقة', 'sync writes pending')}`}
                   {(() => {
@@ -621,6 +675,10 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                       ? (bindingForm.tenantChoice === 'custom'
                         ? bindingForm.tenantGuid.trim() : bindingForm.tenantChoice)
                       : null,
+                    personFilter: {
+                      enabled: bindingForm.personFilterEnabled,
+                      persons: personFilterPersonsFromText(bindingForm.personFilterPersons),
+                    },
                   }).then(() => refresh()).catch(err => setError(describeError(err)));
                 }}
               >
@@ -660,6 +718,12 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                     onChange={event => setBindingForm({ ...bindingForm, meetingEnabled: event.target.checked })} />
                   {tr('إنشاء رابط Meet/Teams للحجوزات المؤكدة', 'Create a Meet/Teams link for confirmed bookings')}
                 </label>
+                <PersonFilterFields
+                  enabled={bindingForm.personFilterEnabled}
+                  personsText={bindingForm.personFilterPersons}
+                  onEnabled={enabled => setBindingForm({ ...bindingForm, personFilterEnabled: enabled })}
+                  onPersonsText={text => setBindingForm({ ...bindingForm, personFilterPersons: text })}
+                />
                 <label>
                   {tr('اسم متغير رمز التجديد (OAuth، اختياري)', 'Refresh-token env-var name (OAuth, optional)')}
                   <input value={bindingForm.refreshTokenEnv} dir="ltr" placeholder="WA_CALENDAR_REFRESH"

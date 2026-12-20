@@ -11,6 +11,9 @@ import {
   OAuthTokenProvider, staticTokenHealth, type CalendarBindingHealth,
 } from './oauth-token';
 import { validateMicrosoftTenant } from './oauth-acquisition';
+import { parsePersonFilter, PERSON_FILTER_OFF, type PersonFilter } from './person-filter';
+
+export type { PersonFilter } from './person-filter';
 
 export type { CalendarBindingHealth } from './oauth-token';
 
@@ -42,6 +45,12 @@ export interface CalendarBinding {
   clientSecretEnv: string | null;
   /** Microsoft tenant segment; always set for Microsoft, null for Google. */
   microsoftTenant: string | null;
+  /**
+   * Cross-provider person filter (#461 remainder): when enabled, external
+   * events block this provider only when they verifiably involve a listed
+   * person. Off by default — every event blocks, as before.
+   */
+  personFilter: PersonFilter;
   updatedAtMs: number;
 }
 
@@ -64,7 +73,7 @@ function envName(value: unknown): string | null | undefined {
 export function parseCalendarBinding(value: unknown): Omit<CalendarBinding, 'updatedAtMs'> | null {
   if (!isRecord(value)) return null;
   const allowed = new Set(['providerId', 'kind', 'calendarId', 'tokenEnv', 'writeEnabled',
-    'meetingEnabled', 'refreshTokenEnv', 'clientIdEnv', 'clientSecretEnv', 'microsoftTenant']);
+    'meetingEnabled', 'refreshTokenEnv', 'clientIdEnv', 'clientSecretEnv', 'microsoftTenant', 'personFilter']);
   if (!Object.keys(value).every(key => allowed.has(key))) return null;
   const { providerId, kind, calendarId, tokenEnv, writeEnabled, meetingEnabled } = value;
   if (typeof providerId !== 'string' || !ID.test(providerId)) return null;
@@ -92,10 +101,12 @@ export function parseCalendarBinding(value: unknown): Omit<CalendarBinding, 'upd
   } else if (value.microsoftTenant !== undefined && value.microsoftTenant !== null) {
     return null;
   }
+  const personFilter = parsePersonFilter(value.personFilter);
+  if (personFilter === null) return null;
   return {
     providerId, kind, calendarId: calendarId.trim(), tokenEnv,
     writeEnabled: writeEnabled ?? true, meetingEnabled: meetingEnabled ?? false,
-    refreshTokenEnv, clientIdEnv, clientSecretEnv, microsoftTenant,
+    refreshTokenEnv, clientIdEnv, clientSecretEnv, microsoftTenant, personFilter,
   };
 }
 
@@ -126,23 +137,29 @@ export class CalendarBindings {
       version: 3, name: 'microsoft_tenant', up: () => db.exec(`
         ALTER TABLE agenda_calendar_bindings ADD COLUMN microsoft_tenant TEXT;
       `),
+    }, {
+      // #461 remainder: cross-provider person filter (JSON; NULL reads as off).
+      version: 4, name: 'person_filter', up: () => db.exec(`
+        ALTER TABLE agenda_calendar_bindings ADD COLUMN person_filter TEXT;
+      `),
     }]);
   }
 
   save(brandId: string, binding: Omit<CalendarBinding, 'updatedAtMs'>, nowMs: number): CalendarBinding {
     this.db.run(`
       INSERT INTO agenda_calendar_bindings (brand_id,provider_id,kind,calendar_id,token_env,write_enabled,
-        meeting_enabled,refresh_token_env,client_id_env,client_secret_env,microsoft_tenant,updated_at_ms)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+        meeting_enabled,refresh_token_env,client_id_env,client_secret_env,microsoft_tenant,person_filter,updated_at_ms)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(brand_id,provider_id) DO UPDATE SET kind=excluded.kind, calendar_id=excluded.calendar_id,
         token_env=excluded.token_env, write_enabled=excluded.write_enabled,
         meeting_enabled=excluded.meeting_enabled, refresh_token_env=excluded.refresh_token_env,
         client_id_env=excluded.client_id_env, client_secret_env=excluded.client_secret_env,
-        microsoft_tenant=excluded.microsoft_tenant,
+        microsoft_tenant=excluded.microsoft_tenant, person_filter=excluded.person_filter,
         updated_at_ms=excluded.updated_at_ms
     `, [brandId, binding.providerId, binding.kind, binding.calendarId, binding.tokenEnv,
       binding.writeEnabled ? 1 : 0, binding.meetingEnabled ? 1 : 0,
-      binding.refreshTokenEnv, binding.clientIdEnv, binding.clientSecretEnv, binding.microsoftTenant, nowMs]);
+      binding.refreshTokenEnv, binding.clientIdEnv, binding.clientSecretEnv, binding.microsoftTenant,
+      JSON.stringify(binding.personFilter), nowMs]);
     return { ...binding, updatedAtMs: nowMs };
   }
 
@@ -151,13 +168,14 @@ export class CalendarBindings {
       providerId: string; kind: string; calendarId: string; tokenEnv: string;
       writeEnabled: number; meetingEnabled: number;
       refreshTokenEnv: string | null; clientIdEnv: string | null; clientSecretEnv: string | null;
-      microsoftTenant: string | null;
+      microsoftTenant: string | null; personFilter: string | null;
       updatedAtMs: number;
     }, [string, string]>(`
       SELECT provider_id AS providerId, kind, calendar_id AS calendarId, token_env AS tokenEnv,
         write_enabled AS writeEnabled, meeting_enabled AS meetingEnabled,
         refresh_token_env AS refreshTokenEnv, client_id_env AS clientIdEnv,
         client_secret_env AS clientSecretEnv, microsoft_tenant AS microsoftTenant,
+        person_filter AS personFilter,
         updated_at_ms AS updatedAtMs
       FROM agenda_calendar_bindings WHERE brand_id=? AND provider_id=?
     `).get(brandId, providerId);
@@ -165,7 +183,18 @@ export class CalendarBindings {
     // Rows written before the tenant picker carry NULL; they meant `common`.
     const microsoftTenant = row.kind === 'microsoft'
       ? (validateMicrosoftTenant(row.microsoftTenant) ?? 'common') : null;
-    return { ...row, kind: row.kind, microsoftTenant, writeEnabled: row.writeEnabled === 1, meetingEnabled: row.meetingEnabled === 1 };
+    // A missing or corrupt stored filter reads as off (every event blocks):
+    // the safe direction, never a widened calendar.
+    let personFilter: PersonFilter = { ...PERSON_FILTER_OFF, persons: [] };
+    if (row.personFilter !== null) {
+      try {
+        personFilter = parsePersonFilter(JSON.parse(row.personFilter)) ?? personFilter;
+      } catch {
+        // Keep the off default above.
+      }
+    }
+    const { personFilter: _stored, ...rest } = row;
+    return { ...rest, kind: row.kind, microsoftTenant, personFilter, writeEnabled: row.writeEnabled === 1, meetingEnabled: row.meetingEnabled === 1 };
   }
 
   list(brandId: string): CalendarBinding[] {

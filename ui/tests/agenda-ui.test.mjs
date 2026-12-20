@@ -9,8 +9,9 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const vite = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom' });
 after(() => vite.close());
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
-const { AgendaWeekGrid, MicrosoftTenantPicker, OAuthTokenOncePanel } =
+const { AgendaWeekGrid, MicrosoftTenantPicker, OAuthTokenOncePanel, PersonFilterFields } =
   await vite.ssrLoadModule('/src/components/AgendaPage.tsx');
+const { personFilterPersonsFromText } = await vite.ssrLoadModule('/src/api/agenda.ts');
 const render = (language, props) => renderToStaticMarkup(
   React.createElement(LocaleProvider, { initial: language }, React.createElement(AgendaWeekGrid, props)));
 
@@ -96,6 +97,30 @@ await test('#461 microsoft tenant picker offers named tenants and a custom GUID 
   assert.match(custom, /مستأجر Microsoft/);
   assert.match(custom, /معرّف المستأجر \(GUID\)/);
   assert.match(custom, /123e4567-e89b-12d3-a456-426614174000/);
+});
+
+const renderFields = (language, enabled, personsText) => renderToStaticMarkup(React.createElement(
+  LocaleProvider, { initial: language },
+  React.createElement(PersonFilterFields, {
+    enabled, personsText, onEnabled: () => {}, onPersonsText: () => {},
+  })));
+
+await test('#461 person filter fields explain the fail-closed rule in both locales', () => {
+  const off = renderFields('en', false, '');
+  assert.match(off, /Filter events by person \(shared calendar\)/);
+  assert.doesNotMatch(off, /People \(email or WhatsApp number/);
+  const on = renderFields('en', true, 'dr@example.com');
+  assert.match(on, /People \(email or WhatsApp number, one per line\)/);
+  assert.match(on, /dr@example\.com/);
+  assert.match(on, /cannot be verified always still block/);
+  const ar = renderFields('ar', true, '');
+  assert.match(ar, /تصفية الأحداث حسب الشخص/);
+  assert.match(ar, /تظل حاجبة دائمًا/);
+  assert.deepEqual(personFilterPersonsFromText('dr@example.com\n 201111222333@s.whatsapp.net, nurse@example.com;'),
+    ['dr@example.com', '201111222333@s.whatsapp.net', 'nurse@example.com']);
+  const grid = render('en', { ...baseProps, personFilter: { enabled: true, persons: ['dr@example.com'] } });
+  assert.match(grid, /Person filter on \(dr@example\.com\)/);
+  assert.doesNotMatch(render('en', baseProps), /Person filter on/);
 });
 
 await test('#461 oauth token panel shows the refresh token once with env-var instructions', () => {

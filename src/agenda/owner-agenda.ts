@@ -17,6 +17,7 @@ import {
   type AcquisitionResult, type AcquisitionStart, type OAuthAcquisitionDeps,
 } from './oauth-acquisition';
 import { isSyncStale } from './calendar-sync';
+import { parsePersonFilter, PERSON_FILTER_OFF, type PersonFilter } from './person-filter';
 import { agendaEventInput } from './calendar-write';
 import { AgendaReservations, type AgendaReservation } from './reservations';
 import {
@@ -37,7 +38,11 @@ const CALENDAR_DEADLINE_MS = 3_000;
 const CALENDAR_FRESH_MS = 30_000;
 const MAX_SYNC_ATTEMPTS = 5;
 const MAX_EXTERNAL_BUSY = 250;
-type ScheduleInput = Omit<AvailabilityRule, 'id' | 'brandId'> & { serviceId: string; durationMin: number };
+type ScheduleInput = Omit<AvailabilityRule, 'id' | 'brandId'> & {
+  serviceId: string; durationMin: number;
+  /** Person-filter override for this service; null inherits the binding filter. */
+  personFilter: PersonFilter | null;
+};
 
 export interface AgendaEvent {
   type: 'confirmed' | 'cancelled' | 'rescheduled' | 'attended' | 'no_show' | 'promoted';
@@ -61,6 +66,8 @@ export type VerifiedResult =
 
 export interface VerifiedSlots extends SlotSearchResult {
   calendar: 'none' | 'verified' | 'stale';
+  /** Effective person filter the external busy data was read under. */
+  personFilter: PersonFilter;
 }
 
 export interface AgendaTickSummary {
@@ -104,7 +111,7 @@ function weekly(value: unknown): value is Record<number, DayWindow[]> {
 
 function schedule(value: unknown): ScheduleInput | null {
   if (!isRecord(value) || !keys(value, ['serviceId', 'providerId', 'durationMin', 'timeZone', 'weekly', 'exceptions',
-    'slotStepMin', 'bufferBeforeMin', 'bufferAfterMin', 'minLeadMin', 'horizonDays'])) return null;
+    'slotStepMin', 'bufferBeforeMin', 'bufferAfterMin', 'minLeadMin', 'horizonDays', 'personFilter'])) return null;
   const { serviceId, providerId, durationMin, timeZone, slotStepMin, bufferBeforeMin,
     bufferAfterMin, minLeadMin, horizonDays, weekly: week, exceptions } = value;
   if (!id(serviceId) || !id(providerId) || !int(durationMin, 5, 480) ||
@@ -112,8 +119,13 @@ function schedule(value: unknown): ScheduleInput | null {
       !Array.isArray(exceptions) || exceptions.length > 100 || !exceptions.every(exception) ||
       !int(slotStepMin, 5, 240) || !int(bufferBeforeMin, 0, 240) || !int(bufferAfterMin, 0, 240) ||
       !int(minLeadMin, 0, 10_080) || !int(horizonDays, 0, 62)) return null;
+  // Absent/null inherits the binding filter; a present override must parse
+  // whole (an enabled override with nobody to match is refused, not stored).
+  const personFilter = value.personFilter === undefined || value.personFilter === null
+    ? null : parsePersonFilter(value.personFilter);
+  if (value.personFilter !== undefined && value.personFilter !== null && personFilter === null) return null;
   return { serviceId, providerId, durationMin, timeZone, weekly: week, exceptions, slotStepMin,
-    bufferBeforeMin, bufferAfterMin, minLeadMin, horizonDays };
+    bufferBeforeMin, bufferAfterMin, minLeadMin, horizonDays, personFilter };
 }
 
 /**
@@ -275,29 +287,38 @@ export class OwnerAgenda {
     return cache;
   }
 
+  /** Effective person filter: the schedule override wins over the binding default. */
+  private effectivePersonFilter(config: ScheduleInput, binding: CalendarBinding | null): PersonFilter {
+    return config.personFilter ?? binding?.personFilter ?? { ...PERSON_FILTER_OFF, persons: [] };
+  }
+
   /** Listing read: cached external busy merged in; any doubt reads sync_stale. */
   async slotsVerified(serviceId: string, providerId: string, fromMs: number, toMs: number): Promise<VerifiedSlots> {
     const config = this.readSchedule(serviceId, providerId);
     if (!config || toMs <= fromMs || toMs - fromMs > 7 * DAY) {
-      return { status: 'no_hours_published', slots: [], timeZone: null, calendar: 'none' };
+      return { status: 'no_hours_published', slots: [], timeZone: null, calendar: 'none', personFilter: { ...PERSON_FILTER_OFF, persons: [] } };
     }
     const binding = this.bindings.get(this.brandId, providerId);
+    const personFilter = this.effectivePersonFilter(config, binding);
     if (!binding) {
-      return { ...this.slotsFor(config, fromMs, toMs, this.now()), calendar: 'none' };
+      return { ...this.slotsFor(config, fromMs, toMs, this.now()), calendar: 'none', personFilter };
     }
     try {
-      const external = await this.listingCache(binding).read({ fromMs, toMs });
-      return { ...this.slotsFor(config, fromMs, toMs, this.now(), undefined, external.busy), calendar: 'verified' };
+      const external = await this.listingCache(binding).read({ fromMs, toMs }, personFilter);
+      return { ...this.slotsFor(config, fromMs, toMs, this.now(), undefined, external.busy), calendar: 'verified', personFilter };
     } catch {
-      return { status: 'sync_stale', slots: [], timeZone: config.timeZone, calendar: 'stale' };
+      return { status: 'sync_stale', slots: [], timeZone: config.timeZone, calendar: 'stale', personFilter };
     }
   }
 
   /**
    * Fresh provider read for a booking decision. Returns the busy snapshot, or
-   * 'unverified' on any failure/staleness, or 'none' without a binding.
+   * 'unverified' on any failure/staleness, or 'none' without a binding. The
+   * read runs under the same effective person filter as the listing, so a
+   * hold can never confirm a slot the listing filtered differently.
    */
-  private async freshExternalBusy(providerId: string, startMs: number, endMs: number):
+  private async freshExternalBusy(providerId: string, startMs: number, endMs: number,
+    personFilter: PersonFilter):
     Promise<BusyInterval[] | 'unverified' | 'none'> {
     const binding = this.bindings.get(this.brandId, providerId);
     if (!binding) return 'none';
@@ -305,7 +326,7 @@ export class OwnerAgenda {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error('Calendar read timed out')), CALENDAR_DEADLINE_MS);
     try {
-      const found = await this.calendarFactory(binding).reader.fetchBusy(range, controller.signal);
+      const found = await this.calendarFactory(binding).reader.fetchBusy(range, controller.signal, { personFilter });
       if (isSyncStale(found.syncedAtMs, this.now(), CALENDAR_FRESH_MS) ||
           found.busy.length > MAX_EXTERNAL_BUSY ||
           found.busy.some(({ startMs: s, endMs: e }) =>
@@ -350,7 +371,8 @@ export class OwnerAgenda {
     const config = this.readSchedule(input.serviceId, input.providerId);
     if (!config) return { error: 'unavailable' };
     const endMs = input.startMs + config.durationMin * MIN;
-    const external = await this.freshExternalBusy(input.providerId, input.startMs, endMs);
+    const external = await this.freshExternalBusy(input.providerId, input.startMs, endMs,
+      this.effectivePersonFilter(config, this.bindings.get(this.brandId, input.providerId)));
     if (external === 'unverified') return { error: 'calendar_unverified' };
     const appointment = this.holdLocal(input, external === 'none' ? [] : external);
     return appointment ? { appointment } : { error: 'unavailable' };
@@ -380,7 +402,10 @@ export class OwnerAgenda {
   async confirmVerified(appointmentId: string): Promise<VerifiedResult> {
     const current = this.reservations.get(this.brandId, appointmentId);
     if (!current || current.status !== 'held') return { error: 'unavailable' };
-    const external = await this.freshExternalBusy(current.providerId, current.startMs, current.endMs);
+    const config = this.readSchedule(current.serviceId, current.providerId);
+    const external = await this.freshExternalBusy(current.providerId, current.startMs, current.endMs,
+      config ? this.effectivePersonFilter(config, this.bindings.get(this.brandId, current.providerId))
+        : { ...PERSON_FILTER_OFF, persons: [] });
     if (external === 'unverified') return { error: 'calendar_unverified' };
     const confirmed = this.confirmLocal(appointmentId, external === 'none' ? [] : external);
     if (!confirmed) return { error: 'unavailable' };
@@ -412,7 +437,8 @@ export class OwnerAgenda {
     const config = this.readSchedule(current.serviceId, current.providerId);
     if (!config) return { error: 'unavailable' };
     const endMs = startMs + (current.endMs - current.startMs);
-    const external = await this.freshExternalBusy(current.providerId, startMs, endMs);
+    const external = await this.freshExternalBusy(current.providerId, startMs, endMs,
+      this.effectivePersonFilter(config, this.bindings.get(this.brandId, current.providerId)));
     if (external === 'unverified') return { error: 'calendar_unverified' };
     let moved: AgendaReservation | undefined;
     this.db.transaction(() => {
@@ -545,6 +571,7 @@ export class OwnerAgenda {
       bindings: this.bindings.list(this.brandId),
       schedules: this.listSchedules().map(s => ({
         serviceId: s.serviceId, providerId: s.providerId, durationMin: s.durationMin, timeZone: s.timeZone,
+        personFilter: s.personFilter,
       })),
       counts: {
         held: upcoming.filter(a => a.status === 'held').length,
