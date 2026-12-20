@@ -133,3 +133,41 @@ CREATE TABLE IF NOT EXISTS wa_agent.agenda_reminder_deliveries (
 );
 CREATE INDEX IF NOT EXISTS idx_wa_agenda_reminder_due ON wa_agent.agenda_reminder_deliveries (brand_id, state, next_attempt_ms) WHERE state IN ('pending', 'failed');
 CREATE INDEX IF NOT EXISTS idx_wa_agenda_reminder_send_intent ON wa_agent.agenda_reminder_deliveries (brand_id, send_intent_id) WHERE send_intent_id IS NOT NULL;
+-- #461 remainder: booking payment slot. Config carries env-var names
+-- only; payment rows freeze amount/currency at hold time and carry the
+-- hosted checkout link (never card data); webhook events are the
+-- replay-protection ledger.
+CREATE TABLE IF NOT EXISTS wa_agent.agenda_payment_config (
+  brand_id TEXT NOT NULL PRIMARY KEY,
+  config TEXT NOT NULL,
+  updated_at_ms BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS wa_agent.agenda_payments (
+  brand_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  reservation_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  service_id TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  amount_minor BIGINT NOT NULL CHECK (amount_minor >= 1),
+  currency TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('pending','paid','paid_manual','failed','expired','voided','refund_pending','refunded')),
+  checkout_url TEXT,
+  provider_ref TEXT,
+  attempts BIGINT NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  last_error TEXT,
+  paid_at_ms BIGINT,
+  created_at_ms BIGINT NOT NULL,
+  updated_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (brand_id, id),
+  UNIQUE (brand_id, reservation_id)
+);
+CREATE INDEX IF NOT EXISTS idx_wa_agenda_payments_state ON wa_agent.agenda_payments (brand_id, state) WHERE state IN ('pending','failed','refund_pending');
+CREATE TABLE IF NOT EXISTS wa_agent.agenda_payment_events (
+  brand_id TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  reservation_id TEXT,
+  outcome TEXT NOT NULL,
+  received_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (brand_id, event_id)
+);

@@ -44,7 +44,7 @@ export const agendaTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_book_appointment',
-    description: 'Book an appointment for a known direct contact in one call: fresh calendar verification, time-boxed hold, confirmation, and idempotent calendar write-back. When the calendar binding has meetings enabled, the confirmed appointment carries a Meet/Teams join link (meetingUrl, meetingState created); meetingState unavailable means the provider refused conferencing but the booking stands. Fails when the slot is unavailable or calendar availability cannot be verified (the owner must confirm manually in that case). contactId must be a known direct WhatsApp chat id.',
+    description: 'Book an appointment for a known direct contact in one call: fresh calendar verification, time-boxed hold, confirmation, and idempotent calendar write-back. When the calendar binding has meetings enabled, the confirmed appointment carries a Meet/Teams join link (meetingUrl, meetingState created); meetingState unavailable means the provider refused conferencing but the booking stands. When the service carries payment terms, the hold is payment_pending instead of confirmed: the result carries the payment view with the hosted checkout link to relay to the customer, and the booking confirms only when the provider\'s signed payment webhook verifies (or the owner marks it paid) — never tell the customer the booking is confirmed before then. Fails when the slot is unavailable or calendar availability cannot be verified (the owner must confirm manually in that case). contactId must be a known direct WhatsApp chat id.',
     annotations: { destructiveHint: false, idempotentHint: false },
     inputSchema: {
       type: 'object',
@@ -69,13 +69,21 @@ export const agendaTools: McpToolDefinition[] = [
           ? 'Calendar availability could not be verified; the owner must confirm this booking'
           : 'Appointment slot unavailable');
       }
+      const payment = agenda.paymentView(held.appointment);
+      if (payment && payment.state === 'payment_pending') {
+        // Priced service: the hold stands payment_pending; relay the
+        // hosted checkout link — the signed webhook confirms.
+        return { appointment: held.appointment, payment };
+      }
       const confirmed = await agenda.confirmVerified(held.appointment.id);
       if (!confirmed.appointment) {
         throw new Error(confirmed.error === 'calendar_unverified'
           ? 'Calendar availability could not be verified; the owner must confirm this booking'
-          : 'Appointment could not be confirmed');
+          : confirmed.error === 'payment_pending'
+            ? 'Booking is payment_pending; the customer must complete the checkout link first'
+            : 'Appointment could not be confirmed');
       }
-      return { appointment: confirmed.appointment };
+      return { appointment: confirmed.appointment, payment: agenda.paymentView(confirmed.appointment) };
     },
   },
   {
@@ -319,8 +327,99 @@ export const agendaTools: McpToolDefinition[] = [
     },
   },
   {
+    name: 'whatsapp_get_booking_payments',
+    description: 'Read the booking payment slot state: brand payment config (env-var names only — values are never returned), whether the checkout endpoint and confirmation webhook resolve, how many services carry payment terms, payment counts by state (pending, paid, paid_manual, failed, expired, voided, refund_pending, refunded), and recent payment rows with amount, currency, hosted checkout link, and typed failure codes. Payments are off by default; a priced service holds bookings payment_pending until the provider\'s signed webhook verifies payment.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', description: 'Max payment rows to return (default 100, max 500)' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      const limit = optionalNumber(args.limit, 'limit');
+      return {
+        ...agenda.paymentStatus(),
+        schedules: agenda.listSchedules().map(s => ({
+          serviceId: s.serviceId, providerId: s.providerId, payment: s.payment,
+        })),
+        payments: agenda.listPayments(limit ?? 100),
+      };
+    },
+  },
+  {
+    name: 'whatsapp_set_booking_payments',
+    description: 'Configure the booking payment slot and per-service prices. Set the brand slot by env-var NAME only (checkoutEndpointEnv: HTTPS create-checkout endpoint; apiSecretEnv: signs create calls; webhookSecretEnv: verifies confirmation webhooks — secret values and raw URLs are refused; null turns the slot off) and/or a service price (payment: { amountMinor, currency } with an ISO 4217 two-decimal currency, or null for no charge). No card data ever touches this system: the provider mints hosted checkout links and confirms by signed webhook. A priced booking confirms only on a verified payment or an owner manual mark.',
+    annotations: { destructiveHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        config: {
+          type: 'object',
+          description: 'Brand payment slot by env-var name: { checkoutEndpointEnv, apiSecretEnv, webhookSecretEnv } or null to turn payments off',
+        },
+        serviceId: { type: 'string', description: 'Service id (required with payment)' },
+        providerId: { type: 'string', description: 'Provider id (required with payment)' },
+        payment: {
+          type: 'object',
+          description: 'Service price: { amountMinor: integer >= 1, currency: ISO 4217 two-decimal code } or null for no charge',
+        },
+      },
+    },
+    handler: async (args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      if (args.config !== undefined) {
+        const saved = agenda.configureBookingPayments(args.config);
+        if (!saved.ok) {
+          throw new Error(`Invalid payment config: ${saved.reason ?? 'invalid_payment_config'} (env-var names only; the checkout endpoint must resolve to a public HTTPS URL)`);
+        }
+      }
+      if (args.payment !== undefined) {
+        const serviceId = requiredString(args.serviceId, 'serviceId');
+        const providerId = requiredString(args.providerId, 'providerId');
+        const current = agenda.listSchedules().find(s => s.serviceId === serviceId && s.providerId === providerId);
+        if (!current) throw new Error('No published schedule for service/provider');
+        if (!agenda.configure({ ...current, payment: args.payment })) {
+          throw new Error('Invalid payment terms (amountMinor integer 1-99999999; currency an ISO 4217 two-decimal code)');
+        }
+      }
+      return agenda.paymentStatus();
+    },
+  },
+  {
+    name: 'whatsapp_manage_booking_payment',
+    description: 'Act on one booking payment: retry (mint a fresh hosted checkout link for a live unpaid hold), mark_paid (owner received payment outside the provider, e.g. cash — confirms the booking), request_refund (paid booking owes a refund; state refund_pending), complete_refund (owner confirms the provider refund actually happened). Refunds are honest-manual: this system never claims a provider refund it did not make. Actions are forward-only; a refused transition throws.',
+    annotations: { destructiveHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', description: 'retry | mark_paid | request_refund | complete_refund' },
+        appointmentId: { type: 'string', description: 'Appointment id' },
+      },
+      required: ['action', 'appointmentId'],
+    },
+    handler: async (args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      const action = requiredString(args.action, 'action');
+      const appointmentId = requiredString(args.appointmentId, 'appointmentId');
+      const payment = action === 'retry' ? await agenda.retryBookingPayment(appointmentId)
+        : action === 'mark_paid' ? await agenda.markBookingPaidManual(appointmentId)
+          : action === 'request_refund' ? agenda.requestBookingRefund(appointmentId)
+            : action === 'complete_refund' ? agenda.completeBookingRefund(appointmentId)
+              : undefined;
+      if (!payment) {
+        throw new Error(action === 'retry' || action === 'mark_paid' || action === 'request_refund' || action === 'complete_refund'
+          ? 'Payment action refused (unknown booking, no payment row, or the state does not allow it)'
+          : 'action must be retry, mark_paid, request_refund, or complete_refund');
+      }
+      return { payment };
+    },
+  },
+  {
     name: 'whatsapp_list_appointments',
-    description: 'List appointments (held, confirmed, attended, no_show) overlapping a time range, with calendar sync state and Meet/Teams meeting link state (meetingUrl when meetingState is created). Times are epoch milliseconds.',
+    description: 'List appointments (held, confirmed, attended, no_show) overlapping a time range, with calendar sync state, Meet/Teams meeting link state (meetingUrl when meetingState is created), and the payment view for priced services (payment_pending with the hosted checkout link until a verified payment confirms). Times are epoch milliseconds.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: {
@@ -333,7 +432,10 @@ export const agendaTools: McpToolDefinition[] = [
     },
     handler: async (args, ctx) => {
       const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
-      return { appointments: agenda.listAppointments(requiredMs(args.fromMs, 'fromMs'), requiredMs(args.toMs, 'toMs')) };
+      return {
+        appointments: agenda.listAppointments(requiredMs(args.fromMs, 'fromMs'), requiredMs(args.toMs, 'toMs'))
+          .map(appointment => Object.assign({}, appointment, { payment: agenda.paymentView(appointment) })),
+      };
     },
   },
 ];

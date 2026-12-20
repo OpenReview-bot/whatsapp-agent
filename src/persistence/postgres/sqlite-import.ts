@@ -116,7 +116,17 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #461 remainder: inbound opt-out audit events (STOP/START/unsubscribe).
   table('main', 'agenda_reminder_optout_events',
     ['brand_id','id','channel','address','action','source','keyword','provider_message_id','created_at_ms'],
-    ['brand_id','id'])
+    ['brand_id','id']),
+  // #461 remainder: booking payment slot (env-name config, payment rows
+  // with hosted checkout links, webhook replay ledger).
+  table('main', 'agenda_payment_config',
+    ['brand_id','config','updated_at_ms'], ['brand_id']),
+  table('main', 'agenda_payments',
+    ['brand_id','id','reservation_id','contact_id','service_id','provider_id','amount_minor','currency',
+      'state','checkout_url','provider_ref','attempts','last_error','paid_at_ms','created_at_ms','updated_at_ms'],
+    ['brand_id','id']),
+  table('main', 'agenda_payment_events',
+    ['brand_id','event_id','reservation_id','outcome','received_at_ms'], ['brand_id','event_id'])
 ];
 
 const AGENDA_TABLES = new Set([
@@ -126,6 +136,9 @@ const REMINDER_TABLES = new Set([
   'agenda_reminder_transports', 'agenda_reminder_contacts',
   'agenda_reminder_suppressions', 'agenda_reminder_deliveries',
   'agenda_reminder_optout_events',
+]);
+const PAYMENT_TABLES = new Set([
+  'agenda_payment_config', 'agenda_payments', 'agenda_payment_events',
 ]);
 
 export interface ImportManifest {
@@ -237,6 +250,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (AGENDA_TABLES.has(spec.table) && existing.size === 0 && isPreAgendaSource(db)) return;
   if (REMINDER_TABLES.has(spec.table) && existing.size === 0 && isPreReminderSource(db)) return;
   if (spec.table === 'agenda_reminder_optout_events' && existing.size === 0 && isPreOptoutSource(db)) return;
+  if (PAYMENT_TABLES.has(spec.table) && existing.size === 0 && isPrePaymentSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     // Pre-v4 reminder sources have no kind column: every legacy row is a
@@ -319,6 +333,15 @@ function isPreOptoutSource(db: Database): boolean {
   const row = db.query("SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations WHERE store = 'agenda.reminders'").get();
   return isSqlRow(row) && Number(Object.values(row)[0]) < 2;
 }
+function isPrePaymentSource(db: Database): boolean {
+  // Payment tables arrive with the agenda.payments store; a source whose
+  // agenda ran before that store existed has no version record for it,
+  // while a recorded version without its tables is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'agenda.payments'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 function isPreReminderSource(db: Database): boolean {
   // Reminder tables arrive with the agenda.reminders store; a source whose
   // agenda ran before that store existed has no version record for it,
@@ -352,6 +375,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (AGENDA_TABLES.has(expected) && !found.has(expected) && isPreAgendaSource(db)) continue;
     if (REMINDER_TABLES.has(expected) && !found.has(expected) && isPreReminderSource(db)) continue;
     if (expected === 'agenda_reminder_optout_events' && !found.has(expected) && isPreOptoutSource(db)) continue;
+    if (PAYMENT_TABLES.has(expected) && !found.has(expected) && isPrePaymentSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a

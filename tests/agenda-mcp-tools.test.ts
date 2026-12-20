@@ -72,13 +72,16 @@ test('agenda MCP surface exposes booking tools with read/write split', () => {
     'whatsapp_book_appointment',
     'whatsapp_cancel_appointment',
     'whatsapp_find_free_slots',
+    'whatsapp_get_booking_payments',
     'whatsapp_get_reminder_channels',
     'whatsapp_join_waitlist',
     'whatsapp_list_appointments',
     'whatsapp_list_reminder_deliveries',
     'whatsapp_list_reminder_optouts',
+    'whatsapp_manage_booking_payment',
     'whatsapp_manage_reminder_suppression',
     'whatsapp_reschedule_appointment',
+    'whatsapp_set_booking_payments',
     'whatsapp_set_reminder_channels',
     'whatsapp_test_reminder_channel',
   ]);
@@ -88,6 +91,70 @@ test('agenda MCP surface exposes booking tools with read/write split', () => {
   expect(agendaTools.find(t => t.name === 'whatsapp_list_reminder_deliveries')?.readOnly).toBe(true);
   expect(agendaTools.find(t => t.name === 'whatsapp_book_appointment')?.readOnly).toBeFalsy();
   expect(agendaTools.find(t => t.name === 'whatsapp_set_reminder_channels')?.readOnly).toBeFalsy();
+  expect(agendaTools.find(t => t.name === 'whatsapp_get_booking_payments')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_set_booking_payments')?.readOnly).toBeFalsy();
+  expect(agendaTools.find(t => t.name === 'whatsapp_manage_booking_payment')?.readOnly).toBeFalsy();
+});
+
+test('booking payment tools round-trip: priced book holds payment_pending, mark_paid confirms', async () => {
+  const db = new Database(':memory:');
+  const agenda = new OwnerAgenda(db, 'owner-brand', id => id === KNOWN, () => NOW, {
+    env: {
+      PAY_CHECKOUT_URL: 'https://pay.example.com/checkout',
+      PAY_API_SECRET: ['pay', 'api', 'secret'].join('-'),
+      PAY_WEBHOOK_SECRET: ['pay', 'wh', 'secret'].join('-'),
+    },
+    paymentSender: async () => ({
+      status: 201, headers: new Headers(),
+      body: (async function* () {
+        yield new TextEncoder().encode(JSON.stringify({
+          checkout_url: 'https://pay.example.com/c/mcp1', provider_ref: 'prov_mcp',
+        }));
+      })(),
+    }),
+    paymentLookup: async () => ['93.184.216.34'],
+  });
+  agenda.configure(AGENDA_SCHEDULE);
+  const client = await connect(agenda);
+  try {
+    const set = await call(client, 'whatsapp_set_booking_payments', {
+      config: {
+        checkoutEndpointEnv: 'PAY_CHECKOUT_URL', apiSecretEnv: 'PAY_API_SECRET', webhookSecretEnv: 'PAY_WEBHOOK_SECRET',
+      },
+      serviceId: 'consult', providerId: 'p1',
+      payment: { amountMinor: 12_500, currency: 'EGP' },
+    });
+    expect(set.isError).toBe(false);
+    expect(set.json?.checkoutResolvable).toBe(true);
+    const badPrice = await call(client, 'whatsapp_set_booking_payments', {
+      serviceId: 'consult', providerId: 'p1', payment: { amountMinor: 100, currency: 'JPY' },
+    });
+    expect(badPrice.isError).toBe(true);
+    const booked = await call(client, 'whatsapp_book_appointment', {
+      serviceId: 'consult', providerId: 'p1', contactId: KNOWN, startMs: SLOT,
+    });
+    expect(booked.isError).toBe(false);
+    const payment = recordField(booked.json, 'payment');
+    expect(payment.state).toBe('payment_pending');
+    expect(payment.checkoutUrl).toBe('https://pay.example.com/c/mcp1');
+    const appointment = recordField(booked.json, 'appointment');
+    expect(appointment.status).toBe('held');
+    const marked = await call(client, 'whatsapp_manage_booking_payment', {
+      action: 'mark_paid', appointmentId: appointment.id,
+    });
+    expect(marked.isError).toBe(false);
+    expect(recordField(marked.json, 'payment').state).toBe('paid_manual');
+    const listed = await call(client, 'whatsapp_list_appointments', {
+      fromMs: NOW, toMs: NOW + 48 * 60 * 60_000,
+    });
+    const rows: unknown = listed.json?.appointments;
+    const firstRow = Array.isArray(rows) && isRecord(rows[0]) ? rows[0] : {};
+    expect(firstRow.status).toBe('confirmed');
+    const state = await call(client, 'whatsapp_get_booking_payments');
+    expect(recordField(state.json, 'counts').paid_manual).toBe(1);
+  } finally {
+    await client.close();
+  }
 });
 
 test('reminder channel tools round-trip config, contacts, and suppressions', async () => {

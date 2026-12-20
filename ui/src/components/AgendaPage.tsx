@@ -9,7 +9,8 @@ import {
   type AgendaOAuthResultDto, type AgendaPersonFilterDto, type AgendaReminderChannelsDto,
   type AgendaReminderDeliveryDto, type AgendaReminderDeliveryState, type AgendaReminderOptoutEventDto,
   type AgendaReminderStatusDto, type AgendaReminderSuppressionDto, type AgendaReminderTransportsDto,
-  type AgendaSuppressionSource,
+  type AgendaPaymentConfigDto, type AgendaPaymentDto, type AgendaPaymentStatusDto,
+  type AgendaServicePaymentDto, type AgendaSuppressionSource,
   type AgendaScheduleDto, type AgendaSlotDto,
   type AgendaStatusDto, type AgendaWaitlistEntryDto,
 } from '../api/agenda';
@@ -91,6 +92,10 @@ export function AgendaWeekGrid(props: AgendaWeekGridProps) {
   }, [props.appointments, props.timeZone]);
 
   const statusLabel = (appointment: AgendaAppointmentDto): string => {
+    // A priced hold waiting on its verified payment reads payment_pending.
+    if (appointment.status === 'held' && appointment.payment?.state === 'payment_pending') {
+      return tr('بانتظار الدفع', 'Payment pending');
+    }
     switch (appointment.status) {
       case 'held': return tr('محجوز مؤقتًا', 'Held');
       case 'confirmed': return tr('مؤكد', 'Confirmed');
@@ -134,7 +139,15 @@ export function AgendaWeekGrid(props: AgendaWeekGridProps) {
                     ` · ${tr('مزامنة معلّقة', 'sync pending')}`}
                   {appointment.meetingState === 'unavailable' &&
                     ` · ${tr('رابط الاجتماع غير متاح', 'meeting link unavailable')}`}
+                  {appointment.payment?.state === 'refund_pending' &&
+                    ` · ${tr('استرداد معلّق', 'refund pending')}`}
                 </span>
+                {appointment.payment?.state === 'payment_pending' && appointment.payment.checkoutUrl && (
+                  <a className="wa-agenda-meeting-link" href={appointment.payment.checkoutUrl}
+                    target="_blank" rel="noopener noreferrer">
+                    {tr('رابط الدفع', 'Payment link')} · {(appointment.payment.amountMinor / 100).toFixed(2)} {appointment.payment.currency}
+                  </a>
+                )}
                 {appointment.meetingState === 'created' && appointment.meetingUrl && (
                   <a className="wa-agenda-meeting-link" href={appointment.meetingUrl}
                     target="_blank" rel="noopener noreferrer">
@@ -712,6 +725,174 @@ export function OAuthTokenOncePanel(props: { result: AgendaOAuthResultDto; onDis
   );
 }
 
+function paymentStateLabel(state: string): [string, string] {
+  switch (state) {
+    case 'pending': return ['بانتظار الدفع', 'Payment pending'];
+    case 'paid': return ['مدفوع', 'Paid'];
+    case 'paid_manual': return ['مدفوع يدويًا', 'Paid manually'];
+    case 'failed': return ['فشل الدفع', 'Payment failed'];
+    case 'expired': return ['انتهى', 'Expired'];
+    case 'voided': return ['ملغي', 'Voided'];
+    case 'refund_pending': return ['استرداد معلّق', 'Refund pending'];
+    case 'refunded': return ['مُسترد', 'Refunded'];
+    default: return [state, state];
+  }
+}
+
+export function BookingPaymentsPanel(props: {
+  terms: AgendaServicePaymentDto | null;
+  status: AgendaPaymentStatusDto | null;
+  payments: AgendaPaymentDto[];
+  onSaveTerms: (terms: AgendaServicePaymentDto | null) => void;
+  onSaveConfig: (config: AgendaPaymentConfigDto | null) => void;
+  onRetry: (appointmentId: string) => void;
+  onMarkPaid: (appointmentId: string) => void;
+  onRequestRefund: (appointmentId: string) => void;
+  onCompleteRefund: (appointmentId: string) => void;
+}) {
+  const { tr } = useLocale();
+  const [priced, setPriced] = useState(props.terms !== null);
+  const [amountText, setAmountText] = useState(
+    props.terms ? (props.terms.amountMinor / 100).toFixed(2) : '');
+  const [currencyText, setCurrencyText] = useState(props.terms?.currency ?? 'EGP');
+  const config = props.status?.config;
+  const [configForm, setConfigForm] = useState({
+    checkoutEndpointEnv: config?.checkoutEndpointEnv ?? '',
+    apiSecretEnv: config?.apiSecretEnv ?? '',
+    webhookSecretEnv: config?.webhookSecretEnv ?? '',
+  });
+  const counts = props.status?.counts;
+  const countText = counts
+    ? Object.entries(counts).filter(([, n]) => n > 0)
+      .map(([state, n]) => `${tr(...paymentStateLabel(state))}: ${n}`).join(' · ')
+    : '';
+  const saveTerms = () => {
+    if (!priced) {
+      props.onSaveTerms(null);
+      return;
+    }
+    const amountMinor = Math.round(Number(amountText) * 100);
+    props.onSaveTerms({ amountMinor, currency: currencyText.trim().toUpperCase() });
+  };
+  return (
+    <section className="wa-agenda-panel" aria-label={tr('مدفوعات الحجوزات', 'Booking payments')}>
+      <h3>{tr('مدفوعات الحجوزات', 'Booking payments')}</h3>
+      <p className="wa-agenda-hint">
+        {tr('الدفع اختياري ومطفأ افتراضيًا. عند تسعير خدمة يبقى الحجز «بانتظار الدفع» حتى يؤكد مزوّد الدفع عبر webhook موقّع؛ روابط الدفع مستضافة لدى المزوّد ولا تصلنا بيانات بطاقات أبدًا. الاسترداد يدوي: أكمله لدى المزوّد ثم علّمه كمكتمل هنا.',
+          'Payments are off by default. A priced service holds bookings payment_pending until the provider confirms by signed webhook; checkout links are hosted by the provider and card data never reaches this system. Refunds are manual: complete the refund at the provider, then mark it done here.')}
+      </p>
+      <p className="wa-agenda-hint">
+        {props.status?.checkoutResolvable && props.status.webhookConfigured
+          ? tr('خانة الدفع جاهزة: رابط الدفع والـ webhook يعملان.', 'Payment slot ready: checkout and webhook resolve.')
+          : props.status?.configured
+            ? tr('خانة الدفع مهيأة لكن متغيرات البيئة لا تكتمل بعد — الحجوزات المسعّرة ستنتظر بلا رابط دفع.', 'Payment slot configured but its env vars do not resolve yet — priced holds will wait without a checkout link.')
+            : tr('خانة الدفع غير مهيأة.', 'Payment slot not configured.')}
+        {countText ? ` ${countText}` : ''}
+      </p>
+      <div className="wa-agenda-form">
+        <label>
+          <input type="checkbox" checked={priced} onChange={event => setPriced(event.target.checked)} />{' '}
+          {tr('هذه الخدمة مدفوعة', 'This service is priced')}
+        </label>
+        {priced && (
+          <>
+            <label>
+              {tr('السعر', 'Price')}
+              <input value={amountText} onChange={event => setAmountText(event.target.value)}
+                inputMode="decimal" placeholder="250.00" />
+            </label>
+            <label>
+              {tr('العملة (ISO)', 'Currency (ISO)')}
+              <input value={currencyText} onChange={event => setCurrencyText(event.target.value)}
+                placeholder="EGP" maxLength={3} />
+            </label>
+          </>
+        )}
+        <span className="wa-agenda-form-actions">
+          <button type="button" className="wa-secondary-button" onClick={saveTerms}>
+            {tr('حفظ سعر الخدمة', 'Save service price')}
+          </button>
+        </span>
+      </div>
+      <div className="wa-agenda-form">
+        <label>
+          {tr('متغير رابط إنشاء الدفع', 'Checkout endpoint env')}
+          <input value={configForm.checkoutEndpointEnv}
+            onChange={event => setConfigForm({ ...configForm, checkoutEndpointEnv: event.target.value })}
+            placeholder="PAY_CHECKOUT_URL" />
+        </label>
+        <label>
+          {tr('متغير سر الـ API', 'API secret env')}
+          <input value={configForm.apiSecretEnv}
+            onChange={event => setConfigForm({ ...configForm, apiSecretEnv: event.target.value })}
+            placeholder="PAY_API_SECRET" />
+        </label>
+        <label>
+          {tr('متغير سر الـ webhook', 'Webhook secret env')}
+          <input value={configForm.webhookSecretEnv}
+            onChange={event => setConfigForm({ ...configForm, webhookSecretEnv: event.target.value })}
+            placeholder="PAY_WEBHOOK_SECRET" />
+        </label>
+        <span className="wa-agenda-form-actions">
+          <button type="button" className="wa-secondary-button"
+            onClick={() => props.onSaveConfig({
+              checkoutEndpointEnv: configForm.checkoutEndpointEnv.trim(),
+              apiSecretEnv: configForm.apiSecretEnv.trim(),
+              webhookSecretEnv: configForm.webhookSecretEnv.trim(),
+            })}>
+            {tr('حفظ خانة الدفع', 'Save payment slot')}
+          </button>
+          {props.status?.configured && (
+            <button type="button" className="wa-secondary-button" onClick={() => props.onSaveConfig(null)}>
+              {tr('إيقاف المدفوعات', 'Turn payments off')}
+            </button>
+          )}
+        </span>
+      </div>
+      {props.payments.length > 0 && (
+        <ul className="wa-agenda-deliveries">
+          {props.payments.slice(0, 20).map(payment => (
+            <li key={payment.id}>
+              <span>
+                {tr(...paymentStateLabel(payment.state))} · {(payment.amountMinor / 100).toFixed(2)} {payment.currency}
+                {' · '}{payment.contactId.replace('@s.whatsapp.net', '')}
+                {payment.lastError ? ` · ${payment.lastError}` : ''}
+              </span>
+              <span className="wa-agenda-form-actions">
+                {payment.checkoutUrl && (
+                  <a href={payment.checkoutUrl} target="_blank" rel="noopener noreferrer">
+                    {tr('رابط الدفع', 'Payment link')}
+                  </a>
+                )}
+                {(payment.state === 'pending' || payment.state === 'failed') && (
+                  <>
+                    <button type="button" className="wa-agenda-mini" onClick={() => props.onRetry(payment.reservationId)}>
+                      {tr('رابط جديد', 'New link')}
+                    </button>
+                    <button type="button" className="wa-agenda-mini" onClick={() => props.onMarkPaid(payment.reservationId)}>
+                      {tr('تعليم كمدفوع', 'Mark paid')}
+                    </button>
+                  </>
+                )}
+                {(payment.state === 'paid' || payment.state === 'paid_manual') && (
+                  <button type="button" className="wa-agenda-mini" onClick={() => props.onRequestRefund(payment.reservationId)}>
+                    {tr('طلب استرداد', 'Request refund')}
+                  </button>
+                )}
+                {payment.state === 'refund_pending' && (
+                  <button type="button" className="wa-agenda-mini" onClick={() => props.onCompleteRefund(payment.reservationId)}>
+                    {tr('اكتمل الاسترداد', 'Refund done')}
+                  </button>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => void; initialContactId?: string }) {
   const { tr } = useLocale();
   const [status, setStatus] = useState<AgendaStatusDto | null>(null);
@@ -738,6 +919,8 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
   const [reminderDeliveries, setReminderDeliveries] = useState<AgendaReminderDeliveryDto[]>([]);
   const [reminderSuppressions, setReminderSuppressions] = useState<AgendaReminderSuppressionDto[]>([]);
   const [reminderOptoutEvents, setReminderOptoutEvents] = useState<AgendaReminderOptoutEventDto[]>([]);
+  const [paymentStatus, setPaymentStatus] = useState<AgendaPaymentStatusDto | null>(null);
+  const [payments, setPayments] = useState<AgendaPaymentDto[]>([]);
   const [oauthResult, setOauthResult] = useState<AgendaOAuthResultDto | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -751,6 +934,10 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
     if (err instanceof ApiError && err.message === 'calendar_unverified') {
       return tr('تعذّر التحقق من التقويم الخارجي — يحتاج الحجز تأكيد المالك يدويًا.',
         'Calendar availability could not be verified — this booking needs manual owner confirmation.');
+    }
+    if (err instanceof ApiError && err.message === 'payment_pending') {
+      return tr('الحجز بانتظار الدفع — لن يتأكد حتى يصل تأكيد الدفع أو تعلّمه كمدفوع.',
+        'This booking is payment_pending — it confirms when the payment verifies or you mark it paid.');
     }
     return err instanceof Error ? err.message : tr('حدث خطأ غير متوقع', 'Unexpected error');
   }, [tr]);
@@ -782,6 +969,14 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
     setReminderOptoutEvents(eventsResult.events);
   }, []);
 
+  const loadPayments = useCallback(async () => {
+    const [statusResult, paymentsResult] = await Promise.all([
+      agendaApi.paymentStatus(), agendaApi.payments(),
+    ]);
+    setPaymentStatus(statusResult);
+    setPayments(paymentsResult.payments);
+  }, []);
+
   useEffect(() => {
     let active = true;
     const load = async () => {
@@ -797,6 +992,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
           setWeekStartKey(weekKey);
           await loadWeek(first, weekKey);
           await loadReminders();
+          await loadPayments();
         }
       } catch (err) {
         if (active) setError(describeError(err));
@@ -808,7 +1004,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
     return () => {
       active = false;
     };
-  }, [describeError, loadReminders, loadWeek]);
+  }, [describeError, loadPayments, loadReminders, loadWeek]);
 
   // OAuth callback (#461 remainder): the provider redirects back to /agenda
   // with ?code&state (or ?error&state). Strip the params from the URL first
@@ -875,10 +1071,11 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
       setStatus(await agendaApi.status());
       setBindingHealth((await agendaApi.calendarHealth()).health);
       await loadReminders();
+      await loadPayments();
     } catch (err) {
       setError(describeError(err));
     }
-  }, [describeError, loadReminders, loadWeek, schedule, weekStartKey]);
+  }, [describeError, loadPayments, loadReminders, loadWeek, schedule, weekStartKey]);
 
   const moveWeek = (days: number) => {
     if (!schedule) return;
@@ -1205,6 +1402,33 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                 ? tr('أُرسلت رسالة الاختبار بنجاح.', 'Test message sent.')
                 : `${tr('فشل الاختبار', 'Test failed')}: ${result.code}`))
               .catch(err => setError(describeError(err)))}
+          />
+
+          <BookingPaymentsPanel
+            key={`${schedule.serviceId}:${schedule.providerId}:${JSON.stringify(schedule.payment)}:${JSON.stringify(paymentStatus?.config ?? null)}`}
+            terms={schedule.payment}
+            status={paymentStatus}
+            payments={payments}
+            onSaveTerms={terms => void (async () => {
+              try {
+                await agendaApi.saveSchedule({ ...schedule, payment: terms });
+                setSchedules((await agendaApi.schedules()).schedules);
+                await loadPayments();
+                setNotice(tr('حُفظ سعر الخدمة.', 'Service price saved.'));
+              } catch (err) {
+                setError(describeError(err));
+              }
+            })()}
+            onSaveConfig={config => void agendaApi.savePaymentConfig(config)
+              .then(() => loadPayments()).catch(err => setError(describeError(err)))}
+            onRetry={id => void agendaApi.retryPayment(id)
+              .then(() => refresh()).catch(err => setError(describeError(err)))}
+            onMarkPaid={id => void agendaApi.markPaymentPaid(id)
+              .then(() => refresh()).catch(err => setError(describeError(err)))}
+            onRequestRefund={id => void agendaApi.requestRefund(id)
+              .then(() => refresh()).catch(err => setError(describeError(err)))}
+            onCompleteRefund={id => void agendaApi.completeRefund(id)
+              .then(() => refresh()).catch(err => setError(describeError(err)))}
           />
         </>
       )}

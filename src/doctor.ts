@@ -50,6 +50,11 @@ export interface DoctorProbes {
     /** #461 remainder: out-of-window template readiness on the Meta transport. */
     whatsappTemplateConfigured?: boolean; whatsappTemplateSendable?: boolean;
   } | null>;
+  /** #461 remainder: booking payment slot readiness (env-name resolution); never carries secret values. */
+  checkBookingPayments?: () => Promise<{
+    configured: boolean; checkoutResolvable: boolean; webhookConfigured: boolean;
+    servicesWithTerms: number; refundsPending: number;
+  } | null>;
   /** #452: local database and per-table sizes for the retention size warning. */
   storageSize?: () => StorageSizeProbe;
   /** #413: reads Meta phone quality + messaging tier; only consulted in meta-cloud mode with complete variables. */
@@ -474,6 +479,24 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         }
       } catch (err) {
         add({ id: 'reminder-channels', section: 'live', level: 'warn', label: 'Reminder channel check failed', detail: printable(err instanceof Error ? err.message : String(err)) });
+      }
+    }
+
+    if (probes.checkBookingPayments) {
+      try {
+        const payments = await probes.checkBookingPayments();
+        if (payments && (payments.configured || payments.servicesWithTerms > 0)) {
+          if (payments.checkoutResolvable && payments.webhookConfigured) {
+            add({ id: 'booking-payments', section: 'live', level: 'pass', label: `Booking payments ready (hosted checkout + signed webhook resolve, ${payments.servicesWithTerms} priced service(s)${payments.refundsPending > 0 ? `, ${payments.refundsPending} refund(s) pending owner completion` : ''})` });
+          } else {
+            add({ id: 'booking-payments', section: 'live', level: 'warn', label: 'Booking payments priced or configured but the slot does not resolve — priced holds will wait payment_pending with no checkout link', detail: 'Set the env vars named in the payment slot config (checkout endpoint, API secret, webhook secret)' });
+          }
+          if (payments.refundsPending > 0) {
+            add({ id: 'booking-refunds', section: 'live', level: 'warn', label: `${payments.refundsPending} booking refund(s) pending — complete the refund at the provider, then mark it done`, detail: 'Refunds are honest-manual: the slot records refund_pending until the owner completes it' });
+          }
+        }
+      } catch (err) {
+        add({ id: 'booking-payments', section: 'live', level: 'warn', label: 'Booking payment check failed', detail: printable(err instanceof Error ? err.message : String(err)) });
       }
     }
   }

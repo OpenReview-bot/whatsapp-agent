@@ -2273,6 +2273,10 @@ export class SqliteStore {
       if (chatId === undefined) this.db.run('DELETE FROM agenda_waitlist');
       else this.db.run('DELETE FROM agenda_waitlist WHERE contact_id=?', [chatId]);
     }
+    if (this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agenda_payments'").get()) {
+      if (chatId === undefined) this.db.run('DELETE FROM agenda_payments');
+      else this.db.run('DELETE FROM agenda_payments WHERE contact_id=?', [chatId]);
+    }
     return true;
   }
 

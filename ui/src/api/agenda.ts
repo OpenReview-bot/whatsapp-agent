@@ -133,6 +133,61 @@ export interface AgendaScheduleDto {
   personFilter: AgendaPersonFilterDto | null;
   /** Optional email/SMS reminder channels; null = WhatsApp reminder only. */
   reminderChannels: AgendaReminderChannelsDto | null;
+  /** Optional booking payment terms; null = no charge. */
+  payment: AgendaServicePaymentDto | null;
+}
+
+export interface AgendaServicePaymentDto {
+  amountMinor: number;
+  currency: string;
+}
+
+/** Payment slot config by env-var name only (values never returned). */
+export interface AgendaPaymentConfigDto {
+  checkoutEndpointEnv: string;
+  apiSecretEnv: string;
+  webhookSecretEnv: string;
+}
+
+export type AgendaPaymentState =
+  | 'pending' | 'paid' | 'paid_manual' | 'failed'
+  | 'expired' | 'voided' | 'refund_pending' | 'refunded';
+
+export interface AgendaPaymentDto {
+  id: string;
+  reservationId: string;
+  contactId: string;
+  serviceId: string;
+  providerId: string;
+  amountMinor: number;
+  currency: string;
+  state: AgendaPaymentState;
+  checkoutUrl: string | null;
+  providerRef: string | null;
+  attempts: number;
+  lastError: string | null;
+  paidAtMs: number | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface AgendaPaymentStatusDto {
+  config: AgendaPaymentConfigDto | null;
+  configured: boolean;
+  checkoutResolvable: boolean;
+  webhookConfigured: boolean;
+  servicesWithTerms: number;
+  counts: Record<AgendaPaymentState, number>;
+}
+
+/** Payment view riding an appointment; state 'payment_pending' while unpaid. */
+export interface AgendaAppointmentPaymentDto {
+  state: string;
+  checkoutUrl: string | null;
+  amountMinor: number;
+  currency: string;
+  expiresAtMs: number | null;
+  lastError: string | null;
 }
 
 export interface AgendaSlotDto {
@@ -168,6 +223,8 @@ export interface AgendaAppointmentDto {
   outcomeAtMs: number | null;
   meetingState: 'none' | 'created' | 'unavailable' | 'failed';
   meetingUrl: string | null;
+  /** Payment view for priced services; null/absent when unpriced. */
+  payment?: AgendaAppointmentPaymentDto | null;
 }
 
 export interface AgendaWaitlistEntryDto {
@@ -234,8 +291,10 @@ export interface AgendaStatusDto {
     serviceId: string; providerId: string; durationMin: number; timeZone: string;
     personFilter: AgendaPersonFilterDto | null;
     reminderChannels: AgendaReminderChannelsDto | null;
+    payment: AgendaServicePaymentDto | null;
   }>;
   reminders: AgendaReminderStatusDto;
+  payments: AgendaPaymentStatusDto;
   counts: {
     held: number; confirmed: number; attended: number; noShows: number;
     waitlistWaiting: number; waitlistOffered: number; syncPending: number;
@@ -273,8 +332,9 @@ export const agendaApi = {
       `/api/agenda/appointments?fromMs=${fromMs}&toMs=${toMs}`,
       (v): v is { appointments: AgendaAppointmentDto[] } => isRecordOf(v) && Array.isArray(v.appointments)),
   hold: (serviceId: string, providerId: string, contactId: string, startMs: number) =>
-    agendaJson<{ appointment: AgendaAppointmentDto }>('/api/agenda/hold',
-      (v): v is { appointment: AgendaAppointmentDto } => isRecordOf(v) && isRecordOf(v.appointment),
+    agendaJson<{ appointment: AgendaAppointmentDto; payment?: AgendaAppointmentPaymentDto }>('/api/agenda/hold',
+      (v): v is { appointment: AgendaAppointmentDto; payment?: AgendaAppointmentPaymentDto } =>
+        isRecordOf(v) && isRecordOf(v.appointment),
       post({ serviceId, providerId, contactId, startMs })),
   confirm: (id: string) =>
     agendaJson<{ appointment: AgendaAppointmentDto }>(`/api/agenda/appointments/${encodeURIComponent(id)}/confirm`,
@@ -356,4 +416,26 @@ export const agendaApi = {
     agendaJson<{ sent: boolean; code: string }>('/api/agenda/reminders/test',
       (v): v is { sent: boolean; code: string } => isRecordOf(v) && typeof v.sent === 'boolean',
       post({ channel, address })),
+  paymentStatus: () =>
+    agendaJson<AgendaPaymentStatusDto>('/api/agenda/payments/status',
+      (v): v is AgendaPaymentStatusDto => isRecordOf(v) && isRecordOf(v.counts) && typeof v.configured === 'boolean'),
+  savePaymentConfig: (config: AgendaPaymentConfigDto | null) =>
+    agendaJson<{ saved: boolean }>('/api/agenda/payments/config',
+      (v): v is { saved: boolean } => isRecordOf(v) && v.saved === true,
+      { method: 'PUT', body: JSON.stringify(config) }),
+  payments: () =>
+    agendaJson<{ payments: AgendaPaymentDto[] }>('/api/agenda/payments',
+      (v): v is { payments: AgendaPaymentDto[] } => isRecordOf(v) && Array.isArray(v.payments)),
+  retryPayment: (id: string) =>
+    agendaJson<{ payment: AgendaPaymentDto }>(`/api/agenda/appointments/${encodeURIComponent(id)}/payment/retry`,
+      (v): v is { payment: AgendaPaymentDto } => isRecordOf(v) && isRecordOf(v.payment), post({})),
+  markPaymentPaid: (id: string) =>
+    agendaJson<{ payment: AgendaPaymentDto }>(`/api/agenda/appointments/${encodeURIComponent(id)}/payment/mark-paid`,
+      (v): v is { payment: AgendaPaymentDto } => isRecordOf(v) && isRecordOf(v.payment), post({})),
+  requestRefund: (id: string) =>
+    agendaJson<{ payment: AgendaPaymentDto }>(`/api/agenda/appointments/${encodeURIComponent(id)}/payment/refund`,
+      (v): v is { payment: AgendaPaymentDto } => isRecordOf(v) && isRecordOf(v.payment), post({})),
+  completeRefund: (id: string) =>
+    agendaJson<{ payment: AgendaPaymentDto }>(`/api/agenda/appointments/${encodeURIComponent(id)}/payment/refund/complete`,
+      (v): v is { payment: AgendaPaymentDto } => isRecordOf(v) && isRecordOf(v.payment), post({})),
 };

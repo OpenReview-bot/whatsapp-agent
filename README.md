@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 157 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 160 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
@@ -138,7 +138,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 155 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 158 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -146,11 +146,14 @@ The MCP server exposes 155 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_list_chats` | `query?: string`, `sortBy?: 'last_active' \| 'name' \| 'unread'`, `cursor?: string`, `limit?: number`, `includeLastMessage?: boolean`, `isGroup?: boolean`, `tag?: string`, `stage?: string`, `unreadOnly?: boolean`, `status?: string`, `assignee?: string`, `unassigned?: boolean`, `needsAttention?: boolean` | Discover chats by Arabic-normalized name/contact/phone/JID query with keyset cursor pagination; rows carry lifecycle state, CRM contact summaries, and framed last-message excerpts. |
 | `whatsapp_list_calls` | `chatId?: string`, `status?: string`, `limit?: number`, `offset?: number` | List inbound WhatsApp calls from the call log (newest first) with lifecycle status, video/group flags, auto-reject outcome, and fallback-text outcome. |
 | `whatsapp_find_free_slots` | `serviceId: string`, `providerId: string`, `fromMs: number`, `toMs: number` | Find verified free appointment slots for a service/provider; returns sync_stale with no slots when the bound external calendar cannot be verified. |
-| `whatsapp_book_appointment` | `serviceId: string`, `providerId: string`, `contactId: string`, `startMs: number` | Book a known direct contact in one call: fresh calendar verification, time-boxed hold, confirmation, and idempotent calendar write-back. |
+| `whatsapp_book_appointment` | `serviceId: string`, `providerId: string`, `contactId: string`, `startMs: number` | Book a known direct contact in one call: fresh calendar verification, time-boxed hold, confirmation, and idempotent calendar write-back. Priced services return a payment_pending hold with the hosted checkout link instead of confirming. |
 | `whatsapp_reschedule_appointment` | `appointmentId: string`, `startMs: number` | Move a held or confirmed appointment with fresh calendar verification; the freed slot is offered to the waitlist. |
 | `whatsapp_cancel_appointment` | `appointmentId: string` | Cancel an appointment, delete its external calendar event, and offer the freed slot to the waitlist. |
 | `whatsapp_join_waitlist` | `serviceId: string`, `providerId: string`, `contactId: string`, `earliestMs: number`, `latestMs: number`, `urgency?: number`, `consent: boolean` | Join a consenting known contact to the appointment waitlist; promotion is urgency-first with time-boxed offers. |
 | `whatsapp_list_appointments` | `fromMs: number`, `toMs: number` | List appointments overlapping a time range with calendar sync state. |
+| `whatsapp_get_booking_payments` | `limit?: number` | Read the booking payment slot: config by env-var name, checkout/webhook readiness, per-service prices, and payment rows by honest state. |
+| `whatsapp_set_booking_payments` | `config?: object`, `serviceId?: string`, `providerId?: string`, `payment?: object` | Configure the payment slot (env-var names only) and per-service prices; hosted checkout links only, no card data. |
+| `whatsapp_manage_booking_payment` | `action: string`, `appointmentId: string` | Retry a checkout link, mark a payment paid manually, or request/complete an honest-manual refund. |
 | `whatsapp_get_reminder_channels` | — | Read reminder channel state on every channel: per-service WhatsApp/email/SMS enablement and lead minutes, WhatsApp send readiness, transport readiness (env-var names only), and delivery counts by honest state. |
 | `whatsapp_set_reminder_channels` | `serviceId?: string`, `providerId?: string`, `reminderChannels?: object`, `transports?: object` | Configure per-service WhatsApp/email/SMS reminders and brand transports by env-var name; WhatsApp sends through the SendLedger, email/SMS fail closed as unconfigured until the named vars resolve. |
 | `whatsapp_test_reminder_channel` | `channel: string, address: string` | Send an owner test message proving one reminder channel end-to-end (WhatsApp tests go only to the owner's configured number, through the unified ledger, rate-limited). |

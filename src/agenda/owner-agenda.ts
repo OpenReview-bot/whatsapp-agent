@@ -42,6 +42,12 @@ import {
   validateReminderTemplateConfig,
   type ReminderTemplateRegistryEntry, type ReminderTemplateState,
 } from './reminder-template';
+import {
+  BookingPaymentStore, PAID_PAYMENT_STATES, PAYMENT_MAX_CHECKOUT_ATTEMPTS,
+  createCheckoutLink, parseBookingPaymentConfig, parsePaymentWebhook,
+  parseServicePaymentTerms, resolvePaymentSlot, resolveWebhookSecret,
+  type BookingPayment, type PaymentWebhookOutcome, type ServicePaymentTerms,
+} from './booking-payments';
 
 /** SendLedger intent states, mirrored so the agenda never imports the ledger. */
 export type WhatsAppSendState =
@@ -148,11 +154,25 @@ type ScheduleInput = Omit<AvailabilityRule, 'id' | 'brandId'> & {
   personFilter: PersonFilter | null;
   /** Optional email/SMS reminder channels (#461); null = WhatsApp reminder only. */
   reminderChannels: ReminderChannels | null;
+  /** Optional booking payment terms (#461 remainder); null = no charge. */
+  payment: ServicePaymentTerms | null;
 };
 
 export interface AgendaEvent {
-  type: 'confirmed' | 'cancelled' | 'rescheduled' | 'attended' | 'no_show' | 'promoted';
+  type: 'confirmed' | 'cancelled' | 'rescheduled' | 'attended' | 'no_show' | 'promoted' | 'payment_paid';
   appointment: AgendaReservation;
+}
+
+/** Owner/customer payment view of one appointment (#461 remainder). */
+export interface AppointmentPaymentView {
+  /** 'payment_pending' while the hold waits on a verified payment. */
+  state: string;
+  checkoutUrl: string | null;
+  amountMinor: number;
+  currency: string;
+  /** Hold expiry the payment must beat; null once paid. */
+  expiresAtMs: number | null;
+  lastError: string | null;
 }
 
 export interface OwnerAgendaDeps {
@@ -166,6 +186,9 @@ export interface OwnerAgendaDeps {
   /** Injectable SMS webhook sender/DNS for tests; production uses the SSRF-guarded pinned sender. */
   smsSender?: GuardedSender;
   smsLookup?: DnsLookup;
+  /** Injectable checkout-create sender/DNS for tests; production uses the SSRF-guarded pinned sender. */
+  paymentSender?: GuardedSender;
+  paymentLookup?: DnsLookup;
   /** Global engagement opt-out: suppresses email/SMS reminders too (parity). */
   isContactOptedOut?: (chatId: string) => boolean;
   /** SendLedger-backed WhatsApp reminder sender (#461 unification); absent settles rows unconfigured. */
@@ -185,7 +208,7 @@ export interface OwnerAgendaDeps {
 
 export type VerifiedResult =
   | { appointment: AgendaReservation; error?: undefined }
-  | { appointment?: undefined; error: 'unavailable' | 'calendar_unverified' };
+  | { appointment?: undefined; error: 'unavailable' | 'calendar_unverified' | 'payment_pending' };
 
 export interface VerifiedSlots extends SlotSearchResult {
   calendar: 'none' | 'verified' | 'stale';
@@ -206,6 +229,12 @@ export interface AgendaTickSummary {
   remindersFailed: number;
   /** Reminder deliveries settled without sending (suppressed/unconfigured/no_address/missed/skipped). */
   remindersSettled: number;
+  /** Booking payments expired with their lapsed holds (#461 remainder). */
+  paymentsExpired: number;
+  /** Paid bookings confirmed by this tick's retry. */
+  paymentsConfirmed: number;
+  /** Checkout links minted by this tick's retry. */
+  checkoutsMinted: number;
 }
 
 function id(value: unknown): value is string {
@@ -241,7 +270,7 @@ function weekly(value: unknown): value is Record<number, DayWindow[]> {
 function schedule(value: unknown): ScheduleInput | null {
   if (!isRecord(value) || !keys(value, ['serviceId', 'providerId', 'durationMin', 'timeZone', 'weekly', 'exceptions',
     'slotStepMin', 'bufferBeforeMin', 'bufferAfterMin', 'minLeadMin', 'horizonDays', 'personFilter',
-    'reminderChannels'])) return null;
+    'reminderChannels', 'payment'])) return null;
   const { serviceId, providerId, durationMin, timeZone, slotStepMin, bufferBeforeMin,
     bufferAfterMin, minLeadMin, horizonDays, weekly: week, exceptions } = value;
   if (!id(serviceId) || !id(providerId) || !int(durationMin, 5, 480) ||
@@ -258,9 +287,14 @@ function schedule(value: unknown): ScheduleInput | null {
   // present config must parse whole or the schedule is refused.
   const reminderChannels = parseReminderChannels(value.reminderChannels);
   if (!reminderChannels.ok) return null;
+  // Payment terms: absent/null keeps the no-charge default; a present
+  // price must validate whole (amount + exact-minor currency) or the
+  // schedule is refused, so a typo can never misprice a service.
+  const payment = parseServicePaymentTerms(value.payment);
+  if (!payment.ok) return null;
   return { serviceId, providerId, durationMin, timeZone, weekly: week, exceptions, slotStepMin,
     bufferBeforeMin, bufferAfterMin, minLeadMin, horizonDays, personFilter,
-    reminderChannels: reminderChannels.value };
+    reminderChannels: reminderChannels.value, payment: payment.value };
 }
 
 /**
@@ -281,6 +315,7 @@ export class OwnerAgenda {
   private readonly bindings: CalendarBindings;
   private readonly waitlist: AgendaWaitlist;
   private readonly reminders: ReminderStore;
+  private readonly payments: BookingPaymentStore;
   private readonly calendarFactory: CalendarFactory;
   private readonly listingCaches = new Map<string, CalendarListingCache>();
   private acquisition: OAuthAcquisition | null = null;
@@ -298,6 +333,7 @@ export class OwnerAgenda {
     this.bindings = new CalendarBindings(db);
     this.waitlist = new AgendaWaitlist(db);
     this.reminders = new ReminderStore(db);
+    this.payments = new BookingPaymentStore(db);
     this.calendarFactory = deps.calendarFactory ?? defaultCalendarFactory();
     runMigrations(db, 'agenda.owner_schedules', [{
       version: 1, name: 'owner_schedules', up: () => db.exec(`
@@ -500,6 +536,15 @@ export class OwnerAgenda {
         bufferBeforeMin: config.bufferBeforeMin, bufferAfterMin: config.bufferAfterMin,
         holdExpiresAtMs: Math.min(input.startMs, now + 15 * MIN),
       }, now);
+      // A priced service opens its payment row in the same transaction:
+      // the hold and its payment_pending state are born together, so a
+      // crash can never leave an unpaid booking that looks free.
+      if (accepted && config.payment) {
+        this.payments.create(this.brandId, {
+          id: randomUUID(), reservationId: accepted.id, contactId: accepted.contactId,
+          serviceId: accepted.serviceId, providerId: accepted.providerId, terms: config.payment,
+        }, now);
+      }
     }).immediate();
     return accepted;
   }
@@ -514,7 +559,11 @@ export class OwnerAgenda {
       this.effectivePersonFilter(config, this.bindings.get(this.brandId, input.providerId)));
     if (external === 'unverified') return { error: 'calendar_unverified' };
     const appointment = this.holdLocal(input, external === 'none' ? [] : external);
-    return appointment ? { appointment } : { error: 'unavailable' };
+    if (!appointment) return { error: 'unavailable' };
+    // Priced holds mint their hosted checkout link before returning, so
+    // every booking surface can hand the customer the link immediately.
+    await this.mintCheckoutIfNeeded(appointment);
+    return { appointment };
   }
 
   confirm(appointmentId: string) {
@@ -531,6 +580,12 @@ export class OwnerAgenda {
       const config = this.readSchedule(current.serviceId, current.providerId);
       if (!config || current.endMs - current.startMs !== config.durationMin * MIN ||
           current.bufferBeforeMin !== config.bufferBeforeMin || current.bufferAfterMin !== config.bufferAfterMin) return;
+      // A priced booking confirms only on a verified payment (webhook or
+      // owner-marked manual); the payment row is the gate, re-read inside
+      // the transaction so no surface can confirm around it.
+      const payment = this.payments.get(this.brandId, current.id);
+      if (payment && !PAID_PAYMENT_STATES.has(payment.state)) return;
+      if (!payment && config.payment) return;
       const { slots } = this.slotsFor(config, current.startMs, current.endMs, now, current.id, externalBusy);
       if (!slots.some(slot => slot.startMs === current.startMs)) return;
       accepted = this.reservations.confirm(this.brandId, current.id, now);
@@ -541,6 +596,7 @@ export class OwnerAgenda {
   async confirmVerified(appointmentId: string): Promise<VerifiedResult> {
     const current = this.reservations.get(this.brandId, appointmentId);
     if (!current || current.status !== 'held') return { error: 'unavailable' };
+    if (this.paymentGatesConfirm(current)) return { error: 'payment_pending' };
     const config = this.readSchedule(current.serviceId, current.providerId);
     const external = await this.freshExternalBusy(current.providerId, current.startMs, current.endMs,
       config ? this.effectivePersonFilter(config, this.bindings.get(this.brandId, current.providerId))
@@ -556,7 +612,19 @@ export class OwnerAgenda {
   }
 
   cancel(appointmentId: string) {
-    return this.reservations.cancel(this.brandId, appointmentId, this.now());
+    const cancelled = this.reservations.cancel(this.brandId, appointmentId, this.now());
+    if (cancelled) {
+      // Payment follows the booking: unpaid rows void, paid rows owe an
+      // honest-manual refund (the owner refunds at the provider, then
+      // marks it complete — this slot never claims a refund it made).
+      const payment = this.payments.get(this.brandId, appointmentId);
+      if (payment && PAID_PAYMENT_STATES.has(payment.state)) {
+        this.payments.markRefundPending(this.brandId, appointmentId, this.now());
+      } else if (payment) {
+        this.payments.markVoided(this.brandId, appointmentId, this.now());
+      }
+    }
+    return cancelled;
   }
 
   async cancelVerified(appointmentId: string): Promise<VerifiedResult> {
@@ -601,6 +669,218 @@ export class OwnerAgenda {
 
   listAppointments(fromMs: number, toMs: number): AgendaReservation[] {
     return this.reservations.listRange(this.brandId, fromMs, toMs);
+  }
+
+  // --- booking payments (#461 remainder) -----------------------------------
+  // Off by default: a service charges only with schedule payment terms,
+  // and checkout links mint only when the brand slot resolves. Holds on
+  // priced services are payment_pending until a verified webhook (or an
+  // owner manual mark) pays them; expiry releases the slot.
+
+  /** True when the slot is configured but its endpoint fails the SSRF literal check. */
+  private paymentSlotBlocked(): boolean {
+    const config = this.payments.getConfig(this.brandId);
+    if (!config) return false;
+    const endpoint = (this.deps.env ?? process.env)[config.checkoutEndpointEnv]?.trim();
+    return !!endpoint && resolvePaymentSlot(config, {
+      ...(this.deps.env ?? process.env),
+      [config.apiSecretEnv]: 'x', [config.webhookSecretEnv]: 'x',
+    }) === null;
+  }
+
+  /** True when this held booking still owes a verified payment. */
+  private paymentGatesConfirm(appointment: AgendaReservation): boolean {
+    const payment = this.payments.get(this.brandId, appointment.id);
+    if (payment) return !PAID_PAYMENT_STATES.has(payment.state);
+    const terms = this.readSchedule(appointment.serviceId, appointment.providerId)?.payment;
+    return terms !== null && terms !== undefined;
+  }
+
+  paymentFor(reservationId: string): BookingPayment | undefined {
+    return this.payments.get(this.brandId, reservationId);
+  }
+
+  /** Customer/owner payment view for one appointment; null when unpriced. */
+  paymentView(appointment: AgendaReservation): AppointmentPaymentView | null {
+    const payment = this.payments.get(this.brandId, appointment.id);
+    if (!payment) return null;
+    return {
+      state: payment.state === 'pending' ? 'payment_pending' : payment.state,
+      checkoutUrl: payment.checkoutUrl,
+      amountMinor: payment.amountMinor,
+      currency: payment.currency,
+      expiresAtMs: PAID_PAYMENT_STATES.has(payment.state) ? null : appointment.holdExpiresAtMs,
+      lastError: payment.lastError,
+    };
+  }
+
+  configureBookingPayments(value: unknown): { ok: boolean; reason?: string } {
+    const parsed = parseBookingPaymentConfig(value);
+    if (!parsed.ok) return { ok: false, reason: parsed.reason };
+    if (parsed.value) {
+      // When the endpoint env already resolves, refuse a non-public or
+      // non-HTTPS value at save; an unset env may be filled in later.
+      const env = this.deps.env ?? process.env;
+      const endpoint = env[parsed.value.checkoutEndpointEnv]?.trim();
+      if (endpoint && !resolvePaymentSlot(parsed.value, {
+        ...env, [parsed.value.apiSecretEnv]: 'x', [parsed.value.webhookSecretEnv]: 'x',
+      })) {
+        return { ok: false, reason: 'checkout_endpoint_invalid' };
+      }
+    }
+    this.payments.setConfig(this.brandId, parsed.value, this.now());
+    return { ok: true };
+  }
+
+  bookingPaymentConfig() {
+    return this.payments.getConfig(this.brandId);
+  }
+
+  paymentStatus() {
+    const config = this.payments.getConfig(this.brandId);
+    const env = this.deps.env ?? process.env;
+    return {
+      config,
+      configured: config !== null,
+      checkoutResolvable: resolvePaymentSlot(config, env) !== null,
+      webhookConfigured: resolveWebhookSecret(config, env) !== null,
+      servicesWithTerms: this.listSchedules().filter(s => s.payment !== null).length,
+      counts: this.payments.counts(this.brandId),
+    };
+  }
+
+  listPayments(limit = 100): BookingPayment[] {
+    return this.payments.list(this.brandId, limit);
+  }
+
+  /**
+   * Mint (or re-mint) the hosted checkout link for a live unpaid hold.
+   * Fails closed with a typed code on the payment row; never fabricates
+   * a link, and an unconfigured slot records payment_unconfigured.
+   */
+  private async mintCheckoutIfNeeded(appointment: AgendaReservation): Promise<BookingPayment | undefined> {
+    const payment = this.payments.get(this.brandId, appointment.id);
+    if (!payment || PAID_PAYMENT_STATES.has(payment.state)) return payment;
+    if (appointment.status !== 'held' || appointment.holdExpiresAtMs <= this.now()) return payment;
+    if (payment.checkoutUrl && payment.state === 'pending') return payment;
+    const slot = resolvePaymentSlot(this.payments.getConfig(this.brandId), this.deps.env ?? process.env);
+    if (!slot) {
+      return this.payments.recordUnconfigured(this.brandId, appointment.id, this.now(),
+        this.paymentSlotBlocked() ? 'ssrf_blocked' : 'payment_unconfigured');
+    }
+    const result = await createCheckoutLink(slot, {
+      reservationId: appointment.id, serviceId: appointment.serviceId,
+      amountMinor: payment.amountMinor, currency: payment.currency,
+      startMs: appointment.startMs, expiresAtMs: appointment.holdExpiresAtMs,
+    }, {
+      senderImpl: this.deps.paymentSender, lookupImpl: this.deps.paymentLookup, nowMs: this.now(),
+    });
+    return this.payments.recordCheckout(this.brandId, appointment.id, result, this.now());
+  }
+
+  /** Owner retry: mint a fresh checkout link for an unpaid live hold. */
+  async retryBookingPayment(reservationId: string): Promise<BookingPayment | undefined> {
+    const appointment = this.reservations.get(this.brandId, reservationId);
+    const payment = this.payments.get(this.brandId, reservationId);
+    if (!appointment || !payment) return undefined;
+    if (appointment.status !== 'held' || appointment.holdExpiresAtMs <= this.now()) return undefined;
+    if (payment.attempts >= PAYMENT_MAX_CHECKOUT_ATTEMPTS) return undefined;
+    // A retry always asks for a fresh link, even over a stale one.
+    const slot = resolvePaymentSlot(this.payments.getConfig(this.brandId), this.deps.env ?? process.env);
+    if (!slot) return this.payments.recordUnconfigured(this.brandId, reservationId, this.now());
+    const result = await createCheckoutLink(slot, {
+      reservationId, serviceId: appointment.serviceId,
+      amountMinor: payment.amountMinor, currency: payment.currency,
+      startMs: appointment.startMs, expiresAtMs: appointment.holdExpiresAtMs,
+    }, {
+      senderImpl: this.deps.paymentSender, lookupImpl: this.deps.paymentLookup, nowMs: this.now(),
+    });
+    return this.payments.recordCheckout(this.brandId, reservationId, result, this.now());
+  }
+
+  /** Owner mark: payment received outside the provider (cash/transfer). */
+  async markBookingPaidManual(reservationId: string): Promise<BookingPayment | undefined> {
+    const marked = this.payments.markPaidManual(this.brandId, reservationId, this.now());
+    if (!marked) return undefined;
+    await this.confirmVerified(reservationId);
+    return this.payments.get(this.brandId, reservationId);
+  }
+
+  /** Owner refund request on a paid booking (honest-manual completion). */
+  requestBookingRefund(reservationId: string): BookingPayment | undefined {
+    return this.payments.markRefundPending(this.brandId, reservationId, this.now());
+  }
+
+  /** Owner confirms the provider refund actually happened. */
+  completeBookingRefund(reservationId: string): BookingPayment | undefined {
+    return this.payments.markRefunded(this.brandId, reservationId, this.now());
+  }
+
+  paymentWebhookConfigured(): boolean {
+    return resolveWebhookSecret(this.payments.getConfig(this.brandId), this.deps.env ?? process.env) !== null;
+  }
+
+  /**
+   * Ingest one signed payment webhook. Every refusal fails closed with
+   * no state change; every accepted event id is recorded exactly once,
+   * so a replay can never double-confirm. A verified success confirms
+   * through the same verified path as every other surface.
+   */
+  async ingestPaymentWebhook(
+    timestampHeader: string | null | undefined,
+    signatureHeader: string | null | undefined,
+    rawBody: string,
+  ): Promise<PaymentWebhookOutcome> {
+    const secret = resolveWebhookSecret(this.payments.getConfig(this.brandId), this.deps.env ?? process.env);
+    if (!secret) return 'unconfigured';
+    if (!verifyInboundSmsSignature(secret, timestampHeader, signatureHeader, rawBody, this.now())) {
+      return 'invalid_signature';
+    }
+    const event = parsePaymentWebhook(rawBody);
+    if (!event) return 'malformed_payload';
+    if (this.payments.eventSeen(this.brandId, event.eventId)) return 'replayed';
+    const now = this.now();
+    const payment = this.payments.get(this.brandId, event.bookingRef);
+    if (!payment) {
+      this.payments.recordEvent(this.brandId, event.eventId, event.bookingRef, 'unknown_booking', now);
+      return 'unknown_booking';
+    }
+    const appointment = this.reservations.get(this.brandId, event.bookingRef);
+    if (!appointment || appointment.status === 'expired' || appointment.status === 'cancelled' ||
+        (appointment.status === 'held' && appointment.holdExpiresAtMs <= now)) {
+      this.payments.recordEvent(this.brandId, event.eventId, event.bookingRef, 'booking_expired', now);
+      return 'booking_expired';
+    }
+    if (event.type === 'booking.payment_failed') {
+      if (PAID_PAYMENT_STATES.has(payment.state)) {
+        this.payments.recordEvent(this.brandId, event.eventId, event.bookingRef, 'already_paid', now);
+        return 'already_paid';
+      }
+      this.payments.markFailed(this.brandId, event.bookingRef, now);
+      this.payments.recordEvent(this.brandId, event.eventId, event.bookingRef, 'payment_failed', now);
+      return 'payment_failed';
+    }
+    // Success: the paid amount must match the frozen terms exactly.
+    if (event.amountMinor !== payment.amountMinor || event.currency !== payment.currency) {
+      this.payments.recordEvent(this.brandId, event.eventId, event.bookingRef, 'amount_mismatch', now);
+      return 'amount_mismatch';
+    }
+    if (PAID_PAYMENT_STATES.has(payment.state)) {
+      this.payments.recordEvent(this.brandId, event.eventId, event.bookingRef, 'already_paid', now);
+      return 'already_paid';
+    }
+    this.payments.markPaid(this.brandId, event.bookingRef, now);
+    this.emit('payment_paid', appointment);
+    const confirmed = await this.confirmVerified(event.bookingRef);
+    if (confirmed.appointment) {
+      this.payments.recordEvent(this.brandId, event.eventId, event.bookingRef, 'confirmed', now);
+      return 'confirmed';
+    }
+    // Paid but unconfirmed (calendar unverifiable): the tick retries;
+    // the hold is stretched so the paid booking cannot lapse.
+    this.reservations.extendHold(this.brandId, event.bookingRef, appointment.startMs, now);
+    this.payments.recordEvent(this.brandId, event.eventId, event.bookingRef, 'paid_unconfirmed', now);
+    return 'paid_unconfirmed';
   }
 
   /** Proactive-coordinator reads; brand-pinned like every other surface. */
@@ -675,7 +955,38 @@ export class OwnerAgenda {
    * Runs on the runtime's 60s agenda timer; safe to call any time.
    */
   async tick(nowMs: number = this.now()): Promise<AgendaTickSummary> {
+    // A paid booking must never lapse while its confirmation retries:
+    // stretch its hold to the appointment start before expiry runs.
+    for (const payment of this.payments.list(this.brandId, 500)) {
+      if (!PAID_PAYMENT_STATES.has(payment.state)) continue;
+      const held = this.reservations.get(this.brandId, payment.reservationId);
+      if (held?.status === 'held') {
+        this.reservations.extendHold(this.brandId, held.id, held.startMs, nowMs);
+      }
+    }
     const expired = this.reservations.expireAll(this.brandId, nowMs);
+    let paymentsExpired = 0;
+    for (const lapsed of expired) {
+      if (this.payments.markExpired(this.brandId, lapsed.id, nowMs)) paymentsExpired++;
+    }
+    // Paid-but-unconfirmed bookings (calendar was unverifiable at
+    // webhook time) retry confirmation; unpaid holds without a link
+    // retry minting, throttled so a down provider is not hammered.
+    let paymentsConfirmed = 0;
+    let checkoutsMinted = 0;
+    for (const payment of this.payments.list(this.brandId, 500)) {
+      const held = this.reservations.get(this.brandId, payment.reservationId);
+      if (held?.status !== 'held') continue;
+      if (PAID_PAYMENT_STATES.has(payment.state)) {
+        const confirmed = await this.confirmVerified(held.id);
+        if (confirmed.appointment) paymentsConfirmed++;
+      } else if (payment.state === 'pending' && !payment.checkoutUrl &&
+          payment.attempts < PAYMENT_MAX_CHECKOUT_ATTEMPTS &&
+          nowMs - payment.updatedAtMs >= 5 * MIN) {
+        const minted = await this.mintCheckoutIfNeeded(held);
+        if (minted?.checkoutUrl) checkoutsMinted++;
+      }
+    }
     const lapsed = this.waitlist.settleLapsedOffers(this.brandId, nowMs);
     let noShows = 0;
     for (const past of this.reservations.listUnresolvedPast(this.brandId, nowMs)) {
@@ -698,6 +1009,7 @@ export class OwnerAgenda {
     const reminderCounts = await this.dispatchReminders(nowMs);
     return {
       holdsExpired: expired.length, offersLapsed: lapsed.length, promoted,
+      paymentsExpired, paymentsConfirmed, checkoutsMinted,
       noShows, syncRetried, syncStillFailing, ...reminderCounts,
     };
   }
@@ -1367,9 +1679,10 @@ export class OwnerAgenda {
       bindings: this.bindings.list(this.brandId),
       schedules: this.listSchedules().map(s => ({
         serviceId: s.serviceId, providerId: s.providerId, durationMin: s.durationMin, timeZone: s.timeZone,
-        personFilter: s.personFilter, reminderChannels: s.reminderChannels,
+        personFilter: s.personFilter, reminderChannels: s.reminderChannels, payment: s.payment,
       })),
       reminders: this.reminderStatus(),
+      payments: this.paymentStatus(),
       counts: {
         held: upcoming.filter(a => a.status === 'held').length,
         confirmed: upcoming.filter(a => a.status === 'confirmed').length,
@@ -1485,9 +1798,9 @@ export class OwnerAgenda {
 function verifiedResponse(result: VerifiedResult, okStatus: 200 | 201):
   { body: { appointment: AgendaReservation } | { error: string }; status: 200 | 201 | 409 | 503 } {
   if (result.appointment) return { body: { appointment: result.appointment }, status: okStatus };
-  return result.error === 'calendar_unverified'
-    ? { body: { error: 'calendar_unverified' }, status: 503 }
-    : { body: { error: 'Appointment unavailable' }, status: 409 };
+  if (result.error === 'calendar_unverified') return { body: { error: 'calendar_unverified' }, status: 503 };
+  if (result.error === 'payment_pending') return { body: { error: 'payment_pending' }, status: 409 };
+  return { body: { error: 'Appointment unavailable' }, status: 409 };
 }
 
 export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwner: (c: Context) => boolean): void {
@@ -1571,10 +1884,15 @@ export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwne
     if (!isRecord(body) || !keys(body, ['serviceId', 'providerId', 'contactId', 'startMs']) ||
         !id(body.serviceId) || !id(body.providerId) || typeof body.contactId !== 'string' ||
         !int(body.startMs, DAY, Date.UTC(9998, 0, 1))) return c.json({ error: 'Invalid reservation request' }, 400);
-    const result = verifiedResponse(await agenda.holdVerified({
+    const held = await agenda.holdVerified({
       serviceId: body.serviceId, providerId: body.providerId, contactId: body.contactId, startMs: body.startMs
-    }), 201);
-    return c.json(result.body, result.status);
+    });
+    const result = verifiedResponse(held, 201);
+    if (!held.appointment) return c.json(result.body, result.status);
+    // A priced hold carries its payment view (state + hosted checkout
+    // link) so the booking surface can hand the link to the customer.
+    const payment = agenda.paymentView(held.appointment);
+    return c.json(payment ? { appointment: held.appointment, payment } : result.body, result.status);
   });
   app.get('/api/agenda/appointments', (c) => {
     const fromMs = Number(c.req.query('fromMs'));
@@ -1582,7 +1900,10 @@ export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwne
     if (!int(fromMs, 0, Date.UTC(9998, 0, 1)) || !int(toMs, 0, Date.UTC(9998, 0, 1)) || toMs < fromMs) {
       return c.json({ error: 'Invalid appointment range' }, 400);
     }
-    return c.json({ appointments: agenda.listAppointments(fromMs, toMs) });
+    return c.json({
+      appointments: agenda.listAppointments(fromMs, toMs).map(appointment =>
+        Object.assign({}, appointment, { payment: agenda.paymentView(appointment) })),
+    });
   });
   app.post('/api/agenda/appointments/:id/confirm', async (c) => {
     const result = verifiedResponse(await agenda.confirmVerified(c.req.param('id')), 200);
@@ -1693,7 +2014,80 @@ export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwne
     // agenda refuses any other address (test_send_owner_only).
     return c.json(await agenda.testReminder(body.channel, body.address));
   });
+  // Booking payments (#461 remainder): owner-only via the gate above.
+  // Config carries env-var names only; payment rows are the audit.
+  app.put('/api/agenda/payments/config', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    const result = agenda.configureBookingPayments(body);
+    return result.ok
+      ? c.json({ saved: true })
+      : c.json({ error: 'Invalid payment config', reason: result.reason ?? 'invalid_payment_config' }, 400);
+  });
+  app.get('/api/agenda/payments/status', (c) => c.json(agenda.paymentStatus()));
+  app.get('/api/agenda/payments', (c) => c.json({ payments: agenda.listPayments() }));
+  app.post('/api/agenda/appointments/:id/payment/retry', async (c) => {
+    const payment = await agenda.retryBookingPayment(c.req.param('id'));
+    return payment ? c.json({ payment }) : c.json({ error: 'Payment retry refused' }, 409);
+  });
+  app.post('/api/agenda/appointments/:id/payment/mark-paid', async (c) => {
+    const payment = await agenda.markBookingPaidManual(c.req.param('id'));
+    return payment ? c.json({ payment }) : c.json({ error: 'Payment mark refused' }, 409);
+  });
+  app.post('/api/agenda/appointments/:id/payment/refund', (c) => {
+    const payment = agenda.requestBookingRefund(c.req.param('id'));
+    return payment ? c.json({ payment }) : c.json({ error: 'Refund request refused' }, 409);
+  });
+  app.post('/api/agenda/appointments/:id/payment/refund/complete', (c) => {
+    const payment = agenda.completeBookingRefund(c.req.param('id'));
+    return payment ? c.json({ payment }) : c.json({ error: 'Refund completion refused' }, 409);
+  });
   registerReminderOptoutRoutes(app, agenda);
+  registerBookingPaymentRoutes(app, agenda);
+}
+
+// --- booking payment webhook (#461 remainder) -------------------------------
+// Public by design and outside the /api/agenda owner gate: the provider
+// proves itself with the shared X-WA HMAC scheme. Body-bounded before
+// parsing (FL-072), rate-limited per peer, replay-protected by event
+// id; every refusal fails closed with no state change.
+
+const PAYMENT_WEBHOOK_BODY_CAP = 16_384;
+
+export function registerBookingPaymentRoutes(app: Hono, agenda: OwnerAgenda): void {
+  const peerLimiter = new FixedWindowLimiter(120, 60_000);
+  const globalLimiter = new FixedWindowLimiter(600, 60_000);
+
+  app.post('/api/webhooks/booking-payment', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!agenda.paymentWebhookConfigured()) {
+      return c.json({ error: 'payment_webhook_unconfigured' }, 503);
+    }
+    const peer = optoutPeer(c);
+    const now = Date.now();
+    for (const limiter of [peerLimiter, globalLimiter]) {
+      const verdict = limiter.allow(limiter === peerLimiter ? peer : 'global', now);
+      if (!verdict.ok) {
+        c.header('Retry-After', String(Math.ceil(verdict.retryAfterMs / 1000)));
+        return c.json({ error: 'rate_limited' }, 429);
+      }
+    }
+    let rawBody: string;
+    try {
+      rawBody = await readRequestBodyTextWithCap(c.req.raw, PAYMENT_WEBHOOK_BODY_CAP);
+    } catch (err) {
+      if (err instanceof MediaTooLargeError) return c.json({ error: 'payload_too_large' }, 413);
+      throw err;
+    }
+    const outcome = await agenda.ingestPaymentWebhook(
+      c.req.header('x-wa-timestamp'), c.req.header('x-wa-signature-256'), rawBody);
+    if (outcome === 'invalid_signature') return c.json({ error: 'invalid_signature' }, 401);
+    if (outcome === 'malformed_payload') return c.json({ error: 'malformed_payload' }, 400);
+    if (outcome === 'unconfigured') return c.json({ error: 'payment_webhook_unconfigured' }, 503);
+    // Domain outcomes (confirmed, replayed, amount_mismatch, …) are
+    // acknowledged: the provider has nothing to fix by resending, and
+    // the event id is already recorded against replay.
+    return c.json({ ok: true, outcome });
+  });
 }
 
 // --- inbound opt-out surfaces (#461 remainder) --------------------------------

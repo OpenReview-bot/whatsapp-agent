@@ -141,6 +141,24 @@ async function doctor(flags: string[]) {
         store.close();
       }
     },
+    // #461 remainder: booking payment slot readiness (env-name resolution only).
+    checkBookingPayments: async () => {
+      const brandId = process.env.AGENT_AUTOPILOT_BRAND_ID?.trim();
+      if (!brandId || process.env.WA_OWNER_AGENDA_ENABLED !== '1') return null;
+      const store = new MemoryStore({ dataDir, brandId });
+      try {
+        const status = store.createOwnerAgenda(brandId, () => false).paymentStatus();
+        return {
+          configured: status.configured,
+          checkoutResolvable: status.checkoutResolvable,
+          webhookConfigured: status.webhookConfigured,
+          servicesWithTerms: status.servicesWithTerms,
+          refundsPending: status.counts.refund_pending,
+        };
+      } finally {
+        store.close();
+      }
+    },
     metaTemplateHealth: () => {
       const store = new MemoryStore({ dataDir });
       try {

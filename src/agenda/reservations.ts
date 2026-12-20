@@ -278,6 +278,20 @@ export class AgendaReservations {
     });
   }
 
+  /**
+   * Extend a live hold's expiry (paid bookings awaiting confirmation must
+   * not lapse). Only moves forward, never past the appointment start.
+   */
+  extendHold(brand: string, id: string, newExpiresMs: number, now: number): AgendaReservation | undefined {
+    if (!validTime(now) || !validTime(newExpiresMs)) return undefined;
+    const changed = this.db.run(`
+      UPDATE agenda_reservations SET expires_ms=?
+      WHERE brand_id=? AND id=? AND status='held' AND expires_ms>? AND expires_ms<?
+        AND ?<=start_ms
+    `, [newExpiresMs, brand, id, now, newExpiresMs, newExpiresMs]);
+    return changed.changes === 1 ? this.get(brand, id) : undefined;
+  }
+
   /** Record attendance exactly once: only a confirmed appointment can resolve. */
   recordOutcome(brand: string, id: string, outcome: 'attended' | 'no_show', now: number): AgendaReservation | undefined {
     if (!validTime(now)) return undefined;
