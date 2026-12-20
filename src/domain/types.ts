@@ -546,6 +546,8 @@ export interface ModeratorPersona {
   callFallbackText?: string;
   /** #500: minimum minutes between fallback texts to the same contact; 0 disables the cooldown. */
   callFallbackCooldownMinutes?: number;
+  /** #503: attach SSRF-guarded link previews to outbound text; on unless the owner turns it off. */
+  linkPreviews?: boolean;
 }
 
 export type RegisterCheckMode = 'off' | 'report' | 'fix';

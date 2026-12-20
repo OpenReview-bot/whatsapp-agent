@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { VoiceSynthesizer } from '../ai/voice-synthesizer';
+import type { LinkPreviewOutcome } from './link-preview';
 import { isPacing, type BroadcastStore } from '../domain/broadcast-store';
 import { scrubCredentials } from '../domain/learning-memory';
 import type {
@@ -79,6 +80,8 @@ export interface BroadcastOrchestratorDeps {
   publish?: (event: 'broadcast_updated' | 'broadcast_recipient_updated', data: unknown) => void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** #503: link-preview resolution for Meta broadcast text (Baileys broadcasts resolve in the socket). */
+  resolveLinkPreview?: (text: string) => Promise<LinkPreviewOutcome>;
   /** SSRF guard seams for broadcast media URLs (tests); production uses pinned DNS-validated fetch. */
   mediaFetchImpl?: typeof fetch;
   mediaLookupImpl?: DnsLookup;
@@ -868,10 +871,12 @@ export class BroadcastOrchestrator {
       return { messageId: res.messageId, transportUsed };
     }
 
+    const preview = await this.deps.resolveLinkPreview?.(text).catch(() => undefined);
     const res = await meta.sendText({
       to: recipient.chatId,
       text,
       lastInboundAtMs,
+      previewUrl: preview?.kind === 'meta_preview',
     });
     return { messageId: res.messageId, transportUsed };
   }

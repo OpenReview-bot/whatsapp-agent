@@ -62,6 +62,8 @@ export interface MetaCloudTextRequest {
   to: string;
   text: string;
   lastInboundAtMs: number;
+  /** #503: ask Meta to generate its server-side link preview for this text. */
+  previewUrl?: boolean;
 }
 export interface MetaCloudRichMediaRequest {
   to: string;
@@ -664,7 +666,7 @@ export class MetaCloudApi {
     }
     return this.send({
       messaging_product: 'whatsapp', to, type: 'text',
-      text: { body: request.text, preview_url: false }
+      text: { body: request.text, preview_url: request.previewUrl === true }
     });
   }
 

@@ -69,6 +69,7 @@ import { isWhatsAppServiceChat } from './transport/service-chats';
 import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent, type MetaCloudDeliverySource } from './transport/meta-cloud-api';
 import { metaInboundMediaMessage } from './transport/meta-inbound-media';
 import { fetchGuardedImage, sharedMediaLimiter } from './agent/media-bounds';
+import { createLinkPreviewResolver } from './agent/link-preview';
 import { registerMetaCloudWebhookRoutes } from './server/meta-cloud-routes';
 import { ContactIdentityDirectory } from './identity/contact-directory';
 import { createDefaultFunnelEngine } from './funnel/default-engine';
@@ -1036,6 +1037,14 @@ export async function createFableWhatsAppAgent(options: {
   const heldDraftExpiryTimer = setInterval(expireHeldDrafts, 60_000);
   heldDraftExpiryTimer.unref();
 
+  // #503: one resolver (one cache) for ledger sends, direct socket sends,
+  // and Meta broadcasts. Meta generates previews server-side, so the Meta
+  // outcome only asserts preview_url; Baileys previews ride guardedFetch.
+  const linkPreviewResolver = createLinkPreviewResolver({
+    enabled: () => moderatorAgent.getPersona().linkPreviews !== false,
+    transport: transportMode === 'meta-cloud' ? 'meta' : 'baileys',
+  });
+
   // WA-023: the Baileys wrapper exists only for the Baileys transport. Meta mode never
   // constructs it, in any profile.
   if (runtimeProfile.baileysWrapperEnabled(transportMode)) {
@@ -1054,6 +1063,7 @@ export async function createFableWhatsAppAgent(options: {
     sessionDir: join(dataDir, DATA_DIRECTORIES.session.dir),
     audioTranscriber,
     egressProxy,
+    resolveLinkPreview: (text) => linkPreviewResolver.resolve(text),
     onStateChange: (state) => {
       logEvent('info', 'whatsapp_state_changed', { state: state.state, egress: egressProxy.kind === 'configured' ? 'proxy' : 'direct' });
       transportHealth.recordState(state.state, Date.now());
@@ -1519,8 +1529,12 @@ export async function createFableWhatsAppAgent(options: {
         if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
         return whatsappClient.sendMessage(chatId, text, sendOptions);
       }
-      return metaClient.sendText({ to: chatId, text, lastInboundAtMs: lastInboundAtMs(chatId) });
+      return metaClient.sendText({
+        to: chatId, text, lastInboundAtMs: lastInboundAtMs(chatId),
+        previewUrl: sendOptions?.previewUrl === true,
+      });
     },
+    prepareLinkPreview: (text) => linkPreviewResolver.resolve(text),
     sendReaction: sendChatReaction,
     sendSticker: transportMode === 'baileys' && whatsappClient
       ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
@@ -1680,6 +1694,7 @@ export async function createFableWhatsAppAgent(options: {
     }),
     whatsappClient,
     metaClient,
+    resolveLinkPreview: (text) => linkPreviewResolver.resolve(text),
     templateStore: memoryStore.getMetaTemplateStore(),
     voiceSynthesizer,
     voiceName: (chatId) => selectVoiceProfile(moderatorAgent.getPersona(), chatId),

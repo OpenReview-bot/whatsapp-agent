@@ -73,6 +73,7 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'callAutoReject': return typeof v === 'boolean';
       case 'callFallbackText': return typeof v === 'string' && v.length <= CALL_FALLBACK_TEXT_MAX_LENGTH;
       case 'callFallbackCooldownMinutes': return numeric(v,0,CALL_FALLBACK_COOLDOWN_MAX_MINUTES) && Number.isInteger(v);
+      case 'linkPreviews': return typeof v === 'boolean';
       case 'minTypingDelayMs': case 'maxTypingDelayMs': return numeric(v,0,60000) && Number.isInteger(v);
       default: return false;
     }
