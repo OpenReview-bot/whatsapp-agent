@@ -99,6 +99,9 @@ export const settingsTools: McpToolDefinition[] = [
     },
     handler: async (args, ctx) => {
       const synth = requireService(ctx.voiceSynthesizer, 'Voice synthesizer');
+      if (!synth.available || !synth.createDesignedVoice) {
+        throw new Error(synth.unavailableReason ?? 'Voice synthesis is unavailable in this runtime');
+      }
       const name = requiredString(args.name, 'name').trim();
       const description = requiredString(args.description, 'description').trim();
       const baseVoice = optionalString(args.baseVoice, 'baseVoice')?.trim();

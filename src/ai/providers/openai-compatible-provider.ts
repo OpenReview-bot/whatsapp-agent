@@ -39,6 +39,7 @@ const OPENAI_COMPATIBLE_CAPABILITIES: LlmCapabilities = {
   multimodal: true,
   groundedSearch: false,
   thinking: false,
+  audioTranscription: false,
 };
 
 const MAX_RESPONSE_BYTES = 4_000_000;

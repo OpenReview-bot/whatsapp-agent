@@ -316,10 +316,13 @@ export interface SystemStatus {
   /** #258: active LLM provider; supportedModels drives the Settings model picker. */
   llmProvider?: {
     id: string;
-    capabilities: { toolCalling: boolean; jsonSchema: boolean; multimodal: boolean; groundedSearch: boolean; thinking: boolean };
+    capabilities: { toolCalling: boolean; jsonSchema: boolean; multimodal: boolean; groundedSearch: boolean; thinking: boolean; audioTranscription: boolean };
     supportedModels: readonly { id: string; name: string }[];
     /** #258: WebSearch slot availability for the active provider. */
     webSearch?: { available: boolean; provider: string };
+    /** #258 slice 3: speech slot availability for the active provider. */
+    transcription?: { available: boolean; provider: string };
+    tts?: { available: boolean; provider: string };
   };
   /** #413: Meta phone quality + messaging tier with freshness, meta-cloud mode only. */
   metaPhoneHealth?: {

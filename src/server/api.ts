@@ -16,7 +16,8 @@ import { buildSpawnEnv } from '../spawn-env';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
-import { selectVoiceProfile, VoiceCreationError, type VoiceSynthesizer } from '../ai/voice-synthesizer';
+import { selectVoiceProfile, VoiceCreationError } from '../ai/voice-synthesizer';
+import { TtsUnavailableError, type TtsProvider } from '../ai/providers/speech';
 import type { MemoryStore } from '../domain/memory-store';
 import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
@@ -208,7 +209,8 @@ export interface ApiDependencies {
   moderatorAgent: ModeratorAgent;
   sse: SSEBroadcaster;
   audioTranscriber?: AudioTranscriber;
-  voiceSynthesizer?: VoiceSynthesizer;
+  /** #258 slice 3: the TTS capability slot (Google synthesizer or an honest unavailable slot). */
+  voiceSynthesizer?: TtsProvider;
   voiceDesignPlanner?: (brief: string) => Promise<VoiceDesignPlan>;
   fablePatchPlanner?: (brief: string, current?: FablePatchConfig) => Promise<FablePatchDocument>;
   funnelEngine?: FableFunnelEngine;
@@ -281,7 +283,7 @@ export interface ApiDependencies {
   safeguardAudits?: ToolSafeguardAuditLedger;
   secretProposals?: SecretProposalStore;
   /** #258: active LLM provider facts for the status surface. */
-  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string } };
+  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string }; transcription?: { available: boolean; provider: string }; tts?: { available: boolean; provider: string } };
   trafficRadar?: AiTrafficRadar;
   capabilities?: CapabilityEngine;
   salesPipeline?: SalesPipelineStore;
@@ -388,13 +390,13 @@ export function createApiServer(deps: ApiDependencies): Hono {
           }, { replyToMessageId: options?.replyToMessageId });
         }
       : undefined,
-    prepareVoice: deps.voiceSynthesizer
+    prepareVoice: deps.voiceSynthesizer?.available
       ? (text, chatId) => {
           if (!deps.voiceSynthesizer) throw new Error('Voice synthesizer unavailable');
           return deps.voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(deps.moderatorAgent.getPersona(), chatId));
         }
       : undefined,
-    sendVoice: deps.voiceSynthesizer && deps.whatsappClient
+    sendVoice: deps.voiceSynthesizer?.available && deps.whatsappClient
       ? (chatId, audio, options) => {
           if (!deps.whatsappClient) throw new Error('WhatsApp client unavailable');
           return deps.whatsappClient.sendVoiceNote(chatId, audio, { replyToMessageId: options?.replyToMessageId });
@@ -1563,7 +1565,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
   // Owner-sent voice note in the assistant's configured voice, through the same send ledger,
   // rate limits and audit trail as the agent's own voice replies.
   app.post('/api/chats/:chatId/voice', async (c) => {
-    if (!deps.voiceSynthesizer || !deps.whatsappClient) return c.json({ error: 'Voice notes are not available in this runtime' }, 503);
+    if (!deps.voiceSynthesizer?.available || !deps.whatsappClient) return c.json({ error: deps.voiceSynthesizer?.unavailableReason ?? 'Voice notes are not available in this runtime' }, 503);
     let chatId = c.req.param('chatId');
     if (deps.whatsappClient.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
     const body: unknown = await c.req.json().catch(() => null);
@@ -1953,7 +1955,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       });
     }
     let replyText = String(body.editedText || body.replyText || draft.proposedReply || '');
-    const asVoice = Boolean(deps.voiceSynthesizer) &&
+    const asVoice = deps.voiceSynthesizer?.available === true &&
       (body.asVoice !== undefined ? Boolean(body.asVoice) : Boolean(draft.sendAsVoiceNote));
 
     if (draft.toolCall && draft.status === 'pending') {
@@ -2207,7 +2209,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
   let voicePreviewPending = false;
   app.post('/api/persona/voice-preview', async (c) => {
-    if (!deps.voiceSynthesizer) return c.json({error:'Voice synthesis unavailable'},503);
+    if (!deps.voiceSynthesizer?.available) return c.json({error:deps.voiceSynthesizer?.unavailableReason ?? 'Voice synthesis unavailable'},503);
     let body: unknown;
     try { body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, 8192)); }
     catch (err) { return c.json({error:'Invalid preview request'},err instanceof MediaTooLargeError ? 413 : 400); }
@@ -2219,13 +2221,14 @@ export function createApiServer(deps: ApiDependencies): Hono {
     try {
       const audio = await deps.voiceSynthesizer.synthesizeVoice(body.text, body.profile);
       return c.body(new Uint8Array(audio),200,{'Content-Type':'audio/ogg','Cache-Control':'no-store'});
-    } catch {
+    } catch (error) {
+      if (error instanceof TtsUnavailableError) return c.json({error:error.message},503);
       return c.json({error:'Could not generate voice preview. Check Google Cloud access and audio tools.'},502);
     } finally { voicePreviewPending = false; }
   });
 
   app.post('/api/persona/voice-design', async (c) => {
-    if (!deps.voiceSynthesizer) return c.json({error:'Voice synthesis unavailable'},503);
+    if (!deps.voiceSynthesizer?.available || !deps.voiceSynthesizer.createDesignedVoice) return c.json({error:deps.voiceSynthesizer?.unavailableReason ?? 'Voice synthesis unavailable'},503);
     let body: unknown;
     try { body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, 8192)); }
     catch (err) { return c.json({error:'Invalid voice design request'},err instanceof MediaTooLargeError ? 413 : 400); }

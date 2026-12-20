@@ -55,7 +55,7 @@ describe('A03 Web Scout grounding and provenance',()=>{
   it('reports web search unavailable honestly when the provider has no grounded search (#258)',async()=>{
     const provider=createFakeLlmProvider(async()=>({text:'ungrounded guess',toolCalls:[]}),{
       id:'openai-compatible',
-      capabilities:{toolCalling:true,jsonSchema:true,multimodal:true,groundedSearch:false,thinking:false}
+      capabilities:{toolCalling:true,jsonSchema:true,multimodal:true,groundedSearch:false,thinking:false,audioTranscription:false}
     });
     const slot=createWebSearchProvider(provider);
     expect(slot.available).toBe(false);

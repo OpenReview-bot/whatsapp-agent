@@ -79,7 +79,7 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `HOST` | string | `127.0.0.1` | Network interface to bind |
 | `DATA_DIR` | string | `./data` | Runtime data directory for SQLite databases and WhatsApp session state |
 | `GOOGLE_CLOUD_ACCOUNT` | string | | Optional explicit gcloud account; defaults to active account |
-| `LLM_PROVIDER` | string | gemini | Which LLM provider adapter answers model calls (#258): `gemini` or `openai-compatible` (chat-completions endpoints such as ChatGPT, DeepSeek, Kimi, OpenRouter, or a local server). An unknown value fails closed at boot; the Claude adapter lands in a later slice |
+| `LLM_PROVIDER` | string | gemini | Which LLM provider adapter answers model calls (#258): `gemini`, `openai-compatible` (chat-completions endpoints such as ChatGPT, DeepSeek, Kimi, OpenRouter, or a local server), or `claude` (the Anthropic Messages API). An unknown value fails closed at boot. Voice-note transcription needs an audio-capable provider (Gemini today); voice replies use the Google TTS credential route regardless of this selection |
 | `OPENAI_COMPATIBLE_BASE_URL` | string | | Base URL of the OpenAI-compatible endpoint (required with `LLM_PROVIDER=openai-compatible`), e.g. `https://api.deepseek.com/v1` or `http://127.0.0.1:11434/v1` for a local server. https required; plain http only on loopback |
 | `OPENAI_COMPATIBLE_API_KEY` | string | | API key for the OpenAI-compatible endpoint; required off loopback, optional for keyless local servers |
 | `OPENAI_COMPATIBLE_MODEL` | string | | Model the endpoint serves (required with `LLM_PROVIDER=openai-compatible`; `LLM_MODEL` also satisfies it) |
@@ -87,6 +87,14 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `OPENAI_COMPATIBLE_ROUTER_TRIVIAL_MODEL` | string | | Trivial-tier routing model for the OpenAI-compatible provider (defaults to `OPENAI_COMPATIBLE_MODEL`) |
 | `OPENAI_COMPATIBLE_ROUTER_STANDARD_MODEL` | string | | Standard-tier routing model for the OpenAI-compatible provider (defaults to `OPENAI_COMPATIBLE_MODEL`) |
 | `OPENAI_COMPATIBLE_ROUTER_COMPLEX_MODEL` | string | | Complex-tier routing model for the OpenAI-compatible provider (defaults to `OPENAI_COMPATIBLE_MODEL`) |
+| `ANTHROPIC_API_KEY` | string | | Anthropic API key; required with `LLM_PROVIDER=claude` off loopback, optional for keyless loopback proxies |
+| `ANTHROPIC_MODEL` | string | | Claude model to call (required with `LLM_PROVIDER=claude`; `LLM_MODEL` also satisfies it) |
+| `ANTHROPIC_BASE_URL` | string | `https://api.anthropic.com` | Anthropic API base URL; https required, plain http only on loopback |
+| `ANTHROPIC_VERSION` | string | `2023-06-01` | Anthropic API version header value (a `YYYY-MM-DD` date) |
+| `ANTHROPIC_FALLBACK_MODELS` | string | | Comma-separated fallback models for the Claude provider |
+| `ANTHROPIC_ROUTER_TRIVIAL_MODEL` | string | | Trivial-tier routing model for the Claude provider (defaults to `ANTHROPIC_MODEL`) |
+| `ANTHROPIC_ROUTER_STANDARD_MODEL` | string | | Standard-tier routing model for the Claude provider (defaults to `ANTHROPIC_MODEL`) |
+| `ANTHROPIC_ROUTER_COMPLEX_MODEL` | string | | Complex-tier routing model for the Claude provider (defaults to `ANTHROPIC_MODEL`) |
 | `GEMINI_PROVIDER` | string | vertex | Gemini credential mode: `vertex`: gcloud/Vertex AI only (local default). `api_key`: `GEMINI_API_KEY` only, no gcloud needed (default in the Docker image). `auto`: gcloud first, then the key |
 | `GEMINI_API_KEY` | string | | Gemini Developer API key; required when `GEMINI_PROVIDER=api_key` |
 | `GOOGLE_CLOUD_PROJECT` | string | | Google Cloud project ID for Vertex AI |

@@ -110,6 +110,13 @@ export interface LlmCapabilities {
   multimodal: boolean;
   groundedSearch: boolean;
   thinking: boolean;
+  /**
+   * Accepts audio media parts for transcription (#258 slice 3). Distinct
+   * from `multimodal`: image-capable providers (OpenAI-compatible, Claude)
+   * still cannot take WhatsApp audio, and the transcription slot derives
+   * its availability from this flag instead of guessing.
+   */
+  audioTranscription: boolean;
 }
 
 export type LlmCapability = keyof LlmCapabilities;
@@ -141,6 +148,9 @@ export function assertLlmCapabilities(
   if (options.thinking && !capabilities.thinking) throw new LlmCapabilityError(provider, 'thinking');
   if (!capabilities.multimodal && messages.some((m) => m.parts.some((p) => p.type === 'media'))) {
     throw new LlmCapabilityError(provider, 'multimodal');
+  }
+  if (!capabilities.audioTranscription && messages.some((m) => m.parts.some((p) => p.type === 'media' && p.mimeType.toLowerCase().startsWith('audio/')))) {
+    throw new LlmCapabilityError(provider, 'audioTranscription');
   }
 }
 

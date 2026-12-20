@@ -6,6 +6,8 @@
     { "id": "operator", "version": 1, "requires": ["operator", "registry", "knowledge"] },
     { "id": "web_scout", "version": 1, "requires": ["webScout"] },
     { "id": "documents", "version": 1, "requires": ["documents", "knowledge"] },
-    { "id": "knowledge", "version": 1, "requires": ["knowledge"] }
+    { "id": "knowledge", "version": 1, "requires": ["knowledge"] },
+    { "id": "voice_transcription", "version": 1, "requires": ["voiceTranscription"] },
+    { "id": "voice_synthesis", "version": 1, "requires": ["voiceSynthesis"] }
   ]
 }

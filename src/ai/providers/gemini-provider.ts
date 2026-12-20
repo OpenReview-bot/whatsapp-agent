@@ -40,6 +40,7 @@ const GEMINI_CAPABILITIES: LlmCapabilities = {
   multimodal: true,
   groundedSearch: true,
   thinking: true,
+  audioTranscription: true,
 };
 
 function toGeminiPart(part: LlmContentPart): ContentPart {

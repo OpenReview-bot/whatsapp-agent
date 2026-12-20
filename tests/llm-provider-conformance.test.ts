@@ -12,6 +12,8 @@ import { GeminiProvider } from '../src/ai/providers/gemini-provider';
 import { createFakeLlmProvider } from '../src/ai/providers/fake-provider';
 import { OpenAiCompatibleProvider, type OpenAiTransport } from '../src/ai/providers/openai-compatible-provider';
 import { resolveOpenAiCompatibleConfig } from '../src/ai/providers/openai-compatible-models';
+import { ClaudeProvider, type ClaudeTransport } from '../src/ai/providers/claude-provider';
+import { resolveClaudeConfig } from '../src/ai/providers/claude-models';
 import type { ChatContent, GeminiGenerateOptions } from '../src/ai/gemini-client';
 import { executeWithModelFallback, isFallbackEligibleError, resolveModelChain } from '../src/ai/model-fallback';
 import { parseModeratorDecision } from '../src/ai/moderator-decision';
@@ -208,14 +210,14 @@ describe('LlmProvider conformance: multimodal and grounded search (#258)', () =>
 
   it('refuses grounded search with a typed capability error when the provider lacks it', async () => {
     const provider = createFakeLlmProvider(async () => ({ text: 'ungrounded', toolCalls: [] }), {
-      capabilities: { toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: true },
+      capabilities: { toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: true, audioTranscription: true },
     });
     await expectCapabilityRejection(provider.generate([userTextMessage('latest?')], { groundedSearch: true }));
   });
 
   it('refuses tools, schema, thinking and media the provider does not support', async () => {
     const provider = createFakeLlmProvider(async () => ({ text: 'x', toolCalls: [] }), {
-      capabilities: { toolCalling: false, jsonSchema: false, multimodal: false, groundedSearch: false, thinking: false },
+      capabilities: { toolCalling: false, jsonSchema: false, multimodal: false, groundedSearch: false, thinking: false, audioTranscription: false },
     });
     await expectCapabilityRejection(provider.generate([userTextMessage('x')], { tools: [{ name: 't', description: 'd' }] }));
     await expectCapabilityRejection(provider.generate([userTextMessage('x')], { responseSchema: { type: 'OBJECT' } }));
@@ -322,7 +324,7 @@ describe('Gemini adapter goldens: the Gemini path is byte-identical (#258)', () 
   it('keeps model selection, fallback chains and thinking levels identical to the pre-#258 logic', () => {
     const { provider } = scriptedGeminiProvider(() => ({ text: 'ok' }));
     expect(provider.id).toBe('gemini');
-    expect(provider.capabilities).toEqual({ toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: true, thinking: true });
+    expect(provider.capabilities).toEqual({ toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: true, thinking: true, audioTranscription: true });
     expect(provider.models.tiers).toEqual({ trivial: 'gemini-3.8-flash', standard: 'gemini-3.8-flash', complex: 'gemini-4-argon' });
     expect(provider.models.defaultModel).toBe('gemini-4-argon');
     expect(provider.models.bypassModel).toBe('gemini-3.8-flash');
@@ -493,6 +495,154 @@ describe('LlmProvider conformance: OpenAI-compatible adapter (#258 slice 2)', ()
       OPENAI_COMPATIBLE_API_KEY: compatKey,
       OPENAI_COMPATIBLE_MODEL: 'compat-main',
     }), hangingOpenAiTransport);
+    const controller = new AbortController();
+    const pending = provider.generate([userTextMessage('x')], { signal: controller.signal, deadlineMs: 5000 });
+    controller.abort();
+    let caught: unknown;
+    try { await pending; } catch (err) { caught = err; }
+    expect(classifyLlmError(caught)).toBe('aborted');
+  });
+});
+
+/**
+ * #258 slice 3: the same neutral conformance cases against the Claude
+ * adapter over a fake transport. Wire goldens for this adapter live in
+ * claude-provider.test.ts; here only the neutral contract is asserted.
+ */
+const claudeKey = ['sk', 'ant', 'fixture', 'conformance'].join('-');
+
+const hangingClaudeTransport: ClaudeTransport = (_url, init) => new Promise((_resolve, reject) => {
+  init.signal?.addEventListener('abort', () => reject(init.signal?.reason ?? new DOMException('aborted', 'AbortError')));
+});
+
+function scriptedClaudeProvider(
+  handler: (body: Record<string, unknown>, index: number) => Promise<Response> | Response,
+) {
+  const bodies: Array<Record<string, unknown>> = [];
+  const transport: ClaudeTransport = async (_url, init) => {
+    const parsed: unknown = JSON.parse(typeof init.body === 'string' ? init.body : '{}');
+    if (!isRecord(parsed)) throw new Error('transport body was not a JSON object');
+    bodies.push(parsed);
+    return handler(parsed, bodies.length - 1);
+  };
+  const provider = new ClaudeProvider(resolveClaudeConfig({
+    ANTHROPIC_API_KEY: claudeKey,
+    ANTHROPIC_MODEL: 'claude-main',
+    ANTHROPIC_FALLBACK_MODELS: 'claude-backup',
+  }), transport);
+  return { provider, bodies };
+}
+
+function claudeMessage(content: unknown[], usage?: { input_tokens: number; output_tokens: number }): Response {
+  return new Response(JSON.stringify({
+    id: 'msg_fixture',
+    type: 'message',
+    role: 'assistant',
+    content,
+    stop_reason: 'end_turn',
+    ...(usage ? { usage } : {}),
+  }), { status: 200, headers: { 'content-type': 'application/json' } });
+}
+
+describe('LlmProvider conformance: Claude adapter (#258 slice 3)', () => {
+  it('returns Egyptian and Gulf Arabic text unchanged', async () => {
+    const egyptian = scriptedClaudeProvider(() => claudeMessage([{ type: 'text', text: EGYPTIAN }]));
+    const first = await egyptian.provider.generate([userTextMessage('السلام عليكم')]);
+    expectNeutralResult(first);
+    expect(first.text).toBe(EGYPTIAN);
+    const gulf = scriptedClaudeProvider(() => claudeMessage([{ type: 'text', text: GULF }]));
+    const second = await gulf.provider.generate([userTextMessage('هلا والله')]);
+    expectNeutralResult(second);
+    expect(second.text).toBe(GULF);
+  });
+
+  it('round-trips a tool call and its result losslessly', async () => {
+    const { provider, bodies } = scriptedClaudeProvider((_body, index) => index === 0
+      ? claudeMessage([{ type: 'tool_use', id: 'toolu_1', name: 'lookup_order', input: { id: '42' } }])
+      : claudeMessage([{ type: 'text', text: 'طلبك وصل يا فندم' }]));
+    const tools = [{ name: 'lookup_order', description: 'Look up an order', parameters: { type: 'object', properties: { id: { type: 'string' } } } }];
+    const first = await provider.generate([userTextMessage('فين طلبي؟')], { tools });
+    expectNeutralResult(first);
+    expect(first.toolCalls).toEqual([{ name: 'lookup_order', args: { id: '42' }, providerSignature: 'toolu_1' }]);
+    const second = await provider.generate([
+      userTextMessage('فين طلبي؟'),
+      toolCallTurn(first.toolCalls),
+      { role: 'user', parts: [{ type: 'toolResult', name: 'lookup_order', result: { status: 'confirmed' } }] },
+    ], { tools });
+    expect(second.text).toBe('طلبك وصل يا فندم');
+    expect(bodies[1]?.messages).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'فين طلبي؟' }] },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'lookup_order', input: { id: '42' } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: '{"status":"confirmed"}' }] },
+    ]);
+  });
+
+  it('passes schema-constrained output through parseModeratorDecision unchanged', async () => {
+    const decision = { action: 'reply', intent: 'greeting', replyText: EGYPTIAN, reasoning: 'warm', confidence: 0.9 };
+    const { provider } = scriptedClaudeProvider(() => claudeMessage([
+      { type: 'tool_use', id: 'toolu_s', name: 'structured_response', input: decision },
+    ]));
+    const result = await provider.generate([userTextMessage('hi')], {
+      responseMimeType: 'application/json',
+      responseSchema: { type: 'OBJECT', properties: { action: { type: 'STRING' } } },
+    });
+    const parsed = parseModeratorDecision(result.text);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.value.replyText).toBe(EGYPTIAN);
+  });
+
+  it('refuses grounded search and audio with typed capability errors', async () => {
+    const { provider, bodies } = scriptedClaudeProvider(() => claudeMessage([{ type: 'text', text: 'ungrounded' }]));
+    await expectCapabilityRejection(provider.generate([userTextMessage('latest?')], { groundedSearch: true }));
+    await expectCapabilityRejection(provider.generate([{
+      role: 'user',
+      parts: [{ type: 'media', mimeType: 'audio/ogg; codecs=opus', data: 'QUJD' }],
+    }]));
+    expect(bodies).toHaveLength(0);
+  });
+
+  it('keeps usage accounting at parity and records its provider id in the ledger', async () => {
+    const { provider } = scriptedClaudeProvider(() => claudeMessage([{ type: 'text', text: 'ok' }], { input_tokens: 11, output_tokens: 7 }));
+    const result = await provider.generate([userTextMessage('x')]);
+    expect(result.usage).toEqual({ promptTokens: 11, candidatesTokens: 7 });
+    const ledger = new AiUsageLedger();
+    const recorded = ledger.record({ accountId: 'a', provider: provider.id, model: 'claude-main', promptTokens: 11, completionTokens: 7 });
+    expect(recorded.provider).toBe('claude');
+  });
+
+  it('maps auth failures to auth with no model switch, and transient failures to a switch', async () => {
+    const auth = scriptedClaudeProvider(() => new Response(JSON.stringify({
+      type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' },
+    }), { status: 401 }));
+    let invocations = 0;
+    let caught: unknown;
+    try {
+      await executeWithModelFallback(
+        auth.provider.fallbackChainFor('claude-main'),
+        async (model) => { invocations++; return auth.provider.generate([userTextMessage('x')], { model }); },
+        { provider: auth.provider.id },
+      );
+    } catch (err) { caught = err; }
+    expect(invocations).toBe(1);
+    expect(classifyLlmError(caught)).toBe('auth');
+
+    const transient = scriptedClaudeProvider((_body, index) => index === 0
+      ? new Response(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'slow down' } }), { status: 429 })
+      : claudeMessage([{ type: 'text', text: 'recovered' }]));
+    const outcome = await executeWithModelFallback(
+      transient.provider.fallbackChainFor('claude-main'),
+      (model) => transient.provider.generate([userTextMessage('x')], { model }),
+      { provider: transient.provider.id },
+    );
+    expect(outcome.result.text).toBe('recovered');
+    expect(outcome.activeModel).toBe('claude-backup');
+  });
+
+  it('propagates caller cancellation as aborted', async () => {
+    const provider = new ClaudeProvider(resolveClaudeConfig({
+      ANTHROPIC_API_KEY: claudeKey,
+      ANTHROPIC_MODEL: 'claude-main',
+    }), hangingClaudeTransport);
     const controller = new AbortController();
     const pending = provider.generate([userTextMessage('x')], { signal: controller.signal, deadlineMs: 5000 });
     controller.abort();

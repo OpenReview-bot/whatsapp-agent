@@ -40,6 +40,9 @@ export interface VoiceSynthesizerOptions {
 }
 
 export class VoiceSynthesizer {
+  /** #258 slice 3: this class is the Google implementation of the TTS slot. */
+  readonly id = 'google-tts';
+  readonly available = true;
   private languageCode: string;
   private voiceName?: string;
   private ssmlGender: 'MALE' | 'FEMALE';

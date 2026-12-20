@@ -181,7 +181,7 @@ describe('OpenAI-compatible configuration fails closed (#258)', () => {
     expect(resolveLlmProviderConfig({ LLM_PROVIDER: 'openai-compatible', ...BASE_ENV }).providerId).toBe('openai-compatible');
     const provider = createLlmProvider({ LLM_PROVIDER: 'openai-compatible', ...BASE_ENV });
     expect(provider.id).toBe('openai-compatible');
-    expect(provider.capabilities).toEqual({ toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: false });
+    expect(provider.capabilities).toEqual({ toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: false, audioTranscription: false });
     expect(() => resolveLlmProviderConfig({ LLM_PROVIDER: 'openai' })).toThrow(/openai-compatible/);
     expect(() => createLlmProvider({ LLM_PROVIDER: 'openai-compatible' })).toThrow(/OPENAI_COMPATIBLE_BASE_URL/);
   });
@@ -338,10 +338,12 @@ describe('OpenAI-compatible wire translation (#258)', () => {
         { type: 'image_url', image_url: { url: 'data:image/png;base64,QUJD' } },
       ],
     }]);
+    // #258 slice 3: audio refusal is the typed audioTranscription capability
+    // gate, raised before any request leaves the adapter.
     await expectRejection(provider.generate([{
       role: 'user',
       parts: [{ type: 'media', mimeType: 'audio/ogg; codecs=opus', data: 'QUJD' }],
-    }]), /audio\/ogg/);
+    }]), /audioTranscription/);
     expect(calls).toHaveLength(1);
   });
 
@@ -475,7 +477,7 @@ describe('capability-gated callers (#258)', () => {
       return { text: '{}', toolCalls: [] };
     }, {
       id: 'openai-compatible',
-      capabilities: { toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: false },
+      capabilities: { toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: false, audioTranscription: false },
       models: resolveOpenAiCompatibleProviderModels(resolveOpenAiCompatibleConfig(BASE_ENV)),
     });
     const dir = testDataDir('reflection-openai');

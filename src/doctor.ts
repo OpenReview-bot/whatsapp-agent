@@ -246,7 +246,36 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
           : 'Keyless loopback endpoint (local server).',
       });
     }
-    if (!openaiCompatible) {
+    // #258 slice 3: a Claude selection authenticates against its own
+    // Anthropic configuration, never against Gemini credentials.
+    const claude = llmProviderConfig?.providerId === 'claude' ? llmProviderConfig.claude : undefined;
+    if (claude) {
+      const host = new URL(claude.endpoint).host;
+      add({
+        id: 'model-auth',
+        section: 'live',
+        level: 'pass',
+        label: `Claude endpoint configured: ${host} (model ${claude.model})`,
+        detail: claude.apiKey
+          ? 'ANTHROPIC_API_KEY is set (presence only; the key is verified by the first model call).'
+          : 'Keyless loopback endpoint (local proxy).',
+      });
+    }
+    // #258 slice 3: speech capability slots follow the provider selection —
+    // transcription needs an audio-capable provider, TTS needs the Google
+    // credential route. Unavailable slots warn; they never pass silently.
+    if (llmProviderConfig) {
+      const transcriptionAvailable = llmProviderConfig.providerId === 'gemini';
+      add(transcriptionAvailable
+        ? { id: 'speech-transcription', section: 'live', level: 'pass', label: 'Voice-note transcription available (Gemini audio input)' }
+        : { id: 'speech-transcription', section: 'live', level: 'warn', label: `Voice-note transcription unavailable with LLM provider '${llmProviderConfig.providerId}'`, detail: 'Voice notes keep their honest placeholder label; select an audio-capable provider to transcribe them.' });
+      const geminiRoute = probes.env.GEMINI_PROVIDER?.trim().toLowerCase();
+      const ttsKeyless = geminiRoute === 'api_key' && !probes.env.GEMINI_API_KEY?.trim();
+      add(ttsKeyless
+        ? { id: 'speech-tts', section: 'live', level: 'warn', label: 'Voice synthesis unavailable: GEMINI_PROVIDER=api_key without GEMINI_API_KEY', detail: 'Voice replies are disabled until Google TTS credentials are configured; the LLM provider selection does not provide text-to-speech.' }
+        : { id: 'speech-tts', section: 'live', level: 'pass', label: 'Voice synthesis available (Google TTS credential route configured)' });
+    }
+    if (!openaiCompatible && !claude) {
     // WA-AUDIT-01: an explicit GEMINI_PROVIDER is validated with the runtime's own resolver.
     let providerError = '';
     if (probes.env.GEMINI_PROVIDER?.trim()) {

@@ -9,6 +9,8 @@ import {AutonomousOperator} from './autonomous-operator';
 import {BoundedPlanner} from './bounded-planner';
 import {WebScout} from './web-scout';
 import {createWebSearchProvider} from '../ai/providers/web-search';
+import {createTranscriptionProvider, createTtsProvider, type TtsProvider} from '../ai/providers/speech';
+import {resolveGeminiProviderConfig} from '../ai/provider-config';
 import type { CustomerTurnHistory } from '../sales/customer-state';
 import type {LlmProvider} from '../ai/providers/llm-provider';
 import {CustomerContextStore} from './customer-context';
@@ -55,7 +57,7 @@ function isValidBase64(str: string): boolean {
   }
   return true;
 }
-export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFollowUpContact,directoryContactId,customerTurns,customerStateFloor}:{
+export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFollowUpContact,directoryContactId,customerTurns,customerStateFloor,tts}:{
  resolveFollowUpContact?:SalesFollowUpContactResolver;
  /** Maps a chat JID to the identity directory's contact, where the transport keeps a directory. */
  directoryContactId?:(brandId:string,jid:string)=>string|undefined;
@@ -63,6 +65,8 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  customerTurns?:CustomerTurnHistory;
  /** #294: off by default; on, a cooling trajectory can only make a turn more conservative. */
  customerStateFloor?:boolean;
+ /** #258 slice 3: the runtime's TTS slot; derived from the Google credential route when absent. */
+ tts?:TtsProvider;
 }={}) {
  const path=(id:DataFileId)=>dataFilePath(id,dataDir);
  // A store built on its own before #247 may hold this data under its older file name.
@@ -86,6 +90,11 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  const documents=new DocumentExtractionService();
  const registry=new ToolRegistry(journal);
  const webScout=model ? new WebScout(createWebSearchProvider(model)) : undefined;
+ // #258 slice 3: speech slots negotiate through the capability contract —
+ // transcription from the model's audio capability, synthesis from the
+ // Google credential route (or the runtime's shared slot when wired).
+ const transcription=model ? createTranscriptionProvider(model) : undefined;
+ const ttsSlot=tts ?? (()=>{ try { return createTtsProvider({geminiProvider:resolveGeminiProviderConfig(process.env).provider,geminiApiKey:process.env.GEMINI_API_KEY}); } catch { return createTtsProvider({geminiProvider:'api_key',geminiApiKey:undefined}); } })();
  const operator=new AutonomousOperator({knowledge,journal,registry,webScout});
  const planner=model ? new BoundedPlanner({model,registry,journal}) : undefined;
  const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;
@@ -124,7 +133,7 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
- return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,proposals,salesAgent,documents,registry,operator,planner,webScout,registerSheet,promptVersions,
+ return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesOrders,proposals,salesAgent,documents,registry,operator,planner,webScout,transcription,tts:ttsSlot,registerSheet,promptVersions,
   close:()=>{clearInterval(catalogSyncTimer);knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();salesOrders.close();proposals.close();taskEngine.close();promptVersions.close();}
  };
 }
@@ -153,7 +162,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  app.get('/api/agent/capabilities',(c)=>{
   const negotiation=negotiateCapabilityContract(c.req.header('x-agent-contract-version'));
   if(!negotiation.ok)return c.json({error:negotiation.code,contractVersion:CAPABILITY_CONTRACT_VERSION},negotiation.code==='VERSION_MISMATCH'?409:400);
-  return c.json({contractVersion:negotiation.version,capabilities:describeCapabilities((key)=>key==='webScout' ? capabilities.webScout?.available === true : capabilities[key] !== undefined)});
+  return c.json({contractVersion:negotiation.version,capabilities:describeCapabilities((key)=>key==='webScout' ? capabilities.webScout?.available === true : key==='voiceTranscription' ? capabilities.transcription?.available === true : key==='voiceSynthesis' ? capabilities.tts.available : capabilities[key] !== undefined)});
  });
 
  // Owner-authenticated planner runtime. Callers are trusted owners, never inbound WhatsApp contacts.

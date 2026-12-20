@@ -21,9 +21,19 @@ describe('resolveLlmProviderConfig (#258)', () => {
   });
 
   it('fails closed at boot with a teaching error for an unknown provider', () => {
-    expect(() => resolveLlmProviderConfig({ LLM_PROVIDER: 'openai' })).toThrow(/LLM_PROVIDER must be one of gemini, openai-compatible/);
-    expect(() => resolveLlmProviderConfig({ LLM_PROVIDER: 'claude' })).toThrow(/later #258 slices/);
+    expect(() => resolveLlmProviderConfig({ LLM_PROVIDER: 'openai' })).toThrow(/LLM_PROVIDER must be one of gemini, openai-compatible, claude/);
     expect(() => createLlmProvider({ LLM_PROVIDER: 'bogus', GEMINI_PROVIDER: 'api_key', GEMINI_API_KEY: fixtureKey })).toThrow(/LLM_PROVIDER/);
+  });
+
+  it('resolves the Claude selection through the shared factory (#258 slice 3)', () => {
+    const config = resolveLlmProviderConfig({ LLM_PROVIDER: ' Claude ', ANTHROPIC_API_KEY: fixtureKey, ANTHROPIC_MODEL: 'claude-fixture' });
+    expect(config.providerId).toBe('claude');
+    expect(config.claude?.model).toBe('claude-fixture');
+    const provider = createLlmProvider({ LLM_PROVIDER: 'claude', ANTHROPIC_API_KEY: fixtureKey, ANTHROPIC_MODEL: 'claude-fixture' });
+    expect(provider.id).toBe('claude');
+    expect(provider.capabilities.audioTranscription).toBe(false);
+    expect(provider.models.defaultModel).toBe('claude-fixture');
+    expect(() => resolveLlmProviderConfig({ LLM_PROVIDER: 'claude' })).toThrow(/ANTHROPIC_MODEL is required/);
   });
 
   it('builds the Gemini adapter through the shared factory', () => {
@@ -79,7 +89,7 @@ describe('doctor names the active LLM provider (#258)', () => {
     const report = await runDoctor(probes({ LLM_PROVIDER: 'openai', GEMINI_PROVIDER: 'api_key', GEMINI_API_KEY: fixtureKey }, { verifyModelKey: async () => true }));
     const check = report.checks.find((c) => c.id === 'llm-provider');
     expect(check?.level).toBe('fail');
-    expect(check?.detail).toContain('LLM_PROVIDER must be one of gemini, openai-compatible');
+    expect(check?.detail).toContain('LLM_PROVIDER must be one of gemini, openai-compatible, claude');
   });
 
   it('passes an OpenAI-compatible configuration without demanding Gemini auth (#258)', async () => {
@@ -103,6 +113,35 @@ describe('doctor names the active LLM provider (#258)', () => {
     const check = report.checks.find((c) => c.id === 'llm-provider');
     expect(check?.level).toBe('fail');
     expect(check?.detail).toContain('OPENAI_COMPATIBLE_BASE_URL');
+  });
+
+  it('passes a Claude configuration without demanding Gemini auth and warns on speech slots (#258 slice 3)', async () => {
+    const report = await runDoctor(probes({
+      LLM_PROVIDER: 'claude',
+      ANTHROPIC_API_KEY: fixtureKey,
+      ANTHROPIC_MODEL: 'claude-fixture',
+      GEMINI_PROVIDER: 'api_key',
+    }));
+    const providerCheck = report.checks.find((c) => c.id === 'llm-provider');
+    expect(providerCheck?.level).toBe('pass');
+    expect(providerCheck?.label).toContain('claude');
+    const authCheck = report.checks.find((c) => c.id === 'model-auth');
+    expect(authCheck?.level).toBe('pass');
+    expect(authCheck?.label).toContain('api.anthropic.com');
+    expect(authCheck?.label).toContain('claude-fixture');
+    const transcriptionCheck = report.checks.find((c) => c.id === 'speech-transcription');
+    expect(transcriptionCheck?.level).toBe('warn');
+    expect(transcriptionCheck?.label).toContain('claude');
+    const ttsCheck = report.checks.find((c) => c.id === 'speech-tts');
+    expect(ttsCheck?.level).toBe('warn');
+    expect(ttsCheck?.label).toContain('GEMINI_API_KEY');
+    expect(JSON.stringify(report.checks)).not.toContain(fixtureKey);
+  });
+
+  it('reports speech slots available on the Gemini selection (#258 slice 3)', async () => {
+    const report = await runDoctor(probes({ GEMINI_PROVIDER: 'api_key', GEMINI_API_KEY: fixtureKey }, { verifyModelKey: async () => true }));
+    expect(report.checks.find((c) => c.id === 'speech-transcription')?.level).toBe('pass');
+    expect(report.checks.find((c) => c.id === 'speech-tts')?.level).toBe('pass');
   });
 });
 
@@ -134,7 +173,9 @@ describe('status names the active LLM provider (#258)', () => {
         id: provider.id,
         capabilities: { ...provider.capabilities },
         supportedModels: provider.models.catalog.map((model) => ({ id: model.id, name: model.name })),
-        webSearch: { available: false, provider: 'unavailable' }
+        webSearch: { available: false, provider: 'unavailable' },
+        transcription: { available: true, provider: 'fake-transcription' },
+        tts: { available: false, provider: 'unavailable' }
       }
     });
     const res = await app.request('/api/status');
@@ -145,6 +186,8 @@ describe('status names the active LLM provider (#258)', () => {
         id: 'fake',
         supportedModels: [{ id: 'fake-1', name: 'Fake One' }],
         webSearch: { available: false, provider: 'unavailable' },
+        transcription: { available: true, provider: 'fake-transcription' },
+        tts: { available: false, provider: 'unavailable' },
       },
     });
   });

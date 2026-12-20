@@ -35,7 +35,8 @@ import { createLlmProvider, resolveGeminiProviderConfig } from './ai/provider-co
 import { createWebSearchProvider } from './ai/providers/web-search';
 import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-agent';
 import { AiUsageLedger } from './ai/usage-ledger';
-import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
+import { selectVoiceProfile } from './ai/voice-synthesizer';
+import { createTranscriptionProvider, createTtsProvider } from './ai/providers/speech';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
 import { deliverBubbles } from './domain/bubble-delivery';
@@ -193,6 +194,12 @@ export async function createFableWhatsAppAgent(options: {
   const modelProvider = resolveGeminiProviderConfig(process.env);
   const llmProvider = createLlmProvider(process.env);
   logEvent('info', 'llm_provider_selected', { provider: llmProvider.id });
+  // #258 slice 3: voice replies run through the TTS capability slot — the
+  // Google synthesizer on its credential route, or an honest unavailable
+  // slot the API surfaces as 503 with the reason.
+  const voiceSynthesizer = runtimeProfile.voiceEnabled ? createTtsProvider({geminiProvider: modelProvider.provider, geminiApiKey: process.env.GEMINI_API_KEY}) : undefined;
+  const transcriptionSlot = createTranscriptionProvider(llmProvider);
+  logEvent('info', 'speech_slots_selected', { transcription: transcriptionSlot.id, transcriptionAvailable: transcriptionSlot.available, tts: voiceSynthesizer?.id ?? 'disabled', ttsAvailable: voiceSynthesizer?.available ?? false });
   const recipientDirectory = transportMode === 'meta-cloud'
     ? new ContactIdentityDirectory({
       dbPath: dataFilePath('contactIdentity', dataDir)
@@ -232,7 +239,8 @@ export async function createFableWhatsAppAgent(options: {
     customerStateFloor: options.salesCustomerStateFloor ?? process.env.AGENT_SALES_CUSTOMER_STATE_FLOOR === '1',
     customerTurns: (chatId, beforeTimestamp) => memoryStore.getMessages(chatId, 20, beforeTimestamp - 1)
       .filter((m) => !m.isFromMe && m.text.trim().length > 0)
-      .map((m) => ({ id: m.id, text: m.text, at: m.timestamp }))
+      .map((m) => ({ id: m.id, text: m.text, at: m.timestamp })),
+    tts: voiceSynthesizer
   });
   // #463: keep the conversion ledger current for the brand this runtime captures attribution
   // for, then deliver what is due. The sender exists only when the owner's ad-account values
@@ -280,7 +288,6 @@ export async function createFableWhatsAppAgent(options: {
   conversionSyncTimer?.unref();
 
   const audioTranscriber = new AudioTranscriber(llmProvider);
-  const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex', provider: modelProvider.provider, apiKey: process.env.GEMINI_API_KEY}) : undefined;
   const rateLimiter = new HumanRateLimiter();
 
   // WA-009: the Postgres learning mirror activates only through the explicit resolver.
@@ -1680,10 +1687,10 @@ export async function createFableWhatsAppAgent(options: {
         kind: 'image', buffer: bytes, caption: sendOptions?.caption, mimetype: sendOptions?.mimetype
       }, { replyToMessageId: sendOptions?.replyToMessageId })
       : undefined,
-    prepareVoice: voiceSynthesizer && voiceTransportReady
+    prepareVoice: voiceSynthesizer?.available && voiceTransportReady
       ? (text, chatId) => voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(moderatorAgent.getPersona(), chatId))
       : undefined,
-    sendVoice: voiceSynthesizer && voiceTransportReady
+    sendVoice: voiceSynthesizer?.available && voiceTransportReady
       ? (chatId, audio, sendOptions) => {
         // #259: Meta Cloud uploads the synthesized OGG/Opus and sends it by media ID.
         if (metaClient) {
@@ -1950,6 +1957,8 @@ export async function createFableWhatsAppAgent(options: {
       capabilities: { ...llmProvider.capabilities },
       supportedModels: llmProvider.models.catalog.map((m) => ({ id: m.id, name: m.name })),
       webSearch: (() => { const slot = createWebSearchProvider(llmProvider); return { available: slot.available, provider: slot.id }; })(),
+      transcription: { available: transcriptionSlot.available, provider: transcriptionSlot.id },
+      tts: { available: voiceSynthesizer?.available ?? false, provider: voiceSynthesizer?.id ?? 'unavailable' },
     },
     funnelEngine,
     usageLedger: promptUsageLedger,

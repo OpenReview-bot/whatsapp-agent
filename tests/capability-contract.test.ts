@@ -7,6 +7,7 @@ import { testDataDir } from './helpers/test-data-dir';
 import { createCapabilities, registerCapabilityRoutes } from '../src/agent/capabilities-api';
 import { WebScout } from '../src/agent/web-scout';
 import { createWebSearchProvider } from '../src/ai/providers/web-search';
+import { createUnavailableTranscription, createUnavailableTts } from '../src/ai/providers/speech';
 import { createFakeLlmProvider } from '../src/ai/providers/fake-provider';
 import {
   CAPABILITY_CONTRACT_VERSION, CAPABILITY_DECLARATIONS, describeCapabilities, negotiateCapabilityContract,
@@ -79,7 +80,7 @@ describe('capability contract negotiation (#208)', () => {
       // #258: a scout whose WebSearch slot is unavailable reports web_scout
       // unavailable instead of claiming grounded search it cannot perform.
       const unavailableScout = new WebScout(createWebSearchProvider(createFakeLlmProvider(async () => ({ text: 'x', toolCalls: [] }), {
-        capabilities: { toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: false },
+        capabilities: { toolCalling: true, jsonSchema: true, multimodal: true, groundedSearch: false, thinking: false, audioTranscription: false },
       })));
       const unavailable = await app({ ...full, webScout: unavailableScout }).request('/api/agent/capabilities');
       const { capabilities: degraded }: typeof body = await unavailable.json();
@@ -89,6 +90,22 @@ describe('capability contract negotiation (#208)', () => {
         body: JSON.stringify({ question: 'ما آخر أخبار الطرق اليوم؟' }),
       });
       expect(search.status).toBe(503);
+
+      // #258 slice 3: speech capabilities negotiate from their slots — the
+      // Gemini-backed runtime offers both; an unavailable slot reports its
+      // capability unavailable instead of claiming speech it cannot do.
+      expect(body.capabilities.find((item) => item.id === 'voice_transcription')?.available).toBe(true);
+      expect(body.capabilities.find((item) => item.id === 'voice_synthesis')?.available).toBe(true);
+      const noSpeech = await app({
+        ...full,
+        transcription: createUnavailableTranscription('provider cannot take audio'),
+        tts: createUnavailableTts('no Google TTS credentials'),
+      }).request('/api/agent/capabilities');
+      const speechlessBody: { capabilities: Array<{ id: string; version: number; available: boolean; missing: string[] }> } = await noSpeech.json();
+      const speechless = speechlessBody.capabilities;
+      expect(speechless.find((item) => item.id === 'voice_transcription')).toEqual({ id: 'voice_transcription', version: 1, available: false, missing: ['voiceTranscription'] });
+      expect(speechless.find((item) => item.id === 'voice_synthesis')).toEqual({ id: 'voice_synthesis', version: 1, available: false, missing: ['voiceSynthesis'] });
+      expect(speechless.find((item) => item.id === 'knowledge')?.available).toBe(true);
 
       expect((await request('/api/agent/capabilities', { 'x-agent-contract-version': '2' })).status).toBe(409);
       expect((await request('/api/agent/capabilities', { 'x-agent-contract-version': 'nope' })).status).toBe(400);
