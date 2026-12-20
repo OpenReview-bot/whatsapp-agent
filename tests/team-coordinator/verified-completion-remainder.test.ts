@@ -247,7 +247,9 @@ describe('#305 remainder 2: owner-configured auto-accept for low-criticality cla
   it('auto-accepts a low-criticality claim after N hours and marks the digest', async () => {
     const sent: Array<{ chatId: string; text: string }> = [];
     const { store, memory, handler } = buildHandler({ sent });
-    store.updateSettings({ claimAutoAcceptHours: 48, digestTimes: ['10:00'], timeZone: 'UTC', notifyPolicy: 'digest_only', messageLocale: 'en' }, 0);
+    // Quiet hours pinned off: the tick time derives from the wall clock below, and the
+    // claim sweep defers inside quiet hours, which made this test time-of-day dependent.
+    store.updateSettings({ claimAutoAcceptHours: 48, digestTimes: ['10:00'], timeZone: 'UTC', quietStartHour: 0, quietEndHour: 0, notifyPolicy: 'digest_only', messageLocale: 'en' }, 0);
     const thread = store.upsertFollowUpThread({ chatId: EMPLOYEE_CHAT, employeeName: 'Qaswara', taskSummary: 'Quarterly report', ceoChatId: CEO_CHAT }, 0);
     store.setDelegationContract(thread.id, lowCriticalityContract(), 0);
     await handler.tryHandle(message({ id: 'emp1', text: 'Done', timestamp: 1_000_000 }));
@@ -281,7 +283,7 @@ describe('#305 remainder 2: owner-configured auto-accept for low-criticality cla
   it('never auto-accepts a task without a low-criticality contract', async () => {
     const sent: Array<{ chatId: string; text: string }> = [];
     const { store, memory, handler } = buildHandler({ sent });
-    store.updateSettings({ claimAutoAcceptHours: 1, timeZone: 'UTC' }, 0);
+    store.updateSettings({ claimAutoAcceptHours: 1, timeZone: 'UTC', quietStartHour: 0, quietEndHour: 0 }, 0);
     const thread = store.upsertFollowUpThread({ chatId: EMPLOYEE_CHAT, taskSummary: 'Quarterly report', ceoChatId: CEO_CHAT }, 0);
     await handler.tryHandle(message({ id: 'emp1', text: 'Done', timestamp: 1_000_000 }));
 
