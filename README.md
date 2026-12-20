@@ -79,7 +79,7 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `HOST` | string | `127.0.0.1` | Network interface to bind |
 | `DATA_DIR` | string | `./data` | Runtime data directory for SQLite databases and WhatsApp session state |
 | `GOOGLE_CLOUD_ACCOUNT` | string | | Optional explicit gcloud account; defaults to active account |
-| `LLM_PROVIDER` | string | gemini | Which LLM provider adapter answers model calls (#258): `gemini`, `openai-compatible` (chat-completions endpoints such as ChatGPT, DeepSeek, Kimi, OpenRouter, or a local server), or `claude` (the Anthropic Messages API). An unknown value fails closed at boot. Voice-note transcription needs an audio-capable provider (Gemini today); voice replies use the Google TTS credential route regardless of this selection |
+| `LLM_PROVIDER` | string | gemini | Which LLM provider adapter answers model calls (#258): `gemini`, `openai-compatible` (chat-completions endpoints such as ChatGPT, DeepSeek, Kimi, OpenRouter, or a local server), or `claude` (the Anthropic Messages API). An unknown value fails closed at boot. Voice-note transcription needs an audio-capable provider (Gemini today); voice replies use the TTS slot selected by `TTS_PROVIDER` regardless of this selection |
 | `OPENAI_COMPATIBLE_BASE_URL` | string | | Base URL of the OpenAI-compatible endpoint (required with `LLM_PROVIDER=openai-compatible`), e.g. `https://api.deepseek.com/v1` or `http://127.0.0.1:11434/v1` for a local server. https required; plain http only on loopback |
 | `OPENAI_COMPATIBLE_API_KEY` | string | | API key for the OpenAI-compatible endpoint; required off loopback, optional for keyless local servers |
 | `OPENAI_COMPATIBLE_MODEL` | string | | Model the endpoint serves (required with `LLM_PROVIDER=openai-compatible`; `LLM_MODEL` also satisfies it) |
@@ -87,6 +87,16 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `OPENAI_COMPATIBLE_ROUTER_TRIVIAL_MODEL` | string | | Trivial-tier routing model for the OpenAI-compatible provider (defaults to `OPENAI_COMPATIBLE_MODEL`) |
 | `OPENAI_COMPATIBLE_ROUTER_STANDARD_MODEL` | string | | Standard-tier routing model for the OpenAI-compatible provider (defaults to `OPENAI_COMPATIBLE_MODEL`) |
 | `OPENAI_COMPATIBLE_ROUTER_COMPLEX_MODEL` | string | | Complex-tier routing model for the OpenAI-compatible provider (defaults to `OPENAI_COMPATIBLE_MODEL`) |
+| `TTS_PROVIDER` | string | google | Which text-to-speech implementation fills the voice-reply slot (#258): `google` (the Google credential route) or `openai-compatible` (an OpenAI-compatible speech endpoint). Independent of `LLM_PROVIDER`; an invalid explicit selection makes the slot refuse with a typed 503 and fails `doctor` |
+| `OPENAI_COMPATIBLE_TTS_BASE_URL` | string | | Base URL of the speech endpoint (required with `TTS_PROVIDER=openai-compatible`; falls back to `OPENAI_COMPATIBLE_BASE_URL`). https required; plain http only on loopback |
+| `OPENAI_COMPATIBLE_TTS_API_KEY` | string | | Speech endpoint API key (falls back to `OPENAI_COMPATIBLE_API_KEY`); required off loopback |
+| `OPENAI_COMPATIBLE_TTS_MODEL` | string | | Speech model the endpoint serves (required with `TTS_PROVIDER=openai-compatible`), e.g. `gpt-4o-mini-tts` |
+| `OPENAI_COMPATIBLE_TTS_MODELS` | string | | Comma-separated speech model catalog; profile models outside it never reach the wire |
+| `OPENAI_COMPATIBLE_TTS_VOICE` | string | alloy | Default speech voice; must name a voice in the configured catalog |
+| `OPENAI_COMPATIBLE_TTS_VOICES` | string | OpenAI catalog | Comma-separated voice catalog the endpoint serves; persona voices outside it fall back to the default voice |
+| `OPENAI_COMPATIBLE_TTS_FORMAT` | string | opus | Requested audio format (`opus`, `wav`, `mp3`, `flac`, `aac`); non-Opus audio is transcoded to WhatsApp Ogg Opus |
+| `OPENAI_COMPATIBLE_TTS_SPEED` | number | | Speech speed multiplier, 0.25–4 |
+| `OPENAI_COMPATIBLE_TTS_MAX_CHARS` | number | 4096 | Per-request input character limit; longer text is chunked at sentence boundaries |
 | `ANTHROPIC_API_KEY` | string | | Anthropic API key; required with `LLM_PROVIDER=claude` off loopback, optional for keyless loopback proxies |
 | `ANTHROPIC_MODEL` | string | | Claude model to call (required with `LLM_PROVIDER=claude`; `LLM_MODEL` also satisfies it) |
 | `ANTHROPIC_BASE_URL` | string | `https://api.anthropic.com` | Anthropic API base URL; https required, plain http only on loopback |

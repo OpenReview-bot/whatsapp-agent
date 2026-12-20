@@ -2223,12 +2223,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
       return c.body(new Uint8Array(audio),200,{'Content-Type':'audio/ogg','Cache-Control':'no-store'});
     } catch (error) {
       if (error instanceof TtsUnavailableError) return c.json({error:error.message},503);
-      return c.json({error:'Could not generate voice preview. Check Google Cloud access and audio tools.'},502);
+      return c.json({error:'Could not generate voice preview. Check voice provider access and audio tools.'},502);
     } finally { voicePreviewPending = false; }
   });
 
   app.post('/api/persona/voice-design', async (c) => {
-    if (!deps.voiceSynthesizer?.available || !deps.voiceSynthesizer.createDesignedVoice) return c.json({error:deps.voiceSynthesizer?.unavailableReason ?? 'Voice synthesis unavailable'},503);
+    if (!deps.voiceSynthesizer?.available || !deps.voiceSynthesizer.createDesignedVoice) return c.json({error:deps.voiceSynthesizer?.unavailableReason ?? deps.voiceSynthesizer?.designedVoiceUnavailableReason ?? 'Voice synthesis unavailable'},503);
     let body: unknown;
     try { body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, 8192)); }
     catch (err) { return c.json({error:'Invalid voice design request'},err instanceof MediaTooLargeError ? 413 : 400); }

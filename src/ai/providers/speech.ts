@@ -1,10 +1,16 @@
 import type { VoiceProfile } from '../../domain/types';
+import { resolveGeminiProviderConfig } from '../provider-config';
 import { isRecord } from '../response-validation';
 import { VoiceSynthesizer } from '../voice-synthesizer';
 import {
   classifyLlmError,
   type LlmProvider,
 } from './llm-provider';
+import {
+  OpenAiCompatibleTtsProvider,
+  resolveOpenAiTtsConfig,
+  type OpenAiTtsConfig,
+} from './openai-tts';
 
 /**
  * #258 slice 3: the transcription and TTS capability slots.
@@ -127,6 +133,8 @@ export interface TtsProvider {
   synthesizeVoice(text: string, voiceNameOverride?: string | VoiceProfile): Promise<Buffer>;
   /** Present only when the implementation can store designed voices (Google). */
   createDesignedVoice?(name: string, description: string, baseVoice?: string): Promise<string>;
+  /** Why designed voices refuse, when the implementation cannot store them. */
+  readonly designedVoiceUnavailableReason?: string;
 }
 
 export class TtsUnavailableError extends Error {
@@ -149,22 +157,70 @@ export function createUnavailableTts(reason: string): TtsProvider {
   };
 }
 
+export type TtsProviderId = 'google' | 'openai-compatible';
+
+const TTS_PROVIDER_IDS: readonly TtsProviderId[] = ['google', 'openai-compatible'];
+
+export type TtsSelection =
+  | { provider: 'google' }
+  | { provider: 'openai-compatible'; config: OpenAiTtsConfig };
+
+type ProviderEnv = Record<string, string | undefined>;
+
+/**
+ * Resolves the `TTS_PROVIDER` selection with slice 2's fail-closed
+ * discipline: `google` (the default) or `openai-compatible` with a fully
+ * validated speech-endpoint configuration. Throws a teaching error on an
+ * unknown value or incomplete configuration; `doctor` surfaces it as a
+ * failure and the slot builder degrades it to a typed unavailable reason.
+ */
+export function resolveTtsSelection(env: ProviderEnv = process.env): TtsSelection {
+  const raw = env.TTS_PROVIDER?.trim().toLowerCase() || 'google';
+  if (!(TTS_PROVIDER_IDS as readonly string[]).includes(raw)) {
+    throw new Error(
+      `TTS_PROVIDER must be one of ${TTS_PROVIDER_IDS.join(', ')} (got "${env.TTS_PROVIDER}"). ` +
+      'Unset TTS_PROVIDER to keep the Google default.',
+    );
+  }
+  if (raw === 'openai-compatible') {
+    return { provider: raw, config: resolveOpenAiTtsConfig(env) };
+  }
+  return { provider: 'google' };
+}
+
 export interface TtsSlotOptions {
   /** Google credential route, mirroring GEMINI_PROVIDER. */
   geminiProvider: 'vertex' | 'api_key' | 'auto';
   geminiApiKey?: string;
+  /** Which TTS implementation fills the slot; defaults to Google. */
+  ttsProvider?: TtsProviderId;
+  /** Resolved speech-endpoint configuration for the OpenAI-compatible selection. */
+  openaiTtsConfig?: OpenAiTtsConfig;
   /** Test seam; production builds the Google synthesizer on the route above. */
   createGoogleTts?: () => TtsProvider;
+  /** Test seam; production builds the OpenAI-compatible synthesizer from its config. */
+  createOpenAiTts?: () => TtsProvider;
 }
 
 /**
- * Builds the TTS slot. The Google synthesizer is the implementation today;
- * on the `api_key` route without a key there is no credential to speak
- * with, so the slot reports unavailable instead of failing mid-reply.
- * Vertex/auto routes resolve gcloud lazily at call time (doctor verifies
- * that route), so the slot is available and call failures stay typed.
+ * Builds the TTS slot. Google is the default implementation; on the
+ * `api_key` route without a key there is no credential to speak with, so
+ * the slot reports unavailable instead of failing mid-reply. Vertex/auto
+ * routes resolve gcloud lazily at call time (doctor verifies that route),
+ * so the slot is available and call failures stay typed. The
+ * OpenAI-compatible selection speaks through its configured speech
+ * endpoint, independent of the LLM provider and the Google route.
  */
 export function createTtsProvider(options: TtsSlotOptions): TtsProvider {
+  if (options.ttsProvider === 'openai-compatible') {
+    if (options.createOpenAiTts) return options.createOpenAiTts();
+    if (!options.openaiTtsConfig) {
+      return createUnavailableTts(
+        'TTS_PROVIDER=openai-compatible requires a resolved OPENAI_COMPATIBLE_TTS_* configuration; voice synthesis is unavailable until it is complete',
+      );
+    }
+    return new OpenAiCompatibleTtsProvider(options.openaiTtsConfig);
+  }
   if (options.geminiProvider === 'api_key' && !options.geminiApiKey?.trim()) {
     return createUnavailableTts(
       'GEMINI_PROVIDER=api_key requires GEMINI_API_KEY for voice notes; the LLM provider selection does not provide text-to-speech',
@@ -176,4 +232,34 @@ export function createTtsProvider(options: TtsSlotOptions): TtsProvider {
     provider: options.geminiProvider,
     apiKey: options.geminiApiKey,
   });
+}
+
+/**
+ * Builds the TTS slot from the environment — the one construction path
+ * every composition root (server, capabilities, doctor-adjacent checks)
+ * uses, so they can never disagree about which synthesizer speaks.
+ * Configuration errors degrade to an unavailable slot carrying the
+ * teaching reason; the typed refusal surfaces as 503, never a crash.
+ */
+export function createTtsProviderFromEnv(env: ProviderEnv = process.env): TtsProvider {
+  let selection: TtsSelection;
+  try {
+    selection = resolveTtsSelection(env);
+  } catch (err) {
+    return createUnavailableTts(err instanceof Error ? err.message : String(err));
+  }
+  if (selection.provider === 'openai-compatible') {
+    return createTtsProvider({
+      geminiProvider: 'vertex',
+      ttsProvider: 'openai-compatible',
+      openaiTtsConfig: selection.config,
+    });
+  }
+  try {
+    const { provider } = resolveGeminiProviderConfig(env);
+    return createTtsProvider({ geminiProvider: provider, geminiApiKey: env.GEMINI_API_KEY });
+  } catch {
+    // GEMINI_PROVIDER=api_key without a key: the typed 503 refusal, as before.
+    return createTtsProvider({ geminiProvider: 'api_key', geminiApiKey: undefined });
+  }
 }

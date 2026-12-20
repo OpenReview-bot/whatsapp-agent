@@ -9,9 +9,8 @@ import {AutonomousOperator} from './autonomous-operator';
 import {BoundedPlanner} from './bounded-planner';
 import {WebScout} from './web-scout';
 import {createWebSearchProvider} from '../ai/providers/web-search';
-import {createTranscriptionProvider, createTtsProvider, type TtsProvider} from '../ai/providers/speech';
+import {createTranscriptionProvider, createTtsProviderFromEnv, type TtsProvider} from '../ai/providers/speech';
 import {createHostDraftProvider} from '../ai/providers/vertex-draft-host';
-import {resolveGeminiProviderConfig} from '../ai/provider-config';
 import type { CustomerTurnHistory } from '../sales/customer-state';
 import type {LlmProvider} from '../ai/providers/llm-provider';
 import {CustomerContextStore} from './customer-context';
@@ -98,7 +97,7 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  // #258 slice 4: the draft slot negotiates through the contract too —
  // available only when the provider can honor pinned draft generation.
  const draft=createHostDraftProvider({provider:model});
- const ttsSlot=tts ?? (()=>{ try { return createTtsProvider({geminiProvider:resolveGeminiProviderConfig(process.env).provider,geminiApiKey:process.env.GEMINI_API_KEY}); } catch { return createTtsProvider({geminiProvider:'api_key',geminiApiKey:undefined}); } })();
+ const ttsSlot=tts ?? createTtsProviderFromEnv(process.env);
  const operator=new AutonomousOperator({knowledge,journal,registry,webScout});
  const planner=model ? new BoundedPlanner({model,registry,journal}) : undefined;
  const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,orders:salesOrders,knowledge,followups,resolveFollowUpContact,customerTurns,customerStateFloor}) : undefined;

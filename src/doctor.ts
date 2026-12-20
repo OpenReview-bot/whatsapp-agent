@@ -1,5 +1,6 @@
 import { createLlmProvider, resolveGeminiProviderConfig, resolveLlmProviderConfig } from './ai/provider-config';
 import { createHostDraftProvider, probeVertexDraftToken } from './ai/providers/vertex-draft-host';
+import { resolveTtsSelection } from './ai/providers/speech';
 import type { GoogleTokenFetch } from './ai/providers/google-access-token';
 import { resolveRetentionPolicy } from './persistence/retention-policy';
 import { formatMessagingLimit, metaNextActionText, type MetaPhoneHealth } from './transport/meta-error';
@@ -273,11 +274,33 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
       add(transcriptionAvailable
         ? { id: 'speech-transcription', section: 'live', level: 'pass', label: 'Voice-note transcription available (Gemini audio input)' }
         : { id: 'speech-transcription', section: 'live', level: 'warn', label: `Voice-note transcription unavailable with LLM provider '${llmProviderConfig.providerId}'`, detail: 'Voice notes keep their honest placeholder label; select an audio-capable provider to transcribe them.' });
-      const geminiRoute = probes.env.GEMINI_PROVIDER?.trim().toLowerCase();
-      const ttsKeyless = geminiRoute === 'api_key' && !probes.env.GEMINI_API_KEY?.trim();
-      add(ttsKeyless
-        ? { id: 'speech-tts', section: 'live', level: 'warn', label: 'Voice synthesis unavailable: GEMINI_PROVIDER=api_key without GEMINI_API_KEY', detail: 'Voice replies are disabled until Google TTS credentials are configured; the LLM provider selection does not provide text-to-speech.' }
-        : { id: 'speech-tts', section: 'live', level: 'pass', label: 'Voice synthesis available (Google TTS credential route configured)' });
+      // #258 slice 7: the TTS selection is its own axis — an explicit
+      // OpenAI-compatible speech endpoint passes on its own configuration
+      // (host + model, key presence only) and an invalid explicit
+      // selection fails with the resolver's teaching error.
+      try {
+        const ttsSelection = resolveTtsSelection(probes.env);
+        if (ttsSelection.provider === 'openai-compatible') {
+          const host = new URL(ttsSelection.config.endpoint).host;
+          add({
+            id: 'speech-tts',
+            section: 'live',
+            level: 'pass',
+            label: `Voice synthesis available (OpenAI-compatible TTS: ${host}, model ${ttsSelection.config.model})`,
+            detail: ttsSelection.config.apiKey
+              ? 'Speech endpoint API key is set (presence only; the key is verified by the first synthesis call). Designed voices remain a Google-only capability.'
+              : 'Keyless loopback speech endpoint (local server). Designed voices remain a Google-only capability.',
+          });
+        } else {
+          const geminiRoute = probes.env.GEMINI_PROVIDER?.trim().toLowerCase();
+          const ttsKeyless = geminiRoute === 'api_key' && !probes.env.GEMINI_API_KEY?.trim();
+          add(ttsKeyless
+            ? { id: 'speech-tts', section: 'live', level: 'warn', label: 'Voice synthesis unavailable: GEMINI_PROVIDER=api_key without GEMINI_API_KEY', detail: 'Voice replies are disabled until Google TTS credentials are configured (or select TTS_PROVIDER=openai-compatible); the LLM provider selection does not provide text-to-speech.' }
+            : { id: 'speech-tts', section: 'live', level: 'pass', label: 'Voice synthesis available (Google TTS credential route configured)' });
+        }
+      } catch (err) {
+        add({ id: 'speech-tts', section: 'live', level: 'fail', label: 'TTS provider configuration is invalid', detail: printable(err instanceof Error ? err.message : String(err)) });
+      }
       // #258 slice 4: the draft slot is derived from the selected provider's
       // draftGeneration capability; an unavailable slot warns with its reason.
       // Slice 6: an explicitly configured Vertex REST mount is reported with

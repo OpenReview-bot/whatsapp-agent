@@ -2,7 +2,21 @@ import { isRecord } from './response-validation';
 import type { ModeratorPersona, VoiceProfile } from '../domain/types';
 import { createHash } from 'node:crypto';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
-import { buildGcloudEnv, buildSpawnEnv } from '../spawn-env';
+import { buildGcloudEnv } from '../spawn-env';
+import { transcodeToOggOpus } from './audio-opus';
+
+/**
+ * Shared speech-text cleaning for every TTS implementation: strips emojis
+ * and markdown markers no engine should pronounce, and turns a "|||"
+ * bubble marker into a sentence break.
+ */
+export function cleanTextForSpeech(text: string): string {
+  return text
+    .replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F1E0}-\u{1F1FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '')
+    .replace(/[*_~`#]/g, '')
+    .replace(/\s*\|{3}\s*/g, '. ')
+    .trim();
+}
 
 export function selectVoiceProfile(persona: ModeratorPersona, chatId: string): VoiceProfile | string | undefined {
   const active = persona.voiceProfiles?.filter(profile => profile.enabled) ?? [];
@@ -141,32 +155,9 @@ export class VoiceSynthesizer {
     return result.id;
   }
 
-  /**
-   * Transcodes a WAV buffer into OGG Opus format using ffmpeg for WhatsApp Voice Notes (PTT)
-   */
+  /** Transcodes synthesized audio to WhatsApp Ogg Opus via the shared media pipeline. */
   private async transcodeWavToOpus(wavBuffer: Buffer): Promise<Buffer> {
-    try {
-      const ffmpeg = Bun.spawn(
-        ['ffmpeg', '-v', 'error', '-i', 'pipe:0', '-c:a', 'libopus', '-b:a', '24k', '-application', 'voip', '-f', 'ogg', 'pipe:1'],
-        {
-          stdin: wavBuffer,
-          stdout: 'pipe',
-          stderr: 'ignore',
-          env: buildSpawnEnv(process.env)
-        }
-      );
-
-      const arrayBuf = await new Response(ffmpeg.stdout).arrayBuffer();
-      const exitCode = await ffmpeg.exited;
-
-      if (exitCode === 0 && arrayBuf.byteLength > 0) {
-        return Buffer.from(arrayBuf);
-      }
-      throw new Error(`ffmpeg transcoding failed with exit code ${exitCode}`);
-    } catch (err: unknown) {
-      logEvent('warn', 'voice_transcode_failed', { error: describeErrorDetail(err) });
-      throw err;
-    }
+    return transcodeToOggOpus(wavBuffer);
   }
 
   /**
@@ -236,13 +227,7 @@ export class VoiceSynthesizer {
   async synthesizeVoice(text: string, voiceNameOverride?: string | VoiceProfile): Promise<Buffer> {
     const auth = await this.resolveTtsAuth();
 
-    // Clean text of emojis or markdown markers that shouldn't be pronounced literally
-    const cleanedText = text
-      .replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F1E0}-\u{1F1FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '')
-      .replace(/[*_~`#]/g, '')
-      // A "|||" bubble marker becomes a sentence break, so no TTS engine reads it aloud.
-      .replace(/\s*\|{3}\s*/g, '. ')
-      .trim();
+    const cleanedText = cleanTextForSpeech(text);
 
     if (!cleanedText) {
       throw new Error('No synthesizable text after cleaning');

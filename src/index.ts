@@ -37,7 +37,7 @@ import { createWebSearchProvider } from './ai/providers/web-search';
 import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-agent';
 import { AiUsageLedger } from './ai/usage-ledger';
 import { selectVoiceProfile } from './ai/voice-synthesizer';
-import { createTranscriptionProvider, createTtsProvider } from './ai/providers/speech';
+import { createTranscriptionProvider, createTtsProviderFromEnv } from './ai/providers/speech';
 import { createHostDraftProvider } from './ai/providers/vertex-draft-host';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
@@ -193,13 +193,15 @@ export async function createFableWhatsAppAgent(options: {
   // WA-AUDIT-01/#258: one factory decides the LLM provider (LLM_PROVIDER) and
   // its credential (GEMINI_PROVIDER) for server, CLI and MCP. An unknown
   // LLM_PROVIDER fails closed here, before any store opens for traffic.
-  const modelProvider = resolveGeminiProviderConfig(process.env);
+  resolveGeminiProviderConfig(process.env);
   const llmProvider = createLlmProvider(process.env);
   logEvent('info', 'llm_provider_selected', { provider: llmProvider.id });
   // #258 slice 3: voice replies run through the TTS capability slot — the
   // Google synthesizer on its credential route, or an honest unavailable
-  // slot the API surfaces as 503 with the reason.
-  const voiceSynthesizer = runtimeProfile.voiceEnabled ? createTtsProvider({geminiProvider: modelProvider.provider, geminiApiKey: process.env.GEMINI_API_KEY}) : undefined;
+  // slot the API surfaces as 503 with the reason. Slice 7: TTS_PROVIDER
+  // may select the OpenAI-compatible speech endpoint instead; the slot
+  // builder is the one construction path every root shares.
+  const voiceSynthesizer = runtimeProfile.voiceEnabled ? createTtsProviderFromEnv(process.env) : undefined;
   const transcriptionSlot = createTranscriptionProvider(llmProvider);
   logEvent('info', 'speech_slots_selected', { transcription: transcriptionSlot.id, transcriptionAvailable: transcriptionSlot.available, tts: voiceSynthesizer?.id ?? 'disabled', ttsAvailable: voiceSynthesizer?.available ?? false });
   // #258 slice 4: the objective-draft slot follows the provider selection —
