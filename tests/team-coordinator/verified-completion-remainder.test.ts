@@ -247,7 +247,11 @@ describe('#305 remainder 2: owner-configured auto-accept for low-criticality cla
   it('auto-accepts a low-criticality claim after N hours and marks the digest', async () => {
     const sent: Array<{ chatId: string; text: string }> = [];
     const { store, memory, handler } = buildHandler({ sent });
-    store.updateSettings({ claimAutoAcceptHours: 48, digestTimes: ['10:00'], timeZone: 'UTC', notifyPolicy: 'digest_only', messageLocale: 'en' }, 0);
+    // Quiet hours pinned off: the claim sweep is quiet-gated and digestAt
+    // derives from the wall clock, so default quiet hours would flake this
+    // test whenever claimedAt + 49h lands inside them (#305; PR #697 carries
+    // the same pin on main and supersedes this at merge).
+    store.updateSettings({ claimAutoAcceptHours: 48, digestTimes: ['10:00'], timeZone: 'UTC', notifyPolicy: 'digest_only', messageLocale: 'en', quietStartHour: 0, quietEndHour: 0 }, 0);
     const thread = store.upsertFollowUpThread({ chatId: EMPLOYEE_CHAT, employeeName: 'Qaswara', taskSummary: 'Quarterly report', ceoChatId: CEO_CHAT }, 0);
     store.setDelegationContract(thread.id, lowCriticalityContract(), 0);
     await handler.tryHandle(message({ id: 'emp1', text: 'Done', timestamp: 1_000_000 }));
