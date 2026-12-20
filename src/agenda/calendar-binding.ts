@@ -10,6 +10,7 @@ import {
 import {
   OAuthTokenProvider, staticTokenHealth, type CalendarBindingHealth,
 } from './oauth-token';
+import { validateMicrosoftTenant } from './oauth-acquisition';
 
 export type { CalendarBindingHealth } from './oauth-token';
 
@@ -39,6 +40,8 @@ export interface CalendarBinding {
   refreshTokenEnv: string | null;
   clientIdEnv: string | null;
   clientSecretEnv: string | null;
+  /** Microsoft tenant segment; always set for Microsoft, null for Google. */
+  microsoftTenant: string | null;
   updatedAtMs: number;
 }
 
@@ -61,7 +64,7 @@ function envName(value: unknown): string | null | undefined {
 export function parseCalendarBinding(value: unknown): Omit<CalendarBinding, 'updatedAtMs'> | null {
   if (!isRecord(value)) return null;
   const allowed = new Set(['providerId', 'kind', 'calendarId', 'tokenEnv', 'writeEnabled',
-    'meetingEnabled', 'refreshTokenEnv', 'clientIdEnv', 'clientSecretEnv']);
+    'meetingEnabled', 'refreshTokenEnv', 'clientIdEnv', 'clientSecretEnv', 'microsoftTenant']);
   if (!Object.keys(value).every(key => allowed.has(key))) return null;
   const { providerId, kind, calendarId, tokenEnv, writeEnabled, meetingEnabled } = value;
   if (typeof providerId !== 'string' || !ID.test(providerId)) return null;
@@ -79,10 +82,20 @@ export function parseCalendarBinding(value: unknown): Omit<CalendarBinding, 'upd
   // fall back to a stale static token, which is exactly the failure it fixes.
   const trio = [refreshTokenEnv, clientIdEnv, clientSecretEnv].filter(name => name !== null).length;
   if (trio !== 0 && trio !== 3) return null;
+  // Tenant picker (#461 remainder): Microsoft endpoints resolve under the
+  // picked tenant; a tenant on a Google binding is a config error, refused
+  // rather than silently ignored.
+  let microsoftTenant: string | null = null;
+  if (kind === 'microsoft') {
+    microsoftTenant = validateMicrosoftTenant(value.microsoftTenant);
+    if (microsoftTenant === null) return null;
+  } else if (value.microsoftTenant !== undefined && value.microsoftTenant !== null) {
+    return null;
+  }
   return {
     providerId, kind, calendarId: calendarId.trim(), tokenEnv,
     writeEnabled: writeEnabled ?? true, meetingEnabled: meetingEnabled ?? false,
-    refreshTokenEnv, clientIdEnv, clientSecretEnv,
+    refreshTokenEnv, clientIdEnv, clientSecretEnv, microsoftTenant,
   };
 }
 
@@ -108,22 +121,28 @@ export class CalendarBindings {
         ALTER TABLE agenda_calendar_bindings ADD COLUMN client_id_env TEXT;
         ALTER TABLE agenda_calendar_bindings ADD COLUMN client_secret_env TEXT;
       `),
+    }, {
+      // #461 remainder: Microsoft tenant picker (NULL on pre-picker rows reads as common).
+      version: 3, name: 'microsoft_tenant', up: () => db.exec(`
+        ALTER TABLE agenda_calendar_bindings ADD COLUMN microsoft_tenant TEXT;
+      `),
     }]);
   }
 
   save(brandId: string, binding: Omit<CalendarBinding, 'updatedAtMs'>, nowMs: number): CalendarBinding {
     this.db.run(`
       INSERT INTO agenda_calendar_bindings (brand_id,provider_id,kind,calendar_id,token_env,write_enabled,
-        meeting_enabled,refresh_token_env,client_id_env,client_secret_env,updated_at_ms)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)
+        meeting_enabled,refresh_token_env,client_id_env,client_secret_env,microsoft_tenant,updated_at_ms)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(brand_id,provider_id) DO UPDATE SET kind=excluded.kind, calendar_id=excluded.calendar_id,
         token_env=excluded.token_env, write_enabled=excluded.write_enabled,
         meeting_enabled=excluded.meeting_enabled, refresh_token_env=excluded.refresh_token_env,
         client_id_env=excluded.client_id_env, client_secret_env=excluded.client_secret_env,
+        microsoft_tenant=excluded.microsoft_tenant,
         updated_at_ms=excluded.updated_at_ms
     `, [brandId, binding.providerId, binding.kind, binding.calendarId, binding.tokenEnv,
       binding.writeEnabled ? 1 : 0, binding.meetingEnabled ? 1 : 0,
-      binding.refreshTokenEnv, binding.clientIdEnv, binding.clientSecretEnv, nowMs]);
+      binding.refreshTokenEnv, binding.clientIdEnv, binding.clientSecretEnv, binding.microsoftTenant, nowMs]);
     return { ...binding, updatedAtMs: nowMs };
   }
 
@@ -132,16 +151,21 @@ export class CalendarBindings {
       providerId: string; kind: string; calendarId: string; tokenEnv: string;
       writeEnabled: number; meetingEnabled: number;
       refreshTokenEnv: string | null; clientIdEnv: string | null; clientSecretEnv: string | null;
+      microsoftTenant: string | null;
       updatedAtMs: number;
     }, [string, string]>(`
       SELECT provider_id AS providerId, kind, calendar_id AS calendarId, token_env AS tokenEnv,
         write_enabled AS writeEnabled, meeting_enabled AS meetingEnabled,
         refresh_token_env AS refreshTokenEnv, client_id_env AS clientIdEnv,
-        client_secret_env AS clientSecretEnv, updated_at_ms AS updatedAtMs
+        client_secret_env AS clientSecretEnv, microsoft_tenant AS microsoftTenant,
+        updated_at_ms AS updatedAtMs
       FROM agenda_calendar_bindings WHERE brand_id=? AND provider_id=?
     `).get(brandId, providerId);
     if (!row || (row.kind !== 'google' && row.kind !== 'microsoft')) return null;
-    return { ...row, kind: row.kind, writeEnabled: row.writeEnabled === 1, meetingEnabled: row.meetingEnabled === 1 };
+    // Rows written before the tenant picker carry NULL; they meant `common`.
+    const microsoftTenant = row.kind === 'microsoft'
+      ? (validateMicrosoftTenant(row.microsoftTenant) ?? 'common') : null;
+    return { ...row, kind: row.kind, microsoftTenant, writeEnabled: row.writeEnabled === 1, meetingEnabled: row.meetingEnabled === 1 };
   }
 
   list(brandId: string): CalendarBinding[] {
@@ -188,7 +212,8 @@ export function defaultCalendarFactory(
     let getAccessToken: (signal?: AbortSignal) => Promise<string>;
     let health: () => Promise<CalendarBindingHealth>;
     if (binding.refreshTokenEnv && binding.clientIdEnv && binding.clientSecretEnv) {
-      const key = [binding.kind, binding.refreshTokenEnv, binding.clientIdEnv, binding.clientSecretEnv].join(':');
+      const key = [binding.kind, binding.microsoftTenant ?? '', binding.refreshTokenEnv,
+        binding.clientIdEnv, binding.clientSecretEnv].join(':');
       let provider = oauthProviders.get(key);
       if (!provider) {
         provider = new OAuthTokenProvider({
@@ -196,6 +221,7 @@ export function defaultCalendarFactory(
           refreshTokenEnv: binding.refreshTokenEnv,
           clientIdEnv: binding.clientIdEnv,
           clientSecretEnv: binding.clientSecretEnv,
+          microsoftTenant: binding.microsoftTenant ?? undefined,
           env, fetchFn, now,
         });
         oauthProviders.set(key, provider);
@@ -205,7 +231,8 @@ export function defaultCalendarFactory(
       health = () => oauth.health(binding.providerId);
     } else {
       getAccessToken = async () => env[binding.tokenEnv] ?? '';
-      health = async () => staticTokenHealth(binding.providerId, binding.kind, binding.tokenEnv, env);
+      health = async () => staticTokenHealth(binding.providerId, binding.kind, binding.tokenEnv, env,
+        binding.microsoftTenant);
     }
     if (binding.kind === 'google') {
       const deps = { fetchFn, getAccessToken, calendarId: binding.calendarId, now };

@@ -94,7 +94,7 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
     ['brand_id','id']),
   table('main', 'agenda_calendar_bindings',
     ['brand_id','provider_id','kind','calendar_id','token_env','write_enabled',
-      'meeting_enabled','refresh_token_env','client_id_env','client_secret_env','updated_at_ms'],
+      'meeting_enabled','refresh_token_env','client_id_env','client_secret_env','microsoft_tenant','updated_at_ms'],
     ['brand_id','provider_id']),
   table('main', 'agenda_waitlist',
     ['brand_id','id','service_id','provider_id','contact_id','earliest_ms','latest_ms','urgency','status',

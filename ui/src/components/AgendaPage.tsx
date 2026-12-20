@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarClock, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3,
-  RefreshCw, UserX, Video, X,
+  Copy, KeyRound, RefreshCw, UserX, Video, X,
 } from 'lucide-react';
 import {
   agendaApi, type AgendaAppointmentDto, type AgendaBindingDto, type AgendaBindingHealthDto,
-  type AgendaScheduleDto, type AgendaSlotDto, type AgendaStatusDto,
+  type AgendaOAuthResultDto, type AgendaScheduleDto, type AgendaSlotDto, type AgendaStatusDto,
   type AgendaWaitlistEntryDto,
 } from '../api/agenda';
 import { ApiError } from '../api/client';
@@ -185,6 +185,92 @@ export function AgendaWeekGrid(props: AgendaWeekGridProps) {
   );
 }
 
+export type MicrosoftTenantChoice = 'common' | 'organizations' | 'consumers' | 'custom';
+
+function isMicrosoftTenantChoice(value: string): value is MicrosoftTenantChoice {
+  return value === 'common' || value === 'organizations' || value === 'consumers' || value === 'custom';
+}
+
+/** Microsoft tenant picker (#461 remainder): named tenants or a validated custom GUID. */
+export function MicrosoftTenantPicker(props: {
+  choice: MicrosoftTenantChoice;
+  customGuid: string;
+  onChoice: (choice: MicrosoftTenantChoice) => void;
+  onCustomGuid: (guid: string) => void;
+}) {
+  const { tr } = useLocale();
+  return (
+    <>
+      <label>
+        {tr('مستأجر Microsoft (Tenant)', 'Microsoft tenant')}
+        <select
+          value={props.choice}
+          onChange={event => {
+            if (isMicrosoftTenantChoice(event.target.value)) props.onChoice(event.target.value);
+          }}
+        >
+          <option value="common">{tr('عام (حسابات عمل وشخصية)', 'Common (work + personal)')}</option>
+          <option value="organizations">{tr('منظمات فقط', 'Organizations only')}</option>
+          <option value="consumers">{tr('حسابات شخصية فقط', 'Consumers only')}</option>
+          <option value="custom">{tr('مستأجر محدد (GUID)', 'Specific tenant (GUID)')}</option>
+        </select>
+      </label>
+      {props.choice === 'custom' && (
+        <label>
+          {tr('معرّف المستأجر (GUID)', 'Tenant id (GUID)')}
+          <input
+            value={props.customGuid}
+            dir="ltr"
+            placeholder="123e4567-e89b-12d3-a456-426614174000"
+            onChange={event => props.onCustomGuid(event.target.value)}
+          />
+        </label>
+      )}
+    </>
+  );
+}
+
+/**
+ * Refresh token shown exactly once after OAuth acquisition (#461 remainder).
+ * The server never stores it; the owner copies it into the named env var.
+ */
+export function OAuthTokenOncePanel(props: { result: AgendaOAuthResultDto; onDismiss: () => void }) {
+  const { tr } = useLocale();
+  const { result } = props;
+  const assignment = `${result.refreshTokenEnv}=${result.refreshToken}`;
+  return (
+    <div className="wa-agenda-oauth-result" role="alert">
+      <p>
+        <KeyRound size={14} />{' '}
+        {tr('تم الحصول على رمز تجديد OAuth. يُعرض مرة واحدة فقط — انسخه الآن.',
+          'OAuth refresh token acquired. It is shown once only — copy it now.')}
+      </p>
+      <p>
+        {tr('ضعه في متغير البيئة التالي في إعدادات النشر (ملف .env بصلاحيات 0600)، ثم أعد تشغيل الخدمة. لا يُحفظ الرمز على الخادم أبدًا.',
+          'Set it in the env var below in your deployment config (.env with 0600 permissions), then restart the service. The token is never stored on the server.')}
+      </p>
+      <code dir="ltr" className="wa-agenda-oauth-token">{assignment}</code>
+      <p>
+        {result.health.state === 'ok'
+          ? tr('تم التحقق من صلاحية التفويض بنجاح.', 'The grant was verified healthy.')
+          : `${tr('التحقق من التفويض لم ينجح بعد', 'Grant verification did not pass yet')}: ${result.health.detail}`}
+      </p>
+      <span className="wa-agenda-form-actions">
+        <button
+          type="button"
+          className="wa-secondary-button"
+          onClick={() => { void navigator.clipboard?.writeText(assignment).catch(() => undefined); }}
+        >
+          <Copy size={14} /> {tr('نسخ', 'Copy')}
+        </button>
+        <button type="button" className="wa-primary-button" onClick={props.onDismiss}>
+          {tr('حفظته — إخفاء', 'Saved it — hide')}
+        </button>
+      </span>
+    </div>
+  );
+}
+
 export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => void; initialContactId?: string }) {
   const { tr } = useLocale();
   const [status, setStatus] = useState<AgendaStatusDto | null>(null);
@@ -202,8 +288,10 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
   const [bindingForm, setBindingForm] = useState({
     kind: 'google' as 'google' | 'microsoft', calendarId: '', tokenEnv: '', writeEnabled: true,
     meetingEnabled: false, refreshTokenEnv: '', clientIdEnv: '', clientSecretEnv: '',
+    tenantChoice: 'common' as MicrosoftTenantChoice, tenantGuid: '',
   });
   const [bindingHealth, setBindingHealth] = useState<AgendaBindingHealthDto[]>([]);
+  const [oauthResult, setOauthResult] = useState<AgendaOAuthResultDto | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
@@ -262,6 +350,63 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
     };
   }, [describeError, loadWeek]);
 
+  // OAuth callback (#461 remainder): the provider redirects back to /agenda
+  // with ?code&state (or ?error&state). Strip the params from the URL first
+  // so the code never lingers in history, then complete server-side.
+  useEffect(() => {
+    let active = true;
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const state = params.get('state');
+      const code = params.get('code');
+      const providerError = params.get('error');
+      if (state && (code || providerError)) {
+        window.history.replaceState(null, '', window.location.pathname);
+        void (async () => {
+          try {
+            const result = await agendaApi.oauthComplete({
+              state,
+              ...(code ? { code } : {}),
+              ...(providerError ? { error: providerError } : {}),
+            });
+            if (!active) return;
+            setOauthResult(result);
+            setBindingHealth((await agendaApi.calendarHealth()).health);
+          } catch {
+            if (active) {
+              setError(tr('فشل إكمال تفويض OAuth — حاول الاتصال مرة أخرى.',
+                'OAuth authorization could not be completed — try connecting again.'));
+            }
+          }
+        })();
+      }
+    }
+    return () => {
+      active = false;
+    };
+  }, [tr]);
+
+  const connectOAuth = async (providerId: string) => {
+    setError('');
+    try {
+      const redirectUri = `${window.location.origin}/agenda`;
+      const start = await agendaApi.oauthStart(providerId, redirectUri);
+      window.location.assign(start.authorizeUrl);
+    } catch (err) {
+      setError(describeError(err));
+    }
+  };
+
+  const recheckHealth = async () => {
+    setError('');
+    try {
+      setBindingHealth((await agendaApi.calendarHealth()).health);
+      setNotice(tr('تم إعادة فحص بيانات الاعتماد.', 'Credentials re-checked.'));
+    } catch (err) {
+      setError(describeError(err));
+    }
+  };
+
   const refresh = useCallback(async () => {
     if (!schedule || !weekStartKey) return;
     setError('');
@@ -317,6 +462,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
       {loading && <p className="wa-agent-hint">{tr('جارٍ تحميل الأجندة...', 'Loading agenda...')}</p>}
       {error && <p className="wa-inline-error" role="alert">{error}</p>}
       {notice && <output className="wa-agenda-notice">{notice}</output>}
+      {oauthResult && <OAuthTokenOncePanel result={oauthResult} onDismiss={() => setOauthResult(null)} />}
 
       {!loading && schedules.length === 0 && (
         <p className="wa-agent-hint">
@@ -436,6 +582,8 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                   {tr('متغير الرمز', 'token variable')} <code dir="ltr">{binding.tokenEnv}</code>
                   {binding.meetingEnabled && ` · ${tr('روابط اجتماع مفعّلة', 'meeting links on')}`}
                   {binding.refreshTokenEnv && ` · ${tr('تجديد OAuth مفعّل', 'OAuth refresh on')}`}
+                  {binding.kind === 'microsoft' && binding.microsoftTenant &&
+                    ` · ${tr('المستأجر', 'tenant')} ${binding.microsoftTenant}`}
                   {status && status.counts.syncPending > 0 &&
                     ` · ${status.counts.syncPending} ${tr('مزامنة معلّقة', 'sync writes pending')}`}
                   {(() => {
@@ -469,6 +617,10 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                     kind: bindingForm.kind, calendarId: bindingForm.calendarId,
                     tokenEnv: bindingForm.tokenEnv, writeEnabled: bindingForm.writeEnabled,
                     meetingEnabled: bindingForm.meetingEnabled, ...oauth,
+                    microsoftTenant: bindingForm.kind === 'microsoft'
+                      ? (bindingForm.tenantChoice === 'custom'
+                        ? bindingForm.tenantGuid.trim() : bindingForm.tenantChoice)
+                      : null,
                   }).then(() => refresh()).catch(err => setError(describeError(err)));
                 }}
               >
@@ -485,6 +637,14 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                   <input value={bindingForm.calendarId} dir="ltr"
                     onChange={event => setBindingForm({ ...bindingForm, calendarId: event.target.value })} />
                 </label>
+                {bindingForm.kind === 'microsoft' && (
+                  <MicrosoftTenantPicker
+                    choice={bindingForm.tenantChoice}
+                    customGuid={bindingForm.tenantGuid}
+                    onChoice={choice => setBindingForm({ ...bindingForm, tenantChoice: choice })}
+                    onCustomGuid={guid => setBindingForm({ ...bindingForm, tenantGuid: guid })}
+                  />
+                )}
                 <label>
                   {tr('اسم متغير البيئة للرمز', 'Token env-var name')}
                   <input value={bindingForm.tokenEnv} dir="ltr" placeholder="WA_CALENDAR_TOKEN"
@@ -525,6 +685,18 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                     </button>
                   )}
                 </span>
+                {binding?.refreshTokenEnv && (
+                  <span className="wa-agenda-form-actions">
+                    <button type="button" className="wa-secondary-button"
+                      onClick={() => void connectOAuth(schedule.providerId)}>
+                      <KeyRound size={14} />{' '}
+                      {tr('الاتصال عبر OAuth للحصول على رمز التجديد', 'Connect via OAuth to get a refresh token')}
+                    </button>
+                    <button type="button" className="wa-secondary-button" onClick={() => void recheckHealth()}>
+                      <RefreshCw size={14} /> {tr('إعادة فحص بيانات الاعتماد', 'Re-check credentials')}
+                    </button>
+                  </span>
+                )}
               </form>
             </section>
           </div>

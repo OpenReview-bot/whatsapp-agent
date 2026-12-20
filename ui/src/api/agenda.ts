@@ -77,6 +77,7 @@ export interface AgendaBindingDto {
   refreshTokenEnv: string | null;
   clientIdEnv: string | null;
   clientSecretEnv: string | null;
+  microsoftTenant: string | null;
   updatedAtMs: number;
 }
 
@@ -87,7 +88,24 @@ export interface AgendaBindingHealthDto {
   state: 'ok' | 'missing' | 'revoked' | 'transient_error';
   expiresAtMs: number | null;
   refreshRotated: boolean;
+  tenant: string | null;
   detail: string;
+}
+
+export interface AgendaOAuthStartDto {
+  authorizeUrl: string;
+  expiresAtMs: number;
+  tenant: string | null;
+}
+
+export interface AgendaOAuthResultDto {
+  providerId: string;
+  kind: 'google' | 'microsoft';
+  tenant: string | null;
+  refreshTokenEnv: string;
+  /** Shown exactly once; the server never persists it. */
+  refreshToken: string;
+  health: AgendaBindingHealthDto;
 }
 
 export interface AgendaStatusDto {
@@ -165,6 +183,7 @@ export const agendaApi = {
     providerId: string; kind: 'google' | 'microsoft'; calendarId: string; tokenEnv: string;
     writeEnabled: boolean; meetingEnabled: boolean;
     refreshTokenEnv: string | null; clientIdEnv: string | null; clientSecretEnv: string | null;
+    microsoftTenant: string | null;
   }) =>
     agendaJson<{ saved: boolean }>('/api/agenda/calendar',
       (v): v is { saved: boolean } => isRecordOf(v) && v.saved === true,
@@ -172,4 +191,12 @@ export const agendaApi = {
   removeBinding: (providerId: string) =>
     agendaJson<{ removed: boolean }>(`/api/agenda/calendar?providerId=${encodeURIComponent(providerId)}`,
       (v): v is { removed: boolean } => isRecordOf(v) && v.removed === true, { method: 'DELETE' }),
+  oauthStart: (providerId: string, redirectUri: string) =>
+    agendaJson<AgendaOAuthStartDto>('/api/agenda/calendar/oauth/start',
+      (v): v is AgendaOAuthStartDto => isRecordOf(v) && typeof v.authorizeUrl === 'string',
+      post({ providerId, redirectUri })),
+  oauthComplete: (input: { state: string; code?: string; error?: string }) =>
+    agendaJson<AgendaOAuthResultDto>('/api/agenda/calendar/oauth/complete',
+      (v): v is AgendaOAuthResultDto => isRecordOf(v) && typeof v.refreshToken === 'string' && isRecordOf(v.health),
+      post(input)),
 };

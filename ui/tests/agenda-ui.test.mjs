@@ -9,7 +9,8 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const vite = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom' });
 after(() => vite.close());
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
-const { AgendaWeekGrid } = await vite.ssrLoadModule('/src/components/AgendaPage.tsx');
+const { AgendaWeekGrid, MicrosoftTenantPicker, OAuthTokenOncePanel } =
+  await vite.ssrLoadModule('/src/components/AgendaPage.tsx');
 const render = (language, props) => renderToStaticMarkup(
   React.createElement(LocaleProvider, { initial: language }, React.createElement(AgendaWeekGrid, props)));
 
@@ -72,4 +73,47 @@ await test('#461 agenda grid renders in Arabic with outcome actions for past con
   assert.match(html, /حضر/);
   assert.match(html, /لم يحضر/);
   assert.match(html, /إلغاء/);
+});
+
+const renderPicker = (language, choice) => renderToStaticMarkup(React.createElement(
+  LocaleProvider, { initial: language },
+  React.createElement(MicrosoftTenantPicker, {
+    choice, customGuid: '', onChoice: () => {}, onCustomGuid: () => {},
+  })));
+
+const renderPanel = (language, result) => renderToStaticMarkup(React.createElement(
+  LocaleProvider, { initial: language },
+  React.createElement(OAuthTokenOncePanel, { result, onDismiss: () => {} })));
+
+await test('#461 microsoft tenant picker offers named tenants and a custom GUID field', () => {
+  const named = renderPicker('en', 'organizations');
+  assert.match(named, /Microsoft tenant/);
+  assert.match(named, /value="common"/);
+  assert.match(named, /value="organizations" selected=""/);
+  assert.match(named, /value="consumers"/);
+  assert.doesNotMatch(named, /Tenant id \(GUID\)/);
+  const custom = renderPicker('ar', 'custom');
+  assert.match(custom, /مستأجر Microsoft/);
+  assert.match(custom, /معرّف المستأجر \(GUID\)/);
+  assert.match(custom, /123e4567-e89b-12d3-a456-426614174000/);
+});
+
+await test('#461 oauth token panel shows the refresh token once with env-var instructions', () => {
+  const result = {
+    providerId: 'p1', kind: 'microsoft', tenant: 'organizations',
+    refreshTokenEnv: 'WA_CAL_REFRESH', refreshToken: ['dummy', 'refresh', 'value'].join('-'),
+    health: {
+      providerId: 'p1', kind: 'microsoft', mode: 'oauth_refresh', state: 'ok',
+      expiresAtMs: null, refreshRotated: false, tenant: 'organizations', detail: 'ok',
+    },
+  };
+  const en = renderPanel('en', result);
+  assert.match(en, /wa-agenda-oauth-result/);
+  assert.match(en, /WA_CAL_REFRESH=dummy-refresh-value/);
+  assert.match(en, /shown once only/);
+  assert.match(en, /never stored on the server/);
+  assert.match(en, /verified healthy/);
+  const ar = renderPanel('ar', result);
+  assert.match(ar, /يُعرض مرة واحدة فقط/);
+  assert.match(ar, /لا يُحفظ الرمز على الخادم/);
 });

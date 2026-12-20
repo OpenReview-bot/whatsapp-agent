@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS wa_agent.agenda_calendar_bindings (
   refresh_token_env TEXT,
   client_id_env TEXT,
   client_secret_env TEXT,
+  microsoft_tenant TEXT,
   updated_at_ms BIGINT NOT NULL,
   PRIMARY KEY (brand_id, provider_id)
 );

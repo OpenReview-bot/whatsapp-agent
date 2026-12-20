@@ -12,6 +12,10 @@ import {
   type CalendarBinding, type CalendarBindingHealth, type CalendarFactory,
 } from './calendar-binding';
 import { CalendarListingCache } from './calendar-listing-cache';
+import {
+  OAuthAcquisition, OAuthAcquisitionError, validRedirectUri,
+  type AcquisitionResult, type AcquisitionStart, type OAuthAcquisitionDeps,
+} from './oauth-acquisition';
 import { isSyncStale } from './calendar-sync';
 import { agendaEventInput } from './calendar-write';
 import { AgendaReservations, type AgendaReservation } from './reservations';
@@ -42,6 +46,8 @@ export interface AgendaEvent {
 
 export interface OwnerAgendaDeps {
   calendarFactory?: CalendarFactory;
+  /** Injectable OAuth acquisition transport/env for tests; production defaults resolve env names at call time. */
+  oauth?: Pick<OAuthAcquisitionDeps, 'env' | 'fetchFn' | 'random'>;
   onAgendaEvent?: (event: AgendaEvent) => void;
   salesPipeline?: {
     getDeal: (brandId: string, chatId: string) => SalesDealState | null;
@@ -129,6 +135,7 @@ export class OwnerAgenda {
   private readonly waitlist: AgendaWaitlist;
   private readonly calendarFactory: CalendarFactory;
   private readonly listingCaches = new Map<string, CalendarListingCache>();
+  private acquisition: OAuthAcquisition | null = null;
 
   constructor(
     private readonly db: Database, private readonly brandId: string,
@@ -176,6 +183,41 @@ export class OwnerAgenda {
   removeCalendar(providerId: string): boolean {
     this.listingCaches.delete(providerId);
     return this.bindings.remove(this.brandId, providerId);
+  }
+
+  private oauthAcquisition(): OAuthAcquisition {
+    this.acquisition ??= new OAuthAcquisition({
+      env: this.deps.oauth?.env ?? process.env,
+      fetchFn: this.deps.oauth?.fetchFn ?? (async (url, init) => {
+        const response = await fetch(url, init);
+        return { ok: response.ok, status: response.status, json: () => response.json() as Promise<unknown> };
+      }),
+      random: this.deps.oauth?.random,
+      now: this.now,
+    });
+    return this.acquisition;
+  }
+
+  /**
+   * Begin owner-only OAuth acquisition for a bound provider (#461 remainder).
+   * Returns the provider authorize URL; the binding must carry a refresh
+   * trio and the redirect URI must pass validRedirectUri.
+   */
+  startOAuthAcquisition(providerId: string, redirectUri: unknown): AcquisitionStart {
+    const binding = this.bindings.get(this.brandId, providerId);
+    if (!binding) {
+      throw new OAuthAcquisitionError('missing_credentials', 'No calendar binding for provider');
+    }
+    const redirect = validRedirectUri(redirectUri);
+    if (!redirect) {
+      throw new OAuthAcquisitionError('invalid_code', 'OAuth redirect URI is not acceptable');
+    }
+    return this.oauthAcquisition().start(binding, redirect);
+  }
+
+  /** Complete acquisition from the provider callback; refresh token returned once, never persisted. */
+  completeOAuthAcquisition(input: { state: string; code?: string; error?: string }): Promise<AcquisitionResult> {
+    return this.oauthAcquisition().complete(input);
   }
 
   private readSchedule(serviceId: string, providerId: string): ScheduleInput | null {
@@ -549,6 +591,7 @@ export class OwnerAgenda {
         : {
           providerId: binding.providerId, kind: binding.kind, mode: 'static',
           state: 'transient_error', expiresAtMs: null, refreshRotated: false,
+          tenant: binding.microsoftTenant,
           detail: 'Calendar client exposes no health probe',
         });
     }
@@ -652,6 +695,46 @@ export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwne
   });
   app.get('/api/agenda/status', (c) => c.json(agenda.status()));
   app.get('/api/agenda/calendar/health', async (c) => c.json({ health: await agenda.bindingHealthAll() }));
+  // OAuth acquisition (#461 remainder): owner-only via the /api/agenda/*
+  // gate above. Responses carry no-store; the refresh token is returned
+  // exactly once by /complete and is never persisted or logged.
+  app.post('/api/agenda/calendar/oauth/start', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || !keys(body, ['providerId', 'redirectUri']) || !id(body.providerId) ||
+        typeof body.redirectUri !== 'string') {
+      return c.json({ error: 'Invalid OAuth acquisition request' }, 400);
+    }
+    try {
+      return c.json(agenda.startOAuthAcquisition(body.providerId, body.redirectUri));
+    } catch (err) {
+      if (err instanceof OAuthAcquisitionError && err.code === 'missing_credentials') {
+        return c.json({ error: 'oauth_not_configured' }, 409);
+      }
+      return c.json({ error: 'oauth_acquisition_refused' }, 400);
+    }
+  });
+  app.post('/api/agenda/calendar/oauth/complete', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || !keys(body, ['state', 'code', 'error']) || typeof body.state !== 'string' ||
+        (body.code !== undefined && typeof body.code !== 'string') ||
+        (body.error !== undefined && typeof body.error !== 'string')) {
+      return c.json({ error: 'oauth_acquisition_refused' }, 400);
+    }
+    try {
+      const result = await agenda.completeOAuthAcquisition({
+        state: body.state,
+        ...(body.code === undefined ? {} : { code: body.code }),
+        ...(body.error === undefined ? {} : { error: body.error }),
+      });
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof OAuthAcquisitionError &&
+          (err.code === 'exchange_failed' || err.code === 'no_refresh_token' || err.code === 'missing_credentials')) {
+        return c.json({ error: 'oauth_exchange_failed' }, 503);
+      }
+      return c.json({ error: 'oauth_acquisition_refused' }, 400);
+    }
+  });
   app.post('/api/agenda/slots', async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     if (!isRecord(body) || !keys(body, ['serviceId', 'providerId', 'fromMs', 'toMs']) ||

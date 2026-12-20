@@ -37,6 +37,8 @@ export interface CalendarBindingHealth {
   /** Access-token expiry when known; never the token itself. */
   expiresAtMs: number | null;
   refreshRotated: boolean;
+  /** Microsoft tenant the endpoints resolve under; null for Google. */
+  tenant: string | null;
   detail: string;
 }
 
@@ -49,15 +51,19 @@ export interface OAuthTokenDeps {
   refreshTokenEnv: string;
   clientIdEnv: string;
   clientSecretEnv: string;
+  /** Microsoft tenant segment (common/organizations/consumers/GUID); defaults to common. */
+  microsoftTenant?: string;
   env: Record<string, string | undefined>;
   fetchFn: FetchFn;
   now?: () => number;
 }
 
-const TOKEN_ENDPOINT: Record<'google' | 'microsoft', string> = {
-  google: 'https://oauth2.googleapis.com/token',
-  microsoft: 'https://login.microsoftonline.com/common/oauth2/v2.0/token',
-};
+const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
+
+/** Microsoft v2 token endpoint under a validated tenant segment. */
+export function microsoftTokenEndpoint(tenant: string): string {
+  return `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`;
+}
 
 /** Refresh this far before the provider-stated expiry. */
 const EXPIRY_SKEW_MS = 60_000;
@@ -73,6 +79,14 @@ export class OAuthTokenProvider {
   private refreshRotated = false;
 
   constructor(private readonly deps: OAuthTokenDeps) {}
+
+  private tenant(): string {
+    return this.deps.microsoftTenant ?? 'common';
+  }
+
+  private tokenEndpoint(): string {
+    return this.deps.kind === 'microsoft' ? microsoftTokenEndpoint(this.tenant()) : GOOGLE_TOKEN_ENDPOINT;
+  }
 
   private now(): number {
     return (this.deps.now ?? Date.now)();
@@ -114,7 +128,7 @@ export class OAuthTokenProvider {
     }
     let response: { ok: boolean; status: number; json(): Promise<unknown> };
     try {
-      response = await this.deps.fetchFn(TOKEN_ENDPOINT[this.deps.kind], {
+      response = await this.deps.fetchFn(this.tokenEndpoint(), {
         method: 'POST', redirect: 'error', signal,
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: form.toString(),
@@ -174,6 +188,7 @@ export class OAuthTokenProvider {
       state: this.lastState,
       expiresAtMs: this.cached?.expiresAtMs ?? null,
       refreshRotated: this.refreshRotated,
+      tenant: this.deps.kind === 'microsoft' ? this.tenant() : null,
       detail: this.lastDetail,
     };
   }
@@ -182,7 +197,7 @@ export class OAuthTokenProvider {
 /** Health for a static env-token binding: presence only, never the value. */
 export function staticTokenHealth(
   providerId: string, kind: 'google' | 'microsoft', tokenEnv: string,
-  env: Record<string, string | undefined>,
+  env: Record<string, string | undefined>, microsoftTenant?: string | null,
 ): CalendarBindingHealth {
   const present = Boolean((env[tokenEnv] ?? '').trim());
   return {
@@ -192,6 +207,7 @@ export function staticTokenHealth(
     state: present ? 'ok' : 'missing',
     expiresAtMs: null,
     refreshRotated: false,
+    tenant: kind === 'microsoft' ? (microsoftTenant ?? 'common') : null,
     detail: present ? 'Static token env var is set' : 'Static token env var is empty or unset',
   };
 }
