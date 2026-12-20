@@ -27,6 +27,10 @@ export interface ConsensusSummary {
   hasReasonedDissent: boolean;
   /** True when the win is thin or someone against it named a reason: worth the CEO's attention. */
   weakConsensus: boolean;
+  /** #296 AC2: the stated reason of the heaviest voter against the winner, or null. */
+  dissentBlocker: string | null;
+  /** True when the heaviest dissenter named a blocker: the win is named `consensus_reached_with_dissent`. */
+  hasBlockerDissent: boolean;
 }
 
 export interface ConsensusSummaryInput {
@@ -76,12 +80,33 @@ export function summarizeConsensus(input: ConsensusSummaryInput): ConsensusSumma
   const hasReasonedDissent = winner !== null && [...votes.values()].some((vote) =>
     vote.optionKey !== winner && Boolean(vote.reason?.trim()));
   const threshold = input.dissentThreshold ?? DEFAULT_DISSENT_THRESHOLD;
+  // AC2 names the win only when the highest-weight voter dissents with a blocker: the dissenter
+  // must outweigh every voter on the winning side, so an equal-weight objection stays a weak
+  // consensus (the #522/#535 contract) instead of a named dissent.
+  let dissentBlocker: string | null = null;
+  if (winner !== null) {
+    let heaviestWinnerSide = -1;
+    let heaviestDissenter = -1;
+    let dissenterReason: string | null = null;
+    for (const vote of votes.values()) {
+      const weight = weightOf(vote.voterChatId);
+      if (vote.optionKey === winner) {
+        if (weight > heaviestWinnerSide) heaviestWinnerSide = weight;
+      } else if (weight > heaviestDissenter) {
+        heaviestDissenter = weight;
+        dissenterReason = vote.reason?.trim() ? vote.reason.trim() : null;
+      }
+    }
+    if (heaviestDissenter > heaviestWinnerSide) dissentBlocker = dissenterReason;
+  }
   return {
     tally: Object.fromEntries(tally),
     totalPossibleWeight,
     winner,
     dissentRatio,
     hasReasonedDissent,
-    weakConsensus: winner !== null && (dissentRatio >= threshold || hasReasonedDissent)
+    weakConsensus: winner !== null && (dissentRatio >= threshold || hasReasonedDissent),
+    dissentBlocker,
+    hasBlockerDissent: dissentBlocker !== null
   };
 }

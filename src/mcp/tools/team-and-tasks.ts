@@ -6,7 +6,7 @@ import { MemoryConsolidator } from '../../domain/memory-consolidator';
 import { SmartRetrievalEngine } from '../../domain/smart-retrieval';
 import { TaskSwitchEngine, type TaskPriorityLevel } from '../../agent/task-switch-engine';
 import { ConversationInitiator, type InitiationPurpose } from '../../agent/conversation-initiator';
-import { TeamConsensusEngine } from '../../agent/team-coordinator/executive/team-consensus-engine';
+import { publicCastVoteResult, publicConsensusProposal, TeamConsensusEngine } from '../../agent/team-coordinator/executive/team-consensus-engine';
 import {
   type McpToolContext,
   type McpToolDefinition,
@@ -254,15 +254,16 @@ export const teamAndTaskMcpTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_team_consensus',
-    description: 'Manage team consensus proposals, cast weighted votes, recommend assignees, or detect circular deadlocks.',
+    description: 'Manage team consensus proposals (with optional deadline escalation and named dissent), cast weighted votes, read proposal status, sweep deadlines, recommend assignees, or detect circular deadlocks. Vote reasons and brief text are never returned.',
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['propose', 'vote', 'detect_deadlocks', 'recommend_assignee'] },
+        action: { type: 'string', enum: ['propose', 'vote', 'status', 'sweep_deadlines', 'detect_deadlocks', 'recommend_assignee'] },
         topic: { type: 'string' },
         options: { type: 'array', items: { type: 'object' } },
         eligibleVoters: { type: 'array', items: { type: 'string' } },
         quorumRatio: { type: 'number' },
+        deadlineAt: { type: 'number' },
         proposalId: { type: 'string' },
         voterChatId: { type: 'string' },
         optionKey: { type: 'string' },
@@ -277,20 +278,31 @@ export const teamAndTaskMcpTools: McpToolDefinition[] = [
       const taskEngine = new TaskSwitchEngine({ dbPath: resolveDbPath(ctx, 'taskClaims') });
       try {
         if (action === 'propose') {
-          return consensus.proposeDecision({
+          return publicConsensusProposal(consensus.proposeDecision({
             topic: requiredString(args.topic, 'topic'),
             options: toConsensusOptions(args.options),
             eligibleVoters: Array.isArray(args.eligibleVoters) ? args.eligibleVoters.filter((v): v is string => typeof v === 'string') : [],
             quorumRatio: optionalNumber(args.quorumRatio, 'quorumRatio'),
-          });
+            deadlineAt: optionalNumber(args.deadlineAt, 'deadlineAt'),
+          }));
         }
         if (action === 'vote') {
-          return consensus.castVote({
+          const result = consensus.castVote({
             proposalId: requiredString(args.proposalId, 'proposalId'),
             voterChatId: requiredString(args.voterChatId, 'voterChatId'),
             optionKey: requiredString(args.optionKey, 'optionKey'),
             reason: optionalString(args.reason, 'reason'),
           });
+          // #296: a recorded CEO notice stays pending for the autopilot flush; this outcome
+          // carries tallies and flags only, never vote reasons or brief text.
+          return publicCastVoteResult(result);
+        }
+        if (action === 'status') {
+          const proposal = consensus.getProposal(requiredString(args.proposalId, 'proposalId'));
+          return proposal ? publicConsensusProposal(proposal) : { found: false };
+        }
+        if (action === 'sweep_deadlines') {
+          return consensus.sweepDeadlines();
         }
         if (action === 'detect_deadlocks') {
           const threads = ctx.ceoSettings ? ctx.ceoSettings.listFollowUpThreads(500, 'active') : [];

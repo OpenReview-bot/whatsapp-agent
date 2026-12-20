@@ -263,6 +263,38 @@ export const EVENT_CATALOG = [
     ],
     sample: { chatId: '201001234567@s.whatsapp.net', stage: 'closing', severityScore: 1.1, reason: 'risk_cleared' },
   },
+  {
+    name: 'team.consensus_escalated', version: 1, sources: ['crm'],
+    description: 'A team consensus proposal ended without quorum and escalated to the CEO with a mediation brief. Metadata only: proposal id, vote counts and dissent ratio — never vote reasons or brief text.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'votesCast', type: 'number' },
+      { name: 'eligibleVoters', type: 'number' },
+      { name: 'dissentRatio', type: 'number' },
+      { name: 'cause', type: 'string', values: ['no_quorum', 'deadline'] },
+    ],
+    sample: { proposalId: 'prop-sample', votesCast: 4, eligibleVoters: 4, dissentRatio: 0.5, cause: 'no_quorum' },
+  },
+  {
+    name: 'team.consensus_dissent', version: 1, sources: ['crm'],
+    description: 'A team consensus proposal reached quorum while the heaviest dissenter named a blocker (consensus_reached_with_dissent). Metadata only: the blocker text stays in the CEO notice, never in the catalog payload.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'winningOption', type: 'string' },
+      { name: 'dissentRatio', type: 'number' },
+    ],
+    sample: { proposalId: 'prop-sample', winningOption: 'keep', dissentRatio: 0.33 },
+  },
+  {
+    name: 'team.consensus_deadline', version: 1, sources: ['crm'],
+    description: 'A team consensus proposal moved along its deadline ladder: reminded before the deadline, escalated at it, or parked safely after escalation. Metadata only.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'stage', type: 'string', required: true, values: ['reminded', 'escalated', 'parked'] },
+      { name: 'deadlineAt', type: 'number' },
+    ],
+    sample: { proposalId: 'prop-sample', stage: 'reminded', deadlineAt: 1700000000000 },
+  },
 ] as const satisfies readonly CatalogEntry[];
 
 export type CatalogEventName = (typeof EVENT_CATALOG)[number]['name'];
@@ -616,6 +648,62 @@ export function mapRadarAlertResolved(input: RadarAlertResolvedLike): CatalogEmi
       stage: input.stage,
       severityScore: input.severityScore,
       reason: input.reason,
+    },
+  };
+}
+
+export interface ConsensusEscalatedLike {
+  proposalId: string;
+  votesCast: number;
+  eligibleVoters: number;
+  dissentRatio: number;
+  cause: 'no_quorum' | 'deadline';
+}
+
+/** Consensus emissions carry tallies only; vote reasons and brief text never leave through the catalog. */
+export function mapConsensusEscalated(input: ConsensusEscalatedLike): CatalogEmission {
+  return {
+    event: 'team.consensus_escalated',
+    data: {
+      proposalId: input.proposalId,
+      votesCast: input.votesCast,
+      eligibleVoters: input.eligibleVoters,
+      dissentRatio: input.dissentRatio,
+      cause: input.cause,
+    },
+  };
+}
+
+export interface ConsensusDissentLike {
+  proposalId: string;
+  winningOption: string;
+  dissentRatio: number;
+}
+
+export function mapConsensusDissent(input: ConsensusDissentLike): CatalogEmission {
+  return {
+    event: 'team.consensus_dissent',
+    data: {
+      proposalId: input.proposalId,
+      winningOption: input.winningOption,
+      dissentRatio: input.dissentRatio,
+    },
+  };
+}
+
+export interface ConsensusDeadlineLike {
+  proposalId: string;
+  stage: 'reminded' | 'escalated' | 'parked';
+  deadlineAt: number;
+}
+
+export function mapConsensusDeadline(input: ConsensusDeadlineLike): CatalogEmission {
+  return {
+    event: 'team.consensus_deadline',
+    data: {
+      proposalId: input.proposalId,
+      stage: input.stage,
+      deadlineAt: input.deadlineAt,
     },
   };
 }
