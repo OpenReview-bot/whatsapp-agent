@@ -233,7 +233,7 @@ Agent autonomy modes, multi-model fallback thresholds, voice synthesizer profile
 
 ### Appointment Agenda & Booking (9 tools)
 
-Verified free-slot search, one-call booking (fresh calendar check, hold, confirm, idempotent calendar write-back), reschedule/cancel, consent-gated waitlist joins, appointment listing, and public booking page configuration over the owner agenda (#461). Booking tools fail closed with a calendar-unverified error when the bound external calendar cannot be verified. Public pages are off by default and serve visitors at /book/<slug> through the same verified path.
+Verified free-slot search, one-call booking (fresh calendar check, hold, confirm, idempotent calendar write-back), reschedule/cancel, consent-gated waitlist joins, appointment listing, and public booking page configuration over the owner agenda (#461). Booking tools fail closed with a calendar-unverified error when the bound external calendar cannot be verified. Public pages are off by default and serve visitors at /book/:slug through the same verified path.
 
 | Tool Name | Description | Key Parameters | Observed Modes |
 | :--- | :--- | :--- | :--- |
@@ -243,7 +243,7 @@ Verified free-slot search, one-call booking (fresh calendar check, hold, confirm
 | `whatsapp_cancel_appointment` | Cancel an appointment, delete its calendar event, and offer the freed slot to the waitlist. | **appointmentId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_join_waitlist` | Join a consenting known contact to the waitlist (urgency-first promotion, time-boxed offers). | **serviceId***, **providerId***, **contactId***, **earliestMs***, **latestMs***, urgency, **consent*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_appointments` | List appointments overlapping a range with calendar sync state. | **fromMs***, **toMs*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
-| `whatsapp_configure_public_booking_page` | Create/update a public booking page (slug at /book/<slug>) bound to a service/provider schedule; off until enabled. | **slug***, **serviceId***, **providerId***, **title***, description, **enabled*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_configure_public_booking_page` | Create/update a public booking page (slug at /book/:slug) bound to a service/provider schedule; off until enabled. | **slug***, **serviceId***, **providerId***, **title***, description, **enabled*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_public_booking_pages` | List public booking pages with slug, binding, title, enabled state, and path. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_remove_public_booking_page` | Remove a public booking page by slug; existing bookings keep their manage links. | **slug*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
