@@ -377,13 +377,15 @@ describe('chatwoot depth: attachment reply-back', () => {
   });
 
   test('unsupported attachment kind sends the text, posts a private note to Chatwoot, and records the gap', async () => {
+    // #504 final: file attachments deliver as documents now; location
+    // remains the unsupported kind (#621 owns location sends).
     const { bridge, fake, sentTexts, store } = makeBridge();
     const body = JSON.stringify({
       event: 'message_created', id: 6002, content: 'see attached report', message_type: 'outgoing', private: false,
       sender: { id: 42, type: 'user' }, conversation: { id: 100, inbox_id: 2 }, account: { id: 1 },
       attachments: [{
-        id: 2, file_type: 'file', file_size: 1234,
-        data_url: 'https://chatwoot.example.com/rails/active_storage/blobs/def/report.pdf',
+        id: 2, file_type: 'location', file_size: 1234,
+        data_url: 'https://chatwoot.example.com/rails/active_storage/blobs/def/pin',
       }],
     });
     const result = await bridge.handleWebhook(body, headers(body), T0);

@@ -557,10 +557,21 @@ describe('baileys drop archiving', () => {
     expect(ok.message?.text).toBe('hello from archive');
     expect(ok.dropReason).toBeUndefined();
 
-    const dropped = await client.replayArchivedMessage(JSON.stringify({
+    // #504 final: stickers parse into sticker messages now; a genuinely
+    // unknown message shape still drops as unsupported.
+    const sticker = await client.replayArchivedMessage(JSON.stringify({
       key: { id: 'MSG2', remoteJid: '201112223333@s.whatsapp.net', fromMe: false },
       messageTimestamp: 1785000000,
       message: { stickerMessage: { mimetype: 'image/webp' } },
+    }));
+    expect(sticker.message?.type).toBe('sticker');
+    expect(sticker.message?.mediaKind).toBe('sticker');
+    expect(sticker.dropReason).toBeUndefined();
+
+    const dropped = await client.replayArchivedMessage(JSON.stringify({
+      key: { id: 'MSG2B', remoteJid: '201112223333@s.whatsapp.net', fromMe: false },
+      messageTimestamp: 1785000000,
+      message: { unknownFutureMessage: { mimetype: 'image/webp' } },
     }));
     expect(dropped.message).toBeUndefined();
     expect(dropped.dropReason).toBe('unsupported_message_type');

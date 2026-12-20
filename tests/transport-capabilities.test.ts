@@ -86,14 +86,35 @@ describe('WA-024 transport capability contract', () => {
     const transport = webhookClient((event) => { events.push(event); });
     const payload = envelope({
       messages: [{
-        id: 'wamid.HBgSSTICKER1', from: recipient, type: 'sticker',
-        sticker: { id: '1234567890', mime_type: 'image/webp' }, timestamp: '1785000000'
+        id: 'wamid.HBgSLOCATION1', from: recipient, type: 'location',
+        location: { latitude: 30.0444, longitude: 31.2357 }, timestamp: '1785000000'
       }]
     });
     expect((await transport.handleWebhookPost(signedWebhook(payload))).status).toBe(200);
     expect(events).toEqual([{
-      kind: 'unsupported_content', chatId, nativeMessageId: 'wamid.HBgSSTICKER1', messageType: 'sticker'
+      kind: 'unsupported_content', chatId, nativeMessageId: 'wamid.HBgSLOCATION1', messageType: 'location'
     }]);
+  });
+
+  test('#504 final: meta stickers are inbound media and reactions are reaction events', async () => {
+    const events: MetaCloudWebhookEvent[] = [];
+    const transport = webhookClient((event) => { events.push(event); });
+    const payload = envelope({
+      messages: [
+        {
+          id: 'wamid.HBgSSTICKER1', from: recipient, type: 'sticker',
+          sticker: { id: '1234567890', mime_type: 'image/webp' }, timestamp: '1785000000'
+        },
+        {
+          id: 'wamid.HBgSREACT1', from: recipient, type: 'reaction',
+          reaction: { message_id: 'wamid.HBgSTARGET1', emoji: '❤️' }, timestamp: '1785000001'
+        },
+      ]
+    });
+    expect((await transport.handleWebhookPost(signedWebhook(payload))).status).toBe(200);
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({ kind: 'inbound_media', media: { kind: 'sticker', mediaId: '1234567890' } });
+    expect(events[1]).toMatchObject({ kind: 'inbound_reaction', targetMessageId: 'wamid.HBgSTARGET1', emoji: '❤️' });
   });
 
   test('structurally invalid meta messages are still dropped without an unsupported event', async () => {
