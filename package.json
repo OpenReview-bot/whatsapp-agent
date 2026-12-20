@@ -9,6 +9,7 @@
     "dev": "bun --watch src/index.ts",
     "mcp": "bun run src/mcp/cli.ts",
     "cli": "bun run src/cli.ts",
+    "drills": "bun run src/cli.ts drills",
     "test": "bun test --timeout=20000 --parallel",
     "test:parallel": "bun run scripts/test-parallel.ts",
     "test:all": "bun run scripts/test-parallel.ts --all",
