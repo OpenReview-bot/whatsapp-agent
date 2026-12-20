@@ -16,6 +16,14 @@ const DEFAULT_RATE = { input: 200_000, output: 800_000 };
 export type BillingType = 'api' | 'subscription' | 'local';
 export type AccountingStatus = 'recorded' | 'pending' | 'failed';
 export type UnpricedUsagePolicy = 'warn' | 'block';
+/**
+ * #459: whether the entry's token counts are the provider's own numbers.
+ * `reported` = both counts came from the provider (a reported 0 is a real
+ * zero); `partial` = only one count was reported; `unknown` = neither was.
+ * Unreported counts are null, never 0, so an unknown can never be read as
+ * a free turn.
+ */
+export type TokenUsageStatus = 'reported' | 'partial' | 'unknown';
 
 export interface AiUsageRecord {
   id: string;
@@ -23,8 +31,11 @@ export interface AiUsageRecord {
   provider: string;
   model: string;
   billingType: BillingType;
-  promptTokens: number;
-  completionTokens: number;
+  /** Provider-reported prompt tokens; null when the provider did not report them. */
+  promptTokens: number | null;
+  /** Provider-reported completion tokens; null when the provider did not report them. */
+  completionTokens: number | null;
+  tokenUsage: TokenUsageStatus;
   costMicroUsd: number;
   accountingStatus: AccountingStatus;
   accountingAttempts: number;
@@ -39,12 +50,56 @@ export interface AiUsageRecord {
 
 export interface AiUsageSummary {
   totalRequests: number;
+  /** Sum of reported prompt tokens only; unreported counts never enter the total. */
   totalPromptTokens: number;
+  /** Sum of reported completion tokens only; unreported counts never enter the total. */
   totalCompletionTokens: number;
+  /** Entries whose provider reported neither count; their cost is unknown, not zero. */
+  unknownUsageRequests: number;
+  /** Entries whose provider reported only one count; their cost is unknown, not zero. */
+  partialUsageRequests: number;
   totalMicroUsd: number;
   totalUsd: string;
-  byModel: Record<string, { requests: number; microUsd: number }>;
+  byModel: Record<string, { requests: number; microUsd: number; unknownUsageRequests: number }>;
   byBillingType: Record<BillingType, { requests: number; microUsd: number }>;
+}
+
+/** Provider usage as the LlmProvider seam reports it (#258): either count may be absent. */
+export interface ProviderTokenUsage {
+  promptTokens?: number;
+  candidatesTokens?: number;
+}
+
+export interface AggregatedTokenUsage {
+  /** Summed prompt tokens, or null unless every model call reported them. */
+  promptTokens: number | null;
+  /** Summed completion tokens, or null unless every model call reported them. */
+  completionTokens: number | null;
+  modelCalls: number;
+}
+
+function reportedCount(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
+}
+
+/**
+ * #459: folds one turn's per-call provider usage into the counts its ledger
+ * entry carries. A field is summed only when every model call reported it;
+ * a single silent call makes the field null rather than understating the
+ * turn, and invalid provider numbers count as unreported.
+ */
+export function aggregateTokenUsage(
+  usages: ReadonlyArray<ProviderTokenUsage | undefined>,
+): AggregatedTokenUsage {
+  let promptTokens: number | null = usages.length > 0 ? 0 : null;
+  let completionTokens: number | null = usages.length > 0 ? 0 : null;
+  for (const usage of usages) {
+    const prompt = reportedCount(usage?.promptTokens);
+    const completion = reportedCount(usage?.candidatesTokens);
+    promptTokens = promptTokens === null || prompt === null ? null : promptTokens + prompt;
+    completionTokens = completionTokens === null || completion === null ? null : completionTokens + completion;
+  }
+  return { promptTokens, completionTokens, modelCalls: usages.length };
 }
 
 export interface BudgetAdmissionResult {
@@ -83,8 +138,9 @@ export class AiUsageLedger {
       accountId: string;
       provider: string;
       model: string;
-      promptTokens: number;
-      completionTokens: number;
+      /** Provider-reported counts; null (or an invalid number) records an honest unknown. */
+      promptTokens: number | null;
+      completionTokens: number | null;
       billingType?: BillingType;
       accountingStatus?: AccountingStatus;
       executionDeliveryId?: string;
@@ -98,11 +154,20 @@ export class AiUsageLedger {
       if (existing) return existing;
     }
 
-    const promptTokens = Math.max(0, Math.round(input.promptTokens));
-    const completionTokens = Math.max(0, Math.round(input.completionTokens));
+    const promptTokens = reportedCount(input.promptTokens);
+    const completionTokens = reportedCount(input.completionTokens);
+    const tokenUsage: TokenUsageStatus =
+      promptTokens !== null && completionTokens !== null
+        ? 'reported'
+        : promptTokens === null && completionTokens === null
+          ? 'unknown'
+          : 'partial';
     const billingType: BillingType = input.billingType ?? 'api';
+    // Cost is priced only from fully reported counts; a partial or unknown
+    // entry keeps cost 0 beside its tokenUsage marker instead of inventing
+    // a price for tokens nobody counted.
     const costMicroUsd =
-      billingType === 'local'
+      billingType === 'local' || promptTokens === null || completionTokens === null
         ? 0
         : this.calculateMicroUsd(input.model, promptTokens, completionTokens);
     const rec: AiUsageRecord = {
@@ -113,6 +178,7 @@ export class AiUsageLedger {
       billingType,
       promptTokens,
       completionTokens,
+      tokenUsage,
       costMicroUsd,
       accountingStatus: input.accountingStatus ?? 'recorded',
       accountingAttempts: 1,
@@ -198,8 +264,10 @@ export class AiUsageLedger {
 
     let totalPromptTokens = 0;
     let totalCompletionTokens = 0;
+    let unknownUsageRequests = 0;
+    let partialUsageRequests = 0;
     let totalMicroUsd = 0;
-    const byModel: Record<string, { requests: number; microUsd: number }> = {};
+    const byModel: Record<string, { requests: number; microUsd: number; unknownUsageRequests: number }> = {};
     const byBillingType: Record<BillingType, { requests: number; microUsd: number }> = {
       api: { requests: 0, microUsd: 0 },
       subscription: { requests: 0, microUsd: 0 },
@@ -207,12 +275,15 @@ export class AiUsageLedger {
     };
 
     for (const r of filtered) {
-      totalPromptTokens += r.promptTokens;
-      totalCompletionTokens += r.completionTokens;
+      if (r.promptTokens !== null) totalPromptTokens += r.promptTokens;
+      if (r.completionTokens !== null) totalCompletionTokens += r.completionTokens;
+      if (r.tokenUsage === 'unknown') unknownUsageRequests += 1;
+      if (r.tokenUsage === 'partial') partialUsageRequests += 1;
       totalMicroUsd += r.costMicroUsd;
-      const bucket = byModel[r.model] ?? { requests: 0, microUsd: 0 };
+      const bucket = byModel[r.model] ?? { requests: 0, microUsd: 0, unknownUsageRequests: 0 };
       bucket.requests += 1;
       bucket.microUsd += r.costMicroUsd;
+      if (r.tokenUsage !== 'reported') bucket.unknownUsageRequests += 1;
       byModel[r.model] = bucket;
 
       byBillingType[r.billingType].requests += 1;
@@ -223,6 +294,8 @@ export class AiUsageLedger {
       totalRequests: filtered.length,
       totalPromptTokens,
       totalCompletionTokens,
+      unknownUsageRequests,
+      partialUsageRequests,
       totalMicroUsd,
       totalUsd: (totalMicroUsd / 1_000_000).toFixed(6),
       byModel,

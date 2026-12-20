@@ -8,7 +8,7 @@ import { detectPromptInjection } from '../domain/prompt-injection-guard';
 import { sanitizeInventedHostLinks } from '../security/invented-host-links';
 import type { AutonomousRunBrake } from '../agent/run-brake';
 import type { BudgetPolicyStore } from './budget-policy-store';
-import type { AiUsageLedger } from './usage-ledger';
+import { aggregateTokenUsage, type AggregatedTokenUsage, type AiUsageLedger, type ProviderTokenUsage } from './usage-ledger';
 import { planReplyBubbles } from '../domain/reply-pacing';
 import type { MemoryStore } from '../domain/memory-store';
 import type { AgentDecision, AgentDraft, AgentMode, AutonomyAction, ChatMessage, ModeratorPersona, PolicyConfig } from '../domain/types';
@@ -1095,6 +1095,27 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       budgetReservationId = reservation.reservationId;
     }
 
+    // #459: provider usage accumulated over this turn's model calls. The
+    // turn's ledger entry carries these real counts (null = the provider
+    // did not report them); the entry is written once per turn, deduped by
+    // its delivery id, on every exit path that spent model calls.
+    const turnUsages: Array<ProviderTokenUsage | undefined> = [];
+    let turnUsage: AggregatedTokenUsage = aggregateTokenUsage(turnUsages);
+    let turnActiveModel = orchestration.selectedModel;
+    const recordTurnUsage = () => {
+      if (!turnPrompt || options.dryRun) return;
+      this.usageLedger?.record({
+        accountId: this.brandId ?? 'default',
+        provider: this.provider.id,
+        model: turnActiveModel,
+        promptTokens: turnUsage.promptTokens,
+        completionTokens: turnUsage.completionTokens,
+        executionDeliveryId: `turn:${message.id}`,
+        promptHash: turnPrompt.stamp.hash,
+        promptVersionIds: turnPrompt.stamp.layers.map((layer) => layer.versionId),
+      }, this.now());
+    };
+
     try {
       const preferredModel = orchestration.selectedModel;
       const fallbackModels = orchestration.fallbackChain;
@@ -1171,6 +1192,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
           customerChatId: message.chatId,
           acceptFinalText: isModeratorDecision
         });
+        turnUsage = loopResult.usage;
+        turnActiveModel = loopResult.activeModel;
 
         const routingTrace = `[Jev: ${routing.tier} -> ${loopResult.activeModel} (${Math.round(routing.confidence * 100)}%, ${routing.routerLatencyMs}ms)]`;
 
@@ -1198,6 +1221,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
             }
           };
           if (!options.dryRun) this.memoryStore.saveDraft(draftCreated);
+          recordTurnUsage();
           return {
             decision: {
               action: 'draft',
@@ -1215,6 +1239,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         }
 
         if (loopResult.status === 'blocked_human') {
+          recordTurnUsage();
           return {
             decision: {
               action: 'human',
@@ -1250,20 +1275,27 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
           }
         }
       } else {
-        const generate = (text: string) => executeWithModelFallback(
-          fallbackModels,
-          (model) => this.provider.generate(
-            [userTextMessage(text)],
-            {
-              model,
-              temperature: this.persona.temperature,
-              systemInstruction,
-              responseMimeType: 'application/json',
-              ...(thinking ? { thinking } : {})
-            }
-          ),
-          { preferredModel, provider: this.provider.id, lane: 'interactive' }
-        );
+        const generate = async (text: string) => {
+          const res = await executeWithModelFallback(
+            fallbackModels,
+            (model) => this.provider.generate(
+              [userTextMessage(text)],
+              {
+                model,
+                temperature: this.persona.temperature,
+                systemInstruction,
+                responseMimeType: 'application/json',
+                ...(thinking ? { thinking } : {})
+              }
+            ),
+            { preferredModel, provider: this.provider.id, lane: 'interactive' }
+          );
+          // #459: every successful call's provider usage joins the turn total.
+          turnUsages.push(res.result.usage);
+          turnUsage = aggregateTokenUsage(turnUsages);
+          turnActiveModel = res.activeModel;
+          return res;
+        };
         let parsed = parseModeratorDecision((await generate(prompt)).result.text);
 
         // Temporal answer audit gate with at most 1 bounded remediation retry on block
@@ -1662,23 +1694,11 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     }
 
     // #459: the decision carries the pinned prompt stamp, and the turn's usage-ledger
-    // entry records the composed hash + version ids that produced it. Token counts
-    // stay 0: the tool loop does not surface provider usage, and an estimate would
-    // be a fabricated cost.
+    // entry records the composed hash + version ids that produced it beside the
+    // provider's real token counts (null where the provider reported none).
     if (turnPrompt) {
       parsedDecision.promptStamp = turnPrompt.stamp;
-      if (!options.dryRun) {
-        this.usageLedger?.record({
-          accountId: this.brandId ?? 'default',
-          provider: 'gemini',
-          model: orchestration.selectedModel,
-          promptTokens: 0,
-          completionTokens: 0,
-          executionDeliveryId: `turn:${message.id}`,
-          promptHash: turnPrompt.stamp.hash,
-          promptVersionIds: turnPrompt.stamp.layers.map((layer) => layer.versionId),
-        }, this.now());
-      }
+      recordTurnUsage();
     }
 
     // #330: the wait text delivery will apply to this reply, as sent (after disclosure is added).
