@@ -77,14 +77,14 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isFromMe: boolean;
-  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call' | 'location' | 'contact';
+  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'sticker' | 'other' | 'call' | 'location' | 'contact';
   mediaUrl?: string;
   mediaBuffer?: Buffer | Uint8Array;
   /** #504: inbound media descriptor captured with the bytes (bridge staging). */
   mediaMimeType?: string;
   mediaFileName?: string;
   /** #584: media metadata only — bytes never ride the message record. */
-  mediaKind?: 'voice' | 'audio' | 'image' | 'document';
+  mediaKind?: 'voice' | 'audio' | 'image' | 'document' | 'video' | 'sticker';
   mediaMimetype?: string;
   mediaSizeBytes?: number;
   /** Voice-note duration in seconds (parsed outbound, declared inbound). */
