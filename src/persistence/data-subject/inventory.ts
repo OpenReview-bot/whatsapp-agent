@@ -277,6 +277,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   identity_contacts: { kind: 'contact', columns: cols('id'), keepWhenOptedOut: ['id'] },
   identity_aliases: { kind: 'contact', columns: cols('jid', 'contact_id'), keepWhenOptedOut: ['contact_id'] },
   identity_direct_evidence: { kind: 'contact', columns: cols('jid') },
+  identity_consent_aliases: { kind: 'contact', columns: cols('jid') },
+  identity_consent_audit: { kind: 'contact', columns: cols('jid') },
   identity_merges: {
     kind: 'contact',
     columns: cols('primary_jid', 'related_jid', 'primary_contact_id', 'related_contact_id'),

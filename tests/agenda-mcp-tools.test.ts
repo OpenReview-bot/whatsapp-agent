@@ -75,12 +75,14 @@ test('agenda MCP surface exposes booking tools with read/write split', () => {
     'whatsapp_find_free_slots',
     'whatsapp_get_agenda_message_settings',
     'whatsapp_join_waitlist',
+    'whatsapp_list_agenda_consent_aliases',
     'whatsapp_list_appointments',
     'whatsapp_list_public_booking_pages',
     'whatsapp_list_public_waitlist',
     'whatsapp_remove_public_booking_page',
     'whatsapp_remove_public_waitlist_entry',
     'whatsapp_reschedule_appointment',
+    'whatsapp_revoke_agenda_consent_alias',
     'whatsapp_set_agenda_message_settings',
     'whatsapp_set_public_waitlist_urgency',
   ]);
@@ -94,6 +96,8 @@ test('agenda MCP surface exposes booking tools with read/write split', () => {
   expect(agendaTools.find(t => t.name === 'whatsapp_configure_public_booking_page')?.readOnly).toBeFalsy();
   expect(agendaTools.find(t => t.name === 'whatsapp_list_appointments')?.readOnly).toBe(true);
   expect(agendaTools.find(t => t.name === 'whatsapp_book_appointment')?.readOnly).toBeFalsy();
+  expect(agendaTools.find(t => t.name === 'whatsapp_list_agenda_consent_aliases')?.readOnly).toBe(true);
+  expect(agendaTools.find(t => t.name === 'whatsapp_revoke_agenda_consent_alias')?.readOnly).toBeFalsy();
 });
 
 test('find_free_slots and book_appointment run check+hold+confirm in one call', async () => {
@@ -240,6 +244,40 @@ test('agenda message settings round-trip through MCP with registry validation', 
     expect(invalid.isError).toBe(true);
     const after = await call(client, 'whatsapp_get_agenda_message_settings');
     expect(recordField(after.json, 'settings')).toMatchObject({ reminderLeadMinutes: 120 });
+  } finally {
+    await client.close();
+  }
+});
+
+test('consent aliases list and revoke through MCP (#461)', async () => {
+  const db = new Database(':memory:');
+  const aliases = new Map<string, { jid: string; state: 'active' | 'revoked'; consentedAtMs: number; revokedAtMs: number | null }>();
+  aliases.set(KNOWN, { jid: KNOWN, state: 'active', consentedAtMs: NOW, revokedAtMs: null });
+  const agenda = new OwnerAgenda(db, 'owner-brand', id => id === KNOWN, () => NOW, {
+    consentAliases: {
+      bind: () => undefined,
+      list: () => [...aliases.values()],
+      revoke: jid => {
+        const row = aliases.get(jid);
+        if (!row || row.state !== 'active') return false;
+        aliases.set(jid, { ...row, state: 'revoked', revokedAtMs: NOW });
+        return true;
+      },
+    },
+  });
+  agenda.configure(AGENDA_SCHEDULE);
+  const client = await connect(agenda);
+  try {
+    const listed = await call(client, 'whatsapp_list_agenda_consent_aliases');
+    expect(listed.isError).toBe(false);
+    expect(listed.json?.aliases).toEqual([{ jid: KNOWN, state: 'active', consentedAtMs: NOW, revokedAtMs: null }]);
+    const bad = await call(client, 'whatsapp_revoke_agenda_consent_alias', { jid: 'not-a-jid' });
+    expect(bad.isError).toBe(true);
+    const revoked = await call(client, 'whatsapp_revoke_agenda_consent_alias', { jid: KNOWN });
+    expect(revoked.isError).toBe(false);
+    expect(revoked.json?.revoked).toBe(true);
+    const after = await call(client, 'whatsapp_list_agenda_consent_aliases');
+    expect(after.json?.aliases).toEqual([{ jid: KNOWN, state: 'revoked', consentedAtMs: NOW, revokedAtMs: NOW }]);
   } finally {
     await client.close();
   }

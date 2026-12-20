@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const vite = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom' });
 after(() => vite.close());
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
-const { AgendaWeekGrid, AgendaMessageSettingsPanel, AgendaDeliveryBadge } = await vite.ssrLoadModule('/src/components/AgendaPage.tsx');
+const { AgendaWeekGrid, AgendaMessageSettingsPanel, AgendaDeliveryBadge, AgendaConsentAliasesPanel } = await vite.ssrLoadModule('/src/components/AgendaPage.tsx');
 const { PublicBookingSlotsView, PublicBookingConfirmationView, PublicBookingManageView, PublicWaitlistStatusView } =
   await vite.ssrLoadModule('/src/components/PublicBookingPage.tsx');
 const { parsePublicRoute } = await vite.ssrLoadModule('/src/marketing/routing.ts');
@@ -187,4 +187,24 @@ await test('#461 message settings panel renders templates and held delivery reas
     React.createElement(LocaleProvider, { initial: 'ar' },
       React.createElement(AgendaDeliveryBadge, { state: 'sent', route: 'template', holdReason: null })));
   assert.match(sent, /أُرسل بقالب معتمد/);
+});
+
+await test('#461 consent aliases panel renders active/revoked identities in ar/en', () => {
+  const aliases = [
+    { jid: '201012345678@s.whatsapp.net', state: 'active', consentedAtMs: SLOT, revokedAtMs: null },
+    { jid: '201099988877@s.whatsapp.net', state: 'revoked', consentedAtMs: SLOT, revokedAtMs: SLOT },
+  ];
+  const renderPanel = (language) => renderToStaticMarkup(
+    React.createElement(LocaleProvider, { initial: language },
+      React.createElement(AgendaConsentAliasesPanel, { aliases, onRevoke: () => undefined })));
+  const en = renderPanel('en');
+  assert.match(en, /Visitor consent identities/);
+  assert.match(en, /201012345678/);
+  assert.match(en, /Active/);
+  assert.match(en, /Revoked/);
+  assert.match(en, /Revoke/);
+  const ar = renderPanel('ar');
+  assert.match(ar, /هويات الزوار بموافقتهم/);
+  assert.match(ar, /مفعّلة/);
+  assert.match(ar, /ملغاة/);
 });

@@ -440,6 +440,14 @@ export class AgendaMessageStore {
     `, [nowMs, this.brandId, appointmentId, exceptId ?? '']);
   }
 
+  /** Consent revoked (#461): nothing pending may send to that chat. */
+  supersedeForChat(chatId: string, nowMs: number): void {
+    this.db.run(`
+      UPDATE agenda_outbound SET state='superseded', updated_at_ms=?
+      WHERE brand_id=? AND chat_id=? AND state IN ('pending','held')
+    `, [nowMs, this.brandId, chatId]);
+  }
+
   supersedeForEntry(entryId: string, nowMs: number): void {
     this.db.run(`
       UPDATE agenda_outbound SET state='superseded', updated_at_ms=?

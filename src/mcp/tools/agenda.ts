@@ -327,6 +327,37 @@ export const agendaTools: McpToolDefinition[] = [
     },
   },
   {
+    name: 'whatsapp_list_agenda_consent_aliases',
+    description: 'List consent-based identity aliases (#461): public visitors whose explicit booking/waitlist form consent bound their phone as a WhatsApp delivery identity, so offers and reminders reach people who never messaged the business. Each alias shows its chat id, state (active or revoked), consent moment, and revoke moment. An alias is a delivery binding only, never identity proof; it upgrades in place when the phone messages the business.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      return { aliases: agenda.consentAliases() };
+    },
+  },
+  {
+    name: 'whatsapp_revoke_agenda_consent_alias',
+    description: 'Revoke one consent-based identity alias (#461) by its WhatsApp chat id (digits@s.whatsapp.net). The alias stops binding immediately and every pending agenda offer/reminder to that chat is superseded, so nothing sends on stale consent. A later fresh form consent can rebind; replayed pre-revoke consent cannot.',
+    annotations: { destructiveHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        jid: { type: 'string', description: 'WhatsApp chat id of the alias, e.g. 201012345678@s.whatsapp.net' },
+      },
+      required: ['jid'],
+    },
+    handler: async (args, ctx) => {
+      const agenda = requireService(ctx.ownerAgenda, 'Owner agenda');
+      const jid = requiredString(args.jid, 'jid');
+      if (!/^[0-9]{5,20}@s\.whatsapp\.net$/.test(jid)) {
+        throw new Error('jid must be a direct phone chat id (digits@s.whatsapp.net)');
+      }
+      return { revoked: agenda.revokeConsentAlias(jid) };
+    },
+  },
+  {
     name: 'whatsapp_list_appointments',
     description: 'List appointments (held, confirmed, attended, no_show) overlapping a time range, with calendar sync state and Meet/Teams meeting link state (meetingUrl when meetingState is created). Times are epoch milliseconds.',
     readOnly: true,

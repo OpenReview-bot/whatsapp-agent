@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import {
   agendaApi, type AgendaAppointmentDto, type AgendaBindingDto, type AgendaBindingHealthDto,
-  type AgendaMessageSettingsDto, type AgendaPublicBookingDto, type AgendaPublicPageDto,
+  type AgendaConsentAliasDto, type AgendaMessageSettingsDto, type AgendaPublicBookingDto, type AgendaPublicPageDto,
   type AgendaPublicWaitlistDto, type AgendaScheduleDto, type AgendaSlotDto, type AgendaStatusDto,
   type AgendaTemplateDto, type AgendaWaitlistEntryDto,
 } from '../api/agenda';
@@ -302,6 +302,45 @@ function TemplateFields(props: {
 }
 
 /**
+ * Consent aliases (#461): public visitors whose form consent bound their
+ * phone as a delivery identity. Revoking stops binding at once and
+ * supersedes pending offers/reminders to that number.
+ */
+export function AgendaConsentAliasesPanel(props: {
+  aliases: AgendaConsentAliasDto[];
+  onRevoke: (jid: string) => void;
+}) {
+  const { tr } = useLocale();
+  return (
+    <section className="wa-agenda-panel" aria-label={tr('هويات الموافقة', 'Consent identities')}>
+      <h3>{tr('هويات الزوار بموافقتهم', 'Visitor consent identities')}</h3>
+      <p className="wa-agent-hint">
+        {tr('زوار الصفحة العامة الذين وافقوا صراحةً على استلام رسائل واتساب؛ تُربط أرقامهم كهوية تسليم حتى لو لم يراسلوك من قبل. الإلغاء يوقف التسليم فورًا ويُلغي الرسائل المعلّقة.',
+          'Public visitors who explicitly consented to WhatsApp messages; their numbers bind as delivery identities even if they never messaged you. Revoking stops delivery at once and cancels pending messages.')}
+      </p>
+      {props.aliases.length === 0 && (
+        <p className="wa-agent-hint">{tr('لا توجد هويات موافقة بعد.', 'No consent identities yet.')}</p>
+      )}
+      {props.aliases.map(alias => (
+        <div key={alias.jid} className="wa-agenda-row">
+          <span dir="ltr">{alias.jid.replace('@s.whatsapp.net', '')}</span>
+          <span className="wa-agenda-delivery">
+            {alias.state === 'active'
+              ? tr('مفعّلة', 'Active')
+              : tr('ملغاة', 'Revoked')}
+          </span>
+          {alias.state === 'active' && (
+            <button type="button" className="wa-secondary-button" onClick={() => props.onRevoke(alias.jid)}>
+              {tr('إلغاء', 'Revoke')}
+            </button>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/**
  * Message settings (#461): approved Meta templates for out-of-window
  * offers/reminders plus the reminder lead. Saving is registry-validated
  * server-side; refusals surface verbatim so the owner can fix the template.
@@ -379,6 +418,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
   const [publicBookings, setPublicBookings] = useState<AgendaPublicBookingDto[]>([]);
   const [publicWaitlist, setPublicWaitlist] = useState<AgendaPublicWaitlistDto[]>([]);
   const [messageSettings, setMessageSettings] = useState<AgendaMessageSettingsDto | null>(null);
+  const [consentAliases, setConsentAliases] = useState<AgendaConsentAliasDto[]>([]);
   const [pageForm, setPageForm] = useState({ slug: '', title: '', description: '', enabled: false });
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -421,12 +461,13 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
     let active = true;
     const load = async () => {
       try {
-        const [statusResult, schedulesResult, settingsResult] = await Promise.all([
-          agendaApi.status(), agendaApi.schedules(), agendaApi.messageSettings(),
+        const [statusResult, schedulesResult, settingsResult, aliasesResult] = await Promise.all([
+          agendaApi.status(), agendaApi.schedules(), agendaApi.messageSettings(), agendaApi.consentAliases(),
         ]);
         if (!active) return;
         setStatus(statusResult);
         setMessageSettings(settingsResult.settings);
+        setConsentAliases(aliasesResult.aliases);
         setSchedules(schedulesResult.schedules);
         const first = schedulesResult.schedules[0];
         if (first) {
@@ -713,6 +754,17 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
                 </span>
               </form>
             </section>
+
+            <AgendaConsentAliasesPanel
+              aliases={consentAliases}
+              onRevoke={jid => void agendaApi.revokeConsentAlias(jid)
+                .then(() => agendaApi.consentAliases())
+                .then(result => {
+                  setConsentAliases(result.aliases);
+                  setNotice(tr('أُلغيت هوية الموافقة وتوقفت الرسائل المعلّقة إليها.', 'Consent identity revoked; pending messages to it stopped.'));
+                  return refresh();
+                }).catch(err => setError(describeError(err)))}
+            />
 
             {messageSettings && (
               <AgendaMessageSettingsPanel

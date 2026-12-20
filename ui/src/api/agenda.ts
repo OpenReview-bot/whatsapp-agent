@@ -156,6 +156,13 @@ export interface AgendaTemplateDto {
   variables: string[];
 }
 
+export interface AgendaConsentAliasDto {
+  jid: string;
+  state: 'active' | 'revoked';
+  consentedAtMs: number;
+  revokedAtMs: number | null;
+}
+
 export interface AgendaMessageSettingsDto {
   offerTemplate: AgendaTemplateDto | null;
   reminderTemplate: AgendaTemplateDto | null;
@@ -235,6 +242,13 @@ export const agendaApi = {
       (v): v is { saved: boolean; settings: AgendaMessageSettingsDto } =>
         isRecordOf(v) && v.saved === true && isRecordOf(v.settings),
       { method: 'PUT', body: JSON.stringify(settings) }),
+  consentAliases: () =>
+    agendaJson<{ aliases: AgendaConsentAliasDto[] }>('/api/agenda/consent-aliases',
+      (v): v is { aliases: AgendaConsentAliasDto[] } => isRecordOf(v) && Array.isArray(v.aliases)),
+  revokeConsentAlias: (jid: string) =>
+    agendaJson<{ revoked: boolean }>('/api/agenda/consent-aliases/revoke',
+      (v): v is { revoked: boolean } => isRecordOf(v) && typeof v.revoked === 'boolean',
+      post({ jid })),
   saveBinding: (binding: {
     providerId: string; kind: 'google' | 'microsoft'; calendarId: string; tokenEnv: string;
     writeEnabled: boolean; meetingEnabled: boolean;

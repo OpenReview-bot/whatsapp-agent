@@ -3,6 +3,7 @@ import type { Database } from 'bun:sqlite';
 import type { Context, Hono } from 'hono';
 import { getConnInfo } from 'hono/bun';
 import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
+import { canonicalizePhoneDigits } from '../crm/phone';
 import { isRecord } from '../domain/sqlite-values';
 import { runMigrations } from '../persistence/sqlite/migrations';
 import { dashboardLoginPeer, readTrustedLoginProxies } from '../server/dashboard-auth';
@@ -249,6 +250,17 @@ function normalizePhone(value: string): string | null {
   }
   if (digits.length < 7 || digits.length > 15) return null;
   return (plus ? '+' : '') + digits;
+}
+
+/**
+ * WhatsApp chat id for a stored public phone (#461): canonicalized through
+ * the one CRM normalizer so a trunk-0 form lands on the same JID the send
+ * boundary and the consent-alias binder compute. Uncanonicalizable input
+ * keeps its digit form, which holds unbound rather than misdelivering.
+ */
+function phoneChatId(phone: string): string {
+  const canonical = canonicalizePhoneDigits(phone);
+  return `${canonical ?? phone.replace('+', '')}@s.whatsapp.net`;
 }
 
 function maskContact(phone: string | null, email: string | null): string {
@@ -546,6 +558,10 @@ export class PublicBooking {
       this.agenda.cancel(held.appointment.id);
       return { ok: false, error: 'unavailable' };
     }
+    // #461: the form's explicit consent binds the entered phone as the
+    // delivery identity, so offers/reminders reach a visitor who never
+    // messaged the business instead of holding unbound.
+    if (phone) this.agenda.bindConsentAlias(phone, `agenda-booking:${held.appointment.id}`, now);
     return {
       ok: true, holdId: held.appointment.id, expiresAtMs: held.appointment.holdExpiresAtMs,
       token: this.issueToken(held.appointment.id, 1, held.appointment.startMs),
@@ -772,6 +788,8 @@ export class PublicBooking {
     `, [this.brandId, entry.id, page.slug, name, phone, email, contactId, locale, now, now]);
     const row = this.waitlistRow(entry.id);
     if (!row) return { ok: false, error: 'unavailable' };
+    // #461: waitlist consent binds the phone before any promotion offer.
+    this.agenda.bindConsentAlias(phone, `agenda-waitlist:${entry.id}`, now);
     // A slot may already be free inside the window: offer immediately.
     await this.agenda.promote();
     const token = this.issueWaitlistToken(entry.id, row.token_version, entry.latestMs);
@@ -861,7 +879,7 @@ export class PublicBooking {
     `, [this.brandId, appointment.id, row.slug, row.name, row.phone, row.email, row.contact_id, 1, row.consent_at_ms, now]);
     const token = this.issueWaitlistToken(entry.id, row.token_version, entry.latestMs);
     const claimPath = `/book/waitlist/${token}`;
-    const chatId = `${row.phone.replace('+', '')}@s.whatsapp.net`;
+    const chatId = phoneChatId(row.phone);
     this.db.run(`
       INSERT OR IGNORE INTO agenda_public_offer_deliveries
         (brand_id,entry_id,appointment_id,chat_id,claim_path,state,attempts,created_at_ms,updated_at_ms)
@@ -1010,7 +1028,7 @@ export class PublicBooking {
       'SELECT locale FROM agenda_public_waitlist WHERE brand_id=? AND contact_id=?'
     ).get(this.brandId, row.contact_id);
     return {
-      chatId: `${row.phone.replace('+', '')}@s.whatsapp.net`,
+      chatId: phoneChatId(row.phone),
       name: row.name,
       locale: waitRow?.locale ?? 'en',
       consentAtMs: row.consent_at_ms,
@@ -1019,6 +1037,14 @@ export class PublicBooking {
       providerId: page?.provider_id ?? appointment.providerId,
       timeZone: info?.timeZone ?? 'UTC',
     };
+  }
+
+  /** Consent revoked (#461): pending public offers to that chat lapse now. */
+  supersedeOffersForChat(chatId: string): void {
+    this.db.run(`
+      UPDATE agenda_public_offer_deliveries SET state='lapsed', updated_at_ms=?
+      WHERE brand_id=? AND chat_id=? AND state IN ('pending','held')
+    `, [this.now(), this.brandId, chatId]);
   }
 
   /** Consent moment for a public waitlist offer, for the template verifier. */

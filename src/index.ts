@@ -1963,6 +1963,15 @@ export async function createFableWhatsAppAgent(options: {
         record: memoryStore.getMetaTemplateStore().getTemplate(name, language),
         syncState: memoryStore.getMetaTemplateStore().getSyncState(),
       }),
+      // #461 consent aliases: a public form's explicit consent binds the
+      // entered phone in the identity directory, so never-messaged visitors
+      // stop holding as recipient_identity_unbound. Meta-only: Baileys has
+      // no directory and binds by chat id directly.
+      consentAliases: recipientDirectory ? {
+        bind: (input) => { recipientDirectory.bindConsentAlias({ brandId, ...input }); },
+        list: () => recipientDirectory.listConsentAliases(brandId),
+        revoke: (jid) => recipientDirectory.revokeConsentAlias({ brandId, jid, reason: 'owner_revoke' }),
+      } : undefined,
       deliverAgendaMessage: async (message: AgendaOutboundMessage): Promise<AgendaDeliveryOutcome> => {
         const base = publicBookingBaseUrl();
         const absolutize = (value: string) =>
@@ -2015,7 +2024,7 @@ export async function createFableWhatsAppAgent(options: {
           if (error instanceof RecipientBindingChangedError) {
             return {
               state: 'held',
-              holdReason: 'recipient_identity_unbound: this WhatsApp number has no verified contact identity yet; it can receive agenda messages after messaging the business once',
+              holdReason: 'recipient_identity_unbound: this WhatsApp number has no contact identity yet; it binds when the visitor consents on a public form or messages the business once',
             };
           }
           throw error;
