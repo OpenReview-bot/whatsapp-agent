@@ -38,7 +38,7 @@ import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-ag
 import { AiUsageLedger } from './ai/usage-ledger';
 import { selectVoiceProfile } from './ai/voice-synthesizer';
 import { createTranscriptionProvider, createTtsProvider } from './ai/providers/speech';
-import { createDraftProvider } from './ai/providers/draft';
+import { createHostDraftProvider } from './ai/providers/vertex-draft-host';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
 import { deliverBubbles } from './domain/bubble-delivery';
@@ -204,9 +204,11 @@ export async function createFableWhatsAppAgent(options: {
   logEvent('info', 'speech_slots_selected', { transcription: transcriptionSlot.id, transcriptionAvailable: transcriptionSlot.available, tts: voiceSynthesizer?.id ?? 'disabled', ttsAvailable: voiceSynthesizer?.available ?? false });
   // #258 slice 4: the objective-draft slot follows the provider selection —
   // pinned single-shot drafting when the provider can honor it, an honest
-  // unavailable slot otherwise.
-  const draftSlot = createDraftProvider({ provider: llmProvider });
-  logEvent('info', 'draft_slot_selected', { draft: draftSlot.id, draftAvailable: draftSlot.available, draftModel: draftSlot.modelId ?? 'none' });
+  // unavailable slot otherwise. Slice 6: an explicitly configured Vertex
+  // REST mount (VERTEX_DRAFT_*) takes the slot instead; the host supplier
+  // mints its access tokens and invalid explicit configuration fails closed.
+  const draftSlot = createHostDraftProvider({ provider: llmProvider });
+  logEvent('info', 'draft_slot_selected', { draft: draftSlot.id, draftAvailable: draftSlot.available, draftModel: draftSlot.modelId ?? 'none', draftMount: draftSlot.mount?.implementation ?? 'unavailable', draftTokenSource: draftSlot.mount?.tokenSource ?? 'none' });
   const recipientDirectory = transportMode === 'meta-cloud'
     ? new ContactIdentityDirectory({
       dbPath: dataFilePath('contactIdentity', dataDir)
@@ -1989,7 +1991,22 @@ export async function createFableWhatsAppAgent(options: {
       supportedModels: llmProvider.models.catalog.map((m) => ({ id: m.id, name: m.name })),
       webSearch: (() => { const slot = createWebSearchProvider(llmProvider); return { available: slot.available, provider: slot.id }; })(),
       transcription: { available: transcriptionSlot.available, provider: transcriptionSlot.id },
-      draft: { available: draftSlot.available, provider: draftSlot.id },
+      // #258 slice 6: draft status carries the live mount health (implementation,
+      // token source, token-cache state) recomputed per read; never the token.
+      get draft() {
+        const health = draftSlot.health?.();
+        return {
+          available: draftSlot.available,
+          provider: draftSlot.id,
+          ...(draftSlot.modelId ? { model: draftSlot.modelId } : {}),
+          ...(health ? {
+            implementation: health.implementation,
+            ...(health.tokenSource ? { tokenSource: health.tokenSource } : {}),
+            ...(health.location ? { location: health.location } : {}),
+            ...(health.tokenCached !== undefined ? { tokenCached: health.tokenCached } : {}),
+          } : {}),
+        };
+      },
       tts: { available: voiceSynthesizer?.available ?? false, provider: voiceSynthesizer?.id ?? 'unavailable' },
     },
     funnelEngine,

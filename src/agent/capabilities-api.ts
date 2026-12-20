@@ -10,7 +10,7 @@ import {BoundedPlanner} from './bounded-planner';
 import {WebScout} from './web-scout';
 import {createWebSearchProvider} from '../ai/providers/web-search';
 import {createTranscriptionProvider, createTtsProvider, type TtsProvider} from '../ai/providers/speech';
-import {createDraftProvider} from '../ai/providers/draft';
+import {createHostDraftProvider} from '../ai/providers/vertex-draft-host';
 import {resolveGeminiProviderConfig} from '../ai/provider-config';
 import type { CustomerTurnHistory } from '../sales/customer-state';
 import type {LlmProvider} from '../ai/providers/llm-provider';
@@ -97,7 +97,7 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
  const transcription=model ? createTranscriptionProvider(model) : undefined;
  // #258 slice 4: the draft slot negotiates through the contract too —
  // available only when the provider can honor pinned draft generation.
- const draft=model ? createDraftProvider({provider:model}) : undefined;
+ const draft=createHostDraftProvider({provider:model});
  const ttsSlot=tts ?? (()=>{ try { return createTtsProvider({geminiProvider:resolveGeminiProviderConfig(process.env).provider,geminiApiKey:process.env.GEMINI_API_KEY}); } catch { return createTtsProvider({geminiProvider:'api_key',geminiApiKey:undefined}); } })();
  const operator=new AutonomousOperator({knowledge,journal,registry,webScout});
  const planner=model ? new BoundedPlanner({model,registry,journal}) : undefined;
@@ -166,7 +166,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  app.get('/api/agent/capabilities',(c)=>{
   const negotiation=negotiateCapabilityContract(c.req.header('x-agent-contract-version'));
   if(!negotiation.ok)return c.json({error:negotiation.code,contractVersion:CAPABILITY_CONTRACT_VERSION},negotiation.code==='VERSION_MISMATCH'?409:400);
-  return c.json({contractVersion:negotiation.version,capabilities:describeCapabilities((key)=>key==='webScout' ? capabilities.webScout?.available === true : key==='voiceTranscription' ? capabilities.transcription?.available === true : key==='voiceSynthesis' ? capabilities.tts.available : key==='draftGeneration' ? capabilities.draft?.available === true : capabilities[key] !== undefined)});
+  return c.json({contractVersion:negotiation.version,capabilities:describeCapabilities((key)=>key==='webScout' ? capabilities.webScout?.available === true : key==='voiceTranscription' ? capabilities.transcription?.available === true : key==='voiceSynthesis' ? capabilities.tts.available : key==='draftGeneration' ? capabilities.draft.available : capabilities[key] !== undefined)});
  });
 
  // Owner-authenticated planner runtime. Callers are trusted owners, never inbound WhatsApp contacts.

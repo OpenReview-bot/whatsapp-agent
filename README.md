@@ -96,6 +96,10 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `ANTHROPIC_ROUTER_STANDARD_MODEL` | string | | Standard-tier routing model for the Claude provider (defaults to `ANTHROPIC_MODEL`) |
 | `ANTHROPIC_ROUTER_COMPLEX_MODEL` | string | | Complex-tier routing model for the Claude provider (defaults to `ANTHROPIC_MODEL`) |
 | `CHANGELOG_AI_MODEL` | string | | Build-time changelog enrichment model; must belong to the selected `LLM_PROVIDER` (unset uses its default model; without credentials the changelog stays deterministic) |
+| `VERTEX_DRAFT_MODEL` | string | | Production Vertex REST objective-draft mount (#258): exact pinned publisher model; setting any `VERTEX_DRAFT_*` mounts Vertex drafting, partial/invalid config fails closed |
+| `VERTEX_DRAFT_PROJECT` / `VERTEX_DRAFT_LOCATION` | string | `GOOGLE_CLOUD_PROJECT` / `global` | Vertex project and location for the draft mount |
+| `VERTEX_DRAFT_TOKEN_SOURCE` | string | `service_account` when a credential is configured | Access-token source: `service_account` (signed JWT exchange) or `metadata` (instance metadata endpoint) |
+| `VERTEX_DRAFT_SERVICE_ACCOUNT_JSON` / `VERTEX_DRAFT_SERVICE_ACCOUNT_FILE` | string | | Service-account credential for the Vertex draft mount, by env value or file path (`GOOGLE_APPLICATION_CREDENTIALS` also honored); read once at boot, never logged |
 | `GEMINI_PROVIDER` | string | vertex | Gemini credential mode: `vertex`: gcloud/Vertex AI only (local default). `api_key`: `GEMINI_API_KEY` only, no gcloud needed (default in the Docker image). `auto`: gcloud first, then the key |
 | `GEMINI_API_KEY` | string | | Gemini Developer API key; required when `GEMINI_PROVIDER=api_key` |
 | `GOOGLE_CLOUD_PROJECT` | string | | Google Cloud project ID for Vertex AI |

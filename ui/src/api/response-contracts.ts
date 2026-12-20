@@ -141,7 +141,11 @@ const llmProvider = fields({
   webSearch: optional(fields({ available: boolean, provider: string })),
   transcription: optional(fields({ available: boolean, provider: string })),
   tts: optional(fields({ available: boolean, provider: string })),
-  draft: optional(fields({ available: boolean, provider: string })),
+  draft: optional(fields({
+    available: boolean, provider: string,
+    model: optionalString, implementation: optionalString, tokenSource: optionalString, location: optionalString,
+    tokenCached: optional(boolean),
+  })),
 });
 
 const pairingStatus = fields({

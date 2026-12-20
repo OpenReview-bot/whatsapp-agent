@@ -1,5 +1,6 @@
 import { createLlmProvider, resolveGeminiProviderConfig, resolveLlmProviderConfig } from './ai/provider-config';
-import { createDraftProvider } from './ai/providers/draft';
+import { createHostDraftProvider, probeVertexDraftToken } from './ai/providers/vertex-draft-host';
+import type { GoogleTokenFetch } from './ai/providers/google-access-token';
 import { resolveRetentionPolicy } from './persistence/retention-policy';
 import { formatMessagingLimit, metaNextActionText, type MetaPhoneHealth } from './transport/meta-error';
 import { MetaCloudTransportError } from './transport/meta-cloud-api';
@@ -37,6 +38,8 @@ export interface DoctorProbes {
   baileysPatched?: () => boolean;
   /** WA-011: verifies a configured GEMINI_API_KEY against the model API; false means rejected. */
   verifyModelKey?: () => Promise<boolean>;
+  /** #258 slice 6: transport for the Vertex draft mount token-exchange probe; absent means configuration is reported without a live exchange. */
+  vertexDraftFetch?: GoogleTokenFetch;
   /** Optional external MCP client health check (returns empty array when unconfigured). */
   checkExternalMcp?: () => Promise<Array<{ name: string; status: string; toolCount: number; lastError?: string }>>;
   /** #452: local database and per-table sizes for the retention size warning. */
@@ -277,12 +280,29 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         : { id: 'speech-tts', section: 'live', level: 'pass', label: 'Voice synthesis available (Google TTS credential route configured)' });
       // #258 slice 4: the draft slot is derived from the selected provider's
       // draftGeneration capability; an unavailable slot warns with its reason.
+      // Slice 6: an explicitly configured Vertex REST mount is reported with
+      // its mount health, and its token exchange is probed live when a probe
+      // transport is supplied — a failed exchange warns with the typed code,
+      // never with upstream prose or credential material.
       let draftCheck: { available: boolean; label: string; detail?: string };
       try {
-        const draftSlot = createDraftProvider({ provider: createLlmProvider(probes.env) });
-        draftCheck = draftSlot.available
-          ? { available: true, label: `Objective drafting available (${draftSlot.id}, model ${draftSlot.modelId ?? 'pinned'})` }
-          : { available: false, label: 'Objective drafting unavailable', detail: draftSlot.unavailableReason };
+        const draftSlot = createHostDraftProvider({ provider: createLlmProvider(probes.env), env: probes.env, fetch: probes.vertexDraftFetch });
+        if (!draftSlot.available) {
+          draftCheck = { available: false, label: 'Objective drafting unavailable', detail: draftSlot.unavailableReason };
+        } else if (draftSlot.mount?.implementation === 'vertex-rest') {
+          const mount = draftSlot.mount;
+          const base = `Objective drafting available via Vertex REST (project ${mount.projectId ?? 'pinned'}, ${mount.location ?? 'global'}, model ${draftSlot.modelId ?? 'pinned'}, token source ${mount.tokenSource ?? 'host'})`;
+          if (probes.vertexDraftFetch) {
+            const probe = await probeVertexDraftToken(probes.env, { fetch: probes.vertexDraftFetch });
+            draftCheck = probe.status === 'verified'
+              ? { available: true, label: `${base}; token exchange verified` }
+              : { available: false, label: 'Objective drafting unavailable: Vertex token exchange failed', detail: `${base}; exchange refused (${printable(probe.status === 'refused' ? probe.code : probe.status)}) — check the service-account credential or metadata route, then re-run doctor.` };
+          } else {
+            draftCheck = { available: true, label: base, detail: 'Vertex mount configuration is valid; token exchange was not probed live.' };
+          }
+        } else {
+          draftCheck = { available: true, label: `Objective drafting available (${draftSlot.id}, model ${draftSlot.modelId ?? 'pinned'})` };
+        }
       } catch (err) {
         draftCheck = { available: false, label: 'Objective drafting unavailable', detail: printable(err instanceof Error ? err.message : String(err)) };
       }

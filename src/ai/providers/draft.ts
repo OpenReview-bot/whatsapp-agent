@@ -55,12 +55,30 @@ export interface ObjectiveDraftModel {
   generateOnce(request: DraftModelRequest): Promise<DraftModelResponse>;
 }
 
+/** Operator-safe mount facts for status/doctor parity; never carries credential material. */
+export interface DraftMountInfo {
+  readonly implementation: 'vertex-rest' | 'provider-backed';
+  readonly tokenSource?: 'service_account' | 'metadata';
+  readonly projectId?: string;
+  readonly location?: string;
+}
+
+/** Live mount health: mount facts plus token-cache state, without the token itself. */
+export interface DraftMountHealth extends DraftMountInfo {
+  readonly tokenCached?: boolean;
+  readonly tokenExpiresInSec?: number;
+}
+
 export interface DraftProvider extends ObjectiveDraftModel {
   readonly id: string;
   readonly available: boolean;
   readonly unavailableReason?: string;
   /** The model this slot is pinned to, when available. */
   readonly modelId?: string;
+  /** Which implementation backs the slot and how it is mounted, when available. */
+  readonly mount?: DraftMountInfo;
+  /** Fresh mount health for status surfaces; undefined when the slot has no mount to report. */
+  readonly health?: () => DraftMountHealth | undefined;
 }
 
 type DraftErrorCode =
@@ -116,10 +134,13 @@ export function createUnavailableDraft(reason: string): DraftProvider {
 }
 
 function createProviderBackedDraft(provider: LlmProvider, modelId: string): DraftProvider {
+  const mount: DraftMountInfo = { implementation: 'provider-backed' };
   return {
     id: `${provider.id}-draft`,
     available: true,
     modelId,
+    mount,
+    health: () => mount,
     async generateOnce(request: DraftModelRequest): Promise<DraftModelResponse> {
       assertDraftRequest(request, modelId);
       let result;
@@ -169,10 +190,17 @@ export function createDraftProvider(options: DraftSlotOptions): DraftProvider {
   if (options.vertex) {
     try {
       const adapter = new VertexDraftAdapter(options.vertex);
+      const mount: DraftMountInfo = {
+        implementation: 'vertex-rest',
+        projectId: options.vertex.projectId,
+        location: options.vertex.location,
+      };
       return {
         id: 'vertex-draft',
         available: true,
         modelId: options.vertex.modelId,
+        mount,
+        health: () => mount,
         generateOnce: (request) => adapter.generateOnce(request),
       };
     } catch (error) {

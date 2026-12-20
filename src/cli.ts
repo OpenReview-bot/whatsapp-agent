@@ -76,6 +76,8 @@ async function doctor(flags: string[]) {
       });
       return res.status === 200;
     },
+    // #258 slice 6: live Vertex draft mount token-exchange probe (real transport; the supplier bounds it).
+    vertexDraftFetch: (url, init) => fetch(url, init),
     uiBuilt: () => existsSync('./ui/dist/index.html'),
     gcloudAuthenticated: async () => {
       // Same path GeminiClient uses: active gcloud account token plus a project. Bounded so a stuck helper cannot hang the doctor.

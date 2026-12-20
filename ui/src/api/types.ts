@@ -323,8 +323,8 @@ export interface SystemStatus {
     /** #258 slice 3: speech slot availability for the active provider. */
     transcription?: { available: boolean; provider: string };
     tts?: { available: boolean; provider: string };
-    /** #258 slice 4: objective-draft slot availability for the active provider. */
-    draft?: { available: boolean; provider: string };
+    /** #258 slice 4: objective-draft slot availability; slice 6 adds the Vertex mount health when mounted. */
+    draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean };
   };
   /** #413: Meta phone quality + messaging tier with freshness, meta-cloud mode only. */
   metaPhoneHealth?: {

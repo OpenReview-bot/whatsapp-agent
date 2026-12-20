@@ -110,8 +110,10 @@ function candidate(response: unknown, pinnedId: string): { text: string; actualM
 
 /**
  * The Vertex implementation behind the draft slot (`draft.ts`): one Vertex
- * request with an exact publisher-model pin. Optional host adapter; it is
- * not mounted or enabled by the app.
+ * request with an exact publisher-model pin. The production host mounts it
+ * behind explicit `VERTEX_DRAFT_*` configuration (`vertex-draft-host.ts`),
+ * which supplies the access tokens through the host token supplier; the
+ * adapter itself still never reads credentials from env, CLI, or fallback.
  */
 export class VertexDraftAdapter implements ObjectiveDraftModel {
   readonly #options: VertexDraftAdapterOptions;

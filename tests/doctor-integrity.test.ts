@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { generateKeyPairSync } from 'node:crypto';
 import { runDoctor, verifyBaileysPatch, verifyOfflineDrain, type DoctorProbes } from '../src/doctor';
 import { MemoryStore } from '../src/domain/memory-store';
 
@@ -94,5 +95,58 @@ describe('draft slot doctor check (#258 slice 4)', () => {
     const check = report.checks.find((c) => c.id === 'draft-generation');
     expect(check?.level).toBe('warn');
     expect(check?.detail).toBeTruthy();
+  });
+});
+
+function vertexDoctorEnv(): Record<string, string> {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    return {
+      LLM_PROVIDER: 'gemini',
+      VERTEX_DRAFT_PROJECT: 'synthetic-project',
+      VERTEX_DRAFT_LOCATION: 'us-central1',
+      VERTEX_DRAFT_MODEL: 'gemini-synthetic-001',
+      VERTEX_DRAFT_SERVICE_ACCOUNT_JSON: JSON.stringify({
+        type: 'service_account',
+        private_key_id: 'synthetic-key-id',
+        private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+        client_email: 'draft@synthetic-project.iam.gserviceaccount.com',
+        token_uri: 'https://oauth2.googleapis.com/token',
+      }),
+  };
+}
+
+describe('Vertex draft mount doctor check (#258 slice 6)', () => {
+  it('passes with mount facts when the token exchange probe verifies', async () => {
+    const report = await runDoctor(baseProbes({
+      env: vertexDoctorEnv(),
+      vertexDraftFetch: () => Promise.resolve(new Response(JSON.stringify({
+        access_token: ['synthetic', 'doctor', 'token'].join('-'), expires_in: 3600, token_type: 'Bearer',
+      }), { headers: { 'content-type': 'application/json' } })),
+    }));
+    const check = report.checks.find((c) => c.id === 'draft-generation');
+    expect(check?.level).toBe('pass');
+    expect(check?.label).toContain('Vertex REST');
+    expect(check?.label).toContain('token exchange verified');
+    expect(check?.label).not.toContain('synthetic-doctor-token');
+  });
+
+  it('warns with the typed code when the token exchange is refused', async () => {
+    const report = await runDoctor(baseProbes({
+      env: vertexDoctorEnv(),
+      vertexDraftFetch: () => Promise.resolve(new Response('upstream secret prose', { status: 400 })),
+    }));
+    const check = report.checks.find((c) => c.id === 'draft-generation');
+    expect(check?.level).toBe('warn');
+    expect(check?.detail).toContain('token_exchange_failed');
+    expect(check?.detail).not.toContain('upstream secret prose');
+  });
+
+  it('warns naming the variables when explicit Vertex configuration is invalid', async () => {
+    const report = await runDoctor(baseProbes({
+      env: { LLM_PROVIDER: 'gemini', VERTEX_DRAFT_MODEL: 'gemini-synthetic-001' },
+    }));
+    const check = report.checks.find((c) => c.id === 'draft-generation');
+    expect(check?.level).toBe('warn');
+    expect(check?.detail).toContain('VERTEX_DRAFT_PROJECT');
   });
 });
