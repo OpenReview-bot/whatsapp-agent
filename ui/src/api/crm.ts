@@ -86,6 +86,23 @@ export interface WebhookCatalogEntryDto {
   fields: Array<{ name: string; required: boolean }>;
 }
 
+/** #453: one operator alert per endpoint per kind, deduped until recovery resolves it. */
+export interface WebhookAlertDto {
+  id: string;
+  endpointId: string;
+  kind: 'circuit_open' | 'dead_letter';
+  message: string;
+  createdAt: number;
+  resolvedAt?: number;
+  acknowledgedAt?: number;
+}
+
+export interface WebhookAlertSummaryDto {
+  active: number;
+  acknowledged: number;
+  oldestActiveAgeMs?: number;
+}
+
 export interface WebhookDeliveryDto {
   id: string;
   endpointId: string;
@@ -110,6 +127,8 @@ export interface CrmOverviewDto {
   totalAutomationRuns: number;
   activeApiKeys: number;
   activeWebhooks: number;
+  /** #453: unresolved, unacknowledged webhook alerts needing attention. */
+  activeWebhookAlerts?: number;
   recentDeliveries: {
     total: number;
     succeeded: number;
@@ -399,6 +418,19 @@ export const crmApi = {
     crmJson(
       `/api/crm/webhooks/${encodeURIComponent(id)}/deliveries/${encodeURIComponent(deliveryId)}/redrive`,
       (v): v is { delivery: WebhookDeliveryDto } => hasObjectProp(v, 'delivery'),
+      { method: 'POST' },
+    ),
+
+  listWebhookAlerts: () =>
+    crmJson(
+      '/api/crm/webhooks/alerts',
+      (v): v is { alerts: WebhookAlertDto[]; summary: WebhookAlertSummaryDto } => hasArrayProp(v, 'alerts'),
+    ),
+
+  acknowledgeWebhookAlert: (id: string) =>
+    crmJson(
+      `/api/crm/webhooks/alerts/${encodeURIComponent(id)}/acknowledge`,
+      (v): v is { alert: WebhookAlertDto; summary: WebhookAlertSummaryDto } => hasObjectProp(v, 'alert'),
       { method: 'POST' },
     ),
 

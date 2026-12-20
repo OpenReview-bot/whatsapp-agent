@@ -7,9 +7,10 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 142,
+      "toolListJsonBytes": 63100,
       "names": [
+        "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_apply_catalog_feed",
@@ -99,6 +100,7 @@
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
+        "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
@@ -158,8 +160,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 69,
-      "toolListJsonBytes": 25604,
+      "count": 70,
+      "toolListJsonBytes": 25904,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -216,6 +218,7 @@
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
+        "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
         "whatsapp_memory_history",
         "whatsapp_memory_search_federated",
@@ -255,9 +258,10 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 141,
-      "toolListJsonBytes": 63021,
+      "count": 143,
+      "toolListJsonBytes": 63733,
       "names": [
+        "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_apply_catalog_feed",
@@ -348,6 +352,7 @@
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
+        "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
@@ -409,9 +414,10 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 141,
-      "toolListJsonBytes": 63021,
+      "count": 143,
+      "toolListJsonBytes": 63733,
       "names": [
+        "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_apply_catalog_feed",
@@ -502,6 +508,7 @@
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
+        "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
@@ -561,9 +568,10 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 142,
+      "toolListJsonBytes": 63100,
       "names": [
+        "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_apply_catalog_feed",
@@ -653,6 +661,7 @@
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
+        "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
@@ -712,9 +721,10 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 142,
+      "toolListJsonBytes": 63100,
       "names": [
+        "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
         "whatsapp_apply_catalog_feed",
@@ -804,6 +814,7 @@
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
         "whatsapp_list_tags",
+        "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
@@ -859,6 +870,44 @@
     }
   ],
   "contracts": [
+    {
+      "name": "whatsapp_acknowledge_webhook_alert",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_acknowledge_webhook_alert",
+        "description": "Acknowledge (mute) one unresolved CRM webhook alert. Acknowledging never resolves it — recovery still resolves and re-arms the alert. Idempotent per alert.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Webhook alert ID from whatsapp_list_webhook_alerts"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
     {
       "name": "whatsapp_add_brand_source",
       "source": {
@@ -4540,6 +4589,37 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_list_webhook_alerts",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_list_webhook_alerts",
+        "description": "List CRM webhook operator alerts (circuit-breaker trips and dead-letters), deduped per endpoint and auto-resolved on recovery, with active/acknowledged counts.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_webhooks",
       "source": {
         "path": "src/mcp/tools/crm-extended.ts",
@@ -7159,6 +7239,7 @@
     "sourceDefinitionsNotAdvertised": [],
     "advertisedWithoutSource": [],
     "missingDeclaredOutputSchemas": [
+      "whatsapp_acknowledge_webhook_alert",
       "whatsapp_add_brand_source",
       "whatsapp_add_learning_rule",
       "whatsapp_apply_catalog_feed",
@@ -7249,6 +7330,7 @@
       "whatsapp_list_sales_catalog",
       "whatsapp_list_sales_orders",
       "whatsapp_list_tags",
+      "whatsapp_list_webhook_alerts",
       "whatsapp_list_webhooks",
       "whatsapp_manage_contact_tags",
       "whatsapp_manage_memory",
@@ -7302,6 +7384,7 @@
       "whatsapp_upsert_sales_product"
     ],
     "unclassifiedEffectSemantics": [
+      "whatsapp_acknowledge_webhook_alert",
       "whatsapp_add_brand_source",
       "whatsapp_add_learning_rule",
       "whatsapp_apply_catalog_feed",

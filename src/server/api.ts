@@ -947,6 +947,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
       // the endpoint is credential-free (scheme://host:port).
       egressProxy,
     };
+    // #453: webhook alert counts ride the status the owner already polls,
+    // so a tripped breaker is visible before any SSE event arrives.
+    const webhookAlerts = deps.memoryStore.getCrmStore().webhookAlertSummary();
     if (!deps.whatsappClient) {
       return c.json({
         state: 'disabled',
@@ -954,6 +957,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
         metaCloudConfigured: deps.transportMode === 'meta-cloud',
         reason: 'Baileys transport is not enabled in this runtime profile',
         transportHealth,
+        webhookAlerts,
         ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
       });
     }
@@ -967,6 +971,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       inboundArchive: deps.memoryStore.getWebhookArchive().summary(Date.now()),
       inboundJobs: { failed: deps.memoryStore.getInboundJobLedger().failedCount() },
       transportHealth,
+      webhookAlerts,
       ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
     });
   });

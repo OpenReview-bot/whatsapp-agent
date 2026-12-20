@@ -136,6 +136,22 @@ export function classifyFailure(error: unknown): FailureClass {
   return 'transient';
 }
 
+/**
+ * Outbound CRM webhook delivery (#453): the receiver rejected this delivery
+ * in a way no retry can fix (bad request, auth, gone, unprocessable).
+ * Deliberately narrower than `classifyFailure`'s generic 4xx rule — a
+ * webhook receiver answering 402/405/409/425 may accept the same delivery
+ * later, so those stay transient ("in doubt, retry").
+ */
+export const WEBHOOK_PERMANENT_HTTP_STATUSES: ReadonlySet<number> = new Set([400, 401, 403, 404, 410, 422]);
+
+/** Classify an outbound webhook HTTP status for the delivery retry ladder. */
+export function classifyWebhookHttpStatus(statusCode?: number): FailureClass {
+  return statusCode !== undefined && WEBHOOK_PERMANENT_HTTP_STATUSES.has(statusCode)
+    ? 'permanent'
+    : 'transient';
+}
+
 /** Reason-code helper: `parser_drop:<code>` classifies permanent but stays manually replayable. */
 export function isParserDropReason(reasonCode: string | undefined): boolean {
   return typeof reasonCode === 'string' && reasonCode.startsWith('parser_drop');

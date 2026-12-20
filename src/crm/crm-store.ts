@@ -28,6 +28,7 @@ import type {
   ScopedApiKeyRecord,
   WebhookAlert,
   WebhookAlertKind,
+  WebhookAlertSummary,
   WebhookDeliveryLog,
   WebhookDeliveryState,
   WebhookEndpoint,
@@ -187,6 +188,16 @@ export class CrmStore {
   onWebhookAlert: ((alert: WebhookAlert) => void) | undefined;
 
   /**
+   * #453: fired once per alert when recovery resolves it (successful
+   * delivery, half-open probe, or empty-queue resume), so the owner
+   * surface can clear the alert live instead of leaving a stale warning.
+   */
+  onWebhookAlertResolved: ((alert: WebhookAlert) => void) | undefined;
+
+  /** #453: fired once when an operator acknowledges (mutes) an alert. */
+  onWebhookAlertAcknowledged: ((alert: WebhookAlert) => void) | undefined;
+
+  /**
    * #492 SSE parity sink: invoked once per catalog emission with the same
    * versioned envelope the outbox stores. Deferred to a microtask so an
    * emission inside a lifecycle transaction never announces before commit.
@@ -266,11 +277,13 @@ export class CrmStore {
         kind TEXT NOT NULL,
         message TEXT NOT NULL,
         created_at INTEGER NOT NULL,
-        resolved_at INTEGER
+        resolved_at INTEGER,
+        acknowledged_at INTEGER
       );
       CREATE INDEX IF NOT EXISTS idx_crm_webhook_alerts_ep
         ON crm_webhook_alerts(brand_id, endpoint_id, kind, resolved_at);
     `);
+    addColumnIfMissing(db, 'crm_webhook_alerts', 'acknowledged_at', 'acknowledged_at INTEGER');
   }
 
   private initSchema(): void {
@@ -931,21 +944,78 @@ export class CrmStore {
     return row ? this.deliveryFromRow(row) : null;
   }
 
-  listWebhookAlerts(limit = 50): WebhookAlert[] {
-    const rows = this.db
-      .query<Record<string, unknown>, [string, number]>(
-        `SELECT id, endpoint_id, kind, message, created_at, resolved_at
-         FROM crm_webhook_alerts WHERE brand_id = ? ORDER BY created_at DESC LIMIT ?`,
-      )
-      .all(this.brandId, Math.min(Math.max(1, limit), 200));
-    return rows.map((r) => ({
+  private alertFromRow(r: Record<string, unknown>): WebhookAlert {
+    return {
       id: String(r.id),
       endpointId: String(r.endpoint_id),
       kind: r.kind === 'circuit_open' ? 'circuit_open' : 'dead_letter',
       message: String(r.message),
       createdAt: Number(r.created_at),
       resolvedAt: r.resolved_at !== null && r.resolved_at !== undefined ? Number(r.resolved_at) : undefined,
-    }));
+      acknowledgedAt:
+        r.acknowledged_at !== null && r.acknowledged_at !== undefined ? Number(r.acknowledged_at) : undefined,
+    };
+  }
+
+  listWebhookAlerts(limit = 50): WebhookAlert[] {
+    const rows = this.db
+      .query<Record<string, unknown>, [string, number]>(
+        `SELECT id, endpoint_id, kind, message, created_at, resolved_at, acknowledged_at
+         FROM crm_webhook_alerts WHERE brand_id = ? ORDER BY created_at DESC LIMIT ?`,
+      )
+      .all(this.brandId, Math.min(Math.max(1, limit), 200));
+    return rows.map((r) => this.alertFromRow(r));
+  }
+
+  /** #453: counts behind the dashboard badge, /api/status, and doctor. */
+  webhookAlertSummary(now = Date.now()): WebhookAlertSummary {
+    const row = this.db
+      .query<{ active: number; acknowledged: number; oldest: number | null }, [string]>(
+        `SELECT
+           COALESCE(SUM(CASE WHEN acknowledged_at IS NULL THEN 1 ELSE 0 END), 0) AS active,
+           COALESCE(SUM(CASE WHEN acknowledged_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS acknowledged,
+           MIN(created_at) AS oldest
+         FROM crm_webhook_alerts WHERE brand_id = ? AND resolved_at IS NULL`,
+      )
+      .get(this.brandId);
+    const active = row?.active ?? 0;
+    const acknowledged = row?.acknowledged ?? 0;
+    return {
+      active,
+      acknowledged,
+      ...(row?.oldest !== null && row?.oldest !== undefined
+        ? { oldestActiveAgeMs: Math.max(0, now - row.oldest) }
+        : {}),
+    };
+  }
+
+  /**
+   * #453: mute one unresolved alert. Acknowledging never resolves — the
+   * alert stays deduped until the endpoint recovers — and is idempotent:
+   * the first acknowledgement timestamp wins. Returns null for unknown
+   * or already-resolved alerts.
+   */
+  acknowledgeWebhookAlert(alertId: string, now = Date.now()): WebhookAlert | null {
+    const row = this.db
+      .query<Record<string, unknown>, [string, string]>(
+        `SELECT id, endpoint_id, kind, message, created_at, resolved_at, acknowledged_at
+         FROM crm_webhook_alerts WHERE brand_id = ? AND id = ? LIMIT 1`,
+      )
+      .get(this.brandId, alertId);
+    if (!row) return null;
+    const alert = this.alertFromRow(row);
+    if (alert.resolvedAt !== undefined) return null;
+    if (alert.acknowledgedAt !== undefined) return alert;
+    this.db
+      .query(`UPDATE crm_webhook_alerts SET acknowledged_at = ? WHERE brand_id = ? AND id = ? AND resolved_at IS NULL AND acknowledged_at IS NULL`)
+      .run(now, this.brandId, alertId);
+    const acknowledged: WebhookAlert = { ...alert, acknowledgedAt: now };
+    try {
+      this.onWebhookAlertAcknowledged?.(acknowledged);
+    } catch {
+      // An alert sink must never break operator actions.
+    }
+    return acknowledged;
   }
 
   /**
@@ -1051,9 +1121,23 @@ export class CrmStore {
   }
 
   private resolveWebhookAlerts(endpointId: string, now: number): void {
+    const open = this.db
+      .query<Record<string, unknown>, [string, string]>(
+        `SELECT id, endpoint_id, kind, message, created_at, resolved_at, acknowledged_at
+         FROM crm_webhook_alerts WHERE brand_id = ? AND endpoint_id = ? AND resolved_at IS NULL`,
+      )
+      .all(this.brandId, endpointId);
+    if (open.length === 0) return;
     this.db
       .query(`UPDATE crm_webhook_alerts SET resolved_at = ? WHERE brand_id = ? AND endpoint_id = ? AND resolved_at IS NULL`)
       .run(now, this.brandId, endpointId);
+    for (const row of open) {
+      try {
+        this.onWebhookAlertResolved?.({ ...this.alertFromRow(row), resolvedAt: now });
+      } catch {
+        // An alert sink must never break delivery bookkeeping.
+      }
+    }
   }
 
   private expireStaleDeliveries(now: number): number {
@@ -1511,6 +1595,7 @@ export class CrmStore {
       totalAutomationRuns,
       activeApiKeys,
       activeWebhooks,
+      activeWebhookAlerts: this.webhookAlertSummary().active,
       recentDeliveries: {
         total: totalDeliv,
         succeeded: okDeliv,

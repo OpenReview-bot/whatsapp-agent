@@ -1831,8 +1831,14 @@ export async function createFableWhatsAppAgent(options: {
   // the ladder, and dead-letters with an operator alert. It runs
   // regardless of WhatsApp connectivity — receivers are independent.
   const crmWebhookStore = memoryStore.getCrmStore();
+  // #453: log sink here; registerCrmRoutes composes the live SSE broadcast
+  // onto these sinks (mirroring transport_alert) when it owns the stream.
   crmWebhookStore.onWebhookAlert = (alert) =>
     logEvent('warn', 'crm_webhook_alert', { endpointId: alert.endpointId, kind: alert.kind, message: alert.message });
+  crmWebhookStore.onWebhookAlertResolved = (alert) =>
+    logEvent('info', 'crm_webhook_alert_resolved', { endpointId: alert.endpointId, kind: alert.kind });
+  crmWebhookStore.onWebhookAlertAcknowledged = (alert) =>
+    logEvent('info', 'crm_webhook_alert_acknowledged', { endpointId: alert.endpointId, kind: alert.kind });
   let webhookDrain: Promise<void> | undefined;
   let webhookDrainStopping = false;
   const drainWebhooks = () => {

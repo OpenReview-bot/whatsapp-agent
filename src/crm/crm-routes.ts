@@ -117,12 +117,40 @@ const credentialAlreadyIssued = {
   body: { code: 'idempotency_credential_already_issued', error: 'The credential was issued once and cannot be replayed' },
 };
 
+/** Stores whose alert sinks already carry the SSE broadcast (#453). */
+const alertSseWired = new WeakSet<CrmStore>();
+
 export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
   const { crmStore, memoryStore } = deps;
   // #492: SSE parity for catalog emissions when this surface owns the stream.
   if (deps.sse && !crmStore.onCatalogEvent) {
     const sse = deps.sse;
     crmStore.onCatalogEvent = (envelope) => sse.broadcast(envelope.event, envelope);
+  }
+
+  // #453: webhook operator alerts reach the owner live over SSE, mirroring
+  // transport_alert. Compose onto any sink the runtime already set (the
+  // log sink) instead of replacing it — once per store, so a second
+  // registration cannot double-broadcast. Payloads carry the alert and
+  // the counts; endpoint URLs and secrets never ride the stream.
+  if (deps.sse && !alertSseWired.has(crmStore)) {
+    alertSseWired.add(crmStore);
+    const sse = deps.sse;
+    const priorAlert = crmStore.onWebhookAlert;
+    crmStore.onWebhookAlert = (alert) => {
+      priorAlert?.(alert);
+      sse.broadcast('crm_webhook_alert', { alert, summary: crmStore.webhookAlertSummary() });
+    };
+    const priorResolved = crmStore.onWebhookAlertResolved;
+    crmStore.onWebhookAlertResolved = (alert) => {
+      priorResolved?.(alert);
+      sse.broadcast('crm_webhook_alert_resolved', { alert, summary: crmStore.webhookAlertSummary() });
+    };
+    const priorAcknowledged = crmStore.onWebhookAlertAcknowledged;
+    crmStore.onWebhookAlertAcknowledged = (alert) => {
+      priorAcknowledged?.(alert);
+      sse.broadcast('crm_webhook_alert', { alert, summary: crmStore.webhookAlertSummary() });
+    };
   }
 
   // #502: reconcile WhatsApp labels into CRM tags. Owner-triggered rather than automatic,
@@ -697,7 +725,15 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
   });
 
   app.get('/api/crm/webhooks/alerts', (c) => {
-    return c.json({ alerts: crmStore.listWebhookAlerts() });
+    return c.json({ alerts: crmStore.listWebhookAlerts(), summary: crmStore.webhookAlertSummary() });
+  });
+
+  // #453: acknowledging mutes an alert without resolving it; recovery
+  // still resolves (and re-arms) it. Idempotent per alert.
+  app.post('/api/crm/webhooks/alerts/:id/acknowledge', (c) => {
+    const alert = crmStore.acknowledgeWebhookAlert(c.req.param('id'));
+    if (!alert) return c.json({ error: 'Webhook alert not found or already resolved' }, 404);
+    return c.json({ alert, summary: crmStore.webhookAlertSummary() });
   });
 
   app.post('/api/crm/webhooks/:id/deliveries/:deliveryId/redrive', (c) => {

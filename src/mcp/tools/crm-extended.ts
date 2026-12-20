@@ -273,6 +273,35 @@ export const crmExtendedTools: McpToolDefinition[] = [
     }),
   },
   {
+    name: 'whatsapp_list_webhook_alerts',
+    description: 'List CRM webhook operator alerts (circuit-breaker trips and dead-letters), deduped per endpoint and auto-resolved on recovery, with active/acknowledged counts.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const store = ctx.memoryStore.getCrmStore();
+      return { alerts: store.listWebhookAlerts(), summary: store.webhookAlertSummary() };
+    },
+  },
+  {
+    name: 'whatsapp_acknowledge_webhook_alert',
+    description: 'Acknowledge (mute) one unresolved CRM webhook alert. Acknowledging never resolves it — recovery still resolves and re-arms the alert. Idempotent per alert.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'Webhook alert ID from whatsapp_list_webhook_alerts' } },
+      required: ['id'],
+    },
+    handler: async (args, ctx) => {
+      const id = requiredString(args.id, 'id');
+      const store = ctx.memoryStore.getCrmStore();
+      const alert = store.acknowledgeWebhookAlert(id);
+      if (!alert) throw new Error('Webhook alert not found or already resolved');
+      return { alert, summary: store.webhookAlertSummary() };
+    },
+  },
+  {
     name: 'whatsapp_create_webhook',
     description: 'Register a new CRM outbound webhook endpoint subscribed to catalog events (returns signing secret once on creation). Deliveries carry the versioned catalog envelope; the durable outbox retries with a ladder and circuit-breaker.',
     readOnly: false,
