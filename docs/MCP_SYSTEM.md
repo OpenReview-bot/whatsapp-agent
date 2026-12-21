@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 143 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 145 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -85,7 +85,7 @@ Chat history queries, message search, media sending, sticker creation, and messa
 | `whatsapp_retry_send_intent` | Retry a failed or uncertain outbound WhatsApp send intent. | **intentId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_contact_dossier` | Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments). | **chatId***, name, stage, addFact, addCommitment | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
-### Sales, Offers & Deal Pipeline (16 tools)
+### Sales, Offers & Deal Pipeline (18 tools)
 
 Lead qualification, offer calculation, discount validation, and deal stage transitions.
 
@@ -107,6 +107,8 @@ Lead qualification, offer calculation, discount validation, and deal stage trans
 | `whatsapp_simulate_sales` | Simulate a dry-run Sales Agent turn for a prospect message. | brandId, **text***, contactId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_sales_config` | Update Sales Agent playbook configuration for a brand. | brandId, enabled, personaStyle, dialect, maxDiscountPct, requireApprovalAboveCents, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_upsert_sales_product` | Create or update a product in the brand sales catalog. | brandId, **sku***, **name***, category, **priceCents***, currency, **stockCount***, description, externalId, imageUrls, presentationText | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_store_event_log` | Store webhook delivery log for a brand: metadata-only event summaries, status counts, and id-only deliveries awaiting store API credentials. Payloads are never returned. | brandId, provider | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_order_timeline` | Chronological timeline for one store order: the deliveries that built it plus its payment milestone. Customer details are never returned. | brandId, **orderId*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
 ### CRM Contacts, Tags, Notes & Webhooks (22 tools)
 
@@ -253,7 +255,7 @@ An external MCP client session combines three properties that together enable pr
 
 Every tool is classified in the `TOOL_TIERS` registry as `read`, `exfil`, or `mutate`, and the classification is advertised to MCP hosts as `readOnlyHint` / `destructiveHint` annotations:
 
-- **read** (70 tools): returns data, no side effects. Results pass through the framing serializer.
+- **read** (72 tools): returns data, no side effects. Results pass through the framing serializer.
 - **exfil** (12 tools): can move private data out of the session — `whatsapp_query_sql_readonly`, `whatsapp_funnel_scatter_gather`, `whatsapp_send_message`, `whatsapp_send_interactive`, `whatsapp_chat_initiate`, `whatsapp_create_broadcast`, `whatsapp_control_broadcast`, `whatsapp_tick_broadcast_followups`, `whatsapp_call_external_mcp_tool`, `whatsapp_test_webhook`, `whatsapp_redrive_webhook_delivery`, `whatsapp_run_agent_plan`.
 - **mutate** (61 tools): state changes. A destructive / memory-writing subset (deletes, workspace reset, credential minting, webhook creation, memory consolidation, dossier writes, …) is additionally gated once the session is tainted.
 
