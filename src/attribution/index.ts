@@ -1,8 +1,13 @@
 export { captureFunnelParams, captureMetaReferral, captureOrganic } from './capture';
-export type { CaptureContext, FunnelParams } from './capture';
-export { AttributionStore } from './store';
+export type { CaptureContext } from './capture';
+export { bindFunnelRef, captureFunnelClick, extractFunnelRefToken, funnelRefLine, parseFunnelParams } from './funnel-capture';
+export type { FunnelCaptureResult, FunnelParams } from './funnel-capture';
+export { AttributionStore, PENDING_CLICK_TTL_MS } from './store';
 export type { ConversionSuppressionCounts, ConversionSuppressionReason } from './store';
-export type { AttributionOrigin, AttributionPlatform, AttributionTouch, AttributionTouchInput } from './types';
+export type {
+  AttributionOrigin, AttributionPlatform, AttributionTouch, AttributionTouchInput,
+  FunnelEntrySurface, PendingClickCounts, PendingClickInput,
+} from './types';
 export { campaignRevenue } from './rollup';
 export { CONVERSION_EVENTS, DEFAULT_STAGE_EVENTS, planConversion } from './conversions';
 export type { ConversionInput, ConversionPlan, ConversionSkipReason, PlannedConversion } from './conversions';

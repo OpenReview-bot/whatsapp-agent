@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CORE_CONTENT } from './data/core';
 import type { Locale, VerticalConfig, VerticalSlug } from './types';
 import { InteractiveLeadFunnel } from '../lead-funnel/InteractiveLeadFunnel';
+import { appendFunnelRef, resolveFunnelRef } from '../attribution';
 import type { IndustryId } from '../lead-funnel/types';
 
 interface LandingPageProps {
@@ -39,6 +40,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   freeDownloadUrl,
 }) => {
   const [locale, setLocale] = useState<Locale>(initialLocale);
+  const [funnelRef, setFunnelRef] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    let cancelled = false;
+    void resolveFunnelRef().then((token) => {
+      if (!cancelled && token) setFunnelRef(token);
+      return token;
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   const resolvedSalesNumber =
     salesWhatsappNumber ||
@@ -71,9 +82,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const directWhatsappHref = useMemo(() => {
     const cleanNumber = resolvedSalesNumber.replace(/[^\d]/g, '');
-    const encodedText = encodeURIComponent(content.whatsappPrefillMessage);
+    const encodedText = encodeURIComponent(appendFunnelRef(content.whatsappPrefillMessage, funnelRef));
     return `https://wa.me/${cleanNumber}?text=${encodedText}`;
-  }, [resolvedSalesNumber, content.whatsappPrefillMessage]);
+  }, [resolvedSalesNumber, content.whatsappPrefillMessage, funnelRef]);
 
   const allFaqs = useMemo(
     () => [...content.verticalFaqs, ...core.coreFaqs],
