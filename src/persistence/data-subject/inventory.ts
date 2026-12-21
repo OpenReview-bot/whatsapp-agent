@@ -277,6 +277,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // #305: completion claims a team member made and how the verifier decided them.
   ceo_completion_claims: team('completion claims by team members and their verification decisions'),
   followup_dispositions: team('why a scheduled follow-up was sent, held or dropped'),
+  ceo_contract_audit: team('the audit trail of delegation contract edits'),
   ceo_reminders: team('reminders the owner asked the assistant to bring up'),
   ceo_priorities: team('the owner’s priorities that the digest ranks work by'),
   executive_draft_edits: team('the owner’s edits to messages for team members'),

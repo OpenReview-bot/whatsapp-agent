@@ -3,6 +3,10 @@ import { useLocale } from '../../locale-context';
 import { confirmDialog, confirmThen } from '../confirm';
 import { CeoRemindersPanel } from './CeoRemindersPanel';
 import {
+  contractFormOf, parseContract, parseContractHistory, validateContractForm,
+  type ContractAuditView, type ContractForm, type ContractView,
+} from './contract-form';
+import {
   browserTimeZone, EXECUTIVE_MESSAGE_LOCALES, isMessageLocale, isNotifyPolicy, NOTIFY_POLICIES, parseSchedule, TEMPLATE_KEYS, TEMPLATE_VARIABLES,
   validExecutivePhone, validTemplateText, validTimeZone, type ExecutiveMessageLocale, type ExecutiveTemplateKey, type NotifyPolicy
 } from './executive-validation';
@@ -24,6 +28,10 @@ interface FollowUpThread {
   snoozedUntil: number | null;
   /** #302: set once the CEO has seen the escalation; the digest stops listing it. */
   ceoAckAt: number | null;
+  /** #304: the task's contract; null keeps the free-text behaviour. */
+  contract: ContractView | null;
+  /** #304 remainder: the revision the employee was last briefed on. */
+  contractBriefedRevision: number | null;
 }
 
 interface RosterMember {
@@ -84,6 +92,8 @@ function parseThreads(value: unknown): FollowUpThread[] {
       blockerReason: typeof item.blockerReason === 'string' ? item.blockerReason : null,
       snoozedUntil: typeof item.snoozedUntil === 'number' ? item.snoozedUntil : null,
       ceoAckAt: typeof item.ceoAckAt === 'number' ? item.ceoAckAt : null,
+      contract: parseContract(item.contract),
+      contractBriefedRevision: typeof item.contractBriefedRevision === 'number' ? item.contractBriefedRevision : null,
       updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : 0,
     });
   }
@@ -204,6 +214,11 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     offset: 0,
     revision: 0,
   });
+  // #304 remainder: the open contract editor and audit list, one thread at a time.
+  const [contractEditor, setContractEditor] = useState<{ threadKey: string; form: ContractForm } | null>(null);
+  const [contractHistory, setContractHistory] = useState<{
+    threadKey: string; entries: ContractAuditView[]; failed: boolean;
+  } | null>(null);
   const pageOffset = pageCursor.section === section ? pageCursor.offset : 0;
   const pageRevision = pageCursor.section === section ? pageCursor.revision : 0;
   const updatePageOffset = useCallback((next: number | ((prev: number) => number)) => {
@@ -507,6 +522,68 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     }
   };
 
+  // #304 remainder: save the edited contract under the revision the editor saw.
+  const handleSaveContract = async (thread: FollowUpThread) => {
+    if (!contractEditor || lock.current || loading || loadFailed) return;
+    const checked = validateContractForm(contractEditor.form);
+    if (!checked.ok) {
+      setError(tr('راجع شروط المهمة: المطلوب ومعيار إنجاز واحد على الأقل، والمتابعة بين 5 و10080 دقيقة.', 'Check the contract: a deliverable, at least one done criterion, and a cadence of 5-10080 minutes.'));
+      return;
+    }
+    const threadKey = thread.id || thread.taskKey || thread.chatId;
+    lock.current = true;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(`${PREFIX}/followups/${encodeURIComponent(threadKey)}/contract`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedRevision: thread.contract?.revision ?? 0, contract: checked.contract }),
+      });
+      const data: unknown = await res.json().catch(() => undefined);
+      if (res.status === 409) {
+        setError(tr('الشروط اتغيرت من مكان تاني. حدّث البيانات وعدّل من جديد.', 'The contract changed elsewhere. Refresh and edit again.'));
+        bumpPageRevision();
+        return;
+      }
+      if (!res.ok || !isRecord(data) || !Array.isArray(data.activeThreads)) {
+        throw new Error(isRecord(data) && typeof data.error === 'string' ? data.error : tr('تعذر حفظ الشروط', 'Contract save failed'));
+      }
+      setThreads(parseThreads(data.activeThreads));
+      bumpPageRevision();
+      setContractEditor(null);
+      setContractHistory(null);
+      setNotice(tr('تم حفظ شروط المهمة. الموظف هيوصله تحديث بالشروط الجديدة.', 'Contract saved. The employee will receive the updated terms.'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tr('تعذر حفظ الشروط', 'Contract save failed'));
+    } finally {
+      lock.current = false;
+      setSaving(false);
+    }
+  };
+
+  const handleToggleContractHistory = async (thread: FollowUpThread) => {
+    const threadKey = thread.id || thread.taskKey || thread.chatId;
+    if (contractHistory?.threadKey === threadKey) {
+      setContractHistory(null);
+      return;
+    }
+    setContractHistory({ threadKey, entries: [], failed: false });
+    try {
+      const res = await fetch(`${PREFIX}/followups/${encodeURIComponent(threadKey)}/contract-history`, {
+        credentials: 'include', cache: 'no-store',
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data: unknown = await res.json();
+      if (!isRecord(data) || !Array.isArray(data.history)) throw new Error('Invalid history');
+      setContractHistory({ threadKey, entries: parseContractHistory(data.history), failed: false });
+    } catch {
+      setContractHistory({ threadKey, entries: [], failed: true });
+    }
+  };
+
   const handleResolveConflict = async (id: string, resolution: string) => {
     if (lock.current || !(await confirmDialog({ title: tr('اعتماد هذا القرار؟','Confirm this resolution?'), confirmLabel: tr('اعتماد','Confirm'), tone: 'default' }))) return;
     if (lock.current || loading || loadFailed) return;
@@ -545,6 +622,148 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     {nextOffset!==null&&<button type="button" className="tc-secondary" disabled={saving} onClick={()=>updatePageOffset(nextOffset)}>{tr('التالي','Next')}</button>}
     <button type="button" className="tc-secondary" disabled={saving} onClick={bumpPageRevision}>{tr('تحديث','Refresh records')}</button></div>;
   const recordState=!visiblePage&&(pageFailed?<div className="tc-state" role="alert">{tr('تعذر تحميل السجلات.','Could not load records.')}<button type="button" onClick={bumpPageRevision}>{tr('إعادة المحاولة','Retry records')}</button></div>:<output className="tc-state block">{tr('جارٍ تحميل السجلات…','Loading records…')}</output>);
+
+  // #304 remainder: the contract view, editor and audit list under one follow-up row.
+  const CRITERION_SLOTS = ['criterion-first', 'criterion-second', 'criterion-third'] as const;
+  const authorityLabels: Record<ContractView['authority'], string> = {
+    report_only: tr('تقارير بس', 'Report only'),
+    decide_within_scope: tr('يقرر في حدود الشروط', 'Decide within scope'),
+    needs_ceo_approval: tr('أي قرار بموافقتك', 'Needs your approval'),
+  };
+  const criticalityLabels: Record<ContractView['criticality'], string> = {
+    low: tr('منخفضة', 'Low'),
+    normal: tr('عادية', 'Normal'),
+    high: tr('عالية', 'High'),
+  };
+  const verifierLabel = (verifier: ContractView['verifier']): string => {
+    if (verifier === 'ceo') return tr('إنت', 'You');
+    if (verifier === 'none') return tr('بدون مراجعة', 'No verifier');
+    return roster.find((member) => member.id === verifier.rosterMemberId)?.name ?? verifier.rosterMemberId;
+  };
+  const contractFieldLabels: Record<string, string> = {
+    deliverable: tr('المطلوب', 'Deliverable'),
+    doneWhen: tr('معايير الإنجاز', 'Done criteria'),
+    dueAt: tr('الموعد', 'Deadline'),
+    authority: tr('الصلاحية', 'Authority'),
+    scopeNotes: tr('حدود الصلاحية', 'Scope'),
+    checkInEveryMinutes: tr('إيقاع المتابعة', 'Check-in cadence'),
+    verifier: tr('مين يقبل الإنجاز', 'Verifier'),
+    criticality: tr('الأهمية', 'Criticality'),
+  };
+  const renderContract = (thread: FollowUpThread) => {
+    const threadKey = thread.id || thread.taskKey || thread.chatId;
+    const contract = thread.contract;
+    const editing = contractEditor?.threadKey === threadKey;
+    const historyOpen = contractHistory?.threadKey === threadKey;
+    const briefed = contract !== null && (thread.contractBriefedRevision ?? 0) >= contract.revision;
+    const form = editing ? contractEditor.form : null;
+    const formValid = form ? validateContractForm(form).ok : false;
+    const setForm = (patch: Partial<ContractForm>) => {
+      if (contractEditor?.threadKey === threadKey) {
+        setContractEditor({ threadKey, form: { ...contractEditor.form, ...patch } });
+      }
+    };
+    return (
+      <div className="flex w-full flex-col gap-1.5 pt-1 text-sm">
+        {contract ? (
+          <dl className="flex flex-col gap-0.5">
+            <div className="flex flex-wrap gap-x-2"><dt className="text-[var(--wa-text-muted)]">{contractFieldLabels.deliverable}</dt><dd dir="auto">{contract.deliverable}</dd></div>
+            <div className="flex flex-wrap gap-x-2"><dt className="text-[var(--wa-text-muted)]">{contractFieldLabels.doneWhen}</dt><dd dir="auto">{contract.doneWhen.join(' · ')}</dd></div>
+            <div className="flex flex-wrap gap-x-2"><dt className="text-[var(--wa-text-muted)]">{contractFieldLabels.dueAt}</dt><dd>{contract.dueAt ? <bdi>{new Date(contract.dueAt).toLocaleString(language === 'ar' ? 'ar-EG' : 'en-GB')}</bdi> : tr('من غير موعد', 'No deadline')}</dd></div>
+            <div className="flex flex-wrap gap-x-2"><dt className="text-[var(--wa-text-muted)]">{contractFieldLabels.authority}</dt><dd>{authorityLabels[contract.authority]}</dd></div>
+            {contract.scopeNotes && <div className="flex flex-wrap gap-x-2"><dt className="text-[var(--wa-text-muted)]">{contractFieldLabels.scopeNotes}</dt><dd dir="auto">{contract.scopeNotes}</dd></div>}
+            <div className="flex flex-wrap gap-x-2"><dt className="text-[var(--wa-text-muted)]">{contractFieldLabels.checkInEveryMinutes}</dt><dd>{contract.checkInEveryMinutes !== null ? tr(`كل ${contract.checkInEveryMinutes} دقيقة`, `Every ${contract.checkInEveryMinutes} minutes`) : tr('الإيقاع العام', 'Global cadence')}</dd></div>
+            <div className="flex flex-wrap gap-x-2"><dt className="text-[var(--wa-text-muted)]">{contractFieldLabels.verifier}</dt><dd>{verifierLabel(contract.verifier)}</dd></div>
+            <div className="flex flex-wrap gap-x-2"><dt className="text-[var(--wa-text-muted)]">{contractFieldLabels.criticality}</dt><dd>{criticalityLabels[contract.criticality]}</dd></div>
+            <div className="flex flex-wrap gap-x-2"><dt className="text-[var(--wa-text-muted)]">{tr('المراجعة', 'Revision')}</dt><dd><bdi>{contract.revision}</bdi> · {briefed ? tr('الموظف استلم الشروط', 'Employee briefed') : tr('بانتظار إرسال تحديث الشروط', 'Update briefing pending')}</dd></div>
+          </dl>
+        ) : (
+          <p className="text-[var(--wa-text-muted)]">{tr('مفيش شروط متفق عليها للمهمة دي.', 'No contract on this task.')}</p>
+        )}
+        <div className="flex flex-wrap gap-1.5">
+          {thread.status === 'active' && !editing && (
+            <button type="button" disabled={saving} onClick={() => setContractEditor({ threadKey, form: contractFormOf(contract) })} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">
+              {contract ? tr('تعديل الشروط', 'Edit contract') : tr('إضافة شروط', 'Add contract')}
+            </button>
+          )}
+          {contract && (
+            <button type="button" disabled={saving} onClick={() => void handleToggleContractHistory(thread)} aria-expanded={historyOpen} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">
+              {tr('سجل التعديلات', 'History')}
+            </button>
+          )}
+        </div>
+        {editing && form && (
+          <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); void handleSaveContract(thread); }}>
+            <label className="flex flex-col gap-1"><span>{contractFieldLabels.deliverable}</span>
+              <input type="text" dir="auto" value={form.deliverable} maxLength={300} disabled={saving} onChange={(e) => setForm({ deliverable: e.target.value })} className="min-h-10 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" />
+            </label>
+            {form.doneWhen.map((criterion, index) => (
+              <label key={CRITERION_SLOTS[index]} className="flex flex-col gap-1"><span>{contractFieldLabels.doneWhen} <bdi>{index + 1}</bdi></span>
+                <input type="text" dir="auto" value={criterion} maxLength={200} disabled={saving} onChange={(e) => {
+                  const doneWhen: [string, string, string] = [...form.doneWhen];
+                  doneWhen[index] = e.target.value;
+                  setForm({ doneWhen });
+                }} className="min-h-10 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" />
+              </label>
+            ))}
+            <label className="flex flex-col gap-1"><span>{contractFieldLabels.dueAt}</span>
+              <input type="datetime-local" dir="ltr" value={form.dueAtLocal} disabled={saving} onChange={(e) => setForm({ dueAtLocal: e.target.value })} className="min-h-10 w-64 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" />
+            </label>
+            <label className="flex flex-col gap-1"><span>{contractFieldLabels.authority}</span>
+              <select value={form.authority} disabled={saving} onChange={(e) => { const value = e.target.value; if (value === 'report_only' || value === 'decide_within_scope' || value === 'needs_ceo_approval') setForm({ authority: value }); }} className="min-h-10 w-64 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm">
+                <option value="report_only">{authorityLabels.report_only}</option>
+                <option value="decide_within_scope">{authorityLabels.decide_within_scope}</option>
+                <option value="needs_ceo_approval">{authorityLabels.needs_ceo_approval}</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1"><span>{contractFieldLabels.scopeNotes}</span>
+              <textarea dir="auto" value={form.scopeNotes} maxLength={2000} rows={2} disabled={saving} onChange={(e) => setForm({ scopeNotes: e.target.value })} className="rounded-md border border-[var(--wa-border)] bg-transparent px-3 py-2 text-sm" />
+            </label>
+            <label className="flex flex-col gap-1"><span>{contractFieldLabels.checkInEveryMinutes} ({tr('بالدقائق، فاضي يعني الإيقاع العام', 'minutes, empty keeps the global cadence')})</span>
+              <input type="number" dir="ltr" min={5} max={10080} value={form.checkInEveryMinutes} disabled={saving} onChange={(e) => setForm({ checkInEveryMinutes: e.target.value })} className="min-h-10 w-32 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" />
+            </label>
+            <label className="flex flex-col gap-1"><span>{contractFieldLabels.verifier}</span>
+              <select value={form.verifier} disabled={saving} onChange={(e) => setForm({ verifier: e.target.value })} className="min-h-10 w-64 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm">
+                <option value="ceo">{tr('إنت', 'You')}</option>
+                <option value="none">{tr('بدون مراجعة', 'No verifier')}</option>
+                {roster.map((member) => <option key={member.id} value={`member:${member.id}`}>{member.name}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1"><span>{contractFieldLabels.criticality}</span>
+              <select value={form.criticality} disabled={saving} onChange={(e) => { const value = e.target.value; if (value === 'low' || value === 'normal' || value === 'high') setForm({ criticality: value }); }} className="min-h-10 w-64 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm">
+                <option value="low">{criticalityLabels.low}</option>
+                <option value="normal">{criticalityLabels.normal}</option>
+                <option value="high">{criticalityLabels.high}</option>
+              </select>
+            </label>
+            <p className="text-[var(--wa-text-muted)]">{tr('شغل الفلوس والعملاء والقانون والإنتاج بيترفع للأهمية العالية تلقائيًا، والشغل العالي مبيتقبلش من غير مراجعة.', 'Money, client, legal and production work is raised to high automatically, and high work is never accepted without a verifier.')}</p>
+            <div className="flex gap-1.5">
+              <button type="submit" disabled={saving || !formValid} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">{tr('حفظ الشروط', 'Save contract')}</button>
+              <button type="button" disabled={saving} onClick={() => setContractEditor(null)} className="min-h-8 rounded-md px-2 text-sm">{tr('إلغاء', 'Cancel')}</button>
+            </div>
+          </form>
+        )}
+        {historyOpen && (
+          contractHistory.failed
+            ? <p role="alert" className="tc-danger">{tr('تعذر تحميل سجل التعديلات.', 'Could not load the history.')}</p>
+            : contractHistory.entries.length === 0
+              ? <p className="text-[var(--wa-text-muted)]">{tr('جارٍ تحميل السجل…', 'Loading history…')}</p>
+              : (
+                <ul className="flex flex-col gap-1">
+                  {contractHistory.entries.map((entry) => (
+                    <li key={`${entry.revision}-${entry.createdAt}`} className="flex flex-wrap gap-x-2">
+                      <bdi>{new Date(entry.createdAt).toLocaleString(language === 'ar' ? 'ar-EG' : 'en-GB')}</bdi>
+                      <span>{tr('مراجعة', 'Revision')} <bdi>{entry.previousRevision} → {entry.revision}</bdi></span>
+                      <span>{entry.actor === 'panel' ? tr('من اللوحة', 'Panel edit') : tr('عند التفويض', 'At delegation')}</span>
+                      {entry.changedFields.length > 0 && <span dir="auto">{entry.changedFields.map((field) => contractFieldLabels[field] ?? field).join(' · ')}</span>}
+                    </li>
+                  ))}
+                </ul>
+              )
+        )}
+      </div>
+    );
+  };
 
   return (
     <section
@@ -787,7 +1006,8 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
             {pageThreads.map((thread) => {
               const threadKey = thread.id || thread.taskKey || thread.chatId;
               return (
-              <li key={threadKey} className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--wa-border)] py-1.5">
+              <li key={threadKey} className="flex flex-col gap-1 border-b border-[var(--wa-border)] py-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{thread.employeeName || thread.chatId.replace(/@.*/, '')}</span>
                   <span className="rounded-full border border-[var(--wa-border)] px-2 py-0.5">{thread.state}</span>
@@ -812,6 +1032,8 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
                     </button>
                   </div>
                 )}
+                </div>
+                {renderContract(thread)}
               </li>
               );
             })}

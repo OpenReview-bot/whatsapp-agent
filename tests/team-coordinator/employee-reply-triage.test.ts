@@ -399,8 +399,8 @@ describe('reply routing schema (#306)', () => {
         store.close();
       }
       const check = new Database(join(dir, 'executive-ceo.sqlite'));
-      // 17 since #305's completion_claims audit landed above mediation_ask_peer (16).
-      expect(readSchemaVersions(check)).toEqual([{ store: 'executive', version: 17 }]);
+      // 18 since #304's contract audit landed above #305's completion_claims audit (17).
+      expect(readSchemaVersions(check)).toEqual([{ store: 'executive', version: 18 }]);
       check.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });

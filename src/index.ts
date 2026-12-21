@@ -444,6 +444,8 @@ export async function createFableWhatsAppAgent(options: {
     consensusDeadlines: { sweep: (nowMs) => consensusEngine.sweepDeadlines(nowMs) },
     sendDirectMessage: sendExecutiveText,
     publishSse: (event, data) => sse.broadcast(event, data),
+    // #304 remainder: task escalations fan out through the catalog outbox.
+    emitCatalog: (emission) => emitCatalog(emission, 'crm'),
     resumeMediations: () => conflictMediator.resumeDueWaits(),
     radarAlerts: {
       evaluate: (nowMs, ctx) => radarAlerts.evaluate(nowMs, ctx),
