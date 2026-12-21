@@ -723,7 +723,6 @@ export class SqliteStore {
             row.rowid, messageSearchBody(row.text, row.transcription ?? undefined), row.chat_id,
           ]);
         }
->>>>>>> 1eb2f78 (feat(search): FTS5 cross-chat message search core with cursor pagination (#578))
       } },
     ]);
     this.repairMessageSearchIndex();

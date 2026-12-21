@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 144,
-      "toolListJsonBytes": 71178,
+      "count": 146,
+      "toolListJsonBytes": 74761,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -66,6 +66,7 @@
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
+        "whatsapp_get_message_context",
         "whatsapp_get_messages",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
@@ -127,6 +128,7 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_search_messages",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
@@ -162,8 +164,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 72,
-      "toolListJsonBytes": 31883,
+      "count": 74,
+      "toolListJsonBytes": 35466,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -189,6 +191,7 @@
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
+        "whatsapp_get_message_context",
         "whatsapp_get_messages",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
@@ -234,6 +237,7 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_search_messages",
         "whatsapp_simulate_reply",
         "whatsapp_simulate_sales",
         "whatsapp_store_event_log"
@@ -245,13 +249,15 @@
       "transport": null,
       "authorization": "owner-allowlist-and-read-filter",
       "configuredOptionalServices": [],
-      "count": 4,
-      "toolListJsonBytes": 5168,
+      "count": 6,
+      "toolListJsonBytes": 8751,
       "names": [
+        "whatsapp_get_message_context",
         "whatsapp_get_messages",
         "whatsapp_get_status",
         "whatsapp_list_chats",
-        "whatsapp_search_chat_memory"
+        "whatsapp_search_chat_memory",
+        "whatsapp_search_messages"
       ]
     },
     {
@@ -262,8 +268,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 145,
-      "toolListJsonBytes": 71982,
+      "count": 147,
+      "toolListJsonBytes": 75565,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -322,6 +328,7 @@
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
+        "whatsapp_get_message_context",
         "whatsapp_get_messages",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
@@ -383,6 +390,7 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_search_messages",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
@@ -420,8 +428,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 145,
-      "toolListJsonBytes": 71982,
+      "count": 147,
+      "toolListJsonBytes": 75565,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -480,6 +488,7 @@
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
+        "whatsapp_get_message_context",
         "whatsapp_get_messages",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
@@ -541,6 +550,7 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_search_messages",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
@@ -576,8 +586,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 144,
-      "toolListJsonBytes": 71178,
+      "count": 146,
+      "toolListJsonBytes": 74761,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -635,6 +645,7 @@
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
+        "whatsapp_get_message_context",
         "whatsapp_get_messages",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
@@ -696,6 +707,7 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_search_messages",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
@@ -731,8 +743,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 144,
-      "toolListJsonBytes": 71178,
+      "count": 146,
+      "toolListJsonBytes": 74761,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -790,6 +802,7 @@
         "whatsapp_get_fast_decision_tasks",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
+        "whatsapp_get_message_context",
         "whatsapp_get_messages",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
@@ -851,6 +864,7 @@
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
+        "whatsapp_search_messages",
         "whatsapp_send_interactive",
         "whatsapp_send_message",
         "whatsapp_send_reaction",
@@ -3446,6 +3460,71 @@
       "observedModes": [
         "standalone-managed",
         "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_message_context",
+      "source": {
+        "path": "src/mcp/tools/message-search.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_message_context",
+        "description": "Return the messages surrounding one stored WhatsApp message, resolved by message id alone (optional chatId hint), in chronological order with the anchor marked. Customer text is framed as untrusted data. Read-only; never marks chats read.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "messageId": {
+              "type": "string",
+              "description": "WhatsApp message id (from search or get_messages results)"
+            },
+            "chatId": {
+              "type": "string",
+              "description": "Optional chat JID hint selecting among chats if an id ever collides"
+            },
+            "before": {
+              "type": "number",
+              "description": "Messages before the anchor (0-50, default 5)"
+            },
+            "after": {
+              "type": "number",
+              "description": "Messages after the anchor (0-50, default 5)"
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "structured",
+                "compact"
+              ],
+              "description": "structured (default) returns anchor + messages; compact returns a token-lean text rendering with the anchor kept structured"
+            },
+            "tokenBudget": {
+              "type": "number",
+              "description": "Approximate token ceiling for compact rendering (50-100000)"
+            }
+          },
+          "required": [
+            "messageId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "g04-scoped-reader",
         "full-baileys",
         "full-meta-cloud",
         "core-minimal-baileys",
@@ -6060,6 +6139,139 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_search_messages",
+      "source": {
+        "path": "src/mcp/tools/message-search.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_search_messages",
+        "description": "Search stored WhatsApp messages across all chats (Arabic-normalized full text over message text and voice transcriptions) with chat, sender, date, direction, type and media filters, stable cursor pagination, and optional per-hit context. Results carry message/chat/sender ids and provenance for follow-up calls; customer text is framed as untrusted data. Read-only; never marks chats read.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "Keyword query (max 200 characters); omit for a filter-only listing"
+            },
+            "matchMode": {
+              "type": "string",
+              "enum": [
+                "all",
+                "any"
+              ],
+              "description": "Require every query token (all, default) or any token (any)"
+            },
+            "chatId": {
+              "type": "string",
+              "description": "Restrict to one WhatsApp chat JID"
+            },
+            "senderJid": {
+              "type": "string",
+              "description": "Restrict to one sender JID"
+            },
+            "senderPhone": {
+              "type": "string",
+              "description": "Restrict to one sender phone number (any formatting)"
+            },
+            "after": {
+              "type": [
+                "number",
+                "string"
+              ],
+              "description": "Inclusive lower time bound: ms epoch or ISO date"
+            },
+            "before": {
+              "type": [
+                "number",
+                "string"
+              ],
+              "description": "Inclusive upper time bound: ms epoch or ISO date"
+            },
+            "direction": {
+              "type": "string",
+              "enum": [
+                "incoming",
+                "outgoing"
+              ],
+              "description": "incoming = from customers, outgoing = sent by the owner/agent"
+            },
+            "isFromMe": {
+              "type": "boolean",
+              "description": "Boolean form of direction (true = outgoing)"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "text",
+                "audio",
+                "image",
+                "video",
+                "document",
+                "other",
+                "call"
+              ],
+              "description": "Message type filter"
+            },
+            "hasMedia": {
+              "type": "boolean",
+              "description": "true = only audio/image/video/document, false = only non-media"
+            },
+            "limit": {
+              "type": "number",
+              "description": "Page size 1-100 (default 25)"
+            },
+            "cursor": {
+              "type": "string",
+              "description": "Opaque nextCursor from the previous page of the same filters"
+            },
+            "includeContext": {
+              "type": "boolean",
+              "description": "Attach a surrounding-message window to each hit"
+            },
+            "contextBefore": {
+              "type": "number",
+              "description": "Context messages before each hit (0-10, default 3)"
+            },
+            "contextAfter": {
+              "type": "number",
+              "description": "Context messages after each hit (0-10, default 3)"
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "structured",
+                "compact"
+              ],
+              "description": "structured (default) returns the hit list; compact returns a token-lean text rendering in hit order"
+            },
+            "tokenBudget": {
+              "type": "number",
+              "description": "Approximate token ceiling for compact rendering (50-100000)"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "g04-scoped-reader",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_send_interactive",
       "source": {
         "path": "src/mcp/server.ts",
@@ -7680,6 +7892,7 @@
       "whatsapp_get_fast_decision_tasks",
       "whatsapp_get_learning_state",
       "whatsapp_get_memory_graph",
+      "whatsapp_get_message_context",
       "whatsapp_get_messages",
       "whatsapp_get_persona_settings",
       "whatsapp_get_pipeline_intelligence",
@@ -7741,6 +7954,7 @@
       "whatsapp_search_chat_memory",
       "whatsapp_search_enterprise_memory",
       "whatsapp_search_learning_harness",
+      "whatsapp_search_messages",
       "whatsapp_send_interactive",
       "whatsapp_send_message",
       "whatsapp_send_reaction",
