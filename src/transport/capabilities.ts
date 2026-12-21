@@ -13,7 +13,8 @@ export type TransportFeature =
   | 'inbound-media'
   | 'group-messaging'
   | 'interactive'
-  | 'call-handling';
+  | 'call-handling'
+  | 'message-edit-awareness';
 
 export interface TransportFeatureRow {
   feature: TransportFeature;
@@ -31,7 +32,8 @@ const BAILEYS_FEATURES: TransportFeatureRow[] = [
   { feature: 'inbound-media', supported: true, reason: 'Baileys parses and downloads media messages' },
   { feature: 'group-messaging', supported: true, reason: 'Baileys group addressing' },
   { feature: 'interactive', supported: false, reason: 'Native owner reply prompts require Meta Cloud; Baileys sends numbered text' },
-  { feature: 'call-handling', supported: true, reason: 'Baileys call events with rejectCall for auto-reject and the call log' }
+  { feature: 'call-handling', supported: true, reason: 'Baileys call events with rejectCall for auto-reject and the call log' },
+  { feature: 'message-edit-awareness', supported: true, reason: 'Baileys MESSAGE_EDIT and REVOKE protocol events correct stored history and replan replies' }
 ];
 
 const META_CLOUD_FEATURES: TransportFeatureRow[] = [
@@ -44,7 +46,8 @@ const META_CLOUD_FEATURES: TransportFeatureRow[] = [
   { feature: 'inbound-media', supported: true, reason: 'voice notes are downloaded by media ID and transcribed; image, video and document arrive with their caption, as on Baileys' },
   { feature: 'group-messaging', supported: false, reason: 'Meta transport addresses verified direct phone numbers only' },
   { feature: 'interactive', supported: true, reason: 'Owner reply buttons and lists for bound direct chats in the 24-hour service window' },
-  { feature: 'call-handling', supported: false, reason: 'Meta Cloud integration receives no inbound voice-call webhook and has no call reject control' }
+  { feature: 'call-handling', supported: false, reason: 'Meta Cloud integration receives no inbound voice-call webhook and has no call reject control' },
+  { feature: 'message-edit-awareness', supported: false, reason: 'Meta Cloud API delivers no edit or delete webhooks for customer messages, so corrections cannot be observed' }
 ];
 
 export type TransportKind = 'baileys' | 'meta-cloud';

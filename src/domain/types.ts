@@ -1,5 +1,8 @@
 import type { InteractivePayload, InteractiveSelection, NativeChoiceReceipt } from './interactive-message';
 import type { CustomerTurnState } from './customer-state';
+import type { ChatListSort } from './chat-list-query';
+
+export type { ChatListSort };
 export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
 export type PolicyEffect = 'allow' | 'require_approval' | 'deny';
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
@@ -22,6 +25,10 @@ export interface QuotedMessageInfo {
   senderName?: string;
   text: string;
   type?: string;
+  /** #495: the quoted message was edited; `text` is the corrected text. */
+  edited?: boolean;
+  /** #495: the quoted message was deleted; `text` carries no content. */
+  deleted?: boolean;
 }
 
 /** Historical epoch or milestone summary. Every folded source retains exact raw-message lineage. */
@@ -81,6 +88,12 @@ export interface ChatMessage {
   quotesMe?: boolean;
   reactions?: string[];
   status?: 'pending' | 'sent' | 'delivered' | 'read';
+  /** #495: when the sender last edited this message; `text` holds the corrected text. */
+  editedAt?: number;
+  /** #495: how many edits were applied to this message. */
+  editCount?: number;
+  /** #495: when the sender deleted this message; a tombstone carries no text. */
+  deletedAt?: number;
   sendIntentId?: string;
   deliveryState?: 'queued' | 'attempting' | 'uncertain' | 'failed';
   lastAttemptAt?: number;
@@ -146,6 +159,56 @@ export interface ChatListFilter {
   unassigned?: boolean;
   /** Open or pending: the conversation still needs handling. */
   needsAttention?: boolean;
+  /** #585: free-text discovery over chat name, CRM contact name, phone, and JID. */
+  query?: string;
+  /** #585: true = groups only, false = direct chats only. */
+  isGroup?: boolean;
+  /** #585: only chats with unread messages. */
+  unreadOnly?: boolean;
+  /** #585: CRM tag name (exact, case-insensitive) the contact must carry. */
+  tag?: string;
+  /** #585: CRM dossier stage the contact must be in. */
+  stage?: ContactStage;
+  /** #585: discovery sort; defaults to last_active. */
+  sortBy?: ChatListSort;
+  /** #585: opaque keyset cursor minted by a previous page of the same sort. */
+  cursor?: string;
+  /** #585: page size 1–100 for listChatsPage; listChats ignores paging. */
+  limit?: number;
+  /** #585: include lastMessage + excerpt fields (default true). */
+  includeLastMessage?: boolean;
+}
+
+/** #585: CRM contact summary attached to a chat-list item when a dossier exists. */
+export interface ChatContactSummary {
+  name: string;
+  stage: ContactStage;
+  tags: string[];
+}
+
+/** #585: one chat-list discovery row: the chat plus its triage summaries. */
+export interface ChatListItem extends ChatSummary {
+  /** Present only when a CRM dossier exists for the chat. */
+  contact?: ChatContactSummary;
+  /** Bounded last-message excerpt (see chat-list-query); absent when opted out or empty. */
+  lastMessageExcerpt?: string;
+  excerptTruncated?: boolean;
+  /**
+   * The chats row does not record who sent the last message, so excerpts are
+   * framed as untrusted data for external readers (#581/#583 composition).
+   */
+  excerptProvenance?: 'untrusted';
+  /** Groups only: distinct senders observed in stored messages (no group-metadata store exists). */
+  observedParticipantCount?: number;
+}
+
+/** #585: one page of chat-list discovery results. */
+export interface ChatListPage {
+  chats: ChatListItem[];
+  /** Present only when another page exists; present it with the same sort/filter set. */
+  nextCursor?: string;
+  hasMore: boolean;
+  sortBy: ChatListSort;
 }
 
 export interface DurationAggregate {
@@ -638,7 +701,8 @@ export interface ExecutiveDraftOrigin {
   requiredBriefing?: string;
 }
 
-export type ContactStage = 'lead' | 'qualified' | 'negotiation' | 'customer' | 'vip' | 'archived';
+export const CONTACT_STAGES = ['lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived'] as const;
+export type ContactStage = (typeof CONTACT_STAGES)[number];
 
 export interface ContactDossier {
   chatId: string;

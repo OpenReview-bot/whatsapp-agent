@@ -427,8 +427,44 @@ export class SendIntentService {
    * may own the intent, so this worker requeues it provably pre-network instead of sending
    * a possible duplicate.
    */
+  /**
+   * #495: the answered-message fence. A reply produced from text the
+   * sender has since edited or deleted must never reach the network.
+   * Owner-typed manual sends are exempt (the owner sees current state);
+   * reactions fence only on deletion. Returns the supersede reason.
+   */
+  private answeredMessageFence(intent: SendIntent): 'answered_message_edited' | 'answered_message_deleted' | undefined {
+    const ledger = this.options.memoryStore.getSendLedger();
+    const answeredId = intent.replyToMessageId ?? ledger.batchFirst(intent.id)?.replyToMessageId;
+    if (!answeredId) return undefined;
+    if (intent.actionKind !== 'reaction' && intent.sourceKind !== 'autopilot' && intent.sourceKind !== 'draft') return undefined;
+    const answered = this.options.memoryStore.getMessage(intent.chatId, answeredId);
+    if (!answered) return undefined;
+    if (answered.deletedAt !== undefined) return 'answered_message_deleted';
+    if (intent.actionKind === 'reaction') return undefined;
+    if (answered.editedAt !== undefined && answered.editedAt > intent.createdAt) return 'answered_message_edited';
+    return undefined;
+  }
+
+  /** #495: withdraw queued replies to a corrected message and notify subscribers. */
+  supersedeForAnsweredMessage(chatId: string, messageIds: readonly string[], reason: string): SendIntent[] {
+    const superseded = this.options.memoryStore.getSendLedger()
+      .supersedeQueuedForAnsweredMessage(chatId, messageIds, reason);
+    for (const intent of superseded) this.notify(intent);
+    return superseded;
+  }
+
   private fenceNetworkStart(id: string, attemptId: string, now = Date.now()): boolean {
     const ledger = this.options.memoryStore.getSendLedger();
+    // #495: an edit/delete that landed during preparation stops the send
+    // provably pre-network; the intent is superseded, never requeued.
+    const currentIntent = ledger.getIntent(id);
+    const fenceReason = currentIntent ? this.answeredMessageFence(currentIntent) : undefined;
+    if (fenceReason) {
+      const stopped = ledger.supersedePreparing(id, attemptId, now, fenceReason);
+      if (stopped) this.notify(stopped);
+      return false;
+    }
     let teamDenied = false;
     const verifyTeam: TeamDeliveryVerifier = (intent, db, at) => {
       try {
@@ -468,6 +504,15 @@ export class SendIntentService {
     const current = ledger.getIntent(id);
     if (!current) throw new Error('Send intent does not exist');
     if (current.state !== 'queued') return this.result(current);
+
+    // #495: a queued reply to an edited/deleted message dies here, before
+    // any claim churn; fenceNetworkStart re-checks after preparation.
+    const fenceReason = this.answeredMessageFence(current);
+    if (fenceReason) {
+      const stopped = ledger.supersede(id, fenceReason, now);
+      if (stopped) this.notify(stopped);
+      return this.result(stopped ?? this.requireIntent(id));
+    }
 
     // WA-015: a batch part may only dispatch after its predecessor reached the customer.
     // An unfinished predecessor keeps the part queued; a failed one cancels the remainder,
@@ -746,13 +791,33 @@ export class SendIntentService {
     return results;
   }
 
-  async approveDraft(draftId: string, text?: string, policyRevision = 1, asVoice = false): Promise<{ created: boolean; result?: SendResult }> {
+  async approveDraft(draftId: string, text?: string, policyRevision = 1, asVoice = false): Promise<{
+    created: boolean; result?: SendResult;
+    /** #495: approval refused because the answered message was edited or deleted after the draft. */
+    fenced?: 'answered_message_edited' | 'answered_message_deleted';
+  }> {
     const draft = this.options.memoryStore.getDraft(draftId);
     if (!draft) return { created: false };
     // #415: an expired held draft never becomes a send, even if approval raced the sweep.
     if (draft.status === 'expired' || (draft.status === 'pending' && draft.expiresAt !== undefined && draft.expiresAt <= Date.now())) {
       if (draft.status === 'pending') this.options.memoryStore.updateDraftStatus(draftId, 'expired');
       return { created: false };
+    }
+    // #495: a draft written against text the sender has since corrected
+    // or retracted fails closed. The draft expires; the replan turn
+    // produces a fresh draft against the corrected text.
+    if (draft.status === 'pending') {
+      const answered = this.options.memoryStore.getMessage(draft.chatId, draft.incomingMessageId);
+      const fenced = answered?.deletedAt !== undefined
+        ? 'answered_message_deleted' as const
+        : answered?.editedAt !== undefined && answered.editedAt > draft.createdAt
+          ? 'answered_message_edited' as const
+          : undefined;
+      if (fenced) {
+        this.options.memoryStore.updateDraftStatus(draftId, 'expired');
+        logEvent('info', 'draft_approve_fenced', { draft: draftId, reason: fenced });
+        return { created: false, fenced };
+      }
     }
     if (draft.status !== 'pending') {
       // Historical approvals are read-only acknowledgements, even if aliases changed.

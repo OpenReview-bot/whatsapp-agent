@@ -622,6 +622,7 @@ export async function syncCatalogFeed(
       brandId, sourceId, startedAt, finishedAt: Date.now(),
       status: 'planned', dryRun: true, summary: plan.summary,
       heldSwings: plan.changes.filter((c) => c.swingHeld).map((c) => c.sku),
+      rejections: plan.rejections,
     });
     return { plan, applied: false, heldSwings: run.heldSwings, run };
   }
@@ -630,6 +631,7 @@ export async function syncCatalogFeed(
   const run = catalog.recordSyncRun({
     brandId, sourceId, startedAt, finishedAt: Date.now(),
     status: 'applied', dryRun: false, summary: plan.summary, heldSwings,
+    rejections: plan.rejections,
   });
   return { plan, applied: true, heldSwings, run };
 }

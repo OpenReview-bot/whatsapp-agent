@@ -14,8 +14,9 @@
  * `data.<field>` on the signed webhook body keep working unchanged.
  *
  * Boundary: internal-only SSE events (`draft_updated`, `agent_thought`, …)
- * stay internal; parity applies to catalog events only. `message.edited` /
- * `message.deleted` belong to #495 and are deliberately not defined here.
+ * stay internal; parity applies to catalog events only. `message.edited`
+ * carries the corrected text only; `message.deleted` carries no text at
+ * all, so retracted content never reaches integrators (#495).
  * `presence.updated` and `call.received` are defined with schemas so the
  * sibling lanes (#508/#496, #500) wire their emitters against a stable
  * contract after this catalog merges.
@@ -137,6 +138,28 @@ export const EVENT_CATALOG = [
     sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'wamid.sample', status: 'delivered' },
   },
   {
+    name: 'message.edited', version: 1, sources: ['baileys'],
+    description: 'A sender edited a message; text is the corrected text (the superseded text is never emitted).',
+    fields: [
+      chat, messageIdField,
+      { name: 'text', type: 'string', required: true },
+      { name: 'editedAt', type: 'number', required: true },
+      { name: 'editCount', type: 'number' },
+      { name: 'sender', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'msg-sample', text: 'Corrected text', editedAt: 1700000000000, editCount: 1 },
+  },
+  {
+    name: 'message.deleted', version: 1, sources: ['baileys'],
+    description: 'A sender deleted a message for everyone; the retracted content is never emitted.',
+    fields: [
+      chat, messageIdField,
+      { name: 'deletedAt', type: 'number', required: true },
+      { name: 'sender', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'msg-sample', deletedAt: 1700000000000 },
+  },
+  {
     name: 'template.status_changed', version: 1, sources: ['meta-cloud'],
     description: 'A Meta message template changed approval status or quality score.',
     fields: [
@@ -239,6 +262,38 @@ export const EVENT_CATALOG = [
       { name: 'reason', type: 'string', required: true, values: ['risk_cleared', 'deal_closed', 'alerts_disabled'] },
     ],
     sample: { chatId: '201001234567@s.whatsapp.net', stage: 'closing', severityScore: 1.1, reason: 'risk_cleared' },
+  },
+  {
+    name: 'team.consensus_escalated', version: 1, sources: ['crm'],
+    description: 'A team consensus proposal ended without quorum and escalated to the CEO with a mediation brief. Metadata only: proposal id, vote counts and dissent ratio — never vote reasons or brief text.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'votesCast', type: 'number' },
+      { name: 'eligibleVoters', type: 'number' },
+      { name: 'dissentRatio', type: 'number' },
+      { name: 'cause', type: 'string', values: ['no_quorum', 'deadline'] },
+    ],
+    sample: { proposalId: 'prop-sample', votesCast: 4, eligibleVoters: 4, dissentRatio: 0.5, cause: 'no_quorum' },
+  },
+  {
+    name: 'team.consensus_dissent', version: 1, sources: ['crm'],
+    description: 'A team consensus proposal reached quorum while the heaviest dissenter named a blocker (consensus_reached_with_dissent). Metadata only: the blocker text stays in the CEO notice, never in the catalog payload.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'winningOption', type: 'string' },
+      { name: 'dissentRatio', type: 'number' },
+    ],
+    sample: { proposalId: 'prop-sample', winningOption: 'keep', dissentRatio: 0.33 },
+  },
+  {
+    name: 'team.consensus_deadline', version: 1, sources: ['crm'],
+    description: 'A team consensus proposal moved along its deadline ladder: reminded before the deadline, escalated at it, or parked safely after escalation. Metadata only.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'stage', type: 'string', required: true, values: ['reminded', 'escalated', 'parked'] },
+      { name: 'deadlineAt', type: 'number' },
+    ],
+    sample: { proposalId: 'prop-sample', stage: 'reminded', deadlineAt: 1700000000000 },
   },
 ] as const satisfies readonly CatalogEntry[];
 
@@ -426,6 +481,35 @@ export function mapBaileysReceipt(input: {
   return { event: 'message.receipt_updated', data: { chatId: input.chatId, messageId: input.messageId, receipt: input.receipt } };
 }
 
+// --- Edit/delete mappers (#495) -------------------------------------------
+
+/** An edit emits the corrected text only; the superseded text stays in the local audit trail. */
+export function mapMessageEdited(input: {
+  chatId: string; messageId: string; text: string; editedAt: number; editCount?: number; sender?: string;
+}): CatalogEmission {
+  return {
+    event: 'message.edited',
+    data: {
+      chatId: input.chatId, messageId: input.messageId, text: input.text, editedAt: input.editedAt,
+      ...(input.editCount !== undefined ? { editCount: input.editCount } : {}),
+      ...(input.sender ? { sender: input.sender } : {}),
+    },
+  };
+}
+
+/** A delete emits ids and timing only — never the retracted content. */
+export function mapMessageDeleted(input: {
+  chatId: string; messageId: string; deletedAt: number; sender?: string;
+}): CatalogEmission {
+  return {
+    event: 'message.deleted',
+    data: {
+      chatId: input.chatId, messageId: input.messageId, deletedAt: input.deletedAt,
+      ...(input.sender ? { sender: input.sender } : {}),
+    },
+  };
+}
+
 // --- Interactive mappers (#418/#431 lifecycle) ---------------------------
 
 export function mapInteractivePromptSent(input: {
@@ -564,6 +648,62 @@ export function mapRadarAlertResolved(input: RadarAlertResolvedLike): CatalogEmi
       stage: input.stage,
       severityScore: input.severityScore,
       reason: input.reason,
+    },
+  };
+}
+
+export interface ConsensusEscalatedLike {
+  proposalId: string;
+  votesCast: number;
+  eligibleVoters: number;
+  dissentRatio: number;
+  cause: 'no_quorum' | 'deadline';
+}
+
+/** Consensus emissions carry tallies only; vote reasons and brief text never leave through the catalog. */
+export function mapConsensusEscalated(input: ConsensusEscalatedLike): CatalogEmission {
+  return {
+    event: 'team.consensus_escalated',
+    data: {
+      proposalId: input.proposalId,
+      votesCast: input.votesCast,
+      eligibleVoters: input.eligibleVoters,
+      dissentRatio: input.dissentRatio,
+      cause: input.cause,
+    },
+  };
+}
+
+export interface ConsensusDissentLike {
+  proposalId: string;
+  winningOption: string;
+  dissentRatio: number;
+}
+
+export function mapConsensusDissent(input: ConsensusDissentLike): CatalogEmission {
+  return {
+    event: 'team.consensus_dissent',
+    data: {
+      proposalId: input.proposalId,
+      winningOption: input.winningOption,
+      dissentRatio: input.dissentRatio,
+    },
+  };
+}
+
+export interface ConsensusDeadlineLike {
+  proposalId: string;
+  stage: 'reminded' | 'escalated' | 'parked';
+  deadlineAt: number;
+}
+
+export function mapConsensusDeadline(input: ConsensusDeadlineLike): CatalogEmission {
+  return {
+    event: 'team.consensus_deadline',
+    data: {
+      proposalId: input.proposalId,
+      stage: input.stage,
+      deadlineAt: input.deadlineAt,
     },
   };
 }

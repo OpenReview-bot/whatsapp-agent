@@ -40,7 +40,11 @@ export type SSEEventType =
   | 'automation_standdown'
   // #500: call status transitions are internal cockpit events; the
   // catalog carries call.received (dotted) for integrators.
-  | 'call_updated';
+  | 'call_updated'
+  // #495: sender edits/deletes correct the cockpit bubble in place; the
+  // catalog carries message.edited / message.deleted (dotted).
+  | 'message_edited'
+  | 'message_deleted';
 
 export interface SSEMessage {
   event: SSEEventType;

@@ -19,11 +19,18 @@ import {
 } from './payment-evidence';
 import {
   isSalesOrderStatus,
+  type OrderTimeline,
+  type OrderTimelineEntry,
   type SalesOrder,
   type SalesOrderItem,
   type SalesOrderStatus,
   type StoreConnection,
+  type StoreEventCounts,
+  type StoreEventSummary,
 } from './types';
+
+/** Ignore reason recorded for id-only store deliveries; counted as credentials-needed. */
+export const ID_ONLY_IGNORE_REASON = 'id-only delivery: fetching the order requires store API credentials';
 
 export interface StoreOrderInput {
   provider: string;
@@ -290,16 +297,17 @@ export class SalesOrdersStore {
     payloadJson: string;
     chatId?: string;
     phone?: string;
-  }): { duplicate: boolean } {
+  }): { duplicate: boolean; id?: string } {
     return sqliteTransaction(this.db, 'immediate', () => {
       const orderKey = this.orderKey(input.brandId, input.provider, input.externalId);
       if (this.orderWasErased(orderKey)) return { duplicate: true };
+      const id = `evt_${randomUUID()}`;
       const result = this.db.query(
         `INSERT INTO store_webhook_events (id, brand_id, provider, event_id, event_type, order_key, payload_json, chat_id, phone, status, received_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
          ON CONFLICT(brand_id, provider, event_id) DO NOTHING`
-      ).run(`evt_${randomUUID()}`, input.brandId, input.provider, input.eventId, input.eventType, orderKey, input.payloadJson, input.chatId ?? null, input.phone ?? null, Date.now());
-      return { duplicate: result.changes === 0 };
+      ).run(id, input.brandId, input.provider, input.eventId, input.eventType, orderKey, input.payloadJson, input.chatId ?? null, input.phone ?? null, Date.now());
+      return result.changes === 0 ? { duplicate: true } : { duplicate: false, id };
     });
   }
 
@@ -314,6 +322,101 @@ export class SalesOrdersStore {
   markEventProcessed(id: string, status: 'processed' | 'ignored' | 'failed', error?: string): void {
     this.db.query('UPDATE store_webhook_events SET status=?, error=?, processed_at=? WHERE id=?')
       .run(status, error?.slice(0, 300) ?? null, Date.now(), id);
+  }
+
+  private mapEventSummary(row: RawEventRow): StoreEventSummary {
+    const event = mapEvent(row);
+    return {
+      id: event.id,
+      provider: event.provider,
+      eventId: event.eventId,
+      eventType: event.eventType,
+      status: event.status,
+      error: event.error,
+      receivedAt: event.receivedAt,
+      processedAt: event.processedAt,
+    };
+  }
+
+  /** Owner-facing delivery log: metadata only, newest first; payloads never leave the store. */
+  listStoreEvents(brandId: string, options: { provider?: string; limit?: number } = {}): StoreEventSummary[] {
+    const bounded = Math.max(1, Math.min(options.limit ?? 50, 200));
+    const rows = options.provider
+      ? this.db.query<RawEventRow, [string, string, number]>(
+          'SELECT * FROM store_webhook_events WHERE brand_id=? AND provider=? ORDER BY received_at DESC, id DESC LIMIT ?'
+        ).all(brandId, options.provider, bounded)
+      : this.db.query<RawEventRow, [string, number]>(
+          'SELECT * FROM store_webhook_events WHERE brand_id=? ORDER BY received_at DESC, id DESC LIMIT ?'
+        ).all(brandId, bounded);
+    return rows.map((row) => this.mapEventSummary(row));
+  }
+
+  getStoreEvent(brandId: string, id: string): StoreEventSummary | null {
+    const row = this.db.query<RawEventRow, [string, string]>(
+      'SELECT * FROM store_webhook_events WHERE brand_id=? AND id=? LIMIT 1'
+    ).get(brandId, id);
+    return row ? this.mapEventSummary(row) : null;
+  }
+
+  storeEventSummary(brandId: string): StoreEventCounts {
+    const rows = this.db.query<{ status: string; n: number }, [string]>(
+      'SELECT status, COUNT(*) AS n FROM store_webhook_events WHERE brand_id=? GROUP BY status'
+    ).all(brandId);
+    const byStatus: StoreEventCounts['byStatus'] = { pending: 0, processed: 0, ignored: 0, failed: 0 };
+    for (const row of rows) {
+      if (row.status === 'pending' || row.status === 'processed' || row.status === 'ignored' || row.status === 'failed') {
+        byStatus[row.status] = row.n;
+      }
+    }
+    const idOnly = this.db.query<{ n: number }, [string, string]>(
+      "SELECT COUNT(*) AS n FROM store_webhook_events WHERE brand_id=? AND status='ignored' AND error=?"
+    ).get(brandId, ID_ONLY_IGNORE_REASON);
+    const last = this.db.query<{ at: number | null }, [string]>(
+      'SELECT MAX(received_at) AS at FROM store_webhook_events WHERE brand_id=?'
+    ).get(brandId);
+    return { byStatus, idOnlyIgnored: idOnly?.n ?? 0, lastEventAt: last?.at ?? undefined };
+  }
+
+  /** Re-queues one failed delivery for the drain; only a failed event can be retried. */
+  retryStoreEvent(brandId: string, id: string): boolean {
+    const res = this.db.query(
+      "UPDATE store_webhook_events SET status='pending', error=NULL, processed_at=NULL WHERE brand_id=? AND id=? AND status='failed'"
+    ).run(brandId, id);
+    return res.changes === 1;
+  }
+
+  /**
+   * Chronological order history: the store deliveries that built the order
+   * (matched by the privacy order key) plus the order's own milestones.
+   */
+  orderTimeline(brandId: string, orderId: string): OrderTimeline | null {
+    const order = this.getOrder(brandId, orderId);
+    if (!order) return null;
+    const keyRow = this.db.query<{ order_key: string }, [string, string]>(
+      'SELECT order_key FROM sales_orders WHERE brand_id=? AND id=? LIMIT 1'
+    ).get(brandId, orderId);
+    const entries: OrderTimelineEntry[] = [{ kind: 'order_created', at: order.createdAt, status: order.status }];
+    if (keyRow) {
+      const rows = this.db.query<RawEventRow, [string, string, string]>(
+        'SELECT * FROM store_webhook_events WHERE brand_id=? AND provider=? AND order_key=? ORDER BY received_at ASC, id ASC LIMIT 100'
+      ).all(brandId, order.provider, keyRow.order_key);
+      for (const row of rows) {
+        const event = mapEvent(row);
+        entries.push({
+          kind: 'store_event',
+          at: event.processedAt ?? event.receivedAt,
+          eventType: event.eventType,
+          status: event.status,
+          error: event.error,
+        });
+      }
+    }
+    if (order.paidAt !== undefined) entries.push({ kind: 'payment_confirmed', at: order.paidAt, status: order.status });
+    if (order.updatedAt > order.createdAt && order.updatedAt !== order.paidAt) {
+      entries.push({ kind: 'order_updated', at: order.updatedAt, status: order.status });
+    }
+    entries.sort((a, b) => a.at - b.at);
+    return { order, entries };
   }
 
   // --- Orders ---------------------------------------------------------------

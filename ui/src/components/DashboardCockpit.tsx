@@ -69,6 +69,7 @@ function isChatMessage(value: EventPayload): value is EventPayload & ChatMessage
     (deliveryState === undefined || deliveryState === 'queued' || deliveryState === 'attempting' ||
       deliveryState === 'uncertain' || deliveryState === 'failed') &&
     (value.lastAttemptAt === undefined || typeof value.lastAttemptAt === 'number') &&
+    [value.editedAt, value.editCount, value.deletedAt].every((field) => field === undefined || typeof field === 'number') &&
     [value.senderName, value.mediaUrl, value.transcription, value.replyToId,
       value.sendIntentId, value.nativeMessageId].every(optionalString) &&
     (reactions === undefined || (Array.isArray(reactions) && reactions.every((emoji: unknown) => typeof emoji === 'string'))) &&
@@ -560,6 +561,46 @@ export function DashboardCockpit() {
             })
           );
         }
+      } catch {
+        console.debug('[Dashboard] Ignored malformed event');
+      }
+    });
+
+    // #495: a sender edit corrects the bubble in place; a delete
+    // tombstones it. Neither event carries superseded content.
+    eventSource.addEventListener('message_edited', (e: MessageEvent) => {
+      try {
+        const payload = readEvent(e);
+        if (!payload) return;
+        const { chatId, messageId, text, editedAt, editCount } = payload;
+        if (typeof chatId !== 'string' || typeof messageId !== 'string' || typeof text !== 'string') return;
+        if (selectedChatIdRef.current === chatId) {
+          setMessages((prev) => prev.map((message) =>
+            message.id === messageId
+              ? { ...message, text, editedAt: typeof editedAt === 'number' ? editedAt : message.editedAt, editCount: typeof editCount === 'number' ? editCount : message.editCount }
+              : message
+          ));
+        }
+        void refreshChats(setChats);
+      } catch {
+        console.debug('[Dashboard] Ignored malformed event');
+      }
+    });
+
+    eventSource.addEventListener('message_deleted', (e: MessageEvent) => {
+      try {
+        const payload = readEvent(e);
+        if (!payload) return;
+        const { chatId, messageId, deletedAt } = payload;
+        if (typeof chatId !== 'string' || typeof messageId !== 'string') return;
+        if (selectedChatIdRef.current === chatId) {
+          setMessages((prev) => prev.map((message) =>
+            message.id === messageId
+              ? { ...message, text: '', transcription: undefined, deletedAt: typeof deletedAt === 'number' ? deletedAt : Date.now() }
+              : message
+          ));
+        }
+        void refreshChats(setChats);
       } catch {
         console.debug('[Dashboard] Ignored malformed event');
       }

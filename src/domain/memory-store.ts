@@ -25,6 +25,7 @@ import type {
   AgentDraft,
   AgentMode,
   ChatListFilter,
+  ChatListPage,
   ConversationLifecycleEvent,
   ConversationMetrics,
   ConversationStatus,
@@ -89,6 +90,25 @@ export class MemoryStore {
     return this.sqlite.updateMessageStatus(chatId, messageId, status);
   }
 
+  /** #495: apply a sender edit (corrected text + audit); unknown ids buffer. */
+  applyMessageEdit(chatId: string, messageId: string, input: { text: string; editedAt: number; actor?: string; fromMe?: boolean }) {
+    return this.sqlite.applyMessageEdit(chatId, messageId, input);
+  }
+
+  /** #495: apply a sender delete (tombstone + audit); unknown ids buffer. */
+  applyMessageDelete(chatId: string, messageId: string, input: { deletedAt: number; actor?: string; fromMe?: boolean }) {
+    return this.sqlite.applyMessageDelete(chatId, messageId, input);
+  }
+
+  getMessageEditHistory(chatId: string, messageId: string) {
+    return this.sqlite.getMessageEditHistory(chatId, messageId);
+  }
+
+  /** #495: expire pending drafts answering (or quoting) a corrected message. */
+  expireDraftsForAnsweredMessage(chatId: string, messageId: string): string[] {
+    return this.sqlite.expireDraftsForAnsweredMessage(chatId, messageId);
+  }
+
   addReaction(chatId: string, messageId: string, emoji: string) {
     this.sqlite.addReaction(chatId, messageId, emoji);
   }
@@ -147,6 +167,11 @@ export class MemoryStore {
 
   listChats(filter: ChatListFilter = {}): ChatSummary[] {
     return this.sqlite.listChats(filter);
+  }
+
+  /** #585: one page of chat-list discovery (query, keyset cursor, sort). */
+  listChatsPage(filter: ChatListFilter = {}): ChatListPage {
+    return this.sqlite.listChatsPage(filter);
   }
 
   // --- Conversation lifecycle (#419) ---

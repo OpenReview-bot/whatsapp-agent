@@ -30,6 +30,10 @@ export interface FollowUpAutopilotDeps {
    * the executive context (CEO chat, quiet window, locale) and the digest
    * reads its active/resolved alerts.
    */
+  /** #296: consensus deadline ladder + pending CEO notice delivery, swept on this tick. */
+  consensusDeadlines?: {
+    sweep: (nowMs: number) => Promise<{ reminded: number; escalated: number; parked: number }>;
+  };
   radarAlerts?: {
     evaluate: (nowMs: number, ctx: RadarExecutiveContext) => Promise<RadarTickResult>;
     digestData: (windowStart: number, nowMs: number) => RadarDigestData;
@@ -145,6 +149,14 @@ export class FollowUpAutopilot {
         claimsAutoAccepted = sweep.autoAccepted;
         claimsStaleNotified = sweep.staleNotified;
         claimsParked = sweep.parked;
+      }
+
+      // #296: consensus deadlines escalate on this tick; the sweep also delivers any CEO
+      // notice a vote recorded while no sender was attached.
+      if (this.deps.consensusDeadlines) {
+        await this.deps.consensusDeadlines.sweep(nowMs).catch((err: unknown) => {
+          logEvent('warn', 'consensus_deadline_sweep_failed', { error: describeErrorDetail(err) });
+        });
       }
 
       // #465 remainder: radar alerts ride this tick, under their own owner

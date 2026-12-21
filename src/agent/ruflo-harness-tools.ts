@@ -6,7 +6,7 @@ import type { MemoryStore } from '../domain/memory-store';
 import type { TaskPriorityLevel, TaskSwitchEngine } from './task-switch-engine';
 import type { ConversationInitiator, InitiationPurpose } from './conversation-initiator';
 import type { CeoExecutiveSettingsStore } from './team-coordinator/executive/ceo-settings';
-import type { TeamConsensusEngine } from './team-coordinator/executive/team-consensus-engine';
+import { publicCastVoteResult, publicConsensusProposal, type TeamConsensusEngine } from './team-coordinator/executive/team-consensus-engine';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -325,17 +325,19 @@ export function registerRufloHarnessTools(
           options: { type: 'ARRAY', items: { type: 'OBJECT' } },
           eligibleVoters: { type: 'ARRAY', items: { type: 'STRING' } },
           quorumRatio: { type: 'NUMBER' },
+          deadlineAt: { type: 'NUMBER' },
         },
         required: ['topic', 'options', 'eligibleVoters'],
       },
-      validate: (v): v is { topic: string; options: Array<{ key: string; label: string }>; eligibleVoters: string[]; quorumRatio?: number } =>
+      validate: (v): v is { topic: string; options: Array<{ key: string; label: string }>; eligibleVoters: string[]; quorumRatio?: number; deadlineAt?: number } =>
         isRecord(v) && typeof v.topic === 'string' && Array.isArray(v.options) && Array.isArray(v.eligibleVoters),
-      execute: async (input) => consensus.proposeDecision({
+      execute: async (input) => publicConsensusProposal(consensus.proposeDecision({
         topic: input.topic,
         options: input.options,
         eligibleVoters: input.eligibleVoters,
         quorumRatio: typeof input.quorumRatio === 'number' ? input.quorumRatio : undefined,
-      }),
+        deadlineAt: typeof input.deadlineAt === 'number' ? input.deadlineAt : undefined,
+      })),
     });
 
     registry.register(brandId, {
@@ -355,7 +357,31 @@ export function registerRufloHarnessTools(
       },
       validate: (v): v is { proposalId: string; voterChatId: string; optionKey: string; reason?: string } =>
         isRecord(v) && typeof v.proposalId === 'string' && typeof v.voterChatId === 'string' && typeof v.optionKey === 'string',
-      execute: async (input) => consensus.castVote(input),
+      execute: async (input) => {
+        const result = consensus.castVote(input);
+        // #296: deliver a recorded CEO notice now when a sender is wired; otherwise it stays
+        // pending for the autopilot sweep. Vote reasons and brief text never enter this outcome.
+        await consensus.flushCeoNotices().catch(() => 0);
+        return publicCastVoteResult(result);
+      },
+    });
+
+    registry.register(brandId, {
+      name: 'team.consensus_status',
+      kind: 'read',
+      customerLane: 'excluded',
+      scope: 'team:read',
+      description: 'Read a team consensus proposal outcome: status, tally flags, dissent ratio and deadline stage. Vote reasons and brief text are never returned.',
+      parameters: {
+        type: 'OBJECT',
+        properties: { proposalId: { type: 'STRING' } },
+        required: ['proposalId'],
+      },
+      validate: (v): v is { proposalId: string } => isRecord(v) && typeof v.proposalId === 'string',
+      execute: async (input) => {
+        const proposal = consensus.getProposal(input.proposalId);
+        return proposal ? publicConsensusProposal(proposal) : { found: false };
+      },
     });
 
     if (deps.ceoSettings) {

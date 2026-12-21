@@ -10,6 +10,10 @@ export interface QuotedMessageInfo {
   senderName?: string;
   text: string;
   type?: string;
+  /** #495: the quoted message was edited; text is the corrected text. */
+  edited?: boolean;
+  /** #495: the quoted message was deleted; text carries no content. */
+  deleted?: boolean;
 }
 
 /** #418: reply buttons / list offered to the customer (Meta Cloud native, Baileys numbered text). */
@@ -45,6 +49,10 @@ export interface ChatMessage {
   quotedMessage?: QuotedMessageInfo;
   reactions?: string[];
   status?: 'pending' | 'sent' | 'delivered' | 'read';
+  /** #495: sender edit/delete state; a deleted message renders as a tombstone. */
+  editedAt?: number;
+  editCount?: number;
+  deletedAt?: number;
   sendIntentId?: string;
   deliveryState?: 'queued' | 'attempting' | 'uncertain' | 'failed';
   lastAttemptAt?: number;
@@ -85,6 +93,24 @@ export interface ChatSummary {
   predictiveClassification?: 'hot_lead' | 'churn_risk' | 'warm' | 'neutral';
   buyProbability?: number;
   churnRisk?: number;
+  /** #585: CRM contact summary when a dossier exists. */
+  contact?: { name: string; stage: ContactStage; tags: string[] };
+  /** #585: bounded last-message excerpt, framed as untrusted data. */
+  lastMessageExcerpt?: string;
+  excerptTruncated?: boolean;
+  excerptProvenance?: 'untrusted';
+  /** #585: groups only — distinct senders observed in stored messages. */
+  observedParticipantCount?: number;
+}
+
+export type ContactStage = 'lead' | 'qualified' | 'negotiation' | 'customer' | 'vip' | 'archived';
+export type ChatListSort = 'last_active' | 'name' | 'unread';
+
+export interface ChatListResponse {
+  chats: ChatSummary[];
+  nextCursor?: string;
+  hasMore?: boolean;
+  sortBy?: ChatListSort;
 }
 
 export interface ConversationMetrics {

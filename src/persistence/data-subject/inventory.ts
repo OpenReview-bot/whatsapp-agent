@@ -108,6 +108,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   conversation_lifecycle_events: { kind: 'contact', columns: cols('chat_id') },
   // #500: call log rows name the calling contact (chat id + raw caller jid).
   call_log: { kind: 'contact', columns: cols('chat_id', 'caller_jid') },
+  // #495: edit/delete audit rows hold the contact's superseded message text.
+  message_edits: { kind: 'contact', columns: cols('chat_id', 'actor') },
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
   inbound_job_clock: none('A single monotonic integer; no contact identifiers or messages'),
   webhook_archive_contacts: { kind: 'contact', columns: cols('chat_id') },

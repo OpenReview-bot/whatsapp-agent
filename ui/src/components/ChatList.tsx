@@ -1,6 +1,7 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { MessageCircle, Search } from 'lucide-react';
 import { ChatAvatar } from './ChatAvatar';
+import { api } from '../api/client';
 import type { ChatSummary } from '../api/types';
 import { useLocale } from '../locale-context';
 
@@ -25,8 +26,39 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
     [chats],
   );
 
-  const filtered = chats.filter((chat) => {
-    const matchesQuery = !query || [chat.name, chat.id, chat.lastMessage ?? '']
+  // #585: dashboard search reuses the server discovery query (Arabic-normalized
+  // name/contact/phone/JID matching) instead of a lowercase substring scan.
+  // The local scan stays as the instant fallback while the request is in
+  // flight or if it fails; stale responses never overwrite a newer query.
+  const [serverResults, setServerResults] = useState<{ query: string; chats: ChatSummary[] } | null>(null);
+  const searchSeq = useRef(0);
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (!trimmed) {
+      setServerResults(null);
+      return () => undefined;
+    }
+    const seq = ++searchSeq.current;
+    const timer = setTimeout(() => {
+      api.listChats({ query: trimmed, limit: 100 })
+        .then((response) => {
+          if (searchSeq.current === seq) setServerResults({ query: trimmed, chats: response.chats });
+          return undefined;
+        })
+        .catch(() => {
+          if (searchSeq.current === seq) setServerResults(null);
+          return undefined;
+        });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const searching = search.trim().length > 0;
+  const serverChats = searching && serverResults?.query === search.trim() ? serverResults.chats : null;
+  const visibleChats = serverChats ?? chats;
+
+  const filtered = visibleChats.filter((chat) => {
+    const matchesQuery = serverChats !== null || !query || [chat.name, chat.id, chat.lastMessage ?? '']
       .some((value) => value.toLocaleLowerCase().includes(query));
     if (!matchesQuery) return false;
     if (filter === 'unread') return chat.unreadCount > 0;

@@ -17,7 +17,7 @@ export type DecisionResult=Awaited<ReturnType<ModeratorAgent['processInboundMess
 type CoordinatorDependencies={
   moderator:Pick<ModeratorAgent,'processInboundMessage'>;
   /** saveDraft keeps a held reply for the owner; without it a held reply is only dropped. */
-  memory:Pick<MemoryStore,'getChat'>&Partial<Pick<MemoryStore,'saveDraft'|'getDraft'|'setDraftHold'|'expireHeldDraftsForChat'>>
+  memory:Pick<MemoryStore,'getChat'>&Partial<Pick<MemoryStore,'saveDraft'|'getDraft'|'setDraftHold'|'expireHeldDraftsForChat'|'getMessage'>>
   /** #416: only the per-chat ledger read the cap needs, so a stub is enough in tests. */
   &Partial<{getSendLedger:()=>{countAutopilotReplyTurns:(chatId:string,messageId:string,cap:number)=>number}}>;
   /** #416: owner setting, 0 or absent turns the cap off, which is the default. */
@@ -44,7 +44,61 @@ export class AgentTurnCoordinator {
    * decided while this reply is still going out. The turn timeout still covers only the model part;
    * a delivery that hangs holds the lock until it settles rather than being cut short mid-bubble.
    */
-  async processInboundMessage(message:ChatMessage,delivery?:{historical?:boolean;replayed?:boolean;automationReplied?:boolean;automation?:AutomationTurnSignal;burstSize?:number},deliver?:(result:DecisionResult)=>Promise<void>):Promise<DecisionResult>{
+  /**
+   * #495: re-read the focal message(s) from the store so the turn reasons
+   * over corrected text, never the snapshot the burst buffer captured.
+   * Deleted members contribute nothing; a deleted focal message (or a
+   * burst whose every member was deleted) ends the turn unanswered.
+   */
+  private refreshFocalMessage(message:ChatMessage,burstMessageIds?:readonly string[]):{message:ChatMessage;deleted:boolean;snapshot:Map<string,{text:string;editedAt?:number;deletedAt?:number}>}{
+    const snapshot=new Map<string,{text:string;editedAt?:number;deletedAt?:number}>();
+    if(!this.deps.memory.getMessage)return {message,deleted:false,snapshot};
+    const ids=burstMessageIds&&burstMessageIds.length>0?burstMessageIds:[message.id];
+    const stored=new Map<string,ChatMessage>();
+    for(const id of ids){
+      const row=this.deps.memory.getMessage(message.chatId,id);
+      if(row){stored.set(id,row);snapshot.set(id,{text:row.text,editedAt:row.editedAt,deletedAt:row.deletedAt});}
+    }
+    if(stored.size===0)return {message,deleted:false,snapshot};
+    const focal=stored.get(message.id);
+    const survivors=ids.map((id)=>stored.get(id)).filter((row):row is ChatMessage=>row!==undefined&&row.deletedAt===undefined);
+    if((focal&&focal.deletedAt!==undefined)||survivors.length===0)return {message,deleted:true,snapshot};
+    const textLines=survivors.map((row)=>row.text?.trim()).filter((text)=>Boolean(text)&&text!=='[رسالة]');
+    const text=textLines.join('\n')||focal?.text||message.text;
+    let quotedMessage=message.quotedMessage;
+    const replyToId=message.replyToId??message.quotedMessage?.id;
+    if(replyToId){
+      const quoted=this.deps.memory.getMessage(message.chatId,replyToId);
+      if(quoted){
+        quotedMessage={
+          id:quoted.id,sender:quoted.sender,
+          senderName:quoted.isFromMe?'أنت':(quoted.senderName??message.quotedMessage?.senderName),
+          text:quoted.deletedAt!==undefined?'':quoted.text,
+          type:quoted.type,
+          ...(quoted.editedAt!==undefined?{edited:true}:{}),
+          ...(quoted.deletedAt!==undefined?{deleted:true}:{}),
+        };
+      }
+    }
+    return {
+      message:{...message,text,quotedMessage,editedAt:focal?.editedAt,editCount:focal?.editCount},
+      deleted:false,snapshot,
+    };
+  }
+
+  private focalChangedSince(message:ChatMessage,snapshot:Map<string,{text:string;editedAt?:number;deletedAt?:number}>):'deleted'|'edited'|undefined{
+    if(!this.deps.memory.getMessage||snapshot.size===0)return undefined;
+    let edited=false;
+    for(const [id,before] of snapshot){
+      const now=this.deps.memory.getMessage(message.chatId,id);
+      if(!now)continue;
+      if(id===message.id&&now.deletedAt!==undefined&&before.deletedAt===undefined)return 'deleted';
+      if(now.text!==before.text||now.editedAt!==before.editedAt||now.deletedAt!==before.deletedAt)edited=true;
+    }
+    return edited?'edited':undefined;
+  }
+
+  async processInboundMessage(message:ChatMessage,delivery?:{historical?:boolean;replayed?:boolean;automationReplied?:boolean;automation?:AutomationTurnSignal;burstSize?:number;burstMessageIds?:readonly string[]},deliver?:(result:DecisionResult)=>Promise<void>):Promise<DecisionResult>{
     if(delivery?.historical||delivery?.replayed)return {
       decision:{action:'ignore',intent:'replay',reasoning:'Historical or replayed inbound message',confidence:1,simulatedDelayMs:0},
       shouldSendImmediately:false
@@ -73,55 +127,84 @@ export class AgentTurnCoordinator {
     // A timed-out Promise is not a cancelled operation: an expired turn keeps
     // exclusive ownership of the chat so no successor can overlap its late
     // tool writes, and its eventual result is discarded rather than published.
-    const processPromise = this.process(message, delivery?.automation ?? automationSignalFromLegacy(delivery?.automationReplied), delivery?.burstSize);
-    void processPromise.then(() => release(), () => release());
+    let pendingSettle: Promise<void> | undefined;
+    const runTurn = async (turnMessage: ChatMessage): Promise<DecisionResult> => {
+      const processPromise = this.process(turnMessage, delivery?.automation ?? automationSignalFromLegacy(delivery?.automationReplied), delivery?.burstSize);
+      pendingSettle = processPromise.then(() => undefined, () => undefined);
+      let turnTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          processPromise,
+          new Promise<never>((_resolve, reject) => {
+            turnTimer = setTimeout(() => reject(new Error(`Agent turn timed out after ${this.turnTimeoutMs}ms`)), this.turnTimeoutMs);
+          })
+        ]);
+      } catch (err: unknown) {
+        // Fail closed with an ignore decision: a timed-out turn must not publish,
+        // send, or masquerade as a persisted draft. It also keeps the chat: a timed-out
+        // Promise is not a cancelled operation, so the lock is released only when it settles.
+        return {
+          decision: {
+            action: 'ignore',
+            intent: 'processing_timeout',
+            reasoning: `Turn processing error or timeout (${describeError(err)})`,
+            confidence: 0,
+            simulatedDelayMs: 0
+          },
+          shouldSendImmediately: false
+        };
+      } finally {
+        if (turnTimer) clearTimeout(turnTimer);
+      }
+    };
+    const deletedResult: DecisionResult = {
+      decision: {
+        action: 'ignore', intent: 'answered_message_deleted',
+        reasoning: 'The answered message was deleted by its sender; no reply is sent to retracted text',
+        confidence: 1, simulatedDelayMs: 0
+      },
+      shouldSendImmediately: false
+    };
 
-    let turnTimer: ReturnType<typeof setTimeout> | undefined;
-    let result: DecisionResult;
     try {
-      result = await Promise.race([
-        processPromise,
-        new Promise<never>((_resolve, reject) => {
-          turnTimer = setTimeout(() => reject(new Error(`Agent turn timed out after ${this.turnTimeoutMs}ms`)), this.turnTimeoutMs);
-        })
-      ]);
-    }
-    catch (err: unknown) {
-      // Fail closed with an ignore decision: a timed-out turn must not publish,
-      // send, or masquerade as a persisted draft. It also keeps the chat: a timed-out
-      // Promise is not a cancelled operation, so the lock is released only when it settles.
-      void processPromise.then(() => release(), () => release());
-      return {
-        decision: {
-          action: 'ignore',
-          intent: 'processing_timeout',
-          reasoning: `Turn processing error or timeout (${describeError(err)})`,
-          confidence: 0,
-          simulatedDelayMs: 0
-        },
-        shouldSendImmediately: false
-      };
-    }
-    finally {
-      if (turnTimer) clearTimeout(turnTimer);
-    }
+      // #495: the turn reasons over the corrected focal text. A message
+      // deleted before the turn starts is never answered; an edit that
+      // lands mid-turn replans the turn once against the corrected text,
+      // and a mid-turn delete drops the produced reply.
+      const focal = this.refreshFocalMessage(message, delivery?.burstMessageIds);
+      let result: DecisionResult;
+      if (focal.deleted) {
+        logEvent('info', 'turn_skipped_answered_deleted', { chat: hashChatId(message.chatId) });
+        result = deletedResult;
+      } else {
+        result = await runTurn(focal.message);
+        if (result.decision.intent !== 'processing_timeout') {
+          const changed = this.focalChangedSince(focal.message, focal.snapshot);
+          if (changed === 'deleted') {
+            logEvent('info', 'turn_reply_dropped_answered_deleted', { chat: hashChatId(message.chatId) });
+            result = deletedResult;
+          } else if (changed === 'edited') {
+            const refreshed = this.refreshFocalMessage(message, delivery?.burstMessageIds);
+            logEvent('info', 'turn_replanned_answered_edited', { chat: hashChatId(message.chatId) });
+            result = refreshed.deleted ? deletedResult : await runTurn(refreshed.message);
+          }
+        }
+      }
 
-    if (!deliver) {
-      release();
+      if (!deliver) return result;
+      try {
+        await deliver(result);
+      } catch (err: unknown) {
+        // A delivery failure must not become a stuck lock, and it must not be swallowed either: the
+        // caller's failure path is what releases the inbound jobs for a retry, so returning normally
+        // would mark the turn complete with nothing sent and the customer never answered.
+        logEvent('warn', 'turn_delivery_failed', { chat: hashChatId(message.chatId), error: describeError(err) });
+        throw err;
+      }
       return result;
-    }
-    try {
-      await deliver(result);
-    } catch (err: unknown) {
-      // A delivery failure must not become a stuck lock, and it must not be swallowed either: the
-      // caller's failure path is what releases the inbound jobs for a retry, so returning normally
-      // would mark the turn complete with nothing sent and the customer never answered.
-      logEvent('warn', 'turn_delivery_failed', { chat: hashChatId(message.chatId), error: describeError(err) });
-      throw err;
     } finally {
-      release();
+      void (pendingSettle ?? Promise.resolve()).then(() => release());
     }
-    return result;
   }
   /**
    * #318: a sales reply the agent held is kept as a draft for the owner. If the draft cannot

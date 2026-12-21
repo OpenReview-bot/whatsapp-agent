@@ -1,6 +1,6 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
-import type { CallRecord, ChatMessage, ChatSummary, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
+import type { CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
 const BASE_URL = '/api';
@@ -135,6 +135,8 @@ export interface SalesCatalogItemDto {
   externalId?: string;
   imageUrls?: string[];
   source?: 'manual' | 'feed' | 'store';
+  feedSourceId?: string;
+  active?: boolean;
   syncedAt?: number;
   presentationText?: string;
 }
@@ -171,6 +173,20 @@ export interface FeedPlanChangeDto {
   after?: SalesCatalogItemDto;
   priceSwingPct?: number | null;
   swingHeld?: boolean;
+  confirmationId?: string;
+}
+
+export interface CatalogSyncRunDto {
+  id: string;
+  sourceId: string;
+  startedAt: number;
+  finishedAt?: number;
+  status: 'planned' | 'applied' | 'failed';
+  dryRun: boolean;
+  summary: FeedPlanSummaryDto;
+  heldSwings: string[];
+  rejections?: Array<{ rowIndex: number; externalId?: string; reason: string }>;
+  error?: string;
 }
 
 export interface FeedPlanDto {
@@ -186,12 +202,43 @@ export interface FeedPlanDto {
 export interface CatalogSyncHealthDto {
   sources: Array<{
     source: CatalogFeedSourceDto;
+    lastRun?: CatalogSyncRunDto;
     activeItems: number;
     retiredItems: number;
     staleItems: number;
   }>;
   totalStaleItems: number;
   totalRetiredItems: number;
+}
+
+export interface StoreEventSummaryDto {
+  id: string;
+  provider: string;
+  eventId: string;
+  eventType: string;
+  status: 'pending' | 'processed' | 'ignored' | 'failed';
+  error?: string;
+  receivedAt: number;
+  processedAt?: number;
+}
+
+export interface StoreEventCountsDto {
+  byStatus: Record<'pending' | 'processed' | 'ignored' | 'failed', number>;
+  idOnlyIgnored: number;
+  lastEventAt?: number;
+}
+
+export interface OrderTimelineEntryDto {
+  kind: 'order_created' | 'payment_confirmed' | 'store_event' | 'order_updated';
+  at: number;
+  eventType?: string;
+  status?: string;
+  error?: string;
+}
+
+export interface OrderTimelineDto {
+  order: SalesOrderDto;
+  entries: OrderTimelineEntryDto[];
 }
 
 export interface SalesOrderDto {
@@ -207,6 +254,7 @@ export interface SalesOrderDto {
   items: Array<{ sku?: string; name: string; qty: number; priceCents: number }>;
   parked: boolean;
   parkedReason?: string;
+  paidAt?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -434,13 +482,20 @@ export const salesAgentApi = {
     return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources/' + encodeURIComponent(sourceId)), (v): v is { deleted: boolean } => isRecordObj(v) && v.deleted === true, 'DELETE');
   },
   planFeedSync(scope: BrandScope, sourceId: string, content?: string) {
-    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources/' + encodeURIComponent(sourceId) + '/plan'), (v): v is { plan: FeedPlanDto; applied: boolean; heldSwings: string[] } => isRecordObj(v) && isRecordObj(v.plan), 'POST', content ? { content } : {});
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources/' + encodeURIComponent(sourceId) + '/plan'), (v): v is { plan: FeedPlanDto; applied: boolean; heldSwings: string[]; run: CatalogSyncRunDto } => isRecordObj(v) && isRecordObj(v.plan), 'POST', content ? { content } : {});
   },
   applyFeedSync(scope: BrandScope, sourceId: string, options: { content?: string; confirmSwings?: string[] } = {}) {
-    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources/' + encodeURIComponent(sourceId) + '/apply'), (v): v is { plan: FeedPlanDto; applied: boolean; heldSwings: string[] } => isRecordObj(v) && isRecordObj(v.plan), 'POST', options);
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/feed/sources/' + encodeURIComponent(sourceId) + '/apply'), (v): v is { plan: FeedPlanDto; applied: boolean; heldSwings: string[]; run: CatalogSyncRunDto } => isRecordObj(v) && isRecordObj(v.plan), 'POST', options);
   },
   syncHealth(scope: BrandScope) {
     return brandRequest(scope, brandPath(scope, '/sales/catalog/sync-health'), (v): v is { health: CatalogSyncHealthDto; parkedOrders: number } => isRecordObj(v) && isRecordObj(v.health));
+  },
+  listSyncRuns(scope: BrandScope, sourceId?: string) {
+    const query = sourceId ? `?sourceId=${encodeURIComponent(sourceId)}` : '';
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/sync-runs' + query), (v): v is { runs: CatalogSyncRunDto[] } => isRecordObj(v) && Array.isArray(v.runs));
+  },
+  catalogItems(scope: BrandScope, limit = 500) {
+    return brandRequest(scope, brandPath(scope, `/sales/catalog?limit=${limit}`), (v): v is { items: SalesCatalogItemDto[] } => isRecordObj(v) && Array.isArray(v.items));
   },
   listStoreConnections(scope: BrandScope) {
     return brandRequest(scope, brandPath(scope, '/sales/store/connections'), (v): v is { connections: StoreConnectionDto[] } => isRecordObj(v) && Array.isArray(v.connections));
@@ -454,6 +509,19 @@ export const salesAgentApi = {
   },
   assignOrder(scope: BrandScope, orderId: string, target: { chatId?: string; phone?: string }) {
     return brandRequest(scope, brandPath(scope, '/sales/orders/' + encodeURIComponent(orderId) + '/assign'), (v): v is { order: SalesOrderDto } => isRecordObj(v) && isRecordObj(v.order), 'POST', target);
+  },
+  deleteStoreConnection(scope: BrandScope, provider: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/store/connections/' + encodeURIComponent(provider)), (v): v is { deleted: boolean } => isRecordObj(v) && v.deleted === true, 'DELETE');
+  },
+  listStoreEvents(scope: BrandScope, provider?: string) {
+    const query = provider ? `?provider=${encodeURIComponent(provider)}` : '';
+    return brandRequest(scope, brandPath(scope, '/sales/store/events' + query), (v): v is { events: StoreEventSummaryDto[]; summary: StoreEventCountsDto } => isRecordObj(v) && Array.isArray(v.events) && isRecordObj(v.summary));
+  },
+  retryStoreEvent(scope: BrandScope, eventId: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/store/events/' + encodeURIComponent(eventId) + '/retry'), (v): v is { retried: boolean; eventId: string } => isRecordObj(v) && v.retried === true, 'POST', {});
+  },
+  orderTimeline(scope: BrandScope, orderId: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/orders/' + encodeURIComponent(orderId) + '/timeline'), (v): v is OrderTimelineDto => isRecordObj(v) && isRecordObj(v.order) && Array.isArray(v.entries));
   },
 };
 
@@ -606,12 +674,27 @@ export const api = {
     return handleResponse(res, 'Failed to fetch runtime capabilities', responseContracts.capabilities);
   },
 
-  async listChats(filter?: { status?: ConversationStatus; assignee?: string; unassigned?: boolean; needsAttention?: boolean }): Promise<{ chats: ChatSummary[] }> {
+  async listChats(filter?: {
+    status?: ConversationStatus; assignee?: string; unassigned?: boolean; needsAttention?: boolean;
+    // #585: discovery parity with the MCP whatsapp_list_chats surface.
+    query?: string; sortBy?: ChatListSort; cursor?: string; limit?: number;
+    isGroup?: boolean; unreadOnly?: boolean; tag?: string; stage?: ContactStage;
+    includeLastMessage?: boolean;
+  }): Promise<ChatListResponse> {
     const qs = new URLSearchParams();
     if (filter?.status) qs.set('status', filter.status);
     if (filter?.assignee) qs.set('assignee', filter.assignee);
     if (filter?.unassigned) qs.set('unassigned', '1');
     if (filter?.needsAttention) qs.set('needsAttention', '1');
+    if (filter?.query) qs.set('query', filter.query);
+    if (filter?.sortBy) qs.set('sortBy', filter.sortBy);
+    if (filter?.cursor) qs.set('cursor', filter.cursor);
+    if (filter?.limit !== undefined) qs.set('limit', String(filter.limit));
+    if (filter?.isGroup !== undefined) qs.set('isGroup', filter.isGroup ? '1' : '0');
+    if (filter?.unreadOnly) qs.set('unreadOnly', '1');
+    if (filter?.tag) qs.set('tag', filter.tag);
+    if (filter?.stage) qs.set('stage', filter.stage);
+    if (filter?.includeLastMessage === false) qs.set('includeLastMessage', '0');
     const query = qs.toString();
     const res = await fetch(`${BASE_URL}/chats${query ? `?${query}` : ''}`);
     return handleResponse(res, 'Failed to list chats', responseContracts.chats);
