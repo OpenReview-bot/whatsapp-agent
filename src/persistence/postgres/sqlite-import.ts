@@ -26,7 +26,7 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'conversation_lifecycle_events',
     ['id','chat_id','kind','from_status','to_status','assignee','actor','created_at'], ['id'], true),
   table('main', 'messages',
-    ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status','edited_at','edit_count','deleted_at'], ['id'], true),
+    ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status','edited_at','edit_count','deleted_at','media_kind','media_mimetype','media_file_name','media_size_bytes','duration_seconds','waveform_present'], ['id'], true),
   table('main', 'message_edits',
     ['id','chat_id','message_id','kind','previous_text','new_text','actor','edited_at','created_at'], ['id'], true),
   table('main', 'contact_dossiers',
