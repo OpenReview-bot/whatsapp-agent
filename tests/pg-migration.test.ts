@@ -437,7 +437,10 @@ test('offline import carries the agenda so bookings survive cutover (#461)', asy
     const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
     store.saveChat({ id: '201234567890@s.whatsapp.net', name: 'Booker', unreadCount: 0, isGroup: false, agentMode: 'autopilot' });
     const agenda = store.createOwnerAgenda('shop-1', () => true);
-    const monday = Date.parse('2026-12-21T08:00:00Z');
+    // Next Monday 08:00 UTC, computed from the wall clock: a fixed date
+    // would put the 09:00 hold in the past once that day arrives.
+    const now = new Date();
+    const monday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + ((8 - now.getUTCDay()) % 7 || 7), 8);
     expect(agenda.configure({
       serviceId: 'consult', providerId: 'p1', durationMin: 30, timeZone: 'UTC',
       weekly: { 1: [{ start: '09:00', end: '12:00' }] }, exceptions: [],
