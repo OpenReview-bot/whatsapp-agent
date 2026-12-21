@@ -199,6 +199,9 @@ The MCP server exposes 150 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_retry_send_intent` | `intentId: string` | Retry a failed or uncertain outbound WhatsApp send intent. |
 | `whatsapp_delete_chat` | `chatId: string` | Delete a chat and its stored records. |
 | `whatsapp_clear_chat_messages` | `chatId: string` | Clear all messages inside a specific WhatsApp chat. |
+| `whatsapp_resolve_contact` | `query: string`, `limit?: number` | Resolve a partial name, phone (incl. Arabic-Indic digits), JID, or LID to ranked contact candidates; ambiguous matches return candidates, never a guess (#582). |
+| `whatsapp_get_contact_chats` | `contact: string`, `limit?: number`, `cursor?: string` | List every chat involving a contact: direct chat plus groups where they sent stored messages, with last-message summary, unread, lifecycle, and stable keyset pagination (#582). |
+| `whatsapp_get_last_interaction` | `contact: string` | Most recent message involving a contact across all chats, either direction, with provenance and a contextRef linkable to the anchored message-context tool (#582). |
 | `whatsapp_get_contact_dossier` | `chatId: string` | Retrieve the structured contact dossier (name, stage, facts, commitments). |
 | `whatsapp_update_contact_dossier` | `chatId: string`, `name?: string`, `stage?: string`, `addFact?: string`, `addCommitment?: string` | Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments). |
 | `whatsapp_get_predictive_scores` | `limit?: number` | List predictive lead-buy and churn-risk scores across contacts. |

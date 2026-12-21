@@ -9,7 +9,7 @@ function pgClient(db: PGlite): PgClient {
   };
 }
 
-describe('#578 PostgreSQL message search parity (010)', () => {
+describe('#578 PostgreSQL message search parity (011)', () => {
   test('migration 010 adds a normalized tsvector, GIN index and keyset indexes', async () => {
     const statements = getAllMigrationStatements();
     expect(statements.some((s) => s.includes('normalize_search_text'))).toBe(true);
@@ -19,7 +19,7 @@ describe('#578 PostgreSQL message search parity (010)', () => {
 
     const db = new PGlite();
     const result = await migratePostgres(pgClient(db));
-    expect(result.version).toBe(11);
+    expect(result.version).toBe(12);
     const indexes = await db.query<{ indexname: string }>(
       "SELECT indexname FROM pg_indexes WHERE schemaname = 'wa_agent' AND tablename = 'messages'",
     );
