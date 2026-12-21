@@ -2357,6 +2357,8 @@ export class SqliteStore {
     for (const record of commitmentReconcile.retracted) {
       this.recordDossierAudit(dossier.chatId, 'commitment', record.id, 'retracted', { reason: 'operator' }, now);
     }
+    // #585: the contact name/phone are part of the chat's discovery blob.
+    this.refreshChatSearchText(dossier.chatId);
   }
 
   private recordDossierAudit(
@@ -2390,8 +2392,6 @@ export class SqliteStore {
         createdAt: numberColumn(row, 'created_at'),
       };
     });
-    // #585: the contact name/phone are part of the chat's discovery blob.
-    this.refreshChatSearchText(dossier.chatId);
   }
 
   getDossier(chatId: string, asOfTimestamp?: number): ContactDossier | undefined {

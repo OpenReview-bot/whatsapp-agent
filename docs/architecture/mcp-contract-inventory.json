@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 150,
-      "toolListJsonBytes": 77821,
+      "toolListJsonBytes": 78319,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -278,7 +278,7 @@
         "funnelEngine"
       ],
       "count": 151,
-      "toolListJsonBytes": 78625,
+      "toolListJsonBytes": 79123,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -442,7 +442,7 @@
         "funnelEngine"
       ],
       "count": 151,
-      "toolListJsonBytes": 78625,
+      "toolListJsonBytes": 79123,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -604,7 +604,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 150,
-      "toolListJsonBytes": 77821,
+      "toolListJsonBytes": 78319,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -765,7 +765,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 150,
-      "toolListJsonBytes": 77821,
+      "toolListJsonBytes": 78319,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -2283,6 +2283,8 @@
                   "message.received",
                   "message.sent",
                   "contact.created",
+                  "dossier.fact_retracted",
+                  "dossier.fact_reextracted",
                   "contact.stage_changed",
                   "contact.tagged",
                   "automation.triggered",
@@ -7279,6 +7281,8 @@
                 "message.received",
                 "message.sent",
                 "contact.created",
+                "dossier.fact_retracted",
+                "dossier.fact_reextracted",
                 "contact.stage_changed",
                 "contact.tagged",
                 "automation.triggered",
@@ -7483,14 +7487,16 @@
       "source": {
         "path": "src/mcp/tools/chats-extended.ts",
         "directContextReferences": [
+          "dossierReextraction",
           "memoryStore",
+          "moderatorAgent",
           "sse"
         ],
         "explicitlyRequiredServices": []
       },
       "schema": {
         "name": "whatsapp_update_contact_dossier",
-        "description": "Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments).",
+        "description": "Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments). Dossier responses include factRecords/commitmentRecords with per-fact provenance and stale/retracted state (#625); pass reextract=true to re-run extraction over current stored truth and resolve stale records.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -7513,6 +7519,10 @@
             "addCommitment": {
               "type": "string",
               "description": "Append a single commitment to the dossier"
+            },
+            "reextract": {
+              "type": "boolean",
+              "description": "Re-run dossier extraction over current stored messages and resolve stale facts (#625)"
             }
           },
           "required": [
@@ -7896,6 +7906,8 @@
                   "message.received",
                   "message.sent",
                   "contact.created",
+                  "dossier.fact_retracted",
+                  "dossier.fact_reextracted",
                   "contact.stage_changed",
                   "contact.tagged",
                   "automation.triggered",
