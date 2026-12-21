@@ -39,24 +39,40 @@ async function startAndStopRuntime(dataDir: string): Promise<void> {
  * the operator's database, MCP servers and transport settings are never started. A store opened
  * only on first use is not listed; its own migrations still refuse newer data when it opens.
  */
+/**
+ * #226: boots a fresh runtime on `dataDir` in a child process with a stripped environment, then
+ * stops it. Throws with the child's stderr when the runtime cannot start on that directory, so a
+ * drill can prove a directory is servable, not only openable store by store.
+ */
+export function bootRuntimeProbe(dataDir: string): void {
+  const probe = Bun.spawnSync([process.execPath, import.meta.path], {
+    env: probeEnvironment(dataDir),
+    // Away from the operator's checkout, so Bun loads no .env and the MCP manager finds no config.
+    cwd: dataDir,
+    timeout: PROBE_TIMEOUT_MS,
+    stdout: 'ignore',
+    stderr: 'pipe',
+  });
+  if (probe.exitCode === null) {
+    throw new Error(
+      `The probe runtime was stopped (${String(probe.signalCode)}), usually after ${PROBE_TIMEOUT_MS / 1000}s`
+    );
+  }
+  if (probe.exitCode !== 0) {
+    throw new Error(`The probe runtime could not start: ${probe.stderr.toString().trim()}`);
+  }
+}
+
 export function supportedSchemaVersions(): SchemaVersion[] {
   const dataDir = mkdtempSync(join(tmpdir(), 'wa-schema-'));
   try {
-    const probe = Bun.spawnSync([process.execPath, import.meta.path], {
-      env: probeEnvironment(dataDir),
-      // Away from the operator's checkout, so Bun loads no .env and the MCP manager finds no config.
-      cwd: dataDir,
-      timeout: PROBE_TIMEOUT_MS,
-      stdout: 'ignore',
-      stderr: 'pipe',
-    });
-    if (probe.exitCode === null) {
+    try {
+      bootRuntimeProbe(dataDir);
+    } catch (error) {
       throw new Error(
-        `Could not read the schema versions this app supports: the probe runtime was stopped (${String(probe.signalCode)}), usually after ${PROBE_TIMEOUT_MS / 1000}s`
+        `Could not read the schema versions this app supports: ${error instanceof Error ? error.message.replace(/^The probe runtime could not start: /, '') : String(error)}`,
+        { cause: error },
       );
-    }
-    if (probe.exitCode !== 0) {
-      throw new Error(`Could not read the schema versions this app supports: ${probe.stderr.toString().trim()}`);
     }
     const versions = collectSchemaStatus(dataDir).flatMap((status) => status.stores);
     if (versions.length === 0) {

@@ -16,6 +16,13 @@ import { McpClientManager } from './mcp/client-manager';
 import { collectSchemaStatus, formatSchemaStatus } from './persistence/sqlite/db-status';
 import { DATA_DIRECTORIES } from './persistence/sqlite/data-files';
 import { createBackup, restoreBackup } from './persistence/backup';
+import {
+  formatDrillReport,
+  runCleanInstallDrill,
+  runRollbackDrill,
+  runUpgradeDrill,
+  type DrillName,
+} from './persistence/install-drills';
 import { supportedSchemaVersions } from './persistence/supported-versions';
 import { eraseContact, exportContact, scrubLearningMirror } from './persistence/data-subject/data-subject';
 import { applyPhoneBackfill } from './crm/contact-backfill';
@@ -607,6 +614,32 @@ async function archiveCommand(argv: string[]) {
   }
 }
 
+/** #226: install, upgrade and rollback drills on throwaway directories. */
+async function drillsCommand(flags: string[]) {
+  const names: DrillName[] = ['clean-install', 'upgrade', 'rollback'];
+  const requested = flags.find((flag) => !flag.startsWith('--')) ?? 'all';
+  const selected = requested === 'all' ? names : names.filter((name) => name === requested);
+  if (selected.length === 0) {
+    console.log('Usage: bun run cli drills [clean-install|upgrade|rollback|all] [--keep]');
+    process.exitCode = 1;
+    return;
+  }
+  const keep = flags.includes('--keep');
+  const runners = {
+    'clean-install': runCleanInstallDrill,
+    upgrade: runUpgradeDrill,
+    rollback: runRollbackDrill,
+  } as const;
+  let failed = false;
+  for (const name of selected) {
+    const report = await runners[name]({ keep, appVersion: appVersion() });
+    console.log(formatDrillReport(report));
+    if (keep) console.log(`  work directory kept: ${report.workDir}`);
+    if (!report.ok) failed = true;
+  }
+  if (failed) process.exitCode = 1;
+}
+
 switch (command) {
   case 'fast-decisions':
     try {
@@ -644,6 +677,14 @@ switch (command) {
     break;
   case 'doctor':
     await doctor(args);
+    break;
+  case 'drills':
+    try {
+      await drillsCommand(args);
+    } catch (error) {
+      console.error(`drills failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
     break;
   case 'templates':
     try {
@@ -689,6 +730,8 @@ Usage:
   bun run cli backup [--out <folder>] [--no-session]
                                      Snapshot the data directory while the agent runs
   bun run cli restore <folder>       Restore a backup into an empty data directory
+  bun run cli drills [clean-install|upgrade|rollback|all] [--keep]
+                                     Prove clean install, upgrade and rollback on throwaway data
   bun run cli contact export <phone> [--out <file>]
                                      Export everything about one contact as JSON
   bun run cli contact delete <phone> --yes

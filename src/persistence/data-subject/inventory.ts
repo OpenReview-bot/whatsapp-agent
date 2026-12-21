@@ -287,6 +287,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   team_roster: team('the team roster'),
   team_consensus_proposals: team('team votes'),
   team_consensus_votes: team('team votes'),
+  // #226: created only inside the rollback drill's forced-failing migration, in a throwaway
+  // drill directory, and rolled back with it; never exists in an operator data directory.
+  drill_partial: none('A synthetic id in a throwaway drill directory; no contact identifiers or messages'),
 };
 
 /** Team Coordinator tables share a prefix; they hold workspace members and tasks, not customers. */
