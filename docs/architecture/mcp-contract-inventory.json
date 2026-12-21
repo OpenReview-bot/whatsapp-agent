@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 144,
-      "toolListJsonBytes": 71178,
+      "toolListJsonBytes": 71462,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -263,7 +263,7 @@
         "funnelEngine"
       ],
       "count": 145,
-      "toolListJsonBytes": 71982,
+      "toolListJsonBytes": 72266,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -421,7 +421,7 @@
         "funnelEngine"
       ],
       "count": 145,
-      "toolListJsonBytes": 71982,
+      "toolListJsonBytes": 72266,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -577,7 +577,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 144,
-      "toolListJsonBytes": 71178,
+      "toolListJsonBytes": 71462,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -732,7 +732,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 144,
-      "toolListJsonBytes": 71178,
+      "toolListJsonBytes": 71462,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -7178,7 +7178,7 @@
       },
       "schema": {
         "name": "whatsapp_update_persona_settings",
-        "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, linkPreviews: boolean (attach SSRF-guarded link previews to outbound text; on unless false), policy.defaultAction, policy.minConfidence, policy.rules).",
+        "description": "Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, replyDelayMinSeconds/replyDelayMaxSeconds: 0-600s owner range for the randomized wait before replying (0/0 disables; distinct from typing simulation), presenceAwareTurnTaking: boolean (hold replies while the customer types, bounded), presenceMode: always_online|online_when_replying, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, reactions: on|off, acknowledgements: off|reaction_preferred|short_text_preferred, constitution: at most 7 short always-on lines, callAutoReject: boolean (auto-reject incoming calls), callFallbackText: up to 500 chars sent once after a call ends unanswered (empty disables), callFallbackCooldownMinutes: 0-1440 minutes between fallback texts per contact, linkPreviews: boolean (attach SSRF-guarded link previews to outbound text; on unless false), policy.defaultAction, policy.minConfidence, policy.rules).",
         "inputSchema": {
           "type": "object",
           "properties": {
