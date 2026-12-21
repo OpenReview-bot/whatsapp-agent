@@ -741,7 +741,7 @@ describe('chatwoot final: multi-inbox routing', () => {
 });
 
 describe('chatwoot final: persistence contract', () => {
-  test('Postgres migration v11 carries the final columns and the SQLite store round-trips them', () => {
+  test('Postgres migration v15 carries the final columns and the SQLite store round-trips them', () => {
     const statements = getAllMigrationStatements().join('\n');
     expect(statements).toContain('inbox_routes_json');
     expect(statements).toContain('snooze_until');
