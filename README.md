@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 150 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 151 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
@@ -137,7 +137,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 150 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 151 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
