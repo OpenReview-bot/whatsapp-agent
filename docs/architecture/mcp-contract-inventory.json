@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 144,
-      "toolListJsonBytes": 71178,
+      "toolListJsonBytes": 71523,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -263,7 +263,7 @@
         "funnelEngine"
       ],
       "count": 145,
-      "toolListJsonBytes": 71982,
+      "toolListJsonBytes": 72327,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -421,7 +421,7 @@
         "funnelEngine"
       ],
       "count": 145,
-      "toolListJsonBytes": 71982,
+      "toolListJsonBytes": 72327,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -577,7 +577,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 144,
-      "toolListJsonBytes": 71178,
+      "toolListJsonBytes": 71523,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -732,7 +732,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 144,
-      "toolListJsonBytes": 71178,
+      "toolListJsonBytes": 71523,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1215,7 +1215,7 @@
       },
       "schema": {
         "name": "whatsapp_call_external_mcp_tool",
-        "description": "Invoke a tool on a connected external MCP server by namespacedName.",
+        "description": "Invoke a tool on a connected external MCP server by namespacedName. Tools flagged as requiring human approval refuse unless approved is true.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1226,6 +1226,10 @@
             "args": {
               "type": "object",
               "description": "Tool arguments object"
+            },
+            "approved": {
+              "type": "boolean",
+              "description": "Explicit human approval for tools that require it (#222)"
             }
           },
           "required": [
@@ -2266,7 +2270,9 @@
                   "deal.risk_resolved",
                   "team.consensus_escalated",
                   "team.consensus_dissent",
-                  "team.consensus_deadline"
+                  "team.consensus_deadline",
+                  "executive.contract_updated",
+                  "executive.task_escalated"
                 ]
               },
               "description": "Subscribed catalog event names (see whatsapp_list_webhooks catalog for descriptions and payload fields)"
@@ -6891,7 +6897,9 @@
                 "deal.risk_resolved",
                 "team.consensus_escalated",
                 "team.consensus_dissent",
-                "team.consensus_deadline"
+                "team.consensus_deadline",
+                "executive.contract_updated",
+                "executive.task_escalated"
               ],
               "description": "Optional catalog event to sample"
             }
@@ -7508,7 +7516,9 @@
                   "deal.risk_resolved",
                   "team.consensus_escalated",
                   "team.consensus_dissent",
-                  "team.consensus_deadline"
+                  "team.consensus_deadline",
+                  "executive.contract_updated",
+                  "executive.task_escalated"
                 ]
               },
               "description": "New subscribed catalog event names"
