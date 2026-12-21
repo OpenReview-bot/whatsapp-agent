@@ -1360,7 +1360,7 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
             if (!deps.mcpClientManager) {
               throw new Error('External MCP client manager is not configured to execute tool draft');
             }
-            const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args);
+            const toolResult = await deps.mcpClientManager.callTool(draft.toolCall.namespacedName, draft.toolCall.args, { approvalSatisfied: true });
             if (!toolResult.ok) {
               throw new Error(toolResult.error || `External MCP tool '${draft.toolCall.namespacedName}' failed`);
             }

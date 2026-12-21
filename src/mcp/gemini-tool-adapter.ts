@@ -322,11 +322,12 @@ export async function executeGeminiToolLoop(options: GeminiToolLoopOptions): Pro
         };
       }
 
-      // Permitted to execute
+      // Permitted to execute: the permission engine above is the approval
+      // gate for this call (#222 defense-in-depth assertion).
       const callResult: McpToolCallResult = await options.mcpManager.callTool(
         tool.namespacedName,
         fc.args ?? {},
-        { brandId: options.brandId, ...(options.customerChatId ? { customerChatId: options.customerChatId } : {}) }
+        { brandId: options.brandId, approvalSatisfied: true, ...(options.customerChatId ? { customerChatId: options.customerChatId } : {}) }
       );
 
       toolTrace.push({

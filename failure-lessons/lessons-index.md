@@ -94,6 +94,7 @@
 | FL-088 | [Consent Accepted as an Assertion Instead of Verified Evidence](088-asserted-consent-without-verified-evidence.md) | Authorization / Consent Evidence & Identity Binding | Confirmed root cause | Check | `src/agent/team-coordinator/executive/enrollment.ts` |
 | FL-089 | [Customer-Facing Copy Hardcoded to One Locale](089-customer-copy-hardcoded-to-one-locale.md) | Product / Localisation & Fallback Copy | Confirmed root cause | Check | `src/agent/autonomous-operator.ts` |
 | FL-090 | [External MCP Boundary Carried the Lethal Trifecta Unhardened](090-mcp-lethal-trifecta-external-boundary.md) | AppSec / MCP Boundary & Prompt Injection | Confirmed root cause | Check | `src/mcp/trifecta-guard.ts` |
+| FL-091 | [Operator-Configured MCP Endpoints Bypassed the SSRF Guard, Output Bounds, and the Approval Gate](091-mcp-client-bounds.md) | AppSec / SSRF & Tool Authorization | Confirmed root cause | Check | `src/mcp/client-manager.ts`, `src/funnel/circuit-breaker.ts` |
 
 ---
 
@@ -193,3 +194,4 @@
 85. **Log Hygiene Invariant (FL-087)**: A logger never receives a raw identifier or raw customer text; identifiers are salted digests (unpredictable random secret salt of at least 16 characters) and callers using `logEvent` must omit arbitrary customer text and provider prose rather than relying on regex redaction.
 86. **Consent Evidence Invariant (FL-088)**: Consent is a record resolved by a trusted adapter and bound to a specific contact and identity version; a caller-supplied assertion is never sufficient and a grant whose identity moved is invalid.
 87. **Localised Fallback Invariant (FL-089)**: No customer-facing string may be a literal in control flow; executive replies resolve through a declared workspace locale, while deterministic operator fallbacks route through `say(arabic, english)` script-based selection.
+88. **MCP Client Bounds Invariant (FL-091)**: External MCP HTTP/SSE destinations pass the SSRF guard in metadata-only mode with per-request re-validation and pinned connects; serialized tool output is capped with an honest truncation marker; `callTool` refuses approval-flagged tools without an explicit approval assertion; a half-open breaker admits a single probe.

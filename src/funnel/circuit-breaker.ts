@@ -16,6 +16,9 @@ export class CircuitBreaker {
   private readonly cooldownMs: number;
 
   private state: CircuitBreakerState = 'CLOSED';
+  // #222: while HALF_OPEN, exactly one probe may be in flight; concurrent
+  // callers are rejected instead of stampeding a recovering target.
+  private probeInFlight = false;
   private consecutiveFailures = 0;
   private consecutiveSuccesses = 0;
   private totalCalls = 0;
@@ -41,13 +44,22 @@ export class CircuitBreaker {
 
   canExecute(): boolean {
     const s = this.getState();
-    return s === 'CLOSED' || s === 'HALF_OPEN';
+    return s === 'CLOSED' || (s === 'HALF_OPEN' && !this.probeInFlight);
   }
 
   async execute<T>(fn: () => Promise<T>): Promise<T> {
-    if (!this.canExecute()) {
+    const state = this.getState();
+    if (state === 'OPEN') {
       const remaining = this.lastFailureTime ? Math.max(0, this.cooldownMs - (Date.now() - this.lastFailureTime)) : this.cooldownMs;
       throw new Error(`Circuit breaker OPEN for target '${this.targetId}'. Cooldown remaining: ${remaining}ms`);
+    }
+    if (state === 'HALF_OPEN') {
+      // Single-probe lease: check-and-set is synchronous before any await,
+      // so concurrent callers cannot both claim the probe slot.
+      if (this.probeInFlight) {
+        throw new Error(`Circuit breaker HALF_OPEN for target '${this.targetId}': probe already in flight`);
+      }
+      this.probeInFlight = true;
     }
 
     this.totalCalls++;
@@ -58,6 +70,8 @@ export class CircuitBreaker {
     } catch (err) {
       if (!(err instanceof HedgedRequestCancelled)) this.recordFailure();
       throw err;
+    } finally {
+      this.probeInFlight = false;
     }
   }
 
@@ -86,6 +100,7 @@ export class CircuitBreaker {
 
   reset(): void {
     this.state = 'CLOSED';
+    this.probeInFlight = false;
     this.consecutiveFailures = 0;
     this.consecutiveSuccesses = 0;
     this.lastFailureTime = undefined;

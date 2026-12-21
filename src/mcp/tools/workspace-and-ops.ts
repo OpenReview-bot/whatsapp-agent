@@ -216,7 +216,7 @@ export const workspaceAndOpsTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_call_external_mcp_tool',
-    description: 'Invoke a tool on a connected external MCP server by namespacedName.',
+    description: 'Invoke a tool on a connected external MCP server by namespacedName. Tools flagged as requiring human approval refuse unless approved is true.',
     readOnly: false,
     annotations: { readOnlyHint: false, openWorldHint: true },
     inputSchema: {
@@ -224,6 +224,7 @@ export const workspaceAndOpsTools: McpToolDefinition[] = [
       properties: {
         namespacedName: { type: 'string', description: 'Namespaced external MCP tool name' },
         args: { type: 'object', description: 'Tool arguments object' },
+        approved: { type: 'boolean', description: 'Explicit human approval for tools that require it (#222)' },
       },
       required: ['namespacedName'],
     },
@@ -231,7 +232,7 @@ export const workspaceAndOpsTools: McpToolDefinition[] = [
       const manager = requireService(ctx.mcpClientManager, 'External MCP client manager');
       const namespacedName = requiredString(args.namespacedName, 'namespacedName');
       const toolArgs = optionalRecord(args.args, 'args') ?? {};
-      return manager.callTool(namespacedName, toolArgs);
+      return manager.callTool(namespacedName, toolArgs, { approvalSatisfied: args.approved === true });
     },
   },
   {
