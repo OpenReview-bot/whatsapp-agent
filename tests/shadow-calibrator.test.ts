@@ -23,9 +23,9 @@ import { isRecord } from '../src/domain/sqlite-values';
 import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #297 slice 1c: the shadow calibrator evaluates would-be calibrated thresholds
-// from recorded draft outcomes WITHOUT applying them. Activation still waits on
-// the decision brief (comment 7841288670) picks; these tests pin the evidence
-// math and the hard guard that no shadow output can reach a gate decision.
+// from recorded draft outcomes without applying them. Activation (picks 1A +
+// 2A + 3A) lives in src/domain/calibrated-gate.ts; these tests pin the
+// evidence math and that the report itself never writes or decides.
 
 const CHAT = '201000000001@s.whatsapp.net';
 const T0 = 1_700_000_000_000;
@@ -254,15 +254,21 @@ describe('#297 shadow calibrator never applies', () => {
     db.close();
   });
 
-  it('has no code path from shadow output into the gate modules', () => {
+  it('reaches the gate only through the raise-only calibrated gate (#297 activation)', () => {
     const root = join(import.meta.dir, '..');
-    const gateFiles = ['src/domain/permission-engine.ts', 'src/ai/moderator-agent.ts', 'src/domain/assistant-settings.ts'];
-    for (const file of gateFiles) {
+    const symbols = ['shadowCalibration', 'ShadowCalibration', 'evaluateShadowScope', 'wilsonUpperBound'];
+    for (const file of ['src/domain/permission-engine.ts', 'src/domain/assistant-settings.ts']) {
       const source = readFileSync(join(root, file), 'utf8');
-      for (const symbol of ['shadowCalibration', 'ShadowCalibration', 'getDraftShadowCalibration', 'evaluateShadowScope', 'wilsonUpperBound']) {
-        expect(source.includes(symbol)).toBe(false);
-      }
+      for (const symbol of [...symbols, 'getDraftShadowCalibration']) expect(source.includes(symbol)).toBe(false);
     }
+    // The moderator reads shadow output in exactly one place: the
+    // CalibratedGate constructor, which applies it raise-only and only for
+    // owner-enabled intents (tests/calibrated-gate.test.ts).
+    const moderator = readFileSync(join(root, 'src/ai/moderator-agent.ts'), 'utf8');
+    expect(moderator.split('getDraftShadowCalibration').length - 1).toBe(1);
+    const rest = moderator.replace('getDraftShadowCalibration', '');
+    for (const symbol of symbols) expect(rest.includes(symbol)).toBe(false);
+    expect(moderator).toContain('new CalibratedGate((options) => this.memoryStore.getDraftShadowCalibration(options))');
     // And the shadow computation itself never reaches back into the gate:
     // no import of the gate module and no call into it (prose mentions of
     // the gate in comments are documentation, not a code path).

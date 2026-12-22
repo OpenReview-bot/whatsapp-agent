@@ -822,6 +822,14 @@ export interface ModeratorPersona {
   model: string;
   temperature: number;
   minConfidence: number;
+  /**
+   * #297: intents whose autopilot threshold may be raised to the shadow
+   * calibrator's candidate (raise-only, 50 labelled outcomes minimum).
+   * Absent or empty: the fixed threshold applies everywhere.
+   */
+  calibratedGateIntents?: string[];
+  /** #297: error-rate target (owner edits/rejections) for the calibrated gate, 0.01-0.2; default 0.05. */
+  calibratedGateTargetErrorRate?: number;
   simulateTypingDelay: boolean;
   minTypingDelayMs: number;
   maxTypingDelayMs: number;

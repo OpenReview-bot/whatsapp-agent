@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { CALIBRATED_GATE_DEFAULT_TARGET_ERROR_RATE, CalibratedGate } from '../domain/calibrated-gate';
 import { consultCustomerGrounding, type CustomerGroundingStore, customerFactEvidence } from '../domain/knowledge-grounding';
 import { formatAgentOriginLine, type AgentVisibleOrigin } from '../attribution/agent-origin';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT, decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
@@ -293,6 +294,8 @@ export class ModeratorAgent {
   private promptGateContext?: () => { providerConfigured?: boolean; channelConnected?: boolean };
   private lastPromptDraftId?: string;
   private flywheel?: ModeratorFlywheelHooks;
+  /** #297: shadow-calibrated autopilot threshold, applied raise-only to owner-enabled intents. */
+  private readonly calibratedGate = new CalibratedGate((options) => this.memoryStore.getDraftShadowCalibration(options));
   private brandId?: string;
   private attributionOriginForChat?: (chatId: string) => AgentVisibleOrigin | undefined;
   private now: () => number;
@@ -1870,7 +1873,22 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     }
 
     // 3. Evaluate through Deterministic Permission Policy
-    const effectiveMinConfidence = Math.max(this.policy.minConfidence, this.persona.minConfidence);
+    const configuredMinConfidence = Math.max(this.policy.minConfidence, this.persona.minConfidence);
+    // #297: an owner-enabled intent may run at the shadow calibrator's
+    // candidate threshold when it is higher; it never loosens the gate.
+    const calibrated = this.calibratedGate.thresholdFor({
+      brandId: brandKey,
+      intent: parsedDecision.intent,
+      baseThreshold: configuredMinConfidence,
+      settings: {
+        enabledIntents: this.persona.calibratedGateIntents ?? [],
+        targetErrorRate: this.persona.calibratedGateTargetErrorRate ?? CALIBRATED_GATE_DEFAULT_TARGET_ERROR_RATE,
+      },
+    });
+    const effectiveMinConfidence = calibrated.threshold;
+    if (calibrated.applied) {
+      parsedDecision.reasoning = `${parsedDecision.reasoning} [Calibrated gate: ${parsedDecision.intent} needs ${calibrated.threshold.toFixed(2)} (configured ${configuredMinConfidence.toFixed(2)}, ${calibrated.decided} labelled outcomes)]`.trim();
+    }
     const evalResult = evaluatePermission({...this.policy,minConfidence:effectiveMinConfidence}, {
       intent: parsedDecision.intent,
       confidence: parsedDecision.confidence,

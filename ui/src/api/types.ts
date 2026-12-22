@@ -756,6 +756,10 @@ export interface ModeratorPersona {
   model: string;
   temperature: number;
   minConfidence: number;
+  /** #297: intents whose autopilot threshold may rise to the shadow calibrator candidate (raise-only). */
+  calibratedGateIntents?: string[];
+  /** #297: owner edit/reject target for the calibrated gate, 0.01-0.2. */
+  calibratedGateTargetErrorRate?: number;
   simulateTypingDelay: boolean;
   minTypingDelayMs: number;
   maxTypingDelayMs: number;
