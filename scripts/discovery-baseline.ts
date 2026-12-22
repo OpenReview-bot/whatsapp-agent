@@ -108,7 +108,7 @@ function toolNamesIn(text: string): string[] {
 /** The owner-reader allowlists, read from their single source like the #203 inventory does. */
 function readerAllowlists(): { read: ReadonlySet<string>; write: ReadonlySet<string> } {
   const source = readFileSync(new URL('src/server/runtime-attach.ts', repositoryRoot), 'utf8');
-  const match = /export function runtimeAttachAllowedTools\(write: boolean\)[\s\S]*?const readOnly = \[([^\]]+)\][\s\S]*?return new Set\(write \? \[\.\.\.readOnly, ([^\]]+)\] : readOnly\)/.exec(source);
+  const match = /export function runtimeAttachAllowedTools\(write: boolean(?:, pair = false)?\)[\s\S]*?const readOnly = \[([^\]]+)\][\s\S]*?return new Set\(write \? \[\.\.\.readOnly, ([^\]]+)\] : readOnly\)/.exec(source);
   if (!match?.[1] || !match[2]) throw new Error('Cannot locate runtimeAttachAllowedTools');
   const read = toolNamesIn(match[1]);
   const writeExtra = toolNamesIn(match[2]);

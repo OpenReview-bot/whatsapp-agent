@@ -14,6 +14,8 @@ export interface RuntimeAttachClientConfig {
   certificate: string;
   /** #200: ask the owner runtime for the delivery tools, not just the reads. */
   write: boolean;
+  /** #201: ask the owner runtime for the pairing tools instead. Never together with write. */
+  pair?: boolean;
 }
 
 export function readRuntimeAttachClientConfig(env: Readonly<Record<string, string | undefined>>): RuntimeAttachClientConfig {
@@ -30,14 +32,22 @@ export function readRuntimeAttachClientConfig(env: Readonly<Record<string, strin
   // refuses any origin but the loopback runtime - so the plaintext rule the reader enforces for the
   // listener does not apply here. The runtime still decides the grant: it returns the write scope only
   // when its own configuration allows writes.
+  const write = env.RUNTIME_ATTACH_WRITE === '1';
+  const pair = env.RUNTIME_ATTACH_PAIR === '1';
+  // One attached session holds one scope, so a client asks for writes or for pairing, not both.
+  if (write && pair) throw new Error('Attach asks for one grant: set RUNTIME_ATTACH_WRITE or RUNTIME_ATTACH_PAIR, not both');
   return {
     ...config,
     certificate: readFileSync(env.RUNTIME_ATTACH_CA_FILE, 'utf8'),
-    write: env.RUNTIME_ATTACH_WRITE === '1'
+    write,
+    ...(pair ? { pair } : {}),
   };
 }
 
-function attachFetch(config: RuntimeAttachClientConfig, writeGrant?: string) {
+/** The proof header a negotiated grant travels in. */
+interface GrantProof { header: 'x-runtime-write-grant' | 'x-runtime-pair-grant'; value: string }
+
+function attachFetch(config: RuntimeAttachClientConfig, grant?: GrantProof) {
   const pinned = new X509Certificate(config.certificate);
   const origin = 'https://127.0.0.1:' + config.port;
   return async (input: string | URL, init?: RequestInit): Promise<Response> => {
@@ -50,7 +60,8 @@ function attachFetch(config: RuntimeAttachClientConfig, writeGrant?: string) {
     headers.set('x-runtime-id', config.runtimeId);
     headers.set('x-runtime-protocol-version', '1');
     headers.delete('x-runtime-write-grant');
-    if (writeGrant && url.pathname === READ_MCP_PATH) headers.set('x-runtime-write-grant', writeGrant);
+    headers.delete('x-runtime-pair-grant');
+    if (grant && url.pathname === READ_MCP_PATH) headers.set(grant.header, grant.value);
     const timeout = AbortSignal.timeout(10_000);
     try {
       const options: RequestInit & { tls: { ca: string; rejectUnauthorized: boolean; checkServerIdentity: (host: string, peer: PeerCertificate) => Error | undefined } } = {
@@ -83,8 +94,8 @@ function attachFailure(status: number): string {
   return 'UNAVAILABLE';
 }
 
-async function negotiateRuntimeAttach(config: RuntimeAttachClientConfig): Promise<string | undefined> {
-  const scope = config.write ? 'runtime:attach:write' : 'runtime:attach';
+async function negotiateRuntimeAttach(config: RuntimeAttachClientConfig): Promise<GrantProof | undefined> {
+  const scope = config.pair ? 'runtime:attach:pair' : config.write ? 'runtime:attach:write' : 'runtime:attach';
   const response = await attachFetch(config)('https://127.0.0.1:' + config.port + '/internal/runtime/v1/attach', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -99,22 +110,30 @@ async function negotiateRuntimeAttach(config: RuntimeAttachClientConfig): Promis
   if (!('grants' in result) || !Array.isArray(result.grants) || result.grants.length !== 1 || result.grants[0] !== scope) {
     throw new Error('FORBIDDEN: runtime grant mismatch');
   }
+  const proofShape = /^[A-Za-z0-9_-]{43}[.][A-Za-z0-9_-]{43}$/;
+  if (config.pair) {
+    if (!('pairGrant' in result) || typeof result.pairGrant !== 'string' || !proofShape.test(result.pairGrant)) {
+      throw new Error('FORBIDDEN: missing runtime pairing grant proof');
+    }
+    return { header: 'x-runtime-pair-grant', value: result.pairGrant };
+  }
   if (!config.write) return undefined;
-  if (!('writeGrant' in result) || typeof result.writeGrant !== 'string' || !/^[A-Za-z0-9_-]{43}[.][A-Za-z0-9_-]{43}$/.test(result.writeGrant)) {
+  if (!('writeGrant' in result) || typeof result.writeGrant !== 'string' || !proofShape.test(result.writeGrant)) {
     throw new Error('FORBIDDEN: missing runtime write grant proof');
   }
-  return result.writeGrant;
+  return { header: 'x-runtime-write-grant', value: result.writeGrant };
 }
 
 export async function verifyRuntimeAttach(config: RuntimeAttachClientConfig): Promise<void> {
   await negotiateRuntimeAttach(config);
 }
 
-export async function createAttachedMcpRuntime(config: RuntimeAttachClientConfig) {
-  const writeGrant = await negotiateRuntimeAttach(config);
+/** A negotiated MCP client on the owner runtime, holding whatever single grant the config asks for. */
+export async function connectAttachedClient(config: RuntimeAttachClientConfig): Promise<Client> {
+  const grant = await negotiateRuntimeAttach(config);
   const remote = new Client({ name: 'whatsapp-runtime-attach', version: '1.0.0' });
   const transport = new StreamableHTTPClientTransport(new URL('https://127.0.0.1:' + config.port + READ_MCP_PATH), {
-    fetch: attachFetch(config, writeGrant),
+    fetch: attachFetch(config, grant),
     requestInit: { redirect: 'error' },
   });
   try {
@@ -123,6 +142,11 @@ export async function createAttachedMcpRuntime(config: RuntimeAttachClientConfig
     await remote.close();
     throw error;
   }
+  return remote;
+}
+
+export async function createAttachedMcpRuntime(config: RuntimeAttachClientConfig) {
+  const remote = await connectAttachedClient(config);
   const server = new Server({ name: 'fable-agentic-whatsapp', version: '1.0.0' }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, (request, extra) =>
     remote.listTools(request.params, { timeout: 10_000, signal: extra.signal }));

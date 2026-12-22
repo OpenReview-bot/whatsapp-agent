@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 246,
-      "toolListJsonBytes": 154359,
+      "count": 247,
+      "toolListJsonBytes": 154601,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -96,6 +96,7 @@
         "whatsapp_get_messages",
         "whatsapp_get_operation",
         "whatsapp_get_outbound_health",
+        "whatsapp_get_pairing",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_poll_results",
@@ -410,8 +411,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 247,
-      "toolListJsonBytes": 155163,
+      "count": 248,
+      "toolListJsonBytes": 155405,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -500,6 +501,7 @@
         "whatsapp_get_messages",
         "whatsapp_get_operation",
         "whatsapp_get_outbound_health",
+        "whatsapp_get_pairing",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_poll_results",
@@ -670,8 +672,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 247,
-      "toolListJsonBytes": 155163,
+      "count": 248,
+      "toolListJsonBytes": 155405,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -760,6 +762,7 @@
         "whatsapp_get_messages",
         "whatsapp_get_operation",
         "whatsapp_get_outbound_health",
+        "whatsapp_get_pairing",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_poll_results",
@@ -928,8 +931,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 246,
-      "toolListJsonBytes": 154359,
+      "count": 247,
+      "toolListJsonBytes": 154601,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1017,6 +1020,7 @@
         "whatsapp_get_messages",
         "whatsapp_get_operation",
         "whatsapp_get_outbound_health",
+        "whatsapp_get_pairing",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_poll_results",
@@ -1185,8 +1189,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 246,
-      "toolListJsonBytes": 154359,
+      "count": 247,
+      "toolListJsonBytes": 154601,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1274,6 +1278,7 @@
         "whatsapp_get_messages",
         "whatsapp_get_operation",
         "whatsapp_get_outbound_health",
+        "whatsapp_get_pairing",
         "whatsapp_get_persona_settings",
         "whatsapp_get_pipeline_intelligence",
         "whatsapp_get_poll_results",
@@ -5431,6 +5436,37 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_pairing",
+      "source": {
+        "path": "src/mcp/tools/settings.ts",
+        "directContextReferences": [
+          "transportMode",
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_pairing",
+        "description": "Read the current pairing state: the 8-digit pairing code, or the QR text to render, while pairing is waiting.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -13243,6 +13279,7 @@
       "whatsapp_get_messages",
       "whatsapp_get_operation",
       "whatsapp_get_outbound_health",
+      "whatsapp_get_pairing",
       "whatsapp_get_persona_settings",
       "whatsapp_get_pipeline_intelligence",
       "whatsapp_get_poll_results",
@@ -13432,6 +13469,7 @@
       "whatsapp_create_tag",
       "whatsapp_create_webhook",
       "whatsapp_fetch_older_history",
+      "whatsapp_get_pairing",
       "whatsapp_inbound_archive_requeue",
       "whatsapp_inbound_archive_status",
       "whatsapp_inbound_job_requeue",

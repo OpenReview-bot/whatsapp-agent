@@ -4459,15 +4459,18 @@ export function createApiServer(deps: ApiDependencies): Hono {
   // The attach credential grants only core owner reads. Existing read-only annotations
   // also cover model calls, arbitrary SQL and administrative data; they are not grants.
   // #200: an owner who opted into writes gets the two delivery tools as well; everything else stays read-only.
-  const attachHandler = (write: boolean) => createMcpHttpHandler({
+  // #201: an owner who opted into pairing gets the two pairing tools instead; never sends or approvals.
+  const attachHandler = (write: boolean, pair: boolean) => createMcpHttpHandler({
     ...mcpDeps,
-    readOnly: !write,
+    readOnly: !write && !pair,
     runtimeAttached: true,
-    allowedTools: runtimeAttachAllowedTools(write),
+    allowedTools: runtimeAttachAllowedTools(write, pair),
   });
-  const attachReadHandler = attachHandler(false);
-  const attachWriteHandler = attachHandler(true);
-  deps.registerRuntimeReadMcp?.((request, write) => (write ? attachWriteHandler : attachReadHandler)(request));
+  const attachReadHandler = attachHandler(false, false);
+  const attachWriteHandler = attachHandler(true, false);
+  const attachPairHandler = attachHandler(false, true);
+  deps.registerRuntimeReadMcp?.((request, write, pair) =>
+    (pair ? attachPairHandler : write ? attachWriteHandler : attachReadHandler)(request));
 
   // Proactive Intelligence & Commitment Tracker API
   app.get('/api/proactive/overview', (c) => {

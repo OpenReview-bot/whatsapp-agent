@@ -50,7 +50,7 @@ function sourceInventory(): Map<string, SourceInfo> {
 /** #200: the owner reader's tools now live in one place, so the read set is read from there. */
 function scopedReaderAllowlist(): ReadonlySet<string> {
   const source = readSource('src/server/runtime-attach.ts');
-  const match = /export function runtimeAttachAllowedTools\(write: boolean\)[\s\S]*?const readOnly = \[([^\]]+)\]/.exec(source);
+  const match = /export function runtimeAttachAllowedTools\(write: boolean(?:, pair = false)?\)[\s\S]*?const readOnly = \[([^\]]+)\]/.exec(source);
   if (!match?.[1]) throw new Error('Cannot locate the G04 owner reader allowlist');
   const names = [...match[1].matchAll(/'(whatsapp_[a-z0-9_]+)'/g)].map(item => item[1] ?? '').filter(Boolean);
   if (names.length === 0 || names.length !== new Set(names).size) throw new Error('Invalid G04 reader allowlist');

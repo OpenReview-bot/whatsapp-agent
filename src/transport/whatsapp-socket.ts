@@ -742,6 +742,8 @@ export class WhatsAppSocketClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
   private pairingCodeRequestedNumber: string | null = null;
+  /** #201: the raw QR payload behind the current qr_ready state; memory only, never in state or logs. */
+  private pairingQr: string | undefined;
   private startMutex: Promise<void> = Promise.resolve();
   // WA-013: every lifecycle transition bumps the generation; callbacks from retired
   // generations fence themselves before mutating state.
@@ -900,6 +902,11 @@ export class WhatsAppSocketClient {
     return true;
   }
 
+  /** #201: the raw QR text while a QR is shown, for rendering in a terminal over an authorized channel. */
+  getPairingQrText(): string | undefined {
+    return this.currentState.state === 'qr_ready' ? this.pairingQr : undefined;
+  }
+
   getState(): PairingState {
     return { ...this.currentState };
   }
@@ -1021,6 +1028,7 @@ export class WhatsAppSocketClient {
     };
     if ('error' in updates && updates.error === undefined) delete this.currentState.error;
     if ('qrDataUrl' in updates && updates.qrDataUrl === undefined) delete this.currentState.qrDataUrl;
+    if (this.currentState.state !== 'qr_ready' || !this.currentState.qrDataUrl) this.pairingQr = undefined;
     if ('pairingCode' in updates && updates.pairingCode === undefined) delete this.currentState.pairingCode;
 
     // Emit a JSON-normalized snapshot where cleared fields are explicitly null
@@ -1226,6 +1234,7 @@ export class WhatsAppSocketClient {
             try {
               const dataUrl = await QRCode.toDataURL(qr, { margin: 2, scale: 6 });
               if (generation !== this.socketGeneration || this.sock !== socket) return;
+              this.pairingQr = qr;
               this.setState({
                 state: 'qr_ready',
                 qrDataUrl: dataUrl,

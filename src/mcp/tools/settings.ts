@@ -400,6 +400,27 @@ export const settingsTools: McpToolDefinition[] = [
     },
   },
   {
+    // #201: the pairing material itself. Not a read tool: read-only surfaces never see it, and an
+    // attached client reaches it only with the separate pairing grant.
+    name: 'whatsapp_get_pairing',
+    description: 'Read the current pairing state: the 8-digit pairing code, or the QR text to render, while pairing is waiting.',
+    readOnly: false,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      if (ctx.transportMode === 'meta-cloud') {
+        throw new Error('Baileys pairing is disabled in Meta Cloud transport mode');
+      }
+      const state = ctx.whatsappClient.getState();
+      const qrText = state.state === 'qr_ready' ? ctx.whatsappClient.getPairingQrText?.() : undefined;
+      return {
+        state: state.state,
+        ...(state.state === 'pairing_code_ready' && state.pairingCode ? { pairingCode: state.pairingCode } : {}),
+        ...(qrText ? { qrText } : {}),
+      };
+    },
+  },
+  {
     name: 'whatsapp_disconnect_whatsapp',
     description: 'Disconnect the active WhatsApp session and optionally clear saved auth credentials.',
     readOnly: false,

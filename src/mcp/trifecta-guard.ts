@@ -94,6 +94,8 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_delete_webhook': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_design_voice_ai': { tier: 'read' },
   'whatsapp_disconnect_whatsapp': { tier: 'mutate', gateWhenTainted: true },
+  // #201: pairing material issues session credentials; a tainted session needs owner approval for it.
+  'whatsapp_get_pairing': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_erase_voice_samples': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_experience_recall': { tier: 'read' },
   'whatsapp_experience_stats': { tier: 'read' },
