@@ -194,9 +194,10 @@ export interface DraftOutcomeSummary {
  * share) meets the target, with the slice-1 sample minimum guarding every
  * candidate — and projects what that threshold would have done on the
  * recorded data. It is evidence for the decision brief's picks, nothing
- * more: `applied` is literally false, no settings are written, and no gate
- * module reads this report. Activation (a calibrated threshold reaching
- * `evaluatePermission`) remains a separate, brief-gated slice.
+ * more: `applied` is literally false and no settings are written. The
+ * calibrated gate (src/domain/calibrated-gate.ts) is the one consumer: it
+ * applies a candidate raise-only, for owner-enabled intents, after 50
+ * labelled outcomes.
  */
 export type ShadowCalibrationStatus = 'candidate_found' | 'insufficient_data' | 'no_qualifying_threshold';
 
@@ -960,7 +961,7 @@ export class DraftOutcomeStore {
    * #297 slice 1c: shadow calibration over recorded outcomes. Computes the
    * would-be calibrated threshold per intent and pooled, with projections of
    * what it would have done on the recorded decided drafts. Read-only: the
-   * report is never written back and no gate path consumes it.
+   * report is never written back; only the raise-only calibrated gate reads it.
    */
   shadowCalibration(options: { brandId?: string; intent?: string; since?: number; until?: number; targetErrorRate?: number; currentThreshold?: number; now?: number } = {}): ShadowCalibrationReport {
     const now = options.now ?? Date.now();

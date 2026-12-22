@@ -218,6 +218,19 @@ export const EVENT_CATALOG = [
     sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'msg-sample', deletedAt: 1700000000000 },
   },
   {
+    name: 'reply.correction_flagged', version: 1, sources: ['baileys'],
+    description: 'A customer edited or deleted a message after an agent reply to it was delivered (#624). Ids only: no message text. action is flag (informational reply) or draft_correction (a commitment rested on it; a correction draft waits for the owner).',
+    fields: [
+      chat, messageIdField,
+      { name: 'kind', type: 'string', required: true, values: ['edit', 'delete'] },
+      { name: 'action', type: 'string', required: true, values: ['flag', 'draft_correction'] },
+      { name: 'replyIntentIds', type: 'array', required: true },
+      { name: 'commitmentCount', type: 'number', required: true },
+      { name: 'draftId', type: 'string' },
+    ],
+    sample: { chatId: '201001234567@s.whatsapp.net', messageId: 'msg-sample', kind: 'edit', action: 'flag', replyIntentIds: ['intent-sample'], commitmentCount: 0 },
+  },
+  {
     name: 'template.status_changed', version: 1, sources: ['meta-cloud'],
     description: 'A Meta message template changed approval status or quality score.',
     fields: [
@@ -1158,6 +1171,21 @@ export function mapMessageDeleted(input: {
     data: {
       chatId: input.chatId, messageId: input.messageId, deletedAt: input.deletedAt,
       ...(input.sender ? { sender: input.sender } : {}),
+    },
+  };
+}
+
+/** #624: a delivered agent reply's answered message was corrected. Ids only. */
+export function mapReplyCorrectionFlagged(input: {
+  chatId: string; messageId: string; kind: 'edit' | 'delete'; action: 'flag' | 'draft_correction';
+  replyIntentIds: readonly string[]; commitmentCount: number; draftId?: string;
+}): CatalogEmission {
+  return {
+    event: 'reply.correction_flagged',
+    data: {
+      chatId: input.chatId, messageId: input.messageId, kind: input.kind, action: input.action,
+      replyIntentIds: [...input.replyIntentIds], commitmentCount: input.commitmentCount,
+      ...(input.draftId ? { draftId: input.draftId } : {}),
     },
   };
 }

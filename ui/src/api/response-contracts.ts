@@ -364,6 +364,7 @@ const dossier = fields({
 const persona = fields({
   name: string, language: string, tone: string, systemPrompt: string, rules: strings, model: string,
   temperature: number, minConfidence: number, simulateTypingDelay: boolean, minTypingDelayMs: number,
+  calibratedGateIntents: optional(strings), calibratedGateTargetErrorRate: optionalNumber,
   maxTypingDelayMs: number, voiceName: optionalString, reactions: optional(oneOf('on', 'off')),
   callAutoReject: optional(boolean), callFallbackText: optionalString, callFallbackCooldownMinutes: optionalNumber,
   linkPreviews: optional(boolean),

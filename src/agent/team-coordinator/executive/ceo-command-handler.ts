@@ -55,27 +55,97 @@ interface ParsedCeoCommand {
   cancelReminderId?: string;
 }
 
-/** Capture explicit fields from the verified CEO's message, not from model output or prior context. */
-function parseDelegationFields(text: string): DelegationContract | undefined {
+const DELIVERABLE_LINE = /^(?:deliverable|المطلوب)\s*:\s*(.*)$/iu;
+const DONE_WHEN_LINE = /^(?:done when|معيار الإنجاز)\s*:\s*(.*)$/iu;
+const DUE_LINE = /^(?:due|deadline|الموعد|آخر موعد|الميعاد)\s*:\s*(.*)$/iu;
+const NO_DEADLINE = /^(?:none|no deadline|open|بدون|بدون موعد|مفيش|مفيش موعد|لا يوجد)$/iu;
+
+export type DelegationContractField = 'deliverable' | 'doneWhen' | 'due';
+
+/**
+ * #304 AC1 (option C): the CEO's own message, line by line. A contract is
+ * intended as soon as any marker line is present; it is complete only with
+ * a deliverable, 1-3 done criteria and a due line (a date, or explicitly
+ * none). Unlabelled delegations carry no intent and proceed as before.
+ */
+export type DelegationCapture =
+  | { kind: 'none' }
+  | { kind: 'complete'; contract: DelegationContract }
+  | { kind: 'incomplete'; missing: DelegationContractField[]; invalid: DelegationContractField[] };
+
+export function captureDelegationContract(text: string, timeZone: string | null): DelegationCapture {
   let deliverable: string | undefined;
   const doneWhen: string[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    const output = /^(?:deliverable|المطلوب)\s*:\s*(.+)$/iu.exec(line.trim())?.[1]?.trim();
+  let due: number | null | undefined;
+  let intent = false;
+  const invalid = new Set<DelegationContractField>();
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    const output = DELIVERABLE_LINE.exec(line);
     if (output) {
-      if (deliverable || output.length > 300) return undefined;
-      deliverable = output;
+      intent = true;
+      const value = output[1]?.trim() ?? '';
+      if (!value) continue;
+      if (deliverable || value.length > 300) invalid.add('deliverable');
+      else deliverable = value;
+      continue;
     }
-    const criterion = /^(?:done when|معيار الإنجاز)\s*:\s*(.+)$/iu.exec(line.trim())?.[1]?.trim();
-    if (criterion && !doneWhen.includes(criterion)) {
-      if (criterion.length > 200 || doneWhen.length >= 3) return undefined;
-      doneWhen.push(criterion);
+    const criterion = DONE_WHEN_LINE.exec(line);
+    if (criterion) {
+      intent = true;
+      const value = criterion[1]?.trim() ?? '';
+      if (!value || doneWhen.includes(value)) continue;
+      if (value.length > 200 || doneWhen.length >= 3) invalid.add('doneWhen');
+      else doneWhen.push(value);
+      continue;
+    }
+    const dueLine = DUE_LINE.exec(line);
+    if (dueLine) {
+      intent = true;
+      const value = dueLine[1]?.trim() ?? '';
+      if (!value) continue;
+      if (due !== undefined) { invalid.add('due'); continue; }
+      if (NO_DEADLINE.test(value)) { due = null; continue; }
+      const local = /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value} 23:59` : value;
+      const at = zonedLocalToEpoch(local, timeZone);
+      if (at === null) invalid.add('due');
+      else due = at;
     }
   }
-  if (!deliverable || doneWhen.length === 0) return undefined;
+  if (!intent) return { kind: 'none' };
+  const missing: DelegationContractField[] = [];
+  if (!deliverable && !invalid.has('deliverable')) missing.push('deliverable');
+  if (doneWhen.length === 0 && !invalid.has('doneWhen')) missing.push('doneWhen');
+  if (due === undefined && !invalid.has('due')) missing.push('due');
+  if (missing.length > 0 || invalid.size > 0 || !deliverable || due === undefined) {
+    return { kind: 'incomplete', missing, invalid: [...invalid] };
+  }
   return {
-    deliverable, doneWhen, dueAt: null, authority: 'needs_ceo_approval', scopeNotes: null,
-    checkInEveryMinutes: null, verifier: 'ceo', criticality: 'normal', revision: 1,
+    kind: 'complete',
+    contract: {
+      deliverable, doneWhen, dueAt: due, authority: 'needs_ceo_approval', scopeNotes: null,
+      checkInEveryMinutes: null, verifier: 'ceo', criticality: 'normal', revision: 1,
+    },
   };
+}
+
+const CONTRACT_FIELD_LABEL: Record<DelegationContractField, string> = {
+  deliverable: 'المطلوب: (التسليم بالظبط)',
+  doneWhen: 'معيار الإنجاز: (سطر لكل معيار، لحد 3)',
+  due: 'الموعد: (YYYY-MM-DD أو YYYY-MM-DD HH:MM، أو "بدون موعد")',
+};
+
+/** One question back to the CEO; nothing went to the employee. */
+export function renderContractClarification(capture: Extract<DelegationCapture, { kind: 'incomplete' }>): string {
+  const lines = ['شروط المهمة ناقصة، فما بعتش حاجة للموظف لسه.'];
+  if (capture.missing.length > 0) {
+    lines.push('ناقص:', ...capture.missing.map((field) => `- ${CONTRACT_FIELD_LABEL[field]}`));
+  }
+  if (capture.invalid.length > 0) {
+    lines.push('محتاج تتظبط:', ...capture.invalid.map((field) => `- ${CONTRACT_FIELD_LABEL[field]}`));
+  }
+  lines.push('ابعت الأمر تاني كامل بالسطور دي، أو من غير أي سطر شروط لو مش عايز عقد للمهمة.');
+  return lines.join('\n');
 }
 
 type DecisionResult = Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>;
@@ -531,10 +601,16 @@ export class CeoCommandHandler {
       });
     }
 
-    const contract = settings.ceoPhone && message.chatId === `${settings.ceoPhone}@s.whatsapp.net` &&
+    const capture: DelegationCapture = settings.ceoPhone && message.chatId === `${settings.ceoPhone}@s.whatsapp.net` &&
       /^\d+(?::\d+)?@s\.whatsapp\.net$/.test(message.sender)
-      ? parseDelegationFields(message.text)
-      : undefined;
+      ? captureDelegationContract(message.text, settings.timeZone)
+      : { kind: 'none' };
+    // #304 AC1: the CEO signalled a contract but left a required field out
+    // or unreadable. Ask once and hold the send; never guess the missing part.
+    if (capture.kind === 'incomplete') {
+      return buildReplyDecision(renderContractClarification(capture), 'executive_contract_clarification');
+    }
+    const contract = capture.kind === 'complete' ? capture.contract : undefined;
     if (settings.executionMode === 'approval') {
       const briefing = contract ? renderContractBriefing(contract, {
         locale: settings.messageLocale, timeZone: settings.timeZone,

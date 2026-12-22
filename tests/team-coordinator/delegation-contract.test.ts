@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CeoExecutiveSettingsStore, type CeoFollowUpThread, type DelegationContract } from '../../src/agent/team-coordinator/executive/ceo-settings';
-import { CeoCommandHandler } from '../../src/agent/team-coordinator/executive/ceo-command-handler';
+import { CeoCommandHandler, captureDelegationContract } from '../../src/agent/team-coordinator/executive/ceo-command-handler';
 import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 function requireThread(thread: CeoFollowUpThread | undefined): CeoFollowUpThread {
@@ -184,7 +184,7 @@ describe('#304 the contract is captured when the CEO delegates', () => {
       },
     }));
     try {
-      const message = ceoMessage('كلف سارة +201111104875 بالعرض النهائي\nالمطلوب: العرض النهائي PDF\nمعيار الإنجاز: كل الـ١٢ سلايد كاملة\nمعيار الإنجاز: الأرقام مطابقة لفاينانس');
+      const message = ceoMessage('كلف سارة +201111104875 بالعرض النهائي\nالمطلوب: العرض النهائي PDF\nمعيار الإنجاز: كل الـ١٢ سلايد كاملة\nمعيار الإنجاز: الأرقام مطابقة لفاينانس\nالموعد: بدون موعد');
       await handler.tryHandle(message);
       await handler.tryHandle(message);
       const threads = store.listFollowUpThreadsForChat('201111104875@s.whatsapp.net');
@@ -231,5 +231,83 @@ describe('#304 the contract is captured when the CEO delegates', () => {
     } finally {
       store.close();
     }
+  });
+});
+
+describe('#304 AC1: a partial contract asks once and holds the send (option C)', () => {
+  const delegation = JSON.stringify({
+    isExecutiveCommand: true, targetPhone: '+201111104875', employeeName: 'Sara',
+    messageToSend: 'سلميني العرض النهائي', taskSummary: 'final deck',
+  });
+
+  it('asks for the missing fields and sends nothing to the employee', async () => {
+    const { store, handler, sent } = handlerWith(delegation);
+    try {
+      const result = await handler.tryHandle(ceoMessage('كلف سارة +201111104875 بالعرض النهائي\nالمطلوب: العرض النهائي PDF'));
+      expect(result?.decision.intent).toBe('executive_contract_clarification');
+      expect(result?.decision.replyText).toContain('معيار الإنجاز');
+      expect(result?.decision.replyText).toContain('الموعد');
+      expect(result?.decision.replyText).not.toContain('- المطلوب');
+      expect(sent).toHaveLength(0);
+      expect(store.listFollowUpThreadsForChat('201111104875@s.whatsapp.net')).toHaveLength(0);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('names an unreadable deadline instead of guessing it', async () => {
+    const { store, handler, sent } = handlerWith(delegation);
+    try {
+      const result = await handler.tryHandle(ceoMessage(
+        'كلف سارة +201111104875 بالعرض النهائي\nالمطلوب: deck\nمعيار الإنجاز: 12 slides\nالموعد: الخميس الجاي',
+      ));
+      expect(result?.decision.intent).toBe('executive_contract_clarification');
+      expect(result?.decision.replyText).toContain('محتاج تتظبط');
+      expect(sent).toHaveLength(0);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('records a dated contract once every field is there', async () => {
+    const { store, handler, sent } = handlerWith(delegation);
+    try {
+      await handler.tryHandle(ceoMessage(
+        'كلف سارة +201111104875 بالعرض النهائي\nDeliverable: deck\nDone when: 12 slides\nDue: 2027-01-07 17:00',
+      ));
+      expect(sent).toHaveLength(2);
+      const thread = store.listFollowUpThreadsForChat('201111104875@s.whatsapp.net')[0];
+      expect(thread?.contract?.deliverable).toBe('deck');
+      expect(typeof thread?.contract?.dueAt).toBe('number');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('leaves an unlabelled delegation exactly as before', async () => {
+    const { store, handler, sent } = handlerWith(delegation);
+    try {
+      await handler.tryHandle(ceoMessage('كلف سارة +201111104875 بالعرض النهائي'));
+      expect(sent).toHaveLength(1);
+      expect(store.getFollowUpThread('201111104875@s.whatsapp.net')?.contract ?? null).toBeNull();
+    } finally {
+      store.close();
+    }
+  });
+});
+
+describe('#304 captureDelegationContract', () => {
+  it('accepts explicit no-deadline words and a date-only deadline', () => {
+    const none = captureDelegationContract('Deliverable: deck\nDone when: done\nDue: none', 'Africa/Cairo');
+    expect(none.kind === 'complete' && none.contract.dueAt).toBeNull();
+    const dated = captureDelegationContract('المطلوب: deck\nمعيار الإنجاز: done\nالموعد: 2027-01-07', 'Africa/Cairo');
+    expect(dated.kind).toBe('complete');
+    if (dated.kind === 'complete') expect(dated.contract.dueAt).toBe(Date.parse('2027-01-07T21:59:00Z'));
+  });
+
+  it('flags a fourth criterion and a second deliverable as invalid', () => {
+    const capture = captureDelegationContract('Deliverable: a\nDeliverable: b\nDone when: 1\nDone when: 2\nDone when: 3\nDone when: 4\nDue: none', null);
+    expect(capture).toEqual({ kind: 'incomplete', missing: [], invalid: ['deliverable', 'doneWhen'] });
+    expect(captureDelegationContract('just do the deck', null)).toEqual({ kind: 'none' });
   });
 });

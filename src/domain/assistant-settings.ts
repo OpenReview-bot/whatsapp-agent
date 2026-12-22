@@ -5,6 +5,7 @@ import { POLICY_RULE_INTENTS } from './moderator-intents';
 import { isConstitution } from './constitution';
 import { validateBusinessLocations, validateShareableContactCards } from './shareable-sources';
 import type { CustomerKnowledgeSource, DisclosurePolicy, ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
+import { isCalibratedGateIntents, isCalibratedGateTargetErrorRate } from './calibrated-gate';
 
 const bounded = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 
@@ -88,6 +89,8 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'cancelOnNewMessage': return v === 'remaining_bubbles' || v === 'never';
       case 'temperature': return numeric(v,0,2);
       case 'minConfidence': return numeric(v,0,1);
+      case 'calibratedGateIntents': return isCalibratedGateIntents(v);
+      case 'calibratedGateTargetErrorRate': return isCalibratedGateTargetErrorRate(v);
       case 'simulateTypingDelay': return typeof v === 'boolean';
       case 'callAutoReject': return typeof v === 'boolean';
       case 'callFallbackText': return typeof v === 'string' && v.length <= CALL_FALLBACK_TEXT_MAX_LENGTH;

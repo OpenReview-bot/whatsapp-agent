@@ -50,6 +50,9 @@ export type SSEEventType =
   // catalog carries message.edited / message.deleted (dotted).
   | 'message_edited'
   | 'message_deleted'
+  // #624: a delivered agent reply's answered message was corrected; the
+  // catalog carries reply.correction_flagged (dotted, ids only).
+  | 'reply_correction'
   // #499: status post lifecycle for the cockpit; the catalog carries the
   // dotted status.* events for integrators.
   | 'status_post_updated'

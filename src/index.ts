@@ -39,6 +39,7 @@ import { createWebSearchProvider } from './ai/providers/web-search';
 import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-agent';
 import { AiUsageLedger } from './ai/usage-ledger';
 import { DossierReextractionService } from './domain/dossier-reextract';
+import { applyReplyCorrection } from './domain/reply-correction';
 import { selectVoiceProfile } from './ai/voice-synthesizer';
 import { createTranscriptionProvider, createTtsProviderFromEnv } from './ai/providers/speech';
 import { withDesignedVoiceUsageAudit } from './ai/designed-voice-lifecycle';
@@ -92,7 +93,7 @@ import { planVoiceDesign } from './ai/voice-design-planner';
 import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import {
-  mapBaileysPairingState, mapBaileysReceipt, mapHistoryCoverageUpdated, mapInteractiveSelection, mapMessageDeleted, mapMessageEdited,
+  mapBaileysPairingState, mapBaileysReceipt, mapHistoryCoverageUpdated, mapInteractiveSelection, mapMessageDeleted, mapMessageEdited, mapReplyCorrectionFlagged,
   mapMetaStatusEvent, mapMetaTemplateEvent, mapOutboundBudgetEvent, mapPollClosed, mapPollVoted, mapMessageReaction, mapMessageSent,
   type CatalogEmission, type CatalogSource,
 } from './domain/event-catalog';
@@ -1351,7 +1352,7 @@ export async function createFableWhatsAppAgent(options: {
     const { kind, chatId, messageId, message, historical } = input;
     // #625: facts extracted from the corrected message stale/retract and
     // re-extract from corrected store truth (historical repairs included).
-    dossierReextraction.handleCorrection({
+    const dossierOutcome = dossierReextraction.handleCorrection({
       chatId, messageId, kind,
       correctedText: kind === 'edit' ? message.text : undefined,
       historical,
@@ -1391,6 +1392,54 @@ export async function createFableWhatsAppAgent(options: {
       logEvent('info', 'message_correction_replan', {
         chat: hashChatId(chatId), kind, drafts: expiredDrafts.length, sends: superseded.length,
       });
+    }
+    // #624: a reply that already went out cannot be unsent. Flag it; when a
+    // commitment rested on the corrected message, leave the owner a
+    // correction draft. Never an automatic send.
+    try {
+      const correction = applyReplyCorrection({
+        intentsForAnsweredMessage: (id, answered) => memoryStore.getSendLedger().intentsForAnsweredMessage(id, answered)
+          .map((intent) => ({
+            intentId: intent.id, sourceKind: intent.sourceKind, state: intent.state,
+            nativeMessageId: intent.nativeMessageId, createdAt: intent.createdAt,
+          })),
+        pendingDrafts: (id) => memoryStore.getPendingDrafts(id),
+        getDraft: (id) => memoryStore.getDraft(id),
+        expireDraft: (id) => {
+          memoryStore.updateDraftStatus(id, 'expired');
+          sse.broadcast('draft_updated', { draftId: id, status: 'expired' });
+        },
+        saveDraft: (draft) => {
+          memoryStore.saveDraft(draft);
+          sse.broadcast('new_draft', draft);
+        },
+        language: () => moderatorAgent.getPersona().language,
+        now: () => Date.now(),
+      }, {
+        chatId, messageId, kind, fromMe: message.isFromMe,
+        correctedText: kind === 'edit' ? message.text : undefined,
+        editCount: message.editCount,
+        dossierRecords: [...dossierOutcome.staled, ...dossierOutcome.retracted],
+      });
+      if (correction.decision.action !== 'none') {
+        const commitmentCount = correction.decision.action === 'draft_correction'
+          ? correction.decision.commitmentIds.length : 0;
+        sse.broadcast('reply_correction', {
+          chatId, messageId, kind, action: correction.decision.action,
+          ...(correction.draftId ? { draftId: correction.draftId } : {}),
+        });
+        emitCatalog(mapReplyCorrectionFlagged({
+          chatId, messageId, kind, action: correction.decision.action,
+          replyIntentIds: correction.decision.replyIntentIds, commitmentCount,
+          ...(correction.draftId ? { draftId: correction.draftId } : {}),
+        }), 'baileys');
+        logEvent('info', 'reply_correction_flagged', {
+          chat: hashChatId(chatId), kind, action: correction.decision.action,
+          replies: correction.decision.replyIntentIds.length, commitments: commitmentCount,
+        });
+      }
+    } catch (error) {
+      logEvent('warn', 'reply_correction_failed', { chat: hashChatId(chatId), error: describeError(error) });
     }
     if (kind !== 'edit') return;
     // Replan only the turns whose produced work the edit invalidated:
