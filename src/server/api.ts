@@ -156,6 +156,7 @@ import { AiUsageLedger } from '../ai/usage-ledger';
 import { AiTrafficRadar } from './ai-traffic-radar';
 import { registerOpsSecurityRoutes } from './ops-security-routes';
 import { registerControlPlaneRoutes } from './control-plane-routes';
+import { registerIntegrationDraftRoutes } from '../integrations/routes';
 import { AutonomousRunBrake } from '../agent/run-brake';
 import { BudgetPolicyStore } from '../ai/budget-policy-store';
 import { DecisionQueueStore } from '../domain/decision-queues';
@@ -692,6 +693,10 @@ export function createApiServer(deps: ApiDependencies): Hono {
   if (deps.leadAds) registerLeadAdsRoutes(app, deps.leadAds);
   if (deps.ownerPromptReport && dashboardToken.trim()) {
     registerOwnerPromptRoutes(app, deps.ownerPromptReport, isVerifiedDashboardOwner);
+  }
+  // #221 slice 2: owner import of integration specs as drafts (no network, nothing activated).
+  if (dashboardToken.trim()) {
+    registerIntegrationDraftRoutes(app, { drafts: () => deps.memoryStore.getIntegrationDraftStore() }, isVerifiedDashboardOwner);
   }
   // #454: dashboard writes reserve idempotency receipts scoped to the
   // owner session (browser epoch) or the shared owner identity for

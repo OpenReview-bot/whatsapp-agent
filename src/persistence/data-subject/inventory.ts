@@ -363,6 +363,8 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   },
   sales_proposal_counters: none('per-brand proposal numbering, with no contact fields'),
   // prompt-versions.sqlite
+  // fable_whatsapp.db, #221 slice 2
+  integration_manifest_drafts: none('imported integration manifests and their risk reviews, with no contact fields'),
   prompt_versions: none('immutable prompt layer versions, with no contact fields'),
   prompt_pointers: none('the version each scope currently resolves to, with no contact fields'),
   // attribution.sqlite

@@ -21,6 +21,7 @@ import { historyTools } from './history';
 import { verificationTools } from './verification';
 import { statusPostTools } from './status-posts';
 import { agendaTools } from './agenda';
+import { integrationTools } from './integrations';
 
 export const extendedMcpTools: McpToolDefinition[] = [
   ...settingsTools,
@@ -45,6 +46,7 @@ export const extendedMcpTools: McpToolDefinition[] = [
   ...verificationTools,
   ...statusPostTools,
   ...agendaTools,
+  ...integrationTools,
 ];
 
 export const extendedMcpToolMap = new Map<string, McpToolDefinition>(

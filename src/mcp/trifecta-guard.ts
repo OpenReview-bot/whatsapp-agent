@@ -296,6 +296,8 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_update_sales_deal': { tier: 'mutate' },
   'whatsapp_update_webhook_events': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_upsert_sales_product': { tier: 'mutate' },
+  'whatsapp_get_integration_draft': { tier: 'read' },
+  'whatsapp_list_integration_drafts': { tier: 'read' },
 };
 
 export function classifyMcpTool(name: string): McpToolTierEntry | undefined {
