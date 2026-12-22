@@ -39,6 +39,7 @@ import { localOwnerAddress, pairRefusal, probeOwner } from './observability/owne
 import { tailEvents } from './observability/event-tail';
 import { runCrashDrill } from './persistence/crash-drill';
 import { runModeRollbackDrill } from './persistence/mode-drill';
+import { runSecondOwnerDrill } from './persistence/second-owner-drill';
 import { openAccountRegistry } from './accounts/account-binding';
 import { planAccountMigration, runAccountMigration } from './accounts/account-migration';
 import { formatPilotEvidence, runPilotGate, writePilotEvidence } from './accounts/pilot-gate';
@@ -948,11 +949,11 @@ async function archiveCommand(argv: string[]) {
 
 /** #226: install, upgrade and rollback drills on throwaway directories; #202: the crash drill. */
 async function drillsCommand(flags: string[]) {
-  const names: DrillName[] = ['clean-install', 'upgrade', 'rollback', 'crash', 'mode-rollback'];
+  const names: DrillName[] = ['clean-install', 'upgrade', 'rollback', 'crash', 'mode-rollback', 'second-owner'];
   const requested = flags.find((flag) => !flag.startsWith('--')) ?? 'all';
   const selected = requested === 'all' ? names : names.filter((name) => name === requested);
   if (selected.length === 0) {
-    console.log('Usage: bun run cli drills [clean-install|upgrade|rollback|crash|mode-rollback|all] [--keep]');
+    console.log('Usage: bun run cli drills [clean-install|upgrade|rollback|crash|mode-rollback|second-owner|all] [--keep]');
     process.exitCode = 1;
     return;
   }
@@ -963,6 +964,7 @@ async function drillsCommand(flags: string[]) {
     rollback: runRollbackDrill,
     crash: runCrashDrill,
     'mode-rollback': runModeRollbackDrill,
+    'second-owner': runSecondOwnerDrill,
   } as const;
   let failed = false;
   for (const name of selected) {
@@ -1041,6 +1043,7 @@ async function pilotCheckCommand(flags: string[]) {
       rollback: runRollbackDrill,
       crash: runCrashDrill,
       'mode-rollback': runModeRollbackDrill,
+      'second-owner': runSecondOwnerDrill,
     },
   });
   const path = writePilotEvidence(resolve(out), evidence);
@@ -1186,8 +1189,8 @@ Usage:
   bun run cli backup [--out <folder>] [--no-session]
                                      Snapshot the data directory while the agent runs
   bun run cli restore <folder>       Restore a backup into an empty data directory
-  bun run cli drills [clean-install|upgrade|rollback|crash|mode-rollback|all] [--keep]
-                                     Prove install, upgrade, rollback, crash recovery and mode rollback on throwaway data
+  bun run cli drills [clean-install|upgrade|rollback|crash|mode-rollback|second-owner|all] [--keep]
+                                     Prove install, upgrade, rollback, crash recovery, mode rollback and second-owner refusal on throwaway data
   bun run cli migrate-account <id> --work <folder> [--apply]
                                      Plan (or with --apply, run) moving this data directory into a registered account
   bun run cli pilot-check --out <folder> [--signoff "<name>"]

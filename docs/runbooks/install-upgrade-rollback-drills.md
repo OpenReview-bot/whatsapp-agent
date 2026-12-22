@@ -1,4 +1,4 @@
-# Install, upgrade, rollback and crash drills runbook (#226, #202)
+# Install, upgrade, rollback, crash and second-owner drills runbook (#226, #202)
 
 The backup, migration and doctor surfaces each prove their own half. The
 drills prove the operator story end to end: a fresh install boots, an older
@@ -9,8 +9,8 @@ directories and never touch the live `DATA_DIR`.
 ## Run them
 
 ```bash
-bun run cli drills            # all five drills
-bun run cli drills rollback   # one drill: clean-install | upgrade | rollback | crash | mode-rollback
+bun run cli drills            # all six drills
+bun run cli drills rollback   # one drill: clean-install | upgrade | rollback | crash | mode-rollback | second-owner
 bun run cli drills --keep     # keep the throwaway directories for inspection
 ```
 
@@ -57,6 +57,12 @@ Exit code is 1 when any drill fails, so the drills can gate a release.
   green and name the mode, and the schema, content and session credentials
   must match the starting digest. Rolling a mode back is the same flip and a
   restart.
+- **second-owner** (#226) — a stand-in runtime process owns the session and
+  shares the data directory. While it runs, a second runtime is refused on
+  the same session, through a symlink to it, and from another install
+  folder whose session points at it, and a restore or erasure is refused.
+  After a SIGTERM stop, exactly one new runtime takes the session and
+  maintenance can run again.
 
 Every drill plants dynamically built canary secrets in the session
 credentials and scans its own outputs — the report, the doctor text, the
@@ -120,6 +126,6 @@ the message history and session survive the restart.
 
 ## Out of scope here
 
-The supported-artifact matrix and its signoff, the executable packaging
-row (#225), the second-owner install drill, and owner signoff semantics
-wait on the maintainer decisions recorded on #226.
+The supported-artifact matrix is in `docs/SUPPORTED_ARTIFACTS.md`. The
+owner's sign-off is recorded by `bun run cli pilot-check --signoff` and is
+never claimed for them.

@@ -12,7 +12,7 @@ import { planAccountMigration, runAccountMigration } from './account-migration';
 
 /**
  * #220 (AC-25): the authorized pilot checklist as a gate that runs. It runs the install, upgrade,
- * rollback, crash and mode drills, a migration rehearsal with an interruption, and a pairing-approval
+ * rollback, crash, mode and second-owner drills, a migration rehearsal with an interruption, and a pairing-approval
  * check, all on throwaway directories. The result is an evidence bundle. A sign-off is recorded only
  * when every check passes, so a pilot is authorized only by a named person on green evidence.
  */
@@ -48,9 +48,10 @@ const DRILL_TITLES: Record<DrillName, string> = {
   rollback: 'A failed upgrade restores the pre-upgrade backup exactly',
   crash: 'A killed process recovers and never resends an in-flight message',
   'mode-rollback': 'A transport mode change rolls back cleanly',
+  'second-owner': 'No second runtime can own the session, and no restore runs under a live one',
 };
 
-const DRILL_ORDER: readonly DrillName[] = ['clean-install', 'upgrade', 'rollback', 'crash', 'mode-rollback'];
+const DRILL_ORDER: readonly DrillName[] = ['clean-install', 'upgrade', 'rollback', 'crash', 'mode-rollback', 'second-owner'];
 
 function step(name: string, run: () => string): DrillStep {
   try {
