@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 252,
-      "toolListJsonBytes": 157441,
+      "count": 253,
+      "toolListJsonBytes": 157983,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -201,6 +201,7 @@
         "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resolve_account",
         "whatsapp_resolve_contact",
         "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
@@ -270,8 +271,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 119,
-      "toolListJsonBytes": 62053,
+      "count": 120,
+      "toolListJsonBytes": 62595,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -380,6 +381,7 @@
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_render_quick_reply",
+        "whatsapp_resolve_account",
         "whatsapp_resolve_contact",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_search_chat_memory",
@@ -421,8 +423,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 253,
-      "toolListJsonBytes": 158245,
+      "count": 254,
+      "toolListJsonBytes": 158787,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -616,6 +618,7 @@
         "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resolve_account",
         "whatsapp_resolve_contact",
         "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
@@ -687,8 +690,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 253,
-      "toolListJsonBytes": 158245,
+      "count": 254,
+      "toolListJsonBytes": 158787,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -882,6 +885,7 @@
         "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resolve_account",
         "whatsapp_resolve_contact",
         "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
@@ -951,8 +955,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 252,
-      "toolListJsonBytes": 157441,
+      "count": 253,
+      "toolListJsonBytes": 157983,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1145,6 +1149,7 @@
         "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resolve_account",
         "whatsapp_resolve_contact",
         "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
@@ -1214,8 +1219,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 252,
-      "toolListJsonBytes": 157441,
+      "count": 253,
+      "toolListJsonBytes": 157983,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1408,6 +1413,7 @@
         "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resolve_account",
         "whatsapp_resolve_contact",
         "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
@@ -2796,6 +2802,8 @@
       "source": {
         "path": "src/mcp/tools/settings.ts",
         "directContextReferences": [
+          "accountId",
+          "accountRegistry",
           "transportMode",
           "whatsappClient"
         ],
@@ -4007,6 +4015,8 @@
       "source": {
         "path": "src/mcp/tools/settings.ts",
         "directContextReferences": [
+          "accountId",
+          "accountRegistry",
           "transportMode",
           "whatsappClient"
         ],
@@ -10156,6 +10166,43 @@
       "category": "operations"
     },
     {
+      "name": "whatsapp_resolve_account",
+      "source": {
+        "path": "src/mcp/tools/accounts.ts",
+        "directContextReferences": [
+          "accountRegistry"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_resolve_account",
+        "description": "Resolve an account by its opaque id or alias, or the default account when no selector is given. Returns the account, or outcome account_selection_required with a reason (no_default, unknown_selector, alias_retired, no_accounts) and the candidate accounts to pick from; it never guesses. Read-only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "selector": {
+              "type": "string",
+              "description": "An account id (acct_...) or alias; omit for the default account"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "connection"
+    },
+    {
       "name": "whatsapp_resolve_contact",
       "source": {
         "path": "src/mcp/tools/contact-retrieval.ts",
@@ -13855,6 +13902,7 @@
       "whatsapp_reschedule_appointment",
       "whatsapp_reset_funnel_circuit_breaker",
       "whatsapp_reset_workspace",
+      "whatsapp_resolve_account",
       "whatsapp_resolve_contact",
       "whatsapp_resume_outbound",
       "whatsapp_resume_webhook",

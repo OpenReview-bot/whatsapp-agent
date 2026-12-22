@@ -59,7 +59,7 @@ describe('account registry routes (#217)', () => {
     expect((await hono.request(`/api/accounts/${id}/suspend`, json({ reason: 'Paused by owner' }))).status).toBe(200);
     expect((await hono.request(`/api/accounts/${id}/resume`, { method: 'POST' })).status).toBe(200);
     const detail = await read(await hono.request(`/api/accounts/${id}`));
-    expect(rows(detail.audit).map(entry => entry.action)).toEqual(['created', 'suspended', 'resumed']);
+    expect(rows(detail.audit).map(entry => entry.action)).toEqual(['created', 'default_set', 'suspended', 'resumed']);
   });
 
   it('names a refusal: a directory already in use, a wrong state, an unknown or malformed id', async () => {

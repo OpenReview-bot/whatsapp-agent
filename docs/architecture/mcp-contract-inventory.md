@@ -19,20 +19,20 @@ The SDK client and server communicate via an in-memory transport. The harness us
 
 | Synthetic mode | Advertised tools | Discovery JSON bytes |
 | --- | ---: | ---: |
-| Standalone managed | 252 | 157,441 |
-| Standalone none | 119 | 62,053 |
+| Standalone managed | 253 | 157,983 |
+| Standalone none | 120 | 62,595 |
 | G04 scoped reader | 8 | 10,275 |
-| Full Baileys | 253 | 158,245 |
-| Full Meta Cloud | 253 | 158,245 |
-| Core Minimal Baileys | 252 | 157,441 |
-| Core Minimal Meta Cloud | 252 | 157,441 |
+| Full Baileys | 254 | 158,787 |
+| Full Meta Cloud | 254 | 158,787 |
+| Core Minimal Baileys | 253 | 157,983 |
+| Core Minimal Meta Cloud | 253 | 157,983 |
 
 Bytes measure the serialized tools object, not the protocol envelope or an entire network exchange. These are synthetic server configurations, not a boot of each real owner profile. The G04 reader allowlist is taken from the API registration source and combined with the existing read filter; the real gateway authorization remains covered by its separate integration tests.
 
 ## Explicit gaps
 
-- All 253 unique advertised tools have a matching source entry. No source entries in the inspected handler patterns are absent from every observed mode.
-- 253 of 253 lack a declared tool-specific output schema in discovery. A successful MCP envelope alone does not establish the per-tool result structure.
+- All 254 unique advertised tools have a matching source entry. No source entries in the inspected handler patterns are absent from every observed mode.
+- 254 of 254 lack a declared tool-specific output schema in discovery. A successful MCP envelope alone does not establish the per-tool result structure.
 - 84 lack a sufficiently specific effect hint under this inventory's conservative classification. A read filter admitting a tool is an observed discovery property, not proof that every implementation is side-effect free.
 - 500 tool/mode pairs advertise a tool with an explicit service reference missing from the synthetic harness. This is a review queue, not evidence that the corresponding service is missing from a real production owner.
 - Source reference extraction is lexical, not a TypeScript call graph. Indirect dependencies, dynamic dispatch, conditional services and actual result shapes require further verification.

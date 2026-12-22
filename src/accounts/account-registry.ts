@@ -15,6 +15,13 @@
  * - Fail closed: `resolveForAttach` denies an unknown, suspended, pending-delete or deleted account
  *   with a typed reason, and the registry stays off until an owner points it at a directory.
  *
+ * #218 (A on all six): an alias is a unique display name on the stable id, so a rename keeps the
+ * id, data and session; an alias nobody holds now never silently points at another account. The
+ * default account is explicit and persisted. When a request could mean more than one account, the
+ * answer is a typed `account_selection_required` with the candidates, and no surface guesses.
+ * Pairing takes a per-account lease: a second pair for the same account is refused while other
+ * accounts may pair at the same time.
+ *
  * The registry lives in its own SQLite file shared by the account processes, never in an account's
  * data directory. It holds no customer data: only account labels, transport mode and paths.
  */
@@ -27,11 +34,13 @@ import { sqliteTransaction } from '../domain/sqlite-values';
 
 export type AccountTransport = 'baileys' | 'meta-cloud';
 export type AccountStatus = 'active' | 'suspended' | 'pending_delete' | 'deleted';
-export type AccountAuditAction = 'created' | 'suspended' | 'resumed' | 'delete_requested' | 'deleted';
+export type AccountAuditAction = 'created' | 'suspended' | 'resumed' | 'delete_requested' | 'deleted' | 'renamed' | 'default_set' | 'pairing_started';
 
 export interface AccountRecord {
   id: string;
   label: string;
+  /** #218: unique display name (case-insensitive) that resolves to this id; null when unset. */
+  alias: string | null;
   transport: AccountTransport;
   brandId: string;
   /** The WhatsApp JID or Meta phone number id this account serves. An attribute, never a key. */
@@ -55,6 +64,7 @@ export interface AccountAuditEntry {
 
 export interface NewAccount {
   label: string;
+  alias?: string | null;
   transport: AccountTransport;
   brandId: string;
   numberAttribute?: string | null;
@@ -64,9 +74,16 @@ export interface NewAccount {
 
 export type AccountRefusal =
   | 'invalid_input' | 'account_not_found' | 'directory_in_use' | 'directory_overlap'
-  | 'not_active' | 'not_suspended' | 'not_pending_delete' | 'deleted';
+  | 'not_active' | 'not_suspended' | 'not_pending_delete' | 'deleted' | 'alias_taken' | 'pairing_in_progress';
 
 export type AccountResult<T> = { ok: true; value: T } | { ok: false; refusal: AccountRefusal; detail?: string };
+
+/** #218: the candidates a caller picks from when a request could mean more than one account. */
+export interface AccountCandidate { id: string; alias: string | null; label: string; status: AccountStatus; isDefault: boolean }
+
+export type AccountSelection =
+  | { ok: true; account: AccountRecord }
+  | { ok: false; outcome: 'account_selection_required'; reason: 'no_default' | 'unknown_selector' | 'alias_retired' | 'no_accounts'; candidates: AccountCandidate[] };
 
 export type AttachDecision =
   | { allowed: true; account: AccountRecord }
@@ -82,7 +99,12 @@ const MAX_REASON = 500;
 const MAX_PATH = 1024;
 const TRANSPORTS: readonly AccountTransport[] = ['baileys', 'meta-cloud'];
 const STATUSES: readonly AccountStatus[] = ['active', 'suspended', 'pending_delete', 'deleted'];
-const ACTIONS: readonly AccountAuditAction[] = ['created', 'suspended', 'resumed', 'delete_requested', 'deleted'];
+const ACTIONS: readonly AccountAuditAction[] = ['created', 'suspended', 'resumed', 'delete_requested', 'deleted', 'renamed', 'default_set', 'pairing_started'];
+const ALIAS = /^[A-Za-z0-9][A-Za-z0-9_-]{1,39}$/;
+const HOLDER = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
+const MAX_PAIRING_TTL_MS = 15 * 60_000;
+const DEFAULT_KEY = 'default_account_id';
+const ACTION_CHECK = "action IN ('created', 'suspended', 'resumed', 'delete_requested', 'deleted', 'renamed', 'default_set', 'pairing_started')";
 
 export const isAccountId = (value: unknown): value is string => typeof value === 'string' && ACCOUNT_ID.test(value);
 const isTransport = (value: unknown): value is AccountTransport => TRANSPORTS.some(t => t === value);
@@ -95,6 +117,7 @@ const hasControl = (value: string) => CONTROL.test(value);
 interface AccountRow {
   id: string;
   label: string;
+  alias: string | null;
   transport: string;
   brand_id: string;
   number_attribute: string | null;
@@ -111,7 +134,7 @@ interface AuditRow { id: string; account_id: string; action: string; actor: stri
 function recordOf(row: AccountRow): AccountRecord | undefined {
   if (!isTransport(row.transport) || !isStatus(row.status)) return undefined;
   return {
-    id: row.id, label: row.label, transport: row.transport, brandId: row.brand_id, numberAttribute: row.number_attribute,
+    id: row.id, label: row.label, alias: row.alias ?? null, transport: row.transport, brandId: row.brand_id, numberAttribute: row.number_attribute,
     dataDir: row.data_dir, sessionDir: row.session_dir, status: row.status, statusReason: row.status_reason,
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
@@ -182,6 +205,32 @@ export class AccountRegistry {
         BEGIN SELECT RAISE(ABORT, 'account_audit is append-only'); END`);
       db.run(`CREATE TRIGGER IF NOT EXISTS account_audit_no_delete BEFORE DELETE ON account_audit
         BEGIN SELECT RAISE(ABORT, 'account_audit is append-only'); END`);
+    } }, { version: 2, name: 'aliases-default-pairing', up: () => {
+      // #218: alias, explicit default, per-account pairing lease, retired aliases.
+      db.run('ALTER TABLE account_instances ADD COLUMN alias TEXT');
+      db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_account_instances_alias ON account_instances(lower(alias)) WHERE alias IS NOT NULL AND status <> 'deleted'`);
+      db.run('CREATE TABLE IF NOT EXISTS account_alias_history (alias_key TEXT NOT NULL, account_id TEXT NOT NULL, retired_at INTEGER NOT NULL)');
+      db.run('CREATE INDEX IF NOT EXISTS idx_account_alias_history_key ON account_alias_history(alias_key)');
+      db.run('CREATE TABLE IF NOT EXISTS account_registry_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+      db.run(`CREATE TABLE IF NOT EXISTS account_pairing_leases (
+        account_id TEXT PRIMARY KEY, holder TEXT NOT NULL, started_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)`);
+      // The audit keeps every row, in order, under a check that also allows the new actions.
+      db.run(`CREATE TABLE account_audit_v2 (
+        id TEXT PRIMARY KEY, account_id TEXT NOT NULL, action TEXT NOT NULL CHECK (${ACTION_CHECK}),
+        actor TEXT NOT NULL, detail TEXT, at INTEGER NOT NULL)`);
+      db.run('INSERT INTO account_audit_v2 (id, account_id, action, actor, detail, at) SELECT id, account_id, action, actor, detail, at FROM account_audit ORDER BY rowid');
+      db.run('DROP TRIGGER IF EXISTS account_audit_no_update');
+      db.run('DROP TRIGGER IF EXISTS account_audit_no_delete');
+      db.run('DROP TABLE account_audit');
+      db.run('ALTER TABLE account_audit_v2 RENAME TO account_audit');
+      db.run('CREATE INDEX IF NOT EXISTS idx_account_audit_account ON account_audit(account_id, at)');
+      db.run(`CREATE TRIGGER IF NOT EXISTS account_audit_no_update BEFORE UPDATE ON account_audit
+        BEGIN SELECT RAISE(ABORT, 'account_audit is append-only'); END`);
+      db.run(`CREATE TRIGGER IF NOT EXISTS account_audit_no_delete BEFORE DELETE ON account_audit
+        BEGIN SELECT RAISE(ABORT, 'account_audit is append-only'); END`);
+      // A single existing account becomes the explicit default, so its behaviour does not change.
+      const live = db.query<{ id: string }, []>("SELECT id FROM account_instances WHERE status <> 'deleted'").all();
+      if (live.length === 1 && live[0]) db.query('INSERT OR IGNORE INTO account_registry_settings (key, value) VALUES (?, ?)').run(DEFAULT_KEY, live[0].id);
     } }]);
   }
 
@@ -191,6 +240,8 @@ export class AccountRegistry {
     const dataDir = canonicalDir(input.dataDir);
     const sessionDir = canonicalDir(input.sessionDir);
     const numberAttribute = input.numberAttribute ?? null;
+    const alias = input.alias ?? null;
+    if (alias !== null && (typeof alias !== 'string' || !ALIAS.test(alias))) return refuse('invalid_input');
     if (!ACTOR.test(actor) || !label || label.length > MAX_LABEL || hasControl(label) || !isTransport(input.transport)
       || typeof input.brandId !== 'string' || !BRAND.test(input.brandId) || !dataDir || !sessionDir || !Number.isSafeInteger(now)
       || (numberAttribute !== null && (typeof numberAttribute !== 'string' || !NUMBER_ATTRIBUTE.test(numberAttribute)))) {
@@ -209,10 +260,16 @@ export class AccountRegistry {
           }
         }
       }
+      if (alias !== null && (this.aliasHolder(alias) || this.aliasRetiredByOther(alias, undefined))) return refuse<AccountRecord>('alias_taken');
       const id = `acct_${randomUUID()}`;
-      this.db.query(`INSERT INTO account_instances (id, label, transport, brand_id, number_attribute, data_dir, session_dir, status, status_reason, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?)`).run(id, label, input.transport, input.brandId, numberAttribute, dataDir, sessionDir, now, now);
-      this.audit(id, 'created', actor, null, now);
+      this.db.query(`INSERT INTO account_instances (id, label, alias, transport, brand_id, number_attribute, data_dir, session_dir, status, status_reason, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?)`).run(id, label, alias, input.transport, input.brandId, numberAttribute, dataDir, sessionDir, now, now);
+      this.audit(id, 'created', actor, alias, now);
+      // The only live account becomes the explicit default; with others alive, nobody takes it implicitly.
+      if (this.defaultAccountId() === undefined && this.live().length === 1) {
+        this.writeDefault(id);
+        this.audit(id, 'default_set', actor, null, now);
+      }
       const created = this.get(id);
       return created ? ok(created) : refuse<AccountRecord>('account_not_found');
     });
@@ -239,7 +296,103 @@ export class AccountRegistry {
    * and session directories (and nothing else). The directories are released for reuse.
    */
   confirmDeleted(id: string, actor: string, now: number): AccountResult<AccountRecord> {
-    return this.transition(id, actor, now, ['pending_delete'], 'not_pending_delete', 'deleted', null, 'deleted');
+    // The tombstone and its cleanup commit together, so the default, lease and alias history never lag.
+    return this.transition(id, actor, now, ['pending_delete'], 'not_pending_delete', 'deleted', null, 'deleted', (record) => {
+      if (this.defaultAccountId() === id) this.db.query('DELETE FROM account_registry_settings WHERE key = ?').run(DEFAULT_KEY);
+      this.db.query('DELETE FROM account_pairing_leases WHERE account_id = ?').run(id);
+      if (record.alias) this.retireAlias(record.alias, id, now);
+    });
+  }
+
+  /** #218: change the alias only; the id, data and session stay. The old alias is retired. */
+  rename(id: string, alias: string, actor: string, now: number): AccountResult<AccountRecord> {
+    if (typeof alias !== 'string' || !ALIAS.test(alias) || !ACTOR.test(actor) || !Number.isSafeInteger(now)) return refuse('invalid_input');
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const current = this.get(id);
+      if (!current) return refuse<AccountRecord>('account_not_found');
+      if (current.status === 'deleted') return refuse<AccountRecord>('deleted');
+      const holder = this.aliasHolder(alias);
+      // A retired alias stays with the account that held it, so it can never point somewhere new.
+      if ((holder && holder !== id) || this.aliasRetiredByOther(alias, id)) return refuse<AccountRecord>('alias_taken');
+      if (current.alias && current.alias.toLowerCase() !== alias.toLowerCase()) this.retireAlias(current.alias, id, now);
+      this.db.query('UPDATE account_instances SET alias = ?, updated_at = ? WHERE id = ?').run(alias, now, id);
+      this.audit(id, 'renamed', actor, `${current.alias ?? ''} -> ${alias}`, now);
+      const updated = this.get(id);
+      return updated ? ok(updated) : refuse<AccountRecord>('account_not_found');
+    });
+  }
+
+  /** #218: the owner picks the default explicitly; only an active account can be it. */
+  setDefault(id: string, actor: string, now: number): AccountResult<AccountRecord> {
+    if (!ACTOR.test(actor) || !Number.isSafeInteger(now)) return refuse('invalid_input');
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const current = this.get(id);
+      if (!current) return refuse<AccountRecord>('account_not_found');
+      if (current.status === 'deleted') return refuse<AccountRecord>('deleted');
+      if (current.status !== 'active') return refuse<AccountRecord>('not_active');
+      this.writeDefault(id);
+      this.audit(id, 'default_set', actor, null, now);
+      return ok(current);
+    });
+  }
+
+  defaultAccountId(): string | undefined {
+    const row = this.db.query<{ value: string }, [string]>('SELECT value FROM account_registry_settings WHERE key = ?').get(DEFAULT_KEY);
+    return row && isAccountId(row.value) ? row.value : undefined;
+  }
+
+  /**
+   * #218: resolve an id or alias, or the default when no selector is given. Anything that could
+   * mean more than one account, or no account, comes back as `account_selection_required` with the
+   * candidates; nothing is guessed. Status is reported, not judged: attaching still goes through
+   * `resolveForAttach`.
+   */
+  resolveSelector(selector?: string): AccountSelection {
+    const pick = (reason: 'no_default' | 'unknown_selector' | 'alias_retired' | 'no_accounts'): AccountSelection => ({
+      ok: false, outcome: 'account_selection_required', reason, candidates: this.candidates(),
+    });
+    const wanted = typeof selector === 'string' ? selector.trim() : '';
+    if (!wanted) {
+      const id = this.defaultAccountId();
+      const account = id ? this.get(id) : undefined;
+      if (account && account.status !== 'deleted') return { ok: true, account };
+      return pick(this.list().length === 0 ? 'no_accounts' : 'no_default');
+    }
+    if (ACCOUNT_ID.test(wanted)) {
+      const account = this.get(wanted);
+      return account && account.status !== 'deleted' ? { ok: true, account } : pick('unknown_selector');
+    }
+    if (!ALIAS.test(wanted)) return pick('unknown_selector');
+    const holder = this.aliasHolder(wanted);
+    const account = holder ? this.get(holder) : undefined;
+    if (account) return { ok: true, account };
+    const retired = this.db.query<{ n: number }, [string]>('SELECT COUNT(*) AS n FROM account_alias_history WHERE alias_key = ?').get(wanted.toLowerCase());
+    return pick((retired?.n ?? 0) > 0 ? 'alias_retired' : 'unknown_selector');
+  }
+
+  /**
+   * #218: take the per-account pairing lease. The same holder renews it; another holder is refused
+   * while it lasts; other accounts pair independently. Only an active account may pair.
+   */
+  beginPairing(id: string, holder: string, now: number, ttlMs: number): AccountResult<{ accountId: string; holder: string; expiresAt: number }> {
+    if (!HOLDER.test(holder) || !Number.isSafeInteger(now) || !Number.isSafeInteger(ttlMs) || ttlMs < 1_000 || ttlMs > MAX_PAIRING_TTL_MS) return refuse('invalid_input');
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const decision = this.resolveForAttach(id);
+      if (!decision.allowed) return refuse<{ accountId: string; holder: string; expiresAt: number }>(decision.reason === 'unknown_account' ? 'account_not_found' : decision.reason === 'deleted' ? 'deleted' : 'not_active');
+      const lease = this.db.query<{ holder: string; expires_at: number }, [string]>('SELECT holder, expires_at FROM account_pairing_leases WHERE account_id = ?').get(id);
+      if (lease && lease.holder !== holder && lease.expires_at > now) return refuse<{ accountId: string; holder: string; expiresAt: number }>('pairing_in_progress');
+      const expiresAt = now + ttlMs;
+      this.db.query(`INSERT INTO account_pairing_leases (account_id, holder, started_at, expires_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(account_id) DO UPDATE SET holder = excluded.holder, started_at = excluded.started_at, expires_at = excluded.expires_at`).run(id, holder, now, expiresAt);
+      if (!lease || lease.holder !== holder || lease.expires_at <= now) this.audit(id, 'pairing_started', 'owner', holder, now);
+      return ok({ accountId: id, holder, expiresAt });
+    });
+  }
+
+  /** Release the pairing lease, only for the holder that took it. */
+  endPairing(id: string, holder: string): boolean {
+    if (!isAccountId(id) || !HOLDER.test(holder)) return false;
+    return this.db.query('DELETE FROM account_pairing_leases WHERE account_id = ? AND holder = ?').run(id, holder).changes > 0;
   }
 
   /** Fail closed: only an active, known account may attach a socket or run work. */
@@ -279,8 +432,33 @@ export class AccountRegistry {
     return this.list(false);
   }
 
+  private candidates(): AccountCandidate[] {
+    const defaultId = this.defaultAccountId();
+    return this.list().map(account => ({ id: account.id, alias: account.alias, label: account.label, status: account.status, isDefault: account.id === defaultId }));
+  }
+
+  private aliasHolder(alias: string): string | undefined {
+    return this.db.query<{ id: string }, [string]>(`SELECT id FROM account_instances WHERE lower(alias) = ? AND status <> 'deleted'`).get(alias.toLowerCase())?.id;
+  }
+
+  /** True when another account (or, with no id, any account) once held this alias. */
+  private aliasRetiredByOther(alias: string, id: string | undefined): boolean {
+    const row = this.db.query<{ n: number }, [string, string]>('SELECT COUNT(*) AS n FROM account_alias_history WHERE alias_key = ? AND account_id <> ?')
+      .get(alias.toLowerCase(), id ?? '');
+    return (row?.n ?? 0) > 0;
+  }
+
+  private retireAlias(alias: string, accountId: string, now: number): void {
+    this.db.query('INSERT INTO account_alias_history (alias_key, account_id, retired_at) VALUES (?, ?, ?)').run(alias.toLowerCase(), accountId, now);
+  }
+
+  private writeDefault(id: string): void {
+    this.db.query(`INSERT INTO account_registry_settings (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(DEFAULT_KEY, id);
+  }
+
   private transition(id: string, actor: string, now: number, from: readonly AccountStatus[], wrongState: AccountRefusal,
-    to: AccountStatus, reason: string | null, action: AccountAuditAction): AccountResult<AccountRecord> {
+    to: AccountStatus, reason: string | null, action: AccountAuditAction, inSameTransaction?: (record: AccountRecord) => void): AccountResult<AccountRecord> {
     if (!ACTOR.test(actor) || !Number.isSafeInteger(now)) return refuse('invalid_input');
     return sqliteTransaction(this.db, 'immediate', () => {
       const current = this.get(id);
@@ -290,6 +468,7 @@ export class AccountRegistry {
       this.db.query('UPDATE account_instances SET status = ?, status_reason = ?, updated_at = ? WHERE id = ?').run(to, reason, now, id);
       this.audit(id, action, actor, reason, now);
       const updated = this.get(id);
+      if (updated) inSameTransaction?.(updated);
       return updated ? ok(updated) : refuse<AccountRecord>('account_not_found');
     });
   }

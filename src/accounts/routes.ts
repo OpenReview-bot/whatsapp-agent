@@ -2,13 +2,17 @@
  * #217: owner routes for the account registry. Every route is owner-only and answers 503 while no
  * registry is configured. Refusals come back by name so the dashboard can say what is missing.
  *
+ * #218: rename changes only the alias, `default` sets the explicit default, and `resolve` answers an
+ * id or alias (or the default) with the account, or 409 `ACCOUNT_SELECTION_REQUIRED` and the
+ * candidates when the request could mean more than one account or none.
+ *
  * Deleting is two-phase and never removes files itself: `delete` marks a suspended account for
  * deletion; `confirm-delete` records the tombstone only after the operator has purged that
  * account's own data and session directories, which this route checks are gone.
  */
 import { existsSync } from 'node:fs';
 import type { Context, Hono } from 'hono';
-import { readRequestBodyTextWithCap } from '../agent/media-bounds';
+import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
 import type { AccountRefusal, AccountRegistry, AccountResult } from './account-registry';
 import { isAccountId } from './account-registry';
 
@@ -17,7 +21,7 @@ const MAX_BODY = 4096;
 
 const REFUSAL_STATUS: Record<AccountRefusal, 400 | 404 | 409> = {
   invalid_input: 400, account_not_found: 404, directory_in_use: 409, directory_overlap: 409,
-  not_active: 409, not_suspended: 409, not_pending_delete: 409, deleted: 409,
+  not_active: 409, not_suspended: 409, not_pending_delete: 409, deleted: 409, alias_taken: 409, pairing_in_progress: 409,
 };
 
 export interface AccountRouteDeps {
@@ -30,15 +34,26 @@ export interface AccountRouteDeps {
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
+const TOO_LARGE = Symbol('too-large');
+
+/** The parsed JSON body, undefined when it is missing or malformed, or TOO_LARGE past the cap. */
 async function readJson(c: Context): Promise<unknown> {
   if (!/^application\/json(?:\s*;|\s*$)/i.test(c.req.header('content-type') ?? '')) return undefined;
+  let text: string;
   try {
-    const parsed: unknown = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, MAX_BODY));
+    text = await readRequestBodyTextWithCap(c.req.raw, MAX_BODY);
+  } catch (error) {
+    return error instanceof MediaTooLargeError ? TOO_LARGE : undefined;
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
     return parsed;
   } catch {
     return undefined;
   }
 }
+
+const tooLarge = (c: Context) => c.json({ error: 'BODY_TOO_LARGE', limitBytes: MAX_BODY }, 413);
 
 const answer = (c: Context, result: AccountResult<unknown>) => (result.ok
   ? c.json({ account: result.value })
@@ -67,7 +82,19 @@ export function registerAccountRoutes(app: Hono, deps: AccountRouteDeps, isOwner
     if ([...query.keys()].some(key => key !== 'includeDeleted') || (include !== null && include !== 'true' && include !== 'false')) {
       return c.json({ error: 'INVALID_REQUEST' }, 400);
     }
-    return c.json({ items: registry.list(include === 'true'), currentAccountId: deps.currentAccountId ?? null });
+    return c.json({ items: registry.list(include === 'true'), currentAccountId: deps.currentAccountId ?? null, defaultAccountId: registry.defaultAccountId() ?? null });
+  });
+
+  // Registered before /:id so the literal path is not read as an id.
+  app.get(`${BASE}/resolve`, (c) => {
+    const registry = guard(c);
+    if (registry instanceof Response) return registry;
+    const query = new URL(c.req.url).searchParams;
+    if ([...query.keys()].some(key => key !== 'selector')) return c.json({ error: 'INVALID_REQUEST' }, 400);
+    const selection = registry.resolveSelector(query.get('selector') ?? undefined);
+    return selection.ok
+      ? c.json({ account: selection.account })
+      : c.json({ error: 'ACCOUNT_SELECTION_REQUIRED', reason: selection.reason, candidates: selection.candidates }, 409);
   });
 
   app.get(`${BASE}/:id`, (c) => {
@@ -83,11 +110,13 @@ export function registerAccountRoutes(app: Hono, deps: AccountRouteDeps, isOwner
     const registry = guard(c);
     if (registry instanceof Response) return registry;
     const body = await readJson(c);
+    if (body === TOO_LARGE) return tooLarge(c);
     if (!record(body)) return c.json({ error: 'INVALID_REQUEST' }, 400);
     const transport: unknown = body.transport;
     if (transport !== 'baileys' && transport !== 'meta-cloud') return c.json({ error: 'INVALID_INPUT' }, 400);
     const result = registry.create({
       label: text(body.label),
+      alias: text(body.alias) || null,
       transport,
       brandId: text(body.brandId),
       numberAttribute: text(body.numberAttribute) || null,
@@ -104,9 +133,30 @@ export function registerAccountRoutes(app: Hono, deps: AccountRouteDeps, isOwner
     if (!id) return c.json({ error: 'INVALID_REQUEST' }, 400);
     if (id === deps.currentAccountId) return c.json({ error: 'CURRENT_ACCOUNT' }, 409);
     const body = await readJson(c);
+    if (body === TOO_LARGE) return tooLarge(c);
     const reason = record(body) ? text(body.reason) : '';
     if (!reason.trim()) return c.json({ error: 'REASON_REQUIRED' }, 400);
     return answer(c, registry.suspend(id, 'owner', reason, now()));
+  });
+
+  app.post(`${BASE}/:id/rename`, async (c) => {
+    const registry = guard(c);
+    if (registry instanceof Response) return registry;
+    const id = idOf(c);
+    if (!id) return c.json({ error: 'INVALID_REQUEST' }, 400);
+    const body = await readJson(c);
+    if (body === TOO_LARGE) return tooLarge(c);
+    const alias = record(body) ? text(body.alias) : '';
+    if (!alias) return c.json({ error: 'ALIAS_REQUIRED' }, 400);
+    return answer(c, registry.rename(id, alias, 'owner', now()));
+  });
+
+  app.post(`${BASE}/:id/default`, (c) => {
+    const registry = guard(c);
+    if (registry instanceof Response) return registry;
+    const id = idOf(c);
+    if (!id) return c.json({ error: 'INVALID_REQUEST' }, 400);
+    return answer(c, registry.setDefault(id, 'owner', now()));
   });
 
   app.post(`${BASE}/:id/resume`, (c) => {

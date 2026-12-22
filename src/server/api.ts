@@ -159,6 +159,7 @@ import { registerOpsSecurityRoutes } from './ops-security-routes';
 import { registerControlPlaneRoutes } from './control-plane-routes';
 import { registerIntegrationDraftRoutes } from '../integrations/routes';
 import { registerAccountRoutes } from '../accounts/routes';
+import { releasePairingLease, takePairingLease } from '../accounts/pairing-gate';
 import type { AccountRegistry } from '../accounts/account-registry';
 import { SandboxVerifier } from '../integrations/sandbox-verify';
 import { AutonomousRunBrake } from '../agent/run-brake';
@@ -1457,7 +1458,19 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!deps.whatsappClient) {
       return c.json({ error: 'Baileys pairing is not enabled in this runtime profile' }, 503);
     }
-    void deps.whatsappClient.start(phone, { refresh });
+    // #218: a registered account pairs under its own lease; a second pair for it is refused.
+    const lease = takePairingLease(deps.accountRegistry, deps.accountId);
+    if (!lease.ok) return c.json({ error: lease.error }, 409);
+    const client = deps.whatsappClient;
+    // start() records a setup failure as state 'failed' and resolves; free the lease then.
+    void (async () => {
+      try {
+        await client.start(phone, { refresh });
+        if (client.getState().state === 'failed') releasePairingLease(deps.accountRegistry, deps.accountId);
+      } catch {
+        releasePairingLease(deps.accountRegistry, deps.accountId);
+      }
+    })();
     return c.json({ status: 'initiated', phone, refresh });
   });
 
@@ -1469,8 +1482,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!deps.whatsappClient) {
       return c.json({ error: 'Baileys disconnect is not enabled in this runtime profile' }, 503);
     }
-    const clearSession = body.clearSession !== false;
+    // #218: a registered account's disconnect keeps its credentials and data unless asked to clear
+    // them; deleting the account is the registry's separate two-phase step. Unbound runtimes keep
+    // today's default.
+    const clearSession = deps.accountId ? body.clearSession === true : body.clearSession !== false;
     await deps.whatsappClient.disconnect(clearSession);
+    releasePairingLease(deps.accountRegistry, deps.accountId);
     return c.json({ status: 'disconnected' });
   });
 
@@ -4352,6 +4369,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
     if (target === 'all') {
       await deps.whatsappClient?.disconnect(true);
+      releasePairingLease(deps.accountRegistry, deps.accountId);
       const resetResult = deps.memoryStore.resetAll();
       deps.dualMemoryManager?.resetLearning();
       const cleanResult = cleanWorkspaceData(getWorkspaceDataDir());
@@ -4366,6 +4384,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
     if (target === 'session') {
       await deps.whatsappClient?.disconnect(true);
+      releasePairingLease(deps.accountRegistry, deps.accountId);
       deps.sse.broadcast('workspace_reset', { target: 'session' });
       return c.json({ success: true, target: 'session' });
     }

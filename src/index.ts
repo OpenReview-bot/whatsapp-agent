@@ -157,6 +157,7 @@ import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHand
 import { McpClientManager } from './mcp/client-manager';
 import { DATA_DIRECTORIES, dataFilePath, DATA_FILES } from './persistence/sqlite/data-files';
 import { resolveAccountBinding } from './accounts/account-binding';
+import { releasePairingLease } from './accounts/pairing-gate';
 
 /** #504: the bridge-facing update shape of a live message's payload. */
 function liveUpdateOf(msg: ChatMessage): LiveLocationUpdate | undefined {
@@ -4188,6 +4189,7 @@ export async function createFableWhatsAppAgent(options: {
     sse.close();
     if (transportMode === 'baileys') {
       await whatsappClient?.disconnect(false);
+      releasePairingLease(accountBinding.registry, accountBinding.account?.id);
     }
     await webhookDrainFinished;
     clearInterval(attributionTimer);
@@ -4232,6 +4234,7 @@ export async function createFableWhatsAppAgent(options: {
     sse.close();
     if (transportMode === 'baileys') {
       await whatsappClient?.disconnect(false);
+      releasePairingLease(accountBinding.registry, accountBinding.account?.id);
     }
   });
   const unregDatastores = defaultLifecycle.register('datastores', 'close_datastores', async () => {

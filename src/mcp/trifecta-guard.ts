@@ -300,6 +300,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_list_integration_drafts': { tier: 'read' },
   'whatsapp_list_published_integration_tools': { tier: 'read' },
   'whatsapp_list_accounts': { tier: 'read' },
+  'whatsapp_resolve_account': { tier: 'read' },
 };
 
 export function classifyMcpTool(name: string): McpToolTierEntry | undefined {
