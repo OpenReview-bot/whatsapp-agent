@@ -7,6 +7,7 @@ import type { ContactDossier, ContactStage } from '../domain/types';
 import type { SendIntentService } from '../domain/send-intent-service';
 import type { SSEBroadcaster } from '../server/sse';
 import { hasApiScope, looksLikeScopedApiKey, normalizeApiScopes } from './api-keys';
+import { ApiKeyRateLimiter } from './api-rate-limit';
 import { evaluateAutomations, interpolateTemplate } from './automation-engine';
 import type { CrmStore } from './crm-store';
 import { exportContactsToCsv, parseContactsCsv } from './csv';
@@ -140,7 +141,20 @@ import { LabelSourceUnavailableError, type LabelSource } from './label-reconcile
 import type { LabelSyncDirection, LabelSyncService } from './label-sync-service';
 import { TagRenameError } from './crm-store';
 
+/** #448 L2: identity + tags for `contacts:read`; the dossier only with `contacts:read:dossier`. */
+function v1ContactView(key: ScopedApiKeyRecord, dossier: ContactDossier, tags: string[]): Record<string, unknown> {
+  if (hasApiScope(key.scopes, 'contacts:read:dossier')) return { ...dossier, tags };
+  return {
+    chatId: dossier.chatId, name: dossier.name,
+    ...(dossier.phone ? { phone: dossier.phone } : {}),
+    ...(dossier.stage ? { stage: dossier.stage } : {}),
+    updatedAt: dossier.updatedAt, tags,
+  };
+}
+
 export interface CrmRoutesDeps {
+  /** #448 L2: test seam for the per-key v1 token bucket. */
+  v1RateLimiter?: ApiKeyRateLimiter;
   crmStore: CrmStore;
   memoryStore: MemoryStore;
   sse?: SSEBroadcaster;
@@ -1030,6 +1044,8 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
   });
 
   // --- Public Scoped REST API (/api/v1/*) ---
+  // #448 L2: every authenticated v1 call spends from its key's bucket.
+  const v1RateLimiter = deps.v1RateLimiter ?? new ApiKeyRateLimiter();
   const authenticateV1 = (
     c: Context,
     requiredScope?: ApiScope,
@@ -1048,6 +1064,14 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       return {
         ok: false,
         res: c.json({ error: { code: 'unauthorized', message: 'Invalid or revoked API key' } }, 401),
+      };
+    }
+    const budget = v1RateLimiter.take(key.id);
+    if (!budget.ok) {
+      c.header('Retry-After', String(budget.retryAfterSeconds));
+      return {
+        ok: false,
+        res: c.json({ error: { code: 'rate_limited', message: 'Too many requests for this API key' } }, 429),
       };
     }
     if (requiredScope && !hasApiScope(key.scopes, requiredScope)) {
@@ -1085,7 +1109,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     const contacts = (phoneDigits ? memoryStore.listAllDossiers() : memoryStore.listDossiers())
       .filter((d) => !tagIds || tagIds.has(d.chatId))
       .filter((d) => !phoneDigits || samePhoneIdentity(`${phoneDigits}@s.whatsapp.net`, d.chatId) || (d.phone ? samePhoneIdentity(`${phoneDigits}@s.whatsapp.net`, d.phone) : false))
-      .map((d) => Object.assign({}, d, { tags: tagsMap.get(d.chatId) ?? [] }));
+      .map((d) => v1ContactView(auth.key, d, tagsMap.get(d.chatId) ?? []));
     return c.json(phoneDigits ? { data: contacts, canonicalChatId: `${phoneDigits}@s.whatsapp.net` } : { data: contacts });
   });
 
@@ -1120,7 +1144,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
           return {
             status: 200,
             body: {
-              data: { ...variantMatch, tags: crmStore.getContactTags(variantMatch.chatId).map((t) => t.name) },
+              data: v1ContactView(auth.key, variantMatch, crmStore.getContactTags(variantMatch.chatId).map((t) => t.name)),
               possibleDuplicate: true,
               existingChatId: variantMatch.chatId,
             },
@@ -1130,7 +1154,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
           return {
             status: 200,
             body: {
-              data: { ...phoneFieldMatch, tags: crmStore.getContactTags(phoneFieldMatch.chatId).map((t) => t.name) },
+              data: v1ContactView(auth.key, phoneFieldMatch, crmStore.getContactTags(phoneFieldMatch.chatId).map((t) => t.name)),
               possibleDuplicate: true,
               ambiguous: true,
               existingChatId: phoneFieldMatch.chatId,
@@ -1172,7 +1196,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
       return {
         status: 201,
         body: {
-          data: { ...dossier, tags: crmStore.getContactTags(normalized.chatId).map((t) => t.name) },
+          data: v1ContactView(auth.key, dossier, crmStore.getContactTags(normalized.chatId).map((t) => t.name)),
         },
       };
     });
