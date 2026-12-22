@@ -68,6 +68,7 @@ import { chatwootEnvConfig } from './integrations/chatwoot/chatwoot-types';
 import { admitMedia, mediaOutboxDir, prepareMediaForSend, resolveMediaRoots, writeOutboxFile } from './media/media-store';
 import { sharedAudioPrep } from './media/audio-prep';
 import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from './domain/outbound-budget';
+import { createOutboundPauseAlerter } from './domain/outbound-pause-alert';
 import { createWhatsAppVerificationService, type WhatsAppVerificationService } from './domain/whatsapp-verification';
 import { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
@@ -2706,11 +2707,26 @@ export async function createFableWhatsAppAgent(options: {
   // #257: one outbound budget gate shared by the send-intent layer and
   // broadcasts. Eligibility reads prior inbound history from the store;
   // template consent counts as opt-in at the intent itself.
+  // #719: the owner's own number is never held by the gate, and an
+  // automatic pause reaches the owner on WhatsApp through the executive sender.
+  const ownerChatId = (): string | undefined => {
+    const { ceoPhone } = ceoSettings.getSettings();
+    return ceoPhone ? `${ceoPhone}@s.whatsapp.net` : undefined;
+  };
+  const alertOwnerOfPause = createOutboundPauseAlerter({
+    ownerChatId,
+    send: sendExecutiveText,
+    language: () => moderatorAgent.getPersona().language ?? 'en',
+  });
   const outboundGate = new OutboundGate({
     store: memoryStore.getOutboundBudgetStore(),
     policy: () => outboundPolicyFromPersona(moderatorAgent.getPersona()),
     hasPriorInbound: (chatId) => memoryStore.getMessages(chatId, 100).some((message) => !message.isFromMe),
-    emitCatalog: (event, data) => emitCatalog(mapOutboundBudgetEvent(event, data), 'baileys'),
+    emitCatalog: (event, data) => {
+      emitCatalog(mapOutboundBudgetEvent(event, data), 'baileys');
+      alertOwnerOfPause(event, data);
+    },
+    exemptChat: (chatId) => chatId === ownerChatId(),
   });
   deferredServices.outboundGate = outboundGate;
   // #493: one verification service for the send gate, broadcast/import

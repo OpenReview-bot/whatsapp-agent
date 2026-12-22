@@ -6,7 +6,7 @@ This is a source-code inventory for `main` at commit `a5d46a1d`. It replaces the
 ```json
 {
   "testFiles": {
-    "backend": 568,
+    "backend": 569,
     "ui": 80
   },
   "mcpTools": {

@@ -411,6 +411,12 @@ export interface OutboundGateDeps {
   hasPriorInbound?: (chatId: string) => boolean;
   hasOptIn?: (chatId: string) => boolean;
   emitCatalog?: (event: 'budget.exhausted' | 'outbound.paused' | 'outbound.resumed', data: Record<string, unknown>) => void;
+  /**
+   * #719: chats the gate never holds or budgets, such as the owner's own
+   * number. A pause alert to the owner must reach them while the pause it
+   * reports is in force.
+   */
+  exemptChat?: (chatId: string) => boolean;
   now?: () => number;
 }
 
@@ -438,7 +444,8 @@ export class OutboundGate {
 
   admit(input: OutboundAdmitInput): OutboundAdmission {
     const policy = this.deps.policy();
-    if (!policy.enabled || input.sendClass === 'reply' || isMetaAccount(input.accountKey)) {
+    if (!policy.enabled || input.sendClass === 'reply' || isMetaAccount(input.accountKey) ||
+        this.deps.exemptChat?.(input.chatId) === true) {
       return { decision: 'allow' };
     }
     const now = this.now(input.now);
