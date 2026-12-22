@@ -25,7 +25,7 @@ const CHILD_READY_TIMEOUT_MS = 30_000;
 const CREDENTIAL_WRITE_MS = 300;
 const CHILD_PATH = new URL('./crash-drill-child.ts', import.meta.url).pathname;
 
-async function readFirstLine(stream: ReadableStream<Uint8Array>, timeoutMs: number): Promise<string> {
+export async function readFirstLine(stream: ReadableStream<Uint8Array>, timeoutMs: number): Promise<string> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let buffered = '';

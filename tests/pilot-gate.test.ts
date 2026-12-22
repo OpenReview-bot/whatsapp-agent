@@ -27,6 +27,7 @@ function drills(failing?: DrillName): Record<DrillName, DrillRunner> {
     rollback: fakeDrill('rollback', failing !== 'rollback'),
     crash: fakeDrill('crash', failing !== 'crash'),
     'mode-rollback': fakeDrill('mode-rollback', failing !== 'mode-rollback'),
+    'second-owner': fakeDrill('second-owner', failing !== 'second-owner'),
   };
 }
 
@@ -34,7 +35,7 @@ describe('pilot checklist gate (#220 AC-25)', () => {
   it('runs every drill, the migration rehearsal and the pairing check, and records a sign-off on all green', async () => {
     const evidence = await runPilotGate({ appVersion: 'test', now: () => 42, drills: drills(), signoffBy: 'Mamdouh' });
     expect(evidence.checks.map((check) => check.id)).toEqual([
-      'drill-clean-install', 'drill-upgrade', 'drill-rollback', 'drill-crash', 'drill-mode-rollback', 'migration-rehearsal', 'pairing-approval',
+      'drill-clean-install', 'drill-upgrade', 'drill-rollback', 'drill-crash', 'drill-mode-rollback', 'drill-second-owner', 'migration-rehearsal', 'pairing-approval',
     ]);
     const rehearsal = evidence.checks.find((check) => check.id === 'migration-rehearsal');
     expect(rehearsal?.steps.every((entry) => entry.ok)).toBe(true);

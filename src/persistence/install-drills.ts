@@ -48,7 +48,7 @@ import {
 import { readSchemaVersions, runMigrations, type SqliteMigration } from './sqlite/migrations';
 import { bootRuntimeProbe } from './supported-versions';
 
-export type DrillName = 'clean-install' | 'upgrade' | 'rollback' | 'crash' | 'mode-rollback';
+export type DrillName = 'clean-install' | 'upgrade' | 'rollback' | 'crash' | 'mode-rollback' | 'second-owner';
 
 export interface DrillStep {
   name: string;

@@ -5,18 +5,33 @@
  * before the provider call, reports the intent id, and waits to be killed. In
  * the `creds` scenario it rewrites the session credentials in a loop through
  * the Baileys auth store. It never opens a socket and never contacts a
- * provider.
+ * provider. In the `hold` scenario (#226) it also shares the data directory the
+ * way a runtime does, reports ready, and holds both until it is stopped.
  */
 import { useMultiFileAuthState } from '@whiskeysockets/baileys';
 import { join } from 'node:path';
 import { MemoryStore } from '../domain/memory-store';
 import { SessionOwnership } from '../transport/session-ownership';
 import { DATA_DIRECTORIES } from './sqlite/data-files';
+import { DataDirectoryUse } from './data-directory-use';
 
 const [dataDir, scenario = 'send'] = process.argv.slice(2);
 if (!dataDir) throw new Error('crash drill child needs a data directory');
 
 const ownership = SessionOwnership.acquire(join(dataDir, DATA_DIRECTORIES.session.dir));
+if (scenario === 'hold') {
+  const use = DataDirectoryUse.share(dataDir);
+  const stop = (): void => {
+    use.release();
+    ownership.release();
+    process.exit(0);
+  };
+  process.on('SIGTERM', stop);
+  process.stdout.write(`${JSON.stringify({ holding: true })}\n`);
+  setInterval(() => undefined, 60_000);
+  // Hold here until SIGTERM; the send scenario below never runs.
+  await new Promise<never>(() => undefined);
+}
 if (scenario === 'creds') {
   // Rewrite the session credentials through the same Baileys auth store the socket uses,
   // as fast as it allows, so the parent's kill lands in the middle of a write.
