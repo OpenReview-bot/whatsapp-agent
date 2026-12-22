@@ -3404,6 +3404,7 @@ export async function createFableWhatsAppAgent(options: {
     teamCoordinatorMetadata: true,
     teamCoordinatorRoster: true,
     teamCoordinatorEnrollment: { canManageProject: host.canReadProject },
+    teamCoordinatorRuntimeControls: { canManageProject: host.canReadProject },
     teamCoordinatorProjects: { readProjectPage: host.readProjectPage },
     ...(productionDraftMount ? {
       teamCoordinatorDraft: {

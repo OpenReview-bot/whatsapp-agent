@@ -13,7 +13,8 @@
  * - `usedActions`: team intents already queued or sent for the project, counted in the send
  *   ledger through the fenced handle.
  * - `releaseApproved`: an explicit owner release record on the project; absent means no.
- * - `recipientOptIn`: an owner-recorded opt-in for the enrolled recipient; absent means no.
+ * - `recipientOptIn`: an owner-recorded opt-in for the enrolled recipient, recorded after the
+ *   current enrollment was verified; absent or older means no.
  * - `humanEscalation`: an owner-confirmed escalation path for the project; absent means no.
  *
  * Nothing in production queues team intents yet (slice 3), and every default is closed, so
@@ -162,6 +163,13 @@ export class TeamRuntimeControlsStore {
       .run(workspaceId, projectId, contactId).changes > 0;
   }
 
+  /** When the owner recorded the recipient's opt-in, or undefined when there is none. */
+  optInRecordedAt(workspaceId: string, projectId: string, contactId: string): number | undefined {
+    return this.db.query<{ recorded_at: number }, [string, string, string]>(
+      'SELECT recorded_at FROM tc_recipient_opt_ins WHERE workspace_id = ? AND project_id = ? AND contact_id = ?'
+    ).get(workspaceId, projectId, contactId)?.recorded_at;
+  }
+
   hasOptIn(workspaceId: string, projectId: string, contactId: string): boolean {
     return this.db.query('SELECT 1 FROM tc_recipient_opt_ins WHERE workspace_id = ? AND project_id = ? AND contact_id = ?')
       .get(workspaceId, projectId, contactId) !== null;
@@ -223,7 +231,10 @@ export function createTeamRuntimeFactsPort(deps: TeamRuntimeFactsDeps): TeamRunt
             transport: deps.transport,
             transportAccountId: deps.authority.transportAccountId,
             releaseApproved: stored?.releaseApprovedAt !== null && stored?.releaseApprovedAt !== undefined,
-            recipientOptIn: controls.hasOptIn(team.workspaceId, team.projectId, enrollment.binding.contactId),
+            // An opt-in counts only for the current enrollment: one recorded before a
+            // revocation never carries over to a later re-enrollment of the same contact.
+            recipientOptIn: (controls.optInRecordedAt(team.workspaceId, team.projectId, enrollment.binding.contactId)
+              ?? Number.NEGATIVE_INFINITY) >= enrollment.verifiedAt,
             humanEscalation: stored?.humanEscalationReady ?? false,
             initiating,
             lastInboundAt,

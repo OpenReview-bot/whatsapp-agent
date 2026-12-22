@@ -1,6 +1,6 @@
 # ADR-0001: Unify the two team follow-up systems
 
-- Status: Proposed (awaiting maintainer ratification of the target model and slice sequencing)
+- Status: Accepted (Option 1 and the slice order ratified on #260, 2026-12-22)
 - Issue: #260
 - Evidence baseline: `main` `08d154c`; full inventory in
   `docs/architecture/team-follow-up-verifier-wiring-inventory.md`
@@ -128,6 +128,9 @@ project mode) would be a maintainer design decision, not an implementation detai
    before it.
 3. **Slice 3:** project/task structure in the executive model; executive team sends move onto
    the fenced path; store convergence decision executed.
+   First step landed: owner routes for the slice-2 runtime controls and recipient opt-ins
+   (`/api/team-coordinator/v1/projects/:projectId/runtime-controls`), so the fence's facts
+   can be turned on per project without editing the database.
 4. **Slice 4:** UI consolidation to one panel; retire project-mode outbound code and the
    experimental modules the keep/drop review rejects; end-to-end scenario test (CEO command →
    three employees contacted → replies reconciled → conflict surfaced → digest sent).
