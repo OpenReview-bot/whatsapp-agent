@@ -154,10 +154,29 @@ describe('#304 contract validation for edits', () => {
     }
   });
 
-  it('accepts a roster verifier and nullable optionals', () => {
-    const result = validateDelegationContract({
-      ...valid, dueAt: null, checkInEveryMinutes: null, verifier: { rosterMemberId: 'member-1' },
-    });
+  it('accepts nullable optionals', () => {
+    const result = validateDelegationContract({ ...valid, dueAt: null, checkInEveryMinutes: null, verifier: 'none' });
     expect(result.ok).toBe(true);
+  });
+
+  it('refuses a roster-member verifier until a member can settle a claim', () => {
+    const result = validateDelegationContract({ ...valid, verifier: { rosterMemberId: 'member-1' } });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('roster member');
+  });
+
+  it('refuses a deadline a Date cannot represent', () => {
+    expect(validateDelegationContract({ ...valid, dueAt: 8.64e15 }).ok).toBe(true);
+    const result = validateDelegationContract({ ...valid, dueAt: 8.64e15 + 1 });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('dueAt');
+  });
+
+  it('refuses a contract whose stored snapshot the reader would reject', () => {
+    // Control characters escape to six characters each in JSON, so raw bounds alone are not enough.
+    const result = validateDelegationContract({ ...valid, scopeNotes: String.fromCharCode(1).repeat(1_500) });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('too large');
+    expect(validateDelegationContract({ ...valid, scopeNotes: 'x'.repeat(2_000) }).ok).toBe(true);
   });
 });

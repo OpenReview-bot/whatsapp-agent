@@ -215,10 +215,16 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     revision: 0,
   });
   // #304 remainder: the open contract editor and audit list, one thread at a time.
-  const [contractEditor, setContractEditor] = useState<{ threadKey: string; form: ContractForm } | null>(null);
-  const [contractHistory, setContractHistory] = useState<{
-    threadKey: string; entries: ContractAuditView[]; failed: boolean;
+  // The editor keeps the revision it opened against; after a conflict it is `stale` and cannot
+  // save until the owner reloads the current contract, so a stale form never overwrites newer terms.
+  const [contractEditor, setContractEditor] = useState<{
+    threadKey: string; form: ContractForm; expectedRevision: number; stale: boolean;
   } | null>(null);
+  const [contractHistory, setContractHistory] = useState<{
+    threadKey: string; entries: ContractAuditView[]; failed: boolean; loading: boolean;
+  } | null>(null);
+  // Fences history responses: only the newest request may write, and closing or saving retires it.
+  const historyEpoch = useRef(0);
   const pageOffset = pageCursor.section === section ? pageCursor.offset : 0;
   const pageRevision = pageCursor.section === section ? pageCursor.revision : 0;
   const updatePageOffset = useCallback((next: number | ((prev: number) => number)) => {
@@ -524,7 +530,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
 
   // #304 remainder: save the edited contract under the revision the editor saw.
   const handleSaveContract = async (thread: FollowUpThread) => {
-    if (!contractEditor || lock.current || loading || loadFailed) return;
+    if (!contractEditor || contractEditor.stale || lock.current || loading || loadFailed) return;
     const checked = validateContractForm(contractEditor.form);
     if (!checked.ok) {
       setError(tr('راجع شروط المهمة: المطلوب ومعيار إنجاز واحد على الأقل، والمتابعة بين 5 و10080 دقيقة.', 'Check the contract: a deliverable, at least one done criterion, and a cadence of 5-10080 minutes.'));
@@ -540,11 +546,12 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
         method: 'PUT',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ expectedRevision: thread.contract?.revision ?? 0, contract: checked.contract }),
+        body: JSON.stringify({ expectedRevision: contractEditor.expectedRevision, contract: checked.contract }),
       });
       const data: unknown = await res.json().catch(() => undefined);
       if (res.status === 409) {
-        setError(tr('الشروط اتغيرت من مكان تاني. حدّث البيانات وعدّل من جديد.', 'The contract changed elsewhere. Refresh and edit again.'));
+        setError(tr('الشروط اتغيرت من مكان تاني. حمّل الشروط الحالية وعدّل من جديد.', 'The contract changed elsewhere. Reload the current contract and edit again.'));
+        setContractEditor((current) => current && current.threadKey === threadKey ? { ...current, stale: true } : current);
         bumpPageRevision();
         return;
       }
@@ -554,6 +561,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
       setThreads(parseThreads(data.activeThreads));
       bumpPageRevision();
       setContractEditor(null);
+      historyEpoch.current += 1;
       setContractHistory(null);
       setNotice(tr('تم حفظ شروط المهمة. الموظف هيوصله تحديث بالشروط الجديدة.', 'Contract saved. The employee will receive the updated terms.'));
     } catch (err) {
@@ -566,11 +574,13 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
 
   const handleToggleContractHistory = async (thread: FollowUpThread) => {
     const threadKey = thread.id || thread.taskKey || thread.chatId;
+    historyEpoch.current += 1;
+    const epoch = historyEpoch.current;
     if (contractHistory?.threadKey === threadKey) {
       setContractHistory(null);
       return;
     }
-    setContractHistory({ threadKey, entries: [], failed: false });
+    setContractHistory({ threadKey, entries: [], failed: false, loading: true });
     try {
       const res = await fetch(`${PREFIX}/followups/${encodeURIComponent(threadKey)}/contract-history`, {
         credentials: 'include', cache: 'no-store',
@@ -578,9 +588,11 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: unknown = await res.json();
       if (!isRecord(data) || !Array.isArray(data.history)) throw new Error('Invalid history');
-      setContractHistory({ threadKey, entries: parseContractHistory(data.history), failed: false });
+      if (epoch !== historyEpoch.current) return;
+      setContractHistory({ threadKey, entries: parseContractHistory(data.history), failed: false, loading: false });
     } catch {
-      setContractHistory({ threadKey, entries: [], failed: true });
+      if (epoch !== historyEpoch.current) return;
+      setContractHistory({ threadKey, entries: [], failed: true, loading: false });
     }
   };
 
@@ -660,7 +672,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     const formValid = form ? validateContractForm(form).ok : false;
     const setForm = (patch: Partial<ContractForm>) => {
       if (contractEditor?.threadKey === threadKey) {
-        setContractEditor({ threadKey, form: { ...contractEditor.form, ...patch } });
+        setContractEditor({ ...contractEditor, form: { ...contractEditor.form, ...patch } });
       }
     };
     return (
@@ -682,7 +694,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
         )}
         <div className="flex flex-wrap gap-1.5">
           {thread.status === 'active' && !editing && (
-            <button type="button" disabled={saving} onClick={() => setContractEditor({ threadKey, form: contractFormOf(contract) })} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">
+            <button type="button" disabled={saving} onClick={() => setContractEditor({ threadKey, form: contractFormOf(contract), expectedRevision: contract?.revision ?? 0, stale: false })} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">
               {contract ? tr('تعديل الشروط', 'Edit contract') : tr('إضافة شروط', 'Add contract')}
             </button>
           )}
@@ -726,7 +738,6 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
               <select value={form.verifier} disabled={saving} onChange={(e) => setForm({ verifier: e.target.value })} className="min-h-10 w-64 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm">
                 <option value="ceo">{tr('إنت', 'You')}</option>
                 <option value="none">{tr('بدون مراجعة', 'No verifier')}</option>
-                {roster.map((member) => <option key={member.id} value={`member:${member.id}`}>{member.name}</option>)}
               </select>
             </label>
             <label className="flex flex-col gap-1"><span>{contractFieldLabels.criticality}</span>
@@ -737,8 +748,14 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
               </select>
             </label>
             <p className="text-[var(--wa-text-muted)]">{tr('شغل الفلوس والعملاء والقانون والإنتاج بيترفع للأهمية العالية تلقائيًا، والشغل العالي مبيتقبلش من غير مراجعة.', 'Money, client, legal and production work is raised to high automatically, and high work is never accepted without a verifier.')}</p>
+            {contractEditor.stale && (
+              <p role="alert" className="tc-danger">{tr('الشروط دي قديمة: حد عدّلها بعد ما فتحت المحرر. حمّل الشروط الحالية قبل الحفظ.', 'This form is out of date: the contract changed after you opened it. Reload the current contract before saving.')}</p>
+            )}
             <div className="flex gap-1.5">
-              <button type="submit" disabled={saving || !formValid} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">{tr('حفظ الشروط', 'Save contract')}</button>
+              {contractEditor.stale && (
+                <button type="button" disabled={saving} onClick={() => setContractEditor({ threadKey, form: contractFormOf(contract), expectedRevision: contract?.revision ?? 0, stale: false })} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">{tr('تحميل الشروط الحالية', 'Reload current contract')}</button>
+              )}
+              <button type="submit" disabled={saving || !formValid || contractEditor.stale} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">{tr('حفظ الشروط', 'Save contract')}</button>
               <button type="button" disabled={saving} onClick={() => setContractEditor(null)} className="min-h-8 rounded-md px-2 text-sm">{tr('إلغاء', 'Cancel')}</button>
             </div>
           </form>
@@ -746,8 +763,10 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
         {historyOpen && (
           contractHistory.failed
             ? <p role="alert" className="tc-danger">{tr('تعذر تحميل سجل التعديلات.', 'Could not load the history.')}</p>
-            : contractHistory.entries.length === 0
+            : contractHistory.loading
               ? <p className="text-[var(--wa-text-muted)]">{tr('جارٍ تحميل السجل…', 'Loading history…')}</p>
+              : contractHistory.entries.length === 0
+              ? <p className="text-[var(--wa-text-muted)]">{tr('مفيش تعديلات مسجلة على الشروط دي لسه.', 'No recorded changes to this contract yet.')}</p>
               : (
                 <ul className="flex flex-col gap-1">
                   {contractHistory.entries.map((entry) => (

@@ -120,14 +120,14 @@ describe('#304 editing a contract from the panel', () => {
     }
   });
 
-  it('rejects a roster verifier who is not on the active roster', () => {
+  it('rejects a roster-member verifier on the panel edit, since only the CEO can settle today', () => {
     const { store, thread } = storeWithThread();
     try {
-      const result = store.editDelegationContract(thread.id, editInput({ verifier: { rosterMemberId: 'ghost' } }), 1, 5_000);
-      expect(result.kind).toBe('invalid');
       const member = store.upsertRosterMember({ name: 'Mona', role: 'finance', phone: '+201111104875' });
-      const ok = store.editDelegationContract(thread.id, editInput({ verifier: { rosterMemberId: member.id } }), 1, 6_000);
-      expect(ok.kind).toBe('updated');
+      const result = store.editDelegationContract(thread.id, editInput({ verifier: { rosterMemberId: member.id } }), 1, 6_000);
+      expect(result.kind).toBe('invalid');
+      if (result.kind === 'invalid') expect(result.error).toContain('roster member');
+      expect(store.editDelegationContract(thread.id, editInput({ verifier: 'none' }), 1, 7_000).kind).toBe('updated');
     } finally {
       store.close();
     }

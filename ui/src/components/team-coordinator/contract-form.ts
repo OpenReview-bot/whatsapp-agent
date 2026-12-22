@@ -36,6 +36,12 @@ export interface ContractForm {
   checkInEveryMinutes: string;
   verifier: string;
   criticality: ContractView['criticality'];
+  /**
+   * The stored deadline the editor opened with. While `dueAtLocal` still shows it unchanged, the
+   * save keeps this exact timestamp, so seconds and the DST offset are never lost to the
+   * minute-precision local field.
+   */
+  dueAtOriginal?: number | null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -103,6 +109,17 @@ function toLocalInputValue(at: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/**
+ * Parses the local field. In the repeated hour of a DST fall-back a wall time names two instants;
+ * the earlier one is chosen on purpose, so the same input always yields the same deadline.
+ */
+function parseLocalInputValue(value: string): number | null {
+  const parsed = new Date(value).getTime();
+  if (!Number.isFinite(parsed) || parsed < 1) return null;
+  const hourEarlier = parsed - 3_600_000;
+  return toLocalInputValue(hourEarlier) === value ? hourEarlier : parsed;
+}
+
 export function contractFormOf(contract: ContractView | null): ContractForm {
   return {
     deliverable: contract?.deliverable ?? '',
@@ -113,9 +130,10 @@ export function contractFormOf(contract: ContractView | null): ContractForm {
     checkInEveryMinutes: contract?.checkInEveryMinutes !== null && contract?.checkInEveryMinutes !== undefined
       ? String(contract.checkInEveryMinutes)
       : '',
-    verifier: contract === null || contract.verifier === 'ceo' ? 'ceo'
-      : contract.verifier === 'none' ? 'none' : `member:${contract.verifier.rosterMemberId}`,
+    // A roster-member verifier cannot settle yet; the verified CEO does, so the editor shows that.
+    verifier: contract?.verifier === 'none' ? 'none' : 'ceo',
     criticality: contract?.criticality ?? 'normal',
+    dueAtOriginal: contract?.dueAt ?? null,
   };
 }
 
@@ -127,9 +145,14 @@ export function validateContractForm(form: ContractForm): { ok: true; contract: 
   if (doneWhen.length < 1 || doneWhen.length > 3 || doneWhen.some((entry) => entry.length > 200)) return { ok: false };
   let dueAt: number | null = null;
   if (form.dueAtLocal) {
-    const parsed = new Date(form.dueAtLocal).getTime();
-    if (!Number.isFinite(parsed) || parsed < 1) return { ok: false };
-    dueAt = parsed;
+    const original = form.dueAtOriginal ?? null;
+    if (original !== null && toLocalInputValue(original) === form.dueAtLocal) {
+      dueAt = original;
+    } else {
+      const parsed = parseLocalInputValue(form.dueAtLocal);
+      if (parsed === null) return { ok: false };
+      dueAt = parsed;
+    }
   }
   if (form.scopeNotes.length > 2_000) return { ok: false };
   let checkInEveryMinutes: number | null = null;
@@ -138,11 +161,7 @@ export function validateContractForm(form: ContractForm): { ok: true; contract: 
     if (!Number.isInteger(parsed) || parsed < 5 || parsed > 10_080) return { ok: false };
     checkInEveryMinutes = parsed;
   }
-  const verifier: ContractView['verifier'] = form.verifier === 'ceo' ? 'ceo'
-    : form.verifier === 'none' ? 'none'
-    : form.verifier.startsWith('member:') && form.verifier.length > 'member:'.length
-      ? { rosterMemberId: form.verifier.slice('member:'.length) }
-      : 'ceo';
+  const verifier: ContractView['verifier'] = form.verifier === 'none' ? 'none' : 'ceo';
   return {
     ok: true,
     contract: {

@@ -279,6 +279,30 @@ describe('#305 remainder 2: owner-configured auto-accept for low-criticality cla
     store.close();
   });
 
+  it('never auto-accepts a claim whose contract names a roster member as verifier', async () => {
+    const sent: Array<{ chatId: string; text: string }> = [];
+    const { store, memory, handler } = buildHandler({ sent });
+    store.updateSettings({ claimAutoAcceptHours: 1, timeZone: 'UTC', quietStartHour: 0, quietEndHour: 0 }, 0);
+    const thread = store.upsertFollowUpThread({ chatId: EMPLOYEE_CHAT, taskSummary: 'Quarterly report', ceoChatId: CEO_CHAT }, 0);
+    store.setDelegationContract(thread.id, { ...lowCriticalityContract(), verifier: { rosterMemberId: 'member-1' } }, 0);
+    await handler.tryHandle(message({ id: 'emp1', text: 'Done', timestamp: 1_000_000 }));
+    const ref = store.getFollowUpThread(thread.id)?.completionClaimRef;
+    expect(ref).toBeDefined();
+    const later = (store.getCompletionClaim(ref ?? '')?.claimedAt ?? 0) + 72 * HOUR;
+
+    const autopilot = new FollowUpAutopilot({
+      store, memoryStore: memory,
+      sendDirectMessage: async (chatId: string, text: string) => { sent.push({ chatId, text }); },
+      publishSse: () => {},
+      now: () => later,
+    });
+    const result = await autopilot.tick(later);
+
+    expect(result.claimsAutoAccepted).toBe(0);
+    expect(store.getCompletionClaim(ref ?? '')?.decision).not.toBe('auto_accepted');
+    store.close();
+  });
+
   it('never auto-accepts a task without a low-criticality contract', async () => {
     const sent: Array<{ chatId: string; text: string }> = [];
     const { store, memory, handler } = buildHandler({ sent });

@@ -77,17 +77,33 @@ await test('#304 the CEO panel keeps the whole contract instead of dropping it',
   assert.equal(parseContract(null), null);
 
   const form = contractFormOf(stored);
-  assert.equal(form.verifier, 'member:member-1');
+  // A roster-member verifier cannot settle yet; the editor shows the CEO, who does settle.
+  assert.equal(form.verifier, 'ceo');
   assert.deepEqual(form.doneWhen, ['all 12 slides filled', 'numbers match finance', '']);
   const checked = validateContractForm(form);
   assert.equal(checked.ok, true);
   assert.equal(checked.contract.dueAt, 1900000020000);
-  assert.deepEqual(checked.contract.verifier, { rosterMemberId: 'member-1' });
+  assert.equal(checked.contract.verifier, 'ceo');
 
   assert.equal(validateContractForm({ ...form, deliverable: ' ' }).ok, false);
   assert.equal(validateContractForm({ ...form, doneWhen: ['', '', ''] }).ok, false);
   assert.equal(validateContractForm({ ...form, checkInEveryMinutes: '4' }).ok, false);
   assert.equal(validateContractForm({ ...form, checkInEveryMinutes: '' }).contract.checkInEveryMinutes, null);
+});
+
+await test('#304 saving another field keeps the stored deadline exactly (seconds and offset)', () => {
+  const stored = {
+    deliverable: 'deck', doneWhen: ['done'], dueAt: 1900000012345, authority: 'report_only',
+    scopeNotes: null, checkInEveryMinutes: null, verifier: 'ceo', criticality: 'normal', revision: 2,
+  };
+  const form = contractFormOf(stored);
+  const checked = validateContractForm({ ...form, deliverable: 'deck v2' });
+  assert.equal(checked.ok, true);
+  assert.equal(checked.contract.dueAt, 1900000012345);
+  // Changing the field parses the new wall time instead.
+  const moved = validateContractForm({ ...form, dueAtLocal: '2030-01-02T10:00' });
+  assert.equal(moved.ok, true);
+  assert.equal(moved.contract.dueAt, new Date('2030-01-02T10:00').getTime());
 });
 
 await test('#304 the panel parses the contract audit trail for the history list', () => {

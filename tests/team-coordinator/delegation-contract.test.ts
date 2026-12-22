@@ -127,7 +127,9 @@ describe('#304 the migration itself', () => {
         const columns = db.query<{ name: string; notnull: number }, []>('PRAGMA table_info(ceo_followup_threads)').all()
           .filter((column) => column.name.startsWith('contract_'));
         expect(columns.map((column) => column.name).toSorted()).toEqual([
-          'contract_authority', 'contract_briefed_revision', 'contract_checkin_minutes', 'contract_criticality',
+          'contract_authority', 'contract_briefed_revision',
+          'contract_briefing_draft_id',
+          'contract_briefing_draft_revision', 'contract_checkin_minutes', 'contract_criticality',
           'contract_deliverable', 'contract_done_when', 'contract_due_at', 'contract_revision',
           'contract_scope_notes', 'contract_verifier',
         ]);

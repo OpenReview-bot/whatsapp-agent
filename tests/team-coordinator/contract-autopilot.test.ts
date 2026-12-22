@@ -27,7 +27,11 @@ function requireThread(thread: CeoFollowUpThread | undefined): CeoFollowUpThread
   return thread;
 }
 
-function harness(contractOverrides: Partial<DelegationContract> = {}, settings: Record<string, unknown> = {}) {
+function harness(
+  contractOverrides: Partial<DelegationContract> = {},
+  settings: Record<string, unknown> = {},
+  draftOutcome: (draftId: string) => 'waiting' | 'sent' | 'dropped' = () => 'waiting',
+) {
   const store = new CeoExecutiveSettingsStore(':memory:');
   store.updateSettings({
     ceoPhone: '+201092677269',
@@ -49,7 +53,7 @@ function harness(contractOverrides: Partial<DelegationContract> = {}, settings: 
   const memory = {
     getMessages: (_chatId?: string): ChatMessage[] => [],
     saveDraft: (d: AgentDraft) => { drafts.push(d); },
-    getDraftOutcome: () => 'waiting' as const,
+    getDraftOutcome: (draftId: string) => draftOutcome(draftId),
     getChat: (chatId: string) => chats.get(chatId),
     saveChat: (c: ChatSummary) => { chats.set(c.id, c); },
   };
@@ -246,6 +250,103 @@ describe('#304 an edited contract re-briefs the employee once per revision (AC4)
     }
   });
 
+  it('counts an approval-mode briefing as delivered only once its draft is sent', async () => {
+    const outcomes = new Map<string, 'waiting' | 'sent' | 'dropped'>();
+    const { store, thread, drafts, autopilot } = harness({}, { executionMode: 'approval' }, (id) => outcomes.get(id) ?? 'waiting');
+    try {
+      store.updateFollowUpThreadState(thread.id, { nextNudgeAt: NOW + 3_600_000 }, NOW - 500);
+      store.editDelegationContract(thread.id, edit(NOW + 172_800_000), 1, NOW - 400);
+      await autopilot.tick();
+      expect(drafts).toHaveLength(1);
+      // Drafted, not delivered: revision 2 is not briefed yet (revision 1 went out at delegation).
+      expect(store.getFollowUpThread(thread.id)?.contractBriefedRevision).toBe(1);
+      outcomes.set(drafts[0]?.id ?? '', 'sent');
+      await autopilot.tick();
+      expect(store.getFollowUpThread(thread.id)?.contractBriefedRevision).toBe(2);
+      expect(drafts).toHaveLength(1);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('leaves the revision unbriefed when the owner rejects the briefing draft, without re-raising it', async () => {
+    const outcomes = new Map<string, 'waiting' | 'sent' | 'dropped'>();
+    const { store, thread, drafts, autopilot } = harness({}, { executionMode: 'approval' }, (id) => outcomes.get(id) ?? 'waiting');
+    try {
+      store.updateFollowUpThreadState(thread.id, { nextNudgeAt: NOW + 3_600_000 }, NOW - 500);
+      store.editDelegationContract(thread.id, edit(NOW + 172_800_000), 1, NOW - 400);
+      await autopilot.tick();
+      outcomes.set(drafts[0]?.id ?? '', 'dropped');
+      await autopilot.tick();
+      expect(store.getFollowUpThread(thread.id)?.contractBriefedRevision).toBe(1);
+      expect(drafts).toHaveLength(1);
+      // A new revision raises a new draft.
+      store.editDelegationContract(thread.id, edit(NOW + 259_200_000), 2, NOW - 300);
+      await autopilot.tick();
+      expect(drafts).toHaveLength(2);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('re-reads the execution mode for every briefing in a pass', async () => {
+    const { store, thread, sent, drafts, autopilot } = harness();
+    try {
+      store.updateFollowUpThreadState(thread.id, { nextNudgeAt: NOW + 3_600_000 }, NOW - 500);
+      store.editDelegationContract(thread.id, edit(NOW + 172_800_000), 1, NOW - 400);
+      // The owner switches to approval after the tick read its settings snapshot.
+      const read = store.getSettings.bind(store);
+      let calls = 0;
+      store.getSettings = () => {
+        calls += 1;
+        const current = read();
+        return calls > 1 ? { ...current, executionMode: 'approval' } : current;
+      };
+      await autopilot.tick();
+      expect(sent.some((message) => message.logicalId.startsWith('contract_briefing:'))).toBe(false);
+      expect(drafts).toHaveLength(1);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('briefs an employee who already acknowledged the task (replied state)', async () => {
+    const { store, thread, sent, autopilot } = harness();
+    try {
+      store.updateFollowUpThreadState(thread.id, { state: 'replied', nextNudgeAt: NOW + 3_600_000 }, NOW - 500);
+      store.editDelegationContract(thread.id, edit(NOW + 172_800_000), 1, NOW - 400);
+      await autopilot.tick();
+      expect(sent.filter((message) => message.logicalId.startsWith('contract_briefing:'))).toHaveLength(1);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('briefs an eligible thread queued behind ten snoozed ones', async () => {
+    const { store, thread, sent, autopilot } = harness();
+    try {
+      const snoozed: CeoFollowUpThread[] = [];
+      for (let index = 0; index < 10; index += 1) {
+        snoozed.push(requireThread(store.recordDirectDelegation({
+          commandId: `command:ceo:snoozed-${index}`, chatId: `2011111000${String(index).padStart(2, '0')}@s.whatsapp.net`,
+          employeeName: `Snoozed ${index}`, taskSummary: `task ${index}`, ceoChatId: CEO, contract: contract(),
+        }, NOW - 7_200_000)));
+      }
+      for (const [index, other] of snoozed.entries()) {
+        store.updateFollowUpThreadState(other.id, { nextNudgeAt: NOW + 3_600_000, snoozedUntil: NOW + 86_400_000 }, NOW - 1_000 + index);
+        store.editDelegationContract(other.id, edit(NOW + 172_800_000), 1, NOW - 900 + index);
+      }
+      store.updateFollowUpThreadState(thread.id, { nextNudgeAt: NOW + 3_600_000 }, NOW - 500);
+      store.editDelegationContract(thread.id, edit(NOW + 172_800_000), 1, NOW - 400);
+      await autopilot.tick();
+      const briefings = sent.filter((message) => message.logicalId.startsWith('contract_briefing:'));
+      expect(briefings).toHaveLength(1);
+      expect(briefings[0]?.chatId).toBe(SARA);
+    } finally {
+      store.close();
+    }
+  });
+
   it('carries the contract fragment on the digest line', async () => {
     const { store, thread, sent, autopilot } = harness({}, { digestTimes: ['10:00'] });
     try {
@@ -259,5 +360,14 @@ describe('#304 an edited contract re-briefs the employee once per revision (AC4)
     } finally {
       store.close();
     }
+  });
+});
+
+describe('#304 contract digest fragment', () => {
+  it('omits the due fragment instead of throwing for a time no Date can hold', async () => {
+    const { contractDigestFragment } = await import('../../src/agent/team-coordinator/executive/contract-briefing');
+    const fragment = contractDigestFragment(contract({ dueAt: 8.64e15 + 1 }), 'Africa/Cairo');
+    expect(fragment).toContain('🎯');
+    expect(fragment).not.toContain('⏰');
   });
 });

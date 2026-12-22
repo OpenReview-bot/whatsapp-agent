@@ -19,7 +19,9 @@ import {
 } from './reply-triage';
 import { openDatabase } from '../../../persistence/sqlite/datastore';
 import { dataFilePath } from '../../../persistence/sqlite/data-files';
-import { applyContractPolicy, changedContractFields, validateDelegationContract } from './contract-policy';
+import {
+  applyContractPolicy, changedContractFields, isValidContractDueAt, MAX_CONTRACT_SNAPSHOT_CHARS, validateDelegationContract,
+} from './contract-policy';
 
 export type ExecutiveExecutionMode = 'approval' | 'direct';
 /** Every state a follow-up thread can hold. One list, so the row mapper cannot drift from the type. */
@@ -407,7 +409,7 @@ function readContract(row: Record<string, unknown>): DelegationContract | null {
   return {
     deliverable,
     doneWhen,
-    dueAt: typeof row.contract_due_at === 'number' ? row.contract_due_at : null,
+    dueAt: isValidContractDueAt(row.contract_due_at) ? row.contract_due_at : null,
     authority,
     scopeNotes: typeof row.contract_scope_notes === 'string' ? row.contract_scope_notes : null,
     checkInEveryMinutes: typeof row.contract_checkin_minutes === 'number' ? row.contract_checkin_minutes : null,
@@ -425,7 +427,7 @@ function isPendingVerifier(value: unknown): value is DelegationContract['verifie
 
 /** Non-null unreadable contracts must not start a default follow-up. */
 function readStoredContract(raw: string): DelegationContract | null {
-  if (raw.length > 8_192) return null;
+  if (raw.length > MAX_CONTRACT_SNAPSHOT_CHARS) return null;
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { return null; }
   if (!isRecord(parsed)) return null;
@@ -436,7 +438,7 @@ function readStoredContract(raw: string): DelegationContract | null {
   if (authority !== 'report_only' && authority !== 'decide_within_scope' && authority !== 'needs_ceo_approval') return null;
   if (criticality !== 'low' && criticality !== 'normal' && criticality !== 'high') return null;
   if (!isPendingVerifier(verifier) || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) return null;
-  if (dueAt !== null && (typeof dueAt !== 'number' || !Number.isSafeInteger(dueAt) || dueAt < 1)) return null;
+  if (dueAt !== null && !isValidContractDueAt(dueAt)) return null;
   if (scopeNotes !== null && (typeof scopeNotes !== 'string' || scopeNotes.length > 2_000)) return null;
   if (checkInEveryMinutes !== null && !validNudgeInterval(checkInEveryMinutes)) return null;
   return { deliverable, doneWhen, dueAt, authority, scopeNotes, checkInEveryMinutes, verifier, criticality, revision };
@@ -703,6 +705,10 @@ export class CeoExecutiveSettingsStore {
       CREATE INDEX IF NOT EXISTS idx_ceo_contract_audit_thread ON ceo_contract_audit(thread_id, id DESC);
     `);
     addColumnIfMissing(db, 'ceo_followup_threads', 'contract_briefed_revision', 'contract_briefed_revision INTEGER');
+    // Approval mode: the briefing draft raised for a revision. The revision counts as briefed only
+    // once that draft is actually sent; a rejected draft leaves it unbriefed and is not re-raised.
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_briefing_draft_id', 'contract_briefing_draft_id TEXT');
+    addColumnIfMissing(db, 'ceo_followup_threads', 'contract_briefing_draft_revision', 'contract_briefing_draft_revision INTEGER');
   }
 
   /** #295: the structured brief behind a mediation, as nullable columns so old rows are unchanged. */
@@ -1577,6 +1583,9 @@ export class CeoExecutiveSettingsStore {
       if (now - claim.claimedAt < settings.claimAutoAcceptHours * 3_600_000) return;
       const thread = this.getFollowUpThread(claim.threadId);
       if (!thread || thread.status !== 'active' || thread.state !== 'awaiting_verification' || thread.completionClaimRef !== ref) return;
+      // A contract that names a roster member as verifier was never meant to settle unreviewed.
+      // Only the CEO can settle today, so such a claim waits for the CEO instead of auto-accepting.
+      if (typeof thread.contract?.verifier === 'object') return;
       const row = this.db.query('SELECT * FROM ceo_followup_threads WHERE id = ?').get(thread.id);
       if (!isRecord(row)) return;
       const currentRevision = readVerifiedContractRevision(row);
@@ -1934,12 +1943,6 @@ export class CeoExecutiveSettingsStore {
     const currentRevision = existing.contract?.revision ?? 0;
     if (expectedRevision !== currentRevision) return { kind: 'conflict', currentRevision };
     const applied = applyContractPolicy({ ...validation.contract, revision: currentRevision });
-    if (typeof applied.verifier === 'object') {
-      const memberId = applied.verifier.rosterMemberId;
-      if (!this.listRoster(true).some((member) => member.id === memberId)) {
-        return { kind: 'invalid', error: 'verifier roster member not found' };
-      }
-    }
     const changedFields = changedContractFields(existing.contract ?? null, applied);
     let written = false;
     this.db.transaction(() => {
@@ -2005,19 +2008,59 @@ export class CeoExecutiveSettingsStore {
    * was briefed on. Escalated and verification-pending threads wait: the CEO is handling those
    * personally, and the briefing lands when the thread returns to ordinary follow-up.
    */
-  listThreadsNeedingContractBriefing(limit = 10): CeoFollowUpThread[] {
+  listThreadsNeedingContractBriefing(limit = 10, offset = 0): CeoFollowUpThread[] {
     const bounded = Math.max(1, Math.min(50, Math.floor(limit) || 10));
+    const skip = Math.max(0, Math.floor(offset) || 0);
     const rows = this.db.query(
       `SELECT * FROM ceo_followup_threads
        WHERE status = 'active' AND contract_revision IS NOT NULL
          AND COALESCE(contract_briefed_revision, 0) < contract_revision
-         AND state IN ('pending', 'eta_committed', 'blocked')
-       ORDER BY updated_at ASC LIMIT ?`
-    ).all(bounded);
+         AND COALESCE(contract_briefing_draft_revision, 0) < contract_revision
+         AND state IN ('pending', 'replied', 'eta_committed', 'blocked')
+       ORDER BY updated_at ASC, id ASC LIMIT ? OFFSET ?`
+    ).all(bounded, skip);
     return rows.flatMap((row) => {
       const mapped = this.mapFollowUpRow(row);
       return mapped?.contract ? [mapped] : [];
     });
+  }
+
+  /** Approval mode: remembers the draft raised for this revision so the next tick does not raise another. */
+  recordContractBriefingDraft(threadId: string, revision: number, draftId: string, now = Date.now()): boolean {
+    const updated = this.db.prepare(
+      `UPDATE ceo_followup_threads
+       SET contract_briefing_draft_id = ?, contract_briefing_draft_revision = ?, updated_at = ?
+       WHERE id = ? AND contract_revision = ?`
+    ).run(draftId, revision, now, threadId, revision);
+    return updated.changes === 1;
+  }
+
+  /**
+   * Approval mode: settles briefing drafts by their real outcome. A sent draft marks its revision
+   * briefed (only if that revision is still current); a dropped draft leaves the revision unbriefed.
+   * Returns the threads whose briefed revision moved.
+   */
+  syncContractBriefingDrafts(outcomeOf: (draftId: string) => DraftOutcome, now = Date.now()): CeoFollowUpThread[] {
+    const pending = this.db.query<{ id: string; contract_briefing_draft_id: string; contract_briefing_draft_revision: number | null }, []>(
+      `SELECT id, contract_briefing_draft_id, contract_briefing_draft_revision FROM ceo_followup_threads
+       WHERE contract_briefing_draft_id IS NOT NULL LIMIT 200`
+    ).all();
+    const briefed: CeoFollowUpThread[] = [];
+    for (const row of pending) {
+      const outcome = outcomeOf(row.contract_briefing_draft_id);
+      if (outcome === 'waiting') continue;
+      this.db.transaction(() => {
+        const cleared = this.db.prepare(
+          'UPDATE ceo_followup_threads SET contract_briefing_draft_id = NULL WHERE id = ? AND contract_briefing_draft_id = ?'
+        ).run(row.id, row.contract_briefing_draft_id).changes === 1;
+        if (!cleared || outcome !== 'sent' || row.contract_briefing_draft_revision === null) return;
+        if (this.markContractBriefed(row.id, row.contract_briefing_draft_revision, now)) {
+          const thread = this.getFollowUpThread(row.id);
+          if (thread) briefed.push(thread);
+        }
+      }).immediate();
+    }
+    return briefed;
   }
 
   /** Records that the employee was briefed on this revision; a stale mark never lands. */

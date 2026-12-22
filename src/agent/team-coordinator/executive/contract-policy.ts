@@ -131,6 +131,17 @@ export function isContractPastDue(contract: DelegationContract | null | undefine
 
 export type ContractInput = Omit<DelegationContract, 'revision'>;
 
+/** Largest timestamp a JavaScript Date can hold; anything past it is an Invalid Date. */
+export const MAX_CONTRACT_DUE_AT_MS = 8.64e15;
+
+/** The stored-contract reader refuses a JSON snapshot longer than this. */
+export const MAX_CONTRACT_SNAPSHOT_CHARS = 8_192;
+
+/** True when `value` is a millisecond timestamp a Date can represent (and the reader accepts). */
+export function isValidContractDueAt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= MAX_CONTRACT_DUE_AT_MS;
+}
+
 export type ContractValidation =
   | { ok: true; contract: ContractInput }
   | { ok: false; error: string };
@@ -153,7 +164,7 @@ export function validateDelegationContract(value: unknown): ContractValidation {
       !doneWhen.every((entry): entry is string => typeof entry === 'string' && !!entry.trim() && entry.length <= 200)) {
     return { ok: false, error: 'doneWhen must hold 1-3 criteria of at most 200 characters' };
   }
-  if (dueAt !== null && (typeof dueAt !== 'number' || !Number.isSafeInteger(dueAt) || dueAt < 1)) {
+  if (dueAt !== null && !isValidContractDueAt(dueAt)) {
     return { ok: false, error: 'dueAt must be null or a millisecond timestamp' };
   }
   if (authority !== 'report_only' && authority !== 'decide_within_scope' && authority !== 'needs_ceo_approval') {
@@ -170,24 +181,32 @@ export function validateDelegationContract(value: unknown): ContractValidation {
     ? { rosterMemberId: verifier.rosterMemberId }
     : null;
   if (verifier !== 'ceo' && verifier !== 'none' && rosterVerifier === null) {
-    return { ok: false, error: 'verifier must be ceo, none or a roster member' };
+    return { ok: false, error: 'verifier must be ceo or none' };
+  }
+  // A roster member cannot settle a completion claim yet (only the verified CEO can), so the edit
+  // surface refuses that choice rather than naming someone who has no way to accept the work.
+  if (rosterVerifier !== null) {
+    return { ok: false, error: 'a roster member cannot verify completion yet; choose ceo or none' };
   }
   if (criticality !== 'low' && criticality !== 'normal' && criticality !== 'high') {
     return { ok: false, error: 'criticality must be low, normal or high' };
   }
-  return {
-    ok: true,
-    contract: {
-      deliverable: deliverable.trim(),
-      doneWhen: doneWhen.map((entry) => entry.trim()),
-      dueAt,
-      authority,
-      scopeNotes: typeof scopeNotes === 'string' && scopeNotes.trim() ? scopeNotes : null,
-      checkInEveryMinutes,
-      verifier: rosterVerifier ?? (verifier === 'none' ? 'none' : 'ceo'),
-      criticality,
-    },
+  const contract: ContractInput = {
+    deliverable: deliverable.trim(),
+    doneWhen: doneWhen.map((entry) => entry.trim()),
+    dueAt,
+    authority,
+    scopeNotes: typeof scopeNotes === 'string' && scopeNotes.trim() ? scopeNotes : null,
+    checkInEveryMinutes,
+    verifier: verifier === 'none' ? 'none' : 'ceo',
+    criticality,
   };
+  // Escaped control characters can inflate the stored JSON well past the raw field lengths; the
+  // reader would then treat the accepted contract as unreadable, so size the real snapshot here.
+  if (JSON.stringify({ ...contract, revision: Number.MAX_SAFE_INTEGER }).length > MAX_CONTRACT_SNAPSHOT_CHARS) {
+    return { ok: false, error: `contract is too large to store (max ${MAX_CONTRACT_SNAPSHOT_CHARS} characters serialized)` };
+  }
+  return { ok: true, contract };
 }
 
 /** Field names that differ between two contract revisions, for the audit trail. */

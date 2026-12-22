@@ -45,13 +45,23 @@ export function renderContractBriefing(
   return lines.join('\n');
 }
 
+/** The due fragment, or nothing when the stored time is not a representable Date. */
+function dueDateKey(at: number | null, timeZone: string | null): string {
+  if (at === null || !Number.isFinite(new Date(at).getTime())) return '';
+  try {
+    return ` · ⏰ ${zonedSlot(at, timeZone).dateKey}`;
+  } catch {
+    return '';
+  }
+}
+
 /**
  * #304 remainder: the one-line contract fragment a CEO digest or escalation line carries, so the
  * line says what "done" means and by when without opening the panel. Deterministic, from the
  * stored contract only.
  */
 export function contractDigestFragment(contract: DelegationContract, timeZone: string | null = null): string {
-  const due = contract.dueAt !== null ? ` · ⏰ ${zonedSlot(contract.dueAt, timeZone).dateKey}` : '';
+  const due = dueDateKey(contract.dueAt, timeZone);
   const critical = contract.criticality === 'high' ? ' · 🔴' : '';
   return `🎯 ${contract.deliverable.slice(0, 60)} · rev ${contract.revision}${due}${critical}`;
 }

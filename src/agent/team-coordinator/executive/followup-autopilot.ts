@@ -495,43 +495,69 @@ export class FollowUpAutopilot {
    * a failed send leaves the revision unbriefed for the next tick instead of moving the nudge clock.
    */
   private async deliverContractBriefings(settings: CeoExecutiveSettings, hour: number, nowMs: number): Promise<void> {
-    for (const snapshot of this.deps.store.listThreadsNeedingContractBriefing(10)) {
-      const thread = this.currentFollowUp(snapshot);
-      if (!thread?.contract) continue;
-      if (thread.snoozedUntil && nowMs < thread.snoozedUntil) continue;
-      const rosterMember = this.deps.store.getRosterMemberByChatId(thread.chatId);
-      if (rosterMember && !isInsideWorkingHours(hour, rosterMember.workStartHour, rosterMember.workEndHour)) continue;
-      const text = renderContractBriefing(thread.contract, {
-        locale: settings.messageLocale,
-        timeZone: settings.timeZone,
-        updated: thread.contract.revision > 1,
-      });
-      const delivered = await this.deliverToEmployee(
-        thread,
-        text,
-        { kind: 'contract_briefing', revision: thread.contract.revision },
-        effectiveExecutionMode(settings.executionMode, thread.contract),
-        nowMs,
-      );
-      if (!delivered) continue;
-      this.deps.store.markContractBriefed(thread.id, thread.contract.revision, nowMs);
+    // Approval-mode briefings count as delivered only once their draft actually went out.
+    for (const thread of this.deps.store.syncContractBriefingDrafts((draftId) => this.deps.memoryStore.getDraftOutcome(draftId), nowMs)) {
       this.deps.publishSse('chat_updated', { chatId: thread.chatId });
+    }
+    const MAX_BRIEFINGS_PER_TICK = 10;
+    const PAGE = 50;
+    let delivered = 0;
+    // Page past candidates that are snoozed or outside working hours, so one blocked thread at the
+    // head of the queue never starves an eligible one behind it.
+    for (let offset = 0; delivered < MAX_BRIEFINGS_PER_TICK; offset += PAGE) {
+      const page = this.deps.store.listThreadsNeedingContractBriefing(PAGE, offset);
+      if (page.length === 0) break;
+      for (const snapshot of page) {
+        if (delivered >= MAX_BRIEFINGS_PER_TICK) break;
+        const thread = this.currentFollowUp(snapshot);
+        if (!thread?.contract) continue;
+        if (thread.snoozedUntil && nowMs < thread.snoozedUntil) continue;
+        const rosterMember = this.deps.store.getRosterMemberByChatId(thread.chatId);
+        if (rosterMember && !isInsideWorkingHours(hour, rosterMember.workStartHour, rosterMember.workEndHour)) continue;
+        const text = renderContractBriefing(thread.contract, {
+          locale: settings.messageLocale,
+          timeZone: settings.timeZone,
+          updated: thread.contract.revision > 1,
+        });
+        // Re-read the mode for every briefing: the owner may switch to approval mid-pass.
+        const executionMode = effectiveExecutionMode(this.deps.store.getSettings().executionMode, thread.contract);
+        const outcome = await this.deliverToEmployee(
+          thread,
+          text,
+          { kind: 'contract_briefing', revision: thread.contract.revision },
+          executionMode,
+          nowMs,
+        );
+        if (!outcome) continue;
+        delivered += 1;
+        if (typeof outcome === 'object') {
+          this.deps.store.recordContractBriefingDraft(thread.id, thread.contract.revision, outcome.draftId, nowMs);
+        } else {
+          this.deps.store.markContractBriefed(thread.id, thread.contract.revision, nowMs);
+        }
+        this.deps.publishSse('chat_updated', { chatId: thread.chatId });
+      }
+      if (page.length < PAGE) break;
     }
   }
 
-  /** Sends a private message to the employee, or drafts it in approval mode. False when the send failed. */
+  /**
+   * Sends a private message to the employee, or drafts it in approval mode. False when the send
+   * failed; `{ draftId }` when it was drafted for the owner (nothing reached the employee yet).
+   */
   private async deliverToEmployee(
     thread: CeoFollowUpThread,
     text: string,
     step: { kind: 'nudge'; number: number } | { kind: 'check_in'; etaAt: number } | { kind: 'contract_briefing'; revision: number },
     executionMode: ExecutiveExecutionMode,
     nowMs: number,
-  ): Promise<boolean> {
+  ): Promise<boolean | { draftId: string }> {
     const label = step.kind === 'nudge' ? `متابعة تلقائية #${step.number}`
       : step.kind === 'check_in' ? 'سؤال بعد فوات الميعاد' : 'تحديث شروط المهمة';
     if (executionMode === 'approval') {
+      const draftId = `autopilot_${step.kind}_${crypto.randomUUID()}`;
       saveExecutiveDraft(this.deps, {
-        id: `autopilot_${step.kind}_${crypto.randomUUID()}`,
+        id: draftId,
         chatId: thread.chatId,
         incomingMessageId: `autopilot_${nowMs}`,
         incomingText: `[${label}]: ${thread.taskSummary}`,
@@ -540,7 +566,7 @@ export class FollowUpAutopilot {
         confidence: 0.95,
         createdAt: nowMs,
       }, step.kind === 'contract_briefing' ? 'command' : step.kind);
-      return true;
+      return step.kind === 'contract_briefing' ? { draftId } : true;
     }
     const logicalId = step.kind === 'nudge'
       ? `nudge:${thread.chatId}:${thread.taskKey}:${step.number}`
