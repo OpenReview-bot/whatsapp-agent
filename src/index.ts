@@ -10,6 +10,9 @@ import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
 import { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
 import { ProductionTeamCoordinatorHost } from './agent/team-coordinator/production-host';
+import { createProductionTeamDeliveryVerifier } from './agent/team-coordinator/live-delivery';
+import { createTeamRuntimeFactsPort } from './agent/team-coordinator/runtime-facts';
+import type { TeamDeliveryVerifier } from './agent/team-coordinator/delivery';
 import { createProductionDraftMount, resolveDraftZone } from './agent/team-coordinator/production-draft';
 import { DraftAssigneeAssignments } from './agent/team-coordinator/draft-assignee-assignments';
 import type { ProductionHostState } from './server/team-coordinator-host-routes';
@@ -2758,8 +2761,12 @@ export async function createFableWhatsAppAgent(options: {
   });
   deferredServices.verification = verification;
 
+  // #260 slice 2: set once the production host is known (it is built after this service).
+  // Until then, and on any deployment without the host, owner and Meta Cloud, team sends deny.
+  let teamDeliveryVerifier: TeamDeliveryVerifier | undefined;
   const sendIntents = new SendIntentService({
     memoryStore,
+    verifyTeamDelivery: (intent, db, at) => teamDeliveryVerifier?.(intent, db, at) === true,
     // #211: the same opt-out records conversions honour, rechecked at dispatch.
     consent: (chatId) => conversionSuppression(brandId ?? 'default', chatId),
     diagnostics,
@@ -3325,6 +3332,32 @@ export async function createFableWhatsAppAgent(options: {
     }
   }
   const host = productionHost?.state === 'configured' ? productionHost.host : undefined;
+  // #260 slice 2: live team follow-up facts. Every owner control starts closed (shadow mode,
+  // sensitive risk, no release approval, no escalation, no opt-in), so this changes nothing
+  // until the owner turns each piece on.
+  if (host?.dashboardOwner && host.coordinatorId && transportMode === 'meta-cloud' && recipientDirectory && brandId) {
+    try {
+      const authority = { workspaceId: host.dashboardOwner.workspaceId, ownerId: host.dashboardOwner.actorId,
+        coordinatorId: host.coordinatorId, brandId, transportAccountId: metaConfig.phoneNumberId };
+      const facts = createTeamRuntimeFactsPort({
+        authority, directory: recipientDirectory, database: host.database, transport: 'meta-cloud',
+        chatMode: (chatId) => memoryStore.getChat(chatId)?.agentMode,
+        lastInboundAt: (chatId, now) => {
+          const ledger = memoryStore.getInboundJobLedger();
+          const recent = memoryStore.getMessages(chatId, 100).find(message => {
+            if (message.isFromMe || message.timestamp > now) return false;
+            const source = ledger.getJob(InboundJobLedger.jobIdFor(chatId, message.id))?.provenance;
+            return source?.provider === 'meta-cloud' && source.providerMessageId === message.id &&
+              source.transportAccountId === metaConfig.phoneNumberId && source.brandId === brandId;
+          });
+          return recent?.timestamp ?? null;
+        },
+      });
+      teamDeliveryVerifier = createProductionTeamDeliveryVerifier({ authority, directory: recipientDirectory, facts, database: host.database });
+    } catch (error) {
+      logEvent('warn', 'team_delivery_facts_unavailable', { error: describeError(error) });
+    }
+  }
   // #258 slice 5: the production host mounts the draft slot, so objective
   // drafting runs through the pinned slot in production instead of staying
   // an unmounted host-supplied adapter. An unavailable slot refuses new

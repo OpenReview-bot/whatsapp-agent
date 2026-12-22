@@ -34,9 +34,8 @@ const EXPERIMENTAL_PROJECT_MODULES = [
   // production-reachable through the draft slot mount.
 ];
 
-// The production verifier seam: implemented and tested, composition-root activation waits on the
-// runtime-facts sources named in the wiring inventory.
-const WIRING_SEAM_MODULES = ['src/agent/team-coordinator/live-delivery.ts'];
+// #260 slice 2 wired live-delivery.ts into the composition root; no seam awaits activation.
+const WIRING_SEAM_MODULES: string[] = [];
 
 function listSources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
