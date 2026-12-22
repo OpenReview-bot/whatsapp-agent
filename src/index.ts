@@ -1291,6 +1291,16 @@ export async function createFableWhatsAppAgent(options: {
           burstMessageIds: burst.messages.map((message) => message.id)
         }, deliverDecision);
 
+        // #461: a Baileys legacy tap resolves inside the moderator turn;
+        // emit the same catalog outcome the Meta path emits at ingress.
+        if (transportMode === 'baileys' && fusedMsg.interactiveSelection?.status === 'no_prompt' &&
+            result.decision.interactiveSelection) {
+          emitCatalog(
+            mapInteractiveSelection(fusedMsg.chatId, fusedMsg.id, result.decision.interactiveSelection),
+            'baileys',
+          );
+        }
+
         // WA-005: the turn's durable jobs are done once the decision executed.
         // A fail-closed rejection means the turn NEVER processed: release the
         // job for a later retry instead of completing it, or the customer's
@@ -1617,6 +1627,13 @@ export async function createFableWhatsAppAgent(options: {
               error: describeError(error),
             });
           });
+        }
+        // #461: a Baileys legacy tap with no booking id never resolves to a
+        // deterministic selection; record its rejection at ingress. Booking
+        // taps emit after the moderator resolves them against live offers.
+        if (catalogSource === 'baileys' && msg.interactiveSelection &&
+            !isBookingSelectionId(msg.interactiveSelection.selectedId)) {
+          emitCatalog(mapInteractiveSelection(msg.chatId, msg.id, msg.interactiveSelection), 'baileys');
         }
       }
       // #463 slice b: Baileys inbound carries no ctwa referral, so the funnel ref

@@ -57,6 +57,9 @@ import {
   type NormalizedLabelEvent,
 } from './label-events';
 import {
+  hasBaileysLegacyTapShape, parseBaileysInteractiveTap, type InteractiveSelection
+} from '../domain/interactive-message';
+import {
   createEgressProxyAgent,
   egressProxyFetchOptions,
   egressProxyStatus,
@@ -2039,8 +2042,30 @@ export class WhatsAppSocketClient {
     let inboundContacts: ContactCardPayload[] | undefined = undefined;
     let inboundDroppedCards = 0;
     let inboundLive: LiveLocationPayload | undefined = undefined;
+    let interactiveSelection: InteractiveSelection | undefined = undefined;
+    let legacyContextInfo: proto.IContextInfo | null | undefined = undefined;
 
-    if (message.conversation) {
+    // #461: legacy button/template/list/native-flow taps carry a typed
+    // selection, not free text. The selection stays unresolved here
+    // (no_prompt): Baileys prompts ride as numbered text, so resolution
+    // against live state is the moderator's job, exactly like the
+    // numbered-text fallback. A malformed legacy shape drops honestly.
+    if (hasBaileysLegacyTapShape(message)) {
+      const parsedTap = parseBaileysInteractiveTap(message);
+      if (!parsedTap) return { dropReason: 'unsupported_message_type' };
+      text = parsedTap.tap.selectedTitle;
+      interactiveSelection = {
+        status: 'no_prompt', tapKind: parsedTap.tap.tapKind,
+        selectedId: parsedTap.tap.selectedId, selectedTitle: parsedTap.tap.selectedTitle,
+        ...(parsedTap.tap.selectedDescription ? { selectedDescription: parsedTap.tap.selectedDescription } : {}),
+        ...(parsedTap.contextMessageId ? { promptMessageId: parsedTap.contextMessageId } : {}),
+      };
+      legacyContextInfo =
+        message.buttonsResponseMessage?.contextInfo ||
+        message.templateButtonReplyMessage?.contextInfo ||
+        message.listResponseMessage?.contextInfo ||
+        message.interactiveResponseMessage?.contextInfo;
+    } else if (message.conversation) {
       text = message.conversation;
       type = 'text';
     } else if (message.extendedTextMessage?.text) {
@@ -2204,6 +2229,7 @@ export class WhatsAppSocketClient {
     }
 
     const contextInfo =
+      legacyContextInfo ||
       message.extendedTextMessage?.contextInfo ||
       message.imageMessage?.contextInfo ||
       message.videoMessage?.contextInfo ||
@@ -2267,6 +2293,13 @@ export class WhatsAppSocketClient {
             quotedText = quotedShareable.contacts[0] ? renderContactSummary(quotedShareable.contacts[0]) : '👤 بطاقة تواصل';
             quotedType = 'contact';
           }
+        } else if (qMsg.buttonsMessage) {
+          quotedText = qMsg.buttonsMessage.contentText || '🔘 أزرار';
+        } else if (qMsg.listMessage) {
+          quotedText = qMsg.listMessage.description || qMsg.listMessage.title || '📋 قائمة';
+        } else if (qMsg.templateMessage) {
+          const hydrated = qMsg.templateMessage.hydratedTemplate;
+          quotedText = hydrated?.hydratedContentText || hydrated?.hydratedTitleText || '📋 قالب';
         }
       }
 
@@ -2305,6 +2338,7 @@ export class WhatsAppSocketClient {
       ...(audioBuffer ? { mediaMimeType: message.audioMessage?.mimetype || 'audio/ogg; codecs=opus' } : {}),
       replyToId: replyToId || undefined,
       quotedMessage,
+      ...(interactiveSelection ? { interactiveSelection } : {}),
       ...(mentionsMe ? { mentionsMe } : {}),
       ...(quotesMe ? { quotesMe } : {}),
       ...(inboundLocation ? { location: inboundLocation } : {}),

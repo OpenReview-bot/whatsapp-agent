@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 244,
-      "toolListJsonBytes": 152989,
+      "toolListJsonBytes": 153080,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -408,7 +408,7 @@
         "funnelEngine"
       ],
       "count": 245,
-      "toolListJsonBytes": 153793,
+      "toolListJsonBytes": 153884,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -666,7 +666,7 @@
         "funnelEngine"
       ],
       "count": 245,
-      "toolListJsonBytes": 153793,
+      "toolListJsonBytes": 153884,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -922,7 +922,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 244,
-      "toolListJsonBytes": 152989,
+      "toolListJsonBytes": 153080,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1177,7 +1177,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 244,
-      "toolListJsonBytes": 152989,
+      "toolListJsonBytes": 153080,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -10497,7 +10497,7 @@
       },
       "schema": {
         "name": "whatsapp_send_interactive",
-        "description": "Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys sends numbered text the customer can answer by number, title, or id). Taps return as deterministic interactive_selection intents.",
+        "description": "Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys sends numbered text the customer can answer by number, title, or id, and legacy Baileys button/template/list taps resolve to the same deterministic selections). Taps return as deterministic interactive_selection intents.",
         "inputSchema": {
           "type": "object",
           "properties": {

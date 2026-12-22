@@ -14,7 +14,7 @@ import {
   isBookingSelectionId, parseBookingSelectionId,
   type BookingLanePort, type BookingOfferView, type BookingTrace, type BookableService,
 } from '../domain/booking-lane';
-import { parseInteractiveTextReply, type InteractivePayload, type InteractiveSelection } from '../domain/interactive-message';
+import { interactiveChoices, parseInteractiveTextReply, type InteractivePayload, type InteractiveSelection } from '../domain/interactive-message';
 import {
   bookingCopy, bookingLocale, buildCancelAppointmentPayload, buildConfirmHoldPayload,
   buildManageAppointmentPayload, buildServicePickerPayload, buildSlotOfferPayload,
@@ -2421,7 +2421,13 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
 
     const selection = message.interactiveSelection;
     if (selection && isBookingSelectionId(selection.selectedId)) {
-      return this.bookingTapTurn(message, selection, agentMode, dryRun, services);
+      // #461: a Baileys legacy tap arrives unresolved (no_prompt) because
+      // Baileys prompts ride as numbered text with no ledger prompt to
+      // bind; resolve it against live booking state before the tap turn.
+      const resolved = selection.status === 'no_prompt'
+        ? this.resolveLegacyBookingTap(message, selection, services)
+        : selection;
+      return this.bookingTapTurn(message, resolved, agentMode, dryRun, services);
     }
     if (!message.quotedMessage && !message.replyToId) {
       const textSelection = this.bookingTextSelection(message, inboundText);
@@ -2432,12 +2438,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     return this.bookingIntentTurn(message, inboundText, intent, services, agentMode, dryRun);
   }
 
-  /**
-   * #461: the Baileys numbered-text fallback. A bare number, an exact slot
-   * title or a selection id resolves against the chat's live offer only —
-   * with no live offer the same text stays ordinary conversation.
-   */
-  private bookingTextSelection(message: ChatMessage, inboundText: string): InteractiveSelection | undefined {
+  /** #461: the payload a chat's live offer currently presents, if any. */
+  private liveOfferPayload(message: ChatMessage): InteractivePayload | undefined {
     const port = this.bookingLane;
     if (!port) return undefined;
     let live: BookingOfferView | undefined;
@@ -2448,17 +2450,75 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     }
     if (!live) return undefined;
     const locale = bookingLocale(this.persona.language);
-    const payload = live.state === 'held'
+    return live.state === 'held'
       ? buildConfirmHoldPayload({
           offerId: live.id, startMs: live.claimedStartMs ?? live.slots[0]?.startMs ?? 0,
           timeZone: live.timeZone, locale, holdMinutes: 15,
         })
       : buildSlotOfferPayload({ offerId: live.id, slots: live.slots, timeZone: live.timeZone, locale });
+  }
+
+  /**
+   * #461: the Baileys numbered-text fallback. A bare number, an exact slot
+   * title or a selection id resolves against the chat's live offer only —
+   * with no live offer the same text stays ordinary conversation.
+   */
+  private bookingTextSelection(message: ChatMessage, inboundText: string): InteractiveSelection | undefined {
+    const payload = this.liveOfferPayload(message);
+    if (!payload) return undefined;
     const choice = parseInteractiveTextReply(inboundText, payload);
     if (!choice) return undefined;
     return {
       status: 'matched', tapKind: 'text_fallback', selectedId: choice.id, selectedTitle: choice.title,
     };
+  }
+
+  /**
+   * #461: a Baileys legacy tap (buttons/template/list/native-flow) resolves
+   * against the booking payloads live right now — the live offer, the
+   * service picker, and the next appointment's manage/cancel prompts. An
+   * exact id on a live payload matches with the canonical title; anything
+   * else is stale and re-offers, so an unknown or lapsed id books nothing.
+   * Tap-kind parity mirrors the Meta resolver: list payloads take list
+   * taps, button payloads take button or template taps.
+   */
+  private resolveLegacyBookingTap(
+    message: ChatMessage, selection: InteractiveSelection, services: BookableService[]
+  ): InteractiveSelection {
+    const port = this.bookingLane;
+    if (!port) return selection;
+    const locale = bookingLocale(this.persona.language);
+    const payloads: InteractivePayload[] = [];
+    const livePayload = this.liveOfferPayload(message);
+    if (livePayload) payloads.push(livePayload);
+    payloads.push(buildServicePickerPayload({ services, locale }));
+    try {
+      const next = port.nextAppointment(message.chatId);
+      if (next) {
+        payloads.push(buildManageAppointmentPayload({
+          appointmentId: next.appointmentId, startMs: next.startMs, timeZone: next.timeZone, locale,
+        }));
+        payloads.push(buildCancelAppointmentPayload({
+          appointmentId: next.appointmentId, startMs: next.startMs, timeZone: next.timeZone, locale,
+        }));
+      }
+    } catch {
+      // A failing appointment read leaves manage/cancel taps stale, never matched.
+    }
+    for (const payload of payloads) {
+      const choice = interactiveChoices(payload).find((entry) => entry.id === selection.selectedId);
+      if (!choice) continue;
+      const kindMatches = payload.kind === 'list'
+        ? selection.tapKind === 'list_reply'
+        : selection.tapKind === 'button_reply' || selection.tapKind === 'template_button';
+      if (!kindMatches) return { ...selection, status: 'stale_prompt' };
+      return {
+        status: 'matched', tapKind: selection.tapKind, selectedId: choice.id, selectedTitle: choice.title,
+        ...(choice.description ? { selectedDescription: choice.description } : {}),
+        ...(selection.promptMessageId ? { promptMessageId: selection.promptMessageId } : {}),
+      };
+    }
+    return { ...selection, status: 'stale_prompt' };
   }
 
   /** #461: a booking-intent turn — offer, manage, cancel or reschedule. */
@@ -2522,11 +2582,22 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
   }
 
   /**
-   * #461: a booking tap (native, template or numbered text). The selection
-   * id resolves against the agenda's offer store before anything is held;
-   * stale taps re-offer fresh verified slots, forged ids book nothing.
+   * #461: a booking tap (native, template, legacy Baileys or numbered
+   * text). The selection id resolves against the agenda's offer store
+   * before anything is held; stale taps re-offer fresh verified slots,
+   * forged ids book nothing. The resolved selection rides the decision so
+   * ingress can emit the same catalog outcome the Meta path emits.
    */
   private async bookingTapTurn(
+    message: ChatMessage, selection: InteractiveSelection,
+    agentMode: AgentMode, dryRun: boolean, services: BookableService[]
+  ): Promise<{ decision: AgentDecision; draftCreated?: AgentDraft; shouldSendImmediately: boolean }> {
+    const result = await this.bookingTapTurnInner(message, selection, agentMode, dryRun, services);
+    result.decision.interactiveSelection = selection;
+    return result;
+  }
+
+  private async bookingTapTurnInner(
     message: ChatMessage, selection: InteractiveSelection,
     agentMode: AgentMode, dryRun: boolean, services: BookableService[]
   ): Promise<{ decision: AgentDecision; draftCreated?: AgentDraft; shouldSendImmediately: boolean }> {
