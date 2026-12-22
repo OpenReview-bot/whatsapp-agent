@@ -107,6 +107,7 @@ import { registerTeamCoordinatorHostRoutes, type ProductionHostState } from './t
 import { registerTeamCoordinatorGrantRoutes, type TeamCoordinatorGrantRoutes } from './team-coordinator-grant-routes';
 import { registerProjectEnrollmentRequests, type ProjectEnrollmentConfig } from './team-coordinator-enrollment-requests';
 import { registerTeamCoordinatorRuntimeControlsRoutes, type TeamRuntimeControlsRoutes } from './team-coordinator-runtime-controls-routes';
+import { registerExecutiveTeamLinkRoutes, type ExecutiveTeamLinkRoutes } from './team-coordinator-executive-team-link-routes';
 import { registerProjectLibraryRoutes, type ProjectLibraryConfig } from './team-coordinator-library-routes';
 import { registerTeamCoordinatorDraftProposeRoutes, type TeamCoordinatorDraftProposeRoutes } from './team-coordinator-draft-propose-routes';
 import { registerTeamCoordinatorDraftAssignmentRoutes, type TeamCoordinatorDraftAssignmentRoutes } from './team-coordinator-draft-assignment-routes';
@@ -309,6 +310,8 @@ export interface ApiDependencies {
   teamCoordinatorEnrollment?: Pick<ProjectEnrollmentConfig,'canManageProject'>;
   /** #260 slice 3: owner writes to the team follow-up runtime controls and recipient opt-ins. */
   teamCoordinatorRuntimeControls?: Pick<TeamRuntimeControlsRoutes,'canManageProject'|'now'>;
+  /** #260 slice 3: owner links from executive follow-ups to Team Coordinator tasks. */
+  teamCoordinatorExecutiveLink?: Pick<ExecutiveTeamLinkRoutes,'canManageProject'|'now'>;
   teamCoordinatorGrants?: Omit<TeamCoordinatorGrantRoutes,'database'|'dashboardOwner'>;
   /** Opt-in decision persistence; authority and resolver are explicit, identity/database are shared with the digest. */
   teamCoordinatorApproval?: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'>;
@@ -755,6 +758,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
     ? c => isVerifiedDashboardOwner.browserSessionEpoch(c) !== undefined
     : isVerifiedDashboardOwner,
     sharedCoordinatorScope && deps.teamCoordinatorRuntimeControls ? { ...sharedCoordinatorScope, ...deps.teamCoordinatorRuntimeControls } : undefined,
+    getEffectiveRequestOrigin);
+  registerExecutiveTeamLinkRoutes(app, deps.teamCoordinatorProductionHost
+    ? c => isVerifiedDashboardOwner.browserSessionEpoch(c) !== undefined
+    : isVerifiedDashboardOwner,
+    sharedCoordinatorScope && deps.teamCoordinatorExecutiveLink && deps.ceoSettings
+      ? { ...sharedCoordinatorScope, ...deps.teamCoordinatorExecutiveLink, store: deps.ceoSettings } : undefined,
     getEffectiveRequestOrigin);
   registerTeamCoordinatorGrantRoutes(app,isVerifiedDashboardOwner,()=>{
     if(!sharedCoordinatorScope)return undefined;

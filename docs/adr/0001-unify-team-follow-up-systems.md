@@ -131,6 +131,13 @@ project mode) would be a maintainer design decision, not an implementation detai
    First step landed: owner routes for the slice-2 runtime controls and recipient opt-ins
    (`/api/team-coordinator/v1/projects/:projectId/runtime-controls`), so the fence's facts
    can be turned on per project without editing the database.
+   Second step: an executive follow-up can be linked to the Team Coordinator task it serves
+   (`PUT /api/team-coordinator/v1/executive/followups/:id/team-task`), checked against the
+   task's assignee enrollment. **Store convergence decision:** the stores stay separate.
+   Executive state stays in `executive-ceo.sqlite`, project state stays in the main
+   database's `tc_*` tables, and the executive follow-up records the project, objective and
+   task ids only. Nothing is copied or migrated, so there is one owner for each fact and no
+   sync to keep correct; slice 4 can revisit this if the UI consolidation needs joins.
 4. **Slice 4:** UI consolidation to one panel; retire project-mode outbound code and the
    experimental modules the keep/drop review rejects; end-to-end scenario test (CEO command →
    three employees contacted → replies reconciled → conflict surfaced → digest sent).

@@ -234,6 +234,14 @@ export type CompletionSettlement =
   | { kind: 'stale'; thread: CeoFollowUpThread; claimedRevision: number | null; currentRevision: number | null }
   | { kind: 'unmatched' };
 
+/** #260 slice 3: ids of a Team Coordinator task in the main database, set by the owner. */
+export interface ExecutiveTeamTaskLink {
+  projectId: string;
+  objectiveId: string;
+  taskId: string;
+  linkedAt: number;
+}
+
 export interface CeoFollowUpThread {
   id: string;
   chatId: string;
@@ -272,6 +280,8 @@ export interface CeoFollowUpThread {
   contractBriefedRevision?: number | null;
   /** #307: the CEO priority this task serves; null when the task is untagged. */
   priorityId?: string | null;
+  /** #260 slice 3: the Team Coordinator project task this follow-up serves; null when unlinked. */
+  teamTask?: ExecutiveTeamTaskLink | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -624,6 +634,14 @@ export class CeoExecutiveSettingsStore {
       // employee was last briefed on so an edit owes exactly one update briefing (AC4).
       // Numbered 18 because #305's completion_claims audit took 17 on main.
       { version: 18, name: 'contract_audit_and_briefing', up: (db) => this.addContractAuditAndBriefing(db) },
+      // #260 slice 3: a follow-up task can point at the Team Coordinator project task it serves.
+      // The ids reference the main database's tc_* rows; nothing is copied between stores.
+      { version: 19, name: 'team_task_link', up: (db) => {
+        addColumnIfMissing(db, 'ceo_followup_threads', 'tc_project_id', 'tc_project_id TEXT');
+        addColumnIfMissing(db, 'ceo_followup_threads', 'tc_objective_id', 'tc_objective_id TEXT');
+        addColumnIfMissing(db, 'ceo_followup_threads', 'tc_task_id', 'tc_task_id TEXT');
+        addColumnIfMissing(db, 'ceo_followup_threads', 'tc_linked_at', 'tc_linked_at INTEGER');
+      } },
     ]);
     this.preferences = new ExecutivePreferenceStore(this.db);
     this.reminders = new CeoReminderStore(this.db);
@@ -2170,6 +2188,10 @@ export class CeoExecutiveSettingsStore {
       contract: readContract(row),
       contractBriefedRevision: typeof row.contract_briefed_revision === 'number' ? row.contract_briefed_revision : null,
       priorityId: typeof row.priority_id === 'string' ? row.priority_id : null,
+      teamTask: typeof row.tc_project_id === 'string' && typeof row.tc_objective_id === 'string'
+        && typeof row.tc_task_id === 'string' && typeof row.tc_linked_at === 'number'
+        ? { projectId: row.tc_project_id, objectiveId: row.tc_objective_id, taskId: row.tc_task_id, linkedAt: row.tc_linked_at }
+        : null,
       completionClaimRevision: typeof row.completion_claim_revision === 'number' ? row.completion_claim_revision : null,
       createdAt: typeof row.created_at === 'number' ? row.created_at : 0,
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
@@ -2256,6 +2278,34 @@ export class CeoExecutiveSettingsStore {
     if (priorityId !== null && !this.priorities.get(priorityId)) throw new Error('unknown_priority');
     this.db.query('UPDATE ceo_followup_threads SET priority_id = ? WHERE id = ?').run(priorityId, existing.id);
     return this.getFollowUpThread(existing.id);
+  }
+
+  /**
+   * #260 slice 3: point a follow-up task at a Team Coordinator task, or clear the link with null.
+   * The caller checks the ids against the main database first; the store only records them.
+   * A completed task keeps its link as history but cannot gain a new one.
+   */
+  setTeamTaskLink(threadId: string, link: Omit<ExecutiveTeamTaskLink, 'linkedAt'> | null, now: number): CeoFollowUpThread | undefined {
+    const existing = this.getFollowUpThread(threadId);
+    if (!existing || existing.id !== threadId) return undefined;
+    if (link === null) {
+      this.db.query(`UPDATE ceo_followup_threads SET tc_project_id = NULL, tc_objective_id = NULL, tc_task_id = NULL,
+        tc_linked_at = NULL WHERE id = ?`).run(existing.id);
+      return this.getFollowUpThread(existing.id);
+    }
+    if (existing.status !== 'active') throw new Error('follow_up_not_active');
+    if (![link.projectId, link.objectiveId, link.taskId].every(value => typeof value === 'string' && value.trim().length > 0)) {
+      throw new TypeError('invalid_team_task_link');
+    }
+    this.db.query(`UPDATE ceo_followup_threads SET tc_project_id = ?, tc_objective_id = ?, tc_task_id = ?, tc_linked_at = ?
+      WHERE id = ?`).run(link.projectId, link.objectiveId, link.taskId, now, existing.id);
+    return this.getFollowUpThread(existing.id);
+  }
+
+  /** #260 slice 3: the active follow-up already linked to a Team Coordinator task, if any. */
+  findActiveByTeamTask(taskId: string): CeoFollowUpThread | undefined {
+    const row = this.db.query(`SELECT * FROM ceo_followup_threads WHERE tc_task_id = ? AND status = 'active' LIMIT 1`).get(taskId);
+    return this.mapFollowUpRow(row);
   }
 
   getFollowUpThread(idOrChatId: string): CeoFollowUpThread | undefined {
