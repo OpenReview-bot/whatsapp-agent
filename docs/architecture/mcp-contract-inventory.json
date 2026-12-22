@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 250,
-      "toolListJsonBytes": 156386,
+      "count": 251,
+      "toolListJsonBytes": 156866,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -157,6 +157,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
+        "whatsapp_list_published_integration_tools",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -268,8 +269,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 117,
-      "toolListJsonBytes": 60998,
+      "count": 118,
+      "toolListJsonBytes": 61478,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -358,6 +359,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
+        "whatsapp_list_published_integration_tools",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -417,8 +419,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 251,
-      "toolListJsonBytes": 157190,
+      "count": 252,
+      "toolListJsonBytes": 157670,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -568,6 +570,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
+        "whatsapp_list_published_integration_tools",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -681,8 +684,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 251,
-      "toolListJsonBytes": 157190,
+      "count": 252,
+      "toolListJsonBytes": 157670,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -832,6 +835,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
+        "whatsapp_list_published_integration_tools",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -943,8 +947,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 250,
-      "toolListJsonBytes": 156386,
+      "count": 251,
+      "toolListJsonBytes": 156866,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1093,6 +1097,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
+        "whatsapp_list_published_integration_tools",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -1204,8 +1209,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 250,
-      "toolListJsonBytes": 156386,
+      "count": 251,
+      "toolListJsonBytes": 156866,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1354,6 +1359,7 @@
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
+        "whatsapp_list_published_integration_tools",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -5250,7 +5256,7 @@
       },
       "schema": {
         "name": "whatsapp_get_integration_draft",
-        "description": "Read one imported integration manifest draft by id: the parsed manifest, its digests, the static risk review, and the latest sandbox verification of that exact manifest (null when none ran). Read-only.",
+        "description": "Read one imported integration manifest draft by id: the parsed manifest, its digests, the static risk review, the latest sandbox verification of that exact manifest (null when none ran), and its approval state: approved, active, inactive or revoked (null when not approved). Read-only.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -8131,6 +8137,38 @@
       "effectHint": "read-filter-admitted",
       "resultContract": "undeclared-tool-specific-output",
       "category": "agenda"
+    },
+    {
+      "name": "whatsapp_list_published_integration_tools",
+      "source": {
+        "path": "src/mcp/tools/integrations.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_list_published_integration_tools",
+        "description": "List the integration tools that may run now: each tool of every active, unrevoked integration revision, with its effect and the manifest digest it was approved under. Read-only; approving, activating and revoking stay owner dashboard actions.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
     },
     {
       "name": "whatsapp_list_quick_replies",
@@ -13729,6 +13767,7 @@
       "whatsapp_list_meta_templates",
       "whatsapp_list_public_booking_pages",
       "whatsapp_list_public_waitlist",
+      "whatsapp_list_published_integration_tools",
       "whatsapp_list_quick_replies",
       "whatsapp_list_reminder_deliveries",
       "whatsapp_list_reminder_optouts",

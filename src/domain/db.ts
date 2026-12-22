@@ -20,6 +20,7 @@ import { FoldRepository } from './fold-repository';
 import { EntityGraphStore } from './entity-graph';
 import { PredictiveScoreStore } from '../sales/predictive-scorer';
 import { IntegrationDraftStore } from '../integrations/manifest-drafts';
+import { IntegrationLifecycleStore } from '../integrations/integration-lifecycle';
 import { EnterpriseMemoryStore } from './enterprise-memory';
 import { AspectMemoryStore } from './aspect-memory';
 import { ExperienceEvolutionLedger } from './experience-ledger';
@@ -897,6 +898,7 @@ export class SqliteStore {
   private entityGraph: EntityGraphStore;
   private predictiveScores: PredictiveScoreStore;
   private integrationDrafts: IntegrationDraftStore;
+  private integrationLifecycle: IntegrationLifecycleStore;
   private mclBus: MetadataChangeLogBus;
   private aspectMemory: AspectMemoryStore;
   private experienceLedger: ExperienceEvolutionLedger;
@@ -944,6 +946,7 @@ export class SqliteStore {
       this.entityGraph = new EntityGraphStore(this.db);
       this.predictiveScores = new PredictiveScoreStore(this.db);
       this.integrationDrafts = new IntegrationDraftStore(this.db);
+      this.integrationLifecycle = new IntegrationLifecycleStore(this.db, this.integrationDrafts);
       this.mclBus = new MetadataChangeLogBus();
       this.aspectMemory = new AspectMemoryStore(this.db, { mclBus: this.mclBus });
       this.experienceLedger = new ExperienceEvolutionLedger(this.db);
@@ -4126,6 +4129,11 @@ export class SqliteStore {
   /** #221 slice 2: imported integration manifest drafts. */
   getIntegrationDraftStore(): IntegrationDraftStore {
     return this.integrationDrafts;
+  }
+
+  /** #223: approval, activation, revocation and rollback of exact integration revisions. */
+  getIntegrationLifecycleStore(): IntegrationLifecycleStore {
+    return this.integrationLifecycle;
   }
 
   getMclBus(): MetadataChangeLogBus {

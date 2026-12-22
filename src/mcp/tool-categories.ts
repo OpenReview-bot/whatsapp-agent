@@ -86,7 +86,7 @@ export const MCP_TOOL_CATEGORIES: Readonly<Record<McpToolCategory, readonly stri
     'whatsapp_chatwoot_status', 'whatsapp_connect_google_sheets', 'whatsapp_create_webhook',
     'whatsapp_delete_webhook', 'whatsapp_funnel_scatter_gather', 'whatsapp_get_integration_draft',
     'whatsapp_get_webhook_deliveries', 'whatsapp_label_sync_status', 'whatsapp_list_external_mcp',
-    'whatsapp_list_funnel_methods', 'whatsapp_list_integration_drafts',
+    'whatsapp_list_funnel_methods', 'whatsapp_list_integration_drafts', 'whatsapp_list_published_integration_tools',
     'whatsapp_list_webhook_alerts', 'whatsapp_list_webhooks', 'whatsapp_reconcile_labels',
     'whatsapp_redrive_webhook_delivery', 'whatsapp_reset_funnel_circuit_breaker', 'whatsapp_resume_webhook',
     'whatsapp_test_webhook', 'whatsapp_update_webhook_events',

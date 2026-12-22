@@ -7,6 +7,7 @@ import type { DraftDecisionRecord } from './draft-outcomes';
 import { resolveDataDir } from './data-dir';
 import type { EntityGraphStore, Bounded1HopContext, Bounded1HopOptions, PreResolvedContext } from './entity-graph';
 import type { IntegrationDraftStore } from '../integrations/manifest-drafts';
+import type { IntegrationLifecycleStore } from '../integrations/integration-lifecycle';
 import { computePredictiveScore, type PredictiveChatScore, type PredictiveScoreStore } from '../sales/predictive-scorer';
 import type {
   AUDNDecision,
@@ -470,6 +471,11 @@ export class MemoryStore {
   /** #221 slice 2: imported integration manifest drafts. */
   getIntegrationDraftStore(): IntegrationDraftStore {
     return this.sqlite.getIntegrationDraftStore();
+  }
+
+  /** #223: approval, activation, revocation and rollback of exact integration revisions. */
+  getIntegrationLifecycleStore(): IntegrationLifecycleStore {
+    return this.sqlite.getIntegrationLifecycleStore();
   }
 
   recomputePredictiveScores(options: { brandId?: string; queueDrafts?: boolean; now?: number } = {}): PredictiveChatScore[] {

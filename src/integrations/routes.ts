@@ -10,11 +10,14 @@ import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-b
 import { importIntegrationSpec, MAX_INTEGRATION_SPEC_BYTES } from './manifest';
 import type { IntegrationDraftStore } from './manifest-drafts';
 import type { SandboxVerifier } from './sandbox-verify';
+import type { IntegrationLifecycleStore, LifecycleRefusal, LifecycleResult } from './integration-lifecycle';
 
 export interface IntegrationDraftRoutesDeps {
   drafts: () => IntegrationDraftStore;
   /** #222: sandbox verification; absent means verification is unavailable here. */
   verifier?: SandboxVerifier;
+  /** #223: approval, activation, revocation and rollback. */
+  lifecycle?: () => IntegrationLifecycleStore;
   now?: () => number;
 }
 
@@ -83,7 +86,9 @@ export function registerIntegrationDraftRoutes(app: Hono, deps: IntegrationDraft
     try {
       const drafts = deps.drafts();
       const draft = drafts.get(id);
-      return draft ? c.json({ draft, latestVerification: drafts.latestVerification(id) ?? null }) : c.json({ error: 'DRAFT_NOT_FOUND' }, 404);
+      return draft
+        ? c.json({ draft, latestVerification: drafts.latestVerification(id) ?? null, revision: deps.lifecycle?.().revision(id) ?? null })
+        : c.json({ error: 'DRAFT_NOT_FOUND' }, 404);
     } catch {
       return c.json({ error: 'INTEGRATION_DRAFTS_UNAVAILABLE' }, 503);
     }
@@ -118,6 +123,91 @@ export function registerIntegrationDraftRoutes(app: Hono, deps: IntegrationDraft
       return c.json({ error: 'VERIFICATION_FAILED_TO_RUN' }, 503);
     } finally {
       running.delete(id);
+    }
+  });
+
+  registerLifecycleRoutes(app, deps, denied);
+}
+
+const REFUSAL_STATUS: Record<LifecycleRefusal, 400 | 404 | 409> = {
+  invalid_input: 400, draft_not_found: 404, draft_superseded: 409, already_approved: 409, not_approved: 409,
+  digest_changed: 409, risk_changed: 409, risk_blocking: 409, verification_missing: 409, verification_failed: 409,
+  revoked: 409, already_active: 409, not_active: 409, no_rollback_target: 409,
+};
+
+/**
+ * #223: owner acts on exact revisions. Each refusal is returned by name, so the dashboard can say
+ * what is missing (approval, a passed verification, a non-blocking review).
+ */
+function registerLifecycleRoutes(app: Hono, deps: IntegrationDraftRoutesDeps, denied: (c: Context) => Response | undefined): void {
+  const answer = <T>(c: Context, run: (store: IntegrationLifecycleStore) => LifecycleResult<T>, key: string) => {
+    if (!deps.lifecycle) return c.json({ error: 'INTEGRATION_LIFECYCLE_UNAVAILABLE' }, 503);
+    try {
+      const result = run(deps.lifecycle());
+      return result.ok ? c.json({ [key]: result.value }) : c.json({ error: result.refusal.toUpperCase() }, REFUSAL_STATUS[result.refusal]);
+    } catch {
+      return c.json({ error: 'INTEGRATION_LIFECYCLE_UNAVAILABLE' }, 503);
+    }
+  };
+  const now = () => deps.now?.() ?? Date.now();
+
+  for (const act of ['approve', 'activate'] as const) {
+    app.post(`${BASE}/:id/${act}`, (c) => {
+      const refused = denied(c);
+      if (refused) return refused;
+      const id = c.req.param('id');
+      if (!DRAFT_ID.test(id)) return c.json({ error: 'INVALID_REQUEST' }, 400);
+      return answer(c, store => (act === 'approve' ? store.approve(id, 'owner', now()) : store.activate(id, 'owner', now())), 'revision');
+    });
+  }
+
+  app.post(`${BASE}/:id/revoke`, async (c) => {
+    const refused = denied(c);
+    if (refused) return refused;
+    const id = c.req.param('id');
+    if (!DRAFT_ID.test(id)) return c.json({ error: 'INVALID_REQUEST' }, 400);
+    let reason: unknown;
+    try {
+      const text = await readRequestBodyTextWithCap(c.req.raw, 2048);
+      const body: unknown = JSON.parse(text);
+      reason = typeof body === 'object' && body !== null && 'reason' in body ? body.reason : undefined;
+    } catch {
+      return c.json({ error: 'INVALID_REQUEST' }, 400);
+    }
+    if (typeof reason !== 'string') return c.json({ error: 'REASON_REQUIRED' }, 400);
+    return answer(c, store => store.revoke(id, 'owner', reason, now()), 'revision');
+  });
+
+  app.post('/api/integrations/:integrationId/rollback', (c) => {
+    const refused = denied(c);
+    if (refused) return refused;
+    const integrationId = c.req.param('integrationId');
+    if (!INTEGRATION_ID.test(integrationId)) return c.json({ error: 'INVALID_REQUEST' }, 400);
+    return answer(c, store => store.rollback(integrationId, 'owner', now()), 'revision');
+  });
+
+  app.get('/api/integrations/:integrationId/lifecycle', (c) => {
+    const refused = denied(c);
+    if (refused) return refused;
+    const integrationId = c.req.param('integrationId');
+    if (!INTEGRATION_ID.test(integrationId)) return c.json({ error: 'INVALID_REQUEST' }, 400);
+    if (!deps.lifecycle) return c.json({ error: 'INTEGRATION_LIFECYCLE_UNAVAILABLE' }, 503);
+    try {
+      const store = deps.lifecycle();
+      return c.json({ integrationId, active: store.activeRevision(integrationId) ?? null, audit: store.auditTrail(integrationId) });
+    } catch {
+      return c.json({ error: 'INTEGRATION_LIFECYCLE_UNAVAILABLE' }, 503);
+    }
+  });
+
+  app.get('/api/integrations/published-tools', (c) => {
+    const refused = denied(c);
+    if (refused) return refused;
+    if (!deps.lifecycle) return c.json({ error: 'INTEGRATION_LIFECYCLE_UNAVAILABLE' }, 503);
+    try {
+      return c.json({ tools: deps.lifecycle().publishedTools() });
+    } catch {
+      return c.json({ error: 'INTEGRATION_LIFECYCLE_UNAVAILABLE' }, 503);
     }
   });
 }
