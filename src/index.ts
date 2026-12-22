@@ -10,6 +10,7 @@ import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
 import { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
 import { ProductionTeamCoordinatorHost } from './agent/team-coordinator/production-host';
+import { assertAttachAllowed } from './runtime-mode';
 import { createProductionTeamDeliveryVerifier } from './agent/team-coordinator/live-delivery';
 import { createTeamRuntimeFactsPort } from './agent/team-coordinator/runtime-facts';
 import type { TeamDeliveryVerifier } from './agent/team-coordinator/delivery';
@@ -4163,6 +4164,8 @@ if (import.meta.main) {
   assertSafeDashboardBind(host, process.env.AGENT_DASHBOARD_TOKEN ?? '');
   assertTrustedProxyRequiresToken(process.env);
   const attachConfig = readRuntimeAttachConfig(process.env);
+  // #202: the attach gateway is an owner-mode surface; legacy mode keeps it off.
+  assertAttachAllowed(process.env, attachConfig !== undefined);
   defaultLifecycle.attachSignalHandlers();
   if (process.env.EVENT_LOOP_MONITOR_ENABLED !== 'false') {
     defaultLifecycle.registerEventLoopStallMonitor();

@@ -16,6 +16,7 @@ import {
 } from './transport/egress-proxy';
 
 import type { OwnerProbe } from './observability/owner-probe';
+import { resolveRuntimeMode } from './runtime-mode';
 
 export type CheckLevel = 'pass' | 'warn' | 'fail';
 export interface DoctorCheck {
@@ -223,6 +224,15 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
   add(bunAtLeast(probes.bunVersion)
     ? { id: 'bun', section: 'preflight', level: 'pass', label: `Bun ${probes.bunVersion}` }
     : { id: 'bun', section: 'preflight', level: 'fail', label: `Bun ${probes.bunVersion} is older than ${MIN_BUN.join('.')}` });
+
+  // #202: which process may own the WhatsApp session.
+  try {
+    add(resolveRuntimeMode(probes.env) === 'legacy'
+      ? { id: 'runtime-mode', section: 'preflight', level: 'pass', label: 'Runtime mode: legacy (a standalone MCP runner may own the WhatsApp session; the attach gateway stays off)' }
+      : { id: 'runtime-mode', section: 'preflight', level: 'pass', label: 'Runtime mode: owner (only the running agent opens the WhatsApp session)' });
+  } catch (err) {
+    add({ id: 'runtime-mode', section: 'preflight', level: 'fail', label: 'Unsupported WA_RUNTIME_MODE', detail: err instanceof Error ? err.message : String(err) });
+  }
 
   try {
     const chats = probes.openStorage();
