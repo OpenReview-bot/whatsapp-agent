@@ -1,4 +1,5 @@
 import { authorizeExecution, mcpPrincipal } from '../security/execution-authorization';
+import { budgetStateFromLedger } from '../ai/budget-policy-store';
 import { normalizePhoneToChatId } from '../crm/phone';
 import { attachClaimGateTraces } from '../domain/rule-trace-pairing';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -25,7 +26,6 @@ import { buildTemporalEnvelope, clockTruth } from '../ai/temporal-guard';
 import { isRecord, isStringRecord } from './records';
 import { auditKeyTransparency } from '../security/key-transparency';
 import { getReplyWindowStatus } from '../crm/compliance-guard';
-import { AiUsageLedger } from '../ai/usage-ledger';
 import { extendedMcpToolMap, extendedMcpTools } from './tools';
 import { jsonContent, type McpToolContext, type McpToolTransport } from './tool-registry';
 import { recordDraftDecision } from '../agent/team-coordinator/executive/owner-preferences';
@@ -119,7 +119,7 @@ const READ_ONLY_TOOLS = new Set([
   'whatsapp_get_context_status', 'whatsapp_get_current_time', 'whatsapp_check_temporal_freshness',
   'whatsapp_get_crm_overview', 'whatsapp_get_conversation_metrics', 'whatsapp_get_conversation_lifecycle',
   'whatsapp_list_quick_replies', 'whatsapp_list_tags', 'whatsapp_list_automations', 'whatsapp_audit_key_transparency',
-  'whatsapp_check_reply_window', 'whatsapp_get_usage_summary', 'whatsapp_query_sql_readonly', 'whatsapp_get_poll_results',
+  'whatsapp_check_reply_window', 'whatsapp_get_usage_summary', 'whatsapp_get_budget_state', 'whatsapp_query_sql_readonly', 'whatsapp_get_poll_results',
   'whatsapp_list_shareable_sources'
 ]);
 
@@ -1204,6 +1204,11 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
           }
         },
         {
+          name: 'whatsapp_get_budget_state',
+          description: 'Where each AI budget stands now (#215): every active workspace, account and agent policy with its window, spend inside that window read from the durable usage ledger, reservations in flight, what remains, its status (ok, warning, exhausted, over_limit_warn_only), when it resets, and its open incidents. Read-only.',
+          inputSchema: { type: 'object', properties: {} }
+        },
+        {
           name: 'whatsapp_query_sql_readonly',
           description: 'Execute a guardrailed, single-statement read-only SELECT query against allowlisted SQLite tables. Exfiltration-capable: after untrusted reads in this session the call requires owner dashboard approval (#581).',
           inputSchema: {
@@ -2274,9 +2279,17 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         return { content: [{ type: 'text', text: JSON.stringify({ chatId, lastInboundAtMs, window }, null, 2) }] };
       }
 
+      case 'whatsapp_get_budget_state': {
+        const ledger = deps.usageLedger ?? deps.memoryStore.getUsageLedger();
+        const workspaceId = deps.budgetWorkspaceId ?? 'default';
+        const state = budgetStateFromLedger(deps.memoryStore.getBudgetPolicyStore(), ledger, workspaceId);
+        return { content: [{ type: 'text', text: JSON.stringify({ workspaceId, durable: ledger.isDurable(), state }, null, 2) }] };
+      }
+
       case 'whatsapp_get_usage_summary': {
         const accountId = optionalString(args?.accountId, 'accountId');
-        const ledger = deps.usageLedger ?? new AiUsageLedger();
+        // #215: the durable ledger in the store when no live one is passed, so a standalone runner reads real usage.
+        const ledger = deps.usageLedger ?? deps.memoryStore.getUsageLedger();
         const summary = ledger.summary(accountId);
         return { content: [{ type: 'text', text: JSON.stringify({ summary }, null, 2) }] };
       }

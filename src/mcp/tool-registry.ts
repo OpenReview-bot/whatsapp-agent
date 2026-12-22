@@ -54,6 +54,8 @@ export interface McpToolContext {
   funnelEngine?: Pick<FableFunnelEngine, 'dispatch'> & Partial<Pick<FableFunnelEngine, 'registry' | 'getCircuitBreakerStats' | 'resetCircuitBreaker'>>;
   mcpClientManager?: McpClientManager;
   usageLedger?: AiUsageLedger;
+  /** #215: the workspace AI budgets apply to; the same id moderator admission uses. */
+  budgetWorkspaceId?: string;
   trafficRadar?: AiTrafficRadar;
   dualMemoryManager?: DualMemoryManager;
   reflectionWorker?: ReflectionWorker;

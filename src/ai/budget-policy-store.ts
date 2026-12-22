@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { runMigrations } from '../persistence/sqlite/migrations';
 import { isRecord } from '../domain/sqlite-values';
-import type { UnpricedUsagePolicy } from './usage-ledger';
+import type { AiUsageLedger, UnpricedUsagePolicy } from './usage-ledger';
 
 export type BudgetScopeType = 'workspace' | 'account' | 'channel' | 'agent';
 
@@ -66,6 +66,27 @@ export function budgetWindowStart(windowKind: BudgetWindowKind, now: number): nu
   return windowKind === 'daily'
     ? Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate())
     : Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1);
+}
+
+/** When the window containing `now` ends and spend counting starts over. */
+export function nextWindowStart(windowKind: BudgetWindowKind, now: number): number {
+  const at = new Date(now);
+  return windowKind === 'daily'
+    ? Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate() + 1)
+    : Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1);
+}
+
+export interface BudgetPolicyState {
+  policy: BudgetPolicy;
+  windowStart: number;
+  resetsAt: number;
+  spentMicroUsd: number;
+  reservedMicroUsd: number;
+  /** Null when the policy has no limit (0). */
+  remainingMicroUsd: number | null;
+  /** `exhausted` blocks new calls; `over_limit_warn_only` is over the limit with hard stop off. */
+  status: 'ok' | 'warning' | 'exhausted' | 'over_limit_warn_only';
+  openIncidents: BudgetIncident[];
 }
 
 const isScopeType = (value: unknown): value is BudgetScopeType => value === 'workspace' || value === 'account' || value === 'channel' || value === 'agent';
@@ -373,6 +394,35 @@ export class BudgetPolicyStore {
     return { allowed: true, ...(warnIncident ? { incident: warnIncident } : {}), reservationIds };
   }
 
+  /**
+   * #215 slice 3: where each active policy stands right now, read from the ledger. Spend comes from
+   * `spendSince` for the policy's own window, so the view matches the ledger by construction.
+   */
+  state(
+    workspaceId: string,
+    spendSince: (windowStart: number, scope: { scopeType: BudgetScopeType; scopeId: string }) => number,
+    now = Date.now(),
+  ): BudgetPolicyState[] {
+    const open = this.listIncidents(workspaceId, 'open');
+    return this.listPolicies(workspaceId).filter((policy) => policy.isActive).map((policy) => {
+      const windowStart = budgetWindowStart(policy.windowKind, now);
+      const spentMicroUsd = Math.max(0, Math.round(spendSince(windowStart, { scopeType: policy.scopeType, scopeId: policy.scopeId })));
+      const warnAtMicroUsd = Math.floor((policy.limitMicroUsd * policy.warnPercent) / 100);
+      return {
+        policy,
+        windowStart,
+        resetsAt: nextWindowStart(policy.windowKind, now),
+        spentMicroUsd,
+        reservedMicroUsd: policy.reservedMicroUsd,
+        remainingMicroUsd: policy.limitMicroUsd > 0 ? Math.max(0, policy.limitMicroUsd - spentMicroUsd - policy.reservedMicroUsd) : null,
+        status: policy.limitMicroUsd > 0 && spentMicroUsd + policy.reservedMicroUsd >= policy.limitMicroUsd
+          ? (policy.hardStopEnabled ? 'exhausted' : 'over_limit_warn_only')
+          : policy.limitMicroUsd > 0 && spentMicroUsd >= warnAtMicroUsd ? 'warning' : 'ok',
+        openIncidents: open.filter((incident) => incident.policyId === policy.id),
+      };
+    });
+  }
+
   releaseReservation(reservationId: string, now = Date.now()): boolean {
     const entry = this.activeReservations.get(reservationId);
     if (!entry) return false;
@@ -405,4 +455,20 @@ export class BudgetPolicyStore {
     Object.assign(incident, proposed);
     return { ...incident };
   }
+}
+
+/**
+ * #215: budget state with spend read from a usage ledger: workspace and account scopes count the
+ * workspace's billed spend, an agent scope counts only that agent's.
+ */
+export function budgetStateFromLedger(
+  budgets: BudgetPolicyStore,
+  ledger: Pick<AiUsageLedger, 'getAccountSpendMicroUsd'>,
+  workspaceId: string,
+  now = Date.now(),
+): BudgetPolicyState[] {
+  return budgets.state(workspaceId, (since, scope) => ledger.getAccountSpendMicroUsd(
+    scope.scopeType === 'account' ? scope.scopeId : workspaceId,
+    { billedOnly: true, since, ...(scope.scopeType === 'agent' ? { agentId: scope.scopeId } : {}) },
+  ), now);
 }
