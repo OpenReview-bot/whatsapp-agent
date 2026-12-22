@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 226 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 233 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
@@ -79,11 +79,44 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `HOST` | string | `127.0.0.1` | Network interface to bind |
 | `DATA_DIR` | string | `./data` | Runtime data directory for SQLite databases and WhatsApp session state |
 | `GOOGLE_CLOUD_ACCOUNT` | string | | Optional explicit gcloud account; defaults to active account |
-| `GEMINI_PROVIDER` | string | vertex | `vertex`: gcloud/Vertex AI only (local default). `api_key`: `GEMINI_API_KEY` only, no gcloud needed (default in the Docker image). `auto`: gcloud first, then the key |
+| `LLM_PROVIDER` | string | gemini | Which LLM provider adapter answers model calls (#258): `gemini`, `openai-compatible` (chat-completions endpoints such as ChatGPT, DeepSeek, Kimi, OpenRouter, or a local server), or `claude` (the Anthropic Messages API). An unknown value fails closed at boot. Voice-note transcription needs an audio-capable provider (Gemini today); voice replies use the TTS slot selected by `TTS_PROVIDER` regardless of this selection |
+| `OPENAI_COMPATIBLE_BASE_URL` | string | | Base URL of the OpenAI-compatible endpoint (required with `LLM_PROVIDER=openai-compatible`), e.g. `https://api.deepseek.com/v1` or `http://127.0.0.1:11434/v1` for a local server. https required; plain http only on loopback |
+| `OPENAI_COMPATIBLE_API_KEY` | string | | API key for the OpenAI-compatible endpoint; required off loopback, optional for keyless local servers |
+| `OPENAI_COMPATIBLE_MODEL` | string | | Model the endpoint serves (required with `LLM_PROVIDER=openai-compatible`; `LLM_MODEL` also satisfies it) |
+| `OPENAI_COMPATIBLE_FALLBACK_MODELS` | string | | Comma-separated fallback models for the OpenAI-compatible provider |
+| `OPENAI_COMPATIBLE_ROUTER_TRIVIAL_MODEL` | string | | Trivial-tier routing model for the OpenAI-compatible provider (defaults to `OPENAI_COMPATIBLE_MODEL`) |
+| `OPENAI_COMPATIBLE_ROUTER_STANDARD_MODEL` | string | | Standard-tier routing model for the OpenAI-compatible provider (defaults to `OPENAI_COMPATIBLE_MODEL`) |
+| `OPENAI_COMPATIBLE_ROUTER_COMPLEX_MODEL` | string | | Complex-tier routing model for the OpenAI-compatible provider (defaults to `OPENAI_COMPATIBLE_MODEL`) |
+| `TTS_PROVIDER` | string | google | Which text-to-speech implementation fills the voice-reply slot (#258): `google` (the Google credential route) or `openai-compatible` (an OpenAI-compatible speech endpoint). Independent of `LLM_PROVIDER`; an invalid explicit selection makes the slot refuse with a typed 503 and fails `doctor`. Stored designed voices (`voice_…`) are a Google-only capability behind a consent attestation (#258 slice 9); the OpenAI-compatible endpoint refuses them typed instead of substituting a catalog voice |
+| `OPENAI_COMPATIBLE_TTS_BASE_URL` | string | | Base URL of the speech endpoint (required with `TTS_PROVIDER=openai-compatible`; falls back to `OPENAI_COMPATIBLE_BASE_URL`). https required; plain http only on loopback |
+| `OPENAI_COMPATIBLE_TTS_API_KEY` | string | | Speech endpoint API key (falls back to `OPENAI_COMPATIBLE_API_KEY`); required off loopback |
+| `OPENAI_COMPATIBLE_TTS_MODEL` | string | | Speech model the endpoint serves (required with `TTS_PROVIDER=openai-compatible`), e.g. `gpt-4o-mini-tts` |
+| `OPENAI_COMPATIBLE_TTS_MODELS` | string | | Comma-separated speech model catalog; profile models outside it never reach the wire |
+| `OPENAI_COMPATIBLE_TTS_VOICE` | string | alloy | Default speech voice; must name a voice in the configured catalog |
+| `OPENAI_COMPATIBLE_TTS_VOICES` | string | OpenAI catalog | Comma-separated voice catalog the endpoint serves; persona voices outside it fall back to the default voice |
+| `OPENAI_COMPATIBLE_TTS_FORMAT` | string | opus | Requested audio format (`opus`, `wav`, `mp3`, `flac`, `aac`); non-Opus audio is transcoded to WhatsApp Ogg Opus |
+| `OPENAI_COMPATIBLE_TTS_SPEED` | number | | Speech speed multiplier, 0.25–4 |
+| `OPENAI_COMPATIBLE_TTS_MAX_CHARS` | number | 4096 | Per-request input character limit; longer text is chunked at sentence boundaries |
+| `TTS_STREAMING` | string | true | Streaming synthesis for either TTS selection (#258 slice 8): provider audio streams into a progressive Ogg Opus transcode for lower first-audio latency; WhatsApp sends only complete validated audio and a mid-stream failure sends nothing. `false` keeps the buffered paths |
+| `TTS_CHUNK_TIMEOUT_MS` | number | 15000 | Longest silence allowed between streamed audio chunks (100–120000); a stalled chunk fails the synthesis instead of hanging the reply |
+| `ANTHROPIC_API_KEY` | string | | Anthropic API key; required with `LLM_PROVIDER=claude` off loopback, optional for keyless loopback proxies |
+| `ANTHROPIC_MODEL` | string | | Claude model to call (required with `LLM_PROVIDER=claude`; `LLM_MODEL` also satisfies it) |
+| `ANTHROPIC_BASE_URL` | string | `https://api.anthropic.com` | Anthropic API base URL; https required, plain http only on loopback |
+| `ANTHROPIC_VERSION` | string | `2023-06-01` | Anthropic API version header value (a `YYYY-MM-DD` date) |
+| `ANTHROPIC_FALLBACK_MODELS` | string | | Comma-separated fallback models for the Claude provider |
+| `ANTHROPIC_ROUTER_TRIVIAL_MODEL` | string | | Trivial-tier routing model for the Claude provider (defaults to `ANTHROPIC_MODEL`) |
+| `ANTHROPIC_ROUTER_STANDARD_MODEL` | string | | Standard-tier routing model for the Claude provider (defaults to `ANTHROPIC_MODEL`) |
+| `ANTHROPIC_ROUTER_COMPLEX_MODEL` | string | | Complex-tier routing model for the Claude provider (defaults to `ANTHROPIC_MODEL`) |
+| `CHANGELOG_AI_MODEL` | string | | Build-time changelog enrichment model; must belong to the selected `LLM_PROVIDER` (unset uses its default model; without credentials the changelog stays deterministic) |
+| `VERTEX_DRAFT_MODEL` | string | | Production Vertex REST objective-draft mount (#258): exact pinned publisher model; setting any `VERTEX_DRAFT_*` mounts Vertex drafting, partial/invalid config fails closed |
+| `VERTEX_DRAFT_PROJECT` / `VERTEX_DRAFT_LOCATION` | string | `GOOGLE_CLOUD_PROJECT` / `global` | Vertex project and location for the draft mount |
+| `VERTEX_DRAFT_TOKEN_SOURCE` | string | `service_account` when a credential is configured | Access-token source: `service_account` (signed JWT exchange) or `metadata` (instance metadata endpoint) |
+| `VERTEX_DRAFT_SERVICE_ACCOUNT_JSON` / `VERTEX_DRAFT_SERVICE_ACCOUNT_FILE` | string | | Service-account credential for the Vertex draft mount, by env value or file path (`GOOGLE_APPLICATION_CREDENTIALS` also honored); read once at boot, never logged |
+| `GEMINI_PROVIDER` | string | vertex | Gemini credential mode: `vertex`: gcloud/Vertex AI only (local default). `api_key`: `GEMINI_API_KEY` only, no gcloud needed (default in the Docker image). `auto`: gcloud first, then the key |
 | `GEMINI_API_KEY` | string | | Gemini Developer API key; required when `GEMINI_PROVIDER=api_key` |
 | `GOOGLE_CLOUD_PROJECT` | string | | Google Cloud project ID for Vertex AI |
 | `GOOGLE_CLOUD_LOCATION` | string | `us-central1` | Regional location for Vertex AI endpoints |
-| `GEMINI_MODEL` | string | `gemini-4-argon` | Primary model identifier (`gemini-4-carbon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-4-neon`, etc.) |
+| `GEMINI_MODEL` | string | `gemini-4-argon` | Primary model identifier (`gemini-4-carbon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-4-neon`, etc.). `LLM_MODEL` overrides it provider-neutrally |
 | `GEMINI_FALLBACK_MODELS` | string | | Comma-separated fallback model chain |
 | `GEMINI_TRANSCRIBE_MODEL` | string | `gemini-3.8-flash` | Voice note audio transcription model (e.g. `gemini-4-hydrogen` or `gemini-4-neon`) |
 | `MAX_MESSAGES_PER_CHAT_PER_MINUTE` | number | `20` | Per-chat outbound cap for every send path (auto, manual, drafts, MCP); refused sends are recorded as `rate_limited` |
@@ -137,7 +170,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 226 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 233 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -249,7 +282,14 @@ The MCP server exposes 226 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_get_persona_settings` | *(none)* | Get full AI persona, model, system prompt, rules, voice profiles, typing delays, and autonomy policy settings. |
 | `whatsapp_update_persona_settings` | `persona?: object`, `policy?: object` | Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, reactions, policy.defaultAction, policy.minConfidence, policy.rules). |
 | `whatsapp_design_voice_ai` | `description: string` | Generate an AI voice design plan (voice prompt, style, and parameters) from a natural-language description. |
-| `whatsapp_create_designed_voice` | `name: string`, `description: string`, `baseVoice?: string` | Create a custom designed voice profile via the configured voice synthesizer. |
+| `whatsapp_create_designed_voice` | `name: string`, `description: string`, `baseVoice?: string`, `consentAttested: boolean` | Create a stored designed voice via the configured voice synthesizer (#258 slice 9). `consentAttested` must be `true` — the voice is a synthetic design from a written profile, not a clone of a real person without their consent. Returns the durable designed-voice record to persist with the voice profile; designed voices refuse typed on providers without stored-voice support. |
+| `whatsapp_clone_voice` | `name: string`, `sourceAudioBase64: string`, `consentAudioBase64: string`, `sampleOwnership: string`, `consentAttested: boolean`, `donorConsentAttested?: boolean`, `retainSamples?: boolean`, `retentionDays?: number`, `donorRetentionConsentAttested?: boolean` | Clone a voice from WAV samples via Google Voices replication (#258 slice 13). Requires the clone consent attestation (own voice, or a donor voice with the donor's consent); the provider verifies the consent recording from the same speaker. Samples are discarded unless `retainSamples` keeps them in the encrypted sample store (#258 slice 14: AES-256-GCM under `WA_VOICE_SAMPLE_KEY`, bounded expiry 1–365 days, donor retention needs `donorRetentionConsentAttested`) so the voice can be re-cloned; the returned record carries hash provenance, the retention state, and the `voice-clone-consent-v1` statement. Cloned voices share the designed-voice lifecycle (revoke/delete destroy retained samples) and their audio is labelled synthetic. |
+| `whatsapp_reclone_voice` | `voiceId: string`, `name?: string`, `consentAudioBase64?: string` | Re-clone a cloned voice from its retained encrypted samples (#258 slice 14): consent is re-checked from the durable record, the retention expiry is preserved, and the replaced provider voice is deleted with its outcome reported. |
+| `whatsapp_erase_voice_samples` | `voiceId: string` | Destroy a cloned voice's retained encrypted samples without touching the voice (#258 slice 14); re-cloning stops being possible. |
+| `whatsapp_list_designed_voices` | — | List stored designed and cloned voices with origin, clone provenance, sample-retention state, lifecycle state, and usage audit (#258 slices 10/13/14). |
+| `whatsapp_revoke_designed_voice_consent` | `voiceId: string` | Revoke a designed voice's consent attestation; the voice becomes immediately unspeakable and its profile is disabled (#258 slice 10). |
+| `whatsapp_delete_designed_voice` | `voiceId: string`, `erase?: boolean` | Delete a designed voice provider-side (Google) with an honest local tombstone; `erase` removes the local profile once provider deletion is confirmed (#258 slice 10). |
+| `whatsapp_rename_designed_voice` | `voiceId: string`, `name: string` | Rename a designed voice profile locally; the provider display name has no update method (#258 slice 10). |
 | `whatsapp_connect_whatsapp` | `pairingPhoneNumber?: string`, `refresh?: boolean` | Initiate WhatsApp pairing or reconnection (QR code or phone pairing code). |
 | `whatsapp_disconnect_whatsapp` | `clearSession?: boolean` | Disconnect the active WhatsApp session and optionally clear saved auth credentials. |
 | `whatsapp_get_runtime_capabilities` | *(none)* | Inspect runtime profile, transport mode, enabled capability matrix, and persisted delivery diagnostics. |

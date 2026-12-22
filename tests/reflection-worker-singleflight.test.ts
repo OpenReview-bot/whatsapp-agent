@@ -2,10 +2,10 @@ import { describe, expect, it, beforeEach, afterEach } from 'bun:test';
 import { rmSync, existsSync, mkdirSync } from 'node:fs';
 import { DualMemoryManager } from '../src/domain/learning-memory';
 import { ReflectionEngine } from '../src/ai/reflection-engine';
-import { GeminiClient } from '../src/ai/gemini-client';
 import { ReflectionWorker } from '../src/agent/reflection-worker';
 import { MemoryStore } from '../src/domain/memory-store';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 let testDir = testDataDir('worker');
 const CHAT = '201018880010@s.whatsapp.net';
@@ -27,8 +27,7 @@ function makeWorker(evaluate: EvaluateFn) {
   const memoryStore = new MemoryStore({ dataDir: ':memory:' });
   stores.push(memoryStore);
   const memoryManager = new DualMemoryManager({ storageDir: testDir, persistSqlite: false });
-  const gemini = new GeminiClient({ apiKey: 'test-key' });
-  gemini.generateContent = async () => { throw new Error('Unexpected Gemini call'); };
+  const gemini = llmProviderFromGeminiStub(async () => { throw new Error('Unexpected Gemini call'); });
   const engine = new ReflectionEngine(gemini, memoryManager);
   engine.evaluateThread = evaluate;
   const worker = new ReflectionWorker({ memoryStore, memoryManager, reflectionEngine: engine, idleThresholdMs: 0 });

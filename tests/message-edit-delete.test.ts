@@ -18,6 +18,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { MemoryStore } from '../src/domain/memory-store';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #495: a customer who edits or deletes a message must not leave the agent
 // reasoning over retracted text. Transport parses MESSAGE_EDIT / REVOKE,
@@ -420,7 +421,7 @@ function promptCapturingAgent(memory: MemoryStore): { agent: ModeratorAgent; pro
       }),
     };
   };
-  return { agent: new ModeratorAgent(client, memory), prompt: () => captured };
+  return { agent: new ModeratorAgent(llmProviderFromGeminiStub(client), memory), prompt: () => captured };
 }
 
 describe('model context after edit/delete (#495)', () => {

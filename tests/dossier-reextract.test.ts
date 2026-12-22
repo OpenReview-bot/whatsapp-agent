@@ -15,6 +15,7 @@ import {
 import type { ChatMessage } from '../src/domain/types';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { GeminiClient } from '../src/ai/gemini-client';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const CHAT = '201001234567@s.whatsapp.net';
 const T0 = 1_700_000_000_000;
@@ -320,7 +321,7 @@ describe('#625 model context safety', () => {
         }),
       };
     };
-    const agent = new ModeratorAgent(gemini, memory);
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub(gemini), memory);
     await agent.processInboundMessage(msg('m-2', 'hello again', T0 + 2000));
     expect(promptSeen).not.toContain('Budget is 40k EGP');
     expect(promptSeen).toContain('قيد إعادة التحقق');
@@ -337,7 +338,7 @@ describe('#625 model context safety', () => {
         extractedFacts: ['Budget is 40k EGP'],
       }),
     });
-    const agent = new ModeratorAgent(gemini, memory);
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub(gemini), memory);
     await agent.processInboundMessage(msg('m-2', 'my budget is 40k', T0 + 1000));
     const record = memory.getDossier(CHAT)?.factRecords?.find((r) => r.text === 'Budget is 40k EGP');
     expect(record?.provenance).toBe('extraction');

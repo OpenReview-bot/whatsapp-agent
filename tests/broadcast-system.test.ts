@@ -10,6 +10,7 @@ import { BroadcastStore } from '../src/domain/broadcast-store';
 import { MemoryStore } from '../src/domain/memory-store';
 import { registerBroadcastRoutes } from '../src/server/broadcast-routes';
 import { MetaCloudApi } from '../src/transport/meta-cloud-api';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function templateBodyParams(bodies: Array<Record<string, unknown>>, to: string): string[] {
   const payload = bodies.find((body) => body.to === to);
@@ -345,10 +346,10 @@ test('personalization uses only the selected contact history and explicit self-i
     memory.addMessage({id:'intro',chatId:'111@s.whatsapp.net',sender:'111',text:'My name is Layla. Interested in the blue backpack.',timestamp:now,isFromMe:false,type:'text'});
     memory.addMessage({id:'other-context',chatId:'222@s.whatsapp.net',sender:'222',text:'Interested in the red jacket.',timestamp:now,isFromMe:false,type:'text'});
     let prompt='';
-    const composer=new BroadcastComposer({gemini:{generateContent:async contents=>{
+    const composer=new BroadcastComposer({provider:llmProviderFromGeminiStub({generateContent:async contents=>{
       prompt=JSON.stringify(contents);
       return {text:'Hi Layla, the new backpack collection is available.',functionCalls:[]};
-    }}});
+    }})});
     const orchestrator=new BroadcastOrchestrator({store:memory.getBroadcastStore(),memoryStore:memory,composer});
     const result=await orchestrator.createCampaign({name:'New collection',goal:'Announce the new collection',audienceFilter:{chatIds:['111@s.whatsapp.net']},richContent:{kind:'text',messageGoal:'Announce the new collection'}});
     expect(prompt).toContain('blue backpack');
@@ -364,7 +365,7 @@ test('studio requires permission and individual approval; regenerating resets ap
   seedConnectedChat(memory, '111@s.whatsapp.net', '111', now-172800000);
   memory.addMessage({id:'name',chatId:'111@s.whatsapp.net',sender:'111',text:'اسمي سارة',timestamp:now-172800000,isFromMe:false,type:'text'});
   const sends: string[] = [];
-  const composer = new BroadcastComposer({gemini:{generateContent:async()=>({text:'Thank you for your previous inquiry.'})}});
+  const composer = new BroadcastComposer({provider:llmProviderFromGeminiStub({generateContent:async()=>({text:'Thank you for your previous inquiry.'})})});
   const orchestrator = new BroadcastOrchestrator({store,memoryStore:memory,composer,whatsappClient:{
     getState:()=>({state:'connected',updatedAt:now}),sendMessage:async(id,text)=>{sends.push(id+':'+text);return {messageId:'studio-msg'};},
     sendRichMedia:async()=>({messageId:'media'}),sendVoiceNote:async()=>({messageId:'voice'}),
@@ -409,7 +410,7 @@ test('studio eligibility rechecks active chats and excludes later opt-outs befor
   seedConnectedChat(memory,'222@s.whatsapp.net','Sara',now-172800000);
   seedConnectedChat(memory,'333@s.whatsapp.net','Recent',now-1000);
   const sent:string[]=[];
-  const orchestrator=new BroadcastOrchestrator({store,memoryStore:memory,composer:new BroadcastComposer({gemini:{generateContent:async()=>({text:'Approved offer'})}}),
+  const orchestrator=new BroadcastOrchestrator({store,memoryStore:memory,composer:new BroadcastComposer({provider:llmProviderFromGeminiStub({generateContent:async()=>({text:'Approved offer'})})}),
     whatsappClient:{getState:()=>({state:'connected',updatedAt:now}),sendMessage:async(id)=>{sent.push(id);return {messageId:'sent'};},sendVoiceNote:async()=>({messageId:'voice'}),sendRichMedia:async()=>({messageId:'media'})},sleep:async()=>{}});
   try {
     expect(store.findEligibleAudience({skipActiveHours:24}).map(c=>c.chatId).toSorted()).toEqual(['111@s.whatsapp.net','222@s.whatsapp.net']);
@@ -486,7 +487,7 @@ describe('Issue #137: follow-up fallback never sends composition instructions', 
 
     // Provider failure takes the same fallback path as an absent model.
     const failing = new BroadcastComposer({
-      gemini: { generateContent: async () => { throw new Error('provider down'); } },
+      provider: llmProviderFromGeminiStub({ generateContent: async () => { throw new Error('provider down'); } }),
     });
     const onOutage = await failing.personalizeForContact(contact('Ahmed'), instruction, { isFollowUp: true });
     expect(onOutage).toBe(known);

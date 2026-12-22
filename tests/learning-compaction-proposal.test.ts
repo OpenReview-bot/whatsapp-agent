@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import type { LlmProvider } from '../src/ai/providers/llm-provider';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { JepaWorldModel } from '../src/ai/jepa-world-model';
@@ -13,6 +14,7 @@ import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const GOLD_DISCOUNT_RULE = 'NEVER offer more than 10% discount on the Gold package';
 const ALEXANDRIA_FEE_RULE = 'ALWAYS quote delivery to Alexandria as 75 EGP';
@@ -25,14 +27,14 @@ const OWNER_RULES = [
 
 const DISTILLED = ['NEVER give discounts without operator confirmation', 'ALWAYS be clear about delivery'];
 
-function fakeGemini(responses: string[]): { client: GeminiClient; prompts: string[] } {
+function fakeGemini(responses: string[]): { client: LlmProvider; prompts: string[] } {
   const prompts: string[] = [];
   const client = new GeminiClient({ apiKey: 'test-key' });
   spyOn(client, 'generateContent').mockImplementation(async (contents) => {
     prompts.push(contents.flatMap((c) => c.parts.map((p) => ('text' in p ? p.text : ''))).join('\n'));
     return { text: responses.shift() ?? '{}' };
   });
-  return { client, prompts };
+  return { client: llmProviderFromGeminiStub(client), prompts };
 }
 
 function proposed(proposal: CompactionProposal | undefined): CompactionProposal {
@@ -148,7 +150,7 @@ describe('workbook compaction is an owner-approved proposal (#319)', () => {
       memory.addEnforcedRule('ALWAYS confirm the address before dispatch');
       return { text: JSON.stringify({ distilledRules: DISTILLED }) };
     });
-    const e = new ReflectionEngine(gemini, memory, { rsiOrchestrator: orchestrator });
+    const e = new ReflectionEngine(llmProviderFromGeminiStub(gemini), memory, { rsiOrchestrator: orchestrator });
     const proposal = proposed(await e.performCompaction());
 
     expect(proposal.droppedRules).not.toContain('ALWAYS confirm the address before dispatch');

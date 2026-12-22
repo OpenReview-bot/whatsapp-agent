@@ -15,6 +15,7 @@ import { SalesPipelineStore } from '../src/sales/pipeline-store';
 import { createApiServer } from '../src/server/api';
 import { FablePatchSnapshotStore } from '../src/domain/fable-patch-store';
 import { SSEBroadcaster } from '../src/server/sse';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const cleanupPaths: string[] = [];
 const stores: MemoryStore[] = [];
@@ -35,7 +36,7 @@ function createHarness() {
   const salesPipeline = new SalesPipelineStore({ dbPath: join(dir, 'sales.sqlite') });
   salesStores.push(salesPipeline);
   const moderatorAgent = new ModeratorAgent(
-    { generateContent: async () => ({ text: '{}' }) },
+    llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }),
     memoryStore,
     { dualMemoryManager },
   );
@@ -253,7 +254,7 @@ test('POST /api/fable-patch/generate returns 503 when planner absent and generat
     sse: h.sse,
     fablePatchPlanner: (brief, current) =>
       planFablePatch(
-        {
+        llmProviderFromGeminiStub({
           generateContent: async () => ({
             text: JSON.stringify({
               name: 'AI Retail Closer',
@@ -274,7 +275,7 @@ test('POST /api/fable-patch/generate returns 503 when planner absent and generat
               },
             }),
           }),
-        },
+        }),
         brief,
         current,
       ),
@@ -307,12 +308,12 @@ test('raw patch policy strings and model-bound context are credential scrubbed',
     expect(parsed.patch.config.policy?.rules?.[0]?.effect).toBe('deny');
   }
   let sent = '';
-  await planFablePatch({
+  await planFablePatch(llmProviderFromGeminiStub({
     generateContent: async (messages) => {
       sent = JSON.stringify(messages);
       return { text: JSON.stringify({ name: 'Preset', config: { persona: { name: 'Assistant' } } }) };
     },
-  }, 'Configure ' + dummyKey, { policy: { rules: [rule] }, persona: { tone: dummyKey } });
+  }), 'Configure ' + dummyKey, { policy: { rules: [rule] }, persona: { tone: dummyKey } });
   expect(sent).not.toContain(dummyKey);
   expect(sent).toContain('Configure [REDACTED_CREDENTIAL]');
   expect(sent).toContain('billing [REDACTED_CREDENTIAL]');

@@ -15,6 +15,7 @@ import { WhatsAppSocketClient, type WhatsAppSocketPort } from '../src/transport/
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #508 (owner-set randomized reply delay) + #496 (presence-aware turn taking),
 // composing the #331 remainder: admission-time read receipts, a durable pacing
@@ -163,9 +164,9 @@ describe('#508/#496/#331 settings validation', () => {
 
   it('round-trips the delay range through the settings API and rejects min > max there', async () => {
     const memory = makeStore();
-    const moderatorAgent = new ModeratorAgent({
+    const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub({
       generateContent: async () => ({ text: '{}' })
-    }, memory);
+    }), memory);
     const app = createApiServer({ memoryStore: memory, moderatorAgent, sse: new SSEBroadcaster() });
     const put = (persona: Record<string, unknown>) => app.request('/api/persona', {
       method: 'PUT', headers: { 'content-type': 'application/json' },

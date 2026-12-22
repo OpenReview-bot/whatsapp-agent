@@ -13,6 +13,7 @@ import { InvalidSalesConfigError, SalesCatalogStore, SalesPipelineStore } from '
 import { resolveFollowUpConfigWarning } from '../src/sales/followup-config-warning';
 import { registerSalesRoutes } from '../src/sales/sales-routes';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function must<T>(value: T | undefined): T {
   if (value === undefined) throw new Error('Expected value');
@@ -228,7 +229,7 @@ describe('#509 follow-up config warning HTTP surface', () => {
 
 function mcpContext(capabilities: ReturnType<typeof createCapabilities>): McpToolContext {
   const memoryStore = new MemoryStore({ dataDir: ':memory:' });
-  const moderatorAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore);
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore);
   const sendIntents = new SendIntentService({
     memoryStore,
     sendText: async () => ({ messageId: 'mcp-test' })

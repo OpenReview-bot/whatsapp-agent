@@ -6,6 +6,7 @@ import { runEvaluationLab } from '../src/evaluation-lab/runner';
 import { createApiServer } from '../src/server/api';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { SSEBroadcaster } from '../src/server/sse';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 describe('Kumo Engine Inspired Capabilities', () => {
   describe('1. Point-in-Time Replay (Zero Future Leakage)', () => {
@@ -309,7 +310,7 @@ describe('Kumo Engine Inspired Capabilities', () => {
 
       const app = createApiServer({
         memoryStore: memory,
-        moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}', model: 'gemini-4-argon' }) }, memory),
+        moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}', model: 'gemini-4-argon' }) }), memory),
         sse: new SSEBroadcaster()
       });
 

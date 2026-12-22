@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 import { DEFAULT_MODERATOR_PERSONA, ModeratorAgent } from '../src/ai/moderator-agent';
 import { DIALECT_PRESETS, dialectStyleFragment } from '../src/ai/persona-presets';
 import { MemoryStore } from '../src/domain/memory-store';
@@ -49,7 +50,7 @@ describe('neutral persona defaults (WA-AUDIT-09, #252)', () => {
 
   it('adds the chosen dialect fragment to the system instruction', async () => {
     const captured = { systemInstruction: '' };
-    const agent = new ModeratorAgent(replyingModel(captured), makeStore());
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub(replyingModel(captured)), makeStore());
     agent.updatePersona({ language: 'ar-SA' });
     await agent.processInboundMessage(inbound, { dryRun: true });
     expect(captured.systemInstruction).toContain(dialectStyleFragment('ar-SA'));
@@ -59,7 +60,7 @@ describe('neutral persona defaults (WA-AUDIT-09, #252)', () => {
 
 describe('autopilot requires a saved persona (WA-AUDIT-09, #252)', () => {
   it('keeps an autopilot chat on drafts until the persona is saved, then replies', async () => {
-    const agent = new ModeratorAgent(replyingModel({ systemInstruction: '' }), makeStore(), { requirePersonaSetup: true });
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub(replyingModel({ systemInstruction: '' })), makeStore(), { requirePersonaSetup: true });
     expect(agent.isPersonaConfigured()).toBe(false);
 
     const before = await agent.processInboundMessage(inbound, { dryRun: true });
@@ -74,14 +75,14 @@ describe('autopilot requires a saved persona (WA-AUDIT-09, #252)', () => {
 
   it('treats an install that already saved assistant settings as configured', () => {
     const memory = makeStore();
-    new ModeratorAgent(replyingModel({ systemInstruction: '' }), memory).updatePolicy({ minConfidence: 0.8 });
-    const restarted = new ModeratorAgent(replyingModel({ systemInstruction: '' }), memory, { requirePersonaSetup: true });
+    new ModeratorAgent(llmProviderFromGeminiStub(replyingModel({ systemInstruction: '' })), memory).updatePolicy({ minConfidence: 0.8 });
+    const restarted = new ModeratorAgent(llmProviderFromGeminiStub(replyingModel({ systemInstruction: '' })), memory, { requirePersonaSetup: true });
     expect(restarted.isPersonaConfigured()).toBe(true);
   });
 
   it('refuses to switch a chat to autopilot over the API until the persona is saved', async () => {
     const memory = makeStore();
-    const moderatorAgent = new ModeratorAgent(replyingModel({ systemInstruction: '' }), memory, { requirePersonaSetup: true });
+    const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(replyingModel({ systemInstruction: '' })), memory, { requirePersonaSetup: true });
     const app = createApiServer({ memoryStore: memory, moderatorAgent, sse: new SSEBroadcaster() });
     const setMode = (mode: string) => app.request(`/api/chats/${encodeURIComponent(CHAT)}/mode`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode }),

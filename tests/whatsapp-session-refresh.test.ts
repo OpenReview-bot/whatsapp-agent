@@ -8,6 +8,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 import { SSEBroadcaster } from '../src/server/sse';
 import { createApiServer } from '../src/server/api';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const fixtures: string[] = [];
 const stores: MemoryStore[] = [];
@@ -127,7 +128,7 @@ function createSessionApi(whatsappClient: WhatsAppSocketClient) {
   return createApiServer({
     whatsappClient,
     memoryStore,
-    moderatorAgent: new ModeratorAgent(new GeminiClient(), memoryStore),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient()), memoryStore),
     sse: new SSEBroadcaster()
   });
 }

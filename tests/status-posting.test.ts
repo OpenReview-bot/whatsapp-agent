@@ -13,6 +13,7 @@ import type { McpToolContext } from '../src/mcp/tool-registry';
 import { registerStatusRoutes } from '../src/server/status-routes';
 import { mapStatusReceipt, mapStatusUpdateReceipt } from '../src/transport/whatsapp-socket';
 import { WAMessageStatus } from '@whiskeysockets/baileys';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 async function expectRejects(promise: Promise<unknown>, pattern: RegExp): Promise<void> {
   try {
@@ -496,7 +497,7 @@ describe('status routes and MCP tools (#499)', () => {
     const ctx: McpToolContext = {
       memoryStore: world.memory,
       whatsappClient: { getState: () => ({ state: 'connected', updatedAt: world.clock.now }) },
-      moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, world.memory),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), world.memory),
       getDelivery: () => world.delivery,
       statusService: world.service,
     };

@@ -386,6 +386,38 @@ function secureTokenEqual(actual: string, expected: string): boolean {
   return timingSafeEqual(provided, configured);
 }
 
+/**
+ * The Meta webhook subscribe handshake, shared by every Meta webhook surface
+ * (WhatsApp Cloud, Lead Ads): the challenge is echoed only when the verify
+ * token matches in constant time.
+ */
+export function metaWebhookChallengeResponse(requestUrl: string, verifyToken: string): Response {
+  const params = new URL(requestUrl).searchParams;
+  const mode = params.get('hub.mode');
+  const token = params.get('hub.verify_token');
+  const challenge = params.get('hub.challenge');
+  if (mode !== 'subscribe' || !token || !challenge || challenge.length > 1024 ||
+      !secureTokenEqual(token, verifyToken)) {
+    return new Response('Forbidden', { status: 403 });
+  }
+  return new Response(challenge, {
+    status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }
+  });
+}
+
+/**
+ * Verifies Meta's `x-hub-signature-256` HMAC over the exact request bytes.
+ * Shared so no Meta webhook surface grows its own weaker copy of the check.
+ */
+export function verifyMetaWebhookSignature(
+  bytes: Buffer, provided: string | null, appSecret: string
+): 'ok' | 'missing' | 'invalid' {
+  if (!provided || !/^sha256=[0-9a-fA-F]{64}$/.test(provided)) return 'missing';
+  const digest = createHmac('sha256', appSecret).update(bytes).digest();
+  const submitted = Buffer.from(provided.slice('sha256='.length), 'hex');
+  return timingSafeEqual(digest, submitted) ? 'ok' : 'invalid';
+}
+
 function signedEventKey(event: MetaCloudWebhookEvent): string {
   if (event.kind === 'template_status_update') {
     return [event.kind, event.templateName, event.languageCode, event.providerStatus, event.providerTemplateId ?? ''].join(':');
@@ -1253,24 +1285,11 @@ export class MetaCloudApi {
   }
 
   handleWebhookGet(request: Request): Response {
-    const params = new URL(request.url).searchParams;
-    const mode = params.get('hub.mode');
-    const token = params.get('hub.verify_token');
-    const challenge = params.get('hub.challenge');
-    if (mode !== 'subscribe' || !token || !challenge || challenge.length > 1024 ||
-        !secureTokenEqual(token, this.options.config.webhookVerifyToken)) {
-      return new Response('Forbidden', { status: 403 });
-    }
-    return new Response(challenge, {
-      status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }
-    });
+    return metaWebhookChallengeResponse(request.url, this.options.config.webhookVerifyToken);
   }
 
   private verifySignature(bytes: Buffer, provided: string | null): 'ok' | 'missing' | 'invalid' {
-    if (!provided || !/^sha256=[0-9a-fA-F]{64}$/.test(provided)) return 'missing';
-    const digest = createHmac('sha256', this.options.config.appSecret).update(bytes).digest();
-    const submitted = Buffer.from(provided.slice('sha256='.length), 'hex');
-    return timingSafeEqual(digest, submitted) ? 'ok' : 'invalid';
+    return verifyMetaWebhookSignature(bytes, provided, this.options.config.appSecret);
   }
 
   /** Serialized dispatch so simultaneous retries cannot process an event twice. */

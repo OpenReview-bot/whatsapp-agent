@@ -6,12 +6,22 @@
  */
 export type AttributionPlatform = 'meta' | 'google' | 'organic';
 
+/**
+ * Which identifier the click id is. Google uploads name the field per kind
+ * (gclid vs the iOS gbraid/wbraid), and a Meta leadgen id is a page-origin
+ * lead, not a click-to-WhatsApp click — the Lead-event guard and the Meta
+ * payload both turn on the difference, so the kind is stored with the touch.
+ */
+export type ClickIdKind = 'gclid' | 'gbraid' | 'wbraid' | 'ctwa_clid' | 'fbclid' | 'leadgen';
+
 export interface AttributionTouchInput {
   brandId: string;
   chatId: string;
   platform: AttributionPlatform;
   /** The platform's click id: ctwa_clid for Meta, gclid for Google. Absent on organic. */
   clickId?: string;
+  /** Which identifier `clickId` holds; absent on rows written before kinds existed. */
+  clickIdKind?: ClickIdKind;
   sourceUrl?: string;
   sourceId?: string;
   sourceType?: string;
@@ -37,6 +47,7 @@ export interface PendingClickInput {
   brandId: string;
   platform: AttributionPlatform;
   clickId?: string;
+  clickIdKind?: ClickIdKind;
   utmSource?: string;
   utmMedium?: string;
   utmCampaign?: string;
@@ -65,6 +76,7 @@ export interface AttributionTouch extends AttributionTouchInput {
 export interface AttributionOrigin {
   platform: AttributionPlatform;
   clickId?: string;
+  clickIdKind?: ClickIdKind;
   sourceUrl?: string;
   sourceId?: string;
   sourceType?: string;

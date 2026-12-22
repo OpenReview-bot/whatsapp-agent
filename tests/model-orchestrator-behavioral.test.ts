@@ -6,6 +6,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function makeMsg(overrides: Partial<ChatMessage> = {}): ChatMessage {
   return {
@@ -106,13 +107,12 @@ describe('Behavioral & Adversarial: Fallback & Fail-Closed Security', () => {
     const memory = new MemoryStore({ dataDir: testDataDir('memory-orch-auth') });
     const attempted: string[] = [];
 
-    const mockGemini = new GeminiClient({ apiKey: 'test-key' });
-    mockGemini.generateContent = async (_contents, options) => {
+    const mockGemini = llmProviderFromGeminiStub(async (_contents, options) => {
       attempted.push(options?.model || 'unknown');
       const err: Error & { status?: number } = new Error('UNAUTHENTICATED: Invalid token');
       err.status = 401;
       throw err;
-    };
+    });
 
     const agent = new ModeratorAgent(mockGemini, memory);
     const result = await agent.processInboundMessage(
@@ -130,8 +130,7 @@ describe('Behavioral & Adversarial: Fallback & Fail-Closed Security', () => {
     const memory = new MemoryStore({ dataDir: testDataDir('memory-orch-429') });
     const attempted: string[] = [];
 
-    const mockGemini = new GeminiClient({ apiKey: 'test-key' });
-    mockGemini.generateContent = async (_contents, options) => {
+    const mockGemini = llmProviderFromGeminiStub(async (_contents, options) => {
       const model = options?.model || 'unknown';
       attempted.push(model);
       if (model === 'gemini-4-argon') {
@@ -148,7 +147,7 @@ describe('Behavioral & Adversarial: Fallback & Fail-Closed Security', () => {
           confidence: 0.92
         })
       };
-    };
+    });
 
     const agent = new ModeratorAgent(mockGemini, memory);
     const result = await agent.processInboundMessage(
@@ -183,8 +182,7 @@ describe('Behavioral & Adversarial: Fallback & Fail-Closed Security', () => {
     const memory = new MemoryStore({ dataDir: testDataDir('memory-orch-throw') });
     let usedModel: string | undefined;
 
-    const mockGemini = new GeminiClient({ apiKey: 'test-key' });
-    mockGemini.generateContent = async (_contents, options) => {
+    const mockGemini = llmProviderFromGeminiStub(async (_contents, options) => {
       usedModel = options?.model;
       return {
         text: JSON.stringify({
@@ -195,7 +193,7 @@ describe('Behavioral & Adversarial: Fallback & Fail-Closed Security', () => {
           confidence: 0.95
         })
       };
-    };
+    });
 
     const agent = new ModeratorAgent(mockGemini, memory, { router: throwingRouter });
     const res = await agent.processInboundMessage(makeMsg({ text: 'السلام عليكم' }), { dryRun: true });

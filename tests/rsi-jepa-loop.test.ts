@@ -11,6 +11,7 @@ import { GeminiClient } from '../src/ai/gemini-client';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 describe('RSI-Anything & JEPA-OPF Recursive Self-Improvement', () => {
   let tempDir: string;
@@ -172,7 +173,7 @@ describe('RSI-Anything & JEPA-OPF Recursive Self-Improvement', () => {
     const ledger = new RsiLedger({ dbPath: ':memory:' });
     const worldModel = new JepaWorldModel();
     const orchestrator = new RsiCycleOrchestrator({ worldModel, memoryManager, ledger });
-    const gemini = new GeminiClient({ apiKey: 'test-key-placeholder' });
+    const gemini = llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key-placeholder' }));
     const moderatorAgent = new ModeratorAgent(gemini, memoryStore, {
       dualMemoryManager: memoryManager,
       worldModel

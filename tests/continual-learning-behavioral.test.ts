@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import type { LlmProvider } from '../src/ai/providers/llm-provider';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
@@ -11,20 +12,19 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { RsiLedger } from '../src/domain/rsi-ledger';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
-import { GeminiClient } from '../src/ai/gemini-client';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function createCapturingGeminiStub(
   responder: (prompt: string, systemInstruction?: string) => string
-): { client: GeminiClient; calls: Array<{ prompt: string; systemInstruction?: string }> } {
+): { client: LlmProvider; calls: Array<{ prompt: string; systemInstruction?: string }> } {
   const calls: Array<{ prompt: string; systemInstruction?: string }> = [];
-  const client = new GeminiClient({ apiKey: 'offline-test-fixture' });
-  client.generateContent = async (contents, options) => {
+  const client = llmProviderFromGeminiStub(async (contents, options) => {
     const prompt = contents.map((c) => c.parts.map((p) => p.text ?? '').join('\n')).join('\n');
     calls.push({ prompt, systemInstruction: options?.systemInstruction });
     return { text: responder(prompt, options?.systemInstruction) };
-  };
+  });
   return { client, calls };
 }
 

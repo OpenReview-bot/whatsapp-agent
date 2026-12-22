@@ -15,6 +15,7 @@ import { SSEBroadcaster } from '../src/server/sse';
 import { createApiServer } from '../src/server/api';
 import { oggPageCrc } from '../src/media/ogg-opus';
 import { FakeSocketEvents } from './fixtures/fake-socket-events';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const chatId = '201111111111@s.whatsapp.net';
 const cleanups: Array<() => void> = [];
@@ -95,7 +96,7 @@ describe('MCP file/voice sends (#584)', () => {
     };
     const server = createWhatsAppMcpServer({
       memoryStore: memory,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: ['test', 'key'].join('-') }), memory),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: ['test', 'key'].join('-') })), memory),
       whatsappClient: client,
       dataDir,
     });
@@ -144,7 +145,7 @@ describe('MCP file/voice sends (#584)', () => {
     cleanups.push(() => memory.close());
     const server = createWhatsAppMcpServer({
       memoryStore: memory,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: ['test', 'key'].join('-') }), memory),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: ['test', 'key'].join('-') })), memory),
       whatsappClient: new WhatsAppSocketClient(),
       readOnly: true,
     });
@@ -177,7 +178,7 @@ describe('REST media parity (#584)', () => {
     };
     const app = createApiServer({
       memoryStore: memory, whatsappClient: client, sse: new SSEBroadcaster(),
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: ['test', 'key'].join('-') }), memory),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: ['test', 'key'].join('-') })), memory),
     });
 
     const upload = await app.request('/api/media/outbox?name=prices.pdf', {

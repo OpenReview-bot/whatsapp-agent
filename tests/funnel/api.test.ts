@@ -3,11 +3,11 @@ import { describe, expect, it } from 'bun:test';
 import { createApiServer } from '../../src/server/api';
 import { MemoryStore } from '../../src/domain/memory-store';
 import { ModeratorAgent } from '../../src/ai/moderator-agent';
-import { GeminiClient } from '../../src/ai/gemini-client';
 import { WhatsAppSocketClient } from '../../src/transport/whatsapp-socket';
 import { SSEBroadcaster } from '../../src/server/sse';
 import { FableFunnelEngine, FunnelRegistry } from '../../src/funnel';
 import { testDataDir } from '../helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const mockFetcher: typeof fetch = async () => new Response(JSON.stringify({ available: 99 }), {
   status: 200,
@@ -16,8 +16,7 @@ const mockFetcher: typeof fetch = async () => new Response(JSON.stringify({ avai
 
 function setupServer() {
   const memory = new MemoryStore({ dataDir: testDataDir('funnel-api') });
-  const mockGemini = new GeminiClient({ apiKey: 'test-key' });
-  mockGemini.generateContent = async () => ({ text: '{}' });
+  const mockGemini = llmProviderFromGeminiStub(async () => ({ text: '{}' }));
   const agent = new ModeratorAgent(mockGemini, memory);
   const mockClient = new WhatsAppSocketClient();
   mockClient.getState = () => ({ state: 'connected', updatedAt: Date.now() });

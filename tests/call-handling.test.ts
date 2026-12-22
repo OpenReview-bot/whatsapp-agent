@@ -18,6 +18,7 @@ import { callsTools } from '../src/mcp/tools/calls';
 import type { McpToolContext } from '../src/mcp/tool-registry';
 import { isRecord } from '../src/domain/sqlite-values';
 import type { ChatMessage } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #500: incoming calls used to ring unanswered and leave no trace. These tests pin the
 // whole surface: normalization, the durable call log lifecycle, auto-reject, the
@@ -377,7 +378,7 @@ describe('call settings parity (#500)', () => {
 
   it('defaults auto-reject off so current ringing behavior is preserved until the owner opts in', () => {
     const memoryStore = new MemoryStore({ dataDir: ':memory:' });
-    const agent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore);
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore);
     const persona = agent.getPersona();
     expect(persona.callAutoReject).toBe(false);
     expect(persona.callFallbackCooldownMinutes).toBe(60);
@@ -388,7 +389,7 @@ describe('call settings parity (#500)', () => {
 
   it('MCP settings update rejects invalid call settings and accepts valid ones', async () => {
     const memoryStore = new MemoryStore({ dataDir: ':memory:' });
-    const moderatorAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore);
+    const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore);
     const tool = must(settingsTools.find((t) => t.name === 'whatsapp_update_persona_settings'));
     const ctx = mcpContext(memoryStore, moderatorAgent);
     expect(tool.handler({ persona: { callFallbackText: 'x'.repeat(501) } }, ctx)).rejects.toThrow();
@@ -400,7 +401,7 @@ describe('call settings parity (#500)', () => {
 
   it('MCP whatsapp_list_calls reads the call log with filters', async () => {
     const memoryStore = new MemoryStore({ dataDir: ':memory:' });
-    const moderatorAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore);
+    const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore);
     const log = memoryStore.getCallLogStore();
     log.recordEvent({ callId: 'm-1', chatId: CHAT, callerJid: CHAT, isVideo: true, isGroup: false, status: 'timeout', timestamp: T0 });
     const tool = must(callsTools.find((t) => t.name === 'whatsapp_list_calls'));
@@ -436,7 +437,7 @@ function apiApp() {
   const server = createApiServer({
     memoryStore,
     whatsappClient: new WhatsAppSocketClient(),
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
     sse: new SSEBroadcaster(),
   });
   return { server, memoryStore };

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #332: a bubble withdrawn because the customer wrote again is never in the history, so the next
 // turn has to be told about it explicitly - otherwise it restates what was already dropped.
@@ -17,12 +17,12 @@ async function runTurn(withdrawn: Array<{ text: string; at: number }>, laterRepl
   const memory = new MemoryStore({ dbPath: ':memory:' });
   stores.push(memory);
   const prompts: string[] = [];
-  const gemini: Pick<GeminiClient, 'generateContent'> = {
+  const gemini = llmProviderFromGeminiStub({
     generateContent: async (contents) => {
       prompts.push(JSON.stringify(contents));
       return { text: JSON.stringify({ action: 'reply', intent: 'general_faq', replyText: 'تمام', reasoning: 'ok', confidence: 0.95 }) };
     },
-  };
+  });
   const moderator = new ModeratorAgent(gemini, memory);
   const message = { id: 'm-1', chatId: CHAT, sender: CHAT, text: 'لا خلاص مش عايز الشحن', timestamp: NOW, isFromMe: false, isGroup: false, type: 'text' as const };
   memory.addMessage(message);

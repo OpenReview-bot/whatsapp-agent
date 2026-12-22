@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createFableWhatsAppAgent } from '../../src/index';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 describe('CRM Inbound Automations Runtime Wiring', () => {
   const tempDirs: string[] = [];
@@ -22,9 +23,9 @@ describe('CRM Inbound Automations Runtime Wiring', () => {
       dataDir,
       autoConnect: false,
       port: 0,
-      capabilityModel: {
+      capabilityModel: llmProviderFromGeminiStub({
         generateContent: async () => ({ text: '{}' }),
-      },
+      }),
     });
 
     try {
@@ -89,9 +90,9 @@ describe('CRM Inbound Automations Runtime Wiring', () => {
       dataDir,
       autoConnect: false,
       port: 0,
-      capabilityModel: {
+      capabilityModel: llmProviderFromGeminiStub({
         generateContent: async () => ({ text: '{}' }),
-      },
+      }),
     });
 
     try {

@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { consultCustomerGrounding, type CustomerGroundingStore, customerFactEvidence } from '../domain/knowledge-grounding';
+import { formatAgentOriginLine, type AgentVisibleOrigin } from '../attribution/agent-origin';
 import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT, decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
 import { VERIFICATION_DEFAULT_NEGATIVE_TTL_DAYS, VERIFICATION_DEFAULT_POSITIVE_TTL_DAYS } from '../domain/whatsapp-verification';
+import { assertDesignedVoiceProfilesSavable, DesignedVoiceError, markDesignedVoiceSamplesErased, recordDesignedVoiceUse, revokeDesignedVoiceConsent, tombstoneDesignedVoice, type DesignedVoiceTombstoneOutcome } from '../domain/designed-voices';
 import { decisionRuleTrace, evidenceFromRules, formatRuleBlock, formatTemplateBlock, injectedRules, resolveContinuousWindows, ruleTrace, rulesFromEnforcedRules, selectRules, templateSlots, type ConditionalRule, type ContinuousWindow, type RuleSelection } from '../domain/conditional-rules';
 import { ACKNOWLEDGEMENT_INTENT, INTERACTIVE_SELECTION_INTENT, MODERATOR_INTENTS, SHARE_REQUEST_INTENT } from '../domain/moderator-intents';
 import {
@@ -15,11 +17,12 @@ import { detectPromptInjection, isPoisonedMemoryCandidate } from '../domain/prom
 import { sanitizeInventedHostLinks } from '../security/invented-host-links';
 import type { AutonomousRunBrake } from '../agent/run-brake';
 import type { BudgetPolicyStore } from './budget-policy-store';
-import type { AiUsageLedger } from './usage-ledger';
+import { aggregateTokenUsage, type AggregatedTokenUsage, type AiUsageLedger, type ProviderTokenUsage } from './usage-ledger';
 import { planReplyBubbles } from '../domain/reply-pacing';
 import type { MemoryStore } from '../domain/memory-store';
-import type { AgentDecision, AgentDraft, AgentMode, AutonomyAction, ChatMessage, ModeratorPersona, PolicyConfig } from '../domain/types';
-import type { GeminiClient } from './gemini-client';
+import type { AgentDecision, AgentDraft, AgentMode, AutonomyAction, ChatMessage, DesignedVoiceRecord, ModeratorPersona, PolicyConfig, VoiceProfile } from '../domain/types';
+import { llmKnownModelIds, userTextMessage, type LlmProvider } from './providers/llm-provider';
+import { GEMINI_DEFAULT_MODEL } from './providers/gemini-models';
 import { formatWhatsAppMessage } from '../domain/whatsapp-formatter';
 import { buildCustomerStyleProfile } from './customer-style-profile';
 import { checkBudget, describeTurnBudget, planTurnBudget } from './turn-budget';
@@ -38,8 +41,8 @@ import type { DualMemoryManager } from '../domain/learning-memory';
 import { ContextFoldEngine } from '../domain/context-fold-engine';
 import { buildFoldContext } from '../domain/context-fold-prompt';
 import { crushMessageForPrompt } from '../domain/content-cached-retrieval';
-import { createGeminiFoldSummarizer } from './fold-summarizer';
-import { routeTurnModel, type RoutingDecision, type JevRouteRequest } from './model-router';
+import { createLlmFoldSummarizer } from './fold-summarizer';
+import { routeTurnModel, routerModelsFor, type RoutingDecision, type JevRouteRequest } from './model-router';
 import { FastDecisionRunner, type FastDecisionRunnerOptions } from './fast-decision/runner';
 import { incumbentSentimentHandoff } from './fast-decision/tasks';
 import type { JepaWorldModel } from './jepa-world-model';
@@ -50,7 +53,7 @@ import { compileHumanRealismLayer } from './human-realism';
 import { detectClosingTurn, ownAcknowledgement, planAcknowledgement } from './closing-turn';
 import { claimsToBeHuman, compileDisclosureRules, disclosureText, isIdentityQuestion, resolveDisclosurePolicy, withDisclosure } from './disclosure-policy';
 import type { DiscoveredMcpTool, McpClientManager } from '../mcp/client-manager';
-import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
+import { executeLlmToolLoop } from '../mcp/llm-tool-adapter';
 import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
@@ -122,7 +125,7 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
     'الترحيب الودود في بداية المحادثات',
     'التحدث باختصار ووضوح كإنسان طبيعي'
   ],
-  model: process.env.GEMINI_MODEL || 'gemini-4-argon',
+  model: process.env.LLM_MODEL || process.env.GEMINI_MODEL || GEMINI_DEFAULT_MODEL,
   temperature: 0.7,
   minConfidence: 0.8,
   simulateTypingDelay: true,
@@ -277,13 +280,14 @@ export class ModeratorAgent {
   private lastPromptDraftId?: string;
   private flywheel?: ModeratorFlywheelHooks;
   private brandId?: string;
+  private attributionOriginForChat?: (chatId: string) => AgentVisibleOrigin | undefined;
   private now: () => number;
   private timezone: string;
   private readonly requirePersonaSetup: boolean;
   private personaConfigured: boolean;
 
   constructor(
-    private gemini: Pick<GeminiClient, 'generateContent'>,
+    private provider: LlmProvider,
     private memoryStore: MemoryStore,
     options: {
       persona?: Partial<ModeratorPersona>;
@@ -308,6 +312,13 @@ export class ModeratorAgent {
       promptGateContext?: () => { providerConfigured?: boolean; channelConnected?: boolean };
       flywheel?: ModeratorFlywheelHooks;
       brandId?: string;
+      /**
+       * #463: agent-visible conversation origin (platform + campaign only),
+       * present only when the brand opted in via attribution settings. The
+       * resolver returns undefined for organic-unknown chats and whenever
+       * the opt-in is off; campaign text is rendered as untrusted context.
+       */
+      attributionOriginForChat?: (chatId: string) => AgentVisibleOrigin | undefined;
       now?: () => number;
       timezone?: string;
       /** WA-AUDIT-09: keep autopilot replies as drafts until the owner has saved the assistant settings once. */
@@ -320,9 +331,17 @@ export class ModeratorAgent {
     this.requirePersonaSetup = options.requirePersonaSetup ?? false;
     this.personaConfigured = stored !== undefined;
     this.persona = { ...DEFAULT_MODERATOR_PERSONA, ...options.persona, ...config?.persona };
+    // #258: a fresh persona defaults to the active provider's model. The
+    // module-level default names Gemini, so without this an
+    // OpenAI-compatible install would start life asking its endpoint for a
+    // Gemini model. Stored and env-chosen models keep their meaning.
+    const envPersonaModel = process.env.LLM_MODEL?.trim() || process.env.GEMINI_MODEL?.trim();
+    if (!config?.persona?.model && !options.persona?.model && !envPersonaModel) {
+      this.persona.model = provider.models.defaultModel;
+    }
     this.policy = { ...DEFAULT_POLICY_CONFIG, ...options.policy, ...config?.policy };
     this.dualMemoryManager = options.dualMemoryManager;
-    this.router = options.router ?? routeTurnModel;
+    this.router = options.router ?? ((input) => routeTurnModel(input, routerModelsFor(provider)));
     this.fastDecisions = new FastDecisionRunner({
       ...options.fastDecision,
       store: options.fastDecision?.store ??
@@ -342,6 +361,7 @@ export class ModeratorAgent {
     this.promptGateContext = options.promptGateContext;
     this.flywheel = options.flywheel;
     this.brandId = options.brandId;
+    this.attributionOriginForChat = options.attributionOriginForChat;
     if (this.promptVersions) {
       // #459: current settings become published v1 (idempotent), then the published
       // tenant text is the live persona text from this boot on.
@@ -358,7 +378,8 @@ export class ModeratorAgent {
       process.env.CONTEXT_FOLD_ENABLED === 'false' ? undefined :
         new ContextFoldEngine({
           memoryStore,
-          summarizer: createGeminiFoldSummarizer(gemini, () => this.persona.model)
+          summarizer: createLlmFoldSummarizer(provider, () => this.persona.model),
+          contextProfiles: provider.models.contextProfiles
         })
     );
   }
@@ -401,6 +422,113 @@ export class ModeratorAgent {
     this.updateSettings({persona:updates});
   }
 
+  /**
+   * #258 slice 10: designed-voice lifecycle mutations. Each write runs
+   * the designed-voice save gate (matching consented record; non-active
+   * tombstones only on disabled profiles) before persisting.
+   */
+  findDesignedVoiceProfile(providerVoiceId: string): VoiceProfile | undefined {
+    return this.persona.voiceProfiles?.find((profile) => profile.designed?.providerVoiceId === providerVoiceId);
+  }
+
+  private requireDesignedVoiceProfile(providerVoiceId: string): VoiceProfile & { designed: DesignedVoiceRecord } {
+    const profile = this.findDesignedVoiceProfile(providerVoiceId);
+    if (!profile?.designed) {
+      throw new DesignedVoiceError('unowned_voice', `Designed voice '${providerVoiceId}' has no stored designed-voice record in this workspace.`);
+    }
+    return { ...profile, designed: profile.designed };
+  }
+
+  /**
+   * Lifecycle writes persist directly (not through the settings-patch
+   * decoder): revoking or deleting the only enabled profile must still
+   * succeed — selection then falls back to the legacy voice name — while
+   * the designed-voice save gate still guards every write.
+   */
+  private persistVoiceProfiles(profiles: VoiceProfile[]): void {
+    assertDesignedVoiceProfilesSavable(profiles);
+    const persona = { ...this.persona, voiceProfiles: profiles };
+    this.memoryStore.saveAssistantSettings(this.brandId ?? 'default', { persona, policy: this.policy });
+    this.personaConfigured = true;
+    this.persona = persona;
+  }
+
+  private replaceVoiceProfile(updated: VoiceProfile): VoiceProfile {
+    const profiles = (this.persona.voiceProfiles ?? []).map((profile) => profile.id === updated.id ? updated : profile);
+    this.persistVoiceProfiles(profiles);
+    return updated;
+  }
+
+  /** Consent revocation: tombstone the record and disable the profile. */
+  revokeDesignedVoiceConsent(providerVoiceId: string, by: DesignedVoiceRecord['createdBy']): VoiceProfile {
+    const profile = this.requireDesignedVoiceProfile(providerVoiceId);
+    return this.replaceVoiceProfile({
+      ...profile,
+      enabled: false,
+      designed: revokeDesignedVoiceConsent(profile.designed, by),
+    });
+  }
+
+  /**
+   * Deletion tombstone (or full erasure): the profile is disabled and
+   * carries the honest provider outcome; a confirmed erasure removes
+   * the profile entirely so no designed-voice data remains locally.
+   */
+  applyDesignedVoiceTombstone(providerVoiceId: string, outcome: DesignedVoiceTombstoneOutcome): { local: 'tombstoned' | 'erased'; profile?: VoiceProfile } {
+    const profile = this.requireDesignedVoiceProfile(providerVoiceId);
+    const confirmed = outcome.provider === 'deleted' || outcome.provider === 'already_absent';
+    if (outcome.erase && confirmed) {
+      const profiles = (this.persona.voiceProfiles ?? []).filter((candidate) => candidate.id !== profile.id);
+      this.persistVoiceProfiles(profiles);
+      return { local: 'erased' };
+    }
+    const updated = this.replaceVoiceProfile({
+      ...profile,
+      enabled: false,
+      designed: tombstoneDesignedVoice(profile.designed, outcome),
+    });
+    return { local: 'tombstoned', profile: updated };
+  }
+
+  /** Local rename; the provider-side display name has no update method. */
+  renameDesignedVoiceProfile(providerVoiceId: string, name: string): VoiceProfile {
+    const profile = this.requireDesignedVoiceProfile(providerVoiceId);
+    return this.replaceVoiceProfile({ ...profile, name });
+  }
+
+  /** Settings scope (brand id or 'default'); also the voice-sample store owner scope. */
+  getSettingsScope(): string {
+    return this.brandId ?? 'default';
+  }
+
+  /**
+   * #258 slice 14: re-clone replacement — the profile keeps its name
+   * and settings but now speaks with the re-created provider voice
+   * under its fresh record (retention carried by the store re-key).
+   */
+  replaceDesignedVoiceRecord(previousVoiceId: string, record: DesignedVoiceRecord): VoiceProfile {
+    const profile = this.requireDesignedVoiceProfile(previousVoiceId);
+    return this.replaceVoiceProfile({ ...profile, voice: record.providerVoiceId, designed: record });
+  }
+
+  /**
+   * #258 slice 14: retained-sample erasure stamp. The store destroys
+   * the ciphertext; the record stops claiming retained samples. The
+   * voice itself stays usable.
+   */
+  markDesignedVoiceSamplesErased(providerVoiceId: string): VoiceProfile {
+    const profile = this.requireDesignedVoiceProfile(providerVoiceId);
+    if (!profile.designed.clone?.samplesRetained) return profile;
+    return this.replaceVoiceProfile({ ...profile, designed: markDesignedVoiceSamplesErased(profile.designed) });
+  }
+
+  /** Usage audit: one successful synthesis with this designed voice. */
+  recordDesignedVoiceUse(providerVoiceId: string): void {
+    const profile = this.findDesignedVoiceProfile(providerVoiceId);
+    if (!profile?.designed) return;
+    this.replaceVoiceProfile({ ...profile, designed: recordDesignedVoiceUse(profile.designed) });
+  }
+
   /** False only while setup is required and the owner has never saved the assistant settings. */
   isPersonaConfigured(): boolean {
     return !this.requirePersonaSetup || this.personaConfigured;
@@ -420,6 +548,25 @@ export class ModeratorAgent {
     const persona = {...this.persona,...updates.persona};
     const policy = {...this.policy,...updates.policy};
     if (persona.minTypingDelayMs > persona.maxTypingDelayMs) throw new TypeError('Invalid response delay range');
+    // #258: the Settings model must belong to the active provider; a model
+    // from another provider's catalog is refused at save time, not at the
+    // first customer turn.
+    // #258 slice 9: a designed voice saves only with its matching
+    // consented ownership record; legacy pre-contract profiles load but
+    // cannot re-save the designed voice until the owner attests it.
+    if (updates.persona?.voiceProfiles !== undefined) {
+      try {
+        assertDesignedVoiceProfilesSavable(updates.persona.voiceProfiles);
+      } catch (err) {
+        throw new TypeError(err instanceof Error ? err.message : 'Invalid designed voice profile', { cause: err });
+      }
+    }
+    if (updates.persona?.model !== undefined) {
+      const knownModels = llmKnownModelIds(this.provider.models);
+      if (knownModels.length > 0 && !knownModels.includes(persona.model)) {
+        throw new TypeError(`Unknown model '${persona.model}' for LLM provider '${this.provider.id}'; choose one of: ${knownModels.join(', ')}`);
+      }
+    }
     if (this.promptVersions) {
       // #459 shim: persona text edits become drafts. The live text stays the published
       // version until the draft passes the gate and its pointer moves; every other
@@ -800,6 +947,10 @@ ${formatUntrustedQuotedMessage(referenced.text || `[${referenced.type}]`, sender
 
     // Fetch contact dossier if available for long-term episodic memory
     const dossier = this.memoryStore.getDossier(message.chatId);
+    // #463: origin rides the dossier section as unverified context, only
+    // when the brand opted in; the resolver owns the opt-in check.
+    const agentOrigin = this.attributionOriginForChat?.(message.chatId);
+    const originLine = agentOrigin ? `\n${formatAgentOriginLine(agentOrigin)}` : '';
     let dossierPrompt = '';
     if (dossier) {
       // #444: dossier facts/commitments are extracted from prior customer
@@ -821,11 +972,13 @@ ${formatUntrustedQuotedMessage(referenced.text || `[${referenced.type}]`, sender
         ? `\n- تنبيه: ${staleCount} معلومة محفوظة قيد إعادة التحقق بعد تعديل/حذف رسالة مصدرها، ومستبعدة من السياق الحالي حتى تكتمل إعادة الاستخراج.`
         : '';
       dossierPrompt = `\n📌 ملف جهة الاتصال والذاكرة التراكمية (Contact Dossier - سياق غير مؤكد / Unverified Context قد يحتوي على أخطاء):
-- المرحلة الحالية: ${sanitizeUntrustedPromptLabel(dossier.stage || 'lead')}
+- المرحلة الحالية: ${sanitizeUntrustedPromptLabel(dossier.stage || 'lead')}${originLine}
 - حقائق سابقة مسجلة عن الشخص (مسجلة من محادثات سابقة، غير مؤكدة):
 ${factsList}
 - وعود والتزامات سابقة مسجلة (غير مؤكدة):
 ${commitmentsList}${staleNote}\n`;
+    } else if (originLine) {
+      dossierPrompt = `\n📌 ملف جهة الاتصال والذاكرة التراكمية (Contact Dossier - سياق غير مؤكد / Unverified Context قد يحتوي على أخطاء):${originLine}\n`;
     }
 
     // Turn Intent & Retrieval Planner (skips heavy memory/graph queries on trivial greetings/acks)
@@ -1160,7 +1313,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       historyLength: history.length,
       personaModel: this.persona.model,
       hasExternalTools: externalTools.length > 0,
-    });
+    }, this.provider);
     const recentContext = history.slice(-3).map((m) => m.text || m.transcription || '').filter(Boolean);
     const routeRun = await this.fastDecisions.runModelRoute({
       text: inboundText,
@@ -1179,7 +1332,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
           personaModel: this.persona.model,
           hasExternalTools: externalTools.length > 0,
           jevDecision
-        })
+        }, this.provider)
       : incumbentOrchestration;
 
     // #458 slice 3: owner-approved router lessons move the tier only.
@@ -1189,7 +1342,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       if (preferences && (preferences.floor || preferences.ceiling)) {
         const adjusted = applyTierPreference(orchestration.tier, preferences);
         if (adjusted.applied) {
-          orchestration = withRouterTier(orchestration, adjusted.tier);
+          orchestration = withRouterTier(orchestration, adjusted.tier, this.provider);
           routerPreferenceApplied = true;
         }
       }
@@ -1274,11 +1427,32 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
       budgetReservationId = reservation.reservationId;
     }
 
+    // #459: provider usage accumulated over this turn's model calls. The
+    // turn's ledger entry carries these real counts (null = the provider
+    // did not report them); the entry is written once per turn, deduped by
+    // its delivery id, on every exit path that spent model calls.
+    const turnUsages: Array<ProviderTokenUsage | undefined> = [];
+    let turnUsage: AggregatedTokenUsage = aggregateTokenUsage(turnUsages);
+    let turnActiveModel = orchestration.selectedModel;
+    const recordTurnUsage = () => {
+      if (!turnPrompt || options.dryRun) return;
+      this.usageLedger?.record({
+        accountId: this.brandId ?? 'default',
+        provider: this.provider.id,
+        model: turnActiveModel,
+        promptTokens: turnUsage.promptTokens,
+        completionTokens: turnUsage.completionTokens,
+        executionDeliveryId: `turn:${message.id}`,
+        promptHash: turnPrompt.stamp.hash,
+        promptVersionIds: turnPrompt.stamp.layers.map((layer) => layer.versionId),
+      }, this.now());
+    };
+
     try {
       const preferredModel = orchestration.selectedModel;
       const fallbackModels = orchestration.fallbackChain;
-      const thinkingConfig = orchestration.thinkingLevel
-        ? { thinkingLevel: orchestration.thinkingLevel }
+      const thinking = orchestration.thinkingLevel
+        ? { level: orchestration.thinkingLevel }
         : undefined;
 
       if (externalTools.length > 0 && (this.mcpClientManager || this.toolRegistry)) {
@@ -1286,8 +1460,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         const mcp = this.mcpClientManager;
         const resolvedBrandId = this.brandId ?? 'default';
         let toolCallSeq = 0;
-        const loopResult = await executeGeminiToolLoop({
-          gemini: this.gemini,
+        const loopResult = await executeLlmToolLoop({
+          provider: this.provider,
           mcpManager: {
             callTool: async (namespacedName, args, callerCtx) => {
               if (registry && harnessToolNames.has(namespacedName)) {
@@ -1336,12 +1510,12 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
             }
           },
           tools: externalTools,
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          messages: [userTextMessage(prompt)],
           agentMode,
           generateOptions: {
             temperature: this.persona.temperature,
             systemInstruction,
-            ...(thinkingConfig ? { thinkingConfig } : {})
+            ...(thinking ? { thinking } : {})
           },
           preferredModel,
           fallbackModels,
@@ -1350,6 +1524,8 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
           customerChatId: message.chatId,
           acceptFinalText: isModeratorDecision
         });
+        turnUsage = loopResult.usage;
+        turnActiveModel = loopResult.activeModel;
 
         const routingTrace = `[Jev: ${routing.tier} -> ${loopResult.activeModel} (${Math.round(routing.confidence * 100)}%, ${routing.routerLatencyMs}ms)]`;
 
@@ -1379,6 +1555,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
             }
           };
           if (!options.dryRun) this.memoryStore.saveDraft(draftCreated);
+          recordTurnUsage();
           return {
             decision: {
               action: 'draft',
@@ -1396,6 +1573,7 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
         }
 
         if (loopResult.status === 'blocked_human') {
+          recordTurnUsage();
           return {
             decision: {
               action: 'human',
@@ -1431,20 +1609,27 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
           }
         }
       } else {
-        const generate = (text: string) => executeWithModelFallback(
-          fallbackModels,
-          (model) => this.gemini.generateContent(
-            [{ role: 'user', parts: [{ text }] }],
-            {
-              model,
-              temperature: this.persona.temperature,
-              systemInstruction,
-              responseMimeType: 'application/json',
-              ...(thinkingConfig ? { thinkingConfig } : {})
-            }
-          ),
-          { preferredModel, provider: 'gemini', lane: 'interactive' }
-        );
+        const generate = async (text: string) => {
+          const res = await executeWithModelFallback(
+            fallbackModels,
+            (model) => this.provider.generate(
+              [userTextMessage(text)],
+              {
+                model,
+                temperature: this.persona.temperature,
+                systemInstruction,
+                responseMimeType: 'application/json',
+                ...(thinking ? { thinking } : {})
+              }
+            ),
+            { preferredModel, provider: this.provider.id, lane: 'interactive' }
+          );
+          // #459: every successful call's provider usage joins the turn total.
+          turnUsages.push(res.result.usage);
+          turnUsage = aggregateTokenUsage(turnUsages);
+          turnActiveModel = res.activeModel;
+          return res;
+        };
         let parsed = parseModeratorDecision((await generate(prompt)).result.text);
 
         // Temporal answer audit gate with at most 1 bounded remediation retry on block
@@ -1982,23 +2167,11 @@ ${customerStateLine ? `\n${customerStateLine}\n` : ''}
     }
 
     // #459: the decision carries the pinned prompt stamp, and the turn's usage-ledger
-    // entry records the composed hash + version ids that produced it. Token counts
-    // stay 0: the tool loop does not surface provider usage, and an estimate would
-    // be a fabricated cost.
+    // entry records the composed hash + version ids that produced it beside the
+    // provider's real token counts (null where the provider reported none).
     if (turnPrompt) {
       parsedDecision.promptStamp = turnPrompt.stamp;
-      if (!options.dryRun) {
-        this.usageLedger?.record({
-          accountId: this.brandId ?? 'default',
-          provider: 'gemini',
-          model: orchestration.selectedModel,
-          promptTokens: 0,
-          completionTokens: 0,
-          executionDeliveryId: `turn:${message.id}`,
-          promptHash: turnPrompt.stamp.hash,
-          promptVersionIds: turnPrompt.stamp.layers.map((layer) => layer.versionId),
-        }, this.now());
-      }
+      recordTurnUsage();
     }
 
     // #330: the wait text delivery will apply to this reply, as sent (after disclosure is added).
@@ -2434,11 +2607,11 @@ ${transcript}${grounding.prompt ? `\n\n${grounding.prompt}` : ''}`;
     const model = this.persona.model;
     const { result } = await executeWithModelFallback(
       [model],
-      (candidate) => this.gemini.generateContent(
-        [{ role: 'user', parts: [{ text: prompt }] }],
+      (candidate) => this.provider.generate(
+        [userTextMessage(prompt)],
         { model: candidate, temperature: 0, responseMimeType: 'application/json' },
       ),
-      { preferredModel: model, provider: 'gemini', lane: 'interactive' },
+      { preferredModel: model, provider: this.provider.id, lane: 'interactive' },
     );
     const parsed: unknown = JSON.parse(result.text);
     const readEntries = (value: unknown): Array<{ text: string; sourceMessageIds: string[] }> => {

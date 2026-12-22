@@ -23,6 +23,7 @@ import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { SendIntentService } from '../src/domain/send-intent-service';
 import { isRecord } from '../src/domain/sqlite-values';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #501 slice 4: owner-configured join-request auto-policies — the named
 // exclusion in slice 3 (#652). Policies are OFF by default and fail closed:
@@ -416,7 +417,7 @@ describe('join auto-policy catalog + MCP + REST surfaces', () => {
     const memoryStore = new MemoryStore({ dataDir: ':memory:' });
     const ctx: McpToolContext = {
       memoryStore,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
       whatsappClient: new WhatsAppSocketClient(),
       getDelivery: () => new SendIntentService({ memoryStore, sendText: async () => ({ messageId: 'mcp-test' }) }),
       groupAdmin: service,
@@ -449,7 +450,7 @@ describe('join auto-policy catalog + MCP + REST surfaces', () => {
     const server = createApiServer({
       memoryStore,
       whatsappClient: new WhatsAppSocketClient(),
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
       sse: new SSEBroadcaster(),
       groupAdmin: service,
     });

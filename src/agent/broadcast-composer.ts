@@ -1,12 +1,12 @@
 import { isRecord } from '../mcp/records';
-import { executeWithModelFallback, resolveModelChain } from '../ai/model-fallback';
-import type { GeminiClient } from '../ai/gemini-client';
+import { executeWithModelFallback } from '../ai/model-fallback';
+import { userTextMessage, type LlmProvider } from '../ai/providers/llm-provider';
 import type { BroadcastAudienceFilter, BroadcastHistoryEntry, BroadcastRichContent, EligibleContact } from '../domain/broadcast-types';
 import { scrubCredentials } from '../domain/learning-memory';
 import { escapeUntrustedTagBreakout, neutralizeUntrustedInlineText } from '../ai/context-tiers';
 
 export interface BroadcastComposerDeps {
-  gemini?: Pick<GeminiClient, 'generateContent'>;
+  provider?: LlmProvider;
   brandName?: string;
   brandContext?: (goal: string) => Promise<string[]>;
 }
@@ -20,21 +20,18 @@ export class BroadcastComposer {
 
   /**
    * Parses a natural-language audience prompt into a structured BroadcastAudienceFilter.
-   * Falls back deterministically to keyword search if Gemini is unavailable.
+   * Falls back deterministically to keyword search if the model provider is unavailable.
    */
   async parseAudiencePrompt(prompt: string): Promise<BroadcastAudienceFilter> {
     const trimmed = prompt.trim();
     if (!trimmed) return {};
-    if (!this.deps.gemini) {
+    if (!this.deps.provider) {
       return { query: trimmed };
     }
 
     try {
-      const response = await this.deps.gemini.generateContent(
-        [{
-          role: 'user',
-          parts: [{
-            text: `Convert this WhatsApp broadcast audience description into a JSON filter object with optional keys:
+      const response = await this.deps.provider.generate(
+        [userTextMessage(`Convert this WhatsApp broadcast audience description into a JSON filter object with optional keys:
 - "query": string (keywords to match in name, notes, facts, memories)
 - "stages": string[] (subset of ["lead", "qualified", "customer", "vip"])
 - "activeWithinDays": number
@@ -42,9 +39,7 @@ export class BroadcastComposer {
 - "minMessages": number
 
 Description: ${trimmed}
-Return ONLY valid JSON.`
-          }]
-        }],
+Return ONLY valid JSON.`)],
         {
           responseMimeType: 'application/json',
           temperature: 0.1,
@@ -77,7 +72,7 @@ Return ONLY valid JSON.`
   ): Promise<string> {
     const fallback = this.deterministicPersonalize(contact, messageGoal, options.isFollowUp);
     if (options.templateOnly) return fallback;
-    if (!this.deps.gemini) {
+    if (!this.deps.provider) {
       if (options.requireAI) throw new Error("AI personalization requires a configured model");
       return fallback;
     }
@@ -110,11 +105,11 @@ Return ONLY valid JSON.`
         `- Return ONLY the final message text.`,
       ].join('\n\n');
 
-      const gemini = this.deps.gemini;
-      const contents = [{ role: 'user' as const, parts: [{ text: prompt }] }];
-      const {result: res} = await executeWithModelFallback(resolveModelChain(), model => gemini.generateContent(contents, {
+      const provider = this.deps.provider;
+      const contents = [userTextMessage(prompt)];
+      const {result: res} = await executeWithModelFallback(provider.fallbackChainFor(), model => provider.generate(contents, {
         model, temperature: 0.55, maxOutputTokens: 450, deadlineMs: 30000, signal: options.signal,
-      }), {provider:'gemini', lane:'background', deadlineMs:45000, maxAttempts:2, signal:options.signal});
+      }), {provider:provider.id, lane:'background', deadlineMs:45000, maxAttempts:2, signal:options.signal});
       const text = res.text?.trim();
       if (!text || text.length > 4000 || /\{\{/.test(text)) { if (options.requireAI) throw new Error("Invalid AI draft"); return fallback; }
       const scrubbed = scrubCredentials(text);

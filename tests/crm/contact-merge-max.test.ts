@@ -11,6 +11,7 @@ import { applyPhoneBackfill, scanPhoneBackfill } from '../../src/crm/contact-bac
 import { MemoryStore } from '../../src/domain/memory-store';
 import { createApiServer } from '../../src/server/api';
 import { SSEBroadcaster } from '../../src/server/sse';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const CANON = '201012345678@s.whatsapp.net';
 const LEGACY = '01012345678@s.whatsapp.net';
@@ -22,7 +23,7 @@ function createTestStore(): MemoryStore {
 
 function createTestApp(store: MemoryStore) {
   const moderatorAgent = new ModeratorAgent(
-    { generateContent: async () => { throw new Error('Unexpected Gemini call'); } },
+    llmProviderFromGeminiStub({ generateContent: async () => { throw new Error('Unexpected Gemini call'); } }),
     store,
   );
   return createApiServer({ memoryStore: store, moderatorAgent, sse: new SSEBroadcaster() });

@@ -4,6 +4,7 @@ import { CeoCommandHandler } from '../../src/agent/team-coordinator/executive/ce
 import { ConflictMediator } from '../../src/agent/team-coordinator/executive/conflict-mediator';
 import { FollowUpAutopilot } from '../../src/agent/team-coordinator/executive/followup-autopilot';
 import type { AgentDraft, ChatMessage, ChatSummary, ContactDossier } from '../../src/domain/types';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 function makeMemoryDouble() {
   const chats = new Map<string, ChatSummary>();
@@ -37,7 +38,7 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
     const handler = new CeoCommandHandler({
       store,
       memoryStore: memory,
-      geminiClient: {
+      provider: llmProviderFromGeminiStub({
         generateContent: async () => ({
           text: JSON.stringify({
             isExecutiveCommand: true,
@@ -46,7 +47,7 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
             taskSummary: 'متابعة الباك إند',
           }),
         }),
-      },
+      }),
       sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
       publishSse: () => {},
     });
@@ -133,14 +134,14 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
         const sent: Array<{ chatId: string; text: string }> = [];
         const mediator = new ConflictMediator({
           store, memoryStore: makeMemoryDouble(), now: () => now,
-          geminiClient: { generateContent: async () => ({ text: JSON.stringify({
+          provider: llmProviderFromGeminiStub({ generateContent: async () => ({ text: JSON.stringify({
             outcome: 'escalate_to_ceo', summary: 'Waiting for assets', optionA: 'Ask for an update', optionB: 'Review later',
             brief: {
               coreDisagreement: 'Unclear dependency', sideA: { needs: 'Asset handover', constraint: 'Launch deadline' },
               sideB: { needs: 'Invented second position', constraint: 'Unverified constraint' }, agreements: ['Not confirmed'],
               middleOption: { action: 'Provisional revision', owner: 'Sarah', by: 'Thursday' }, confidence: 'high'
             }
-          }) }) },
+          }) }) }),
           sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
           publishSse: () => {},
         });
@@ -199,7 +200,7 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
       now: () => Date.UTC(2026, 11, 12, 10),
       store,
       memoryStore: memory,
-      geminiClient: {
+      provider: llmProviderFromGeminiStub({
         generateContent: async () => ({
           text: JSON.stringify({
             outcome: 'auto_resolved',
@@ -207,7 +208,7 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
             messageToEmployee: 'يا قسورة، سارة بتقول إن التصميم اتسلم: https://figma.com/file/123',
           }),
         }),
-      },
+      }),
       sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
       publishSse: () => {},
     });
@@ -234,7 +235,7 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
       now: () => clock,
       store,
       memoryStore: memory,
-      geminiClient: {
+      provider: llmProviderFromGeminiStub({
         generateContent: async () => ({
           text: JSON.stringify({
             outcome: 'escalate_to_ceo',
@@ -243,7 +244,7 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
             optionB: 'تأجيل عميل A ليوم غد',
           }),
         }),
-      },
+      }),
       sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
       publishSse: () => {},
     });
@@ -265,7 +266,7 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
     const handler = new CeoCommandHandler({
       store,
       memoryStore: memory,
-      geminiClient: { generateContent: async () => ({ text: '{}' }) },
+      provider: llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }),
       sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
       publishSse: () => {},
     });
@@ -305,7 +306,7 @@ describe('ConflictMediator owner control and privacy (#288)', () => {
       now: () => Date.UTC(2026, 11, 12, 10),
       store,
       memoryStore: memory,
-      geminiClient: { generateContent: async () => ({ text: JSON.stringify(analysis) }) },
+      provider: llmProviderFromGeminiStub({ generateContent: async () => ({ text: JSON.stringify(analysis) }) }),
       sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
       publishSse: (event) => { events.push(event); },
     });

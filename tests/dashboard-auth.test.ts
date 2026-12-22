@@ -6,6 +6,7 @@ import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { createApiServer } from '../src/server/api';
 import { assertSafeDashboardBind, dashboardLoginPeer, readTrustedLoginProxies } from '../src/server/dashboard-auth';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const DASHBOARD_TOKEN = 'test-owner-token-with-adequate-entropy-123456';
 
@@ -25,7 +26,7 @@ function appWithDashboardAuth() {
     dashboardToken: DASHBOARD_TOKEN,
     memoryStore,
     whatsappClient,
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
     sse: new SSEBroadcaster()
   });
   return { app, getDisconnects: () => disconnects };

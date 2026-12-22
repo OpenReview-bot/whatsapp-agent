@@ -17,6 +17,7 @@ import { broadcastTools } from '../src/mcp/tools/broadcasts';
 import { registerBroadcastRoutes } from '../src/server/broadcast-routes';
 import { MetaCloudApi, type MetaCloudWebhookEvent } from '../src/transport/meta-cloud-api';
 import { isRecord } from '../src/mcp/records';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const NOW = 1_700_000_000_000;
 const AHMED = '201001112233@s.whatsapp.net';
@@ -540,7 +541,7 @@ describe('#417 slice 2: API, MCP and doctor parity', () => {
     const ctx: McpToolContext = {
       memoryStore: h.memoryStore,
       whatsappClient: { getState: () => ({ state: 'connected', updatedAt: NOW }) },
-      moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, h.memoryStore),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), h.memoryStore),
       getDelivery: () => { throw new Error('not used'); },
       broadcastOrchestrator: h.orchestrator,
     };

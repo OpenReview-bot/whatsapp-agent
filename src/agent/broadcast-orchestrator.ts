@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { VoiceSynthesizer } from '../ai/voice-synthesizer';
+import type { TtsProvider } from '../ai/providers/speech';
 import type { LinkPreviewOutcome } from './link-preview';
 import { isPacing, type BroadcastStore } from '../domain/broadcast-store';
 import { scrubCredentials } from '../domain/learning-memory';
@@ -75,8 +75,8 @@ export interface BroadcastOrchestratorDeps {
   whatsappClient?: Pick<WhatsAppSocketClient, 'sendMessage' | 'sendRichMedia' | 'sendVoiceNote' | 'getState'>;
   metaClient?: Pick<MetaCloudApi, 'sendText' | 'sendRichMedia' | 'sendTemplate' | 'listTemplates'>;
   templateStore?: MetaTemplateStore;
-  voiceSynthesizer?: Pick<VoiceSynthesizer, 'synthesizeVoice'>;
-  voiceName?: (chatId: string) => Parameters<VoiceSynthesizer['synthesizeVoice']>[1];
+  voiceSynthesizer?: Pick<TtsProvider, 'synthesizeVoice' | 'available' | 'unavailableReason'>;
+  voiceName?: (chatId: string) => Parameters<TtsProvider['synthesizeVoice']>[1];
   defaultTransport?: 'baileys' | 'meta-cloud';
   /** #493: onWhatsApp verification preflight/recheck; absent keeps dispatch unchanged. */
   verification?: WhatsAppVerificationService;
@@ -822,7 +822,7 @@ export class BroadcastOrchestrator {
         return { messageId: res.messageId, transportUsed };
       }
 
-      if (richContent.kind === 'voice_note' && !this.deps.voiceSynthesizer) throw new Error('Voice synthesis unavailable');
+      if (richContent.kind === 'voice_note' && !this.deps.voiceSynthesizer?.available) throw new Error(this.deps.voiceSynthesizer?.unavailableReason ?? 'Voice synthesis unavailable');
       if (richContent.kind === 'voice_note' && this.deps.voiceSynthesizer) {
         const audio = await this.deps.voiceSynthesizer.synthesizeVoice(text, this.deps.voiceName?.(recipient.chatId) ?? 'Kore');
         this.assertStudioSendAllowed(campaign, recipient);

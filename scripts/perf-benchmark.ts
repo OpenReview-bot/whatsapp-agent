@@ -7,6 +7,7 @@ import { SendIntentService } from '../src/domain/send-intent-service';
 import { DiagnosticsCore } from '../src/observability/diagnostics-core';
 import type { ChatMessage } from '../src/domain/types';
 import { GeminiClient, type GeminiGenerateOptions, type ChatContent } from '../src/ai/gemini-client';
+import { GeminiProvider } from '../src/ai/providers/gemini-provider';
 
 interface BenchmarkReport {
   timestamp: string;
@@ -234,7 +235,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
   console.log('⚡ [Benchmark] Profiling 100 Simulated Inbound Turns (Hot-Path Latency & Peak RSS)...');
   const memoryStore = new MemoryStore({ dataDir: ':memory:' });
   const mockGemini = new MockInstantGemini();
-  const moderator = new ModeratorAgent(mockGemini, memoryStore);
+  const moderator = new ModeratorAgent(new GeminiProvider(mockGemini), memoryStore);
   const coordinator = new AgentTurnCoordinator({
     moderator,
     memory: memoryStore,

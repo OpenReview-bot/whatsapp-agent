@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CeoExecutiveSettingsStore, type CeoFollowUpThread, type DelegationContract } from '../../src/agent/team-coordinator/executive/ceo-settings';
 import { CeoCommandHandler } from '../../src/agent/team-coordinator/executive/ceo-command-handler';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 function requireThread(thread: CeoFollowUpThread | undefined): CeoFollowUpThread {
   if (!thread) throw new Error('expected the store to return the thread');
@@ -159,7 +160,7 @@ function handlerWith(modelJson: string) {
     const handler = new CeoCommandHandler({
       store,
       memoryStore: memory,
-      geminiClient: { generateContent: async () => ({ text: modelJson }) },
+      provider: llmProviderFromGeminiStub({ generateContent: async () => ({ text: modelJson }) }),
       sendDirectMessage: async (chatId: string, text: string) => { sent.push({ chatId, text }); },
       publishSse: () => {},
     });

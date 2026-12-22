@@ -11,6 +11,7 @@ import { SendLedger, type SendIntentInput } from '../src/domain/send-ledger';
 import { DiagnosticsCore } from '../src/observability/diagnostics-core';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const stores: MemoryStore[] = [];
 const ownerToken = 'owner-only-test-authorization-value';
@@ -42,9 +43,9 @@ const intent = (overrides: Partial<SendIntentInput> = {}): SendIntentInput => ({
 
 function api(store: MemoryStore, diagnostics: DiagnosticsCore) {
   const whatsappClient = new WhatsAppSocketClient();
-  const moderatorAgent = new ModeratorAgent({ generateContent: async () => {
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => {
     throw new Error('Unexpected model call in diagnostics test');
-  } }, store);
+  } }), store);
   return createApiServer({
     dashboardToken: ownerToken,
     memoryStore: store,

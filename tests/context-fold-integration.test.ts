@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Database } from 'bun:sqlite';
-import { GeminiClient, type ChatContent, type GeminiGenerateOptions } from '../src/ai/gemini-client';
+import { type ChatContent, type GeminiGenerateOptions } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { ContextFoldEngine } from '../src/domain/context-fold-engine';
 import { buildFoldContext } from '../src/domain/context-fold-prompt';
@@ -12,6 +12,7 @@ import { createWhatsAppMcpServer } from '../src/mcp/server';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const chatId = 'contact-one@s.whatsapp.net';
 const otherChat = 'contact-other@s.whatsapp.net';
@@ -51,11 +52,10 @@ describe('Fold prompt assembly and lineage safety', () => {
     const { memory, messages, fold } = setup();
     memory.saveFold(fold);
     const observed: { prompt: string; systemInstruction?: string }[] = [];
-    const mockGemini = new GeminiClient({ apiKey: 'test-key' });
-    mockGemini.generateContent = async (contents: ChatContent[], options?: GeminiGenerateOptions) => {
+    const mockGemini = llmProviderFromGeminiStub(async (contents: ChatContent[], options?: GeminiGenerateOptions) => {
       observed.push({ prompt: contents[0]?.parts[0]?.text ?? '', systemInstruction: options?.systemInstruction });
       return { text: JSON.stringify({ action: 'reply', intent: 'greeting', replyText: 'تمام', confidence: 0.99 }) };
-    };
+    });
     const agent = new ModeratorAgent(mockGemini, memory);
     const incoming: ChatMessage = {
       ...requireValue(messages[19]), id: 'new-inbound', text: 'فاكر الاتفاق القديم؟'
@@ -173,8 +173,7 @@ describe('Fold operator tools and REST API', () => {
   test('MCP tools are registered, chat-scoped, searched and decompressed with bounded context', async () => {
     const { memory, messages, fold } = setup();
     memory.saveFold(fold);
-    const gemini = new GeminiClient({ apiKey: 'test-key' });
-    gemini.generateContent = async () => ({ text: '{}' });
+    const gemini = llmProviderFromGeminiStub(async () => ({ text: '{}' }));
     const agent = new ModeratorAgent(gemini, memory);
     const server = createWhatsAppMcpServer({
       memoryStore: memory,
@@ -235,8 +234,7 @@ describe('Fold operator tools and REST API', () => {
       memoryStore: memory,
       summarizer: async () => ({ topic: 'History', summary: 'Verified history', factsExtracted: [] })
     });
-    const gemini = new GeminiClient({ apiKey: 'test-key' });
-    gemini.generateContent = async () => ({ text: '{}' });
+    const gemini = llmProviderFromGeminiStub(async () => ({ text: '{}' }));
     const agent = new ModeratorAgent(gemini, memory, { contextFoldEngine: engine });
     const app = createApiServer({
       memoryStore: memory, moderatorAgent: agent,

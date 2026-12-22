@@ -6,6 +6,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { SSEBroadcaster } from '../src/server/sse';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function setupServer() {
   const memory = new MemoryStore({ dataDir: testDataDir('sticker-api') });
@@ -13,7 +14,7 @@ function setupServer() {
   mockClient.getState = () => ({ state: 'connected', updatedAt: Date.now() });
   mockClient.disconnect = async () => {};
   mockClient.start = async () => {};
-  const mockAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memory);
+  const mockAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memory);
   const sse = new SSEBroadcaster();
 
   const app = createApiServer({

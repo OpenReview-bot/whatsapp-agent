@@ -8,8 +8,12 @@ import { openDatabase } from '../persistence/sqlite/datastore';
 import { dataFilePath } from '../persistence/sqlite/data-files';
 import type {
   AttributionOrigin, AttributionPlatform, AttributionTouch, AttributionTouchInput,
-  PendingClickCounts, PendingClickInput,
+  ClickIdKind, PendingClickCounts, PendingClickInput,
 } from './types';
+import {
+  decodeAttributionSettings, mergeAttributionSettings,
+  type AttributionSettings, type AttributionSettingsPatch,
+} from './settings';
 import type { PlannedConversion } from './conversions';
 import type { DueConversion } from './outbox';
 
@@ -22,6 +26,70 @@ export interface ConversionSuppressionCounts {
   optedOut: number;
   clickExpired: number;
   clickAgeUnknown: number;
+}
+
+/** One ledger row as the owner panel lists it. Click ids never appear here. */
+export interface ListedConversion {
+  idempotencyKey: string;
+  eventName: string;
+  platform: 'meta' | 'google';
+  state: string;
+  attempts: number;
+  nextAttemptAt: number;
+  suppressionReason?: string;
+  lastError?: string;
+  clickIdKind?: ClickIdKind;
+}
+
+export interface PlatformConversionHealth {
+  pending: number;
+  sent: number;
+  dead: number;
+  suppressed: number;
+  lastError?: string;
+}
+
+export type ConversionHealth = Record<'meta' | 'google', PlatformConversionHealth>;
+
+/** A Lead Ads delivery's lifecycle: received → intaken | refused | fetch_failed (retryable). */
+export type LeadAdState = 'received' | 'intaken' | 'refused' | 'fetch_failed';
+
+const LEAD_AD_STATES = new Set<string>(['received', 'intaken', 'refused', 'fetch_failed']);
+const isLeadAdState = (value: unknown): value is LeadAdState =>
+  typeof value === 'string' && LEAD_AD_STATES.has(value);
+
+/** An origin as merge previews name it: platform and campaign, never the click id. */
+export interface CarryOriginSummary {
+  platform: AttributionPlatform;
+  campaign?: string;
+  capturedAt: number;
+}
+
+export interface AttributionCarryPreview {
+  originWinner: 'source' | 'survivor' | 'none';
+  sourceOrigin?: CarryOriginSummary;
+  survivorOrigin?: CarryOriginSummary;
+  sourceTouches: number;
+  survivorTouches: number;
+  pendingConversions: number;
+}
+
+export interface AttributionCarryResult {
+  originWinner: 'source' | 'survivor' | 'none';
+  touchesMoved: number;
+  touchesDeduped: number;
+  conversionsMoved: number;
+  conversionsDeduped: number;
+  pendingClicksMoved: number;
+  leadAdsMoved: number;
+}
+
+function carryOriginSummary(origin: AttributionOrigin): CarryOriginSummary {
+  return {
+    platform: origin.platform,
+    ...(origin.utmCampaign ? { campaign: origin.utmCampaign } : {}),
+    capturedAt: origin.capturedAt,
+  };
 }
 
 const PLATFORM_NAMES = new Set<string>(['meta', 'google', 'organic']);
@@ -39,13 +107,21 @@ function asRecord(value: unknown): Record<string, unknown> {
 const claimsOrigin = (platform: AttributionPlatform): boolean => platform === 'meta' || platform === 'google';
 
 // utmTerm/utmContent join the proof only when present, so touches stored before they
-// existed keep verifying against the hash they were written with.
+// existed keep verifying against the hash they were written with. The click-id kind
+// follows the same rule for the kinds legacy rows could carry implicitly (gclid,
+// ctwa_clid); a distinguishing kind (gbraid, wbraid, fbclid, leadgen) joins the proof.
 const proofFields = (input: AttributionTouchInput): string => JSON.stringify([
   input.brandId, input.chatId, input.platform, input.clickId ?? '', input.sourceUrl ?? '',
   input.sourceId ?? '', input.sourceType ?? '', input.utmSource ?? '', input.utmMedium ?? '',
   input.utmCampaign ?? '', input.capturedAt,
   ...(input.utmTerm || input.utmContent ? [input.utmTerm ?? '', input.utmContent ?? ''] : []),
+  ...(input.clickIdKind && input.clickIdKind !== 'gclid' && input.clickIdKind !== 'ctwa_clid'
+    ? [input.clickIdKind] : []),
 ]);
+
+const CLICK_ID_KINDS = new Set<string>(['gclid', 'gbraid', 'wbraid', 'ctwa_clid', 'fbclid', 'leadgen']);
+const isClickIdKind = (value: unknown): value is ClickIdKind =>
+  typeof value === 'string' && CLICK_ID_KINDS.has(value);
 
 /** A pending funnel click binds within the same 30-day window touches are retained for. */
 export const PENDING_CLICK_TTL_MS = RETENTION_MS;
@@ -170,6 +246,33 @@ export class AttributionStore {
             bound_at INTEGER
           )`);
         db.run('CREATE INDEX IF NOT EXISTS attribution_pending_by_brand ON attribution_pending_clicks (brand_id, captured_at)');
+      } },
+      { version: 6, name: 'senders-settings-lead-ads', up: (db) => {
+        // #463 remainders: click-id kinds (Google uploads and the Lead Ads
+        // guard turn on them), the owner's rules settings, and the Lead Ads
+        // dedupe ledger. Rows written before this version keep a NULL kind;
+        // readers treat absence as the platform's legacy kind.
+        db.run('ALTER TABLE attribution_touches ADD COLUMN click_id_kind TEXT');
+        db.run('ALTER TABLE attribution_pending_clicks ADD COLUMN click_id_kind TEXT');
+        db.run('ALTER TABLE attribution_conversions ADD COLUMN click_id_kind TEXT');
+        db.run(`
+          CREATE TABLE IF NOT EXISTS attribution_settings (
+            brand_id TEXT PRIMARY KEY,
+            settings_json TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+          )`);
+        db.run(`
+          CREATE TABLE IF NOT EXISTS attribution_lead_ads (
+            leadgen_id TEXT PRIMARY KEY,
+            brand_id TEXT NOT NULL,
+            chat_id TEXT,
+            ad_id TEXT,
+            form_id TEXT,
+            state TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+          )`);
+        db.run('CREATE INDEX IF NOT EXISTS attribution_lead_ads_by_brand ON attribution_lead_ads (brand_id, created_at)');
       } }
     ]);
     const secretRow = asRecord(this.db.query('SELECT secret FROM attribution_secret WHERE singleton = 1').get());
@@ -216,11 +319,11 @@ export class AttributionStore {
       const id = randomUUID();
       this.db.run(
         `INSERT INTO attribution_touches
-           (id, brand_id, chat_id, platform, click_id, source_url, source_id, source_type,
+           (id, brand_id, chat_id, platform, click_id, click_id_kind, source_url, source_id, source_type,
             utm_source, utm_medium, utm_campaign, utm_term, utm_content, captured_at, first_touch, proof_hash)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          id, input.brandId, input.chatId, input.platform, input.clickId ?? null,
+          id, input.brandId, input.chatId, input.platform, input.clickId ?? null, input.clickIdKind ?? null,
           input.sourceUrl ?? null, input.sourceId ?? null, input.sourceType ?? null,
           input.utmSource ?? null, input.utmMedium ?? null, input.utmCampaign ?? null,
           input.utmTerm ?? null, input.utmContent ?? null,
@@ -283,6 +386,14 @@ export class AttributionStore {
         SELECT token_hash FROM attribution_pending_clicks WHERE captured_at <= ? ORDER BY captured_at, token_hash LIMIT 1000
       )
     `, [now - RETENTION_MS]);
+    // Lead Ads dedupe rows share the window: past it the intaken touch is
+    // pruned too, and Meta no longer redelivers, so the row names a contact
+    // for no remaining purpose.
+    this.db.run(`
+      DELETE FROM attribution_lead_ads WHERE leadgen_id IN (
+        SELECT leadgen_id FROM attribution_lead_ads WHERE created_at <= ? ORDER BY created_at, leadgen_id LIMIT 1000
+      )
+    `, [now - RETENTION_MS]);
     return removed;
   }
 
@@ -303,11 +414,11 @@ export class AttributionStore {
     const token = newRefToken();
     this.db.run(
       `INSERT INTO attribution_pending_clicks
-         (token_hash, brand_id, platform, click_id, utm_source, utm_medium, utm_campaign,
+         (token_hash, brand_id, platform, click_id, click_id_kind, utm_source, utm_medium, utm_campaign,
           utm_term, utm_content, surface, captured_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        hashRefToken(token), input.brandId, input.platform, input.clickId ?? null,
+        hashRefToken(token), input.brandId, input.platform, input.clickId ?? null, input.clickIdKind ?? null,
         input.utmSource ?? null, input.utmMedium ?? null, input.utmCampaign ?? null,
         input.utmTerm ?? null, input.utmContent ?? null, input.surface, input.capturedAt,
       ]
@@ -354,6 +465,7 @@ export class AttributionStore {
       const { claimedOrigin, created, touch } = this.recordTouch({
         brandId, chatId, platform, capturedAt,
         ...(text('click_id') ? { clickId: text('click_id') } : {}),
+        ...(isClickIdKind(rec.click_id_kind) ? { clickIdKind: rec.click_id_kind } : {}),
         ...utms,
       });
       // A UTM-only click lands on an organic touch the chat may already have from an ordinary
@@ -430,13 +542,13 @@ export class AttributionStore {
     if (existing !== null) return false;
     this.db.run(
       `INSERT OR IGNORE INTO attribution_conversions
-         (idempotency_key, brand_id, chat_id, platform, event_name, click_id, click_captured_at, value_cents, currency,
+         (idempotency_key, brand_id, chat_id, platform, event_name, click_id, click_id_kind, click_captured_at, value_cents, currency,
           state, attempts, next_attempt_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
       [
         conversion.idempotencyKey, conversion.brandId, conversion.chatId, conversion.platform,
-        conversion.eventName, conversion.clickId, conversion.clickCapturedAt, conversion.valueCents ?? null,
-        conversion.currency ?? null, now, now
+        conversion.eventName, conversion.clickId, conversion.clickIdKind ?? null, conversion.clickCapturedAt,
+        conversion.valueCents ?? null, conversion.currency ?? null, now, now
       ]
     );
     return true;
@@ -530,25 +642,284 @@ export class AttributionStore {
   }
 
   /** The owner's view of the ledger: what was planned, what went, and what did not. */
-  listConversions(brandId: string, limit = 100): {
-    idempotencyKey: string; eventName: string; state: string; attempts: number; suppressionReason?: string;
-  }[] {
+  listConversions(brandId: string, limit = 100): ListedConversion[] {
     return this.db.query(
       'SELECT * FROM attribution_conversions WHERE brand_id = ? ORDER BY created_at DESC, idempotency_key LIMIT ?'
     ).all(brandId, limit).map((row) => {
       const rec = asRecord(row);
-      const listed: {
-        idempotencyKey: string; eventName: string; state: string; attempts: number; suppressionReason?: string;
-      } = {
+      const listed: ListedConversion = {
         idempotencyKey: typeof rec.idempotency_key === 'string' ? rec.idempotency_key : '',
         eventName: typeof rec.event_name === 'string' ? rec.event_name : '',
+        platform: rec.platform === 'google' ? 'google' : 'meta',
         state: typeof rec.state === 'string' ? rec.state : 'pending',
         attempts: typeof rec.attempts === 'number' ? rec.attempts : 0,
+        nextAttemptAt: typeof rec.next_attempt_at === 'number' ? rec.next_attempt_at : 0,
       };
       if (typeof rec.suppression_reason === 'string' && rec.suppression_reason) {
         listed.suppressionReason = rec.suppression_reason;
       }
+      if (typeof rec.last_error === 'string' && rec.last_error) listed.lastError = rec.last_error;
+      if (isClickIdKind(rec.click_id_kind)) listed.clickIdKind = rec.click_id_kind;
       return listed;
+    });
+  }
+
+  /** Per-platform sender health for the owner panel: counts and the latest failure. */
+  conversionHealth(brandId: string): ConversionHealth {
+    const health: ConversionHealth = {
+      meta: { pending: 0, sent: 0, dead: 0, suppressed: 0 },
+      google: { pending: 0, sent: 0, dead: 0, suppressed: 0 },
+    };
+    const rows = this.db.query(
+      `SELECT platform, state, COUNT(*) AS total FROM attribution_conversions
+        WHERE brand_id = ? GROUP BY platform, state`
+    ).all(brandId);
+    for (const row of rows) {
+      const rec = asRecord(row);
+      const bucket = rec.platform === 'google' ? health.google : rec.platform === 'meta' ? health.meta : undefined;
+      if (!bucket || typeof rec.total !== 'number') continue;
+      if (rec.state === 'pending') bucket.pending = rec.total;
+      else if (rec.state === 'sent') bucket.sent = rec.total;
+      else if (rec.state === 'dead') bucket.dead = rec.total;
+      else if (rec.state === 'suppressed') bucket.suppressed = rec.total;
+    }
+    const errors = this.db.query(
+      `SELECT platform, last_error FROM attribution_conversions
+        WHERE brand_id = ? AND last_error IS NOT NULL ORDER BY created_at DESC, idempotency_key`
+    ).all(brandId);
+    for (const row of errors) {
+      const rec = asRecord(row);
+      const bucket = rec.platform === 'google' ? health.google : rec.platform === 'meta' ? health.meta : undefined;
+      if (bucket && bucket.lastError === undefined && typeof rec.last_error === 'string' && rec.last_error) {
+        bucket.lastError = rec.last_error;
+      }
+    }
+    return health;
+  }
+
+  /**
+   * The owner's retry action: a dead conversion goes back to pending with a
+   * fresh attempt budget, a pending one becomes due now. Sent and suppressed
+   * rows refuse — a suppressed conversion was held back on consent grounds,
+   * and no retry button may override that.
+   */
+  retryConversion(idempotencyKey: string, now = Date.now()): boolean {
+    const revived = this.db.run(
+      `UPDATE attribution_conversions
+          SET state = 'pending', attempts = 0, next_attempt_at = ?, last_error = NULL
+        WHERE idempotency_key = ? AND state = 'dead'`,
+      [now, idempotencyKey]
+    ).changes;
+    if (revived > 0) return true;
+    return this.db.run(
+      "UPDATE attribution_conversions SET next_attempt_at = ? WHERE idempotency_key = ? AND state = 'pending'",
+      [now, idempotencyKey]
+    ).changes > 0;
+  }
+
+  /** The owner's attribution rules for a brand; defaults until first saved. */
+  getAttributionSettings(brandId: string): AttributionSettings {
+    const row = this.db.query(
+      'SELECT settings_json FROM attribution_settings WHERE brand_id = ? LIMIT 1'
+    ).get(brandId);
+    if (!row) return decodeAttributionSettings(undefined);
+    const raw = asRecord(row).settings_json;
+    if (typeof raw !== 'string') return decodeAttributionSettings(undefined);
+    try {
+      return decodeAttributionSettings(JSON.parse(raw));
+    } catch {
+      return decodeAttributionSettings(undefined);
+    }
+  }
+
+  /** Saves a validated settings patch and returns the effective settings. */
+  saveAttributionSettings(brandId: string, patch: AttributionSettingsPatch, now = Date.now()): AttributionSettings {
+    const next = mergeAttributionSettings(this.getAttributionSettings(brandId), patch);
+    this.db.run(
+      `INSERT INTO attribution_settings (brand_id, settings_json, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(brand_id) DO UPDATE SET settings_json = excluded.settings_json, updated_at = excluded.updated_at`,
+      [brandId, JSON.stringify(next), now]
+    );
+    return next;
+  }
+
+  /**
+   * Records a Lead Ads delivery before its lead is fetched, so Meta's
+   * redeliveries dedupe on the leadgen id. Returns the stored row; a row in
+   * a terminal state (intaken, refused) is never reprocessed, while a
+   * fetch-failed row may be retried by the next redelivery.
+   */
+  recordLeadAd(input: {
+    leadgenId: string; brandId: string; adId?: string; formId?: string; now?: number;
+  }): { state: LeadAdState; created: boolean } {
+    const now = input.now ?? Date.now();
+    const inserted = this.db.run(
+      `INSERT OR IGNORE INTO attribution_lead_ads
+         (leadgen_id, brand_id, ad_id, form_id, state, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'received', ?, ?)`,
+      [input.leadgenId, input.brandId, input.adId ?? null, input.formId ?? null, now, now]
+    ).changes;
+    const row = this.db.query(
+      'SELECT state FROM attribution_lead_ads WHERE leadgen_id = ? LIMIT 1'
+    ).get(input.leadgenId);
+    const state = row ? asRecord(row).state : 'received';
+    return { state: isLeadAdState(state) ? state : 'received', created: inserted > 0 };
+  }
+
+  /** Moves a lead row to its outcome state, naming the chat it intaken into. */
+  markLeadAd(leadgenId: string, state: LeadAdState, chatId?: string, now = Date.now()): void {
+    this.db.run(
+      'UPDATE attribution_lead_ads SET state = ?, chat_id = COALESCE(?, chat_id), updated_at = ? WHERE leadgen_id = ?',
+      [state, chatId ?? null, now, leadgenId]
+    );
+  }
+
+  /**
+   * What a #424 identity merge would do to attribution, without writing:
+   * first-touch wins across the pair, so the earlier click origin survives
+   * and the later touch is kept as history.
+   */
+  previewAttributionCarry(brandId: string, sourceChatId: string, survivorChatId: string): AttributionCarryPreview {
+    const sourceOrigin = this.getOrigin(brandId, sourceChatId);
+    const survivorOrigin = this.getOrigin(brandId, survivorChatId);
+    const originWinner = this.carryWinner(brandId, sourceChatId, survivorChatId);
+    const pending = this.db.query(
+      `SELECT COUNT(*) AS total FROM attribution_conversions
+        WHERE brand_id = ? AND chat_id = ? AND state = 'pending'`
+    ).get(brandId, sourceChatId);
+    const pendingTotal = pending ? asRecord(pending).total : undefined;
+    return {
+      originWinner,
+      ...(sourceOrigin ? { sourceOrigin: carryOriginSummary(sourceOrigin) } : {}),
+      ...(survivorOrigin ? { survivorOrigin: carryOriginSummary(survivorOrigin) } : {}),
+      sourceTouches: this.listTouches(brandId, sourceChatId).length,
+      survivorTouches: this.listTouches(brandId, survivorChatId).length,
+      pendingConversions: typeof pendingTotal === 'number' ? pendingTotal : 0,
+    };
+  }
+
+  /**
+   * The carry crowns the pair's earliest click touch, ordered by capture
+   * time then touch id — the preview judges by the same ordering over the
+   * same rows, so the plan and the apply can never name different winners,
+   * including when both clicks share a capture time.
+   */
+  private carryWinner(
+    brandId: string, sourceChatId: string, survivorChatId: string
+  ): 'source' | 'survivor' | 'none' {
+    const earliestClick = (chatId: string): { capturedAt: number; id: string } | undefined => {
+      const row = this.db.query(
+        `SELECT id, captured_at FROM attribution_touches
+          WHERE brand_id = ? AND chat_id = ? AND click_id IS NOT NULL
+          ORDER BY captured_at, id LIMIT 1`
+      ).get(brandId, chatId);
+      if (!row) return undefined;
+      const rec = asRecord(row);
+      return typeof rec.id === 'string' && typeof rec.captured_at === 'number'
+        ? { capturedAt: rec.captured_at, id: rec.id } : undefined;
+    };
+    const sourceClick = earliestClick(sourceChatId);
+    const survivorClick = earliestClick(survivorChatId);
+    if (!sourceClick && !survivorClick) return 'none';
+    if (!sourceClick) return 'survivor';
+    if (!survivorClick) return 'source';
+    if (sourceClick.capturedAt !== survivorClick.capturedAt) {
+      return sourceClick.capturedAt < survivorClick.capturedAt ? 'source' : 'survivor';
+    }
+    return sourceClick.id < survivorClick.id ? 'source' : 'survivor';
+  }
+
+  /**
+   * Carries attribution across an identity merge, in one attribution-store
+   * transaction: source touches move to the survivor (proof hashes are
+   * recomputed, since the chat id is part of the proof), the earlier click
+   * keeps first-touch, identical clicks dedupe, pending conversions re-point
+   * with survivor idempotency keys (a collision keeps the survivor's row),
+   * and terminal ledger rows stay under the id they were written with —
+   * they are the audit trail, matching the merge's send-ledger policy.
+   */
+  carryAttributionOnMerge(
+    brandId: string, sourceChatId: string, survivorChatId: string
+  ): AttributionCarryResult {
+    return sqliteTransaction(this.db, 'immediate', () => {
+      const preview = this.previewAttributionCarry(brandId, sourceChatId, survivorChatId);
+      const sourceTouches = this.listTouches(brandId, sourceChatId);
+      const survivorTouches = this.listTouches(brandId, survivorChatId);
+      const survivorClicks = new Set(
+        survivorTouches.filter((t) => t.clickId).map((t) => `${t.platform}:${t.clickId}`)
+      );
+      let touchesMoved = 0;
+      let touchesDeduped = 0;
+      for (const touch of sourceTouches) {
+        if (touch.clickId && survivorClicks.has(`${touch.platform}:${touch.clickId}`)) {
+          this.db.run('DELETE FROM attribution_touches WHERE id = ?', [touch.id]);
+          touchesDeduped += 1;
+          continue;
+        }
+        const moved: AttributionTouchInput = { ...touch, chatId: survivorChatId };
+        this.db.run(
+          'UPDATE attribution_touches SET chat_id = ?, first_touch = 0, proof_hash = ? WHERE id = ?',
+          [survivorChatId, this.hash(moved), touch.id]
+        );
+        touchesMoved += 1;
+      }
+      // First-touch is one row per chat: demote every click touch, then crown
+      // the earliest click — the origin the pair's history actually started with.
+      this.db.run(
+        'UPDATE attribution_touches SET first_touch = 0 WHERE brand_id = ? AND chat_id = ?',
+        [brandId, survivorChatId]
+      );
+      const winner = this.db.query(
+        `SELECT id FROM attribution_touches
+          WHERE brand_id = ? AND chat_id = ? AND click_id IS NOT NULL
+          ORDER BY captured_at, id LIMIT 1`
+      ).get(brandId, survivorChatId);
+      const winnerId = winner ? asRecord(winner).id : undefined;
+      if (typeof winnerId === 'string') {
+        this.db.run('UPDATE attribution_touches SET first_touch = 1 WHERE id = ?', [winnerId]);
+      }
+
+      let conversionsMoved = 0;
+      let conversionsDeduped = 0;
+      const pendingRows = this.db.query(
+        `SELECT * FROM attribution_conversions
+          WHERE brand_id = ? AND chat_id = ? AND state = 'pending'`
+      ).all(brandId, sourceChatId);
+      for (const row of pendingRows) {
+        const rec = asRecord(row);
+        const platform = typeof rec.platform === 'string' ? rec.platform : '';
+        const eventName = typeof rec.event_name === 'string' ? rec.event_name : '';
+        const oldKey = typeof rec.idempotency_key === 'string' ? rec.idempotency_key : '';
+        const newKey = `${platform}:${eventName}:${brandId}:${survivorChatId}`;
+        const collision = this.db.query(
+          'SELECT 1 FROM attribution_conversions WHERE idempotency_key = ? LIMIT 1'
+        ).get(newKey);
+        if (collision !== null && newKey !== oldKey) {
+          this.db.run('DELETE FROM attribution_conversions WHERE idempotency_key = ?', [oldKey]);
+          conversionsDeduped += 1;
+          continue;
+        }
+        this.db.run(
+          'UPDATE attribution_conversions SET chat_id = ?, idempotency_key = ? WHERE idempotency_key = ?',
+          [survivorChatId, newKey, oldKey]
+        );
+        conversionsMoved += 1;
+      }
+
+      const pendingClicksMoved = this.db.run(
+        'UPDATE attribution_pending_clicks SET bound_chat_id = ? WHERE brand_id = ? AND bound_chat_id = ?',
+        [survivorChatId, brandId, sourceChatId]
+      ).changes;
+      const leadAdsMoved = this.db.run(
+        'UPDATE attribution_lead_ads SET chat_id = ? WHERE brand_id = ? AND chat_id = ?',
+        [survivorChatId, brandId, sourceChatId]
+      ).changes;
+
+      return {
+        originWinner: preview.originWinner,
+        touchesMoved, touchesDeduped, conversionsMoved, conversionsDeduped,
+        pendingClicksMoved, leadAdsMoved,
+      };
     });
   }
 
@@ -565,6 +936,7 @@ export class AttributionStore {
       platform,
       eventName: text('event_name') ?? '',
       clickId: text('click_id') ?? '',
+      ...(isClickIdKind(rec.click_id_kind) ? { clickIdKind: rec.click_id_kind } : {}),
       // Rows written before migration v4 have no stored click time; the flush gate falls
       // back to the origin's capture time for those instead of inventing one here.
       clickCapturedAt: typeof rec.click_captured_at === 'number' ? rec.click_captured_at : undefined,
@@ -585,6 +957,7 @@ export class AttributionStore {
     return {
       platform: touch.platform,
       ...(touch.clickId ? { clickId: touch.clickId } : {}),
+      ...(touch.clickIdKind ? { clickIdKind: touch.clickIdKind } : {}),
       ...(touch.sourceUrl ? { sourceUrl: touch.sourceUrl } : {}),
       ...(touch.sourceId ? { sourceId: touch.sourceId } : {}),
       ...(touch.sourceType ? { sourceType: touch.sourceType } : {}),
@@ -616,6 +989,7 @@ export class AttributionStore {
       chatId: rec.chat_id,
       platform,
       ...(text('click_id') ? { clickId: text('click_id') } : {}),
+      ...(isClickIdKind(rec.click_id_kind) ? { clickIdKind: rec.click_id_kind } : {}),
       ...(text('source_url') ? { sourceUrl: text('source_url') } : {}),
       ...(text('source_id') ? { sourceId: text('source_id') } : {}),
       ...(text('source_type') ? { sourceType: text('source_type') } : {}),

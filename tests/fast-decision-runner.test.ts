@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'bun:test';
+import type { LlmProvider } from '../src/ai/providers/llm-provider';
 import { Database } from 'bun:sqlite';
 import { FastDecisionStore } from '../src/ai/fast-decision/observation-store';
 import { FastDecisionRunner } from '../src/ai/fast-decision/runner';
 import { JevCallError, type RoutingDecision } from '../src/ai/model-router';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
-import { GeminiClient } from '../src/ai/gemini-client';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function freshStore(): FastDecisionStore {
   return new FastDecisionStore(new Database(':memory:'));
@@ -207,9 +208,8 @@ describe('fast-decision runner lifecycle (#456)', () => {
   });
 });
 
-function mockGemini(): GeminiClient {
-  const gemini = new GeminiClient({ apiKey: 'test-key' });
-  gemini.generateContent = async () => ({
+function mockGemini(): LlmProvider {
+  const gemini = llmProviderFromGeminiStub(async () => ({
     text: JSON.stringify({
       action: 'reply',
       intent: 'general_faq',
@@ -217,7 +217,7 @@ function mockGemini(): GeminiClient {
       reasoning: 'Helpful answer',
       confidence: 0.95,
     }),
-  });
+  }));
   return gemini;
 }
 

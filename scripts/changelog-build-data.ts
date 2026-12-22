@@ -4,7 +4,7 @@ import { correlateChanges } from "../src/changelog/correlator";
 import { readLocalGitHistory } from "../src/changelog/git-history";
 import {
   buildPublicationArtifacts,
-  createGeminiChangelogAdapter,
+  createChangelogAiAdapter,
   runChangelogPipeline,
   type EnrichmentCache,
 } from "../src/changelog/intelligence";
@@ -160,7 +160,7 @@ async function main(): Promise<void> {
     isAncestor: buildAncestryChecker(repoRoot),
     editorialLedger,
     cache: initialCache,
-    aiAdapter: args.has("--no-ai") ? null : createGeminiChangelogAdapter(),
+    aiAdapter: args.has("--no-ai") ? null : createChangelogAiAdapter(),
   });
 
   const artifacts = buildPublicationArtifacts({

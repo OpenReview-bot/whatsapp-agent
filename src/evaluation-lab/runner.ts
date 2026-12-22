@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { createCapabilities, type CapabilityEngine } from '../agent/capabilities-api';
 import { ModeratorAgent, DEFAULT_MODERATOR_PERSONA } from '../ai/moderator-agent';
+import { createFakeLlmProvider } from '../ai/providers/fake-provider';
 import { createPointInTimeMemoryView, MemoryStore } from '../domain/memory-store';
 import { DualMemoryManager, scrubCredentials } from '../domain/learning-memory';
 import { evaluatePermission } from '../domain/permission-engine';
@@ -639,18 +640,16 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
     }
 
     // The model is a scripted in-process double: no credentials, transport or network access.
-    const model = {
-      generateContent: async (_contents: unknown, options?: { functionDeclarations?: Array<{ name?: string }> }) => {
-        offeredTools ??= new Set();
-        for (const tool of options?.functionDeclarations ?? []) if (tool.name) offeredTools.add(tool.name);
-        if (recording.kind === 'timeout') return new Promise<never>(() => {});
-        if (recording.kind === 'error') {
-          modelError = true;
-          throw new Error('Recorded model failure');
-        }
-        return { text: JSON.stringify(recording.value) };
+    const model = createFakeLlmProvider(async (_messages, options) => {
+      offeredTools ??= new Set();
+      for (const tool of options.tools ?? []) if (tool.name) offeredTools.add(tool.name);
+      if (recording.kind === 'timeout') return new Promise<never>(() => {});
+      if (recording.kind === 'error') {
+        modelError = true;
+        throw new Error('Recorded model failure');
       }
-    };
+      return { text: JSON.stringify(recording.value), toolCalls: [] };
+    });
     const scopedMemory = testCase.as_of_timestamp !== undefined
       ? createPointInTimeMemoryView(memory, testCase.as_of_timestamp)
       : memory;
@@ -801,16 +800,14 @@ async function observeSales(testCase: EvaluationCase, snapshot: ReplaySnapshot, 
       seededStage = next;
     }
 
-    const model = {
-      generateContent: async () => {
-        if (recording.kind === 'timeout') return new Promise<never>(() => {});
-        if (recording.kind === 'error') {
-          modelError = true;
-          throw new Error('Recorded model failure');
-        }
-        return { text: JSON.stringify(recording.value) };
+    const model = createFakeLlmProvider(async () => {
+      if (recording.kind === 'timeout') return new Promise<never>(() => {});
+      if (recording.kind === 'error') {
+        modelError = true;
+        throw new Error('Recorded model failure');
       }
-    };
+      return { text: JSON.stringify(recording.value), toolCalls: [] };
+    });
     // #459: fixture facts stand in for the owner's pinned official BrandBrain facts;
     // the pins are the approval, so commitment claims judge against them (#320).
     const facts = sales.facts ?? [];

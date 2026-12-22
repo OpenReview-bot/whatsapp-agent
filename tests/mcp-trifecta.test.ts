@@ -3,6 +3,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { describe, expect, it } from 'bun:test';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 import { MemoryStore } from '../src/domain/memory-store';
 import { createWhatsAppMcpServer } from '../src/mcp/server';
 import {
@@ -239,7 +240,7 @@ async function callJsonArray(client: Client, name: string, args: Record<string, 
 
 function seededServer() {
   const memory = new MemoryStore({ dataDir: ':memory:' });
-  const agent = new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory);
+  const agent = new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory);
   const mockClient = new WhatsAppSocketClient();
   const sent: Array<{ chatId: string; text: string }> = [];
   mockClient.canonicalizeJid = async (jid) => jid;

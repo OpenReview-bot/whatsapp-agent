@@ -7,6 +7,7 @@ import {
 import { classifyEmployeeReply } from '../../src/agent/team-coordinator/executive/reply-classifier';
 import { FollowUpAutopilot } from '../../src/agent/team-coordinator/executive/followup-autopilot';
 import type { AgentDraft, ChatMessage, ChatSummary, ContactDossier } from '../../src/domain/types';
+import { llmProviderFromGeminiStub } from '../helpers/fake-llm-provider';
 
 const CEO_PHONE = '+201092677269';
 const CEO_CHAT = '201092677269@s.whatsapp.net';
@@ -45,14 +46,14 @@ function buildHandler(options: { intent?: string; now?: number; sent?: Array<{ c
   const handler = new CeoCommandHandler({
     store,
     memoryStore: memory,
-    geminiClient: {
+    provider: llmProviderFromGeminiStub({
       generateContent: async () => ({
         text: JSON.stringify({
           intent: options.intent ?? 'done', etaMinutesFromNow: null, blockerReason: null,
           peerNameOrRole: null, ceoSummary: null, remainingWork: null,
         }),
       }),
-    },
+    }),
     sendDirectMessage: async (chatId: string, text: string) => { sent.push({ chatId, text }); },
     publishSse: () => {},
     now: () => options.now ?? 1_000_000,
@@ -166,7 +167,7 @@ describe('#305 remainder 4: partial completion is progress, not done', () => {
 
   it('the classifier contract carries a progress intent with the remaining work', async () => {
     const classified = await classifyEmployeeReply(
-      { generateContent: async () => ({ text: JSON.stringify({ intent: 'progress', etaMinutesFromNow: null, blockerReason: null, peerNameOrRole: null, ceoSummary: 'First part done', remainingWork: 'the charts' }) }) },
+      llmProviderFromGeminiStub({ generateContent: async () => ({ text: JSON.stringify({ intent: 'progress', etaMinutesFromNow: null, blockerReason: null, peerNameOrRole: null, ceoSummary: 'First part done', remainingWork: 'the charts' }) }) }),
       { employeeLabel: 'Qaswara', taskSummary: 'Quarterly report', messageText: 'First part done', rosterNames: [], ceoLanguage: 'English' },
     );
     expect(classified.intent).toBe('progress');

@@ -1,5 +1,15 @@
 import { decodeAssistantSettings, replyDelayRangeError } from '../../domain/assistant-settings';
 import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from '../../domain/outbound-budget';
+import { CLONE_CONSENT_MAX_BYTES, CLONE_SOURCE_MAX_BYTES, isDesignedVoiceId } from '../../domain/designed-voices';
+import {
+  cloneVoiceLifecycle,
+  deleteDesignedVoiceLifecycle,
+  eraseRetainedSamplesLifecycle,
+  listDesignedVoices,
+  recloneDesignedVoiceLifecycle,
+  renameDesignedVoiceLifecycle,
+  revokeDesignedVoiceLifecycle,
+} from '../../ai/designed-voice-lifecycle';
 import { RECYCLE_WINDOW_MS } from '../../transport/mute-signal';
 import type { ChatMessage } from '../../domain/types';
 import {
@@ -18,6 +28,17 @@ const outboundGateFor = (ctx: Parameters<McpToolDefinition['handler']>[1]): Outb
     policy: () => outboundPolicyFromPersona(ctx.moderatorAgent.getPersona()),
     hasPriorInbound: (chatId) => ctx.memoryStore.getMessages(chatId, 100).some((message) => !message.isFromMe),
   });
+
+/** #258 slice 13: strict base64 decode for cloning samples, bounded before WAV validation. */
+function decodeCloneSample(value: unknown, label: string, maxBytes: number): Buffer {
+  const encoded = requiredString(value, label);
+  if (!encoded || encoded.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+    throw new Error(`${label} must be base64-encoded WAV audio`);
+  }
+  const decoded = Buffer.from(encoded, 'base64');
+  if (decoded.length > maxBytes) throw new Error(`${label} exceeds the cloning sample size cap`);
+  return decoded;
+}
 
 export const settingsTools: McpToolDefinition[] = [
   {
@@ -132,7 +153,7 @@ export const settingsTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_create_designed_voice',
-    description: 'Create a custom designed voice profile via the configured voice synthesizer.',
+    description: 'Create a stored designed voice via the configured voice synthesizer. Requires a consent attestation that the voice is a synthetic design from a written profile, not a clone of a real person without their consent. Returns the durable designed-voice record to persist with the voice profile.',
     readOnly: false,
     annotations: { readOnlyHint: false },
     inputSchema: {
@@ -141,11 +162,15 @@ export const settingsTools: McpToolDefinition[] = [
         name: { type: 'string', description: 'Voice name (1-120 chars)' },
         description: { type: 'string', description: 'Voice design prompt/description (1-1000 chars)' },
         baseVoice: { type: 'string', description: 'Optional base voice identifier' },
+        consentAttested: { type: 'boolean', description: 'Must be true: attests the voice is a synthetic design from a written profile and does not clone a real person without their consent' },
       },
-      required: ['name', 'description'],
+      required: ['name', 'description', 'consentAttested'],
     },
     handler: async (args, ctx) => {
       const synth = requireService(ctx.voiceSynthesizer, 'Voice synthesizer');
+      if (!synth.available || !synth.createDesignedVoice) {
+        throw new Error(synth.unavailableReason ?? synth.designedVoiceUnavailableReason ?? 'Voice synthesis is unavailable in this runtime');
+      }
       const name = requiredString(args.name, 'name').trim();
       const description = requiredString(args.description, 'description').trim();
       const baseVoice = optionalString(args.baseVoice, 'baseVoice')?.trim();
@@ -154,8 +179,199 @@ export const settingsTools: McpToolDefinition[] = [
       if (baseVoice !== undefined && !/^[A-Za-z][A-Za-z0-9_-]{0,159}$/.test(baseVoice)) {
         throw new Error('baseVoice has invalid format');
       }
-      const voiceId = await synth.createDesignedVoice(name, description, baseVoice);
-      return { success: true, voiceId };
+      if (args.consentAttested !== true) {
+        throw new Error('consentAttested must be true: creating a designed voice requires a consent attestation that the voice is a synthetic design from a written profile and does not clone a real person without their consent');
+      }
+      const designed = await synth.createDesignedVoice(name, description, baseVoice, { attested: true, createdBy: 'mcp' });
+      return { success: true, voiceId: designed.providerVoiceId, designed };
+    },
+  },
+  {
+    name: 'whatsapp_clone_voice',
+    description: 'Clone a voice from audio samples via the configured voice synthesizer (Google Voices replication). Requires a clone consent attestation: the samples are the uploader\u2019s own voice, or a donor voice used with that donor\u2019s consent (donorConsentAttested). Both recordings must be the same adult speaker — a reference sample (10-120s) and a consent recording (3-60s) of the speaker reading the provider consent statement — as WAV 16-bit PCM mono 24 kHz, base64-encoded. The provider verifies the consent recording before creating the voice. Samples are discarded unless retainSamples is true, which keeps both recordings in the encrypted sample store (AES-256-GCM, retentionDays 1-365, default 30) so the voice can be re-cloned; retained donor clones additionally require donorRetentionConsentAttested. The returned record carries hash provenance, the retention state, and the voice-clone-consent-v1 statement. Cloned voices share the designed-voice lifecycle (revoke/delete/erasure destroy retained samples).',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Voice name (1-120 chars)' },
+        sourceAudioBase64: { type: 'string', description: 'Base64 WAV reference sample (16-bit PCM mono 24 kHz, 10-120s)' },
+        consentAudioBase64: { type: 'string', description: 'Base64 WAV consent recording: the same speaker reading the provider consent statement (16-bit PCM mono 24 kHz, 3-60s)' },
+        sampleOwnership: { type: 'string', enum: ['own_voice', 'consented_donor'], description: 'Whose voice the samples carry' },
+        consentAttested: { type: 'boolean', description: 'Must be true: attests sample ownership and that the consent recording is the same speaker reading the consent statement' },
+        donorConsentAttested: { type: 'boolean', description: 'Must be true for consented_donor clones: the donor consented to their voice being cloned' },
+        retainSamples: { type: 'boolean', description: 'Retain both samples encrypted for later re-cloning (default: false, samples discarded)' },
+        retentionDays: { type: 'number', description: 'Retention window in days, 1-365 (default: 30); only with retainSamples' },
+        donorRetentionConsentAttested: { type: 'boolean', description: 'Must be true for retained consented_donor clones: the donor consented to their recordings being retained for re-cloning' },
+      },
+      required: ['name', 'sourceAudioBase64', 'consentAudioBase64', 'sampleOwnership', 'consentAttested'],
+    },
+    handler: async (args, ctx) => {
+      const synth = requireService(ctx.voiceSynthesizer, 'Voice synthesizer');
+      if (!synth.available || !synth.cloneVoiceFromSamples) {
+        throw new Error(synth.cloningUnavailableReason ?? synth.unavailableReason ?? 'Voice cloning is unavailable in this runtime');
+      }
+      const name = requiredString(args.name, 'name').trim();
+      if (!name || name.length > 120) throw new Error('name must be 1-120 characters');
+      const sourceAudio = decodeCloneSample(args.sourceAudioBase64, 'sourceAudioBase64', CLONE_SOURCE_MAX_BYTES);
+      const consentAudio = decodeCloneSample(args.consentAudioBase64, 'consentAudioBase64', CLONE_CONSENT_MAX_BYTES);
+      const sampleOwnership = requiredString(args.sampleOwnership, 'sampleOwnership');
+      if (sampleOwnership !== 'own_voice' && sampleOwnership !== 'consented_donor') {
+        throw new Error('sampleOwnership must be own_voice or consented_donor');
+      }
+      if (args.consentAttested !== true) {
+        throw new Error('consentAttested must be true: cloning a voice requires a consent attestation that the samples are your own voice, or a donor voice used with that donor\u2019s consent, and that the consent recording is the same speaker reading the consent statement');
+      }
+      if (sampleOwnership === 'consented_donor' && args.donorConsentAttested !== true) {
+        throw new Error('donorConsentAttested must be true: cloning a donor\u2019s voice requires attesting the donor consented to their voice being cloned');
+      }
+      const retainSamples = optionalBoolean(args.retainSamples, 'retainSamples') ?? false;
+      if (retainSamples && sampleOwnership === 'consented_donor' && args.donorRetentionConsentAttested !== true) {
+        throw new Error('donorRetentionConsentAttested must be true: retaining a donor\u2019s voice samples requires attesting the donor consented to their recordings being retained for re-cloning');
+      }
+      const retentionDays = typeof args.retentionDays === 'number' ? args.retentionDays : undefined;
+      if (args.retentionDays !== undefined && retentionDays === undefined) throw new Error('retentionDays must be a number of days (1-365)');
+      const outcome = await cloneVoiceLifecycle(
+        { tts: synth, sampleStore: ctx.voiceSampleStore, ownerId: ctx.moderatorAgent.getSettingsScope() },
+        name,
+        { sourceAudio, consentAudio },
+        {
+          attested: true, createdBy: 'mcp', sampleOwnership,
+          ...(sampleOwnership === 'consented_donor' ? { donorConsentAttested: true as const } : {}),
+          ...(retainSamples ? { retainSamples: true as const } : {}),
+          ...(retentionDays !== undefined ? { retentionDays } : {}),
+          ...(retainSamples && sampleOwnership === 'consented_donor' ? { donorRetentionConsentAttested: true as const } : {}),
+        },
+      );
+      return {
+        success: true, voiceId: outcome.designed.providerVoiceId, designed: outcome.designed,
+        retention: outcome.retention,
+        ...(outcome.retentionExpiresAt ? { retentionExpiresAt: outcome.retentionExpiresAt } : {}),
+        ...(outcome.retentionError ? { retentionError: outcome.retentionError } : {}),
+      };
+    },
+  },
+  {
+    name: 'whatsapp_reclone_voice',
+    description: 'Re-clone a stored cloned voice from its retained encrypted samples (provider re-creation after a provider-side deletion, or a refresh with a new consent recording via consentAudioBase64). Consent is re-checked from the durable record: voices cloned without retention, revoked voices, and deleted voices refuse. The retention expiry is preserved. The replaced provider voice is deleted after the new one exists and its outcome is reported.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        voiceId: { type: 'string', description: 'Cloned voice id (voice_…)' },
+        name: { type: 'string', description: 'Optional new provider display name (1-120 chars; defaults to the profile name)' },
+        consentAudioBase64: { type: 'string', description: 'Optional fresh consent recording (base64 WAV, 3-60s) replacing the retained one' },
+      },
+      required: ['voiceId'],
+    },
+    handler: async (args, ctx) => {
+      const voiceId = requiredString(args.voiceId, 'voiceId').trim();
+      if (!isDesignedVoiceId(voiceId)) throw new Error('voiceId must be a designed voice id (voice_…)');
+      const name = optionalString(args.name, 'name')?.trim();
+      if (name !== undefined && (!name || name.length > 120)) throw new Error('name must be 1-120 characters');
+      const consentAudio = args.consentAudioBase64 !== undefined
+        ? decodeCloneSample(args.consentAudioBase64, 'consentAudioBase64', CLONE_CONSENT_MAX_BYTES)
+        : undefined;
+      const outcome = await recloneDesignedVoiceLifecycle(
+        { agent: ctx.moderatorAgent, tts: ctx.voiceSynthesizer, sampleStore: ctx.voiceSampleStore },
+        voiceId,
+        { by: 'mcp', ...(name ? { name } : {}), ...(consentAudio ? { consentAudio } : {}) },
+      );
+      return { success: true, ...outcome };
+    },
+  },
+  {
+    name: 'whatsapp_erase_voice_samples',
+    description: 'Destroy the retained encrypted samples of a cloned voice without touching the voice itself: the provider voice keeps speaking, re-cloning stops being possible, and the record drops its retention claim. Revoking consent or deleting the voice destroys retained samples too.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        voiceId: { type: 'string', description: 'Cloned voice id (voice_…)' },
+      },
+      required: ['voiceId'],
+    },
+    handler: async (args, ctx) => {
+      const voiceId = requiredString(args.voiceId, 'voiceId').trim();
+      if (!isDesignedVoiceId(voiceId)) throw new Error('voiceId must be a designed voice id (voice_…)');
+      const outcome = eraseRetainedSamplesLifecycle({ agent: ctx.moderatorAgent, sampleStore: ctx.voiceSampleStore }, voiceId);
+      return { success: true, ...outcome };
+    },
+  },
+  {
+    name: 'whatsapp_list_designed_voices',
+    description: 'List stored designed and cloned voices with origin (designed|cloned), clone sample provenance (hashes; retained samples stay encrypted and are never returned), sample retention state and expiry, lifecycle state (active, consent_revoked, deleted, provider_delete_failed), provider deletion outcome, and usage audit (synthesis count, last used).',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => ({ voices: listDesignedVoices({ agent: ctx.moderatorAgent }) }),
+  },
+  {
+    name: 'whatsapp_revoke_designed_voice_consent',
+    description: 'Revoke the consent attestation of a stored designed voice. The voice becomes immediately unspeakable (fail-closed) and its profile is disabled; retained voice samples are destroyed with the revocation; the provider-side voice still exists until deleted.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        voiceId: { type: 'string', description: 'Designed voice id (voice_…)' },
+      },
+      required: ['voiceId'],
+    },
+    handler: async (args, ctx) => {
+      const voiceId = requiredString(args.voiceId, 'voiceId').trim();
+      if (!isDesignedVoiceId(voiceId)) throw new Error('voiceId must be a designed voice id (voice_…)');
+      const outcome = revokeDesignedVoiceLifecycle({ agent: ctx.moderatorAgent, sampleStore: ctx.voiceSampleStore }, voiceId, 'mcp');
+      return { success: true, voiceId: outcome.voiceId, state: outcome.state, sampleErasure: outcome.sampleErasure, profile: outcome.profile };
+    },
+  },
+  {
+    name: 'whatsapp_delete_designed_voice',
+    description: 'Delete a stored designed voice: provider-side where the provider has a deletion contract (Google), with an honest local tombstone either way — the voice stops speaking immediately and retained voice samples are destroyed. With erase=true the local profile is removed entirely once provider deletion is confirmed; until then erasure stays visibly pending and retryable (local samples are still destroyed immediately).',
+    readOnly: false,
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        voiceId: { type: 'string', description: 'Designed voice id (voice_…)' },
+        erase: { type: 'boolean', description: 'Erase all local designed-voice data once provider deletion is confirmed (default: false, keep the audit tombstone)' },
+      },
+      required: ['voiceId'],
+    },
+    handler: async (args, ctx) => {
+      const voiceId = requiredString(args.voiceId, 'voiceId').trim();
+      if (!isDesignedVoiceId(voiceId)) throw new Error('voiceId must be a designed voice id (voice_…)');
+      const erase = optionalBoolean(args.erase, 'erase') ?? false;
+      const outcome = await deleteDesignedVoiceLifecycle(
+        { agent: ctx.moderatorAgent, tts: ctx.voiceSynthesizer, sampleStore: ctx.voiceSampleStore },
+        voiceId,
+        { by: 'mcp', erase },
+      );
+      return { success: true, ...outcome };
+    },
+  },
+  {
+    name: 'whatsapp_rename_designed_voice',
+    description: 'Rename a stored designed voice profile. The provider Voices API has no update method, so the provider-side display name is immutable; the rename applies to the workspace voice profile and says so.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, idempotentHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        voiceId: { type: 'string', description: 'Designed voice id (voice_…)' },
+        name: { type: 'string', description: 'New profile name (1-120 chars)' },
+      },
+      required: ['voiceId', 'name'],
+    },
+    handler: async (args, ctx) => {
+      const voiceId = requiredString(args.voiceId, 'voiceId').trim();
+      if (!isDesignedVoiceId(voiceId)) throw new Error('voiceId must be a designed voice id (voice_…)');
+      const name = requiredString(args.name, 'name').trim();
+      if (!name || name.length > 120) throw new Error('name must be 1-120 characters');
+      const outcome = renameDesignedVoiceLifecycle({ agent: ctx.moderatorAgent }, voiceId, name);
+      return { success: true, ...outcome };
     },
   },
   {

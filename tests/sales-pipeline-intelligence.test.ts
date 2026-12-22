@@ -24,6 +24,7 @@ import { isRecord } from '../src/mcp/records';
 import { SalesCatalogStore } from '../src/sales/catalog-store';
 import { SalesAgent } from '../src/sales/sales-agent';
 import type { SalesDealState } from '../src/sales/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const NOW = Date.UTC(2026, 11, 16, 12, 0, 0); // 2026-12-16
 
@@ -390,7 +391,7 @@ describe('#465 routes and agent hold', () => {
     pipeline.saveConfig('default', { enabled: true });
     moveToClosing(pipeline, { brandId: 'default' });
     const agent = new SalesAgent({
-      model: { generateContent: async () => ({ text: JSON.stringify({ replyText: 'تمام، شكراً لوقتك.', nextStage: 'lost', recommendedSkus: [], appliedDiscountPct: 0, nextBestAction: 'close politely' }) }) },
+      model: llmProviderFromGeminiStub({ generateContent: async () => ({ text: JSON.stringify({ replyText: 'تمام، شكراً لوقتك.', nextStage: 'lost', recommendedSkus: [], appliedDiscountPct: 0, nextBestAction: 'close politely' }) }) }),
       catalog,
       pipeline
     });

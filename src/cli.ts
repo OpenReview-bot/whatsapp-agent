@@ -1,4 +1,4 @@
-import { createGeminiClient, resolveGeminiProviderConfig } from './ai/provider-config';
+import { createLlmProvider, resolveGeminiProviderConfig } from './ai/provider-config';
 import { ModeratorAgent } from './ai/moderator-agent';
 import { createPointInTimeMemoryView, MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
@@ -14,7 +14,9 @@ import { RECYCLE_WINDOW_MS, evaluateMuteSignal } from './transport/mute-signal';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { McpClientManager } from './mcp/client-manager';
 import { collectSchemaStatus, formatSchemaStatus } from './persistence/sqlite/db-status';
-import { DATA_DIRECTORIES } from './persistence/sqlite/data-files';
+import { DATA_DIRECTORIES, dataFilePath } from './persistence/sqlite/data-files';
+import { readConsentedRosterOwnerSummaries } from './agent/team-coordinator/production-participant-authorization';
+import { openReadOnlyDatabase } from './persistence/sqlite/datastore';
 import { createBackup, restoreBackup } from './persistence/backup';
 import {
   formatDrillReport,
@@ -28,6 +30,7 @@ import { eraseContact, exportContact, scrubLearningMirror } from './persistence/
 import { applyPhoneBackfill } from './crm/contact-backfill';
 import { claimBackfillStatus, runClaimGateBackfill } from './domain/claim-gate-backfill';
 import { applyContactMerge, ContactMergeError, findDuplicateGroups, planContactMerge } from './crm/contact-merge';
+import { AttributionStore } from './attribution/store';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { buildGcloudEnv } from './spawn-env';
 import { askJevChoice, callJevModelRoute, isJevConfigured } from './ai/model-router';
@@ -92,6 +95,21 @@ async function doctor(flags: string[]) {
         signal: AbortSignal.timeout(8000)
       });
       return res.status === 200;
+    },
+    // #258 slice 6: live Vertex draft mount token-exchange probe (real transport; the supplier bounds it).
+    vertexDraftFetch: (url, init) => fetch(url, init),
+    // #258 slice 12: per-owner consented-roster partitions from the host store.
+    consentedRosterOwners: () => {
+      try {
+        const db = openReadOnlyDatabase(dataFilePath('main', dataDir));
+        try {
+          return readConsentedRosterOwnerSummaries(db);
+        } finally {
+          db.close();
+        }
+      } catch {
+        return undefined;
+      }
     },
     uiBuilt: () => existsSync('./ui/dist/index.html'),
     gcloudAuthenticated: async () => {
@@ -317,11 +335,11 @@ async function simulate(rawArgs: string[]) {
     const visibleFolds = memory.getFolds(chatId).length;
     console.log(`⏱️  Point-in-Time Replay <= ${new Date(asOfTimestamp).toISOString()} (messages=${visibleMessages}, memories=${visibleMemories}, folds=${visibleFolds})`);
   }
-  const gemini = createGeminiClient(process.env);
+  const llmProvider = createLlmProvider(process.env);
   const mcpManager = new McpClientManager();
   await mcpManager.initialize();
-  const agent = new ModeratorAgent(gemini, memory, { mcpClientManager: mcpManager });
-  gemini.setUnifiedModel(() => agent.getPersona().model);
+  const agent = new ModeratorAgent(llmProvider, memory, { mcpClientManager: mcpManager });
+  llmProvider.setUnifiedModel(() => agent.getPersona().model);
 
   const start = performance.now();
   let result;
@@ -488,25 +506,45 @@ function contactDedupe(options: string[]): boolean {
       process.exitCode = 1;
       return true;
     }
-    if (!options.includes('--yes')) {
-      const plan = planContactMerge(memory, crm, { sourceChatId, survivorChatId });
-      console.log(JSON.stringify({ dryRun: true, ...plan }, null, 2));
-      console.log('Dry run only. Apply with: bun run cli contact merge <sourceChatId> <survivorChatId> --yes');
+    // #463: attribution carries across the merge for every brand that
+    // recorded touches; the CLI has no single runtime brand, so it previews
+    // and carries per brand from the attribution store when one exists.
+    const attributionPath = dataFilePath('attribution', resolveDataDir());
+    const attribution = attributionPath !== ':memory:' && existsSync(attributionPath)
+      ? new AttributionStore({ dbPath: attributionPath }) : undefined;
+    try {
+      if (!options.includes('--yes')) {
+        const plan = planContactMerge(memory, crm, { sourceChatId, survivorChatId });
+        const attributionPreviews = attribution
+          ? attribution.listBrandIds().map((brandId) => Object.assign(
+            { brandId }, attribution.previewAttributionCarry(brandId, sourceChatId, survivorChatId)
+          ))
+          : undefined;
+        console.log(JSON.stringify({ dryRun: true, ...plan, ...(attributionPreviews ? { attributionPreviews } : {}) }, null, 2));
+        console.log('Dry run only. Apply with: bun run cli contact merge <sourceChatId> <survivorChatId> --yes');
+        return true;
+      }
+      const keyFlag = options.indexOf('--idempotency-key');
+      const result = applyContactMerge(memory, crm, {
+        sourceChatId,
+        survivorChatId,
+        acknowledgeAmbiguous: options.includes('--acknowledge-ambiguous'),
+        idempotencyKey: keyFlag >= 0 ? options[keyFlag + 1] : undefined,
+        actor: 'cli',
+      });
+      const attributionCarries = attribution && !result.alreadyMerged
+        ? attribution.listBrandIds().map((brandId) => Object.assign(
+          { brandId }, attribution.carryAttributionOnMerge(brandId, sourceChatId, survivorChatId)
+        ))
+        : undefined;
+      console.log(JSON.stringify({ ...result, ...(attributionCarries ? { attributionCarries } : {}) }, null, 2));
+      console.log(result.alreadyMerged
+        ? `Already merged (audit ${result.audit.id}); nothing changed.`
+        : `Merged ${sourceChatId} into ${survivorChatId} (audit ${result.audit.id}).`);
       return true;
+    } finally {
+      attribution?.close();
     }
-    const keyFlag = options.indexOf('--idempotency-key');
-    const result = applyContactMerge(memory, crm, {
-      sourceChatId,
-      survivorChatId,
-      acknowledgeAmbiguous: options.includes('--acknowledge-ambiguous'),
-      idempotencyKey: keyFlag >= 0 ? options[keyFlag + 1] : undefined,
-      actor: 'cli',
-    });
-    console.log(JSON.stringify(result, null, 2));
-    console.log(result.alreadyMerged
-      ? `Already merged (audit ${result.audit.id}); nothing changed.`
-      : `Merged ${sourceChatId} into ${survivorChatId} (audit ${result.audit.id}).`);
-    return true;
   } catch (error) {
     if (error instanceof ContactMergeError) {
       console.error(`contact ${action} refused (${error.code}): ${error.message}`);

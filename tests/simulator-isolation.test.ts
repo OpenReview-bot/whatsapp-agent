@@ -6,6 +6,7 @@ import type { ChatMessage } from '../src/domain/types';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const stores: MemoryStore[] = [];
 
@@ -21,12 +22,11 @@ afterEach(() => {
 
 test('preview returns a draft without persisting customer facts, commitments or drafts', async () => {
   const memory = createTestMemory();
-  const gemini = new GeminiClient();
-  gemini.generateContent = async () => ({ text: JSON.stringify({
+  const gemini = llmProviderFromGeminiStub(async () => ({ text: JSON.stringify({
     action: 'reply', intent: 'financial_transaction', replyText: 'هراجع العرض وأرد عليك',
     confidence: 0.97, extractedFacts: ['طلب 20 قطعة'],
     extractedCommitments: ['متابعة غدًا'], contactStage: 'negotiation'
-  }) });
+  }) }));
   const moderator = new ModeratorAgent(gemini, memory);
   const message = {
     id: 'test-1', chatId: 'preview@simulator.invalid', sender: 'tester',
@@ -42,10 +42,9 @@ test('preview returns a draft without persisting customer facts, commitments or 
 
 test('preview style requests never persist a temporary contact dossier', async () => {
   const memory = createTestMemory();
-  const gemini = new GeminiClient();
-  gemini.generateContent = async () => ({ text: JSON.stringify({
+  const gemini = llmProviderFromGeminiStub(async () => ({ text: JSON.stringify({
     action: 'reply', intent: 'general_faq', replyText: 'Understood', confidence: 0.98
-  }) });
+  }) }));
   const moderator = new ModeratorAgent(gemini, memory);
   const chatId = 'preview-style@simulator.invalid';
   await moderator.processInboundMessage({
@@ -61,7 +60,7 @@ test('preview HTTP request cannot write live chat, broadcast or send messages', 
   const calls: Array<{ message: ChatMessage; options?: { dryRun?: boolean } }> = [];
   const memoryStore = createTestMemory();
   const whatsappClient = new WhatsAppSocketClient();
-  const moderatorAgent = new ModeratorAgent(new GeminiClient(), memoryStore);
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient()), memoryStore);
   const sse = new SSEBroadcaster();
   memoryStore.addMessage = (message) => {
     writes++;
@@ -94,7 +93,7 @@ test('preview HTTP request cannot write live chat, broadcast or send messages', 
 test('preview validates text and name length before calling the model', async () => {
   let calls = 0;
   const memoryStore = createTestMemory();
-  const moderatorAgent = new ModeratorAgent(new GeminiClient(), memoryStore);
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient()), memoryStore);
   moderatorAgent.processInboundMessage = async () => {
     calls++;
     throw new Error('Invalid preview input reached the moderator');

@@ -5,6 +5,7 @@ import { createWhatsAppMcpServer, type WhatsAppMcpServerDeps } from '../src/mcp/
 import { MemoryStore } from '../src/domain/memory-store';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { capabilityMatrix, resolveRuntimeProfile, type RuntimeProfileName, type TransportMode } from '../src/runtime-profile';
+import { GeminiProvider } from '../src/ai/providers/gemini-provider';
 
 type ListedTool = Awaited<ReturnType<Client['listTools']>>['tools'][number];
 type SourceInfo = {
@@ -117,7 +118,7 @@ function modeSpecifications(): ModeSpec[] {
 /** Capture the server's real discovery contract without starting a provider or invoking any tool. */
 export async function captureMcpContractInventory() {
   const memoryStore = new MemoryStore({ dataDir: ':memory:' });
-  const moderatorAgent = new ModeratorAgent({ generateContent: failOnInvocation }, memoryStore);
+  const moderatorAgent = new ModeratorAgent(new GeminiProvider({ generateContent: failOnInvocation, setUnifiedModel: () => {}, isConfigured: () => true }), memoryStore);
   const base: WhatsAppMcpServerDeps = {
     memoryStore, moderatorAgent,
     whatsappClient: {

@@ -1,5 +1,7 @@
 import { registerOwnerAttributionReport, type OwnerAttributionReport } from '../attribution/owner-report';
 import { registerFunnelCaptureRoutes, type FunnelCaptureDeps } from './funnel-capture-routes';
+import { registerLeadAdsRoutes, type LeadAdsRouteDeps } from './lead-ads-routes';
+import type { AttributionStore } from '../attribution/store';
 import { registerOwnerPromptRoutes, type OwnerPromptReport } from '../prompts/routes';
 import { registerOwnerAgendaRoutes, type OwnerAgenda } from '../agenda/owner-agenda';
 import { secureHeaders } from 'hono/secure-headers';
@@ -34,7 +36,11 @@ import { buildSpawnEnv } from '../spawn-env';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
-import { selectVoiceProfile, VoiceCreationError, type VoiceSynthesizer } from '../ai/voice-synthesizer';
+import { selectVoiceProfile, VoiceCreationError } from '../ai/voice-synthesizer';
+import { TtsUnavailableError, type TtsProvider } from '../ai/providers/speech';
+import { DesignedVoiceError, isDesignedVoiceId, syntheticAudioDisclosure, syntheticAudioDisclosureComment, CLONE_CONSENT_MAX_BYTES, CLONE_SOURCE_MAX_BYTES } from '../domain/designed-voices';
+import { cloneVoiceLifecycle, deleteDesignedVoiceLifecycle, eraseRetainedSamplesLifecycle, listDesignedVoices, recloneDesignedVoiceLifecycle, renameDesignedVoiceLifecycle, revokeDesignedVoiceLifecycle } from '../ai/designed-voice-lifecycle';
+import type { VoiceSampleStore } from '../ai/voice-sample-store';
 import type { MemoryStore } from '../domain/memory-store';
 import type { DossierReextractionService } from '../domain/dossier-reextract';
 import type { HistoryBackfillService } from '../domain/history-backfill';
@@ -95,6 +101,7 @@ import { registerTeamCoordinatorGrantRoutes, type TeamCoordinatorGrantRoutes } f
 import { registerProjectEnrollmentRequests, type ProjectEnrollmentConfig } from './team-coordinator-enrollment-requests';
 import { registerProjectLibraryRoutes, type ProjectLibraryConfig } from './team-coordinator-library-routes';
 import { registerTeamCoordinatorDraftProposeRoutes, type TeamCoordinatorDraftProposeRoutes } from './team-coordinator-draft-propose-routes';
+import { registerTeamCoordinatorDraftAssignmentRoutes, type TeamCoordinatorDraftAssignmentRoutes } from './team-coordinator-draft-assignment-routes';
 import { registerTeamCoordinatorContextRoutes } from './team-coordinator-context-routes';
 import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-routes';
 import { registerTeamCoordinatorMutationRoutes, type TeamCoordinatorMutationConfig } from './team-coordinator-mutation-routes';
@@ -177,6 +184,12 @@ function groupError(c: Context, error: unknown) {
 
 function groupAdminUnavailable(c: Context) {
   return c.json({ error: 'Group administration is not available on this transport (Baileys group operations required)' }, 501);
+}
+
+/** #258 slice 13: strict base64 decode for cloning samples; WAV validation runs later. */
+function decodeCloneSampleBase64(value: unknown): Buffer | undefined {
+  if (typeof value !== 'string' || !value || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return undefined;
+  return Buffer.from(value, 'base64');
 }
 
 function isRecordValue(value: unknown): value is Record<string, unknown> {
@@ -284,7 +297,10 @@ export interface ApiDependencies {
   dossierReextraction?: Pick<DossierReextractionService, 'requestReextraction' | 'flush'>;
   sse: SSEBroadcaster;
   audioTranscriber?: AudioTranscriber;
-  voiceSynthesizer?: VoiceSynthesizer;
+  /** #258 slice 3: the TTS capability slot (Google synthesizer or an honest unavailable slot). */
+  voiceSynthesizer?: TtsProvider;
+  /** #258 slice 14: encrypted voice-sample store for retention/re-clone. */
+  voiceSampleStore?: VoiceSampleStore;
   voiceDesignPlanner?: (brief: string) => Promise<VoiceDesignPlan>;
   fablePatchPlanner?: (brief: string, current?: FablePatchConfig) => Promise<FablePatchDocument>;
   funnelEngine?: FableFunnelEngine;
@@ -293,6 +309,10 @@ export interface ApiDependencies {
   ownerAttributionReport?: OwnerAttributionReport;
   /** #463 slice b: public funnel-click capture; absent when the brand has not opted in. */
   funnelCapture?: FunnelCaptureDeps;
+  /** #463: Meta Lead Ads webhook intake; absent until the owner configures it. */
+  leadAds?: LeadAdsRouteDeps;
+  /** #463: attribution store for the #424 merge carry, when the runtime captures attribution. */
+  crmAttribution?: { brandId: string; store: AttributionStore };
   /** #459: the composed prompt a scope resolves to right now; read-only. */
   ownerPromptReport?: OwnerPromptReport;
   ownerIdentityReview?: OwnerIdentityReview;
@@ -324,6 +344,8 @@ export interface ApiDependencies {
   teamCoordinatorApprovalPreview?: boolean;
   teamCoordinatorLibraries?: Pick<ProjectLibraryConfig,'canManageProject'|'readRoomMembers'>;
   teamCoordinatorDraft?: Omit<TeamCoordinatorDraftProposeRoutes,'dashboardOwner'>;
+  /** #258 slice 11: consented-roster reads and owner draft assignments; scope comes from the shared coordinator scope. */
+  teamCoordinatorDraftAssignments?: Pick<TeamCoordinatorDraftAssignmentRoutes,'roster'|'assignments'>;
   teamCoordinatorMutation?: Omit<TeamCoordinatorMutationConfig, 'database' | 'dashboardOwner'>;
   sseHeartbeatMs?: number;
   dualMemoryManager?: DualMemoryManager;
@@ -372,6 +394,8 @@ export interface ApiDependencies {
   decisionQueues?: DecisionQueueStore;
   safeguardAudits?: ToolSafeguardAuditLedger;
   secretProposals?: SecretProposalStore;
+  /** #258: active LLM provider facts for the status surface. */
+  llmProvider?: { id: string; capabilities: Record<string, boolean>; supportedModels: readonly { id: string; name: string }[]; webSearch?: { available: boolean; provider: string }; transcription?: { available: boolean; provider: string }; tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; voiceCloning?: boolean; designedVoices?: number; clonedVoices?: number; designedVoiceLifecycle?: { active: number; consentRevoked: number; deleted: number; providerDeleteFailed: number }; sampleRetention?: { available: boolean; retained: number; nearestExpiry?: string } }; draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean; consentedRoster?: { available: boolean; consentedMembers: number; ownerId: string } } };
   trafficRadar?: AiTrafficRadar;
   capabilities?: CapabilityEngine;
   salesPipeline?: SalesPipelineStore;
@@ -568,7 +592,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
           }, { replyToMessageId: options?.replyToMessageId });
         }
       : undefined,
-    prepareVoice: deps.voiceSynthesizer
+    prepareVoice: deps.voiceSynthesizer?.available
       ? async (text, chatId) => {
           if (!deps.voiceSynthesizer) throw new Error('Voice synthesizer unavailable');
           const opus = await deps.voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(deps.moderatorAgent.getPersona(), chatId));
@@ -685,6 +709,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     registerOwnerAttributionReport(app, deps.ownerAttributionReport, isVerifiedDashboardOwner);
   }
   if (deps.funnelCapture) registerFunnelCaptureRoutes(app, deps.funnelCapture);
+  if (deps.leadAds) registerLeadAdsRoutes(app, deps.leadAds);
   if (deps.ownerPromptReport && dashboardToken.trim()) {
     registerOwnerPromptRoutes(app, deps.ownerPromptReport, isVerifiedDashboardOwner);
   }
@@ -771,6 +796,13 @@ export function createApiServer(deps: ApiDependencies): Hono {
     sharedCoordinatorScope&&deps.teamCoordinatorLibraries?{...sharedCoordinatorScope,...deps.teamCoordinatorLibraries}:undefined);
   registerTeamCoordinatorDraftProposeRoutes(app,isVerifiedDashboardOwner,
     sharedCoordinatorScope && deps.teamCoordinatorDraft ? {...deps.teamCoordinatorDraft,dashboardOwner:sharedCoordinatorScope.dashboardOwner} : undefined);
+  registerTeamCoordinatorDraftAssignmentRoutes(app,isVerifiedDashboardOwner,
+    sharedCoordinatorScope && deps.teamCoordinatorDraftAssignments ? {
+      database: sharedCoordinatorScope.database,
+      dashboardOwner: sharedCoordinatorScope.dashboardOwner,
+      canReadProject: sharedCoordinatorScope.canReadProject,
+      ...deps.teamCoordinatorDraftAssignments,
+    } : undefined, getEffectiveRequestOrigin);
   registerTeamCoordinatorMutationRoutes(app, isVerifiedDashboardOwner,
     sharedCoordinatorScope && deps.teamCoordinatorMutation ? {
       ...deps.teamCoordinatorMutation,
@@ -1229,6 +1261,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
         webhookAlerts,
         draftOutcomes,
         outbound: outboundGateFor().health(BAILEYS_ACCOUNT_KEY),
+        ...(deps.llmProvider ? { llmProvider: deps.llmProvider } : {}),
         ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
       });
     }
@@ -1249,6 +1282,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       outbound: outboundGateFor().health(BAILEYS_ACCOUNT_KEY),
       // #493: verification cache health where the owner already looks.
       verification: verification.stats(),
+      ...(deps.llmProvider ? { llmProvider: deps.llmProvider } : {}),
       ...(metaPhoneHealth !== undefined ? { metaPhoneHealth } : {})
     });
   });
@@ -2754,8 +2788,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
         (textValue !== undefined && textValue.length > 2000)) {
       return c.json({ error: 'Provide exactly one of text (up to 2000 characters) or mediaRef' }, 400);
     }
-    if (!mediaRef && !deps.voiceSynthesizer && !deps.sendIntents) {
-      return c.json({ error: 'Voice synthesis is not available in this runtime' }, 503);
+    if (!mediaRef && !deps.voiceSynthesizer?.available) {
+      return c.json({ error: deps.voiceSynthesizer?.unavailableReason ?? 'Voice synthesis is not available in this runtime' }, 503);
     }
     const voiceText = hasText && textValue !== undefined ? textValue : '';
     let voiceMedia: MediaDescriptor | undefined;
@@ -3395,7 +3429,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       });
     }
     let replyText = String(body.editedText || body.replyText || draft.proposedReply || '');
-    const asVoice = Boolean(deps.voiceSynthesizer) &&
+    const asVoice = deps.voiceSynthesizer?.available === true &&
       (body.asVoice !== undefined ? Boolean(body.asVoice) : Boolean(draft.sendAsVoiceNote));
 
     if (draft.toolCall && draft.status === 'pending') {
@@ -3652,7 +3686,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
   let voicePreviewPending = false;
   app.post('/api/persona/voice-preview', async (c) => {
-    if (!deps.voiceSynthesizer) return c.json({error:'Voice synthesis unavailable'},503);
+    if (!deps.voiceSynthesizer?.available) return c.json({error:deps.voiceSynthesizer?.unavailableReason ?? 'Voice synthesis unavailable'},503);
     let body: unknown;
     try { body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, 8192)); }
     catch (err) { return c.json({error:'Invalid preview request'},err instanceof MediaTooLargeError ? 413 : 400); }
@@ -3662,15 +3696,26 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (voicePreviewPending) return c.json({error:'A voice preview is already running'},429);
     voicePreviewPending = true;
     try {
-      const audio = await deps.voiceSynthesizer.synthesizeVoice(body.text, body.profile);
-      return c.body(new Uint8Array(audio),200,{'Content-Type':'audio/ogg','Cache-Control':'no-store'});
-    } catch {
-      return c.json({error:'Could not generate voice preview. Check Google Cloud access and audio tools.'},502);
+      const audio = await deps.voiceSynthesizer.synthesizeVoice(body.text, body.profile, { signal: c.req.raw.signal });
+      // #258 slice 13: stored-voice previews disclose synthetic audio
+      // in the response headers (the Ogg container carries the same
+      // disclosure as a comment).
+      const disclosure = syntheticAudioDisclosure(body.profile);
+      return c.body(new Uint8Array(audio),200,{'Content-Type':'audio/ogg','Cache-Control':'no-store',...(disclosure ? {'X-Synthetic-Audio':syntheticAudioDisclosureComment(disclosure)} : {})});
+    } catch (error) {
+      // #258 slice 9: designed-voice refusals stay typed and visible —
+      // an unowned or consent-missing voice is the owner's to fix (403),
+      // a provider without stored voices is a configuration fact (503).
+      if (error instanceof DesignedVoiceError) {
+        return c.json({error:error.message,code:error.code}, error.code === 'provider_unsupported' || error.code === 'provider_mismatch' ? 503 : 403);
+      }
+      if (error instanceof TtsUnavailableError) return c.json({error:error.message},503);
+      return c.json({error:'Could not generate voice preview. Check voice provider access and audio tools.'},502);
     } finally { voicePreviewPending = false; }
   });
 
   app.post('/api/persona/voice-design', async (c) => {
-    if (!deps.voiceSynthesizer) return c.json({error:'Voice synthesis unavailable'},503);
+    if (!deps.voiceSynthesizer?.available || !deps.voiceSynthesizer.createDesignedVoice) return c.json({error:deps.voiceSynthesizer?.unavailableReason ?? deps.voiceSynthesizer?.designedVoiceUnavailableReason ?? 'Voice synthesis unavailable'},503);
     let body: unknown;
     try { body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, 8192)); }
     catch (err) { return c.json({error:'Invalid voice design request'},err instanceof MediaTooLargeError ? 413 : 400); }
@@ -3683,17 +3728,221 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (baseVoice !== undefined && (typeof baseVoice !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,159}$/.test(baseVoice))) {
       return c.json({error:'Invalid base voice'},400);
     }
+    // #258 slice 9: creation requires the owner's consent attestation —
+    // the voice is a synthetic design from a written profile, not a
+    // clone of a real person made without their consent.
+    const consentAttested = 'consentAttested' in body && body.consentAttested === true;
+    if (!consentAttested) {
+      return c.json({error:'Creating a designed voice requires a consent attestation: confirm the voice is a synthetic design from a written profile and does not clone a real person without their consent.',code:'CONSENT_REQUIRED'},400);
+    }
     if (voicePreviewPending) return c.json({error:'A voice operation is already running'},429);
     voicePreviewPending = true;
     try {
-      const voiceId = await deps.voiceSynthesizer.createDesignedVoice(body.name.trim(),body.description.trim(),baseVoice);
-      return c.json({voiceId},201);
+      const designed = await deps.voiceSynthesizer.createDesignedVoice(body.name.trim(),body.description.trim(),baseVoice,{attested:true,createdBy:'owner'});
+      return c.json({voiceId:designed.providerVoiceId,designed},201);
     } catch (error) {
       if (error instanceof VoiceCreationError && error.status === 429) {
         return c.json({error:'Google Cloud rejected voice creation: project voice-creation quota exhausted or unavailable. Check the Voices API quota before retrying.',code:'VOICE_CREATION_QUOTA'},429);
       }
       return c.json({error:'Voice creation could not be confirmed. Check Google Cloud access and stored voices before retrying.'},502);
     } finally { voicePreviewPending = false; }
+  });
+
+  // #258 slice 13: voice cloning from samples, behind the clone
+  // consent gate. Owner-session route (same gate as voice design):
+  // samples are uploaded by the owner only, validated as bounded WAV
+  // PCM16 mono 24 kHz, passed to the provider's replication call
+  // (which verifies the consent recording server-side), and then
+  // discarded — only hashes persist in the returned record. #258
+  // slice 14: with retainSamples (a separate retention consent; donor
+  // clones need donor retention consent too) both samples enter the
+  // encrypted sample store under a bounded expiry for re-cloning.
+  app.post('/api/persona/voice-clone', async (c) => {
+    if (!deps.voiceSynthesizer?.available || !deps.voiceSynthesizer.cloneVoiceFromSamples) {
+      return c.json({error:deps.voiceSynthesizer?.cloningUnavailableReason ?? deps.voiceSynthesizer?.unavailableReason ?? 'Voice cloning unavailable',code:'clone_unsupported'},503);
+    }
+    let body: unknown;
+    // Base64 of both capped samples plus JSON overhead.
+    const maxCloneBody = Math.ceil((CLONE_SOURCE_MAX_BYTES + CLONE_CONSENT_MAX_BYTES) * 4 / 3) + 8192;
+    try { body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, maxCloneBody)); }
+    catch (err) { return c.json({error:'Invalid voice clone request'},err instanceof MediaTooLargeError ? 413 : 400); }
+    if (!body || typeof body !== 'object' || !('name' in body) ||
+      typeof body.name !== 'string' || !body.name.trim() || body.name.length > 120) {
+      return c.json({error:'Invalid voice clone'},400);
+    }
+    const sourceAudio = 'sourceAudioBase64' in body ? decodeCloneSampleBase64(body.sourceAudioBase64) : undefined;
+    const consentAudio = 'consentAudioBase64' in body ? decodeCloneSampleBase64(body.consentAudioBase64) : undefined;
+    if (!sourceAudio || !consentAudio) {
+      return c.json({error:'Cloning requires sourceAudioBase64 and consentAudioBase64 WAV samples',code:'sample_invalid'},400);
+    }
+    const sampleOwnership = 'sampleOwnership' in body ? body.sampleOwnership : undefined;
+    const consentAttested = 'consentAttested' in body && body.consentAttested === true;
+    const donorConsentAttested = 'donorConsentAttested' in body && body.donorConsentAttested === true;
+    if (!consentAttested || (sampleOwnership !== 'own_voice' && sampleOwnership !== 'consented_donor') || (sampleOwnership === 'consented_donor' && !donorConsentAttested)) {
+      return c.json({error:'Cloning a voice requires a consent attestation: confirm the samples are your own voice, or a donor voice used with that donor\u2019s consent, and that the consent recording is the same speaker reading the consent statement.',code:'CLONE_CONSENT_REQUIRED'},400);
+    }
+    const retainSamples = 'retainSamples' in body && body.retainSamples === true;
+    const donorRetentionConsentAttested = 'donorRetentionConsentAttested' in body && body.donorRetentionConsentAttested === true;
+    if (retainSamples && sampleOwnership === 'consented_donor' && !donorRetentionConsentAttested) {
+      return c.json({error:'Retaining a donor\u2019s voice samples requires attesting that the donor consented to their recordings being kept for re-cloning.',code:'RETENTION_CONSENT_REQUIRED'},400);
+    }
+    const retentionDays = 'retentionDays' in body ? body.retentionDays : undefined;
+    if (retentionDays !== undefined && typeof retentionDays !== 'number') {
+      return c.json({error:'retentionDays must be a number of days (1-365)',code:'retention_consent_missing'},400);
+    }
+    if (voicePreviewPending) return c.json({error:'A voice operation is already running'},429);
+    voicePreviewPending = true;
+    try {
+      const outcome = await cloneVoiceLifecycle(
+        { tts: deps.voiceSynthesizer, sampleStore: deps.voiceSampleStore, ownerId: deps.moderatorAgent.getSettingsScope() },
+        body.name.trim(),
+        { sourceAudio, consentAudio },
+        {
+          attested: true, createdBy: 'owner', sampleOwnership,
+          ...(sampleOwnership === 'consented_donor' ? { donorConsentAttested: true as const } : {}),
+          ...(retainSamples ? { retainSamples: true as const } : {}),
+          ...(retentionDays !== undefined ? { retentionDays } : {}),
+          ...(retainSamples && sampleOwnership === 'consented_donor' ? { donorRetentionConsentAttested: true as const } : {}),
+        },
+      );
+      return c.json({
+        voiceId: outcome.designed.providerVoiceId, designed: outcome.designed,
+        retention: outcome.retention,
+        ...(outcome.retentionExpiresAt ? { retentionExpiresAt: outcome.retentionExpiresAt } : {}),
+        ...(outcome.retentionError ? { retentionError: outcome.retentionError } : {}),
+      },201);
+    } catch (error) {
+      if (error instanceof DesignedVoiceError) {
+        return c.json({error:error.message,code:error.code}, error.code === 'sample_too_large' ? 413 : error.code === 'sample_store_unavailable' ? 503 : 400);
+      }
+      if (error instanceof VoiceCreationError && error.status === 429) {
+        return c.json({error:'Google Cloud rejected voice cloning: project voice-creation quota exhausted or unavailable. Check the Voices API quota before retrying.',code:'VOICE_CREATION_QUOTA'},429);
+      }
+      if (error instanceof VoiceCreationError) {
+        return c.json({error:'Voice cloning was rejected by the provider. Check that both recordings are the same adult speaker and the consent recording reads the consent statement.',code:'VOICE_CLONE_REJECTED'},502);
+      }
+      return c.json({error:'Voice cloning could not be confirmed. Check Google Cloud access and stored voices before retrying.'},502);
+    } finally { voicePreviewPending = false; }
+  });
+
+  // #258 slice 10: designed-voice lifecycle — list with state + usage,
+  // consent revocation (immediately unspeakable), provider-side
+  // deletion/erasure with honest tombstones, and local rename (the
+  // Voices API has no update method). Every mutation returns the
+  // refreshed persona so Settings never renders stale lifecycle state.
+  app.get('/api/persona/voice-design', (c) => {
+    return c.json({ voices: listDesignedVoices({ agent: deps.moderatorAgent }) });
+  });
+
+  app.post('/api/persona/voice-design/:voiceId/revoke', (c) => {
+    const voiceId = c.req.param('voiceId');
+    if (!isDesignedVoiceId(voiceId)) return c.json({error:'Invalid designed voice id'},400);
+    try {
+      const outcome = revokeDesignedVoiceLifecycle({ agent: deps.moderatorAgent, sampleStore: deps.voiceSampleStore }, voiceId, 'owner');
+      return c.json({ success: true, ...outcome, persona: deps.moderatorAgent.getPersona() });
+    } catch (error) {
+      if (error instanceof DesignedVoiceError) return c.json({error:error.message,code:error.code},404);
+      return c.json({error:'Could not revoke the designed voice consent'},500);
+    }
+  });
+
+  app.delete('/api/persona/voice-design/:voiceId', async (c) => {
+    const voiceId = c.req.param('voiceId');
+    if (!isDesignedVoiceId(voiceId)) return c.json({error:'Invalid designed voice id'},400);
+    const erase = c.req.query('erase') === 'true';
+    if (voicePreviewPending) return c.json({error:'A voice operation is already running'},429);
+    voicePreviewPending = true;
+    try {
+      const outcome = await deleteDesignedVoiceLifecycle(
+        { agent: deps.moderatorAgent, tts: deps.voiceSynthesizer, sampleStore: deps.voiceSampleStore },
+        voiceId,
+        { by: 'owner', erase },
+      );
+      // A provider-delete failure is a successful local tombstone with
+      // an honest pending state, not an HTTP error.
+      return c.json({ success: true, ...outcome, persona: deps.moderatorAgent.getPersona() });
+    } catch (error) {
+      if (error instanceof DesignedVoiceError) return c.json({error:error.message,code:error.code},404);
+      return c.json({error:'Could not delete the designed voice'},500);
+    } finally { voicePreviewPending = false; }
+  });
+
+  app.patch('/api/persona/voice-design/:voiceId', async (c) => {
+    const voiceId = c.req.param('voiceId');
+    if (!isDesignedVoiceId(voiceId)) return c.json({error:'Invalid designed voice id'},400);
+    let body: unknown;
+    try { body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, 4096)); }
+    catch (err) { return c.json({error:'Invalid rename request'},err instanceof MediaTooLargeError ? 413 : 400); }
+    if (!body || typeof body !== 'object' || !('name' in body) ||
+      typeof body.name !== 'string' || !body.name.trim() || body.name.length > 120) {
+      return c.json({error:'Invalid voice name'},400);
+    }
+    try {
+      const outcome = renameDesignedVoiceLifecycle({ agent: deps.moderatorAgent }, voiceId, body.name.trim());
+      return c.json({ success: true, ...outcome, persona: deps.moderatorAgent.getPersona() });
+    } catch (error) {
+      if (error instanceof DesignedVoiceError) return c.json({error:error.message,code:error.code},404);
+      return c.json({error:'Could not rename the designed voice'},500);
+    }
+  });
+
+  // #258 slice 14: re-clone from retained encrypted samples (provider
+  // re-creation or consent-recording refresh). Consent is re-checked
+  // from the durable record; legacy non-retained voices, revoked
+  // voices, and expired samples refuse typed before any provider call.
+  app.post('/api/persona/voice-design/:voiceId/reclone', async (c) => {
+    const voiceId = c.req.param('voiceId');
+    if (!isDesignedVoiceId(voiceId)) return c.json({error:'Invalid designed voice id'},400);
+    if (!deps.voiceSynthesizer?.available || !deps.voiceSynthesizer.cloneVoiceFromSamples) {
+      return c.json({error:deps.voiceSynthesizer?.cloningUnavailableReason ?? deps.voiceSynthesizer?.unavailableReason ?? 'Voice cloning unavailable',code:'clone_unsupported'},503);
+    }
+    let body: unknown = {};
+    const maxRecloneBody = Math.ceil(CLONE_CONSENT_MAX_BYTES * 4 / 3) + 8192;
+    try {
+      const text = await readRequestBodyTextWithCap(c.req.raw, maxRecloneBody);
+      body = text.trim() ? JSON.parse(text) : {};
+    } catch (err) { return c.json({error:'Invalid re-clone request'},err instanceof MediaTooLargeError ? 413 : 400); }
+    if (!body || typeof body !== 'object') return c.json({error:'Invalid re-clone request'},400);
+    const name = 'name' in body ? body.name : undefined;
+    if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.length > 120)) {
+      return c.json({error:'Invalid voice name'},400);
+    }
+    const consentAudio = 'consentAudioBase64' in body ? decodeCloneSampleBase64(body.consentAudioBase64) : undefined;
+    if ('consentAudioBase64' in body && !consentAudio) {
+      return c.json({error:'consentAudioBase64 must be a base64 WAV consent recording',code:'sample_invalid'},400);
+    }
+    if (voicePreviewPending) return c.json({error:'A voice operation is already running'},429);
+    voicePreviewPending = true;
+    try {
+      const outcome = await recloneDesignedVoiceLifecycle(
+        { agent: deps.moderatorAgent, tts: deps.voiceSynthesizer, sampleStore: deps.voiceSampleStore },
+        voiceId,
+        { by: 'owner', ...(name ? { name: name.trim() } : {}), ...(consentAudio ? { consentAudio } : {}) },
+      );
+      return c.json({ success: true, ...outcome, persona: deps.moderatorAgent.getPersona() });
+    } catch (error) {
+      if (error instanceof DesignedVoiceError) {
+        return c.json({error:error.message,code:error.code}, error.code === 'unowned_voice' ? 404 : error.code === 'sample_store_unavailable' || error.code === 'clone_unsupported' ? 503 : 400);
+      }
+      if (error instanceof VoiceCreationError && error.status === 429) {
+        return c.json({error:'Google Cloud rejected voice re-cloning: project voice-creation quota exhausted or unavailable. Check the Voices API quota before retrying.',code:'VOICE_CREATION_QUOTA'},429);
+      }
+      return c.json({error:'Voice re-cloning could not be confirmed. Check Google Cloud access and stored voices before retrying.'},502);
+    } finally { voicePreviewPending = false; }
+  });
+
+  // #258 slice 14: destroy retained samples only — the voice keeps
+  // speaking, re-cloning stops being possible.
+  app.delete('/api/persona/voice-design/:voiceId/samples', (c) => {
+    const voiceId = c.req.param('voiceId');
+    if (!isDesignedVoiceId(voiceId)) return c.json({error:'Invalid designed voice id'},400);
+    try {
+      const outcome = eraseRetainedSamplesLifecycle({ agent: deps.moderatorAgent, sampleStore: deps.voiceSampleStore }, voiceId);
+      return c.json({ success: true, ...outcome, persona: deps.moderatorAgent.getPersona() });
+    } catch (error) {
+      if (error instanceof DesignedVoiceError) return c.json({error:error.message,code:error.code},404);
+      return c.json({error:'Could not erase the retained voice samples'},500);
+    }
   });
 
   app.post('/api/persona/voice-design/ai', async (c) => {
@@ -3736,7 +3985,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
       updates.persona?.replyDelayMaxSeconds ?? current.replyDelayMaxSeconds ?? 0
     );
     if (replyDelayError) return c.json({error: replyDelayError},400);
-    deps.moderatorAgent.updateSettings(updates);
+    try {
+      deps.moderatorAgent.updateSettings(updates);
+    } catch (err) {
+      return c.json({error: err instanceof Error ? err.message : 'Invalid assistant settings'},400);
+    }
     return c.json({
       success: true,
       persona: deps.moderatorAgent.getPersona(),
@@ -4435,6 +4688,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
         : undefined,
       verification,
       labelSync: deps.labelSync,
+      attribution: deps.crmAttribution,
     });
   }
 
@@ -4496,6 +4750,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     moderatorAgent: deps.moderatorAgent,
     audioTranscriber: deps.audioTranscriber,
     voiceSynthesizer: deps.voiceSynthesizer,
+    voiceSampleStore: deps.voiceSampleStore,
     voiceDesignPlanner: deps.voiceDesignPlanner,
     funnelEngine,
     sendIntents: delivery,

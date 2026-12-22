@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ProposalStore } from '../src/sales/proposal-store';
 import { proposalFillTargets, suggestProposalFill } from '../src/sales/proposal-fill';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const CHAT = '201112223333@s.whatsapp.net';
 
@@ -36,7 +37,7 @@ describe('#462 fill-from-conversation', () => {
       expect(targets.map((target) => target.itemId)).toEqual([unpriced?.id ?? '']);
 
       const result = await suggestProposalFill(
-        { model: modelReturning([{ itemId: unpriced?.id, value: 250_000, evidence: 'الأسعار عندنا 2500 جنيه للباكدج' }]) },
+        { model: llmProviderFromGeminiStub(modelReturning([{ itemId: unpriced?.id, value: 250_000, evidence: 'الأسعار عندنا 2500 جنيه للباكدج' }])) },
         { proposal: draft, transcript }
       );
       expect(result.suggestions).toHaveLength(1);
@@ -56,7 +57,7 @@ describe('#462 fill-from-conversation', () => {
       const draft = s.createDraft({ brandId: 'brand-1', chatId: CHAT, currency: 'EGP', items: [{ description: 'Bundle', quantity: 1 }] });
       const itemId = draft.items[0]?.id ?? '';
       const result = await suggestProposalFill(
-        { model: modelReturning([{ itemId, value: 100_000, evidence: 'وافقت على 1000 جنيه' }]) },
+        { model: llmProviderFromGeminiStub(modelReturning([{ itemId, value: 100_000, evidence: 'وافقت على 1000 جنيه' }])) },
         { proposal: draft, transcript }
       );
       expect(result.suggestions).toEqual([]);
@@ -75,7 +76,7 @@ describe('#462 fill-from-conversation', () => {
       });
       const priced = draft.items[0];
       const result = await suggestProposalFill(
-        { model: modelReturning([{ itemId: priced?.id, value: 999, evidence: 'الأسعار عندنا 2500 جنيه للباكدج' }]) },
+        { model: llmProviderFromGeminiStub(modelReturning([{ itemId: priced?.id, value: 999, evidence: 'الأسعار عندنا 2500 جنيه للباكدج' }])) },
         { proposal: draft, transcript }
       );
       expect(result.rejected).toEqual([{ itemId: priced?.id ?? '', reason: 'not_a_target' }]);
@@ -91,12 +92,12 @@ describe('#462 fill-from-conversation', () => {
       const draft = s.createDraft({ brandId: 'brand-1', chatId: CHAT, currency: 'EGP', items: [{ description: 'Bundle', quantity: 1 }] });
       const itemId = draft.items[0]?.id ?? '';
       const negative = await suggestProposalFill(
-        { model: modelReturning([{ itemId, value: -5, evidence: 'الأسعار عندنا 2500 جنيه للباكدج' }]) },
+        { model: llmProviderFromGeminiStub(modelReturning([{ itemId, value: -5, evidence: 'الأسعار عندنا 2500 جنيه للباكدج' }])) },
         { proposal: draft, transcript }
       );
       expect(negative.rejected).toEqual([{ itemId, reason: 'invalid_value' }]);
       const fractional = await suggestProposalFill(
-        { model: modelReturning([{ itemId, value: 25.5, evidence: 'الأسعار عندنا 2500 جنيه للباكدج' }]) },
+        { model: llmProviderFromGeminiStub(modelReturning([{ itemId, value: 25.5, evidence: 'الأسعار عندنا 2500 جنيه للباكدج' }])) },
         { proposal: draft, transcript }
       );
       expect(fractional.rejected).toEqual([{ itemId, reason: 'invalid_value' }]);
@@ -109,9 +110,9 @@ describe('#462 fill-from-conversation', () => {
     const s = store();
     try {
       const draft = s.createDraft({ brandId: 'brand-1', chatId: CHAT, currency: 'EGP', items: [{ description: 'Bundle', quantity: 1 }] });
-      expect(await suggestProposalFill({ model: modelReturning('I cannot help with that') }, { proposal: draft, transcript }))
+      expect(await suggestProposalFill({ model: llmProviderFromGeminiStub(modelReturning('I cannot help with that')) }, { proposal: draft, transcript }))
         .toEqual({ targets: proposalFillTargets(draft), suggestions: [], rejected: [] });
-      const failing = { generateContent: async () => { throw new Error('model down'); } };
+      const failing = llmProviderFromGeminiStub({ generateContent: async () => { throw new Error('model down'); } });
       expect(await suggestProposalFill({ model: failing }, { proposal: draft, transcript }))
         .toEqual({ targets: proposalFillTargets(draft), suggestions: [], rejected: [] });
     } finally {
@@ -124,7 +125,7 @@ describe('#462 fill-from-conversation', () => {
     try {
       const draft = s.createDraft({ brandId: 'brand-1', chatId: CHAT, currency: 'EGP', items: [{ description: 'Bundle', quantity: 1, unitPriceCents: 1_000 }] });
       const calls: string[] = [];
-      const result = await suggestProposalFill({ model: modelReturning([], calls) }, { proposal: draft, transcript });
+      const result = await suggestProposalFill({ model: llmProviderFromGeminiStub(modelReturning([], calls)) }, { proposal: draft, transcript });
       expect(result.targets).toEqual([]);
       expect(calls).toEqual([]);
     } finally {

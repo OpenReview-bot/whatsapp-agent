@@ -19,6 +19,7 @@ import { MemoryStore } from '../../src/domain/memory-store';
 import { createApiServer } from '../../src/server/api';
 import { SSEBroadcaster } from '../../src/server/sse';
 import { openDatabase } from '../../src/persistence/sqlite/datastore';
+import { GeminiProvider } from '../../src/ai/providers/gemini-provider';
 const memoryStore = new MemoryStore({dataDir:':memory:'});
 const ceoSettings = new CeoExecutiveSettingsStore(':memory:');
 ceoSettings.updateSettings({ceoPhone:'+12025550100'});
@@ -51,7 +52,7 @@ const canRead=(candidate:{workspaceId:string;actorId:string;projectId:string},co
 const runtime:TeamPolicyRuntime={now,policyRevision:2,projectMode:'copilot',chatMode:'autopilot',usedActions:0,paused:false,risk:'standard',
 delivery:{transport:'meta-cloud',transportAccountId:authority.transportAccountId,releaseApproved:true,recipientOptIn:true,humanEscalation:true,initiating:false,lastInboundAt:now-100,approvedTemplate:false}};
 const planner=new ObjectiveDraftPlanner({modelId:'synthetic-browser',model:{generateOnce:async()=>({actualModelId:'synthetic-browser',text:JSON.stringify({objective:'QA draft review',tasks:[{key:'review',title:'Review QA deliverable',assigneeId:null,criteria:['Verify fixture'],deadline:'none'}],dependencies:[],questions:[]})})}});
-const workflow=new TeamDraftWorkflow(db,owner,planner,(candidate,_facts,connection)=>canRead(candidate,connection));
+const workflow=new TeamDraftWorkflow(db,planner,(candidate,_facts,connection)=>canRead(candidate,connection));
 
 if(projectMode){
   repo.createProject(scope.workspaceId,scope.projectId);
@@ -77,7 +78,7 @@ if(projectMode){
   new PlaybookRepository(db).publishRevision({...scope,ownerPrincipalId:owner.actorId,slug:'qa-playbook',steps:[{role:'owner',action:'review'}],requiredCapabilities:[],sourceEpisodeId:'qa'});
   new ExecutiveRoomBindingStore(db).bindRoom({workspaceId:owner.workspaceId,roomId:'120363000000001@g.us',ownerPrincipalId:owner.actorId,ownerCanonicalJid:'12025550100@s.whatsapp.net',assistantCanonicalJid:jid,assistantAccountId:authority.transportAccountId,ownerProofVerified:true,memberJids:['12025550100@s.whatsapp.net',jid]});
 }
-const app=createApiServer({memoryStore,moderatorAgent:new ModeratorAgent(new GeminiClient({apiKey:'fixture-no-model-call'}),memoryStore),sse:new SSEBroadcaster(),ceoSettings,funnelDisabled:true,dashboardToken:projectMode?'local-team-qa-only':'',
+const app=createApiServer({memoryStore,moderatorAgent:new ModeratorAgent(new GeminiProvider(new GeminiClient({apiKey:'fixture-no-model-call'})),memoryStore),sse:new SSEBroadcaster(),ceoSettings,funnelDisabled:true,dashboardToken:projectMode?'local-team-qa-only':'',
   ...(projectMode?{teamCoordinatorContext:true,teamCoordinatorProjects:{candidateProjectIds:[scope.projectId]},teamCoordinatorMetadata:true,teamCoordinatorRoster:true,
     teamCoordinatorDigest:{database:db,dashboardOwner:owner,canReadProject:canRead},
     teamCoordinatorApprovalPreview:true,teamCoordinatorApproval:{authority,directory,now:()=>now,canDecideProject:canRead,resolveApproval:(candidate,connection)=>{const input=inputs.get(candidate.approvalId);return input&&canRead(candidate,connection)?{input,runtime}:undefined}},

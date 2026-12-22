@@ -1,6 +1,7 @@
 import { closeTestRuntime } from './helpers/close-test-runtime';
 import {test,expect} from 'bun:test';
 import {createFableWhatsAppAgent} from '../src/index';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 test('capability APIs protect brand data and resolve an inventory goal without sending WhatsApp',async()=>{
  const agent=await createFableWhatsAppAgent({dataDir:':memory:',autoConnect:false,capabilityToken:'test-owner-token'});
@@ -25,7 +26,7 @@ test('capability APIs protect brand data and resolve an inventory goal without s
  }
 }, 15000);
 test('A03 external facts via protected API expose grounded public URL and reject unauthorized calls',async()=>{
- const model={generateContent:async()=>({text:'تحديث اليوم',groundingMetadata:{groundingChunks:[{web:{uri:'https://www.spa.gov.sa/latest',title:'SPA'}}]}})};
+ const model=llmProviderFromGeminiStub({generateContent:async()=>({text:'تحديث اليوم',groundingMetadata:{groundingChunks:[{web:{uri:'https://www.spa.gov.sa/latest',title:'SPA'}}]}})});
  const agent=await createFableWhatsAppAgent({dataDir:':memory:',autoConnect:false,capabilityToken:'owner',capabilityModel:model});
  try {
   expect((await agent.app.request('/api/brands/test/web/search',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({question:'ما آخر الأخبار؟'})})).status).toBe(401);

@@ -1,62 +1,9 @@
 import type { ChatMessage, ContextBudgetStatus, ConversationFold } from './types';
 
-export interface ModelContextProfile {
-  name: string;
-  limitTokens: number;
-  targetContextBudget: number;
-  softPruneThresholdRatio: number; // e.g. 0.45 (45% of target budget)
-  strongPruneThresholdRatio: number; // e.g. 0.75 (75% of target budget)
-  minRecentMessages: number;
-  maxRecentMessages: number;
-}
+import type { LlmContextProfile } from '../ai/providers/llm-provider';
+import { GEMINI_CONTEXT_PROFILES } from '../ai/providers/gemini-models';
 
-const DEFAULT_PROFILES: Record<string, ModelContextProfile> = {
-  'gemini-4-hydrogen': {
-    name: 'gemini-4-hydrogen',
-    limitTokens: 1_048_576,
-    targetContextBudget: 16_000,
-    softPruneThresholdRatio: 0.45,
-    strongPruneThresholdRatio: 0.75,
-    minRecentMessages: 10,
-    maxRecentMessages: 20
-  },
-  'gemini-4-argon': {
-    name: 'gemini-4-argon',
-    limitTokens: 1_048_576,
-    targetContextBudget: 32_000,
-    softPruneThresholdRatio: 0.45,
-    strongPruneThresholdRatio: 0.75,
-    minRecentMessages: 10,
-    maxRecentMessages: 30
-  },
-  'gemini-4-carbon': {
-    name: 'gemini-4-carbon',
-    limitTokens: 1_048_576,
-    targetContextBudget: 64_000,
-    softPruneThresholdRatio: 0.50,
-    strongPruneThresholdRatio: 0.80,
-    minRecentMessages: 15,
-    maxRecentMessages: 50
-  },
-  'gemini-3.8-flash': {
-    name: 'gemini-3.8-flash',
-    limitTokens: 1_048_576,
-    targetContextBudget: 32_000,
-    softPruneThresholdRatio: 0.45,
-    strongPruneThresholdRatio: 0.75,
-    minRecentMessages: 10,
-    maxRecentMessages: 30
-  },
-  'gemini-1.5-pro': {
-    name: 'gemini-1.5-pro',
-    limitTokens: 2_097_152,
-    targetContextBudget: 64_000,
-    softPruneThresholdRatio: 0.50,
-    strongPruneThresholdRatio: 0.80,
-    minRecentMessages: 15,
-    maxRecentMessages: 50
-  }
-};
+export type ModelContextProfile = LlmContextProfile;
 
 const FALLBACK_PROFILE: ModelContextProfile = {
   name: 'default',
@@ -68,10 +15,17 @@ const FALLBACK_PROFILE: ModelContextProfile = {
   maxRecentMessages: 30
 };
 
-export function getModelContextProfile(modelName?: string): ModelContextProfile {
+/**
+ * #258: per-model context profiles are provider data; the Gemini profiles are
+ * the default until a caller passes its provider's bundle.
+ */
+export function getModelContextProfile(
+  modelName?: string,
+  profiles: Readonly<Record<string, ModelContextProfile>> = GEMINI_CONTEXT_PROFILES,
+): ModelContextProfile {
   if (!modelName) return FALLBACK_PROFILE;
   const normalized = modelName.trim().toLowerCase();
-  for (const [key, profile] of Object.entries(DEFAULT_PROFILES)) {
+  for (const [key, profile] of Object.entries(profiles)) {
     if (normalized.includes(key)) return profile;
   }
   return FALLBACK_PROFILE;
@@ -140,6 +94,8 @@ export function computeDynamicRecentCount(
 export interface EvaluateBudgetParams {
   chatId: string;
   modelName?: string;
+  /** Provider context profiles; defaults to the Gemini bundle. */
+  contextProfiles?: Readonly<Record<string, ModelContextProfile>>;
   recentMessages: ChatMessage[];
   folds: ConversationFold[];
   uncompressedCount: number;
@@ -152,7 +108,7 @@ export interface EvaluateBudgetParams {
  * Calculates real-time Active Context Pruning (ACP) metrics and token savings.
  */
 export function evaluateContextBudgetStatus(params: EvaluateBudgetParams): ContextBudgetStatus {
-  const profile = getModelContextProfile(params.modelName);
+  const profile = getModelContextProfile(params.modelName, params.contextProfiles);
   const staticTokens = params.staticPrefixTokens ?? 600;
   const dossierTokens = params.dossierTokens ?? 0;
   const notebookTokens = params.notebookTokens ?? 0;

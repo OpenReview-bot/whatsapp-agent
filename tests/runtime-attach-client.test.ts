@@ -16,6 +16,7 @@ import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { SSEBroadcaster } from '../src/server/sse';
 import type { PairingState } from '../src/domain/types';
 import { createAttachedMcpRuntime, readRuntimeAttachClientConfig, verifyRuntimeAttach } from '../src/mcp/runtime-attach-client';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function certificate(dir: string, name: string) {
   const key = join(dir, name + '.key');
@@ -154,7 +155,7 @@ it('three independent stdio clients observe the owner store and provider without
       // Fail RED at owner composition before any external client can start.
       const app = createApiServer({
         memoryStore, whatsappClient, sse: new SSEBroadcaster(),
-        moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memoryStore),
+        moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memoryStore),
         registerRuntimeReadMcp: registerReadMcp,
       });
       if (!port || !registerReadMcp) throw new Error('Missing runtime attach listener');
@@ -260,7 +261,7 @@ it('binds write authority to the negotiated grant and preserves unread state (#2
   process.env.RUNTIME_ATTACH_WRITE = '1';
   try {
     const port = await bootWithRuntimeAttach({ token, runtimeId, port: 0, tls, write: true }, lifecycle, async (boundPort, registerRuntimeReadMcp) => {
-      createApiServer({ memoryStore, whatsappClient, sse: new SSEBroadcaster(), moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memoryStore), registerRuntimeReadMcp });
+      createApiServer({ memoryStore, whatsappClient, sse: new SSEBroadcaster(), moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memoryStore), registerRuntimeReadMcp });
       if (!boundPort) throw new Error('Missing port');
       return boundPort;
     });

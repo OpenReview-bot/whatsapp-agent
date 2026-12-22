@@ -114,6 +114,21 @@ export class TeamDraftRequestReceipts {
     runMigrations(db, 'team_coordinator.draft_requests', [{ version: 1, name: 'baseline', up: () => { db.exec(migration); } }]);
   }
 
+  /**
+   * Read-only lookup of an already-recorded receipt for this exact request.
+   * Lets the workflow replay a stored outcome without first demanding a live
+   * draft slot, while a conflicting digest still refuses as a conflict.
+   */
+  existing(request: DraftRequestKey): Receipt | undefined {
+    checkKey(request);
+    return this.withProject(request.projectId, (scope) => {
+      const row = this.find(scope, request.requestId);
+      if (!row) return undefined;
+      if (row.request_digest !== request.requestDigest) throw new TeamDraftRequestConflict();
+      return persistedReceipt(row);
+    }, 'deferred');
+  }
+
   reserve(request: DraftRequestKey): DraftRequestReservation {
     checkKey(request);
     return this.withProject(request.projectId, (scope) => {
@@ -205,7 +220,17 @@ export class TeamDraftRequestReceipts {
       const review = projectDraftForReview(facts, { ...candidate, questions: [],
         provenance: { ...candidate.provenance, modelId: 'persisted-review', attempts: 1, elapsedMs: 0 } });
       if (!review) return undefined;
-      if (JSON.stringify(review) !== bytes) throw new TeamDraftRequestUnavailable();
+      // Pre-slice-11 artifacts serialize tasks without assigneeReason; accept
+      // that exact legacy serialization alongside the canonical one so stored
+      // reviews keep replaying with the derived reason attached.
+      const legacyBytes = JSON.stringify({
+        ...review,
+        tasks: review.tasks.map(task => ({
+          key: task.key, title: task.title, assigneeId: task.assigneeId, dueAt: task.dueAt,
+          deadlineSource: task.deadlineSource, unresolved: task.unresolved, suggestedCriteria: task.suggestedCriteria,
+        })),
+      });
+      if (JSON.stringify(review) !== bytes && legacyBytes !== bytes) throw new TeamDraftRequestUnavailable();
       return { review, artifactDigest: receipt.receiptHash };
     }, 'deferred');
   }

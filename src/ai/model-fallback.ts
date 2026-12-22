@@ -8,6 +8,7 @@
  */
 
 import type { ProviderResilience } from './provider-resilience';
+import { resolveGeminiModelChain } from './providers/gemini-models';
 import {
   createProviderResilience,
   getProviderResilience,
@@ -18,21 +19,12 @@ import {
   ProviderDeadlineExceededError
 } from './provider-resilience';
 
-export const DEFAULT_GEMINI_FALLBACK_CHAIN: readonly string[] = [
-  'gemini-3.8-flash',
-  'gemini-3.1-pro',
-  'gemini-4-argon'
-];
-
-export const GEMINI_4_FALLBACK_CHAIN: readonly string[] = [
-  'gemini-3.8-flash',
-  'gemini-2.5-flash',
-  'gemini-4-argon',
-  'gemini-4-hydrogen',
-  'gemini-4-carbon',
-  'gemini-4-neon',
-  'gemini-3.1-pro'
-];
+/**
+ * #258: fallback chains are provider model data and live in
+ * `providers/gemini-models.ts`; these re-exports keep existing import paths
+ * working. New call sites resolve chains through `provider.fallbackChainFor`.
+ */
+export { DEFAULT_GEMINI_FALLBACK_CHAIN, GEMINI_4_FALLBACK_CHAIN } from './providers/gemini-models';
 
 export interface FallbackOptions {
   onFallback?: (fromModel: string, toModel: string, error: unknown) => void;
@@ -101,16 +93,14 @@ export function parseModelChain(primary: string, ...fallbacks: Array<string | st
 /**
  * Resolves a model fallback chain starting with the dynamically preferred model,
  * followed by standard resilient Gemini models without duplicate entries.
+ * Compatibility wrapper for the Gemini chain; provider call sites use
+ * `provider.fallbackChainFor` so a later adapter supplies its own chain.
  */
 export function resolveModelChain(
   preferredModel?: string,
   ...fallbacks: Array<string | string[] | undefined>
 ): string[] {
-  const primary = preferredModel?.trim() || DEFAULT_GEMINI_FALLBACK_CHAIN[0] || 'gemini-2.5-flash';
-  const defaultChain = primary.startsWith('gemini-4') && primary !== 'gemini-4-argon'
-    ? [...GEMINI_4_FALLBACK_CHAIN]
-    : [...DEFAULT_GEMINI_FALLBACK_CHAIN];
-  return parseModelChain(primary, ...fallbacks, defaultChain);
+  return resolveGeminiModelChain(preferredModel, ...fallbacks);
 }
 
 export async function executeWithModelFallback<T>(

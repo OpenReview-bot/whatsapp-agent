@@ -32,7 +32,7 @@ test('proposes a scoped unconfirmed review once behind the genuine browser sessi
         assigneeId: person, criteria: [], deadline: 'none' }], dependencies: [], questions: [],
     }) });
   } } });
-  const workflow = new TeamDraftWorkflow(db, owner, planner, (scope) => allowed && scope.projectId === project.id);
+  const workflow = new TeamDraftWorkflow(db, planner, (scope) => allowed && scope.projectId === project.id);
   const app = new Hono();
   const auth = registerDashboardAuth(app, token);
   registerTeamCoordinatorDraftProposeRoutes(app, auth, { dashboardOwner: owner, workflow,

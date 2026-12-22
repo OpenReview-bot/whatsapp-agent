@@ -5,6 +5,7 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { BaileysLabelRegistry } from '../src/transport/label-events';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const CHAT = '201001234567@s.whatsapp.net';
 
@@ -14,7 +15,7 @@ function createTestStore(): MemoryStore {
 
 function createTestModerator(store: MemoryStore): ModeratorAgent {
   return new ModeratorAgent(
-    { generateContent: async () => { throw new Error('Unexpected Gemini call in CRM test'); } },
+    llmProviderFromGeminiStub({ generateContent: async () => { throw new Error('Unexpected Gemini call in CRM test'); } }),
     store,
   );
 }

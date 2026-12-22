@@ -19,6 +19,7 @@ import { createWhatsAppMcpServer } from '../src/mcp/server';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 /**
  * #504 remainder (owner live-location send): the owner starts a live
@@ -431,7 +432,7 @@ function setupApi() {
     dashboardToken: 'test-owner-token',
     transportMode: 'baileys',
     whatsappClient: new WhatsAppSocketClient(),
-    moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory),
     sse: new SSEBroadcaster(),
     sendIntents: delivery,
     liveShares,
@@ -508,7 +509,7 @@ describe('#504 MCP live-share tools', () => {
     const server = createWhatsAppMcpServer({
       memoryStore: memory,
       whatsappClient: mockClient,
-      moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory),
     });
     const client = new Client({ name: 'mcp-test-504-live', version: '1.0.0' });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

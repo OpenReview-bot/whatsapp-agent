@@ -21,6 +21,7 @@ import { SSEBroadcaster } from '../src/server/sse';
 import { supportsFeature, transportCapabilities } from '../src/transport/capabilities';
 import { WhatsAppSocketClient, type WhatsAppSocketPort } from '../src/transport/whatsapp-socket';
 import { FakeSocketEvents } from './fixtures/fake-socket-events';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #580: history backfill must be side-effect-free, watermarked, resumable,
 // and honest about what each transport can actually fetch.
@@ -65,7 +66,7 @@ function historyMessage(id: string, timestampSec: number) {
 function createApp(withService: boolean) {
   const memoryStore = makeStore();
   const whatsappClient = new WhatsAppSocketClient();
-  const moderatorAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore);
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore);
   const historyBackfill = withService ? new HistoryBackfillService({
     store: memoryStore, transportMode: 'meta-cloud', paceMs: 0,
   }) : undefined;
@@ -520,7 +521,7 @@ describe('#580 surfaces', () => {
     memoryStore.ingestHistoricalMessage(msg('mcp-1', 1000), 'history');
     const server = createWhatsAppMcpServer({
       memoryStore,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore),
       whatsappClient: new WhatsAppSocketClient(),
       historyBackfill: new HistoryBackfillService({ store: memoryStore, transportMode: 'meta-cloud', paceMs: 0 }),
     });

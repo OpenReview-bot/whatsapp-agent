@@ -7,6 +7,7 @@ import type { ModeratorAgent } from '../src/ai/moderator-agent';
 import type { AutonomousOperator } from '../src/agent/autonomous-operator';
 import type { AgentDraft, AutomationTurnSignal, ChatMessage } from '../src/domain/types';
 import type { createApiServer } from '../src/server/api';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const msg: ChatMessage = { id: 'inbound-max-1', chatId: '201010000001@s.whatsapp.net', sender: 'contact', text: 'price please', type: 'text', timestamp: 1, isFromMe: false };
 const reply: Awaited<ReturnType<ModeratorAgent['processInboundMessage']>> = {
@@ -301,7 +302,7 @@ describe('#415 max: draft API expiry surface', () => {
     const { createApiServer } = await import('../src/server/api');
     const { SSEBroadcaster } = await import('../src/server/sse');
     const store = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
-    const moderator = new ModeratorAgent({ generateContent: async () => { throw new Error('no model in test'); } }, store);
+    const moderator = new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => { throw new Error('no model in test'); } }), store);
     const app = createApiServer({ memoryStore: store, moderatorAgent: moderator, sse: new SSEBroadcaster() });
     store.saveDraft({
       id: 'draft_api_exp', chatId: msg.chatId, incomingMessageId: 'm1', incomingText: 'hi',
@@ -324,7 +325,7 @@ describe('#415 max: draft API expiry surface', () => {
     const { createApiServer } = await import('../src/server/api');
     const { SSEBroadcaster } = await import('../src/server/sse');
     const store = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
-    const moderator = new ModeratorAgent({ generateContent: async () => { throw new Error('no model in test'); } }, store);
+    const moderator = new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => { throw new Error('no model in test'); } }), store);
     const app = createApiServer({ memoryStore: store, moderatorAgent: moderator, sse: new SSEBroadcaster() });
     const expiresAt = Date.now() + 60_000;
     store.saveDraft({

@@ -7,12 +7,12 @@ import {
   createEvidenceReceipt,
   mergeEvidenceReceipts
 } from '../src/ai/temporal-guard';
-import { GeminiClient } from '../src/ai/gemini-client';
 import { McpClientManager } from '../src/mcp/client-manager';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { ChatMessage } from '../src/domain/types';
 import { shouldUseWebScout } from '../src/agent/web-scout';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const FIXED_NOW = Date.parse('2026-11-26T09:17:32.000Z');
 
@@ -137,8 +137,7 @@ describe('Aggressive & Red-Team Behavioral Temporal Tests', () => {
     const memory = new MemoryStore({ dataDir: ':memory:' });
     let attempt = 0;
     const promptsSeen: string[] = [];
-    const gemini = new GeminiClient();
-    gemini.generateContent = async (contents) => {
+    const gemini = llmProviderFromGeminiStub(async (contents) => {
       attempt += 1;
       promptsSeen.push(JSON.stringify(contents));
       if (attempt === 1) {
@@ -161,7 +160,7 @@ describe('Aggressive & Red-Team Behavioral Temporal Tests', () => {
           confidence: 0.92
         })
       };
-    };
+    });
 
     const agent = new ModeratorAgent(gemini, memory, { now: () => FIXED_NOW, timezone: 'UTC' });
     const msg: ChatMessage = {
@@ -201,8 +200,7 @@ describe('Aggressive & Red-Team Behavioral Temporal Tests', () => {
       toolCalls.push(args);
       return { ok: false, content: null, error: 'ERP timeout', durationMs: 10 };
     };
-    const gemini = new GeminiClient();
-    gemini.generateContent = async () => {
+    const gemini = llmProviderFromGeminiStub(async () => {
       if (toolCalls.length === 0) {
         return {
           text: '',
@@ -218,7 +216,7 @@ describe('Aggressive & Red-Team Behavioral Temporal Tests', () => {
           confidence: 0.95
         })
       };
-    };
+    });
 
     const agent = new ModeratorAgent(gemini, memory, {
       mcpClientManager,
@@ -246,15 +244,14 @@ describe('Aggressive & Red-Team Behavioral Temporal Tests', () => {
   it('test_moderator_human_mode_never_sends_or_creates_draft_even_on_live_prompt', async () => {
     const memory = new MemoryStore({ dataDir: ':memory:' });
     memory.setChatMode('human_only@s.whatsapp.net', 'human');
-    const gemini = new GeminiClient();
-    gemini.generateContent = async () => ({
+    const gemini = llmProviderFromGeminiStub(async () => ({
       text: JSON.stringify({
         action: 'reply',
         intent: 'general_faq',
         replyText: 'الخدمة متاحة الآن.',
         confidence: 0.9
       })
-    });
+    }));
     const agent = new ModeratorAgent(gemini, memory, { now: () => FIXED_NOW, timezone: 'UTC' });
     const result = await agent.processInboundMessage({
       id: 'human_1',

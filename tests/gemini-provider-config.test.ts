@@ -67,13 +67,14 @@ describe('GeminiClient credential selection (WA-AUDIT-01, #241)', () => {
   });
 });
 
-describe('composition roots resolve the provider from configuration (WA-AUDIT-01, #241)', () => {
+describe('composition roots resolve the provider from configuration (WA-AUDIT-01, #241, #258)', () => {
   const root = join(import.meta.dir, '..');
   for (const file of ['src/index.ts', 'src/cli.ts', 'src/mcp/cli.ts']) {
-    it(`${file} builds its GeminiClient through createGeminiClient`, () => {
+    it(`${file} builds its LlmProvider through createLlmProvider`, () => {
       const source = readFileSync(join(root, file), 'utf8');
-      expect(source).toContain('createGeminiClient(');
+      expect(source).toContain('createLlmProvider(');
       expect(source).not.toMatch(/new GeminiClient\(/);
+      expect(source).not.toMatch(/new GeminiProvider\(/);
       expect(source).not.toMatch(/GEMINI_PROVIDER:\s*'vertex'/);
       expect(source).not.toMatch(/vertexOnly:\s*true/);
     });
@@ -133,5 +134,46 @@ describe('doctor checks the credential the runtime resolves (WA-AUDIT-01, #241)'
     const check = report.checks.find((c) => c.id === 'model-auth');
     expect(check?.level).toBe('fail');
     expect(check?.detail).toContain('requires GEMINI_API_KEY');
+  });
+});
+
+describe('GeminiClient exactModel pinning (#258 slice 4)', () => {
+  it('calls the pinned model once, ignores the unified override, and surfaces modelVersion', async () => {
+    const fetcher = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+      modelVersion: 'gemini-pinned-001',
+      candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }],
+    }));
+    try {
+      const client = createGeminiClient({ GEMINI_PROVIDER: 'api_key', GEMINI_API_KEY: fixtureKey });
+      client.setUnifiedModel(() => 'gemini-4-carbon');
+      const result = await client.generateContent(
+        [{ role: 'user', parts: [{ text: 'draft' }] }],
+        { model: 'gemini-pinned-001', exactModel: true, temperature: 0 },
+      );
+      expect(result.modelVersion).toBe('gemini-pinned-001');
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      const firstCall: unknown = fetcher.mock.calls[0]?.[0];
+      const url = typeof firstCall === 'string' ? firstCall : '';
+      expect(url).toContain('/models/gemini-pinned-001:generateContent');
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+
+  it('never falls back to another model on 404 under a pin', async () => {
+    const fetcher = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(
+      { error: { message: 'model not found' } },
+      { status: 404 },
+    ));
+    try {
+      const client = createGeminiClient({ GEMINI_PROVIDER: 'api_key', GEMINI_API_KEY: fixtureKey });
+      await rejects(
+        client.generateContent([{ role: 'user', parts: [{ text: 'draft' }] }], { model: 'gemini-pinned-001', exactModel: true }),
+        /Gemini API Error \(404\)/,
+      );
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally {
+      fetcher.mockRestore();
+    }
   });
 });

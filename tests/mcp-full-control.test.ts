@@ -12,6 +12,7 @@ import { grantTrifectaApproval } from '../src/mcp/trifecta-guard';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 async function connectClient(server: ReturnType<typeof createWhatsAppMcpServer>): Promise<Client> {
   const client = new Client({ name: 'mcp-full-test', version: '1.0.0' });
@@ -41,7 +42,7 @@ async function callJsonApproved(client: Client, memory: MemoryStore, name: strin
 describe('MCP Full App Control Upgrade', () => {
   it('controls persona, policy, simulate, drafts, dossiers, learning, CRM, sales, BrandBrain, CEO settings, and workspace', async () => {
     const memory = new MemoryStore({ dataDir: ':memory:' });
-    const mockModel = { generateContent: async () => ({ text: JSON.stringify({ reply: 'أهلاً بك!', confidence: 0.95, intent: 'greeting' }) }) };
+    const mockModel = llmProviderFromGeminiStub({ generateContent: async () => ({ text: JSON.stringify({ reply: 'أهلاً بك!', confidence: 0.95, intent: 'greeting' }) }) });
     const moderator = new ModeratorAgent(mockModel, memory);
     const whatsapp = new WhatsAppSocketClient();
     const capabilities = createCapabilities(':memory:', mockModel);
@@ -157,7 +158,7 @@ describe('MCP Full App Control Upgrade', () => {
 
   it('hides and blocks mutating extended tools when readOnly is true', async () => {
     const memory = new MemoryStore({ dataDir: ':memory:' });
-    const moderator = new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory);
+    const moderator = new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory);
     const server = createWhatsAppMcpServer({
       memoryStore: memory,
       whatsappClient: new WhatsAppSocketClient(),
@@ -184,7 +185,7 @@ describe('MCP Full App Control Upgrade', () => {
 
   it('serves Streamable HTTP MCP endpoint at /mcp with owner auth and live tool execution', async () => {
     const memory = new MemoryStore({ dataDir: ':memory:' });
-    const mockModel = { generateContent: async () => ({ text: '{}' }) };
+    const mockModel = llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) });
     const moderator = new ModeratorAgent(mockModel, memory);
     const capabilities = createCapabilities(':memory:', mockModel);
     const dashboardToken = ['test', 'owner', 'token', '1234567890'].join('-');

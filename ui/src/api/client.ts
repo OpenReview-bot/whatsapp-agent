@@ -4,7 +4,7 @@ import {
   type ContactCardPayload, type LocationPayload,
 } from '../../../src/domain/location-contact-message';
 import { validatePollPayload, type PollPayload } from '../../../src/domain/poll-message';
-import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, MessageContextResult, MessageSearchPage, MessageSearchQuery, VoiceProfile, CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, GroupAuditDto, GroupJoinDecisionDto, GroupJoinPolicyDto, GroupJoinPolicyUpdateDto, GroupJoinRequestsDto, GroupMetadataDto, GroupParticipantOutcomeDto, GroupSettingsPatchDto, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode, FlywheelApplyResult, FlywheelLessonView, FlywheelOverview, FlywheelProposalView, FlywheelTraceView, RuleWindowView, OutboundHealth, StatusPostKind, StatusPostSummary, StatusPostView, VerificationDecisionView, VerificationStats } from './types';
+import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, MessageContextResult, MessageSearchPage, MessageSearchQuery, VoiceProfile, CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, GroupAuditDto, GroupJoinDecisionDto, GroupJoinPolicyDto, GroupJoinPolicyUpdateDto, GroupJoinRequestsDto, GroupMetadataDto, GroupParticipantOutcomeDto, GroupSettingsPatchDto, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode, FlywheelApplyResult, FlywheelLessonView, FlywheelOverview, FlywheelProposalView, FlywheelTraceView, RuleWindowView, OutboundHealth, StatusPostKind, StatusPostSummary, StatusPostView, VerificationDecisionView, VerificationStats, DesignedVoiceRecord } from './types';
 
 /** #501 slice 2: a group mutation either executed or waits on owner confirmation. */
 export interface GroupMutationResult {
@@ -20,6 +20,38 @@ export interface GroupMutationResult {
   expiresAt?: number;
   summary?: { action: string; groupId: string; targets: string[]; destructiveReasons: string[] };
 }
+
+/** #258 slice 9: a designed voice is only usable with its consented record. */
+function isDesignedVoiceRecord(value: unknown): value is DesignedVoiceRecord {
+  if (!record(value) || value.provider !== 'google' || typeof value.providerVoiceId !== 'string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(value.providerVoiceId)) return false;
+  if (value.createdBy !== 'owner' && value.createdBy !== 'mcp') return false;
+  if (typeof value.createdAt !== 'string' || Number.isNaN(Date.parse(value.createdAt))) return false;
+  const consent = value.consent;
+  if (!record(consent) || consent.attested !== true || typeof consent.attestedAt !== 'string' || Number.isNaN(Date.parse(consent.attestedAt))) return false;
+  // #258 slice 13: clone provenance and the clone consent statement
+  // must agree; a cloned voice under the design statement is invalid.
+  // #258 slice 14: retained samples require the retention consent
+  // fields (plus donor retention consent for donor clones) and a
+  // bounded expiry; non-retained records carry no retention fields.
+  if (value.clone !== undefined) {
+    const clone = value.clone;
+    if (consent.statement !== 'voice-clone-consent-v1' || !record(clone)) return false;
+    if (clone.sampleOwnership !== 'own_voice' && clone.sampleOwnership !== 'consented_donor') return false;
+    if (typeof clone.sourceAudioSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(clone.sourceAudioSha256)) return false;
+    if (typeof clone.consentAudioSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(clone.consentAudioSha256)) return false;
+    if (clone.consentVerifiedByProvider !== true) return false;
+    if (clone.samplesRetained === false) {
+      return clone.retentionConsentAttested === undefined && clone.donorRetentionConsentAttested === undefined
+        && clone.retainedAt === undefined && clone.retentionExpiresAt === undefined;
+    }
+    return clone.samplesRetained === true && clone.retentionConsentAttested === true
+      && (clone.sampleOwnership !== 'consented_donor' || clone.donorRetentionConsentAttested === true)
+      && typeof clone.retainedAt === 'string' && !Number.isNaN(Date.parse(clone.retainedAt))
+      && typeof clone.retentionExpiresAt === 'string' && !Number.isNaN(Date.parse(clone.retentionExpiresAt))
+      && Date.parse(clone.retentionExpiresAt) > Date.parse(clone.retainedAt);
+  }
+  return consent.statement === 'synthetic-voice-design-v1';
+}
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
 const BASE_URL = '/api';
@@ -27,11 +59,14 @@ const BASE_URL = '/api';
 /** WA-026: HTTP failures carry their status so callers can classify them (401 vs 503 vs offline). */
 export class ApiError extends Error {
   readonly status?: number;
+  /** Machine-readable error code from the response body, when the API sent one. */
+  readonly code?: string;
 
-  constructor(message: string, status?: number) {
+  constructor(message: string, status?: number, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -44,6 +79,7 @@ async function handleResponse<T>(res: Response, fallbackError: string, matches: 
     throw new ApiError(
       (typeof error === 'string' && error) || (typeof message === 'string' && message) || fallbackError,
       res.status,
+      typeof error === 'string' && error ? error : undefined,
     );
   }
   if (contentType && !contentType.includes('application/json')) {
@@ -542,6 +578,69 @@ export interface PipelineIntelligenceDto {
   inbox: NextActionProposalDto[];
 }
 
+export interface AttributionSettingsDto {
+  stageEvents: Record<string, string>;
+  windowsDays: { metaClick: number; metaSend: number; googleClick: number; googleSend: number };
+  sendersEnabled: { meta: boolean; google: boolean };
+  agentOriginEnabled: boolean;
+}
+
+export interface AttributionPlatformHealthDto {
+  pending: number;
+  sent: number;
+  dead: number;
+  suppressed: number;
+  lastError?: string;
+}
+
+export interface AttributionLedgerRowDto {
+  idempotencyKey: string;
+  eventName: string;
+  platform: 'meta' | 'google';
+  state: string;
+  attempts: number;
+  nextAttemptAt: number;
+  suppressionReason?: string;
+  lastError?: string;
+  clickIdKind?: string;
+}
+
+export interface AttributionCampaignRowDto {
+  platform: string;
+  campaign: string;
+  conversations: number;
+  qualifiedConversations: number;
+  wonConversations: number;
+  revenueCents: Record<string, number>;
+  wonWithoutValue: number;
+}
+
+export interface AttributionReportDto {
+  campaigns: AttributionCampaignRowDto[];
+  unattributed: { conversations: number; wonConversations: number };
+  zeroQualifiedCampaigns: string[];
+  conversions?: AttributionLedgerRowDto[];
+  suppression?: { optedOut: number; clickExpired: number; clickAgeUnknown: number };
+  capture?: {
+    pending: number; bound: number; expired: number;
+    boundByPlatform: Record<string, number>;
+  };
+  health?: { meta: AttributionPlatformHealthDto; google: AttributionPlatformHealthDto };
+}
+
+export interface AttributionSettingsResponseDto {
+  settings: AttributionSettingsDto;
+  warnings: string[];
+  configured: { meta: boolean; google: boolean };
+}
+
+export interface AgentVisibleOriginDto {
+  platform: string;
+  source?: string;
+  medium?: string;
+  campaign?: string;
+}
+
 export interface SalesSimulationDto {
   decision: {
     action: string;
@@ -592,6 +691,27 @@ export const salesAgentApi = {
   },
   savePipelineSettings(scope: BrandScope, patch: Partial<PipelineSettingsDto>) {
     return brandRequest(scope, brandPath(scope, '/sales/pipeline/settings'), (v): v is { settings: PipelineSettingsDto } => isRecordObj(v) && isRecordObj(v.settings), 'PUT', patch);
+  },
+  attributionReport(scope: BrandScope) {
+    return brandRequest(scope, `${BASE_URL}/sales/attribution/${encodeURIComponent(scope.brandId)}`,
+      (v): v is AttributionReportDto => isRecordObj(v) && Array.isArray(v.campaigns));
+  },
+  attributionSettings(scope: BrandScope) {
+    return brandRequest(scope, `${BASE_URL}/sales/attribution/${encodeURIComponent(scope.brandId)}/settings`,
+      (v): v is AttributionSettingsResponseDto => isRecordObj(v) && isRecordObj(v.settings) && Array.isArray(v.warnings));
+  },
+  saveAttributionSettings(scope: BrandScope, patch: Partial<AttributionSettingsDto>) {
+    return brandRequest(scope, `${BASE_URL}/sales/attribution/${encodeURIComponent(scope.brandId)}/settings`,
+      (v): v is AttributionSettingsResponseDto => isRecordObj(v) && isRecordObj(v.settings) && Array.isArray(v.warnings), 'PUT', patch);
+  },
+  retryAttributionConversion(scope: BrandScope, idempotencyKey: string) {
+    return brandRequest(scope, `${BASE_URL}/sales/attribution/${encodeURIComponent(scope.brandId)}/conversions/retry`,
+      (v): v is { retried: boolean } => isRecordObj(v) && v.retried === true, 'POST', { idempotencyKey });
+  },
+  attributionOrigins(scope: BrandScope, chatIds: string[]) {
+    const query = chatIds.map(encodeURIComponent).join(',');
+    return brandRequest(scope, `${BASE_URL}/sales/attribution/${encodeURIComponent(scope.brandId)}/origins?chatIds=${query}`,
+      (v): v is { origins: Record<string, AgentVisibleOriginDto | undefined> } => isRecordObj(v) && isRecordObj(v.origins));
   },
   updateDeal(scope: BrandScope, chatId: string, patch: Record<string, unknown>) {
     return brandRequest(scope, brandPath(scope, '/sales/pipeline/' + encodeURIComponent(chatId)), (v): v is { deal: SalesDealDto } => isRecordObj(v) && isRecordObj(v.deal), 'PUT', patch);
@@ -1294,14 +1414,102 @@ export const api = {
     return res.blob();
   },
 
-  async designVoice(name: string, description: string, baseVoice?: string): Promise<string> {
+  async designVoice(name: string, description: string, baseVoice: string | undefined, consentAttested: boolean): Promise<{voiceId:string;designed:DesignedVoiceRecord}> {
     const res = await fetch(BASE_URL + '/persona/voice-design', {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name,description,baseVoice})
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name,description,baseVoice,consentAttested})
     });
     const body:unknown = await res.json().catch(()=>null);
     if (!res.ok) throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Voice creation could not be confirmed',res.status);
-    if (!record(body) || typeof body.voiceId !== 'string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(body.voiceId)) throw new ApiError('Voice creation returned an invalid ID');
-    return body.voiceId;
+    if (!record(body) || typeof body.voiceId !== 'string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(body.voiceId) || !isDesignedVoiceRecord(body.designed) || body.designed.providerVoiceId !== body.voiceId) throw new ApiError('Voice creation returned an invalid designed-voice record');
+    return {voiceId:body.voiceId,designed:body.designed};
+  },
+
+  /** #258 slice 13: clone a voice from samples behind the clone consent gate. */
+  async cloneVoice(name: string, sourceAudioBase64: string, consentAudioBase64: string, sampleOwnership: 'own_voice' | 'consented_donor', consentAttested: boolean, donorConsentAttested: boolean, retention?: { retainSamples: boolean; retentionDays: number; donorRetentionConsentAttested: boolean }): Promise<{voiceId:string;designed:DesignedVoiceRecord;retention?:string;retentionExpiresAt?:string}> {
+    const res = await fetch(BASE_URL + '/persona/voice-clone', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name,sourceAudioBase64,consentAudioBase64,sampleOwnership,consentAttested,donorConsentAttested,...(retention ? {retainSamples:retention.retainSamples,retentionDays:retention.retentionDays,donorRetentionConsentAttested:retention.donorRetentionConsentAttested} : {})})
+    });
+    const body:unknown = await res.json().catch(()=>null);
+    if (!res.ok) throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Voice cloning could not be confirmed',res.status);
+    if (!record(body) || typeof body.voiceId !== 'string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(body.voiceId) || !isDesignedVoiceRecord(body.designed) || body.designed.providerVoiceId !== body.voiceId || !body.designed.clone) throw new ApiError('Voice cloning returned an invalid cloned-voice record');
+    return {voiceId:body.voiceId,designed:body.designed,...(typeof body.retention === 'string' ? {retention:body.retention} : {}),...(typeof body.retentionExpiresAt === 'string' ? {retentionExpiresAt:body.retentionExpiresAt} : {})};
+  },
+
+  /** #258 slice 14: re-clone from retained samples; returns the refreshed persona. */
+  async recloneVoice(voiceId: string, consentAudioBase64?: string): Promise<{profiles: VoiceProfile[]; outcome: Record<string, unknown>}> {
+    const res = await fetch(BASE_URL + '/persona/voice-design/' + encodeURIComponent(voiceId) + '/reclone', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(consentAudioBase64 ? {consentAudioBase64} : {})
+    });
+    const body:unknown = await res.json().catch(()=>null);
+    if (!res.ok) throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Voice re-cloning could not be confirmed',res.status);
+    if (!record(body) || !record(body.persona) || !Array.isArray(body.persona.voiceProfiles)) throw new ApiError('Voice re-cloning returned an invalid persona');
+    const profiles: VoiceProfile[] = [];
+    for (const candidate of body.persona.voiceProfiles) {
+      if (!record(candidate) || typeof candidate.id !== 'string' || typeof candidate.name !== 'string'
+        || typeof candidate.voice !== 'string' || typeof candidate.style !== 'string' || typeof candidate.enabled !== 'boolean'
+        || (candidate.model !== 'gemini-3.8-flash-tts' && candidate.model !== 'gemini-3.8-flash-lite-tts')
+        || (candidate.designed !== undefined && !isDesignedVoiceRecord(candidate.designed))) {
+        throw new ApiError('Voice re-cloning returned an invalid voice profile');
+      }
+      profiles.push({
+        id: candidate.id, name: candidate.name, voice: candidate.voice, model: candidate.model,
+        style: candidate.style, enabled: candidate.enabled,
+        ...(candidate.designed !== undefined ? { designed: candidate.designed } : {}),
+      });
+    }
+    return { profiles, outcome: body };
+  },
+
+  /** #258 slice 14: destroy retained samples only; returns the refreshed persona. */
+  async eraseVoiceSamples(voiceId: string): Promise<{profiles: VoiceProfile[]; outcome: Record<string, unknown>}> {
+    const res = await fetch(BASE_URL + '/persona/voice-design/' + encodeURIComponent(voiceId) + '/samples', { method:'DELETE' });
+    const body:unknown = await res.json().catch(()=>null);
+    if (!res.ok) throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Could not erase the retained voice samples',res.status);
+    if (!record(body) || !record(body.persona) || !Array.isArray(body.persona.voiceProfiles)) throw new ApiError('Sample erasure returned an invalid persona');
+    const profiles: VoiceProfile[] = [];
+    for (const candidate of body.persona.voiceProfiles) {
+      if (!record(candidate) || typeof candidate.id !== 'string' || typeof candidate.name !== 'string'
+        || typeof candidate.voice !== 'string' || typeof candidate.style !== 'string' || typeof candidate.enabled !== 'boolean'
+        || (candidate.model !== 'gemini-3.8-flash-tts' && candidate.model !== 'gemini-3.8-flash-lite-tts')
+        || (candidate.designed !== undefined && !isDesignedVoiceRecord(candidate.designed))) {
+        throw new ApiError('Sample erasure returned an invalid voice profile');
+      }
+      profiles.push({
+        id: candidate.id, name: candidate.name, voice: candidate.voice, model: candidate.model,
+        style: candidate.style, enabled: candidate.enabled,
+        ...(candidate.designed !== undefined ? { designed: candidate.designed } : {}),
+      });
+    }
+    return { profiles, outcome: body };
+  },
+
+  /** #258 slice 10: lifecycle mutations return the refreshed persona. */
+  async designedVoiceLifecycle(voiceId: string, action: 'revoke' | 'delete' | 'erase' | 'rename', name?: string): Promise<{profiles: VoiceProfile[]; outcome: Record<string, unknown>}> {
+    const path = BASE_URL + '/persona/voice-design/' + encodeURIComponent(voiceId);
+    const init: RequestInit = action === 'revoke'
+      ? { method: 'POST' }
+      : action === 'rename'
+        ? { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }
+        : { method: 'DELETE' };
+    const res = await fetch(action === 'revoke' ? path + '/revoke' : action === 'erase' ? path + '?erase=true' : path, init);
+    const body: unknown = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Designed voice lifecycle action failed', res.status);
+    if (!record(body) || !record(body.persona) || !Array.isArray(body.persona.voiceProfiles)) throw new ApiError('Designed voice lifecycle returned an invalid persona');
+    const profiles: VoiceProfile[] = [];
+    for (const candidate of body.persona.voiceProfiles) {
+      if (!record(candidate) || typeof candidate.id !== 'string' || typeof candidate.name !== 'string'
+        || typeof candidate.voice !== 'string' || typeof candidate.style !== 'string' || typeof candidate.enabled !== 'boolean'
+        || (candidate.model !== 'gemini-3.8-flash-tts' && candidate.model !== 'gemini-3.8-flash-lite-tts')
+        || (candidate.designed !== undefined && !isDesignedVoiceRecord(candidate.designed))) {
+        throw new ApiError('Designed voice lifecycle returned an invalid voice profile');
+      }
+      profiles.push({
+        id: candidate.id, name: candidate.name, voice: candidate.voice, model: candidate.model,
+        style: candidate.style, enabled: candidate.enabled,
+        ...(candidate.designed !== undefined ? { designed: candidate.designed } : {}),
+      });
+    }
+    return { profiles, outcome: body };
   },
 
   async designVoiceWithAI(description: string): Promise<{voice:string;name:string;style:string}> {

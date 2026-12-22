@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { DraftUnavailableError, type DraftModelRequest, type DraftModelResponse, type ObjectiveDraftModel } from '../../ai/providers/draft';
 import { scrubCredentials } from '../../domain/credential-scrubber';
 import { isRecord } from '../../domain/sqlite-values';
 import { logEvent } from '../../observability/safe-log';
@@ -42,10 +43,26 @@ interface PreparedDraftInput {
 }
 
 type Unresolved = 'assignee' | 'due_date' | 'criteria';
+/**
+ * Why a task's assignee is what it is (#258 slice 11). The planner emits
+ * `assigned`, `model_unresolved`, or `no_consented_members`; consent
+ * degradations and owner decisions appear when the owner assignment flow
+ * re-verifies a stored draft against the consented roster.
+ */
+export type AssigneeReason =
+  | 'assigned'
+  | 'model_unresolved'
+  | 'no_consented_members'
+  | 'consent_revoked'
+  | 'consent_unverified'
+  | 'identity_changed'
+  | 'provider_unavailable'
+  | 'owner_unassigned';
 interface DraftTask {
   key: string;
   title: string;
   assigneeId: string | null;
+  assigneeReason: AssigneeReason;
   suggestedCriteria: string[];
   dueAt: number | null;
   deadlineSource: 'owner_confirmed' | 'owner_no_deadline' | 'unresolved';
@@ -83,7 +100,7 @@ export interface ObjectiveDraft extends DraftProposal {
 
 type DraftResult =
   | { status: 'draft'; draft: ObjectiveDraft }
-  | { status: 'deferred'; reason: 'invalid_model_configuration'; attempts: 0 }
+  | { status: 'deferred'; reason: 'invalid_model_configuration' | 'draft_unavailable'; attempts: 0 }
   | { status: 'deferred'; reason: 'invalid_proposal' | 'model_unavailable'; attempts: 1 | 2 };
 
 type InputErrorCode = 'owner_required' | 'scope_mismatch' | 'invalid_input' | 'invalid_prepared_request';
@@ -95,27 +112,12 @@ export class ObjectiveDraftInputError extends Error {
   }
 }
 
-export interface DraftModelRequest {
-  modelId: string;
-  inputJson: string;
-  systemInstruction: string;
-  responseFormat: 'json';
-  temperature: 0;
-  maxOutputTokens: number;
-  deadlineMs: number;
-  signal: AbortSignal;
-}
-
-interface DraftModelResponse {
-  text: string;
-  actualModelId: string;
-  functionCalls?: readonly unknown[];
-}
-
-export interface ObjectiveDraftModel {
-  /** An approved adapter must honor the deadline, make no fallback calls, and report the actual model identity. */
-  generateOnce(request: DraftModelRequest): Promise<DraftModelResponse>;
-}
+/**
+ * The draft model contract lives with the draft capability slot
+ * (`src/ai/providers/draft.ts`, #258 slice 4); re-exported here for the
+ * planner's existing callers.
+ */
+export type { DraftModelRequest, DraftModelResponse, ObjectiveDraftModel };
 
 interface PlannerOptions {
   readonly modelId: string;
@@ -227,7 +229,9 @@ function parseDraftTask(value: unknown, allowedIds: ReadonlySet<string>, date: P
   if (assigneeId === null) unresolved.push('assignee');
   if (deadlineSource === 'unresolved') unresolved.push('due_date');
   unresolved.push('criteria');
-  return { key, title, assigneeId, suggestedCriteria, dueAt, deadlineSource, unresolved };
+  const assigneeReason: AssigneeReason = assigneeId !== null ? 'assigned'
+    : allowedIds.size === 0 ? 'no_consented_members' : 'model_unresolved';
+  return { key, title, assigneeId, assigneeReason, suggestedCriteria, dueAt, deadlineSource, unresolved };
 }
 
 function parseDependencies(value: unknown, keys: ReadonlySet<string>): Dependency[] | null {
@@ -333,6 +337,11 @@ export class ObjectiveDraftPlanner {
           signal: AbortSignal.timeout(remaining),
         });
       } catch (err) {
+        // An unavailable slot refuses before any provider call, so no model
+        // attempt happened and the outcome is configuration, not uncertainty.
+        if (err instanceof DraftUnavailableError) {
+          return { status: 'deferred', reason: 'draft_unavailable', attempts: 0 };
+        }
         logEvent('warn', 'objective_draft_model_unavailable', {
           workspaceId,
           projectId,

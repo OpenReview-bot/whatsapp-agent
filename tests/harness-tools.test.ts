@@ -3,7 +3,7 @@ import { createCapabilities } from '../src/agent/capabilities-api';
 import { registerOperationalHarnessTools } from '../src/agent/harness-tools';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
-import type { GeminiClient } from '../src/ai/gemini-client';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 describe('Agentic Harness ToolRegistry', () => {
   test('registers Sales Agent and Offer-Lab tools by default', () => {
@@ -96,7 +96,7 @@ describe('Agentic Harness ToolRegistry', () => {
     const memory = new MemoryStore({ dbPath: ':memory:' });
     const declaredTools: string[] = [];
     let turn = 0;
-    const mockGemini: Pick<GeminiClient, 'generateContent'> = {
+    const mockGemini = llmProviderFromGeminiStub({
       generateContent: async (_contents, options) => {
         if (options?.functionDeclarations) {
           for (const decl of options.functionDeclarations) declaredTools.push(decl.name);
@@ -124,7 +124,7 @@ describe('Agentic Harness ToolRegistry', () => {
           }),
         };
       },
-    };
+    });
 
     try {
       const moderator = new ModeratorAgent(mockGemini, memory, {

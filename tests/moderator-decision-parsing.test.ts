@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createCapabilities } from '../src/agent/capabilities-api';
-import type { ChatContent, GeminiClient, GeminiGenerateOptions } from '../src/ai/gemini-client';
+import type { ChatContent, GeminiGenerateOptions } from '../src/ai/gemini-client';
 import { parseModeratorDecision } from '../src/ai/moderator-decision';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { McpClientManager } from '../src/mcp/client-manager';
 import { MemoryStore } from '../src/domain/memory-store';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // WA-AUDIT (#316): model output becomes a customer reply only after it parses as the decision
 // contract. Anything else fails closed: nothing is sent and the raw text never becomes the reply.
@@ -104,13 +105,13 @@ async function runToolTurn(responses: string[], text = 'بكام الباقة ا
   prepare?.(memory);
   const calls: GeminiGenerateOptions[] = [];
   const contents: ChatContent[][] = [];
-  const gemini: Pick<GeminiClient, 'generateContent'> = {
+  const gemini = llmProviderFromGeminiStub({
     generateContent: async (sent, options) => {
       calls.push(options ?? {});
       contents.push(sent.map((c) => ({ role: c.role, parts: [...c.parts] })));
       return { text: responses[calls.length - 1] ?? PROSE };
     },
-  };
+  });
   const moderator = new ModeratorAgent(gemini, memory, { toolRegistry: caps.registry, brandId: 'default' });
   const message = {
     id: 'msg-316', chatId: '201000000316@s.whatsapp.net', sender: '201000000316@s.whatsapp.net',
@@ -179,12 +180,12 @@ describe('ModeratorAgent tool approval drafts (#316)', () => {
       inputSchema: { type: 'object' }, risk: 'mutating', requiresHumanApproval: true,
     }];
     let call = 0;
-    const gemini: Pick<GeminiClient, 'generateContent'> = {
+    const gemini = llmProviderFromGeminiStub({
       generateContent: async () => {
         call += 1;
         return { text: fenced(decision()), functionCalls: call === 1 ? [{ name: 'crm__refund', args: {} }] : undefined };
       },
-    };
+    });
     const moderator = new ModeratorAgent(gemini, memory, { mcpClientManager: manager });
     const message = {
       id: 'msg-316-approval', chatId: '201000000317@s.whatsapp.net', sender: '201000000317@s.whatsapp.net',
@@ -209,9 +210,9 @@ describe('ModeratorAgent tool approval drafts (#316)', () => {
         namespacedName: 'crm__refund', serverName: 'crm', rawToolName: 'refund', description: 'Refund an order',
         inputSchema: { type: 'object' }, risk: 'mutating', requiresHumanApproval: true,
       }];
-      const gemini: Pick<GeminiClient, 'generateContent'> = {
+      const gemini = llmProviderFromGeminiStub({
         generateContent: async () => ({ text, functionCalls: [{ name: 'crm__refund', args: {} }] }),
-      };
+      });
       const moderator = new ModeratorAgent(gemini, memory, { mcpClientManager: manager });
       const message = {
         id: `msg-316-approval-${i}`, chatId: `20100000031${8 + i}@s.whatsapp.net`, sender: `20100000031${8 + i}@s.whatsapp.net`,

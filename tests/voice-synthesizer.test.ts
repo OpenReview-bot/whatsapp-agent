@@ -28,11 +28,15 @@ describe('VoiceSynthesizer', () => {
     await rejects(synth.synthesizeVoice('أهلاً، الـ campaign ماشية تمام', {
       id: 'yahya', name: 'Yahya', voice: 'Charon', model: 'gemini-3.8-flash-tts', style: 'Confident and warm', enabled: true
     }), /Gemini TTS failed \(503\)/);
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent');
+    // Slice 8: streaming is attempted first; its pre-audio 503 earns one
+    // buffered same-model attempt, still on the API-key route only.
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:streamGenerateContent?alt=sse');
+    expect(requests[1]?.url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent');
     expect(requests[0]?.headers.get('x-goog-api-key')).toBe('local-test-key');
     expect(requests[0]?.headers.get('Authorization')).toBeNull();
-    expect(requests[0]?.body).toMatchObject({
+    expect(requests[1]?.headers.get('x-goog-api-key')).toBe('local-test-key');
+    expect(requests[1]?.body).toMatchObject({
       contents: [{ parts: [{ speechMetadata: { style: 'Confident and warm' } }] }],
       generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { voice: 'Charon' } } }
     });
@@ -83,10 +87,12 @@ describe('VoiceSynthesizer', () => {
     expect(result.includes(Buffer.from('OpusHead', 'ascii'))).toBe(true);
     expect(result.includes(Buffer.from('OpusTags', 'ascii'))).toBe(true);
     expect(authCalls).toBe(1);
-    expect(requests).toHaveLength(2);
+    // Slice 8: streaming attempt, buffered attempt, then the Chirp fallback.
+    expect(requests).toHaveLength(3);
+    expect(requests[0]?.url).toContain(':streamGenerateContent');
     expect(requests[0]?.headers.get('Authorization')).toBe('Bearer local-test-token');
-    expect(requests[1]?.headers.get('X-Goog-User-Project')).toBe('local-test-project');
-    expect(requests[1]?.body).toMatchObject({ voice: { languageCode: 'ar-XA' } });
+    expect(requests[2]?.headers.get('X-Goog-User-Project')).toBe('local-test-project');
+    expect(requests[2]?.body).toMatchObject({ voice: { languageCode: 'ar-XA' } });
   });
 
   it('reports failure when both providers reject instead of silently passing without synthesized audio', async () => {
@@ -153,14 +159,21 @@ it('sends profile style separately, preserves tags and voice IDs, and never chan
     }
   });
   await rejects(synth.synthesizeVoice('أهلاً <short pause> بيك', {
-    id:'test',name:'Egyptian',voice:'voice_ExampleID',model:'gemini-3.8-flash-lite-tts',style:'warm, measured',enabled:true
+    id:'test',name:'Egyptian',voice:'voice_ExampleID',model:'gemini-3.8-flash-lite-tts',style:'warm, measured',enabled:true,
+    // Slice 9: a designed voice speaks only with its consented record.
+    designed:{provider:'google',providerVoiceId:'voice_ExampleID',createdBy:'owner',createdAt:'2026-12-20T00:00:00.000Z',consent:{attested:true,statement:'synthetic-voice-design-v1',attestedAt:'2026-12-20T00:00:00.000Z'}}
   }), /503/);
-  expect(requests).toHaveLength(1);
-  expect(requests[0]?.url).toContain('gemini-3.8-flash-lite-tts:generateContent');
-  expect(requests[0]?.body).toMatchObject({
-    contents:[{parts:[{text:'أهلاً <short pause> بيك',speechMetadata:{style:'warm, measured'}}]}],
-    generationConfig:{speechConfig:{voiceConfig:{voice:'voice_ExampleID'}}}
-  });
+  // Slice 8: the streaming attempt and its buffered same-model retry both
+  // carry the profile identity; neither falls back to Chirp.
+  expect(requests).toHaveLength(2);
+  expect(requests[0]?.url).toContain('gemini-3.8-flash-lite-tts:streamGenerateContent');
+  expect(requests[1]?.url).toContain('gemini-3.8-flash-lite-tts:generateContent');
+  for (const request of requests) {
+    expect(request.body).toMatchObject({
+      contents:[{parts:[{text:'أهلاً <short pause> بيك',speechMetadata:{style:'warm, measured'}}]}],
+      generationConfig:{speechConfig:{voiceConfig:{voice:'voice_ExampleID'}}}
+    });
+  }
 });
 
 it('never falls back on Gemini authentication rejection', async () => {
@@ -182,9 +195,10 @@ it('creates a stored designed or remixed voice using the documented Voices API a
       return requests.length < 3 ? Response.json({id:'voice_test-id'}) : new Response(null,{status:503});
     }
   });
-  expect(await synth.createDesignedVoice('Ahmed','An Egyptian Arabic voice')).toBe('voice_test-id');
-  expect(await synth.createDesignedVoice('Ahmed','Lower pitch','Kore')).toBe('voice_test-id');
-  await rejects(synth.createDesignedVoice('Ahmed','Calm'),/503/);
+  const consent = { attested: true as const, createdBy: 'owner' as const };
+  expect((await synth.createDesignedVoice('Ahmed','An Egyptian Arabic voice',undefined,consent)).providerVoiceId).toBe('voice_test-id');
+  expect((await synth.createDesignedVoice('Ahmed','Lower pitch','Kore',consent)).providerVoiceId).toBe('voice_test-id');
+  await rejects(synth.createDesignedVoice('Ahmed','Calm',undefined,consent),/503/);
   expect(requests).toHaveLength(3);
   expect(requests[0]).toEqual({url:'https://aiplatform.googleapis.com/v1beta1/projects/test-project/locations/global/voices',body:{store:true,voice:{type:'VOICE_TYPE_PROMPTED',displayName:'Ahmed',prompted:{input:'An Egyptian Arabic voice'}}}});
   expect(requests[1]?.body).toMatchObject({voice:{prompted:{input:'Lower pitch',baseVoice:'Kore'}}});
@@ -198,6 +212,8 @@ it('Vertex-only audio never falls back to Cloud Text-to-Speech', async () => {
     fetcher:async(url)=>{urls.push(url);return new Response(null,{status:503});}
   });
   await rejects(synth.synthesizeVoice('Hello'),/503/);
-  expect(urls).toHaveLength(1);
+  // Slice 8: streaming + buffered attempts, both Vertex; never Chirp.
+  expect(urls).toHaveLength(2);
   expect(urls[0]).toContain('aiplatform.googleapis.com');
+  expect(urls[1]).toContain('aiplatform.googleapis.com');
 });

@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { GeminiClient } from '../src/ai/gemini-client';
 import { DEFAULT_POLICY_CONFIG, ModeratorAgent } from '../src/ai/moderator-agent';
 import { parseModeratorDecision } from '../src/ai/moderator-decision';
 import { MODERATOR_INTENTS, POLICY_RULE_INTENTS, SYSTEM_INTENTS } from '../src/domain/moderator-intents';
 import { decodeAssistantSettings } from '../src/domain/assistant-settings';
 import { MemoryStore } from '../src/domain/memory-store';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #317: the intents the prompt offers and the intents the policy rules name are one list, and an
 // intent no rule covers becomes a draft on a new install instead of an automatic send.
@@ -21,12 +21,12 @@ async function turn(modelOutput: Record<string, unknown>, prepare?: (memory: Mem
   stores.push(memory);
   prepare?.(memory);
   const prompts: string[] = [];
-  const gemini: Pick<GeminiClient, 'generateContent'> = {
+  const gemini = llmProviderFromGeminiStub({
     generateContent: async (contents) => {
       prompts.push(contents.map((c) => c.parts.map((p) => ('text' in p ? p.text : '')).join('')).join('\n'));
       return { text: JSON.stringify(modelOutput) };
     },
-  };
+  });
   const agent = new ModeratorAgent(gemini, memory, { brandId: 'default' });
   const message = {
     id: 'm-317', chatId: '201000000317@s.whatsapp.net', sender: '201000000317@s.whatsapp.net',

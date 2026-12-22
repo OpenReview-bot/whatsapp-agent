@@ -10,6 +10,8 @@ import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
 import { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
 import { ProductionTeamCoordinatorHost } from './agent/team-coordinator/production-host';
+import { createProductionDraftMount, resolveDraftZone } from './agent/team-coordinator/production-draft';
+import { DraftAssigneeAssignments } from './agent/team-coordinator/draft-assignee-assignments';
 import type { ProductionHostState } from './server/team-coordinator-host-routes';
 import { ShadowMetaIngress, validateShadowMetaSetup, type ShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
 import { CeoExecutiveSettingsStore } from './agent/team-coordinator/executive/ceo-settings';
@@ -31,12 +33,17 @@ import { registerOperationalHarnessTools, registerShareableSourceTools } from '.
 import { registerContextHarnessTools } from './agent/context-harness-tools';
 import type { FollowUpTrigger } from './agent/follow-ups';
 import { AudioTranscriber } from './ai/audio-transcriber';
-import type { GeminiClient } from './ai/gemini-client';
-import { createGeminiClient, resolveGeminiProviderConfig } from './ai/provider-config';
+import type { LlmProvider } from './ai/providers/llm-provider';
+import { createLlmProvider, resolveGeminiProviderConfig } from './ai/provider-config';
+import { createWebSearchProvider } from './ai/providers/web-search';
 import { ModeratorAgent, STRICT_PERSONA_LOCK_HIERARCHY } from './ai/moderator-agent';
 import { AiUsageLedger } from './ai/usage-ledger';
 import { DossierReextractionService } from './domain/dossier-reextract';
-import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
+import { selectVoiceProfile } from './ai/voice-synthesizer';
+import { createTranscriptionProvider, createTtsProviderFromEnv } from './ai/providers/speech';
+import { withDesignedVoiceUsageAudit } from './ai/designed-voice-lifecycle';
+import { createVoiceSampleStoreFromEnv } from './ai/voice-sample-store';
+import { createHostDraftProvider } from './ai/providers/vertex-draft-host';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
 import { deliverBubbles } from './domain/bubble-delivery';
@@ -125,7 +132,7 @@ import { tmpdir } from 'node:os';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
 import { toNativeChoiceReceipt } from './domain/interactive-message';
-import { AttributionStore, bindFunnelRef, campaignRevenue, captureFunnelClick, captureMetaReferral, captureOrganic, createOptOutSuppressionChecker, flushConversions, metaSenderFromEnv, platformWindowsFromEnv, syncConversions } from './attribution';
+import { AttributionStore, agentVisibleOrigin, bindFunnelRef, campaignRevenue, captureFunnelClick, captureMetaReferral, captureOrganic, createConversionSenderRouter, createGraphLeadFetcher, createOptOutSuppressionChecker, effectiveWindows, flushConversions, googleSenderFromEnv, metaSenderFromEnv, platformWindowsFromEnv, processLeadAdsWebhook, syncConversions } from './attribution';
 import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
@@ -168,7 +175,7 @@ export async function createFableWhatsAppAgent(options: {
   maxAutopilotRepliesPerConversation?: number;
   /** #294: apply the customer-state trajectory floor in the sales turn path. Off by default. */
   salesCustomerStateFloor?: boolean;
-  capabilityModel?: Pick<GeminiClient,'generateContent'>;
+  capabilityModel?: LlmProvider;
   transport?: 'baileys' | 'meta-cloud';
   /** WA-023: explicit runtime profile. Defaults to FULL (current behavior). */
   runtimeProfile?: string;
@@ -236,9 +243,38 @@ export async function createFableWhatsAppAgent(options: {
     }
   };
   const diagnostics = new DiagnosticsCore();
-  // WA-AUDIT-01: one resolver decides the credential (GEMINI_PROVIDER) for server, CLI and MCP.
-  const modelProvider = resolveGeminiProviderConfig(process.env);
-  const geminiClient = createGeminiClient(process.env);
+  // WA-AUDIT-01/#258: one factory decides the LLM provider (LLM_PROVIDER) and
+  // its credential (GEMINI_PROVIDER) for server, CLI and MCP. An unknown
+  // LLM_PROVIDER fails closed here, before any store opens for traffic.
+  resolveGeminiProviderConfig(process.env);
+  const llmProvider = createLlmProvider(process.env);
+  logEvent('info', 'llm_provider_selected', { provider: llmProvider.id });
+  // #258 slice 3: voice replies run through the TTS capability slot — the
+  // Google synthesizer on its credential route, or an honest unavailable
+  // slot the API surfaces as 503 with the reason. Slice 7: TTS_PROVIDER
+  // may select the OpenAI-compatible speech endpoint instead; the slot
+  // builder is the one construction path every root shares.
+  // #258 slice 10: every synthesis path (replies, broadcasts, previews,
+  // capability tools) records designed-voice usage through one wrapper;
+  // the agent reference resolves lazily because the agent is built below.
+  const moderatorAgentHolder: { agent?: ModeratorAgent } = {};
+  const rawVoiceSynthesizer = runtimeProfile.voiceEnabled ? createTtsProviderFromEnv(process.env) : undefined;
+  const voiceSynthesizer = rawVoiceSynthesizer
+    ? withDesignedVoiceUsageAudit(rawVoiceSynthesizer, { recordDesignedVoiceUse: (id) => moderatorAgentHolder.agent?.recordDesignedVoiceUse(id) })
+    : undefined;
+  // #258 slice 14: encrypted voice-sample store for opt-in retention
+  // and re-cloning. Without WA_VOICE_SAMPLE_KEY it stays unavailable
+  // and retention refuses typed; cloning itself is unaffected.
+  const voiceSampleStore = createVoiceSampleStoreFromEnv(process.env, dataDir);
+  const transcriptionSlot = createTranscriptionProvider(llmProvider);
+  logEvent('info', 'speech_slots_selected', { transcription: transcriptionSlot.id, transcriptionAvailable: transcriptionSlot.available, tts: voiceSynthesizer?.id ?? 'disabled', ttsAvailable: voiceSynthesizer?.available ?? false });
+  // #258 slice 4: the objective-draft slot follows the provider selection —
+  // pinned single-shot drafting when the provider can honor it, an honest
+  // unavailable slot otherwise. Slice 6: an explicitly configured Vertex
+  // REST mount (VERTEX_DRAFT_*) takes the slot instead; the host supplier
+  // mints its access tokens and invalid explicit configuration fails closed.
+  const draftSlot = createHostDraftProvider({ provider: llmProvider });
+  logEvent('info', 'draft_slot_selected', { draft: draftSlot.id, draftAvailable: draftSlot.available, draftModel: draftSlot.modelId ?? 'none', draftMount: draftSlot.mount?.implementation ?? 'unavailable', draftTokenSource: draftSlot.mount?.tokenSource ?? 'none' });
   const recipientDirectory = transportMode === 'meta-cloud'
     ? new ContactIdentityDirectory({
       dbPath: dataFilePath('contactIdentity', dataDir)
@@ -280,7 +316,7 @@ export async function createFableWhatsAppAgent(options: {
   pruneAttribution();
   const attributionTimer = attributionStore ? setInterval(pruneAttribution, 6 * 60 * 60_000) : undefined;
   attributionTimer?.unref();
-  const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient, {
+  const capabilities = createCapabilities(dataDir, options.capabilityModel ?? llmProvider, {
     resolveFollowUpContact,
     directoryContactId,
     // #294: off unless the owner turns it on; the reading is recomputed from stored messages.
@@ -290,13 +326,23 @@ export async function createFableWhatsAppAgent(options: {
       .map((m) => ({ id: m.id, text: m.text, at: m.timestamp })),
     // #497: the polls.results tool reads the durable poll store.
     pollResults: (chatId, pollMessageId) => memoryStore.getPollStore().getResults(chatId, pollMessageId),
-    pollList: (chatId, limit) => memoryStore.getPollStore().listPolls(chatId, limit)
+    pollList: (chatId, limit) => memoryStore.getPollStore().listPolls(chatId, limit),
+    tts: voiceSynthesizer
   });
   // #463: keep the conversion ledger current for the brand this runtime captures attribution
-  // for, then deliver what is due. The sender exists only when the owner's ad-account values
-  // are configured; without them the conversions wait in the outbox as pending rather than
-  // going to an endpoint nobody configured, and a repeat sync cannot enqueue one twice.
-  const conversionSender = metaSenderFromEnv(process.env);
+  // for, then deliver what is due. Each platform's sender exists only when the owner's
+  // ad-account values are configured; the router defers a platform without one (or one the
+  // owner disabled in settings) instead of killing its conversions, and a repeat sync cannot
+  // enqueue one twice. The owner's settings are read per tick, so a rules change in the
+  // dashboard takes effect on the next sync without a restart.
+  const metaConversionSender = metaSenderFromEnv(process.env);
+  const googleConversionSender = googleSenderFromEnv(process.env);
+  const conversionSender = createConversionSenderRouter({
+    meta: metaConversionSender,
+    google: googleConversionSender,
+    isEnabled: (platform) => !attributionStore || !brandId
+      || attributionStore.getAttributionSettings(brandId).sendersEnabled[platform],
+  });
   // #463: a conversion never leaves for a contact who opted out, and never on a click older
   // than its platform window. The verdict reads the two opt-out records that already exist -
   // broadcast opt-outs by chat, follow-up opt-outs by brand and contact (asked under both the
@@ -311,20 +357,21 @@ export async function createFableWhatsAppAgent(options: {
   const conversionSyncTimer = attributionStore && brandId
     ? setInterval(() => {
         void (async () => {
+          const settings = attributionStore.getAttributionSettings(brandId);
+          const windows = effectiveWindows(settings, conversionWindows);
           try {
-            syncConversions(attributionStore, capabilities.salesPipeline.listPipeline(brandId, 500), undefined, {
+            syncConversions(attributionStore, capabilities.salesPipeline.listPipeline(brandId, 500), settings.stageEvents, {
               suppression: conversionSuppression,
-              windows: conversionWindows,
+              windows,
             });
           } catch (error) {
             logEvent('warn', 'attribution_conversion_sync_failed', { error: describeError(error) });
             return;
           }
-          if (!conversionSender) return;
           try {
             const flushed = await flushConversions(attributionStore, conversionSender, Date.now(), 25, {
               suppression: conversionSuppression,
-              windows: conversionWindows,
+              windows,
             });
             if (flushed.sent || flushed.failed || flushed.dead || flushed.suppressed || flushed.expired || flushed.deferred) {
               logEvent('info', 'attribution_conversions_flushed', { ...flushed });
@@ -337,8 +384,7 @@ export async function createFableWhatsAppAgent(options: {
     : undefined;
   conversionSyncTimer?.unref();
 
-  const audioTranscriber = new AudioTranscriber(geminiClient);
-  const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex', provider: modelProvider.provider, apiKey: process.env.GEMINI_API_KEY}) : undefined;
+  const audioTranscriber = new AudioTranscriber(llmProvider);
   const rateLimiter = new HumanRateLimiter();
 
   // WA-009: the Postgres learning mirror activates only through the explicit resolver.
@@ -396,7 +442,7 @@ export async function createFableWhatsAppAgent(options: {
   let flywheelPromptVersions: PromptVersionStore | undefined;
   const moderatorAgentRef: { current?: ModeratorAgent } = {};
   if (runtimeProfile.reflectionEnabled) {
-    reflectionEngine = new ReflectionEngine(geminiClient, dualMemoryManager, {
+    reflectionEngine = new ReflectionEngine(llmProvider, dualMemoryManager, {
       rsiOrchestrator,
       brandId: learningBrandId
     });
@@ -423,7 +469,7 @@ export async function createFableWhatsAppAgent(options: {
       store: flywheelStore,
       brandId: learningBrandId,
       settings: () => resolveFlywheelSettings(moderatorAgentRef.current?.getPersona()),
-      model: createGeminiJudgeModel(geminiClient),
+      model: createGeminiJudgeModel(llmProvider),
       emitCatalog: (emission) => emitCatalog(emission, 'crm'),
       evaluateLessons: () => flywheelApply?.evaluateLessons(),
       // #458 slice 3: handoff outcomes resolve from later chat activity.
@@ -461,8 +507,7 @@ export async function createFableWhatsAppAgent(options: {
   // #459: one usage ledger shared by moderator turns (prompt-stamped) and the ops surface.
   const promptUsageLedger = new AiUsageLedger();
 
-  const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore, {
-
+  const moderatorAgent = new ModeratorAgent(llmProvider, memoryStore, {
     requirePersonaSetup: true,
     dualMemoryManager,
     worldModel: jepaWorldModel,
@@ -475,7 +520,7 @@ export async function createFableWhatsAppAgent(options: {
     promptVersions: capabilities.promptVersions,
     usageLedger: promptUsageLedger,
     promptGateContext: () => ({
-      providerConfigured: geminiClient.isConfigured(),
+      providerConfigured: llmProvider.isConfigured?.() ?? true,
       channelConnected: Boolean(metaClient) || whatsappClient?.getState().state === 'connected',
     }),
     // #458 slice 3: route accounting, grounding traces, handoff/stage
@@ -495,7 +540,15 @@ export async function createFableWhatsAppAgent(options: {
       activeLessonIds: () => (flywheelStore?.listLessons({ brandId: learningBrandId, state: 'active' }) ?? []).map((lesson) => lesson.id),
       promptVersionId: () => capabilities.promptVersions?.pointedVersion(learningBrandId, 'tenant')?.id ?? flywheelPromptVersions?.pointedVersion(learningBrandId, 'tenant')?.id,
     } : undefined,
+    // #463: origin reaches the moderator only when the brand opted in via
+    // attribution settings; the resolver re-checks the opt-in per turn.
+    attributionOriginForChat: attributionStore && brandId ? (chatId) => {
+      if (!attributionStore.getAttributionSettings(brandId).agentOriginEnabled) return undefined;
+      const origin = attributionStore.getOrigin(brandId, chatId);
+      return origin ? agentVisibleOrigin(origin) : undefined;
+    } : undefined
   });
+  moderatorAgentHolder.agent = moderatorAgent;
 
   moderatorAgentRef.current = moderatorAgent;
 
@@ -512,7 +565,7 @@ export async function createFableWhatsAppAgent(options: {
   });
 
   // One unified model: whatever the owner picks in Settings answers customers, the team and the CEO.
-  geminiClient.setUnifiedModel(() => moderatorAgent.getPersona().model);
+  llmProvider.setUnifiedModel(() => moderatorAgent.getPersona().model);
 
   const inboundPlanner = createInboundPlanner({
     planner: capabilities.planner,
@@ -552,7 +605,7 @@ export async function createFableWhatsAppAgent(options: {
   const conflictMediator = new ConflictMediator({
     store: ceoSettings,
     memoryStore,
-    geminiClient,
+    provider: llmProvider,
     sendDirectMessage: sendExecutiveText,
     publishSse: (event, data) => sse.broadcast(event, data),
   });
@@ -602,7 +655,7 @@ export async function createFableWhatsAppAgent(options: {
   const ceoCommand = new CeoCommandHandler({
     store: ceoSettings,
     memoryStore,
-    geminiClient,
+    provider: llmProvider,
     sendDirectMessage: sendExecutiveText,
     sendDirectVoiceMessage: executiveSenders.sendVoice,
     publishSse: (event, data) => sse.broadcast(event, data),
@@ -2718,7 +2771,7 @@ export async function createFableWhatsAppAgent(options: {
         kind: 'image', buffer: bytes, caption: sendOptions?.caption, mimetype: sendOptions?.mimetype
       }, { replyToMessageId: sendOptions?.replyToMessageId })
       : undefined,
-    prepareVoice: voiceSynthesizer && voiceTransportReady
+    prepareVoice: voiceSynthesizer?.available && voiceTransportReady
       ? async (text, chatId) => {
           const opus = await voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(moderatorAgent.getPersona(), chatId));
           const enriched = await sharedAudioPrep.enrichOpus(opus, false);
@@ -2997,7 +3050,7 @@ export async function createFableWhatsAppAgent(options: {
     store: broadcastStore,
     memoryStore,
     composer: new BroadcastComposer({
-      gemini: geminiClient,
+      provider: llmProvider,
       brandName: moderatorAgent.getPersona().name,
       brandContext: async (goal) => {
         const result = await capabilities.knowledge.retrieve({brandId: brandId || 'default', question: goal, limit: 5});
@@ -3103,6 +3156,31 @@ export async function createFableWhatsAppAgent(options: {
     }
   }
   const host = productionHost?.state === 'configured' ? productionHost.host : undefined;
+  // #258 slice 5: the production host mounts the draft slot, so objective
+  // drafting runs through the pinned slot in production instead of staying
+  // an unmounted host-supplied adapter. An unavailable slot refuses new
+  // draft requests with its reason; stored reviews still replay.
+  // #258 slice 11: the participant authorization is the consented-roster
+  // authority for draft assignees; without it drafts stay honestly unresolved.
+  const productionDraftMount = host
+    ? createProductionDraftMount({
+      host,
+      draft: draftSlot,
+      resolveZone: () => resolveDraftZone(ceoSettings.getSettings().timeZone),
+      roster: participantAuthorization,
+    })
+    : undefined;
+  if (productionDraftMount) {
+    logEvent('info', 'team_draft_mounted', {
+      draft: productionDraftMount.draft.provider,
+      draftAvailable: productionDraftMount.draft.available,
+      draftModel: productionDraftMount.draft.modelId ?? 'none',
+      consentedRoster: productionDraftMount.consentedRoster,
+    });
+  }
+  const productionDraftAssignments = host?.dashboardOwner && participantAuthorization
+    ? new DraftAssigneeAssignments(host.database, host.dashboardOwner, host.canReadProject)
+    : undefined;
   const productionReadScope = host?.dashboardOwner && {
     teamCoordinatorDigest: { database: host.database, dashboardOwner: host.dashboardOwner, canReadProject: host.canReadProject },
     teamCoordinatorContext: true,
@@ -3111,6 +3189,18 @@ export async function createFableWhatsAppAgent(options: {
     teamCoordinatorRoster: true,
     teamCoordinatorEnrollment: { canManageProject: host.canReadProject },
     teamCoordinatorProjects: { readProjectPage: host.readProjectPage },
+    ...(productionDraftMount ? {
+      teamCoordinatorDraft: {
+        workflow: productionDraftMount.workflow,
+        resolveCurrentProject: productionDraftMount.resolveCurrentProject,
+      },
+    } : {}),
+    ...(productionDraftAssignments && participantAuthorization ? {
+      teamCoordinatorDraftAssignments: {
+        roster: participantAuthorization,
+        assignments: productionDraftAssignments,
+      },
+    } : {}),
   };
 
   const ownerAgenda = (options.ownerAgendaEnabled ?? process.env.WA_OWNER_AGENDA_ENABLED === '1') &&
@@ -3341,6 +3431,21 @@ export async function createFableWhatsAppAgent(options: {
       ledger: () => attributionStore.listConversions(brandId, 100),
       suppressionCounts: () => attributionStore.conversionSuppressionCounts(brandId),
       captureCounts: () => attributionStore.pendingClickCounts(brandId),
+      health: () => attributionStore.conversionHealth(brandId),
+      settings: {
+        read: () => attributionStore.getAttributionSettings(brandId),
+        save: (settings) => attributionStore.saveAttributionSettings(brandId, settings),
+        configured: () => ({ meta: Boolean(metaConversionSender), google: Boolean(googleConversionSender) }),
+        pendingByPlatform: () => {
+          const health = attributionStore.conversionHealth(brandId);
+          return { meta: health.meta.pending, google: health.google.pending };
+        },
+      },
+      retryConversion: (idempotencyKey) => attributionStore.retryConversion(idempotencyKey),
+      origins: (chatIds) => Object.fromEntries(chatIds.map((chatId) => {
+        const origin = attributionStore.getOrigin(brandId, chatId);
+        return [chatId, origin ? agentVisibleOrigin(origin) : undefined];
+      })),
       readPaymentPreview: () => capabilities.salesOrders.paymentEvidencePreview(brandId),
       read: () => {
         const cutoff = Date.now() - 30 * 86_400_000;
@@ -3354,6 +3459,47 @@ export async function createFableWhatsAppAgent(options: {
       capture: ({ surface, params, capturedAt }) =>
         captureFunnelClick(attributionStore, { brandId: funnelCaptureBrandId, surface, params, capturedAt }),
     } : undefined,
+    // #463: Lead Ads intake runs only when the owner configured the page
+    // webhook (verify token + page token + the Meta app secret the Cloud
+    // webhook already uses) for a brand that captures attribution.
+    leadAds: attributionStore && brandId && (captureAttribution || funnelCaptureBrandId)
+      && process.env.WA_META_LEAD_ADS_VERIFY_TOKEN?.trim()
+      && process.env.WA_META_LEAD_ADS_PAGE_ACCESS_TOKEN?.trim()
+      && process.env.META_CLOUD_APP_SECRET?.trim() ? {
+        verifyToken: process.env.WA_META_LEAD_ADS_VERIFY_TOKEN.trim(),
+        appSecret: process.env.META_CLOUD_APP_SECRET.trim(),
+        process: (body) => processLeadAdsWebhook({
+          store: attributionStore,
+          brandId,
+          fetchLead: createGraphLeadFetcher({
+            pageAccessToken: process.env.WA_META_LEAD_ADS_PAGE_ACCESS_TOKEN?.trim() ?? '',
+          }),
+          // FL-066: roster numbers never become CRM leads.
+          isStaffChatId: (chatId) => ceoSettings.getRosterMemberByChatId(chatId)?.active === true,
+          intakeLead: (lead) => {
+            const existing = memoryStore.getDossier(lead.chatId);
+            const consentFact = `Meta Lead Ads form submitted (consent evidence ${lead.consent.evidence})`;
+            memoryStore.saveDossier(existing
+              ? {
+                ...existing,
+                facts: existing.facts.includes(consentFact) ? existing.facts : [...existing.facts, consentFact].slice(-50),
+                updatedAt: Date.now(),
+              }
+              : {
+                chatId: lead.chatId,
+                name: lead.name ?? lead.chatId.split('@')[0] ?? lead.chatId,
+                phone: lead.phone,
+                stage: 'lead',
+                facts: [consentFact],
+                commitments: [],
+                updatedAt: Date.now(),
+              });
+            memoryStore.getCrmStore().addTagToContact(lead.chatId, 'lead-ads');
+            logEvent('info', 'attribution_lead_ads_intaken', { chatIdHash: hashChatId(lead.chatId) });
+          },
+        }, body),
+      } : undefined,
+    crmAttribution: attributionStore && brandId ? { brandId, store: attributionStore } : undefined,
     registerRuntimeReadMcp: options.registerRuntimeReadMcp,
     onPollClosed: (results) => {
       void runPollAutomationActions(results.chatId, 'poll_closed', undefined, results);
@@ -3375,8 +3521,43 @@ export async function createFableWhatsAppAgent(options: {
     sse,
     audioTranscriber,
     voiceSynthesizer,
-    voiceDesignPlanner: brief => planVoiceDesign(geminiClient,brief),
-    fablePatchPlanner: (brief, current) => planFablePatch(geminiClient, brief, current),
+    voiceSampleStore,
+    voiceDesignPlanner: brief => planVoiceDesign(llmProvider,brief),
+    fablePatchPlanner: (brief, current) => planFablePatch(llmProvider, brief, current),
+    llmProvider: {
+      id: llmProvider.id,
+      capabilities: { ...llmProvider.capabilities },
+      supportedModels: llmProvider.models.catalog.map((m) => ({ id: m.id, name: m.name })),
+      webSearch: (() => { const slot = createWebSearchProvider(llmProvider); return { available: slot.available, provider: slot.id }; })(),
+      transcription: { available: transcriptionSlot.available, provider: transcriptionSlot.id },
+      // #258 slice 6: draft status carries the live mount health (implementation,
+      // token source, token-cache state) recomputed per read; never the token.
+      get draft() {
+        const health = draftSlot.health?.();
+        return {
+          available: draftSlot.available,
+          provider: draftSlot.id,
+          ...(draftSlot.modelId ? { model: draftSlot.modelId } : {}),
+          ...(health ? {
+            implementation: health.implementation,
+            ...(health.tokenSource ? { tokenSource: health.tokenSource } : {}),
+            ...(health.location ? { location: health.location } : {}),
+            ...(health.tokenCached !== undefined ? { tokenCached: health.tokenCached } : {}),
+          } : {}),
+          // #258 slice 11: whether draft assignees can resolve from the
+          // consented roster, and how many members currently consent.
+          // #258 slice 12: counted inside the dashboard owner's partition.
+          consentedRoster: host?.dashboardOwner
+            ? participantAuthorization?.summary({ workspaceId: host.dashboardOwner.workspaceId, ownerId: host.dashboardOwner.actorId })
+              ?? { available: false, consentedMembers: 0, ownerId: host.dashboardOwner.actorId }
+            : { available: false, consentedMembers: 0, ownerId: '' },
+        };
+      },
+      // #258 slice 9: stored-voice support and the designed voices the
+      // persona actually owns (consented records), so Settings can tell
+      // "provider cannot serve them" apart from "none created yet".
+      tts: { available: voiceSynthesizer?.available ?? false, provider: voiceSynthesizer?.id ?? 'unavailable', streaming: voiceSynthesizer?.streamingSynthesis ?? false, storedVoices: voiceSynthesizer?.storedVoices ?? false, voiceCloning: voiceSynthesizer?.voiceCloning ?? false, designedVoices: (moderatorAgent.getPersona().voiceProfiles ?? []).filter((profile) => profile.designed).length, clonedVoices: (moderatorAgent.getPersona().voiceProfiles ?? []).filter((profile) => profile.designed?.clone).length, designedVoiceLifecycle: (() => { const states = { active: 0, consentRevoked: 0, deleted: 0, providerDeleteFailed: 0 }; for (const profile of moderatorAgent.getPersona().voiceProfiles ?? []) { if (!profile.designed) continue; const state = profile.designed.lifecycle?.state ?? 'active'; if (state === 'active') states.active++; else if (state === 'consent_revoked') states.consentRevoked++; else if (state === 'deleted') states.deleted++; else states.providerDeleteFailed++; } return states; })(), sampleRetention: (() => { const status = voiceSampleStore.status(moderatorAgent.getSettingsScope()); return { available: status.available, retained: status.retained, ...(status.nearestExpiry ? { nearestExpiry: status.nearestExpiry } : {}) }; })() },
+    },
     funnelEngine,
     usageLedger: promptUsageLedger,
     // #459: operator surface for prompt versions, sharing the one store.
@@ -3384,7 +3565,7 @@ export async function createFableWhatsAppAgent(options: {
       store: capabilities.promptVersions,
       platformText: STRICT_PERSONA_LOCK_HIERARCHY,
       gateContext: () => ({
-        providerConfigured: geminiClient.isConfigured(),
+        providerConfigured: llmProvider.isConfigured?.() ?? true,
         channelConnected: Boolean(metaClient) || whatsappClient?.getState().state === 'connected',
       }),
       onPointerMoved: (_scopeId, layer) => {

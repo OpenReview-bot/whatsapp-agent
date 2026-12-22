@@ -197,7 +197,7 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
     sendLiveLocation: deps.whatsappClient.sendLiveLocation?.bind(deps.whatsappClient),
     // #584: media sends ride the same ledger in the standalone MCP runtime.
     prepareMedia: (media) => prepareMediaForSend(media, resolveMediaRoots(deps.dataDir)),
-    prepareVoice: deps.voiceSynthesizer
+    prepareVoice: deps.voiceSynthesizer?.available
       ? async (text, chatId) => {
           const synth = deps.voiceSynthesizer;
           if (!synth) throw new Error('Voice synthesizer unavailable');

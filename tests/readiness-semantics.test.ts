@@ -8,6 +8,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { resolveEgressProxyConfig } from '../src/transport/egress-proxy';
 import type { PairingState } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 function appWith(state: PairingState['state'], transportMode?: 'baileys' | 'meta-cloud', proxyUrl?: string) {
   const memoryStore = new MemoryStore({ dataDir: ':memory:' });
@@ -18,7 +19,7 @@ function appWith(state: PairingState['state'], transportMode?: 'baileys' | 'meta
     whatsappClient.getState = () => ({ state, updatedAt: Date.now() });
     whatsappClient.disconnect = async () => {};
   }
-  const moderatorAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memoryStore);
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memoryStore);
   return createApiServer({
     memoryStore,
     whatsappClient,

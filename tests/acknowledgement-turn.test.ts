@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createFableWhatsAppAgent } from '../src/index';
 import { closeTestRuntime } from './helpers/close-test-runtime';
-import type { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { isPersonaPatch } from '../src/domain/assistant-settings';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { ChatMessage, ClosingKind, ModeratorPersona, PolicyConfig } from '../src/domain/types';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #333: when the owner turns acknowledgements on, a closing message in a 1:1 autopilot chat is
 // answered with a reaction or a couple of words and no model call. Everything else, including a
@@ -38,12 +38,12 @@ async function turn(text: string, options: TurnOptions = {}) {
   stores.push(memory);
   let modelCalls = 0;
   let routerCalls = 0;
-  const gemini: Pick<GeminiClient, 'generateContent'> = {
+  const gemini = llmProviderFromGeminiStub({
     generateContent: async () => {
       modelCalls += 1;
       return { text: JSON.stringify(MODEL_REPLY) };
     },
-  };
+  });
   const agent = new ModeratorAgent(gemini, memory, {
     brandId: 'default',
     persona: { language: 'ar-EG', ...options.persona },
@@ -244,12 +244,12 @@ describe('acknowledgement-only turns (#333)', () => {
     const memory = new MemoryStore({ dbPath: ':memory:' });
     stores.push(memory);
     let modelCalls = 0;
-    const gemini: Pick<GeminiClient, 'generateContent'> = {
+    const gemini = llmProviderFromGeminiStub({
       generateContent: async () => {
         modelCalls += 1;
         return { text: JSON.stringify(MODEL_REPLY) };
       },
-    };
+    });
     const agent = new ModeratorAgent(gemini, memory, { brandId: 'default', persona: { language: 'ar-EG', ...reactionFirst } });
     const chatId = '201000000337@s.whatsapp.net';
     const now = Date.now();
@@ -345,12 +345,12 @@ describe('acknowledgement-only turns (#333)', () => {
     const memory = new MemoryStore({ dbPath: ':memory:' });
     stores.push(memory);
     let modelCalls = 0;
-    const gemini: Pick<GeminiClient, 'generateContent'> = {
+    const gemini = llmProviderFromGeminiStub({
       generateContent: async () => {
         modelCalls += 1;
         return { text: JSON.stringify(MODEL_REPLY) };
       },
-    };
+    });
     const agent = new ModeratorAgent(gemini, memory, { brandId: 'default', persona: { language: 'ar-EG', ...reactionFirst } });
     const chatId = '201000000338@s.whatsapp.net';
     const now = Date.now();
@@ -368,12 +368,12 @@ describe('acknowledgement-only turns (#333)', () => {
     const memory = new MemoryStore({ dbPath: ':memory:' });
     stores.push(memory);
     let modelCalls = 0;
-    const gemini: Pick<GeminiClient, 'generateContent'> = {
+    const gemini = llmProviderFromGeminiStub({
       generateContent: async () => {
         modelCalls += 1;
         return { text: JSON.stringify(MODEL_REPLY) };
       },
-    };
+    });
     const agent = new ModeratorAgent(gemini, memory, { brandId: 'default', persona: { language: 'ar-EG', ...reactionFirst } });
     const chatId = '201000000336@s.whatsapp.net';
     const now = Date.now();
@@ -450,12 +450,12 @@ describe('acknowledgement-only turns (#333)', () => {
     const memory = new MemoryStore({ dbPath: ':memory:' });
     stores.push(memory);
     let modelCalls = 0;
-    const gemini: Pick<GeminiClient, 'generateContent'> = {
+    const gemini = llmProviderFromGeminiStub({
       generateContent: async () => {
         modelCalls += 1;
         return { text: JSON.stringify(MODEL_REPLY) };
       },
-    };
+    });
     const agent = new ModeratorAgent(gemini, memory, { brandId: 'default', persona: { language: 'ar-EG', ...reactionFirst } });
     const chatId = '201000000335@s.whatsapp.net';
     const now = Date.now();

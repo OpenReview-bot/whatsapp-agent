@@ -78,6 +78,11 @@ test('normal runtime is explicitly provisioned by a verified owner, persists acr
     expect((await post(agent, '/host/projects', { ...request, name: 'Different' }, session)).status).toBe(409);
     expect(await (await agent.app.request(prefix + '/projects', { headers: session })).json()).toEqual({ projects: [project], nextCursor: null });
     expect((await agent.app.request(prefix + '/digest?projectId=' + project.id, { headers: session })).status).toBe(200);
+    // #258 slice 5: the production host mounts the draft slot, so propose is
+    // an authenticated surface (401 without a session, 404 for a foreign
+    // project) instead of the unmounted 503.
+    expect((await post(agent, '/objectives/propose', { projectId: project.id, requestId: crypto.randomUUID(), brief: 'Draft this' })).status).toBe(401);
+    expect((await post(agent, '/objectives/propose', { projectId: crypto.randomUUID(), requestId: crypto.randomUUID(), brief: 'Draft this' }, session)).status).toBe(404);
     expect((await agent.app.request(prefix + '/digest?projectId=' + crypto.randomUUID(), { headers: session })).status).toBe(404);
     const verification = new Database(dbPath);
     try {

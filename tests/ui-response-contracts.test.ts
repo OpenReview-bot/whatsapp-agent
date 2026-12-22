@@ -8,10 +8,11 @@ import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { api } from '../ui/src/api/client';
 import { responseContracts } from '../ui/src/api/response-contracts';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 test('UI response contracts accept real local API responses in both transport modes', async () => {
   const memoryStore = new MemoryStore({ dataDir: ':memory:' });
-  const moderatorAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'local-test' }), memoryStore);
+  const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'local-test' })), memoryStore);
   const deps = { memoryStore, moderatorAgent, sse: new SSEBroadcaster() };
   try {
     for (const whatsappClient of [undefined, new WhatsAppSocketClient()]) {

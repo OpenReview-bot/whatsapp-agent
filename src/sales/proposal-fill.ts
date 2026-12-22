@@ -4,7 +4,7 @@
  * actually said it. It never writes to a proposal: it returns suggestions for the owner to
  * accept, because a price the customer never agreed to is worse than a blank field.
  */
-import type { GeminiClient } from '../ai/gemini-client';
+import { userTextMessage, type LlmProvider } from '../ai/providers/llm-provider';
 import { isRecord } from '../mcp/records';
 import type { ProposalItem, SalesProposal } from './proposal-store';
 
@@ -55,7 +55,7 @@ function parseSuggestions(text: string): unknown[] {
 }
 
 export interface SuggestProposalFillDeps {
-  model: Pick<GeminiClient, 'generateContent'>;
+  model: LlmProvider;
 }
 
 /**
@@ -81,8 +81,8 @@ export async function suggestProposalFill(
   ].join('\n');
   let raw = '';
   try {
-    const response = await deps.model.generateContent([{ role: 'user', parts: [{ text: prompt }] }], {
-      model: 'gemini-3.8-flash', temperature: 0.1, maxOutputTokens: 600,
+    const response = await deps.model.generate([userTextMessage(prompt)], {
+      model: deps.model.models.purposes.proposal, temperature: 0.1, maxOutputTokens: 600,
     });
     raw = response.text ?? '';
   } catch {

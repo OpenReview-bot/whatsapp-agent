@@ -26,6 +26,7 @@ import {
   DEFAULT_OUTBOUND_POLICY,
   type OutboundPolicy,
 } from '../src/domain/outbound-budget';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -434,7 +435,7 @@ describe('#257 outbound surfaces (settings, catalog, API, MCP)', () => {
     const server = createApiServer({
       memoryStore: memory,
       whatsappClient: new WhatsAppSocketClient(),
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memory),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memory),
       sse: new SSEBroadcaster(),
     });
     const health = await server.request('/api/outbound/health');
@@ -461,7 +462,7 @@ describe('#257 outbound surfaces (settings, catalog, API, MCP)', () => {
   it('exposes health, pause and resume as MCP tools over the same durable state', async () => {
     const memory = new MemoryStore({ dataDir: ':memory:' });
     stores.push(memory);
-    const moderatorAgent = new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memory);
+    const moderatorAgent = new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memory);
     const sendIntents = new SendIntentService({ memoryStore: memory, sendText: async () => ({ messageId: 'mcp-test' }) });
     const ctx: McpToolContext = {
       memoryStore: memory,

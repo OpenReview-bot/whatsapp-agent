@@ -7,6 +7,7 @@ import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { ContactIdentityDirectory } from '../src/identity/contact-directory';
 import { registerOwnerIdentityReview } from '../src/server/owner-identity-review';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const brand = 'fixture-brand';
 const foreignBrand = 'separate-brand';
@@ -86,7 +87,7 @@ test('main API mounts the preview only with a dashboard owner credential configu
     const token = ['local', 'identity', 'review', 'fixture', 'private'].join('-');
     const deps = {
       memoryStore,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'synthetic' }), memoryStore),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'synthetic' })), memoryStore),
       sse: new SSEBroadcaster(),
       ownerIdentityReview: { brandId: brand, directory },
     };

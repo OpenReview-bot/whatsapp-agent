@@ -6,6 +6,7 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { SendIntentService } from '../src/domain/send-intent-service';
 import type { ChatMessage, ModeratorPersona, PolicyConfig } from '../src/domain/types';
 import type { BusinessLocationSource, ShareableContactCardSource } from '../src/domain/shareable-sources';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #622: the moderator may only send owner-configured locations/cards, chosen by
 // id. Coordinates and card fields are read from settings at delivery, never
@@ -49,7 +50,7 @@ async function turn(text: string, options: TurnOptions = {}) {
       };
     },
   };
-  const agent = new ModeratorAgent(gemini, memory, {
+  const agent = new ModeratorAgent(llmProviderFromGeminiStub(gemini), memory, {
     brandId: 'default',
     persona: { language: 'ar-EG', businessLocations: [cairo], shareableContactCards: [support], ...options.persona },
     policy: options.policy,

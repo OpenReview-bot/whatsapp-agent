@@ -23,6 +23,7 @@ import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { MetaCloudApi, MetaCloudNotSentError, type MetaCloudApiConfig } from '../src/transport/meta-cloud-api';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const stores: MemoryStore[] = [];
 const makeStore = () => {
@@ -293,7 +294,7 @@ function setupApi() {
     dashboardToken: 'test-owner-token',
     transportMode: 'baileys',
     whatsappClient: new WhatsAppSocketClient(),
-    moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory),
     sse: new SSEBroadcaster(),
     sendIntents,
   });
@@ -349,7 +350,7 @@ async function connectMcp() {
   const server = createWhatsAppMcpServer({
     memoryStore: memory,
     whatsappClient: mockClient,
-    moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory),
   });
   const client = new Client({ name: 'mcp-test-498', version: '1.0.0' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -396,7 +397,7 @@ describe('#498 MCP tools', () => {
     const server = createWhatsAppMcpServer({
       memoryStore: memory,
       whatsappClient: mockClient,
-      moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub({ generateContent: async () => ({ text: '{}' }) }), memory),
       readOnly: true,
     });
     const client = new Client({ name: 'mcp-test-498-ro', version: '1.0.0' });

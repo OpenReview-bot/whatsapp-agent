@@ -3,9 +3,9 @@ import { rmSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DualMemoryManager } from '../src/domain/learning-memory';
 import { ReflectionEngine } from '../src/ai/reflection-engine';
-import { GeminiClient } from '../src/ai/gemini-client';
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const CHAT_A = '201018880001@s.whatsapp.net';
 const CHAT_B = '201018880002@s.whatsapp.net';
@@ -34,8 +34,7 @@ const messages = (chatId: string): ChatMessage[] => [
 ];
 
 const engineWith = (memoryManager: DualMemoryManager, output: unknown) => {
-  const mockGemini = new GeminiClient({ apiKey: 'test-key' });
-  mockGemini.generateContent = async () => ({ text: JSON.stringify(output) });
+  const mockGemini = llmProviderFromGeminiStub(async () => ({ text: JSON.stringify(output) }));
   return new ReflectionEngine(mockGemini, memoryManager, { model: 'gemini-4-argon' });
 };
 

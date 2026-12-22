@@ -8,6 +8,7 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { DualMemoryManager } from '../src/domain/learning-memory';
 import type { ChatMessage } from '../src/domain/types';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 // #321 remainder: a continuous rule matched on one turn keeps governing the next turns of the
 // chat, across a restart, and a dry run never spends a turn of the window.
@@ -39,7 +40,7 @@ describe('continuous rules across turns (#321)', () => {
   it('carries a matched rule into the next turns, then lets it expire', async () => {
     const { memory, dualMemory, gemini, systems } = setup('memory-continuous-carry');
     const chatId = 'continuous_contact@s.whatsapp.net';
-    const agent = new ModeratorAgent(gemini, memory, { dualMemoryManager: dualMemory });
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub(gemini), memory, { dualMemoryManager: dualMemory });
     const ruleId = `wb-${dualMemory.getWorkbook().enforcedRules.length}`;
 
     const first = await agent.processInboundMessage(incoming('c1', chatId, 'I want a refund'));
@@ -69,11 +70,11 @@ describe('continuous rules across turns (#321)', () => {
     const chatId = 'continuous_restart@s.whatsapp.net';
     const ruleId = `wb-${dualMemory.getWorkbook().enforcedRules.length}`;
 
-    const before = new ModeratorAgent(gemini, memory, { dualMemoryManager: dualMemory });
+    const before = new ModeratorAgent(llmProviderFromGeminiStub(gemini), memory, { dualMemoryManager: dualMemory });
     await before.processInboundMessage(incoming('r1', chatId, 'refund please'));
     expect(memory.getRuleWindows(chatId).get(ruleId)).toMatchObject({ turnsRemaining: 2, continuousTurns: 3 });
 
-    const after = new ModeratorAgent(gemini, memory, { dualMemoryManager: dualMemory });
+    const after = new ModeratorAgent(llmProviderFromGeminiStub(gemini), memory, { dualMemoryManager: dualMemory });
     const result = await after.processInboundMessage(incoming('r2', chatId, 'any update?'));
     expect(result.decision.rulesInjected).toContain(ruleId);
     expect(result.decision.ruleTrace?.matches.find((match) => match.ruleId === ruleId)?.carried).toBe(true);
@@ -84,7 +85,7 @@ describe('continuous rules across turns (#321)', () => {
     const { memory, dualMemory, gemini } = setup('memory-continuous-dryrun');
     const chatId = 'continuous_dryrun@s.whatsapp.net';
     const ruleId = `wb-${dualMemory.getWorkbook().enforcedRules.length}`;
-    const agent = new ModeratorAgent(gemini, memory, { dualMemoryManager: dualMemory });
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub(gemini), memory, { dualMemoryManager: dualMemory });
 
     await agent.processInboundMessage(incoming('d1', chatId, 'refund'));
     expect(memory.getRuleWindows(chatId).get(ruleId)?.turnsRemaining).toBe(2);
@@ -95,7 +96,7 @@ describe('continuous rules across turns (#321)', () => {
   it('ends the window when the rule is edited away from continuous', async () => {
     const { memory, dualMemory, gemini } = setup('memory-continuous-edit');
     const chatId = 'continuous_edit@s.whatsapp.net';
-    const agent = new ModeratorAgent(gemini, memory, { dualMemoryManager: dualMemory });
+    const agent = new ModeratorAgent(llmProviderFromGeminiStub(gemini), memory, { dualMemoryManager: dualMemory });
 
     await agent.processInboundMessage(incoming('e1', chatId, 'refund'));
     expect(memory.getRuleWindows(chatId).size).toBe(1);

@@ -16,6 +16,7 @@ import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { testDataDir } from './helpers/test-data-dir';
+import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
 
 const CHAT = '15551234567@s.whatsapp.net';
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -64,7 +65,7 @@ describe('#579 MCP whatsapp_download_media', () => {
     const { memory, service } = seed('media-mcp-tool', bytes);
     const server = createWhatsAppMcpServer({
       memoryStore: memory,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memory),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memory),
       whatsappClient: new WhatsAppSocketClient(),
       mediaRetrieval: service,
     });
@@ -101,7 +102,7 @@ describe('#579 MCP whatsapp_download_media', () => {
     const { memory, service } = seed('media-mcp-readonly', bytes);
     const server = createWhatsAppMcpServer({
       memoryStore: memory,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memory),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memory),
       whatsappClient: new WhatsAppSocketClient(),
       mediaRetrieval: service,
       readOnly: true,
@@ -125,7 +126,7 @@ describe('#579 MCP whatsapp_download_media', () => {
     const { memory, service } = seed('media-mcp-affordance', bytes);
     const server = createWhatsAppMcpServer({
       memoryStore: memory,
-      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memory),
+      moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memory),
       whatsappClient: new WhatsAppSocketClient(),
       mediaRetrieval: service,
     });
@@ -153,7 +154,7 @@ function api(name: string, bytes: Buffer) {
   const app = createApiServer({
     memoryStore: memory,
     whatsappClient: new WhatsAppSocketClient(),
-    moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'test-key' }), memory),
+    moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient({ apiKey: 'test-key' })), memory),
     sse: new SSEBroadcaster(),
     mediaRetrieval: service,
   });

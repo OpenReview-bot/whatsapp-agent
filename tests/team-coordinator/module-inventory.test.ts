@@ -29,7 +29,9 @@ const EXPERIMENTAL_PROJECT_MODULES = [
   'src/agent/team-coordinator/playbooks/triggers.ts',
   'src/agent/team-coordinator/scheduler-calendar.ts',
   'src/agent/team-coordinator/scheduler.ts',
-  'src/agent/team-coordinator/vertex-draft-adapter.ts',
+  // vertex-draft-adapter.ts left this inventory in #258 slice 4: the draft
+  // implementation moved to src/ai/providers/vertex-draft.ts and is
+  // production-reachable through the draft slot mount.
 ];
 
 // The production verifier seam: implemented and tested, composition-root activation waits on the

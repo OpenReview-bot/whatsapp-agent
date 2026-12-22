@@ -457,6 +457,19 @@ export interface SystemStatus {
       lastCheckedAt?: number;
     };
   };
+  /** #258: active LLM provider; supportedModels drives the Settings model picker. */
+  llmProvider?: {
+    id: string;
+    capabilities: { toolCalling: boolean; jsonSchema: boolean; multimodal: boolean; groundedSearch: boolean; thinking: boolean; audioTranscription: boolean; draftGeneration: boolean };
+    supportedModels: readonly { id: string; name: string }[];
+    /** #258: WebSearch slot availability for the active provider. */
+    webSearch?: { available: boolean; provider: string };
+    /** #258 slice 3: speech slot availability for the active provider. */
+    transcription?: { available: boolean; provider: string };
+    tts?: { available: boolean; provider: string; streaming?: boolean; storedVoices?: boolean; voiceCloning?: boolean; designedVoices?: number; clonedVoices?: number; designedVoiceLifecycle?: { active: number; consentRevoked: number; deleted: number; providerDeleteFailed: number }; sampleRetention?: { available: boolean; retained: number; nearestExpiry?: string } };
+    /** #258 slice 4: objective-draft slot availability; slice 6 adds the Vertex mount health when mounted. */
+    draft?: { available: boolean; provider: string; model?: string; implementation?: string; tokenSource?: string; location?: string; tokenCached?: boolean };
+  };
   /** #413: Meta phone quality + messaging tier with freshness, meta-cloud mode only. */
   metaPhoneHealth?: {
     qualityRating?: 'GREEN' | 'YELLOW' | 'RED' | 'UNKNOWN';
@@ -476,7 +489,7 @@ export interface SystemStatus {
   };
 }
 
-export interface GeminiModelOption {
+export interface LlmModelOption {
   id: string;
   name: string;
   generation: 4 | 3;
@@ -485,7 +498,8 @@ export interface GeminiModelOption {
   recommendedRole: string;
 }
 
-export const SUPPORTED_GEMINI_MODELS: readonly GeminiModelOption[] = [
+/** Offline fallback for the Settings model picker; the live list comes from /api/status llmProvider.supportedModels. */
+export const SUPPORTED_MODELS_FALLBACK: readonly LlmModelOption[] = [
   {
     id: 'gemini-4-carbon',
     name: 'Gemini 4 Carbon',
@@ -552,6 +566,44 @@ export const SUPPORTED_GEMINI_MODELS: readonly GeminiModelOption[] = [
   }
 ];
 
+export interface DesignedVoiceRecord {
+  provider: 'google';
+  providerVoiceId: string;
+  createdBy: 'owner' | 'mcp';
+  createdAt: string;
+  consent: { attested: true; statement: 'synthetic-voice-design-v1' | 'voice-clone-consent-v1'; attestedAt: string };
+  /** #258 slice 13: present on voices cloned from samples (hashes; samples stay encrypted when retained). */
+  clone?: {
+    sampleOwnership: 'own_voice' | 'consented_donor';
+    donorConsentAttested?: true;
+    sourceAudioSha256: string;
+    consentAudioSha256: string;
+    sourceAudioBytes: number;
+    consentAudioBytes: number;
+    sampleFormat: 'wav-pcm16-mono-24khz';
+    uploadedBy: 'owner' | 'mcp';
+    uploadedAt: string;
+    consentVerifiedByProvider: true;
+    /** #258 slice 14: true when samples are held encrypted for re-cloning. */
+    samplesRetained: boolean;
+    retentionConsentAttested?: true;
+    donorRetentionConsentAttested?: true;
+    retainedAt?: string;
+    retentionExpiresAt?: string;
+  };
+  /** #258 slice 10: lifecycle tombstone; absent means active. */
+  lifecycle?: {
+    state: 'consent_revoked' | 'deleted' | 'provider_delete_failed';
+    updatedAt: string;
+    updatedBy: 'owner' | 'mcp';
+    providerDeleteStatus?: 'deleted' | 'already_absent' | 'failed' | 'unsupported';
+    providerDeleteError?: string;
+    erasurePending?: true;
+  };
+  /** #258 slice 10: usage audit (successful syntheses only). */
+  usage?: { synthesisCount: number; lastUsedAt?: string };
+}
+
 export interface VoiceProfile {
   id: string;
   name: string;
@@ -559,6 +611,8 @@ export interface VoiceProfile {
   model: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts';
   style: string;
   enabled: boolean;
+  /** #258 slice 9: present when `voice` is a stored designed voice. */
+  designed?: DesignedVoiceRecord;
 }
 
 export interface CallRecord {
