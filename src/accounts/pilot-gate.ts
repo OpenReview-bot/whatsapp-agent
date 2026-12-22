@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +5,7 @@ import { MemoryStore } from '../domain/memory-store';
 import type { DrillName, DrillReport, DrillStep } from '../persistence/install-drills';
 import { combinedDigest, dataDirDigest } from '../persistence/install-drills';
 import { collectSchemaStatus } from '../persistence/sqlite/db-status';
+import { openDatabase } from '../persistence/sqlite/datastore';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
 import { AccountRegistry } from './account-registry';
 import { planAccountMigration, runAccountMigration } from './account-migration';
@@ -75,7 +75,7 @@ function seedSource(dataDir: string): void {
 function throwawayAccount(root: string): { registry: AccountRegistry; accountId: string; source: string } {
   const source = join(root, 'single');
   seedSource(source);
-  const registry = new AccountRegistry(new Database(':memory:'));
+  const registry = new AccountRegistry(openDatabase(':memory:'));
   const created = registry.create({
     label: 'Pilot', transport: 'baileys', brandId: 'default', dataDir: join(root, 'account'), sessionDir: join(root, 'account', DATA_DIRECTORIES.session.dir),
   }, 'pilot-gate', 1_000);
