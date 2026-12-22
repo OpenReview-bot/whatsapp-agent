@@ -12,7 +12,7 @@ const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
 const { AgendaWeekGrid, MicrosoftTenantPicker, OAuthTokenOncePanel, PersonFilterFields, ReminderChannelsPanel } =
   await vite.ssrLoadModule('/src/components/AgendaPage.tsx');
 const { personFilterPersonsFromText, reminderLeadsFromText } = await vite.ssrLoadModule('/src/api/agenda.ts');
-const { PublicBookingSlotsView, PublicBookingConfirmationView, PublicBookingManageView } =
+const { PublicBookingSlotsView, PublicBookingConfirmationView, PublicBookingManageView, PublicWaitlistStatusView } =
   await vite.ssrLoadModule('/src/components/PublicBookingPage.tsx');
 const { parsePublicRoute } = await vite.ssrLoadModule('/src/marketing/routing.ts');
 const render = (language, props) => renderToStaticMarkup(
@@ -252,9 +252,37 @@ await test('#461 public manage view offers reschedule and cancel only while live
   assert.doesNotMatch(cancelled, /Cancel booking/);
 });
 
+await test('#461 public waitlist status shows queue place and the claim action only while offered', () => {
+  const base = {
+    status: 'waiting', position: 2, title: 'Consultation', timeZone: 'UTC', name: 'Sara Nour',
+    contactMasked: '•••78', earliestMs: SLOT, latestMs: SLOT + 4 * 60 * 60_000, offer: null,
+    waitlistPath: '/book/waitlist/pw1.fixture.sig',
+  };
+  const waiting = renderPub('en', PublicWaitlistStatusView, {
+    waitlist: base, onClaim: () => undefined, onLeave: () => undefined, busy: false,
+  });
+  assert.match(waiting, /On the waitlist/);
+  assert.match(waiting, /Your place in line: 2/);
+  assert.match(waiting, /Leave the waitlist/);
+  assert.doesNotMatch(waiting, /Claim this spot/);
+  assert.doesNotMatch(waiting, /12345678/);
+  const offered = renderPub('ar', PublicWaitlistStatusView, {
+    waitlist: { ...base, status: 'offered', position: 1, offer: { startMs: SLOT, endMs: SLOT + 30 * 60_000, expiresAtMs: SLOT } },
+    onClaim: () => undefined, onLeave: () => undefined, busy: false,
+  });
+  assert.match(offered, /توفّر موعد لك/);
+  assert.match(offered, /تأكيد هذا الموعد/);
+  const left = renderPub('en', PublicWaitlistStatusView, {
+    waitlist: { ...base, status: 'left', position: 0 }, onClaim: () => undefined, onLeave: () => undefined, busy: false,
+  });
+  assert.match(left, /You left the waitlist/);
+  assert.doesNotMatch(left, /Leave the waitlist/);
+});
+
 await test('#461 public booking routes parse outside the owner gate', () => {
   assert.deepEqual(parsePublicRoute('/book/consult'), { type: 'booking', slug: 'consult' });
   assert.deepEqual(parsePublicRoute('/book/manage/pb1.abc.def'), { type: 'booking-manage', token: 'pb1.abc.def' });
+  assert.deepEqual(parsePublicRoute('/book/waitlist/pw1.abc.def'), { type: 'booking-waitlist', token: 'pw1.abc.def' });
   assert.equal(parsePublicRoute('/book/'), null);
   assert.equal(parsePublicRoute('/book/a/b'), null);
   assert.equal(parsePublicRoute('/'), null);

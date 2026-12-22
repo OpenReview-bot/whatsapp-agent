@@ -7,7 +7,7 @@ describe('G08 MCP contract inventory', () => {
     const inventory = await captureMcpContractInventory();
     const names = inventory.contracts.map(contract => contract.name);
     expect(new Set(names).size).toBe(names.length);
-    expect(names.length).toBe(236);
+    expect(names.length).toBe(239);
     expect(inventory.gaps.sourceDefinitionsNotAdvertised).toEqual([]);
     expect(inventory.gaps.advertisedWithoutSource).toEqual([]);
     for (const mode of inventory.modes) {
@@ -15,12 +15,12 @@ describe('G08 MCP contract inventory', () => {
       expect(mode.toolListJsonBytes).toBeGreaterThan(0);
     }
     expect(inventory.contracts.filter(contract => contract.source === null)).toEqual([]);
-    expect(inventory.modes.find(mode => mode.id === 'standalone-managed')?.count).toBe(235);
-    expect(inventory.modes.find(mode => mode.id === 'standalone-none')?.count).toBe(109);
-    expect(inventory.modes.find(mode => mode.id === 'full-baileys')?.count).toBe(236);
-    expect(inventory.modes.find(mode => mode.id === 'full-meta-cloud')?.count).toBe(236);
-    expect(inventory.modes.find(mode => mode.id === 'core-minimal-baileys')?.count).toBe(235);
-    expect(inventory.modes.find(mode => mode.id === 'core-minimal-meta-cloud')?.count).toBe(235);
+    expect(inventory.modes.find(mode => mode.id === 'standalone-managed')?.count).toBe(238);
+    expect(inventory.modes.find(mode => mode.id === 'standalone-none')?.count).toBe(110);
+    expect(inventory.modes.find(mode => mode.id === 'full-baileys')?.count).toBe(239);
+    expect(inventory.modes.find(mode => mode.id === 'full-meta-cloud')?.count).toBe(239);
+    expect(inventory.modes.find(mode => mode.id === 'core-minimal-baileys')?.count).toBe(238);
+    expect(inventory.modes.find(mode => mode.id === 'core-minimal-meta-cloud')?.count).toBe(238);
     expect(inventory.modes.find(mode => mode.id === 'g04-scoped-reader')?.names).toEqual([
       'whatsapp_download_media', 'whatsapp_get_chat_history_coverage', 'whatsapp_get_message_context', 'whatsapp_get_messages', 'whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_search_chat_memory', 'whatsapp_search_messages',
     ]);

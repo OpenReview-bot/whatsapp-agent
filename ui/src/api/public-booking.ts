@@ -39,6 +39,19 @@ export interface PublicBookingViewDto {
   managePath: string;
 }
 
+export interface PublicWaitlistViewDto {
+  status: string;
+  position: number;
+  title: string;
+  timeZone: string;
+  name: string;
+  contactMasked: string;
+  earliestMs: number;
+  latestMs: number;
+  offer: { startMs: number; endMs: number; expiresAtMs: number } | null;
+  waitlistPath: string;
+}
+
 const isRecordOf = (value: unknown): value is Record<string, unknown> => record(value);
 
 async function publicJson<T>(path: string, matches: ResponseContract<T>, init?: RequestInit): Promise<T> {
@@ -84,4 +97,24 @@ export const publicBookingApi = {
     (v): v is { booking: PublicBookingViewDto; token: string } =>
       isRecordOf(v) && isRecordOf(v.booking) && typeof v.token === 'string',
     post({ startMs })),
+  joinWaitlist: (slug: string, input: {
+    name: string; phone: string; email?: string; consent: boolean; website?: string;
+    earliestMs: number; latestMs: number; locale: 'ar' | 'en';
+  }) => publicJson<{ token: string; waitlist: PublicWaitlistViewDto }>(
+    `/api/public/booking/${encodeURIComponent(slug)}/waitlist`,
+    (v): v is { token: string; waitlist: PublicWaitlistViewDto } =>
+      isRecordOf(v) && typeof v.token === 'string' && isRecordOf(v.waitlist),
+    post(input)),
+  waitlistView: (token: string) => publicJson<{ waitlist: PublicWaitlistViewDto }>(
+    `/api/public/booking/waitlist/${encodeURIComponent(token)}`,
+    (v): v is { waitlist: PublicWaitlistViewDto } => isRecordOf(v) && isRecordOf(v.waitlist) && typeof v.waitlist.status === 'string'),
+  claimWaitlist: (token: string) => publicJson<{ booking: PublicBookingViewDto; token: string }>(
+    `/api/public/booking/waitlist/${encodeURIComponent(token)}/claim`,
+    (v): v is { booking: PublicBookingViewDto; token: string } =>
+      isRecordOf(v) && isRecordOf(v.booking) && typeof v.token === 'string',
+    post({})),
+  leaveWaitlist: (token: string) => publicJson<{ waitlist: PublicWaitlistViewDto }>(
+    `/api/public/booking/waitlist/${encodeURIComponent(token)}/leave`,
+    (v): v is { waitlist: PublicWaitlistViewDto } => isRecordOf(v) && isRecordOf(v.waitlist),
+    post({})),
 };

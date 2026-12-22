@@ -27,9 +27,10 @@ import {
   type AgendaScheduleDto,
   type AgendaSlotDto,
   type AgendaStatusDto,
-  type AgendaWaitlistEntryDto,
   type AgendaPublicBookingDto,
   type AgendaPublicPageDto,
+  type AgendaPublicWaitlistDto,
+  type AgendaWaitlistEntryDto,
 } from '../api/agenda';
 import { ApiError } from '../api/client';
 import { useLocale } from '../locale-context';
@@ -1023,6 +1024,7 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
   const [oauthResult, setOauthResult] = useState<AgendaOAuthResultDto | null>(null);
   const [publicPages, setPublicPages] = useState<AgendaPublicPageDto[]>([]);
   const [publicBookings, setPublicBookings] = useState<AgendaPublicBookingDto[]>([]);
+  const [publicWaitlist, setPublicWaitlist] = useState<AgendaPublicWaitlistDto[]>([]);
   const [pageForm, setPageForm] = useState({ slug: '', title: '', description: '', enabled: false });
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -1047,15 +1049,17 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
   const loadWeek = useCallback(async (active: AgendaScheduleDto, weekKey: string) => {
     const fromMs = Date.parse(`${weekKey}T00:00:00Z`) - 2 * DAY_MS;
     const toMs = fromMs + 11 * DAY_MS;
-    const [slotsResult, appointmentsResult, waitlistResult, pagesResult, bookingsResult] = await Promise.all([
+    const [slotsResult, appointmentsResult, waitlistResult, pagesResult, bookingsResult, publicWaitlistResult] = await Promise.all([
       agendaApi.slots(active.serviceId, active.providerId, fromMs, Math.min(toMs, fromMs + 7 * DAY_MS)),
       agendaApi.appointments(fromMs, toMs),
       agendaApi.waitlist(),
       agendaApi.publicPages(),
       agendaApi.publicBookings(),
+      agendaApi.publicWaitlist(),
     ]);
     setPublicPages(pagesResult.pages);
     setPublicBookings(bookingsResult.bookings);
+    setPublicWaitlist(publicWaitlistResult.entries);
     setSlots(slotsResult.slots);
     setSlotsStatus(slotsResult.status);
     setCalendarState(slotsResult.calendar);
@@ -1546,6 +1550,44 @@ export function AgendaPage({ onClose, initialContactId = '' }: { onClose: () => 
               </form>
               <h3>{tr('حجوزات الزوار', 'Visitor bookings')}</h3>
               {publicBookings.length === 0 && <p className="wa-agent-hint">{tr('لا حجوزات من الصفحة العامة بعد.', 'No public bookings yet.')}</p>}
+              <h3>{tr('قائمة انتظار الزوار', 'Visitor waitlist')}</h3>
+              <p className="wa-agent-hint">
+                {tr('زوار انضموا من الصفحة العامة عند عدم توفّر مواعيد؛ تصلهم العروض عبر واتساب برابط تأكيد موقّع.',
+                  'Visitors who joined from the public page when no slot was free; offers reach them over WhatsApp with a signed claim link.')}
+              </p>
+              {publicWaitlist.filter(entry => entry.status === 'waiting' || entry.status === 'offered').length === 0 &&
+                <p className="wa-agent-hint">{tr('لا زوار في الانتظار.', 'No visitors waiting.')}</p>}
+              {publicWaitlist.filter(entry => entry.status === 'waiting' || entry.status === 'offered').map(entry => (
+                <div key={entry.entryId} className="wa-agenda-row">
+                  <span>
+                    {entry.name} · <span dir="ltr">{entry.phone ?? entry.email ?? ''}</span> · {entry.status}
+                    {entry.offerStartMs !== null && <> · {new Date(entry.offerStartMs).toLocaleString()}</>}
+                    {entry.offersMissed > 0 && <> · {tr(`عروض فائتة: ${entry.offersMissed}`, `missed offers: ${entry.offersMissed}`)}</>}
+                  </span>
+                  <label>
+                    {tr('الأولوية', 'Urgency')}
+                    <select value={entry.urgency} disabled={entry.status !== 'waiting'}
+                      onChange={event => void agendaApi.setPublicWaitlistUrgency(entry.entryId, Number(event.target.value))
+                        .then(() => refresh()).catch(err => setError(describeError(err)))}>
+                      {[0, 1, 2, 3].map(tier => <option key={tier} value={tier}>{tier}</option>)}
+                    </select>
+                  </label>
+                  <button type="button" className="wa-agenda-mini" onClick={() => void agendaApi.removePublicWaitlist(entry.entryId)
+                    .then(() => {
+                      setNotice(tr('أُزيل الزائر من قائمة الانتظار.', 'Visitor removed from the waitlist.'));
+                      return refresh();
+                    }).catch(err => setError(describeError(err)))}>
+                    {tr('إزالة', 'Remove')}
+                  </button>
+                  <button type="button" className="wa-agenda-mini" onClick={() => void agendaApi.revokePublicWaitlistToken(entry.entryId)
+                    .then(() => {
+                      setNotice(tr('أُلغي رابط قائمة الانتظار.', 'Waitlist link revoked.'));
+                      return refresh();
+                    }).catch(err => setError(describeError(err)))}>
+                    {tr('إلغاء الرابط', 'Revoke link')}
+                  </button>
+                </div>
+              ))}
               {publicBookings.map(booking => (
                 <div key={booking.appointmentId} className="wa-agenda-row">
                   <span>

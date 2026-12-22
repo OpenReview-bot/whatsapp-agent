@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { CalendarCheck, CalendarClock, Clock3, Video, X } from 'lucide-react';
 import {
   publicBookingApi, type PublicBookingViewDto, type PublicPageInfoDto, type PublicSlotDto,
+  type PublicWaitlistViewDto,
 } from '../api/public-booking';
 import { ApiError } from '../api/client';
 import { useLocale } from '../locale-context';
@@ -169,6 +170,54 @@ export function PublicBookingManageView(props: {
   );
 }
 
+export function PublicWaitlistStatusView(props: {
+  waitlist: PublicWaitlistViewDto;
+  onClaim: () => void;
+  onLeave: () => void;
+  busy: boolean;
+}) {
+  const { tr, language } = useLocale();
+  const locale = language === 'ar' ? 'ar-EG' : 'en-GB';
+  const { waitlist } = props;
+  const statusLabel = waitlist.status === 'waiting' ? tr('في قائمة الانتظار', 'On the waitlist')
+    : waitlist.status === 'offered' ? tr('توفّر موعد لك', 'A spot opened for you')
+      : waitlist.status === 'accepted' ? tr('تم تأكيد حجزك', 'Your booking is confirmed')
+        : waitlist.status === 'left' ? tr('غادرت قائمة الانتظار', 'You left the waitlist')
+          : waitlist.status === 'expired' ? tr('انتهت فترة الانتظار', 'Your waitlist window ended')
+            : waitlist.status;
+  return (
+    <section className="wa-pub-waitlist" aria-label={tr('قائمة الانتظار', 'Waitlist')}>
+      <h2><CalendarClock size={20} /> {waitlist.title}</h2>
+      <p className="wa-pub-when">{statusLabel}</p>
+      <p>{waitlist.name} · <span dir="ltr">{waitlist.contactMasked}</span></p>
+      {waitlist.status === 'waiting' && waitlist.position > 0 && (
+        <p className="wa-pub-hint">
+          {tr(`ترتيبك في القائمة: ${waitlist.position}. سنرسل لك رسالة واتساب عند توفّر موعد.`,
+            `Your place in line: ${waitlist.position}. We will WhatsApp you when a spot opens.`)}
+        </p>
+      )}
+      {waitlist.offer && (
+        <>
+          <p>
+            <Clock3 size={15} /> {fullLabel(waitlist.offer.startMs, waitlist.timeZone, locale)} ({waitlist.timeZone})
+          </p>
+          <p className="wa-pub-hint">
+            {tr('أكّد قبل انتهاء المهلة حتى لا يذهب الموعد لمن بعدك.', 'Confirm before the deadline so the spot does not pass to the next person.')}
+          </p>
+          <button type="button" className="wa-pub-primary" disabled={props.busy} onClick={props.onClaim}>
+            <CalendarCheck size={15} /> {tr('تأكيد هذا الموعد', 'Claim this spot')}
+          </button>
+        </>
+      )}
+      {(waitlist.status === 'waiting' || waitlist.status === 'offered') && (
+        <button type="button" className="wa-pub-danger" disabled={props.busy} onClick={props.onLeave}>
+          <X size={15} /> {tr('مغادرة قائمة الانتظار', 'Leave the waitlist')}
+        </button>
+      )}
+    </section>
+  );
+}
+
 function describePublicError(err: unknown, tr: (ar: string, en: string) => string): string {
   if (err instanceof ApiError) {
     if (err.status === 503) return tr('الحجز غير متاح مؤقتًا — حاول بعد قليل.', 'Booking is temporarily unavailable — please try again shortly.');
@@ -180,8 +229,17 @@ function describePublicError(err: unknown, tr: (ar: string, en: string) => strin
   return tr('حدث خطأ — حاول مجددًا.', 'Something went wrong — please try again.');
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function localInputValue(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
 export function PublicBookingPage({ slug }: { slug: string }) {
-  const { tr, direction } = useLocale();
+  const { tr, direction, language } = useLocale();
   const [page, setPage] = useState<PublicPageInfoDto | null>(null);
   const [slots, setSlots] = useState<PublicSlotDto[]>([]);
   const [selected, setSelected] = useState<PublicSlotDto | null>(null);
@@ -193,6 +251,10 @@ export function PublicBookingPage({ slug }: { slug: string }) {
   const [holdToken, setHoldToken] = useState<string | null>(null);
   const [holdExpiresAtMs, setHoldExpiresAtMs] = useState(0);
   const [confirmed, setConfirmed] = useState<PublicBookingViewDto | null>(null);
+  const [waitlisted, setWaitlisted] = useState<PublicWaitlistViewDto | null>(null);
+  const [waitlistToken, setWaitlistToken] = useState<string | null>(null);
+  const [waitlistEarliest, setWaitlistEarliest] = useState(() => localInputValue(Date.now()));
+  const [waitlistLatest, setWaitlistLatest] = useState(() => localInputValue(Date.now() + 7 * DAY_MS));
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -248,6 +310,67 @@ export function PublicBookingPage({ slug }: { slug: string }) {
     }
   };
 
+  const submitWaitlist = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    const earliestMs = new Date(waitlistEarliest).getTime();
+    const latestMs = new Date(waitlistLatest).getTime();
+    if (!Number.isFinite(earliestMs) || !Number.isFinite(latestMs) || latestMs <= earliestMs) {
+      setError(tr('تحقق من فترة الانتظار وحاول مجددًا.', 'Check your waitlist window and try again.'));
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const joined = await publicBookingApi.joinWaitlist(slug, {
+        name: name.trim(),
+        phone: phone.trim(),
+        email: email.trim() || undefined,
+        consent,
+        website,
+        earliestMs,
+        latestMs,
+        locale: language === 'ar' ? 'ar' : 'en',
+      });
+      setWaitlisted(joined.waitlist);
+      setWaitlistToken(joined.token);
+    } catch (err) {
+      setError(describePublicError(err, tr));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const claimWaitlist = async () => {
+    if (!waitlistToken || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { booking } = await publicBookingApi.claimWaitlist(waitlistToken);
+      setConfirmed(booking);
+    } catch (err) {
+      setError(describePublicError(err, tr));
+      const view = await publicBookingApi.waitlistView(waitlistToken).catch(() => null);
+      if (view) setWaitlisted(view.waitlist);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const leaveWaitlist = async () => {
+    if (!waitlistToken || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { waitlist } = await publicBookingApi.leaveWaitlist(waitlistToken);
+      setWaitlisted(waitlist);
+    } catch (err) {
+      setError(describePublicError(err, tr));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submitConfirm = async () => {
     if (!holdToken || busy) return;
     setBusy(true);
@@ -276,6 +399,21 @@ export function PublicBookingPage({ slug }: { slug: string }) {
   if (confirmed) {
     return <main className="wa-pub-page" dir={direction}><PublicBookingConfirmationView booking={confirmed} /></main>;
   }
+  if (waitlisted) {
+    return (
+      <main className="wa-pub-page" dir={direction}>
+        {error && <p className="wa-pub-error" role="alert">{error}</p>}
+        <PublicWaitlistStatusView
+          waitlist={waitlisted} busy={busy}
+          onClaim={() => void claimWaitlist()} onLeave={() => void leaveWaitlist()}
+        />
+        <p className="wa-pub-hint">
+          {tr('احتفظ برابط قائمة الانتظار لمتابعة حالتك أو تأكيد موعد عند توفّره:', 'Keep your waitlist link to follow your place or claim a spot when one opens:')}{' '}
+          <a href={waitlisted.waitlistPath} dir="ltr">{waitlisted.waitlistPath}</a>
+        </p>
+      </main>
+    );
+  }
   return (
     <main className="wa-pub-page" dir={direction}>
       <header>
@@ -296,6 +434,45 @@ export function PublicBookingPage({ slug }: { slug: string }) {
             {tr('تأكيد الحجز', 'Confirm booking')}
           </button>
         </section>
+      ) : slots.length === 0 ? (
+        <form onSubmit={event => void submitWaitlist(event)}>
+          <h2>{tr('لا توجد مواعيد متاحة حاليًا', 'No times are available right now')}</h2>
+          <p className="wa-pub-hint">
+            {tr('انضم لقائمة الانتظار وسنرسل لك رسالة واتساب برابط تأكيد عند توفّر موعد في الفترة التي تختارها.',
+              'Join the waitlist and we will WhatsApp you a claim link when a spot opens in your window.')}
+          </p>
+          <label>
+            {tr('الاسم', 'Name')}
+            <input value={name} onChange={event => setName(event.target.value)} required maxLength={80} autoComplete="name" />
+          </label>
+          <label>
+            {tr('رقم الواتساب', 'WhatsApp number')}
+            <input value={phone} onChange={event => setPhone(event.target.value)} required maxLength={32} autoComplete="tel" dir="ltr" />
+          </label>
+          <label>
+            {tr('البريد الإلكتروني (اختياري)', 'Email (optional)')}
+            <input value={email} onChange={event => setEmail(event.target.value)} maxLength={254} autoComplete="email" dir="ltr" type="email" />
+          </label>
+          <label>
+            {tr('أقرب موعد مناسب', 'Earliest acceptable time')}
+            <input type="datetime-local" value={waitlistEarliest} onChange={event => setWaitlistEarliest(event.target.value)} required />
+          </label>
+          <label>
+            {tr('آخر موعد مناسب', 'Latest acceptable time')}
+            <input type="datetime-local" value={waitlistLatest} onChange={event => setWaitlistLatest(event.target.value)} required />
+          </label>
+          <label className="wa-pub-honeypot" aria-hidden="true">
+            Website
+            <input value={website} onChange={event => setWebsite(event.target.value)} tabIndex={-1} autoComplete="off" />
+          </label>
+          <label className="wa-pub-check">
+            <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} required />
+            {tr('أوافق على الانضمام لقائمة الانتظار واستلام رسالة واتساب عند توفّر موعد.', 'I agree to join the waitlist and receive a WhatsApp message when a spot opens.')}
+          </label>
+          <button type="submit" className="wa-pub-primary" disabled={busy || !consent}>
+            {tr('انضم لقائمة الانتظار', 'Join the waitlist')}
+          </button>
+        </form>
       ) : (
         <form onSubmit={event => void submitHold(event)}>
           <h2>{tr('اختر وقتًا', 'Pick a time')}</h2>
@@ -400,6 +577,77 @@ export function PublicBookingManagePage({ token }: { token: string }) {
         onReschedule={slot => void act(
           () => publicBookingApi.reschedule(token, slot.startMs), tr('تمت إعادة الجدولة.', 'Booking rescheduled.'))}
       />
+    </main>
+  );
+}
+
+export function PublicWaitlistPage({ token }: { token: string }) {
+  const { tr, direction } = useLocale();
+  const [waitlist, setWaitlist] = useState<PublicWaitlistViewDto | null>(null);
+  const [confirmed, setConfirmed] = useState<PublicBookingViewDto | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const run = async () => {
+      try {
+        const { waitlist: view } = await publicBookingApi.waitlistView(token);
+        if (active) setWaitlist(view);
+      } catch (err) {
+        if (active) setError(describePublicError(err, tr));
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void run();
+    return () => {
+      active = false;
+    };
+  }, [token, tr]);
+
+  const claim = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { booking } = await publicBookingApi.claimWaitlist(token);
+      setConfirmed(booking);
+    } catch (err) {
+      setError(describePublicError(err, tr));
+      const view = await publicBookingApi.waitlistView(token).catch(() => null);
+      if (view) setWaitlist(view.waitlist);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const leave = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { waitlist: view } = await publicBookingApi.leaveWaitlist(token);
+      setWaitlist(view);
+    } catch (err) {
+      setError(describePublicError(err, tr));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading) return <main className="wa-pub-page" dir={direction}><p>{tr('جارٍ التحميل...', 'Loading...')}</p></main>;
+  if (confirmed) {
+    return <main className="wa-pub-page" dir={direction}><PublicBookingConfirmationView booking={confirmed} /></main>;
+  }
+  if (!waitlist) {
+    return <main className="wa-pub-page" dir={direction}><p role="alert">{error || tr('رابط قائمة الانتظار غير صالح.', 'This waitlist link is not valid.')}</p></main>;
+  }
+  return (
+    <main className="wa-pub-page" dir={direction}>
+      {error && <p className="wa-pub-error" role="alert">{error}</p>}
+      <PublicWaitlistStatusView waitlist={waitlist} busy={busy} onClaim={() => void claim()} onLeave={() => void leave()} />
     </main>
   );
 }

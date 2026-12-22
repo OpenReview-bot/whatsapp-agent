@@ -113,11 +113,13 @@ export class AgendaWaitlist {
   }
 
   list(brand: string, filter: { serviceId?: string; providerId?: string } = {}): WaitlistEntry[] {
+    // rowid breaks same-millisecond ties so FIFO order is deterministic
+    // even when two joins land inside one clock tick.
     return this.db.query<WaitlistEntry, [string, string | null, string | null, string | null, string | null]>(`
       SELECT ${SELECT} FROM agenda_waitlist
       WHERE brand_id=? AND status IN ('waiting','offered')
         AND (? IS NULL OR service_id=?) AND (? IS NULL OR provider_id=?)
-      ORDER BY urgency DESC, created_at_ms ASC LIMIT 200
+      ORDER BY urgency DESC, created_at_ms ASC, rowid ASC LIMIT 200
     `).all(brand, filter.serviceId ?? null, filter.serviceId ?? null,
       filter.providerId ?? null, filter.providerId ?? null);
   }
@@ -134,6 +136,39 @@ export class AgendaWaitlist {
       UPDATE agenda_waitlist SET status='offered', offer_appointment_id=?, offer_expires_ms=?, updated_at_ms=?
       WHERE brand_id=? AND id=? AND status='waiting'
     `, [appointmentId, offerExpiresAtMs, now, brand, id]).changes === 1;
+  }
+
+  /** Owner reprioritization: urgency is never self-declared by waiters. */
+  setUrgency(brand: string, id: string, urgency: number, now: number): boolean {
+    if (!Number.isSafeInteger(urgency) || urgency < 0 || urgency > 3) return false;
+    return this.db.run(`
+      UPDATE agenda_waitlist SET urgency=?, updated_at_ms=?
+      WHERE brand_id=? AND id=? AND status='waiting'
+    `, [urgency, now, brand, id]).changes === 1;
+  }
+
+  /**
+   * Expire waiting entries whose window has fully passed, so the queue the
+   * owner sees never carries entries that can no longer be offered.
+   */
+  expireStaleWaiting(brand: string, now: number): WaitlistEntry[] {
+    const stale = this.db.query<WaitlistEntry, [string, number]>(`
+      SELECT ${SELECT} FROM agenda_waitlist
+      WHERE brand_id=? AND status='waiting' AND latest_ms<=?
+      ORDER BY latest_ms ASC
+    `).all(brand, now);
+    const changed: WaitlistEntry[] = [];
+    for (const entry of stale) {
+      const updated = this.db.run(`
+        UPDATE agenda_waitlist SET status='expired', updated_at_ms=?
+        WHERE brand_id=? AND id=? AND status='waiting'
+      `, [now, brand, entry.id]);
+      if (updated.changes === 1) {
+        const row = this.get(brand, entry.id);
+        if (row) changed.push(row);
+      }
+    }
+    return changed;
   }
 
   markAccepted(brand: string, appointmentId: string, now: number): boolean {

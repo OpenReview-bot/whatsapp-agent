@@ -29,7 +29,7 @@ const MAX_BODY_BYTES = 8_192;
 const MAX_TOKEN_LENGTH = 512;
 const MAX_ACTIVE_PER_CONTACT = 3;
 const RESERVED_SLUGS = new Set([
-  'api', 'book', 'start', 'lp', 'manage', 'admin', 'agenda', 'public',
+  'api', 'book', 'start', 'lp', 'manage', 'waitlist', 'admin', 'agenda', 'public',
   'health', 'healthz', 'readyz', 'auth', 'funnel', 'brands', 'agent', 'v1',
   'static', 'assets', 'favicon', 'robots', 'sitemap', 'login', 'dashboard',
 ]);
@@ -86,6 +86,72 @@ export type PublicHoldResult =
 export type PublicManageResult =
   | { ok: true; booking: PublicBookingView; token?: string }
   | { ok: false; error: 'not_found' | 'invalid' | 'unavailable' | 'calendar_unverified' | 'rate_limited'; retryAfterSec?: number };
+
+export interface PublicWaitlistView {
+  status: string;
+  position: number;
+  title: string;
+  timeZone: string;
+  name: string;
+  contactMasked: string;
+  earliestMs: number;
+  latestMs: number;
+  offer: { startMs: number; endMs: number; expiresAtMs: number } | null;
+  waitlistPath: string;
+}
+
+export type PublicWaitlistJoinResult =
+  | { ok: true; token: string; waitlist: PublicWaitlistView }
+  | { ok: false; error: 'not_found' | 'invalid' | 'unavailable' | 'calendar_unverified' | 'rate_limited'; retryAfterSec?: number };
+
+export type PublicWaitlistResult =
+  | { ok: true; waitlist: PublicWaitlistView }
+  | { ok: false; error: 'not_found' | 'invalid' | 'unavailable' | 'calendar_unverified' | 'rate_limited'; retryAfterSec?: number };
+
+export type PublicClaimResult =
+  | { ok: true; booking: PublicBookingView; token: string }
+  | { ok: false; error: 'not_found' | 'invalid' | 'unavailable' | 'calendar_unverified' | 'rate_limited'; retryAfterSec?: number };
+
+export interface OwnerPublicWaitlistEntry {
+  entryId: string;
+  slug: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  status: string;
+  urgency: number;
+  earliestMs: number;
+  latestMs: number;
+  offerStartMs: number | null;
+  offerExpiresAtMs: number | null;
+  offersMissed: number;
+  createdAtMs: number;
+}
+
+/** One WhatsApp offer delivery (#461): text carries the signed claim link. */
+export interface PublicOfferDelivery {
+  entryId: string;
+  appointmentId: string;
+  chatId: string;
+  claimPath: string;
+  text: string;
+  startMs: number;
+  expiresAtMs: number;
+}
+
+interface PublicWaitlistRow {
+  entry_id: string; slug: string; name: string;
+  phone: string | null; email: string | null; contact_id: string;
+  locale: string; token_version: number; consent_at_ms: number; created_at_ms: number;
+}
+
+interface OfferDeliveryRow {
+  entry_id: string; appointment_id: string; chat_id: string; claim_path: string;
+  state: string; attempts: number;
+}
+
+const MAX_OFFER_DELIVERY_ATTEMPTS = 3;
+const MAX_WAITLIST_WINDOW_MS = 62 * 24 * 60 * MIN;
 
 interface PageRow {
   slug: string; service_id: string; provider_id: string;
@@ -240,6 +306,32 @@ export class PublicBooking {
           ON agenda_public_bookings(brand_id, contact_id);
         CREATE TABLE IF NOT EXISTS agenda_public_secrets (
           brand_id TEXT NOT NULL PRIMARY KEY, secret_hex TEXT NOT NULL
+        ) STRICT;
+      `),
+    }, {
+      // #461 remainder: public waitlist joins. The queue row itself lives in
+      // agenda_waitlist (shared urgency/FIFO/lapse rules); this table carries
+      // the visitor identity and consent evidence, and offer deliveries track
+      // the WhatsApp claim-link sends with bounded tick retries.
+      version: 2, name: 'public_waitlist', up: () => db.exec(`
+        CREATE TABLE IF NOT EXISTS agenda_public_waitlist (
+          brand_id TEXT NOT NULL, entry_id TEXT NOT NULL,
+          slug TEXT NOT NULL, name TEXT NOT NULL,
+          phone TEXT, email TEXT, contact_id TEXT NOT NULL,
+          locale TEXT NOT NULL DEFAULT 'en' CHECK(locale IN ('ar','en')),
+          token_version INTEGER NOT NULL DEFAULT 1 CHECK(token_version >= 1),
+          consent_at_ms INTEGER NOT NULL, created_at_ms INTEGER NOT NULL,
+          PRIMARY KEY (brand_id, entry_id)
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS idx_agenda_public_waitlist_contact
+          ON agenda_public_waitlist(brand_id, contact_id);
+        CREATE TABLE IF NOT EXISTS agenda_public_offer_deliveries (
+          brand_id TEXT NOT NULL, entry_id TEXT NOT NULL, appointment_id TEXT NOT NULL,
+          chat_id TEXT NOT NULL, claim_path TEXT NOT NULL,
+          state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','sent','failed','lapsed')),
+          attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+          created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL,
+          PRIMARY KEY (brand_id, entry_id, appointment_id)
         ) STRICT;
       `),
     }]);
@@ -527,6 +619,326 @@ export class PublicBooking {
     if (!row) return null;
     return this.publicSlots(row.slug, fromMs, toMs);
   }
+
+  // --- Public waitlist (#461 remainder) ------------------------------------
+  //
+  // Visitors join the same consent-gated queue WhatsApp contacts use: the
+  // store enforces the consent literal, urgency-first/FIFO order, and lapse
+  // settlement. A phone number is required because promotion offers are
+  // delivered over WhatsApp with a signed claim link; email stays optional
+  // owner-visible detail. Public urgency is always 0 — only the owner can
+  // reprioritize, so the queue cannot be gamed by self-declared urgency.
+
+  private waitlistRow(entryId: string): PublicWaitlistRow | null {
+    return this.db.query<PublicWaitlistRow, [string, string]>(
+      'SELECT entry_id,slug,name,phone,email,contact_id,locale,token_version,consent_at_ms,created_at_ms FROM agenda_public_waitlist WHERE brand_id=? AND entry_id=?'
+    ).get(this.brandId, entryId) ?? null;
+  }
+
+  private issueWaitlistToken(entryId: string, version: number, latestMs: number): string {
+    const payload = Buffer.from(JSON.stringify({ w: entryId, v: version, exp: latestMs + 24 * 60 * MIN }), 'utf8')
+      .toString('base64url');
+    const sig = createHmac('sha256', this.secret()).update(`pw1.${payload}`, 'utf8').digest('base64url');
+    return `pw1.${payload}.${sig}`;
+  }
+
+  private verifyWaitlistToken(token: unknown): PublicWaitlistRow | null {
+    if (typeof token !== 'string' || token.length < 10 || token.length > MAX_TOKEN_LENGTH) return null;
+    const parts = token.split('.');
+    if (parts.length !== 3 || parts[0] !== 'pw1' || !parts[1] || !parts[2]) return null;
+    const expected = createHmac('sha256', this.secret()).update(`pw1.${parts[1]}`, 'utf8').digest('base64url');
+    if (!timingSafeEqual(digest(parts[2]), digest(expected))) return null;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    } catch {
+      return null;
+    }
+    if (!isRecord(payload) || typeof payload.w !== 'string' || typeof payload.v !== 'number' ||
+        typeof payload.exp !== 'number' || !Number.isSafeInteger(payload.exp)) return null;
+    if (payload.exp <= this.now()) return null;
+    const row = this.waitlistRow(payload.w);
+    if (!row || row.token_version !== payload.v) return null;
+    return row;
+  }
+
+  private waitlistViewFor(row: PublicWaitlistRow, token: string): PublicWaitlistView | null {
+    const entry = this.agenda.waitlistEntry(row.entry_id);
+    if (!entry) return null;
+    const page = this.pageRow(row.slug);
+    const info = page ? this.agenda.scheduleInfo(page.service_id, page.provider_id) : null;
+    const queue = this.agenda.listWaitlist({ serviceId: entry.serviceId, providerId: entry.providerId });
+    const index = queue.findIndex(e => e.id === entry.id);
+    let offer: PublicWaitlistView['offer'] = null;
+    if (entry.status === 'offered' && entry.offerAppointmentId && entry.offerExpiresAtMs) {
+      const appointment = this.agenda.getAppointment(entry.offerAppointmentId);
+      if (appointment && appointment.status === 'held') {
+        offer = { startMs: appointment.startMs, endMs: appointment.endMs, expiresAtMs: entry.offerExpiresAtMs };
+      }
+    }
+    return {
+      status: entry.status,
+      position: index >= 0 ? index + 1 : 0,
+      title: page?.title ?? '',
+      timeZone: info?.timeZone ?? 'UTC',
+      name: row.name,
+      contactMasked: maskContact(row.phone, row.email),
+      earliestMs: entry.earliestMs,
+      latestMs: entry.latestMs,
+      offer,
+      waitlistPath: `/book/waitlist/${token}`,
+    };
+  }
+
+  async joinWaitlist(slug: string, input: unknown, peer: string): Promise<PublicWaitlistJoinResult> {
+    const page = this.pageRow(slug);
+    if (!page || page.enabled !== 1) return { ok: false, error: 'not_found' };
+    if (!isRecord(input)) return { ok: false, error: 'invalid' };
+    const allowed = new Set(['name', 'phone', 'email', 'consent', 'website', 'earliestMs', 'latestMs', 'locale']);
+    if (!Object.keys(input).every(key => allowed.has(key))) return { ok: false, error: 'invalid' };
+    if (input.website !== undefined && input.website !== '') return { ok: false, error: 'invalid' };
+    if (input.consent !== true) return { ok: false, error: 'invalid' };
+    const name = cleanText(input.name, 2, 80);
+    const { earliestMs, latestMs } = input;
+    if (!name || typeof earliestMs !== 'number' || !Number.isSafeInteger(earliestMs) ||
+        typeof latestMs !== 'number' || !Number.isSafeInteger(latestMs) ||
+        latestMs <= earliestMs || latestMs - earliestMs > MAX_WAITLIST_WINDOW_MS ||
+        latestMs <= this.now() || earliestMs < 0) {
+      return { ok: false, error: 'invalid' };
+    }
+    // Offers arrive over WhatsApp, so a phone number is the delivery
+    // channel and is required; email is optional owner-visible detail.
+    const phone = typeof input.phone === 'string' ? normalizePhone(input.phone.trim()) : null;
+    const emailRaw = input.email === undefined ? null
+      : typeof input.email === 'string' ? input.email.trim().toLowerCase() : null;
+    const email = emailRaw !== null && validEmail(emailRaw) ? emailRaw : null;
+    if (!phone || (input.email !== undefined && !email)) return { ok: false, error: 'invalid' };
+    const locale = input.locale === undefined ? 'en' : input.locale;
+    if (locale !== 'ar' && locale !== 'en') return { ok: false, error: 'invalid' };
+    const now = this.now();
+    const peerRetry = this.limiter.hit(`waitlist:${this.peerKey(peer)}`, 5, 10 * MIN, now);
+    if (peerRetry) return { ok: false, error: 'rate_limited', retryAfterSec: peerRetry };
+    const contactId = `pub:${this.hmacHex(`contact:${this.brandId}:${phone}`).slice(0, 24)}`;
+    const contactRetry = this.limiter.hit(`contact:${contactId}`, 5, 10 * MIN, now);
+    if (contactRetry) return { ok: false, error: 'rate_limited', retryAfterSec: contactRetry };
+    const activeWaitlist = this.agenda.listWaitlist().filter(e => e.contactId === contactId).length;
+    if (this.agenda.activeCountForContact(contactId) + activeWaitlist >= MAX_ACTIVE_PER_CONTACT) {
+      return { ok: false, error: 'unavailable' };
+    }
+    const entry = this.agenda.joinPublicWaitlist({
+      serviceId: page.service_id, providerId: page.provider_id, publicContactId: contactId,
+      earliestMs, latestMs, consent: input.consent,
+    });
+    if (!entry) return { ok: false, error: 'invalid' };
+    this.db.run(`
+      INSERT OR IGNORE INTO agenda_public_waitlist
+        (brand_id,entry_id,slug,name,phone,email,contact_id,locale,token_version,consent_at_ms,created_at_ms)
+      VALUES (?,?,?,?,?,?,?,?,1,?,?)
+    `, [this.brandId, entry.id, page.slug, name, phone, email, contactId, locale, now, now]);
+    const row = this.waitlistRow(entry.id);
+    if (!row) return { ok: false, error: 'unavailable' };
+    // A slot may already be free inside the window: offer immediately.
+    await this.agenda.promote();
+    const token = this.issueWaitlistToken(entry.id, row.token_version, entry.latestMs);
+    const view = this.waitlistViewFor(row, token);
+    return view ? { ok: true, token, waitlist: view } : { ok: false, error: 'unavailable' };
+  }
+
+  waitlistView(token: unknown): PublicWaitlistView | null {
+    const row = this.verifyWaitlistToken(token);
+    return row && typeof token === 'string' ? this.waitlistViewFor(row, token) : null;
+  }
+
+  /**
+   * Claim the offered hold. The hold was reserved for this entry alone at
+   * promotion, so a claim can only confirm that one appointment; concurrent
+   * replays observe the same confirmed booking instead of double-booking.
+   */
+  async claimWaitlist(token: unknown): Promise<PublicClaimResult> {
+    const row = this.verifyWaitlistToken(token);
+    if (!row) return { ok: false, error: 'not_found' };
+    const entry = this.agenda.waitlistEntry(row.entry_id);
+    if (!entry?.offerAppointmentId) return { ok: false, error: 'unavailable' };
+    const bookingRow = this.db.query<BookingRow, [string, string]>(
+      'SELECT appointment_id,slug,name,phone,email,contact_id,token_version,created_at_ms FROM agenda_public_bookings WHERE brand_id=? AND appointment_id=?'
+    ).get(this.brandId, entry.offerAppointmentId);
+    if (!bookingRow) return { ok: false, error: 'unavailable' };
+    const appointment = this.agenda.getAppointment(entry.offerAppointmentId);
+    if (appointment?.status === 'confirmed' && entry.status === 'accepted') {
+      const manageToken = this.issueToken(bookingRow.appointment_id, bookingRow.token_version, appointment.startMs);
+      const view = this.viewFor(bookingRow, manageToken);
+      return view ? { ok: true, booking: view, token: manageToken } : { ok: false, error: 'unavailable' };
+    }
+    if (entry.status !== 'offered') return { ok: false, error: 'unavailable' };
+    const result = await this.agenda.confirmPublicVerified(entry.offerAppointmentId);
+    if (!result.appointment) {
+      // A concurrent claim may have won between our read and confirm.
+      const settled = this.agenda.getAppointment(entry.offerAppointmentId);
+      if (settled?.status === 'confirmed') {
+        const manageToken = this.issueToken(bookingRow.appointment_id, bookingRow.token_version, settled.startMs);
+        const view = this.viewFor(bookingRow, manageToken);
+        if (view) return { ok: true, booking: view, token: manageToken };
+      }
+      return { ok: false, error: result.error === 'calendar_unverified' ? 'calendar_unverified' : 'unavailable' };
+    }
+    const manageToken = this.issueToken(bookingRow.appointment_id, bookingRow.token_version, result.appointment.startMs);
+    const view = this.viewFor(bookingRow, manageToken);
+    return view ? { ok: true, booking: view, token: manageToken } : { ok: false, error: 'unavailable' };
+  }
+
+  async leaveWaitlist(token: unknown): Promise<PublicWaitlistResult> {
+    const row = this.verifyWaitlistToken(token);
+    if (!row || typeof token !== 'string') return { ok: false, error: 'not_found' };
+    return this.leaveWaitlistEntry(row, token);
+  }
+
+  private async leaveWaitlistEntry(row: PublicWaitlistRow, token: string): Promise<PublicWaitlistResult> {
+    const entry = this.agenda.waitlistEntry(row.entry_id);
+    if (!entry || (entry.status !== 'waiting' && entry.status !== 'offered')) {
+      const view = this.waitlistViewFor(row, token);
+      return view ? { ok: true, waitlist: view } : { ok: false, error: 'unavailable' };
+    }
+    const offerId = entry.status === 'offered' ? entry.offerAppointmentId : null;
+    if (!this.agenda.leaveWaitlist(row.entry_id)) return { ok: false, error: 'unavailable' };
+    this.settleOfferDeliveries([row.entry_id]);
+    // Releasing an offered hold promotes the next in line immediately.
+    if (offerId) await this.agenda.cancelVerified(offerId);
+    else await this.agenda.promote();
+    const view = this.waitlistViewFor(row, token);
+    return view ? { ok: true, waitlist: view } : { ok: false, error: 'unavailable' };
+  }
+
+  // --- Offer delivery bookkeeping ------------------------------------------
+
+  /**
+   * Record a promotion offer for a public entry: materialize the public
+   * booking row (so claim/manage machinery is shared) and queue the
+   * WhatsApp delivery carrying the signed claim link.
+   */
+  recordOffer(entry: { id: string; latestMs: number },
+    appointment: { id: string; startMs: number; endMs: number; holdExpiresAtMs: number }): PublicOfferDelivery | null {
+    const row = this.waitlistRow(entry.id);
+    if (!row?.phone) return null;
+    const now = this.now();
+    this.db.run(`
+      INSERT OR IGNORE INTO agenda_public_bookings (brand_id,appointment_id,slug,name,phone,email,contact_id,token_version,consent_at_ms,created_at_ms)
+      VALUES (?,?,?,?,?,?,?,?,?,?)
+    `, [this.brandId, appointment.id, row.slug, row.name, row.phone, row.email, row.contact_id, 1, row.consent_at_ms, now]);
+    const token = this.issueWaitlistToken(entry.id, row.token_version, entry.latestMs);
+    const claimPath = `/book/waitlist/${token}`;
+    const chatId = `${row.phone.replace('+', '')}@s.whatsapp.net`;
+    this.db.run(`
+      INSERT OR IGNORE INTO agenda_public_offer_deliveries
+        (brand_id,entry_id,appointment_id,chat_id,claim_path,state,attempts,created_at_ms,updated_at_ms)
+      VALUES (?,?,?,?,?,'pending',0,?,?)
+    `, [this.brandId, entry.id, appointment.id, chatId, claimPath, now, now]);
+    return {
+      entryId: entry.id, appointmentId: appointment.id, chatId, claimPath,
+      text: this.offerText(row, appointment, claimPath),
+      startMs: appointment.startMs, expiresAtMs: appointment.holdExpiresAtMs,
+    };
+  }
+
+  private offerText(row: PublicWaitlistRow,
+    appointment: { startMs: number; holdExpiresAtMs: number }, claimPath: string): string {
+    const page = this.pageRow(row.slug);
+    const info = page ? this.agenda.scheduleInfo(page.service_id, page.provider_id) : null;
+    const timeZone = info?.timeZone ?? 'UTC';
+    const minutes = Math.max(1, Math.round((appointment.holdExpiresAtMs - this.now()) / MIN));
+    const when = new Intl.DateTimeFormat(row.locale === 'ar' ? 'ar-EG' : 'en-GB', {
+      timeZone, weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).format(new Date(appointment.startMs));
+    const title = page?.title ?? '';
+    return row.locale === 'ar'
+      ? `أخبار سارة — توفّر موعد لـ ${title} يوم ${when} (${timeZone}). أكّد حجزك خلال ${minutes} دقيقة من الرابط: ${claimPath}`
+      : `Good news — a spot opened for ${title} on ${when} (${timeZone}). Claim it within ${minutes} minutes: ${claimPath}`;
+  }
+
+  /** Live offers whose WhatsApp delivery is still owed (bounded attempts). */
+  pendingOfferDeliveries(nowMs: number): PublicOfferDelivery[] {
+    const rows = this.db.query<OfferDeliveryRow, [string, number, number]>(`
+      SELECT d.entry_id, d.appointment_id, d.chat_id, d.claim_path, d.state, d.attempts
+      FROM agenda_public_offer_deliveries d
+      JOIN agenda_waitlist w ON w.brand_id=d.brand_id AND w.id=d.entry_id
+      WHERE d.brand_id=? AND d.state IN ('pending','failed') AND d.attempts<?
+        AND w.status='offered' AND w.offer_expires_ms>?
+      ORDER BY d.created_at_ms ASC LIMIT 20
+    `).all(this.brandId, MAX_OFFER_DELIVERY_ATTEMPTS, nowMs);
+    return rows.flatMap(row => {
+      const entry = this.agenda.waitlistEntry(row.entry_id);
+      const waitRow = this.waitlistRow(row.entry_id);
+      const appointment = this.agenda.getAppointment(row.appointment_id);
+      if (!entry || !waitRow || !appointment) return [];
+      return [{
+        entryId: row.entry_id, appointmentId: row.appointment_id, chatId: row.chat_id,
+        claimPath: row.claim_path,
+        text: this.offerText(waitRow, appointment, row.claim_path),
+        startMs: appointment.startMs, expiresAtMs: appointment.holdExpiresAtMs,
+      }];
+    });
+  }
+
+  markOfferDelivery(entryId: string, appointmentId: string, sent: boolean): void {
+    this.db.run(`
+      UPDATE agenda_public_offer_deliveries
+      SET attempts=attempts+1, state=?, updated_at_ms=?
+      WHERE brand_id=? AND entry_id=? AND appointment_id=? AND state IN ('pending','failed')
+    `, [sent ? 'sent' : 'failed', this.now(), this.brandId, entryId, appointmentId]);
+  }
+
+  /** Lapsed or released offers stop retrying their WhatsApp delivery. */
+  settleOfferDeliveries(entryIds: readonly string[]): void {
+    for (const entryId of entryIds) {
+      this.db.run(`
+        UPDATE agenda_public_offer_deliveries SET state='lapsed', updated_at_ms=?
+        WHERE brand_id=? AND entry_id=? AND state IN ('pending','failed')
+      `, [this.now(), this.brandId, entryId]);
+    }
+  }
+
+  // --- Owner waitlist surface ------------------------------------------------
+
+  ownerWaitlist(limit = 200): OwnerPublicWaitlistEntry[] {
+    const bounded = Math.min(Math.max(Math.round(limit), 1), 200);
+    const rows = this.db.query<PublicWaitlistRow, [string, number]>(`
+      SELECT p.entry_id,p.slug,p.name,p.phone,p.email,p.contact_id,p.locale,p.token_version,p.consent_at_ms,p.created_at_ms
+      FROM agenda_public_waitlist p
+      JOIN agenda_waitlist w ON w.brand_id=p.brand_id AND w.id=p.entry_id
+      WHERE p.brand_id=? ORDER BY w.urgency DESC, w.created_at_ms ASC, w.rowid ASC LIMIT ?
+    `).all(this.brandId, bounded);
+    return rows.flatMap(row => {
+      const entry = this.agenda.waitlistEntry(row.entry_id);
+      if (!entry) return [];
+      const offer = entry.offerAppointmentId ? this.agenda.getAppointment(entry.offerAppointmentId) : undefined;
+      return [{
+        entryId: row.entry_id, slug: row.slug, name: row.name, phone: row.phone, email: row.email,
+        status: entry.status, urgency: entry.urgency,
+        earliestMs: entry.earliestMs, latestMs: entry.latestMs,
+        offerStartMs: offer?.startMs ?? null, offerExpiresAtMs: entry.offerExpiresAtMs,
+        offersMissed: entry.offersMissed, createdAtMs: row.created_at_ms,
+      }];
+    });
+  }
+
+  async ownerRemoveWaitlist(entryId: string): Promise<boolean> {
+    const row = this.waitlistRow(entryId);
+    if (!row) return false;
+    const entry = this.agenda.waitlistEntry(entryId);
+    if (!entry || (entry.status !== 'waiting' && entry.status !== 'offered')) return false;
+    const result = await this.leaveWaitlistEntry(row, '');
+    return result.ok;
+  }
+
+  ownerSetWaitlistUrgency(entryId: string, urgency: number): boolean {
+    if (!this.waitlistRow(entryId)) return false;
+    return this.agenda.setWaitlistUrgency(entryId, urgency);
+  }
+
+  revokeWaitlistToken(entryId: string): boolean {
+    return this.db.run(
+      'UPDATE agenda_public_waitlist SET token_version=token_version+1 WHERE brand_id=? AND entry_id=?',
+      [this.brandId, entryId]).changes === 1;
+  }
 }
 
 // --- HTTP surface ----------------------------------------------------------
@@ -584,6 +996,35 @@ export function registerPublicBookingRoutes(app: Hono, booking: PublicBooking): 
     }
     await next();
     return undefined;
+  });
+
+  app.post('/api/public/booking/:slug/waitlist', async (c) => {
+    const { tooLarge, body } = await readPublicJson(c);
+    if (tooLarge) return c.json({ error: 'Payload too large' }, 413);
+    if (!body) return c.json({ error: 'invalid' }, 400);
+    const result = await booking.joinWaitlist(c.req.param('slug'), body, peerOf(c));
+    if (!result.ok) {
+      if (result.retryAfterSec) c.header('Retry-After', String(result.retryAfterSec));
+      return c.json(errorBody(result.error), statusFor(result.error));
+    }
+    return c.json({ token: result.token, waitlist: result.waitlist }, 201);
+  });
+
+  app.get('/api/public/booking/waitlist/:token', (c) => {
+    const view = booking.waitlistView(c.req.param('token'));
+    return view ? c.json({ waitlist: view }) : c.json({ error: 'Not found' }, 404);
+  });
+
+  app.post('/api/public/booking/waitlist/:token/claim', async (c) => {
+    const result = await booking.claimWaitlist(c.req.param('token'));
+    return result.ok ? c.json({ booking: result.booking, token: result.token })
+      : c.json(errorBody(result.error), statusFor(result.error));
+  });
+
+  app.post('/api/public/booking/waitlist/:token/leave', async (c) => {
+    const result = await booking.leaveWaitlist(c.req.param('token'));
+    return result.ok ? c.json({ waitlist: result.waitlist })
+      : c.json(errorBody(result.error), statusFor(result.error));
   });
 
   app.get('/api/public/booking/:slug', (c) => {

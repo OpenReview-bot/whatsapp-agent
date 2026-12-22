@@ -154,6 +154,23 @@ function liveUpdateOf(msg: ChatMessage): LiveLocationUpdate | undefined {
   };
 }
 
+// #461: optional public origin for absolutizing waitlist claim links in
+// WhatsApp offer messages; linear validation, https only, no path/query.
+function publicBookingBaseUrl(): string | null {
+  const raw = process.env.WA_PUBLIC_BOOKING_BASE_URL?.trim();
+  if (!raw || raw.length > 200 || !raw.startsWith('https://')) return null;
+  const originHost = raw.slice('https://'.length).replace(/\/$/, '');
+  if (!originHost || originHost.includes('/') || originHost.includes('?') ||
+      originHost.includes('#') || originHost.includes('@')) return null;
+  for (let i = 0; i < originHost.length; i++) {
+    const ch = originHost.charAt(i);
+    const ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
+      ch === '.' || ch === '-' || ch === ':';
+    if (!ok) return null;
+  }
+  return `https://${originHost}`;
+}
+
 export async function createFableWhatsAppAgent(options: {
   port?: number;
   dataDir?: string;
@@ -3333,6 +3350,25 @@ export async function createFableWhatsAppAgent(options: {
         return /\p{Script=Arabic}/u.test(`${chat?.name ?? ''} ${chat?.lastMessage ?? ''}`) ? 'ar' : 'en';
       },
       contactName: (jid) => memoryStore.getChat(jid)?.name?.trim() || null,
+      // #461 public waitlist offers: delivered over WhatsApp through the
+      // send ledger (FL-064) under a deterministic intent id (FL-067), so
+      // tick retries can never double-send one offer. The claim link is
+      // absolutized only when the operator configures a public base URL.
+      deliverPublicOffer: async (delivery) => {
+        const base = publicBookingBaseUrl();
+        const text = base ? delivery.text.replace(delivery.claimPath, `${base}${delivery.claimPath}`) : delivery.text;
+        const sent = await sendIntents.sendText({
+          sourceKind: 'autopilot',
+          sourceId: `waitlist-offer:${delivery.entryId}:${delivery.appointmentId}`,
+          sourceRevision: 1,
+          actionKind: 'text',
+          chatId: delivery.chatId,
+          text,
+          policyRevision: moderatorAgent.getPolicy().version,
+          expiresAt: delivery.expiresAtMs,
+        });
+        return sent.intent.state === 'accepted' || sent.intent.state === 'delivered' || sent.intent.state === 'read';
+      },
       onAgendaEvent: (event) => sse.broadcast('agenda_updated', {
         type: event.type, appointmentId: event.appointment.id,
         status: event.appointment.status, startMs: event.appointment.startMs,
