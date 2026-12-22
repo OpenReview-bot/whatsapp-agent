@@ -124,7 +124,7 @@ export const MCP_TOOL_CATEGORIES: Readonly<Record<McpToolCategory, readonly stri
   operations: [
     'whatsapp_audit_key_transparency', 'whatsapp_cancel_operation', 'whatsapp_check_temporal_freshness',
     'whatsapp_clean_workspace', 'whatsapp_create_api_key', 'whatsapp_delete_api_key',
-    'whatsapp_get_ai_traffic', 'whatsapp_get_current_time', 'whatsapp_get_operation',
+    'whatsapp_get_ai_traffic', 'whatsapp_get_budget_state', 'whatsapp_get_current_time', 'whatsapp_get_operation',
     'whatsapp_get_usage_summary', 'whatsapp_get_workspace_stats', 'whatsapp_inbound_archive_requeue',
     'whatsapp_inbound_archive_status', 'whatsapp_inbound_job_requeue', 'whatsapp_list_api_keys',
     'whatsapp_query_sql_readonly', 'whatsapp_reset_workspace',

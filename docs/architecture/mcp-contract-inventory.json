@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 247,
-      "toolListJsonBytes": 154673,
+      "count": 248,
+      "toolListJsonBytes": 155149,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -73,6 +73,7 @@
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
+        "whatsapp_get_budget_state",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
@@ -265,8 +266,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 114,
-      "toolListJsonBytes": 59285,
+      "count": 115,
+      "toolListJsonBytes": 59761,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -287,6 +288,7 @@
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
+        "whatsapp_get_budget_state",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
@@ -411,8 +413,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 248,
-      "toolListJsonBytes": 155477,
+      "count": 249,
+      "toolListJsonBytes": 155953,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -478,6 +480,7 @@
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
+        "whatsapp_get_budget_state",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
@@ -672,8 +675,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 248,
-      "toolListJsonBytes": 155477,
+      "count": 249,
+      "toolListJsonBytes": 155953,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -739,6 +742,7 @@
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
+        "whatsapp_get_budget_state",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
@@ -931,8 +935,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 247,
-      "toolListJsonBytes": 154673,
+      "count": 248,
+      "toolListJsonBytes": 155149,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -997,6 +1001,7 @@
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
+        "whatsapp_get_budget_state",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
@@ -1189,8 +1194,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 247,
-      "toolListJsonBytes": 154673,
+      "count": 248,
+      "toolListJsonBytes": 155149,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1255,6 +1260,7 @@
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
+        "whatsapp_get_budget_state",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
@@ -4547,6 +4553,41 @@
       "category": "broadcasts"
     },
     {
+      "name": "whatsapp_get_budget_state",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "budgetWorkspaceId",
+          "memoryStore",
+          "usageLedger"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_budget_state",
+        "description": "Where each AI budget stands now (#215): every active workspace, account and agent policy with its window, spend inside that window read from the durable usage ledger, reservations in flight, what remains, its status (ok, warning, exhausted, over_limit_warn_only), when it resets, and its open incidents. Read-only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
+    },
+    {
       "name": "whatsapp_get_ceo_settings",
       "source": {
         "path": "src/mcp/tools/workspace-and-ops.ts",
@@ -6032,6 +6073,7 @@
       "source": {
         "path": "src/mcp/server.ts",
         "directContextReferences": [
+          "memoryStore",
           "usageLedger"
         ],
         "explicitlyRequiredServices": []
@@ -13504,6 +13546,7 @@
       "whatsapp_get_booking_payments",
       "whatsapp_get_brand_quality",
       "whatsapp_get_broadcast",
+      "whatsapp_get_budget_state",
       "whatsapp_get_ceo_settings",
       "whatsapp_get_chat_folds",
       "whatsapp_get_chat_history_coverage",

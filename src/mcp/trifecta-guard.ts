@@ -143,6 +143,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   // untrusted reads it holds for owner approval like other mutations.
   'whatsapp_recheck_whatsapp_number': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_get_usage_summary': { tier: 'read' },
+  'whatsapp_get_budget_state': { tier: 'read' },
   'whatsapp_get_webhook_deliveries': { tier: 'read' },
   'whatsapp_get_workspace_stats': { tier: 'read' },
   'whatsapp_group_audit': { tier: 'read' },
