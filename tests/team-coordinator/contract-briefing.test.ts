@@ -53,7 +53,7 @@ describe('#304 the contract is sent as its own system message', () => {
     try {
       await handler.tryHandle({
         id: 'ceo-1', chatId: '201092677269@s.whatsapp.net', sender: '201092677269@s.whatsapp.net',
-        text: 'كلف سارة +201111104875 بالعرض النهائي\nالمطلوب: final deck PDF\nمعيار الإنجاز: all 12 slides filled',
+        text: 'كلف سارة +201111104875 بالعرض النهائي\nالمطلوب: final deck PDF\nمعيار الإنجاز: all 12 slides filled\nالموعد: بدون موعد',
         timestamp: 1_000, isFromMe: false, type: 'text',
       });
       const toEmployee = sent.filter((entry) => entry.chatId === '201111104875@s.whatsapp.net');
@@ -90,7 +90,7 @@ it('includes the contract in the approval preview before any direct message is a
   try {
     await handler.tryHandle({
       id: 'ceo-approval', chatId: '201092677269@s.whatsapp.net', sender: '201092677269@s.whatsapp.net',
-      text: 'كلف سارة +201111104875 بالعرض النهائي\nالمطلوب: final deck PDF\nمعيار الإنجاز: all 12 slides filled',
+      text: 'كلف سارة +201111104875 بالعرض النهائي\nالمطلوب: final deck PDF\nمعيار الإنجاز: all 12 slides filled\nالموعد: بدون موعد',
       timestamp: 1_000, isFromMe: false, type: 'text',
     });
     expect(sent).toHaveLength(0);
