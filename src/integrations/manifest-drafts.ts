@@ -15,6 +15,7 @@ import type { Database } from 'bun:sqlite';
 import { runMigrations } from '../persistence/sqlite/migrations';
 import { sqliteTransaction } from '../domain/sqlite-values';
 import type { IntegrationManifest, ManifestDraft, RiskFinding } from './manifest';
+import type { SandboxCheck, SandboxVerificationReport } from './sandbox-verify';
 
 export type IntegrationDraftState = 'current' | 'superseded';
 
@@ -68,6 +69,43 @@ interface DraftRow {
   imported_by: string;
   created_at: number;
   superseded_at: number | null;
+}
+
+export interface StoredVerification extends SandboxVerificationReport {
+  id: string;
+  draftId: string;
+  runBy: string;
+}
+
+interface VerificationRow {
+  id: string;
+  draft_id: string;
+  manifest_digest: string;
+  verdict: string;
+  checks_json: string;
+  run_by: string;
+  started_at: number;
+  finished_at: number;
+}
+
+function isCheck(value: unknown): value is SandboxCheck {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    && 'kind' in value && typeof value.kind === 'string' && 'subject' in value && typeof value.subject === 'string'
+    && 'passed' in value && typeof value.passed === 'boolean' && 'code' in value && typeof value.code === 'string';
+}
+
+function decodeVerification(row: VerificationRow): StoredVerification | undefined {
+  if (row.verdict !== 'passed' && row.verdict !== 'failed') return undefined;
+  try {
+    const checks: unknown = JSON.parse(row.checks_json);
+    if (!Array.isArray(checks) || !checks.every(isCheck)) return undefined;
+    return {
+      id: row.id, draftId: row.draft_id, manifestDigest: row.manifest_digest, verdict: row.verdict, checks,
+      runBy: row.run_by, startedAt: row.started_at, finishedAt: row.finished_at,
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 const MAX_PAGE = 50;
@@ -136,6 +174,21 @@ export class IntegrationDraftStore {
       db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_integration_drafts_current
         ON integration_manifest_drafts(integration_id) WHERE state = 'current'`);
       db.run('CREATE INDEX IF NOT EXISTS idx_integration_drafts_created ON integration_manifest_drafts(created_at DESC, id)');
+    } }, { version: 2, name: 'verifications', up: () => {
+      // #222: each sandbox verification run, bound to the manifest digest it checked. Append-only.
+      db.run(`
+        CREATE TABLE IF NOT EXISTS integration_draft_verifications (
+          id TEXT PRIMARY KEY,
+          draft_id TEXT NOT NULL,
+          manifest_digest TEXT NOT NULL CHECK (length(manifest_digest) = 64),
+          verdict TEXT NOT NULL CHECK (verdict IN ('passed', 'failed')),
+          checks_json TEXT NOT NULL,
+          run_by TEXT NOT NULL,
+          started_at INTEGER NOT NULL,
+          finished_at INTEGER NOT NULL
+        )
+      `);
+      db.run('CREATE INDEX IF NOT EXISTS idx_integration_verifications_draft ON integration_draft_verifications(draft_id, finished_at DESC, id)');
     } }]);
   }
 
@@ -204,6 +257,37 @@ export class IntegrationDraftStore {
       const draft = decode(row);
       return draft ? [summarizeDraft(draft)] : [];
     });
+  }
+
+  /** #222: record a verification run against the digest it checked. Runs are never edited. */
+  recordVerification(draftId: string, report: SandboxVerificationReport, runBy: string): StoredVerification {
+    if (!IMPORTER.test(runBy)) throw new TypeError('invalid_runner');
+    const draft = this.get(draftId);
+    if (!draft) throw new Error('integration_draft_not_found');
+    if (draft.manifestDigest !== report.manifestDigest) throw new Error('integration_verification_digest_mismatch');
+    const id = randomUUID();
+    this.db.query(`
+      INSERT INTO integration_draft_verifications (id, draft_id, manifest_digest, verdict, checks_json, run_by, started_at, finished_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, draftId, report.manifestDigest, report.verdict, JSON.stringify(report.checks), runBy, report.startedAt, report.finishedAt);
+    return { id, draftId, ...report, runBy };
+  }
+
+  /** Newest first, at most 20. */
+  verifications(draftId: string): StoredVerification[] {
+    return this.db.query<VerificationRow, [string]>(
+      'SELECT * FROM integration_draft_verifications WHERE draft_id = ? ORDER BY finished_at DESC, id ASC LIMIT 20',
+    ).all(draftId).flatMap(row => {
+      const decoded = decodeVerification(row);
+      return decoded ? [decoded] : [];
+    });
+  }
+
+  /** The newest run for this draft's current digest, which is what #223 activation reads. */
+  latestVerification(draftId: string): StoredVerification | undefined {
+    const draft = this.get(draftId);
+    if (!draft) return undefined;
+    return this.verifications(draftId).find(run => run.manifestDigest === draft.manifestDigest);
   }
 
   private currentRow(integrationId: string): DraftRow | null {

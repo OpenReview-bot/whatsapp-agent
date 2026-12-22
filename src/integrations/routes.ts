@@ -9,9 +9,12 @@ import type { Context, Hono } from 'hono';
 import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
 import { importIntegrationSpec, MAX_INTEGRATION_SPEC_BYTES } from './manifest';
 import type { IntegrationDraftStore } from './manifest-drafts';
+import type { SandboxVerifier } from './sandbox-verify';
 
 export interface IntegrationDraftRoutesDeps {
   drafts: () => IntegrationDraftStore;
+  /** #222: sandbox verification; absent means verification is unavailable here. */
+  verifier?: SandboxVerifier;
   now?: () => number;
 }
 
@@ -78,10 +81,43 @@ export function registerIntegrationDraftRoutes(app: Hono, deps: IntegrationDraft
     const id = c.req.param('id');
     if (!DRAFT_ID.test(id)) return c.json({ error: 'INVALID_REQUEST' }, 400);
     try {
-      const draft = deps.drafts().get(id);
-      return draft ? c.json({ draft }) : c.json({ error: 'DRAFT_NOT_FOUND' }, 404);
+      const drafts = deps.drafts();
+      const draft = drafts.get(id);
+      return draft ? c.json({ draft, latestVerification: drafts.latestVerification(id) ?? null }) : c.json({ error: 'DRAFT_NOT_FOUND' }, 404);
     } catch {
       return c.json({ error: 'INTEGRATION_DRAFTS_UNAVAILABLE' }, 503);
+    }
+  });
+
+  // #222: run the sandbox verification against this draft's exact manifest. The owner starts it;
+  // it reaches only the manifest's declared endpoints through the SSRF guard, sends no credentials
+  // and no writes, and records the run. A failed run blocks activation only.
+  const running = new Set<string>();
+  app.post(`${BASE}/:id/verify`, async (c) => {
+    const refused = denied(c);
+    if (refused) return refused;
+    const id = c.req.param('id');
+    if (!DRAFT_ID.test(id)) return c.json({ error: 'INVALID_REQUEST' }, 400);
+    if (!deps.verifier) return c.json({ error: 'VERIFICATION_UNAVAILABLE' }, 503);
+    if (running.has(id)) return c.json({ error: 'VERIFICATION_RUNNING' }, 409);
+    let drafts: IntegrationDraftStore;
+    try {
+      drafts = deps.drafts();
+    } catch {
+      return c.json({ error: 'INTEGRATION_DRAFTS_UNAVAILABLE' }, 503);
+    }
+    const draft = drafts.get(id);
+    if (!draft) return c.json({ error: 'DRAFT_NOT_FOUND' }, 404);
+    if (draft.state !== 'current') return c.json({ error: 'DRAFT_SUPERSEDED' }, 409);
+    running.add(id);
+    try {
+      const report = await deps.verifier.verify(draft.manifest, draft.manifestDigest);
+      const verification = drafts.recordVerification(id, report, 'owner');
+      return c.json({ verification });
+    } catch {
+      return c.json({ error: 'VERIFICATION_FAILED_TO_RUN' }, 503);
+    } finally {
+      running.delete(id);
     }
   });
 }
