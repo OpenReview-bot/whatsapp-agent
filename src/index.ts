@@ -66,6 +66,7 @@ import type { PacingRecord, SendIntentInput } from './domain/send-ledger';
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
+import { quietHoursFromEnv } from './domain/quiet-hours';
 import { LiveShareService } from './domain/live-share-service';
 import { ChatwootBridge } from './integrations/chatwoot/chatwoot-bridge';
 import { chatwootEnvConfig } from './integrations/chatwoot/chatwoot-types';
@@ -2765,11 +2766,14 @@ export async function createFableWhatsAppAgent(options: {
   // #260 slice 2: set once the production host is known (it is built after this service).
   // Until then, and on any deployment without the host, owner and Meta Cloud, team sends deny.
   let teamDeliveryVerifier: TeamDeliveryVerifier | undefined;
+  // #211: owner-set quiet hours for automated proactive sends; unset keeps dispatch unchanged.
+  const proactiveQuietHours = quietHoursFromEnv();
   const sendIntents = new SendIntentService({
     memoryStore,
     verifyTeamDelivery: (intent, db, at) => teamDeliveryVerifier?.(intent, db, at) === true,
     // #211: the same opt-out records conversions honour, rechecked at dispatch.
     consent: (chatId) => conversionSuppression(brandId ?? 'default', chatId),
+    quietHours: () => proactiveQuietHours,
     diagnostics,
     outboundGate,
     verification,

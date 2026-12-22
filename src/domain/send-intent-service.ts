@@ -27,6 +27,7 @@ import { classifySendClass, outboundAccountKey, type OutboundGate } from './outb
 import type { WhatsAppVerificationService } from './whatsapp-verification';
 import { metaRetryDecision, type MetaErrorExplanation } from '../transport/meta-error';
 import { MetaCloudNotSentError, MetaCloudTransportError } from '../transport/meta-cloud-api';
+import { isQuietHour, quietHoursEnd, type QuietHours } from './quiet-hours';
 
 /** #413: the classified Meta explanation a transport error carries, if any. */
 function metaExplanationOf(error: unknown): MetaErrorExplanation | undefined {
@@ -338,6 +339,12 @@ export class SendIntentService {
      * not answer) defers; absent keeps dispatch unchanged.
      */
     consent?: (chatId: string) => 'clear' | 'suppressed' | 'unknown';
+    /**
+     * #211: quiet hours for the same automated proactive sends the consent
+     * gate covers. Inside the window the intent is held to the window's end;
+     * absent keeps dispatch unchanged.
+     */
+    quietHours?: () => QuietHours | undefined;
     cancelOnNewMessage?: () => 'remaining_bubbles' | 'never' | undefined;
     /** #496: live customer-typing probe (Baileys presence); absent on transports without presence. */
     customerTyping?: (chatId: string) => boolean;
@@ -1149,6 +1156,14 @@ export class SendIntentService {
       if (held) this.notify(held);
       return this.result(held ?? this.requireIntent(id));
     }
+    // #211: quiet hours defer an automated proactive send to the end of the
+    // window. The hold keeps the intent queued, so nothing is dropped.
+    const quiet = this.automatedProactive(current) ? this.options.quietHours?.() : undefined;
+    if (quiet && isQuietHour(now, quiet)) {
+      const held = ledger.holdQueued(id, 'quiet_hours', quietHoursEnd(now, quiet.timeZone, quiet.to), now);
+      if (held) this.notify(held);
+      return this.result(held ?? this.requireIntent(id));
+    }
     // #496: hold composition while the customer is typing. The deferral may
     // spend the sampled budget first and extend past the deadline by at most
     // the persisted cap, so a stuck presence can never stall the reply; the
@@ -1904,16 +1919,24 @@ export class SendIntentService {
   }
 
   /**
+   * #211: the sends the consent and quiet-hours gates cover. Exempt by name:
+   * replies to the customer's own message, owner-composed sends (UI, drafts),
+   * team sends, transactional reminders and status posts.
+   */
+  private automatedProactive(intent: SendIntent): boolean {
+    if (intent.sourceKind === 'team' || intent.sourceKind === 'ui' || intent.sourceKind === 'draft') return false;
+    if (intent.transactional || intent.actionKind === 'status') return false;
+    return classifySendClass(intent) === 'initiated';
+  }
+
+  /**
    * #211: which sends the consent gate covers. Exempt by name: replies to the
    * customer's own message, owner-composed sends (UI, drafts), team sends,
    * and transactional reminders (governed by their own STOP handling).
    */
   private consentDecision(intent: SendIntent): 'clear' | 'suppressed' | 'unknown' | 'exempt' {
     const consent = this.options.consent;
-    if (!consent) return 'exempt';
-    if (intent.sourceKind === 'team' || intent.sourceKind === 'ui' || intent.sourceKind === 'draft') return 'exempt';
-    if (intent.transactional || intent.actionKind === 'status') return 'exempt';
-    if (classifySendClass(intent) !== 'initiated') return 'exempt';
+    if (!consent || !this.automatedProactive(intent)) return 'exempt';
     try {
       return consent(intent.chatId);
     } catch {
