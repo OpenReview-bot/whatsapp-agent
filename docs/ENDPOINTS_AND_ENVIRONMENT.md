@@ -37,6 +37,7 @@ Auth column: D = dashboard token, C = capability owner token, F = funnel key, S 
 | Funnel | `GET /api/funnel/methods`, `/api/funnel/stats` | N (read) |
 | Funnel | `POST /api/funnel/methods`, `/dispatch`, `/circuit-breaker/reset` | F |
 | Webhooks | `POST /api/webhooks/github` | S |
+| Chatwoot bridge (#504) | `GET /api/integrations/chatwoot`, `PUT .../settings`, `POST .../test`, `POST .../drain`, `GET .../deliveries`, `POST .../deliveries/:id/redrive`, `POST .../redrive-dead`, `GET .../audit` (sync audit: labels/assignment/status/media/reaction/template/snooze/route decisions); inbound `POST /api/webhooks/chatwoot` (`message_created` reply-back incl. image/document/voice/video/sticker attachments, `conversation_updated` labels/assignment/status/snooze sync; webhooks accepted from the default or any routed inbox) | D; inbound S (Chatwoot HMAC) |
 | Meta Cloud | `GET/POST /webhooks/meta` | Meta verify token / HMAC |
 | Static UI | `GET *` | N |
 
@@ -83,6 +84,7 @@ attach credential, whatever the caller asks for.
 | Features | `CONTEXT_FOLD_ENABLED`, `AGENT_MEDIA_PYTHON` |
 | Runtime attach (an attached stdio MCP client reading and sending through the owner process; see [Runtime attach](#runtime-attach)) | `RUNTIME_ATTACH_TOKEN`, `RUNTIME_ATTACH_ID`, `RUNTIME_ATTACH_PORT`, `RUNTIME_ATTACH_CERT_FILE`, `RUNTIME_ATTACH_KEY_FILE` (server), `RUNTIME_ATTACH_CA_FILE` (client), `RUNTIME_ATTACH_WRITE` |
 | GitHub review app | `GITHUB_APP_WEBHOOK_SECRET` (the other `GITHUB_APP_*` and `SOURCERY_TOKEN` values are in `.env.example`) |
+| Chatwoot bridge (#504) | `CHATWOOT_API_TOKEN` (agent API access token for the mirror), `CHATWOOT_WEBHOOK_SECRET` (the Chatwoot webhook's signing secret; reply-back stays disabled without it). Base URL, account, inbox, the default Chatwoot agent ID, the local-assignee → Chatwoot-agent map, the media/labels/assignment/status sync toggles, the multi-inbox routes (tag/phone-prefix/chat-kind, first match wins), and the group/LID/snooze toggles are owner settings in the dashboard, not env. |
 
 Not read by the runtime despite being in `.env.example`: `DATA_DIR`, `GOOGLE_CLOUD_LOCATION` (the Gemini client takes its location only from a constructor option, default `global`).
 

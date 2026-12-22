@@ -7,9 +7,15 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { SendIntentService } from '../domain/send-intent-service';
 import { createWhatsAppVerificationService } from '../domain/whatsapp-verification';
+import { LiveShareService } from '../domain/live-share-service';
 import { validateInteractivePayload } from '../domain/interactive-message';
 import { validatePollPayload } from '../domain/poll-message';
 import { mapPollClosed } from '../domain/event-catalog';
+import {
+  renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLiveShareStart,
+  validateLiveShareUpdate, validateLocationPayload,
+} from '../domain/location-contact-message';
+import { parseShareSelection, resolveSharePayload, shareSourceMetadata } from '../domain/shareable-sources';
 import { UserMemoryManager } from '../domain/user-memory';
 import { buildTemporalEnvelope, clockTruth } from '../ai/temporal-guard';
 import { isRecord, isStringRecord } from './records';
@@ -47,6 +53,8 @@ import {
   type SenderLookup
 } from './message-rendering';
 import type { ChatMessage } from '../domain/types';
+import { ChatwootBridge } from '../integrations/chatwoot/chatwoot-bridge';
+import { chatwootEnvConfig } from '../integrations/chatwoot/chatwoot-types';
 import { prepareMediaForSend, resolveMediaRoots } from '../media/media-store';
 import { sharedAudioPrep } from '../media/audio-prep';
 import { selectVoiceProfile } from '../ai/voice-synthesizer';
@@ -106,9 +114,9 @@ const READ_ONLY_TOOLS = new Set([
   'whatsapp_get_chat_folds', 'whatsapp_decompress_fold', 'whatsapp_get_status',
   'whatsapp_get_context_status', 'whatsapp_get_current_time', 'whatsapp_check_temporal_freshness',
   'whatsapp_get_crm_overview', 'whatsapp_get_conversation_metrics', 'whatsapp_get_conversation_lifecycle',
-  'whatsapp_list_quick_replies', 'whatsapp_list_tags', 'whatsapp_list_automations',
-  'whatsapp_audit_key_transparency', 'whatsapp_check_reply_window', 'whatsapp_get_usage_summary', 'whatsapp_query_sql_readonly',
-  'whatsapp_get_poll_results'
+  'whatsapp_list_quick_replies', 'whatsapp_list_tags', 'whatsapp_list_automations', 'whatsapp_audit_key_transparency',
+  'whatsapp_check_reply_window', 'whatsapp_get_usage_summary', 'whatsapp_query_sql_readonly', 'whatsapp_get_poll_results',
+  'whatsapp_list_shareable_sources'
 ]);
 
 export type WhatsAppMcpServerDeps = Omit<McpToolContext, 'getDelivery' | 'whatsappClient'> & {
@@ -142,6 +150,21 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   const trifecta = deps.trifectaState ?? createTrifectaState();
   const permitsTool = (name: string) => (!deps.readOnly || isReadOnlyTool(name)) &&
     (!deps.allowedTools || deps.allowedTools.has(name));
+  // #504: catalog emissions from this process (MCP sends, CRM tools) must
+  // reach the Chatwoot mirror outbox too; the main runtime owns draining.
+  if (!deps.memoryStore.getCrmStore().onCatalogEventDurable) {
+    const env = chatwootEnvConfig();
+    const bridge = new ChatwootBridge({
+      store: deps.memoryStore.getChatwootStore(),
+      apiToken: env.apiToken,
+      webhookSecret: env.webhookSecret,
+      contactName: (chatId) => deps.memoryStore.getDossier(chatId)?.name,
+      getDelivery: () => undefined,
+      setChatMode: () => undefined,
+      expireHeldDrafts: () => [],
+    });
+    deps.memoryStore.getCrmStore().onCatalogEventDurable = (envelope) => bridge.enqueueCatalogEvent(envelope);
+  }
   let delivery = deps.sendIntents;
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,
@@ -165,6 +188,13 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
     }),
     sendText: (chatId, text, options) => deps.whatsappClient.sendMessage(chatId, text, options),
     sendReaction: (chatId, messageId, emoji) => deps.whatsappClient.sendReaction(chatId, messageId, emoji),
+    // #498: standalone MCP delivery sends location/contact through the
+    // Baileys socket when the transport exposes them; the ledger still owns
+    // rate limits, dedupe and receipts.
+    sendLocation: deps.whatsappClient.sendLocation?.bind(deps.whatsappClient),
+    sendContact: deps.whatsappClient.sendContact?.bind(deps.whatsappClient),
+    // #504: owner live shares ride the same ledger; Baileys-only.
+    sendLiveLocation: deps.whatsappClient.sendLiveLocation?.bind(deps.whatsappClient),
     // #584: media sends ride the same ledger in the standalone MCP runtime.
     prepareMedia: (media) => prepareMediaForSend(media, resolveMediaRoots(deps.dataDir)),
     prepareVoice: deps.voiceSynthesizer
@@ -220,6 +250,12 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
             ?? Promise.reject(new Error('Poll transport unavailable'))
         }
       : undefined
+  });
+  // #504: owner live-share sessions over the same delivery + store.
+  let liveShares: LiveShareService | undefined;
+  const getLiveShares = () => liveShares ??= new LiveShareService({
+    store: deps.memoryStore,
+    delivery: getDelivery(),
   });
   // #246: tools get the connection only; every send goes through getDelivery and the ledger.
   const connection = deps.whatsappClient;
@@ -735,6 +771,137 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               }
             },
             required: ['chatId', 'pollMessageId']
+          }
+        },
+        {
+          name: 'whatsapp_send_location',
+          description: 'Send a native WhatsApp location pin (latitude -90..90, longitude -180..180, optional name/address) through the send ledger. Works on Baileys and Meta Cloud (Meta requires the 24-hour service window).',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              latitude: { type: 'number', description: 'Latitude between -90 and 90' },
+              longitude: { type: 'number', description: 'Longitude between -180 and 180' },
+              name: { type: 'string', description: 'Optional place name (max 100 chars)' },
+              address: { type: 'string', description: 'Optional street address (max 300 chars)' },
+              replyToMessageId: { type: 'string', description: 'Optional ID of the message to quote/reply to' },
+              mutationId: { type: 'string', description: 'Stable mutation ID for safe retries of this send action' }
+            },
+            required: ['chatId', 'latitude', 'longitude']
+          }
+        },
+        {
+          name: 'whatsapp_send_contact',
+          description: 'Send a native WhatsApp contact card through the send ledger. Only the fields given are exposed on the card; phone numbers are normalized to canonical international form. Works on Baileys and Meta Cloud (Meta requires the 24-hour service window).',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              displayName: { type: 'string', description: 'Formatted name shown on the card (max 100 chars)' },
+              firstName: { type: 'string' },
+              lastName: { type: 'string' },
+              organization: { type: 'string' },
+              title: { type: 'string' },
+              phones: {
+                type: 'array',
+                description: '1-5 phone numbers; each {phone, type?} with type CELL, WORK, HOME, MAIN or OTHER',
+                items: {
+                  type: 'object',
+                  properties: {
+                    phone: { type: 'string' },
+                    type: { type: 'string', enum: ['CELL', 'WORK', 'HOME', 'MAIN', 'OTHER'] }
+                  },
+                  required: ['phone']
+                }
+              },
+              emails: { type: 'array', items: { type: 'string' }, description: 'Up to 3 email addresses' },
+              url: { type: 'string', description: 'Optional https URL without credentials' },
+              replyToMessageId: { type: 'string', description: 'Optional ID of the message to quote/reply to' },
+              mutationId: { type: 'string', description: 'Stable mutation ID for safe retries of this send action' }
+            },
+            required: ['chatId', 'displayName', 'phones']
+          }
+        },
+        {
+          name: 'whatsapp_live_location_start',
+          description: 'Start an owner live-location share to a chat (Baileys only; Meta has no live surface). Sequenced updates follow via whatsapp_live_location_update; the share settles on stop, window expiry, or client inactivity. One active share per chat — a new start supersedes the old one.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              latitude: { type: 'number', description: 'Latitude between -90 and 90' },
+              longitude: { type: 'number', description: 'Longitude between -180 and 180' },
+              durationSeconds: { type: 'number', description: 'Sharing window in seconds (60-28800; WhatsApp offers 900, 3600, 28800)' },
+              caption: { type: 'string', description: 'Optional caption (max 300 chars)' },
+              accuracyInMeters: { type: 'number', description: 'Optional GPS accuracy in metres' },
+              speedInMps: { type: 'number', description: 'Optional speed in m/s' },
+              clientSequence: { type: 'number', description: 'Optional monotonic client sequence for ordering' },
+              mutationId: { type: 'string', description: 'Stable mutation ID for safe retries of this start' }
+            },
+            required: ['chatId', 'latitude', 'longitude', 'durationSeconds']
+          }
+        },
+        {
+          name: 'whatsapp_live_location_update',
+          description: 'Send one position tick for the active owner live share in a chat. Ticks inside the wire bound (moved <25 m or <60 s since the last send, 5-minute heartbeat) coalesce without a send; out-of-order clientSequence values drop as stale.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              latitude: { type: 'number', description: 'Latitude between -90 and 90' },
+              longitude: { type: 'number', description: 'Longitude between -180 and 180' },
+              clientSequence: { type: 'number', description: 'Monotonic client sequence; must exceed the last accepted one' },
+              accuracyInMeters: { type: 'number', description: 'Optional GPS accuracy in metres' },
+              speedInMps: { type: 'number', description: 'Optional speed in m/s' }
+            },
+            required: ['chatId', 'latitude', 'longitude', 'clientSequence']
+          }
+        },
+        {
+          name: 'whatsapp_live_location_stop',
+          description: 'Stop the active owner live-location share in a chat: sends the final update and settles the share. Idempotent when no share is active.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' }
+            },
+            required: ['chatId']
+          }
+        },
+        {
+          name: 'whatsapp_list_shareable_sources',
+          description: 'List the owner-configured business locations and contact cards that may be shared with customers (ids and labels only; coordinates and phone numbers are never returned).',
+          inputSchema: {
+            type: 'object',
+            properties: {}
+          }
+        },
+        {
+          name: 'whatsapp_send_shareable_location',
+          description: 'Send an owner-configured business location by source id (from whatsapp_list_shareable_sources) through the send ledger. Coordinates come from settings, never from the caller.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              sourceId: { type: 'string', description: 'Configured location source id' },
+              replyToMessageId: { type: 'string', description: 'Optional ID of the message to quote/reply to' },
+              mutationId: { type: 'string', description: 'Stable mutation ID for safe retries of this send action' }
+            },
+            required: ['chatId', 'sourceId']
+          }
+        },
+        {
+          name: 'whatsapp_send_shareable_contact',
+          description: 'Send an owner-configured contact card by source id (from whatsapp_list_shareable_sources) through the send ledger. Card fields come from settings, never from the caller.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              sourceId: { type: 'string', description: 'Configured contact card source id' },
+              replyToMessageId: { type: 'string', description: 'Optional ID of the message to quote/reply to' },
+              mutationId: { type: 'string', description: 'Stable mutation ID for safe retries of this send action' }
+            },
+            required: ['chatId', 'sourceId']
           }
         },
         {
@@ -1482,6 +1649,241 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
           content: [{
             type: 'text',
             text: JSON.stringify({ poll: results, alreadyClosed: !closed }, null, 2)
+          }]
+        };
+      }
+
+      case 'whatsapp_send_location': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const validated = validateLocationPayload({
+          latitude: args?.latitude, longitude: args?.longitude, name: args?.name, address: args?.address,
+        });
+        if (!validated.ok) {
+          throw new Error(`Invalid location payload: ${validated.errors.map((e) => `${e.field}: ${e.message}`).join('; ')}`);
+        }
+        const replyToMessageId = optionalString(args?.replyToMessageId, 'replyToMessageId') || undefined;
+        const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const result = await getDelivery().sendLocation({
+          sourceKind: 'mcp',
+          sourceId: mutationId,
+          sourceRevision: 1,
+          actionKind: 'location',
+          chatId,
+          text: renderLocationSummary(validated.value),
+          location: validated.value,
+          replyToMessageId,
+          policyRevision: 1
+        });
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              intentId: result.intent.id,
+              state: result.intent.state,
+              messageId: result.intent.nativeMessageId ?? null,
+              needsReconciliation: result.intent.state === 'uncertain'
+            })
+          }]
+        };
+      }
+
+      case 'whatsapp_send_contact': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const validated = validateContactCardPayload({
+          displayName: args?.displayName, firstName: args?.firstName, lastName: args?.lastName,
+          organization: args?.organization, title: args?.title, phones: args?.phones,
+          emails: args?.emails, url: args?.url, address: args?.address,
+        });
+        if (!validated.ok) {
+          throw new Error(`Invalid contact card payload: ${validated.errors.map((e) => `${e.field}: ${e.message}`).join('; ')}`);
+        }
+        const replyToMessageId = optionalString(args?.replyToMessageId, 'replyToMessageId') || undefined;
+        const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const result = await getDelivery().sendContact({
+          sourceKind: 'mcp',
+          sourceId: mutationId,
+          sourceRevision: 1,
+          actionKind: 'contact',
+          chatId,
+          text: renderContactSummary(validated.value),
+          contact: validated.value,
+          replyToMessageId,
+          policyRevision: 1
+        });
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              intentId: result.intent.id,
+              state: result.intent.state,
+              messageId: result.intent.nativeMessageId ?? null,
+              needsReconciliation: result.intent.state === 'uncertain'
+            })
+          }]
+        };
+      }
+
+      case 'whatsapp_live_location_start': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const validated = validateLiveShareStart({
+          latitude: args?.latitude, longitude: args?.longitude, caption: args?.caption,
+          accuracyInMeters: args?.accuracyInMeters, speedInMps: args?.speedInMps,
+          durationSeconds: args?.durationSeconds, clientSequence: args?.clientSequence,
+        });
+        if (!validated.ok) {
+          throw new Error(`Invalid live-location start: ${validated.errors.map((e) => `${e.field}: ${e.message}`).join('; ')}`);
+        }
+        const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const started = await getLiveShares().start(chatId, validated.value, { sourceKind: 'mcp', sourceId: mutationId });
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              sessionId: started.session.id, state: started.session.state,
+              anchorMessageId: started.session.anchorMessageId ?? null,
+              expiresAt: started.session.expiresAt,
+              ...(started.superseded ? { supersededSessionId: started.superseded.id } : {}),
+            })
+          }]
+        };
+      }
+
+      case 'whatsapp_live_location_update': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const validated = validateLiveShareUpdate({
+          latitude: args?.latitude, longitude: args?.longitude,
+          accuracyInMeters: args?.accuracyInMeters, speedInMps: args?.speedInMps,
+          clientSequence: args?.clientSequence,
+        });
+        if (!validated.ok) {
+          throw new Error(`Invalid live-location update: ${validated.errors.map((e) => `${e.field}: ${e.message}`).join('; ')}`);
+        }
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const result = await getLiveShares().update(chatId, validated.value);
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              outcome: result.outcome,
+              sessionId: result.session?.id ?? null,
+              state: result.session?.state ?? null,
+              lastSequence: result.session?.lastSequence ?? null,
+            })
+          }]
+        };
+      }
+
+      case 'whatsapp_live_location_stop': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const result = await getLiveShares().stop(chatId);
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              outcome: result.outcome,
+              sessionId: result.session?.id ?? null,
+              state: result.session?.state ?? null,
+              endReason: result.session?.endReason ?? null,
+            })
+          }]
+        };
+      }
+
+      case 'whatsapp_list_shareable_sources': {
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({ sources: shareSourceMetadata(deps.moderatorAgent.getPersona()) })
+          }]
+        };
+      }
+
+      case 'whatsapp_send_shareable_location': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const selection = parseShareSelection({ kind: 'location', sourceId: args?.sourceId });
+        if (!selection || Object.keys(args ?? {}).some((key) => !['chatId', 'sourceId', 'replyToMessageId', 'mutationId'].includes(key))) {
+          throw new Error('Only a configured source id is accepted; coordinates come from settings');
+        }
+        const payload = resolveSharePayload(deps.moderatorAgent.getPersona(), selection);
+        if (!payload || !('location' in payload)) throw new Error(`Share source ${selection.sourceId} is not configured`);
+        const replyToMessageId = optionalString(args?.replyToMessageId, 'replyToMessageId') || undefined;
+        const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const result = await getDelivery().sendLocation({
+          sourceKind: 'mcp',
+          sourceId: `${chatId}:mcp:share:${selection.sourceId}:${mutationId}`,
+          sourceRevision: 1,
+          actionKind: 'location',
+          chatId,
+          text: renderLocationSummary(payload.location),
+          location: payload.location,
+          replyToMessageId,
+          policyRevision: 1
+        });
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              intentId: result.intent.id,
+              state: result.intent.state,
+              sourceId: selection.sourceId,
+              messageId: result.intent.nativeMessageId ?? null,
+              needsReconciliation: result.intent.state === 'uncertain'
+            })
+          }]
+        };
+      }
+
+      case 'whatsapp_send_shareable_contact': {
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const selection = parseShareSelection({ kind: 'contact', sourceId: args?.sourceId });
+        if (!selection || Object.keys(args ?? {}).some((key) => !['chatId', 'sourceId', 'replyToMessageId', 'mutationId'].includes(key))) {
+          throw new Error('Only a configured source id is accepted; card fields come from settings');
+        }
+        const payload = resolveSharePayload(deps.moderatorAgent.getPersona(), selection);
+        if (!payload || !('contact' in payload)) throw new Error(`Share source ${selection.sourceId} is not configured`);
+        const replyToMessageId = optionalString(args?.replyToMessageId, 'replyToMessageId') || undefined;
+        const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
+        const result = await getDelivery().sendContact({
+          sourceKind: 'mcp',
+          sourceId: `${chatId}:mcp:share:${selection.sourceId}:${mutationId}`,
+          sourceRevision: 1,
+          actionKind: 'contact',
+          chatId,
+          text: renderContactSummary(payload.contact),
+          contact: payload.contact,
+          replyToMessageId,
+          policyRevision: 1
+        });
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              intentId: result.intent.id,
+              state: result.intent.state,
+              sourceId: selection.sourceId,
+              messageId: result.intent.nativeMessageId ?? null,
+              needsReconciliation: result.intent.state === 'uncertain'
+            })
           }]
         };
       }

@@ -32,7 +32,7 @@ import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import { isRecord } from './records';
 
 export type McpToolTransport = Pick<WhatsAppSocketClient, 'getState' | 'sendMessage' | 'sendReaction'>
-  & Partial<Pick<WhatsAppSocketClient, 'canonicalizeJid' | 'start' | 'disconnect' | 'sendSticker' | 'sendVoiceNote' | 'sendRichMedia' | 'verifyOnWhatsApp' | 'sendPoll' | 'getGroupMetadata' | 'getGroupInviteCode' | 'revokeGroupInvite' | 'selfJids' | 'createGroup' | 'updateGroupParticipants' | 'updateGroupSubject' | 'updateGroupDescription' | 'updateGroupPicture' | 'setGroupAnnouncement' | 'setGroupLocked' | 'setGroupMemberAddMode' | 'setGroupJoinApprovalMode' | 'setGroupEphemeral' | 'leaveGroup' | 'listGroupJoinRequests' | 'updateGroupJoinRequests'>>;
+  & Partial<Pick<WhatsAppSocketClient, 'canonicalizeJid' | 'start' | 'disconnect' | 'sendSticker' | 'sendVoiceNote' | 'sendRichMedia' | 'verifyOnWhatsApp' | 'sendPoll' | 'getGroupMetadata' | 'getGroupInviteCode' | 'revokeGroupInvite' | 'selfJids' | 'createGroup' | 'updateGroupParticipants' | 'updateGroupSubject' | 'updateGroupDescription' | 'updateGroupPicture' | 'setGroupAnnouncement' | 'setGroupLocked' | 'setGroupMemberAddMode' | 'setGroupJoinApprovalMode' | 'setGroupEphemeral' | 'leaveGroup' | 'listGroupJoinRequests' | 'updateGroupJoinRequests' | 'sendLocation' | 'sendContact' | 'sendLiveLocation'>>;
 
 /** #246: what tools see of the transport. Sends go through ctx.getDelivery() and the send ledger. */
 export type McpToolConnection = Pick<WhatsAppSocketClient, 'getState'>

@@ -174,6 +174,21 @@ export async function fetchGuardedStatusVideo(mediaUrl: string): Promise<{ bytes
   return { bytes, mimetype: sniffed };
 }
 
+/**
+ * #504: bounded, canonical base64 carrying a PNG/JPEG/WebP image (magic-byte
+ * sniffed, never GIF). The bytes-in-intent path for image sends whose bytes
+ * were already fetched under guard (e.g. a Chatwoot attachment download), so
+ * the send pipeline never re-fetches an untrusted URL at dispatch time.
+ */
+export function decodeImageBase64(value: unknown): Buffer | null {
+  if (typeof value !== 'string' || !value || value.length > 4 * Math.ceil(MAX_IMAGE_BYTES / 3)) return null;
+  const bytes = Buffer.from(value, 'base64');
+  if (bytes.length < 8 || bytes.length > MAX_IMAGE_BYTES || bytes.toString('base64') !== value) return null;
+  const sniffed = sniffImageMime(bytes);
+  if (!sniffed || sniffed === 'gif') return null;
+  return bytes;
+}
+
 /** Bounded, canonical base64 containing a complete RIFF WebP container. */
 export function decodeStickerBase64(value: unknown): Buffer | null {
   if (typeof value !== 'string' || !value || value.length > 4 * Math.ceil(101888 / 3)) return null;

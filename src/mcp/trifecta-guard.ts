@@ -166,6 +166,7 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_list_funnel_methods': { tier: 'read' },
   'whatsapp_list_meta_templates': { tier: 'read' },
   'whatsapp_list_quick_replies': { tier: 'read' },
+  'whatsapp_list_shareable_sources': { tier: 'read' },
   'whatsapp_list_sales_catalog': { tier: 'read' },
   'whatsapp_list_sales_orders': { tier: 'read' },
   'whatsapp_list_tags': { tier: 'read' },
@@ -211,12 +212,19 @@ export const TOOL_TIERS: Record<string, McpToolTierEntry> = {
   'whatsapp_fetch_older_history': { tier: 'mutate', gateWhenTainted: true },
   'whatsapp_search_enterprise_memory': { tier: 'read' },
   'whatsapp_search_learning_harness': { tier: 'read' },
+  'whatsapp_send_contact': { tier: 'exfil' },
   'whatsapp_send_file': { tier: 'exfil' },
   'whatsapp_send_interactive': { tier: 'exfil' },
+  'whatsapp_send_location': { tier: 'exfil' },
+  'whatsapp_live_location_start': { tier: 'exfil' },
+  'whatsapp_live_location_stop': { tier: 'exfil' },
+  'whatsapp_live_location_update': { tier: 'exfil' },
+  'whatsapp_send_shareable_contact': { tier: 'exfil' },
+  'whatsapp_send_shareable_location': { tier: 'exfil' },
   'whatsapp_send_message': { tier: 'exfil' },
   'whatsapp_send_poll': { tier: 'exfil' },
-  'whatsapp_send_voice_note': { tier: 'exfil' },
   'whatsapp_send_reaction': { tier: 'mutate' },
+  'whatsapp_send_voice_note': { tier: 'exfil' },
   'whatsapp_set_chat_mode': { tier: 'mutate' },
   'whatsapp_set_chat_style': { tier: 'mutate' },
   'whatsapp_set_conversation_status': { tier: 'mutate' },
@@ -334,7 +342,14 @@ const SEND_TOOLS = new Set([
   'whatsapp_send_poll',
   'whatsapp_send_file',
   'whatsapp_send_voice_note',
-  'whatsapp_group_invite_send'
+  'whatsapp_group_invite_send',
+  'whatsapp_send_location',
+  'whatsapp_send_contact',
+  'whatsapp_send_shareable_location',
+  'whatsapp_send_shareable_contact',
+  'whatsapp_live_location_start',
+  'whatsapp_live_location_update',
+  'whatsapp_live_location_stop'
 ]);
 
 function sendPayloadText(args: Record<string, unknown>): string {
@@ -361,6 +376,21 @@ function sendPayloadText(args: Record<string, unknown>): string {
   if (typeof args.question === 'string') parts.push(args.question);
   if (Array.isArray(args.options)) {
     for (const option of args.options) if (typeof option === 'string') parts.push(option);
+  }
+  if (typeof args.caption === 'string') parts.push(args.caption);
+  if (typeof args.mediaRef === 'string') parts.push(args.mediaRef);
+  if (typeof args.sourceId === 'string') parts.push(args.sourceId);
+  if (typeof args.name === 'string') parts.push(args.name);
+  if (typeof args.address === 'string') parts.push(args.address);
+  if (typeof args.displayName === 'string') parts.push(args.displayName);
+  if (typeof args.org === 'string') parts.push(args.org);
+  if (Array.isArray(args.phones)) {
+    for (const entry of args.phones) {
+      if (isRecord(entry) && typeof entry.phone === 'string') parts.push(entry.phone);
+    }
+  }
+  if (Array.isArray(args.emails)) {
+    for (const entry of args.emails) if (typeof entry === 'string') parts.push(entry);
   }
   return parts.join('\n');
 }

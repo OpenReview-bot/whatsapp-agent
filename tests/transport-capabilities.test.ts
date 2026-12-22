@@ -94,12 +94,12 @@ describe('WA-024 transport capability contract', () => {
   test('valid non-text meta messages surface an explicit unsupported_content event', async () => {
     const events: MetaCloudWebhookEvent[] = [];
     const transport = webhookClient((event) => { events.push(event); });
-    // #579: stickers are supported media now; a contacts card stays unsupported.
+    // #579: stickers are supported media now; contact cards parse as shareables
+    // (#622), so an order message is the shape that stays unsupported.
     const payload = envelope({
       messages: [{
-        id: 'wamid.HBgSCONTACT1', from: recipient, type: 'contacts',
-        contacts: [{ name: { formatted_name: 'Test Contact' }, phones: [{ phone: '+201112223333' }] }],
-        timestamp: '1785000000'
+        id: 'wamid.HBgSORDER1', from: recipient, type: 'order',
+        order: { catalog_id: '1234567890', product_items: [] }, timestamp: '1785000000'
       }, {
         id: 'wamid.HBgSSTICKER1', from: recipient, type: 'sticker',
         sticker: { id: '1234567890', mime_type: 'image/webp' }, timestamp: '1785000000'
@@ -108,12 +108,49 @@ describe('WA-024 transport capability contract', () => {
     expect((await transport.handleWebhookPost(signedWebhook(payload))).status).toBe(200);
     expect(events).toHaveLength(2);
     expect(events[0]).toEqual({
-      kind: 'unsupported_content', chatId, nativeMessageId: 'wamid.HBgSCONTACT1', messageType: 'contacts'
+      kind: 'unsupported_content', chatId, nativeMessageId: 'wamid.HBgSORDER1', messageType: 'order'
     });
     expect(events[1]).toMatchObject({
       kind: 'inbound_media', chatId, nativeMessageId: 'wamid.HBgSSTICKER1',
       media: { kind: 'sticker', mediaId: '1234567890' }
     });
+  });
+
+  test('#622: meta location pins surface as typed inbound_shareable events', async () => {
+    const events: MetaCloudWebhookEvent[] = [];
+    const transport = webhookClient((event) => { events.push(event); });
+    const payload = envelope({
+      messages: [{
+        id: 'wamid.HBgSLOCATION1', from: recipient, type: 'location',
+        location: { latitude: 30.0444, longitude: 31.2357 }, timestamp: '1785000000'
+      }]
+    });
+    expect((await transport.handleWebhookPost(signedWebhook(payload))).status).toBe(200);
+    expect(events).toEqual([{
+      kind: 'inbound_shareable', chatId, nativeMessageId: 'wamid.HBgSLOCATION1', timestampMs: 1785000000000,
+      location: { latitude: 30.0444, longitude: 31.2357 }
+    }]);
+  });
+
+  test('#504 final: meta stickers are inbound media and reactions are reaction events', async () => {
+    const events: MetaCloudWebhookEvent[] = [];
+    const transport = webhookClient((event) => { events.push(event); });
+    const payload = envelope({
+      messages: [
+        {
+          id: 'wamid.HBgSSTICKER1', from: recipient, type: 'sticker',
+          sticker: { id: '1234567890', mime_type: 'image/webp' }, timestamp: '1785000000'
+        },
+        {
+          id: 'wamid.HBgSREACT1', from: recipient, type: 'reaction',
+          reaction: { message_id: 'wamid.HBgSTARGET1', emoji: '❤️' }, timestamp: '1785000001'
+        },
+      ]
+    });
+    expect((await transport.handleWebhookPost(signedWebhook(payload))).status).toBe(200);
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({ kind: 'inbound_media', media: { kind: 'sticker', mediaId: '1234567890' } });
+    expect(events[1]).toMatchObject({ kind: 'inbound_reaction', targetMessageId: 'wamid.HBgSTARGET1', emoji: '❤️' });
   });
 
   test('structurally invalid meta messages are still dropped without an unsupported event', async () => {

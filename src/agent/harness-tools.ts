@@ -3,6 +3,13 @@ import { analyzeUnitEconomics, type UnitEconomicsInput } from '../founder/unit-e
 import { simulateBuyerPanel, type SimulatePanelOptions } from '../founder/buyer-panel';
 import type { FableFunnelEngine } from '../funnel';
 import type { FunnelDispatchRequest } from '../funnel/types';
+import {
+  validateContactCardPayload, validateLocationPayload,
+  type ContactCardPayload, type LocationPayload,
+} from '../domain/location-contact-message';
+import {
+  parseShareSelection, type ShareSelection, type ShareSourceMetadata,
+} from '../domain/shareable-sources';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -80,6 +87,9 @@ export function registerOperationalHarnessTools(
   deps: {
     funnelEngine?: Pick<FableFunnelEngine, 'dispatch'>;
     sendSticker?: (chatId: string, bytes: Buffer) => Promise<unknown>;
+    /** #498: ledger-backed location/contact sends (never a raw transport call). */
+    sendLocation?: (chatId: string, payload: LocationPayload) => Promise<unknown>;
+    sendContact?: (chatId: string, payload: ContactCardPayload) => Promise<unknown>;
   }
 ): void {
   if (deps.funnelEngine) {
@@ -135,4 +145,143 @@ export function registerOperationalHarnessTools(
       },
     });
   }
+
+  if (deps.sendLocation) {
+    const deliverLocation = deps.sendLocation;
+    registry.register(brandId, {
+      name: 'whatsapp.send_location',
+      kind: 'write',
+      scope: 'whatsapp:write',
+      description: 'Send a native WhatsApp location pin (latitude -90..90, longitude -180..180, optional name/address) to a chat through the send ledger.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          chatId: { type: 'STRING' },
+          latitude: { type: 'NUMBER' },
+          longitude: { type: 'NUMBER' },
+          name: { type: 'STRING' },
+          address: { type: 'STRING' },
+        },
+        required: ['chatId', 'latitude', 'longitude'],
+      },
+      validate: (value): value is { chatId: string; latitude: number; longitude: number; name?: string; address?: string } =>
+        isRecord(value) &&
+        typeof value.chatId === 'string' &&
+        value.chatId.trim().length > 0 &&
+        validateLocationPayload({
+          latitude: value.latitude, longitude: value.longitude, name: value.name, address: value.address,
+        }).ok,
+      execute: async (input) => {
+        const validated = validateLocationPayload({
+          latitude: input.latitude, longitude: input.longitude, name: input.name, address: input.address,
+        });
+        if (!validated.ok) throw new Error('Invalid location payload');
+        await deliverLocation(input.chatId, validated.value);
+        return { sent: true, chatId: input.chatId };
+      },
+    });
+  }
+
+  if (deps.sendContact) {
+    const deliverContact = deps.sendContact;
+    registry.register(brandId, {
+      name: 'whatsapp.send_contact',
+      kind: 'write',
+      scope: 'whatsapp:write',
+      description: 'Send a native WhatsApp contact card (displayName plus 1-5 phone numbers; optional organization, emails, https url) through the send ledger. Only the fields given are exposed.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          chatId: { type: 'STRING' },
+          displayName: { type: 'STRING' },
+          organization: { type: 'STRING' },
+          phones: { type: 'ARRAY', items: { type: 'OBJECT' } },
+          emails: { type: 'ARRAY', items: { type: 'STRING' } },
+          url: { type: 'STRING' },
+        },
+        required: ['chatId', 'displayName', 'phones'],
+      },
+      validate: (value): value is { chatId: string } & Record<string, unknown> =>
+        isRecord(value) &&
+        typeof value.chatId === 'string' &&
+        value.chatId.trim().length > 0 &&
+        validateContactCardPayload({
+          displayName: value.displayName, firstName: value.firstName, lastName: value.lastName,
+          organization: value.organization, title: value.title, phones: value.phones,
+          emails: value.emails, url: value.url, address: value.address,
+        }).ok,
+      execute: async (input) => {
+        const validated = validateContactCardPayload({
+          displayName: input.displayName, firstName: input.firstName, lastName: input.lastName,
+          organization: input.organization, title: input.title, phones: input.phones,
+          emails: input.emails, url: input.url, address: input.address,
+        });
+        if (!validated.ok) throw new Error('Invalid contact card payload');
+        await deliverContact(input.chatId, validated.value);
+        return { sent: true, chatId: input.chatId };
+      },
+    });
+  }
+}
+
+/**
+ * #622: moderator-facing share tools. Selection is by configured source id
+ * only — the schemas accept no coordinates or card fields, so an agent can
+ * never invent a payload. Sends ride the send ledger like every other send.
+ */
+export function registerShareableSourceTools(
+  registry: ToolRegistry,
+  brandId: string,
+  deps: {
+    listSources: () => ShareSourceMetadata[];
+    sendShare: (chatId: string, selection: ShareSelection) => Promise<unknown>;
+  }
+): void {
+  registry.register(brandId, {
+    name: 'shareable.list_sources',
+    kind: 'read',
+    // Business locations/cards the owner designated for customers; labels only.
+    customerLane: 'public_catalog',
+    scope: 'whatsapp:read',
+    description: 'List the owner-configured locations and contact cards that may be shared with customers (ids and labels only, never coordinates or phone numbers).',
+    parameters: { type: 'OBJECT', properties: {} },
+    validate: (value): value is Record<string, never> =>
+      isRecord(value) && Object.keys(value).length === 0,
+    execute: async () => ({ sources: deps.listSources() }),
+  });
+
+  const shareTool = (kind: 'location' | 'contact') => {
+    registry.register(brandId, {
+      name: kind === 'location' ? 'whatsapp.send_shareable_location' : 'whatsapp.send_shareable_contact',
+      kind: 'write',
+      // A customer-lane write: held for owner preview like every other write (#447).
+      customerLane: 'approval',
+      scope: 'whatsapp:write',
+      description: kind === 'location'
+        ? 'Send an owner-configured business location to a chat by source id (from shareable.list_sources). Coordinates come from settings, never from the caller.'
+        : 'Send an owner-configured contact card to a chat by source id (from shareable.list_sources). Card fields come from settings, never from the caller.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          chatId: { type: 'STRING' },
+          sourceId: { type: 'STRING' },
+        },
+        required: ['chatId', 'sourceId'],
+      },
+      validate: (value): value is { chatId: string; sourceId: string } =>
+        isRecord(value) &&
+        Object.keys(value).every((key) => key === 'chatId' || key === 'sourceId') &&
+        typeof value.chatId === 'string' &&
+        value.chatId.trim().length > 0 &&
+        parseShareSelection({ kind, sourceId: value.sourceId }) !== undefined,
+      execute: async (input) => {
+        const selection = parseShareSelection({ kind, sourceId: input.sourceId });
+        if (!selection) throw new Error('Invalid share source id');
+        await deps.sendShare(input.chatId, selection);
+        return { sent: true, chatId: input.chatId, sourceId: selection.sourceId };
+      },
+    });
+  };
+  shareTool('location');
+  shareTool('contact');
 }

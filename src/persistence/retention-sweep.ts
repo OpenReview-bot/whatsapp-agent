@@ -288,7 +288,7 @@ const sendIntentsSweep: TableSweepDef = {
         skippedRows++;
         continue;
       }
-      const reclaimed = payload.text !== '' || payload.stickerBase64 !== undefined || payload.template !== undefined || payload.mediaUrl !== undefined || payload.media !== undefined || payload.interactive !== undefined || payload.status !== undefined || payload.poll !== undefined;
+      const reclaimed = payload.text !== '' || payload.stickerBase64 !== undefined || payload.template !== undefined || payload.mediaUrl !== undefined || payload.media !== undefined || payload.interactive !== undefined || payload.status !== undefined || payload.poll !== undefined || payload.imageBase64 !== undefined || payload.location !== undefined || payload.contact !== undefined || payload.live !== undefined;
       payload.text = '';
       delete payload.stickerBase64;
       delete payload.template;
@@ -296,6 +296,12 @@ const sendIntentsSweep: TableSweepDef = {
       delete payload.media;
       delete payload.interactive;
       delete payload.poll;
+      delete payload.imageBase64;
+      // #498: coordinates and contact-card details empty with the rest of the payload.
+      delete payload.location;
+      delete payload.contact;
+      // #504: live-share coordinates are the owner's own trail — same treatment.
+      delete payload.live;
       delete payload.transportAccountId;
       delete payload.status;
       payload.retentionEmptiedAt = now;

@@ -39,7 +39,9 @@ import type {
   SenderChatActivity,
   SenderNameEvidence
 , ClaimGateTrace, DecisionRuleTrace } from './types';
-import type { AssignConversationResult, SetConversationStatusResult } from './db';
+import type { AssignConversationResult, LiveShareSession, SetConversationStatusResult } from './db';
+
+export type { LiveShareSession } from './db';
 import { DATA_DIRECTORIES, DATA_FILES } from '../persistence/sqlite/data-files';
 import type { MessageContextResult, MessageSearchFilters, MessageSearchPage } from './message-search';
 
@@ -728,6 +730,10 @@ export class MemoryStore {
     return this.sqlite.getCrmStore();
   }
 
+  getChatwootStore() {
+    return this.sqlite.getChatwootStore();
+  }
+
   getIdempotencyReceipts() {
     return this.sqlite.getIdempotencyReceipts();
   }
@@ -827,6 +833,33 @@ export class MemoryStore {
 
   interruptHistoryBackfill(chatId: string, reason: string, now?: number) {
     return this.sqlite.interruptHistoryBackfill(chatId, reason, now);
+  }
+
+  /** #504: fold a live-location update into the sender's anchor pin. */
+  applyLiveLocationUpdate(msg: ChatMessage) {
+    return this.sqlite.applyLiveLocationUpdate(msg);
+  }
+
+  // --- Owner live-share sessions (#504 remainder) --------------------------
+
+  createLiveShareSession(session: LiveShareSession) {
+    return this.sqlite.createLiveShareSession(session);
+  }
+
+  updateLiveShareSession(session: LiveShareSession) {
+    return this.sqlite.updateLiveShareSession(session);
+  }
+
+  getLiveShareSession(id: string) {
+    return this.sqlite.getLiveShareSession(id);
+  }
+
+  getActiveLiveShareSession(chatId: string) {
+    return this.sqlite.getActiveLiveShareSession(chatId);
+  }
+
+  listActiveLiveShareSessions(limit?: number) {
+    return this.sqlite.listActiveLiveShareSessions(limit);
   }
 
   deleteChat(chatId: string): boolean {

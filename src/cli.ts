@@ -157,6 +157,27 @@ async function doctor(flags: string[]) {
         store.close();
       }
     },
+    // #504: Chatwoot bridge health from durable bridge state (no network).
+    chatwootHealth: () => {
+      const store = new MemoryStore({ dataDir });
+      try {
+        const chatwoot = store.getChatwootStore();
+        const settings = chatwoot.getSettings();
+        const health = chatwoot.health();
+        return {
+          enabled: settings.enabled,
+          configured: settings.baseUrl.length > 0 && settings.accountId >= 1 && settings.inboxId >= 1 && Boolean(process.env.CHATWOOT_API_TOKEN?.trim()),
+          pausedReason: health.pausedReason,
+          dead: health.dead,
+          pending: health.pending + health.failed,
+          unmappedAssignments: chatwoot.syncCounts().unmappedAssignments,
+          overdueSnoozes: health.overdueSnoozes,
+          lastSyncAt: health.lastSyncAt,
+        };
+      } finally {
+        store.close();
+      }
+    },
     // #451: evaluate the durable mute facts the watchdog and readiness use.
     transportHealth: () => {
       const store = new MemoryStore({ dataDir });

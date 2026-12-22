@@ -1,5 +1,7 @@
 import type { InteractivePayload, InteractiveSelection, NativeChoiceReceipt } from './interactive-message';
 import type { PollPayload, PollSnapshot } from './poll-message';
+import type { ContactCardPayload, LiveLocationPayload, LocationPayload } from './location-contact-message';
+import type { BusinessLocationSource, ShareSelection, ShareableContactCardSource } from './shareable-sources';
 import type { CustomerTurnState } from './customer-state';
 import type { ChatListSort } from './chat-list-query';
 import type { MediaAffordance, MediaDescriptorInput } from './media-descriptor';
@@ -88,13 +90,15 @@ export interface ChatMessage {
   isFromMe: boolean;
   /** #580: ingest provenance; absent on rows stored before it was tracked. */
   ingestProvenance?: MessageIngestProvenance;
-  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call' | 'poll';
+  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'sticker' | 'other' | 'call' | 'poll' | 'location' | 'contact' | 'live-location';
   mediaUrl?: string;
   mediaBuffer?: Buffer | Uint8Array;
-  /** #584: media metadata only — bytes never ride the message record. */
-  mediaKind?: 'voice' | 'audio' | 'image' | 'document';
-  mediaMimetype?: string;
+  /** #504: inbound media descriptor captured with the bytes (bridge staging). */
+  mediaMimeType?: string;
   mediaFileName?: string;
+  /** #584: media metadata only — bytes never ride the message record. */
+  mediaKind?: 'voice' | 'audio' | 'image' | 'document' | 'video' | 'sticker';
+  mediaMimetype?: string;
   mediaSizeBytes?: number;
   /** Voice-note duration in seconds (parsed outbound, declared inbound). */
   durationSeconds?: number;
@@ -129,6 +133,19 @@ export interface ChatMessage {
   nativeMessageId?: string;
   /** #418: outbound interactive prompt this message carried, when it offered choices. */
   interactive?: InteractivePayload;
+  /** #498: outbound location this message carried. */
+  location?: LocationPayload;
+  /** #498: outbound contact card this message carried. */
+  contact?: ContactCardPayload;
+  /** #622: every card an inbound contacts-array carried; `contact` is the first. */
+  sharedContacts?: ContactCardPayload[];
+  /**
+   * #504: cards the inbound parser dropped (invalid or past the cap).
+   * Transient ingest fact for the mirror's honesty note; not persisted.
+   */
+  droppedContactCards?: number;
+  /** #504: live-share state on the anchor message; updates fold into it. */
+  liveLocation?: LiveLocationPayload;
   /** #321: on an outbound reply, the rule trace of the turn that produced it. */
   ruleTrace?: DecisionRuleTrace;
   /** #320: on an outbound reply, the claim-gate verdict of the turn that produced it. */
@@ -322,8 +339,8 @@ export interface ConversationLifecycleEvent {
   fromStatus?: ConversationStatus;
   toStatus?: ConversationStatus;
   assignee?: string;
-  /** 'owner' for cockpit/API/MCP actions, 'inbound' for customer-driven changes, 'agent' for sends. */
-  actor: 'owner' | 'system' | 'inbound' | 'agent';
+  /** 'owner' for cockpit/API/MCP actions, 'inbound' for customer-driven changes, 'agent' for sends, 'helpdesk' for #504 Chatwoot-driven sync. */
+  actor: 'owner' | 'system' | 'inbound' | 'agent' | 'helpdesk';
   createdAt: number;
 }
 
@@ -433,6 +450,8 @@ export interface AgentDecision {
   poll?: PollPayload;
   /** #418: the matched tap this turn answers, when the customer tapped a choice. */
   interactiveSelection?: InteractiveSelection;
+  /** #622: owner-configured location/card this turn sends, selected by id only. */
+  shareSelection?: ShareSelection;
   /** #415: set when a deterministic automation already replied this turn and the moderator stood down. */
   automationStandDown?: AutomationStandDownTrace;
   /** #320: the commercial claims a reply states and which of them nothing in the turn backs up. */
@@ -789,6 +808,10 @@ export interface ModeratorPersona {
   whatsappVerificationPositiveTtlDays?: number;
   /** #493: days a negative verification verdict stays fresh (1-90); shorter, numbers register later. */
   whatsappVerificationNegativeTtlDays?: number;
+  /** #622: owner-configured business locations the moderator may send, by id only. */
+  businessLocations?: BusinessLocationSource[];
+  /** #622: owner-configured shareable contact cards the moderator may send, by id only. */
+  shareableContactCards?: ShareableContactCardSource[];
 }
 
 export type PresenceMode = 'always_online' | 'online_when_replying';
@@ -867,6 +890,8 @@ export interface AgentDraft {
   interactive?: InteractivePayload;
   /** #497: native poll held with the draft; approval sends it as a poll, not plain text. */
   poll?: PollPayload;
+  /** #622: configured location/card held with the draft; approval sends it by id. */
+  shareSelection?: ShareSelection;
   reasoning: string;
   confidence: number;
   status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';

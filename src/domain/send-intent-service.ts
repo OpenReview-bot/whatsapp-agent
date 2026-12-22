@@ -1,10 +1,16 @@
 import { interactiveChoices, renderInteractiveFallbackText, renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
 import { commercialClaimGate, type ClaimEvidence } from './commercial-claims';
 import { renderPollSummary, validatePollPayload, type PollPayload } from './poll-message';
-import { mapInteractivePromptSent, mapMediaMessageSent, mapPollCreated } from './event-catalog';
+import {
+  renderContactSummary, renderLiveLocationSummary, renderLocationSummary, validateContactCardPayload,
+  validateLiveLocationUpdate, validateLocationPayload,
+  type ContactCardPayload, type LiveLocationUpdate, type LocationPayload,
+} from './location-contact-message';
+import { mapContactSent, mapInteractivePromptSent, mapLiveLocationSent, mapLocationSent, mapMediaMessageSent, mapMessageSent, mapPollCreated, mapShareSent, type CatalogSource } from './event-catalog';
+import type { ShareSelection } from './shareable-sources';
 import type { MediaDescriptor, PreparedMediaSend } from '../media/media-store';
 import { oggOpusDurationSeconds } from '../media/ogg-opus';
-import { decodeStickerBase64 } from '../agent/media-bounds';
+import { decodeImageBase64, decodeStickerBase64, sniffImageMime } from '../agent/media-bounds';
 import { randomUUID } from 'node:crypto';
 import type { TeamDeliveryVerifier } from '../agent/team-coordinator/delivery';
 import type { MemoryStore } from './memory-store';
@@ -48,7 +54,7 @@ export interface SendResult {
 }
 
 export interface SentMediaMetadata {
-  mediaKind: 'voice' | 'audio' | 'image' | 'document';
+  mediaKind: 'voice' | 'audio' | 'image' | 'document' | 'video';
   mimetype: string;
   fileName?: string;
   sizeBytes: number;
@@ -95,6 +101,21 @@ export class PollUnavailableError extends Error {
   }
 }
 
+/**
+ * #504 final: the exact bytes an accepted media send carried, handed to a
+ * staging consumer (the Chatwoot mirror) at acceptance so outbound media
+ * can mirror as real attachments. Staging is advisory: a staging failure
+ * never un-accepts a delivered send.
+ */
+export interface StageSentMediaInput {
+  chatId: string;
+  waMessageId: string;
+  mediaKind: 'voice' | 'audio' | 'image' | 'document' | 'video' | 'sticker';
+  mimeType: string;
+  fileName: string;
+  bytes: Uint8Array;
+}
+
 type SendText = (
   chatId: string,
   text: string,
@@ -109,6 +130,24 @@ type SendText = (
 ) => Promise<{ messageId: string }>;
 
 type SendReaction = (chatId: string, targetMessageId: string, emoji: string) => Promise<{ messageId: string }>;
+
+type SendLocation = (
+  chatId: string,
+  payload: LocationPayload,
+  options?: { replyToMessageId?: string }
+) => Promise<{ messageId: string }>;
+
+type SendContact = (
+  chatId: string,
+  payload: ContactCardPayload,
+  options?: { replyToMessageId?: string }
+) => Promise<{ messageId: string }>;
+
+/** #504: one sequenced owner live-location update on the wire (Baileys only). */
+type SendLiveLocation = (
+  chatId: string,
+  update: LiveLocationUpdate
+) => Promise<{ messageId: string }>;
 
 type SendVoice = (
   chatId: string,
@@ -191,7 +230,10 @@ function normalizedOutboundText(intent: SendIntent): string | undefined {
   // #584: media sends fingerprint on the admitted content hash (+ caption),
   // so an automated loop re-sending the same file is suppressed like text.
   if (intent.media) return `media:${intent.media.sha256}:${intent.text.trim().toLowerCase()}`;
-  if (intent.actionKind !== 'text' && intent.actionKind !== 'voice') return undefined;
+  // Location/contact intents carry a deterministic summary as text, so the
+  // same duplicate window that guards repeated text guards repeated cards.
+  if (intent.actionKind !== 'text' && intent.actionKind !== 'voice' &&
+      intent.actionKind !== 'location' && intent.actionKind !== 'contact') return undefined;
   const text = intent.text.trim().toLowerCase();
   return text || undefined;
 }
@@ -233,10 +275,23 @@ export class SendIntentService {
     prepareMedia?: (media: MediaDescriptor, chatId: string) => Promise<PreparedMediaSend>;
     sendDocument?: SendMediaFile;
     sendAudioFile?: SendMediaFile;
+    /** #504 final: video file sends (document intents whose media sniffed as video). */
+    sendVideoFile?: SendMediaFile;
+    /** #504 final: stage accepted media bytes for mirror consumers (Chatwoot). */
+    stageSentMedia?: (input: StageSentMediaInput) => void;
+    /** #504 remainder: hand an accepted location payload to mirror consumers (Chatwoot). Coordinates never ride the catalog. */
+    stageSentLocation?: (input: { chatId: string; waMessageId: string; sourceId: string; location: LocationPayload }) => void;
+    /** #504: hand an accepted owner live update to mirror consumers (Chatwoot). Coordinates never ride the catalog. */
+    stageSentLiveLocation?: (input: { chatId: string; waMessageId: string; sourceId: string; live: LiveLocationUpdate; updatedAt: number }) => void;
     /** Catalog source for media emissions; defaults to the Baileys lane. */
     catalogSource?: 'baileys' | 'meta-cloud';
     sendSticker?: SendVoice;
     sendReaction?: SendReaction;
+    sendLocation?: SendLocation;
+    sendContact?: SendContact;
+    sendLiveLocation?: SendLiveLocation;
+    /** Transport family for catalog emissions; location/contact ride both. */
+    locationContactSource?: 'baileys' | 'meta-cloud';
     interactiveTransport?: {
       accountId: string;
       send: (to: string, payload: InteractivePayload) => Promise<{ messageId: string }>;
@@ -262,12 +317,14 @@ export class SendIntentService {
     };
     verifyTeamDelivery?: TeamDeliveryVerifier;
     recipientDirectory?: Pick<ContactIdentityDirectory, 'bindRecipient' | 'revalidateRecipient'>;
+    /** #622: reads a configured share payload from settings by selection id. */
+    resolveSharePayload?: (selection: ShareSelection) => { location: LocationPayload } | { contact: ContactCardPayload } | undefined;
     brandId?: string;
     maxAttempts?: number;
     retryBaseMs?: number;
     claimLeaseMs?: number;
     random?: () => number;
-    publish?: (event: 'new_message' | 'send_intent' | 'message_reaction', data: unknown) => void;
+    publish?: (event: 'new_message' | 'send_intent' | 'message_reaction' | 'message_updated', data: unknown) => void;
     outboundLimits?: OutboundLimits;
     /** #257: account-level outbound budget gate; absent keeps dispatch unchanged. */
     outboundGate?: OutboundGate;
@@ -305,7 +362,10 @@ export class SendIntentService {
   }
 
   async sendImage(input: SendIntentInput): Promise<SendResult> {
-    if (input.actionKind !== 'image' || input.sourceKind === 'team' || !this.options.prepareImage || !this.options.sendImage) {
+    // #504: bytes-carrying intents (imageBase64) skip the URL fetch entirely;
+    // URL intents still require the guarded prepareImage fetch.
+    const bytesCarried = input.imageBase64 !== undefined && decodeImageBase64(input.imageBase64) !== null;
+    if (input.actionKind !== 'image' || input.sourceKind === 'team' || !this.options.sendImage || (!bytesCarried && !this.options.prepareImage)) {
       throw new Error('Image delivery requires an image intent and a transport that sends images');
     }
     this.requireAutopilotMode(input);
@@ -340,6 +400,62 @@ export class SendIntentService {
     }
     this.requireAutopilotMode(input);
     const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient(input));
+    if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
+  get locationContactAvailable(): boolean {
+    return Boolean(this.options.sendLocation && this.options.sendContact);
+  }
+
+  async sendLocation(input: SendIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'location' || input.sourceKind === 'team' || !this.options.sendLocation) {
+      throw new Error('Location delivery requires a location intent and a transport that sends locations');
+    }
+    const validated = validateLocationPayload(input.location);
+    if (!validated.ok) throw new Error('Invalid location payload');
+    this.requireAutopilotMode(input);
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
+      ...input, location: validated.value, text: renderLocationSummary(validated.value),
+    }));
+    if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
+  async sendContact(input: SendIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'contact' || input.sourceKind === 'team' || !this.options.sendContact) {
+      throw new Error('Contact delivery requires a contact intent and a transport that sends contact cards');
+    }
+    const validated = validateContactCardPayload(input.contact);
+    if (!validated.ok) throw new Error('Invalid contact card payload');
+    this.requireAutopilotMode(input);
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
+      ...input, contact: validated.value, text: renderContactSummary(validated.value),
+    }));
+    if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
+  get liveLocationAvailable(): boolean {
+    return Boolean(this.options.sendLiveLocation);
+  }
+
+  /**
+   * #504: one owner live-location update through the ledger. The ledger
+   * itself refuses non-owner sources; dispatch still applies the
+   * outbound budget (per-chat rate cap) while sequence discipline —
+   * not text-duplicate suppression — dedupes replays, since every
+   * update in a share legitimately carries the same summary text.
+   */
+  async sendLiveLocation(input: SendIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'live-location' || !this.options.sendLiveLocation) {
+      throw new Error('Live-location delivery requires a live-location intent and a transport that sends live locations');
+    }
+    const validated = validateLiveLocationUpdate(input.live);
+    if (!validated.ok) throw new Error('Invalid live-location payload');
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
+      ...input, live: validated.value, text: renderLiveLocationSummary(validated.value),
+    }));
     if (created) this.observeCreated(intent);
     return this.dispatch(intent.id);
   }
@@ -514,9 +630,93 @@ export class SendIntentService {
     }
   }
 
-  private emitMediaSent(accepted: SendIntent, media: SentMediaMetadata): void {
+  /**
+   * #504: every accepted customer-facing dispatch is one `message.sent`
+   * catalog emission at the outbox choke point — UI, autopilot, draft,
+   * MCP, and bridge sends alike. Team sends stay internal (they are not
+   * customer traffic). #504 final: stickers, reactions, and templates
+   * emit too — a mirror that silently drops them misrepresents the
+   * conversation; each carries the fields a mirror needs (sticker media
+   * kind, reaction emoji + target, template name/language/parameters).
+   * Emission failure never un-accepts a send. Media sends route through
+   * emitMediaSent instead, which merges the #584 metadata-only media
+   * fields into this same single emission.
+   */
+  private emitMessageSent(accepted: SendIntent): void {
+    // Status posts (#499) go to status@broadcast, not a customer conversation.
+    if (accepted.sourceKind === 'team' || accepted.actionKind === 'status') return;
     try {
-      const emission = mapMediaMessageSent({
+      const source: CatalogSource = accepted.actionKind === 'interactive' && accepted.interactive
+        ? 'meta-cloud'
+        : accepted.actionKind === 'template' ? 'meta-cloud'
+        : accepted.interactiveFallback ? 'baileys' : 'crm';
+      const templateParams = accepted.template?.components
+        ?.flatMap((component) => component.parameters.map((parameter) => parameter.text))
+        .filter((text) => text.length > 0) ?? [];
+      const text = accepted.actionKind === 'template' && accepted.template
+        ? `📋 Template "${accepted.template.name}" (${accepted.template.languageCode})${templateParams.length > 0 ? `: ${templateParams.join(', ')}` : ''}`
+        : accepted.text;
+      const emission = mapMessageSent({
+        chatId: accepted.chatId,
+        text,
+        status: accepted.state,
+        messageId: accepted.nativeMessageId,
+        sourceKind: accepted.sourceKind,
+        sourceId: accepted.sourceId,
+        actionKind: accepted.actionKind,
+        ...(accepted.actionKind === 'image' && accepted.mediaUrl ? { mediaUrl: accepted.mediaUrl } : {}),
+        ...(accepted.actionKind === 'sticker' ? { mediaKind: 'sticker' as const } : {}),
+        ...(accepted.actionKind === 'reaction'
+          ? {
+            reactionEmoji: accepted.text, reactionTargetMessageId: accepted.replyToMessageId,
+            // #504 remainder: an empty-emoji reaction send is a removal;
+            // mirrors must see the retraction, not silence.
+            ...(accepted.text === '' ? { reactionRemoved: true } : {}),
+          }
+          : {}),
+        ...(accepted.actionKind === 'template' && accepted.template
+          ? { templateName: accepted.template.name, templateLanguage: accepted.template.languageCode }
+          : {}),
+      });
+      this.options.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source });
+    } catch (err) {
+      logEvent('warn', 'catalog_event_emit_failed', { event: 'message.sent', error: describeError(err) });
+    }
+  }
+
+  private emitLocationContactSent(accepted: SendIntent): void {
+    try {
+      const emission = accepted.actionKind === 'location' && accepted.location
+        ? mapLocationSent({
+          chatId: accepted.chatId, intentId: accepted.id, messageId: accepted.nativeMessageId,
+          hasName: Boolean(accepted.location.name), hasAddress: Boolean(accepted.location.address),
+          state: accepted.state,
+        })
+        : mapContactSent({
+          chatId: accepted.chatId, intentId: accepted.id, messageId: accepted.nativeMessageId,
+          phoneCount: accepted.contact?.phones.length ?? 0,
+          emailCount: accepted.contact?.emails?.length ?? 0,
+          hasOrganization: Boolean(accepted.contact?.organization),
+          state: accepted.state,
+        });
+      this.options.memoryStore.getCrmStore().enqueueWebhookEvent(
+        emission.event, emission.data, { source: this.options.locationContactSource ?? 'baileys' },
+      );
+    } catch (err) {
+      logEvent('warn', 'catalog_event_emit_failed', { event: accepted.actionKind, error: describeError(err) });
+    }
+  }
+
+  /**
+   * #584 + #504: an accepted media send is still exactly one
+   * `message.sent` emission — the metadata-only media fields ride the
+   * same emission as the origin fields integrators (the Chatwoot
+   * mirror above all) need for loop prevention, never a second event.
+   */
+  private emitMediaSent(accepted: SendIntent, media: SentMediaMetadata): void {
+    if (accepted.sourceKind === 'team') return;
+    try {
+      const mediaEmission = mapMediaMessageSent({
         chatId: accepted.chatId,
         messageId: accepted.nativeMessageId,
         mediaKind: media.mediaKind,
@@ -524,11 +724,60 @@ export class SendIntentService {
         sizeBytes: media.sizeBytes,
         durationSeconds: media.durationSeconds,
         waveformPresent: media.waveformPresent,
+        fileName: media.fileName,
+      });
+      const base = mapMessageSent({
+        chatId: accepted.chatId,
+        text: accepted.text,
+        status: accepted.state,
+        messageId: accepted.nativeMessageId,
+        sourceKind: accepted.sourceKind,
+        sourceId: accepted.sourceId,
+        actionKind: accepted.actionKind,
+        ...(accepted.actionKind === 'image' && accepted.mediaUrl ? { mediaUrl: accepted.mediaUrl } : {}),
       });
       this.options.memoryStore.getCrmStore().enqueueWebhookEvent(
-        emission.event, emission.data, { source: this.options.catalogSource ?? 'baileys' });
+        base.event, { ...mediaEmission.data, ...base.data }, { source: this.options.catalogSource ?? 'baileys' });
     } catch (err) {
       logEvent('warn', 'catalog_event_emit_failed', { event: 'message.sent', error: describeError(err) });
+    }
+  }
+
+  /** #504: owner live sends emit phase/sequence metadata only — never coordinates. */
+  private emitLiveLocationSent(accepted: SendIntent): void {
+    try {
+      const live = accepted.live;
+      if (!live) return;
+      const emission = mapLiveLocationSent({
+        chatId: accepted.chatId, intentId: accepted.id, messageId: accepted.nativeMessageId,
+        phase: live.final ? 'end' : live.sequenceNumber === 0 ? 'start' : 'update',
+        sequenceNumber: live.sequenceNumber,
+        ...(live.durationSeconds !== undefined ? { durationSeconds: live.durationSeconds } : {}),
+        hasCaption: Boolean(live.caption),
+        state: accepted.state,
+      });
+      this.options.memoryStore.getCrmStore().enqueueWebhookEvent(
+        emission.event, emission.data, { source: 'baileys' },
+      );
+    } catch (err) {
+      logEvent('warn', 'catalog_event_emit_failed', { event: 'live-location.sent', error: describeError(err) });
+    }
+  }
+
+  private emitShareSent(accepted: SendIntent): void {
+    try {
+      const marker = accepted.sourceId.indexOf(':share:');
+      const sourceId = accepted.sourceId.slice(marker + ':share:'.length).split(':')[0] ?? '';
+      const emission = mapShareSent({
+        chatId: accepted.chatId, intentId: accepted.id, messageId: accepted.nativeMessageId,
+        kind: accepted.actionKind === 'contact' ? 'contact' : 'location',
+        sourceId, state: accepted.state,
+      });
+      this.options.memoryStore.getCrmStore().enqueueWebhookEvent(
+        emission.event, emission.data, { source: this.options.locationContactSource ?? 'baileys' },
+      );
+    } catch (err) {
+      logEvent('warn', 'catalog_event_emit_failed', { event: 'share.sent', error: describeError(err) });
     }
   }
 
@@ -909,6 +1158,7 @@ export class SendIntentService {
     let whatsappCallMayHaveStarted = false;
     let sentMedia: SentMediaMetadata | undefined;
     let statusAudienceCount: number | undefined;
+    let stagedMedia: Omit<StageSentMediaInput, 'chatId' | 'waMessageId'> | undefined;
     try {
       // Voice synthesis is deliberately finished before a WhatsApp network attempt starts.
       let sent: { messageId: string; messageSecret?: Uint8Array; creatorJid?: string };
@@ -941,6 +1191,10 @@ export class SendIntentService {
             waveformPresent: preparedVoice.waveformPresent ?? false,
           };
         }
+        stagedMedia = {
+          mediaKind: 'voice', mimeType: 'audio/ogg; codecs=opus', fileName: 'voice-note.ogg',
+          bytes: preparedVoice.bytes,
+        };
         const destination = this.destinationFor(intent);
         if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) {
           return this.result(this.requireIntent(intent.id));
@@ -975,6 +1229,11 @@ export class SendIntentService {
           sent = await this.options.sendAudioFile(destination, prepared, {
             caption, replyToMessageId: intent.replyToMessageId
           });
+        } else if (prepared.kind === 'video') {
+          if (!this.options.sendVideoFile) throw new Error('Video adapter is not configured');
+          sent = await this.options.sendVideoFile(destination, prepared, {
+            caption, replyToMessageId: intent.replyToMessageId
+          });
         } else {
           if (!this.options.sendDocument) throw new Error('Document adapter is not configured');
           sent = await this.options.sendDocument(destination, prepared, {
@@ -986,12 +1245,27 @@ export class SendIntentService {
           sizeBytes: prepared.sizeBytes, durationSeconds: prepared.durationSeconds,
           waveformPresent: prepared.waveformPresent,
         };
+        stagedMedia = {
+          mediaKind: prepared.kind, mimeType: prepared.mimetype, fileName: prepared.fileName,
+          bytes: prepared.bytes,
+        };
       } else if (intent.actionKind === 'image') {
         // The guarded fetch finishes before the WhatsApp call starts, like voice synthesis.
-        if (!this.options.prepareImage || !this.options.sendImage || !intent.mediaUrl) {
+        // #504: a bytes-carrying intent decodes its validated payload instead of fetching.
+        if (!this.options.sendImage) {
           throw new Error('Image adapter is not configured');
         }
-        const prepared = await this.options.prepareImage(intent.mediaUrl, intent.chatId);
+        const carried = intent.imageBase64 !== undefined ? decodeImageBase64(intent.imageBase64) : null;
+        if (intent.imageBase64 !== undefined && !carried) throw new Error('Image payload failed validation');
+        let prepared: PreparedImage;
+        if (carried) {
+          prepared = { bytes: carried, mimetype: `image/${sniffImageMime(carried) ?? 'png'}` };
+        } else {
+          const prepare = this.options.prepareImage;
+          const mediaUrl = intent.mediaUrl;
+          if (!prepare || !mediaUrl) throw new Error('Image adapter is not configured');
+          prepared = await prepare(mediaUrl, intent.chatId);
+        }
         const destination = this.destinationFor(intent);
         if (!this.fenceNetworkStart(intent.id, attempt.id, clockNow())) {
           return this.result(this.requireIntent(intent.id));
@@ -1004,6 +1278,18 @@ export class SendIntentService {
           replyToMessageId: intent.replyToMessageId,
           mediaUrl: intent.mediaUrl
         });
+        // #504 final: image sends carry the same metadata + staged bytes as
+        // every other media send, so mirrors upload the exact sent image
+        // instead of re-fetching its URL.
+        const imageExt = prepared.mimetype === 'image/jpeg' ? 'jpg' : prepared.mimetype === 'image/webp' ? 'webp' : 'png';
+        sentMedia = {
+          mediaKind: 'image', mimetype: prepared.mimetype, fileName: `image.${imageExt}`,
+          sizeBytes: prepared.bytes.byteLength, waveformPresent: false,
+        };
+        stagedMedia = {
+          mediaKind: 'image', mimeType: prepared.mimetype, fileName: `image.${imageExt}`,
+          bytes: prepared.bytes,
+        };
       } else if (intent.actionKind === 'sticker') {
         const bytes = decodeStickerBase64(intent.stickerBase64);
         if (!bytes || !this.options.sendSticker) throw new Error('Sticker adapter or payload unavailable');
@@ -1012,6 +1298,9 @@ export class SendIntentService {
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendSticker(destination, bytes, { replyToMessageId: intent.replyToMessageId });
+        stagedMedia = {
+          mediaKind: 'sticker', mimeType: 'image/webp', fileName: 'sticker.webp', bytes,
+        };
       } else if (intent.actionKind === 'reaction') {
         if (!this.options.sendReaction || !intent.replyToMessageId) throw new Error('Reaction adapter or target unavailable');
         const destination = this.destinationFor(intent);
@@ -1019,6 +1308,27 @@ export class SendIntentService {
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendReaction(destination, intent.replyToMessageId, intent.text);
+      } else if (intent.actionKind === 'location') {
+        if (!this.options.sendLocation || !intent.location) throw new Error('Location adapter or payload unavailable');
+        const destination = this.destinationFor(intent);
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        sent = await this.options.sendLocation(destination, intent.location, { replyToMessageId: intent.replyToMessageId });
+      } else if (intent.actionKind === 'contact') {
+        if (!this.options.sendContact || !intent.contact) throw new Error('Contact adapter or payload unavailable');
+        const destination = this.destinationFor(intent);
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        sent = await this.options.sendContact(destination, intent.contact, { replyToMessageId: intent.replyToMessageId });
+      } else if (intent.actionKind === 'live-location') {
+        if (!this.options.sendLiveLocation || !intent.live) throw new Error('Live-location adapter or payload unavailable');
+        const destination = this.destinationFor(intent);
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        sent = await this.options.sendLiveLocation(destination, intent.live);
       } else if (intent.actionKind === 'interactive') {
         const transport = this.options.interactiveTransport;
         if (!this.interactiveAvailable || !transport || !intent.interactive || transport.accountId !== intent.transportAccountId) {
@@ -1215,8 +1525,60 @@ export class SendIntentService {
       } else if (accepted.interactiveFallback) {
         this.emitPromptSent(accepted, 'numbered', accepted.interactiveFallback.kind, accepted.interactiveFallback.choiceCount, 'baileys');
       }
+      // #504 final: stage the sent bytes before the emission enqueues any
+      // mirror instruction, so a mirror drain can never race ahead of the
+      // bytes it needs. Staging failure is logged, never fatal.
+      if (stagedMedia && accepted.nativeMessageId && accepted.sourceKind !== 'team') {
+        try {
+          this.options.stageSentMedia?.({
+            chatId: accepted.chatId, waMessageId: accepted.nativeMessageId, ...stagedMedia,
+          });
+        } catch (err) {
+          logEvent('warn', 'sent_media_stage_failed', { error: describeError(err) });
+        }
+      }
+      // #504 remainder: stage the location payload before the emission
+      // enqueues any mirror instruction (same stage-before-emit order as
+      // media bytes); the catalog event itself stays metadata-only.
+      if (accepted.actionKind === 'location' && accepted.location && accepted.nativeMessageId && accepted.sourceKind !== 'team') {
+        try {
+          this.options.stageSentLocation?.({
+            chatId: accepted.chatId, waMessageId: accepted.nativeMessageId,
+            sourceId: accepted.sourceId, location: accepted.location,
+          });
+        } catch (err) {
+          logEvent('warn', 'sent_location_stage_failed', { error: describeError(err) });
+        }
+      }
+      // #504: stage the accepted owner live update before the emission,
+      // same order as locations — the mirror session sequences from it.
+      if (accepted.actionKind === 'live-location' && accepted.live && accepted.nativeMessageId) {
+        try {
+          this.options.stageSentLiveLocation?.({
+            chatId: accepted.chatId, waMessageId: accepted.nativeMessageId,
+            sourceId: accepted.sourceId, live: accepted.live, updatedAt: accepted.updatedAt,
+          });
+        } catch (err) {
+          logEvent('warn', 'sent_live_location_stage_failed', { error: describeError(err) });
+        }
+      }
       // #584: accepted media sends emit message.sent with metadata-only fields.
       if (sentMedia) this.emitMediaSent(accepted, sentMedia);
+      else this.emitMessageSent(accepted);
+      // #498: accepted location/contact sends are catalog lifecycle events,
+      // emitted once at acceptance with metadata only (no coordinates, no
+      // phone numbers) — see the catalog descriptions.
+      if (accepted.actionKind === 'location' && accepted.location) {
+        this.emitLocationContactSent(accepted);
+      } else if (accepted.actionKind === 'contact' && accepted.contact) {
+        this.emitLocationContactSent(accepted);
+      } else if (accepted.actionKind === 'live-location' && accepted.live) {
+        this.emitLiveLocationSent(accepted);
+      }
+      // #622: a share send also names the configured source it came from.
+      if ((accepted.actionKind === 'location' || accepted.actionKind === 'contact') && accepted.sourceId.includes(':share:')) {
+        this.emitShareSent(accepted);
+      }
       if (accepted.sourceKind === 'draft') this.options.memoryStore.updateDraftStatus(draftIdOf(accepted.sourceId), 'sent');
       if (accepted.actionKind === 'reaction' && accepted.replyToMessageId) {
         this.options.memoryStore.addReaction(accepted.chatId, accepted.replyToMessageId, accepted.text);
@@ -1389,6 +1751,12 @@ export class SendIntentService {
     }
     if (draft.status !== 'pending') {
       // Historical approvals are read-only acknowledgements, even if aliases changed.
+      if (draft.shareSelection) {
+        const existing = this.options.memoryStore.getSendLedger().getBySource({
+          sourceKind: 'draft', sourceId: draftId, sourceRevision: 1, actionKind: draft.shareSelection.kind,
+        });
+        return { created: false, result: existing ? this.result(existing) : undefined };
+      }
       const existing = this.options.memoryStore.getSendLedger().approveDraft(
         draftId, text?.trim() || draft.proposedReply, policyRevision, Date.now(),
         asVoice ? 'voice' : 'text'
@@ -1404,6 +1772,41 @@ export class SendIntentService {
       brandId: this.options.brandId ?? '',
       jid: draft.chatId
     });
+    // #622: a share draft sends its configured source by id; the payload is
+    // re-read from settings now, so a removed/disabled source refuses the
+    // approval and the draft stays pending for the owner to reject or fix.
+    if (draft.shareSelection) {
+      const payload = this.options.resolveSharePayload?.(draft.shareSelection);
+      if (!payload) throw new Error(`Configured share source ${draft.shareSelection.sourceId} is unavailable`);
+      if (draft.shareSelection.kind === 'location' && !this.options.sendLocation) {
+        throw new Error('Location delivery requires a transport that sends locations');
+      }
+      if (draft.shareSelection.kind === 'contact' && !this.options.sendContact) {
+        throw new Error('Contact delivery requires a transport that sends contact cards');
+      }
+      const summaryText = 'location' in payload ? renderLocationSummary(payload.location) : renderContactSummary(payload.contact);
+      const accompanying = (text?.trim() || draft.proposedReply).trim();
+      const claim = this.options.memoryStore.getSendLedger().approveShareDraft(draftId, {
+        actionKind: draft.shareSelection.kind,
+        ...payload,
+        summaryText,
+        accompanyingText: accompanying && accompanying !== summaryText ? accompanying : undefined,
+      }, policyRevision, Date.now(), recipientBinding);
+      if (!claim.intent) return { created: false };
+      if (!claim.created) return { created: false, result: this.result(claim.intent) };
+      const intents = claim.intents ?? [claim.intent];
+      for (const intent of intents) this.observeCreated(intent);
+      let shareResult: SendResult | undefined;
+      for (const intent of intents) {
+        shareResult = await this.dispatch(intent.id);
+        if (!SENT_RESULT_STATES.has(shareResult.intent.state)) break;
+      }
+      if (!shareResult) return { created: false };
+      if (SENT_RESULT_STATES.has(shareResult.intent.state)) {
+        this.options.memoryStore.updateDraftStatus(draftId, 'sent');
+      }
+      return { created: true, result: shareResult };
+    }
     const replyText = text?.trim() || draft.proposedReply;
     // #497: a held poll draft approves into a native poll send. The intent
     // is idempotent per draft, and dispatch marks the draft sent on
@@ -1477,6 +1880,9 @@ export class SendIntentService {
       text: original.text,
       stickerBase64: original.stickerBase64,
       mediaUrl: original.mediaUrl,
+      imageBase64: original.imageBase64,
+      location: original.location,
+      contact: original.contact,
       media: original.media,
       replyToMessageId: original.replyToMessageId,
       policyRevision: original.policyRevision,
@@ -1513,6 +1919,89 @@ export class SendIntentService {
       return { intent, ...(sentMedia ? { media: sentMedia } : {}) };
     }
     let message = this.options.memoryStore.getMessage(intent.chatId, intent.nativeMessageId);
+    // #504: an owner live share is one anchor bubble. The start persists
+    // the anchor with its sequenced payload; updates and the final fold
+    // into it (sequence discipline drops out-of-order sends) and publish
+    // a replacement instead of a new bubble per GPS tick.
+    if (intent.actionKind === 'live-location' && intent.live) {
+      const live = intent.live;
+      const isStart = live.sequenceNumber === 0 && !live.final;
+      if (!message && isStart) {
+        message = this.options.memoryStore.addMessage({
+          id: intent.nativeMessageId,
+          chatId: intent.chatId,
+          sender: 'me',
+          text: intent.text,
+          timestamp: intent.updatedAt,
+          isFromMe: true,
+          type: 'live-location',
+          liveLocation: {
+            latitude: live.latitude, longitude: live.longitude,
+            ...(live.caption ? { caption: live.caption } : {}),
+            ...(live.accuracyInMeters !== undefined ? { accuracyInMeters: live.accuracyInMeters } : {}),
+            ...(live.speedInMps !== undefined ? { speedInMps: live.speedInMps } : {}),
+            sequenceNumber: live.sequenceNumber,
+            ...(live.timeOffsetSeconds !== undefined ? { timeOffsetSeconds: live.timeOffsetSeconds } : {}),
+            ...(live.durationSeconds !== undefined ? { durationSeconds: live.durationSeconds } : {}),
+            startedAt: intent.updatedAt, updatedAt: intent.updatedAt,
+          },
+          status: intent.state === 'read' ? 'read' : intent.state === 'delivered' ? 'delivered' : 'sent',
+        });
+        this.options.publish?.('new_message', message);
+      } else if (!isStart) {
+        const folded = this.options.memoryStore.applyLiveLocationUpdate({
+          id: intent.nativeMessageId,
+          chatId: intent.chatId,
+          sender: 'me',
+          text: intent.text,
+          timestamp: intent.updatedAt,
+          isFromMe: true,
+          type: 'live-location',
+          liveLocation: {
+            latitude: live.latitude, longitude: live.longitude,
+            ...(live.caption ? { caption: live.caption } : {}),
+            ...(live.accuracyInMeters !== undefined ? { accuracyInMeters: live.accuracyInMeters } : {}),
+            ...(live.speedInMps !== undefined ? { speedInMps: live.speedInMps } : {}),
+            sequenceNumber: live.sequenceNumber,
+            ...(live.timeOffsetSeconds !== undefined ? { timeOffsetSeconds: live.timeOffsetSeconds } : {}),
+            ...(live.durationSeconds !== undefined ? { durationSeconds: live.durationSeconds } : {}),
+            startedAt: intent.updatedAt, updatedAt: intent.updatedAt,
+            ...(live.final ? { endedAt: intent.updatedAt } : {}),
+          },
+        });
+        if (folded.message) {
+          message = folded.message;
+          this.options.publish?.('message_updated', folded.message);
+        } else if (folded.anchorId) {
+          message = this.options.memoryStore.getMessage(intent.chatId, folded.anchorId);
+        } else if (folded.outcome === 'start') {
+          // No anchor on record (its start echo was lost): this accepted
+          // update becomes the anchor rather than a bare text bubble.
+          message = this.options.memoryStore.addMessage({
+            id: intent.nativeMessageId,
+            chatId: intent.chatId,
+            sender: 'me',
+            text: intent.text,
+            timestamp: intent.updatedAt,
+            isFromMe: true,
+            type: 'live-location',
+            liveLocation: {
+              latitude: live.latitude, longitude: live.longitude,
+              ...(live.caption ? { caption: live.caption } : {}),
+              ...(live.accuracyInMeters !== undefined ? { accuracyInMeters: live.accuracyInMeters } : {}),
+              ...(live.speedInMps !== undefined ? { speedInMps: live.speedInMps } : {}),
+              sequenceNumber: live.sequenceNumber,
+              ...(live.timeOffsetSeconds !== undefined ? { timeOffsetSeconds: live.timeOffsetSeconds } : {}),
+              ...(live.durationSeconds !== undefined ? { durationSeconds: live.durationSeconds } : {}),
+              startedAt: intent.updatedAt, updatedAt: intent.updatedAt,
+              ...(live.final ? { endedAt: intent.updatedAt } : {}),
+            },
+            status: 'sent',
+          });
+          this.options.publish?.('new_message', message);
+        }
+      }
+    }
     if (!message) {
       const mediaKind = sentMedia?.mediaKind ?? intent.media?.kind;
       message = this.options.memoryStore.addMessage({
@@ -1524,14 +2013,16 @@ export class SendIntentService {
             ? (intent.text ? `🎵 [رسالة صوتية صادرة: ${intent.text}]` : '🎵 [رسالة صوتية صادرة]')
             : `🎵 [رسالة صوتية صادرة: ${intent.text}]`
           : intent.actionKind === 'document'
-            ? (intent.text || `📄 [ملف: ${intent.media?.fileName ?? 'مستند'}]`)
-            : intent.actionKind === 'template'
-              ? `[Meta template: ${intent.template?.name ?? 'approved'}]`
-              : intent.poll ? renderPollSummary(intent.poll)
-              : intent.interactive ? renderInteractiveSummary(intent.interactive) : intent.text,
+              ? (intent.text || (mediaKind === 'video'
+                ? `🎥 [فيديو: ${intent.media?.fileName ?? 'فيديو'}]`
+                : `📄 [ملف: ${intent.media?.fileName ?? 'مستند'}]`))
+              : intent.actionKind === 'template'
+                ? `[Meta template: ${intent.template?.name ?? 'approved'}]`
+                : intent.poll ? renderPollSummary(intent.poll)
+                : intent.interactive ? renderInteractiveSummary(intent.interactive) : intent.text,
         transcription: intent.actionKind === 'voice' && !intent.media ? intent.text : undefined,
         mediaUrl: intent.actionKind === 'image' ? intent.mediaUrl : undefined,
-        mediaKind: intent.actionKind === 'voice' ? 'voice' : mediaKind,
+        mediaKind: intent.actionKind === 'voice' ? 'voice' : intent.actionKind === 'sticker' ? 'sticker' : mediaKind,
         mediaMimetype: sentMedia?.mimetype ?? intent.media?.mimetype,
         mediaFileName: sentMedia?.fileName ?? intent.media?.fileName,
         mediaSizeBytes: sentMedia?.sizeBytes ?? intent.media?.sizeBytes,
@@ -1540,12 +2031,20 @@ export class SendIntentService {
         timestamp: intent.updatedAt,
         isFromMe: true,
         type: intent.actionKind === 'voice' || mediaKind === 'audio' ? 'audio'
-          : intent.actionKind === 'image' || mediaKind === 'image' ? 'image'
-            : intent.actionKind === 'document' ? 'document'
-              : intent.actionKind === 'poll' ? 'poll' : 'text',
+          : intent.actionKind === 'sticker' ? 'sticker'
+            : intent.actionKind === 'image' || mediaKind === 'image' ? 'image'
+              : mediaKind === 'video' ? 'video'
+                : intent.actionKind === 'location' ? 'location'
+                  : intent.actionKind === 'contact' ? 'contact'
+                    : intent.actionKind === 'document' ? 'document'
+                      : intent.actionKind === 'poll' ? 'poll' : 'text',
         replyToId: intent.replyToMessageId,
         status: intent.state === 'read' ? 'read' : intent.state === 'delivered' ? 'delivered' : 'sent'
       });
+      // #498: the structured payload rides the live response/SSE copy; the
+      // persisted row keeps the type + summary (same contract as interactive).
+      if (intent.actionKind === 'location' && intent.location) message.location = intent.location;
+      if (intent.actionKind === 'contact' && intent.contact) message.contact = intent.contact;
       this.options.publish?.('new_message', message);
     }
     const caughtUp = message.status === 'delivered' || message.status === 'read'
@@ -1557,7 +2056,9 @@ export class SendIntentService {
     }
     const deliveredIntent = caughtUp ?? intent;
     this.recordDeliveredResponse(deliveredIntent, message);
-    const media = sentMedia ?? (message.mediaKind ? {
+    // Stickers carry no SentMediaMetadata (their bytes ride the staging
+    // hook instead), so the fallback never builds one for them.
+    const media = sentMedia ?? (message.mediaKind && message.mediaKind !== 'sticker' ? {
       mediaKind: message.mediaKind,
       mimetype: message.mediaMimetype ?? '',
       fileName: message.mediaFileName,

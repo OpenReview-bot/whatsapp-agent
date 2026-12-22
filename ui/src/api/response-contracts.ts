@@ -169,6 +169,27 @@ const interactivePayload = (value: unknown): value is InteractivePayload => {
   }
   return false;
 };
+const locationPayload = fields({
+  latitude: number, longitude: number, name: optionalString, address: optionalString,
+});
+const contactPhone = fields({
+  phone: string, waId: string, type: optional(oneOf('CELL', 'WORK', 'HOME', 'MAIN', 'OTHER')),
+});
+const contactPayload = fields({
+  displayName: string, firstName: optionalString, lastName: optionalString,
+  organization: optionalString, title: optionalString,
+  phones: array(contactPhone), emails: optional(strings), url: optionalString,
+  address: optional(fields({
+    street: optionalString, city: optionalString, region: optionalString,
+    postalCode: optionalString, country: optionalString,
+  })),
+});
+const liveLocationPayload = fields({
+  latitude: number, longitude: number, caption: optionalString,
+  accuracyInMeters: optionalNumber, speedInMps: optionalNumber,
+  sequenceNumber: number, timeOffsetSeconds: optionalNumber, durationSeconds: optionalNumber,
+  startedAt: number, updatedAt: number, endedAt: optionalNumber,
+});
 const interactiveSelection = fields({
   status: oneOf('matched', 'unknown_selection', 'stale_prompt', 'expired_prompt', 'no_prompt'),
   tapKind: oneOf('button_reply', 'list_reply', 'template_button', 'text_fallback'),
@@ -209,13 +230,15 @@ const mediaAffordance = fields({
 
 const chatMessage = fields({
   id: string, chatId: string, sender: string, senderName: optionalString, text: string,
-  timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call', 'poll'),
+  timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'sticker', 'other', 'call', 'poll', 'location', 'contact', 'live-location'),
   mediaUrl: optionalString, mediaAffordance: optional(mediaAffordance), transcription: optionalString, replyToId: optionalString,
   quotedMessage: optional(quotedMessage), reactions: optional(strings),
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')), sendIntentId: optionalString,
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
   lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
-  interactive: optional(interactivePayload), interactiveSelection: optional(interactiveSelection),
+  interactive: optional(interactivePayload), location: optional(locationPayload), contact: optional(contactPayload),
+  sharedContacts: optional(array(contactPayload)), liveLocation: optional(liveLocationPayload),
+  interactiveSelection: optional(interactiveSelection),
   nativeChoice: optional(isNativeChoiceReceipt), poll: optional(isPollSnapshot), ruleTrace: optional(ruleTrace), claimGate: optional(claimGateTrace),
 });
 
@@ -226,9 +249,9 @@ const messageSearchHit: ResponseContract<MessageSearchHit> = fields({
   nameSource: oneOf('owner', 'dossier', 'chat', 'push_name', 'phone', 'jid'),
   provenance: fields({ origin: oneOf('customer', 'owner', 'agent', 'system'), chatId: string, messageId: string }),
   timestamp: string, timestampMs: number, isFromMe: boolean,
-  type: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call', 'poll'),
+  type: oneOf('text', 'audio', 'image', 'video', 'document', 'sticker', 'other', 'call', 'poll', 'location', 'contact', 'live-location'),
   text: string, transcription: optionalString, mediaAvailable: boolean,
-  media: optional(fields({ kind: oneOf('text', 'audio', 'image', 'video', 'document', 'other', 'call', 'poll'), messageId: string, chatId: string })),
+  media: optional(fields({ kind: oneOf('text', 'audio', 'image', 'video', 'document', 'sticker', 'other', 'call', 'poll', 'location', 'contact', 'live-location'), messageId: string, chatId: string })),
   quotedMessageId: optionalString, reactions: optional(strings),
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')),
   edited: boolean, deleted: boolean, historical: boolean,
@@ -292,6 +315,7 @@ const agentDraft = fields({
   expiresAt: optionalNumber, hold: optional(draftHold),
   modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall), claimGate: optional(claimGateTrace), ruleTrace: optional(ruleTrace),
   interactive: optional(interactivePayload), poll: optional(isPollPayload),
+  shareSelection: optional(fields({ kind: oneOf('location', 'contact'), sourceId: string })),
 });
 const dossierFactRecord = fields({
   id: string, text: string, sourceMessageIds: strings,
@@ -325,7 +349,14 @@ const persona = fields({
   outboundAutoPauseEnabled: optional(boolean), outboundOptOutSpikeThreshold: optionalNumber,
   outboundDisconnectThreshold: optionalNumber, outboundLowReplyMinSample: optionalNumber,
   outboundLowReplyRatePercent: optionalNumber,
-  whatsappVerificationEnabled: optional(boolean), whatsappVerificationPositiveTtlDays: optionalNumber, whatsappVerificationNegativeTtlDays: optionalNumber,  voiceProfiles: optional(array(fields({id:string,name:string,voice:string,model:oneOf("gemini-3.8-flash-tts","gemini-3.8-flash-lite-tts"),style:string,enabled:boolean}))),
+  whatsappVerificationEnabled: optional(boolean), whatsappVerificationPositiveTtlDays: optionalNumber, whatsappVerificationNegativeTtlDays: optionalNumber,
+  businessLocations: optional(array(fields({ id: string, label: string, enabled: boolean, location: locationPayload }))),
+  shareableContactCards: optional(array(fields({
+    id: string, label: string, enabled: boolean, card: contactPayload,
+    sourceContactId: optionalString,
+    sharedFields: optional(array(oneOf('name', 'phone', 'organization', 'title', 'email', 'url', 'address'))),
+  }))),
+  voiceProfiles: optional(array(fields({id:string,name:string,voice:string,model:oneOf("gemini-3.8-flash-tts","gemini-3.8-flash-lite-tts"),style:string,enabled:boolean}))),
 });
 const policy = fields({
   version: number, defaultAction: string, minConfidence: number,
@@ -558,6 +589,42 @@ const pollSendShape = fields({
 const sendPoll: ResponseContract<ContractOutput<typeof pollSendShape>> = (
   value,
 ): value is ContractOutput<typeof pollSendShape> => pollSendShape(value)
+  && value.intentId.trim().length > 0
+  && value.success === ['accepted', 'delivered', 'read'].includes(value.state)
+  && value.needsReconciliation === (value.state === 'uncertain');
+/** #498: location/contact owner sends answer with the same receipt shape. */
+const sendLocationContact: ResponseContract<ContractOutput<typeof interactiveSendShape>> = sendInteractive;
+
+// #504: owner live-share session views and outcomes.
+const liveShareSession = fields({
+  id: string, chatId: string, state: oneOf('active', 'ended'),
+  anchorMessageId: optionalString, caption: optionalString,
+  durationSeconds: number, startedAt: number, expiresAt: number,
+  endedAt: optionalNumber, endReason: optionalString,
+  lastSequence: number, lastClientSequence: number,
+  latitude: number, longitude: number, lastSentAt: number, lastUpdateAt: number,
+});
+const liveShareStart: ResponseContract<{ session: ContractOutput<typeof liveShareSession> }> =
+  fields({ session: liveShareSession });
+const liveShareUpdate: ResponseContract<{ outcome: string; session: ContractOutput<typeof liveShareSession> | null }> =
+  fields({ outcome: string, session: nullable(liveShareSession) });
+const liveShareStop: ResponseContract<{ outcome: string; session: ContractOutput<typeof liveShareSession> | null }> =
+  fields({ outcome: string, session: nullable(liveShareSession) });
+const liveShareStatus: ResponseContract<{ session: ContractOutput<typeof liveShareSession> | null }> =
+  fields({ session: nullable(liveShareSession) });
+
+/** #622: share sends answer with the same receipt plus the source id. */
+const shareSendShape = fields({
+  success: boolean,
+  state: string,
+  intentId: string,
+  message: optional(chatMessage),
+  sourceId: string,
+  needsReconciliation: boolean,
+});
+const sendShareable: ResponseContract<ContractOutput<typeof shareSendShape>> = (
+  value,
+): value is ContractOutput<typeof shareSendShape> => shareSendShape(value)
   && value.intentId.trim().length > 0
   && value.success === ['accepted', 'delivered', 'read'].includes(value.state)
   && value.needsReconciliation === (value.state === 'uncertain');
@@ -913,7 +980,7 @@ export const responseContracts = {
       id: string, chatId: string,
       kind: oneOf('status_changed', 'reopened', 'assigned', 'unassigned', 'first_inbound', 'first_response', 'first_human_response'),
       fromStatus: optional(oneOf('open', 'pending', 'resolved')), toStatus: optional(oneOf('open', 'pending', 'resolved')),
-      assignee: optionalString, actor: oneOf('owner', 'system', 'inbound', 'agent'), createdAt: number,
+      assignee: optionalString, actor: oneOf('owner', 'system', 'inbound', 'agent', 'helpdesk'), createdAt: number,
     })),
   }),
   chatMessages: fields({ messages: array(chatMessage) }),
@@ -941,6 +1008,22 @@ export const responseContracts = {
   pollResults: fields({ poll: pollResults }),
   polls: fields({ polls: array(pollResults) }),
   closePoll: fields({ poll: pollResults, alreadyClosed: boolean }),
+  sendLocationContact,
+  liveShareStart,
+  liveShareUpdate,
+  liveShareStop,
+  liveShareStatus,
+  sendShareable,
+  shareAudit: fields({
+    sends: array(fields({
+      intentId: string, kind: oneOf('location', 'contact'), sourceId: string,
+      chatId: string, state: string, createdAt: number,
+    })),
+  }),
+  shareCardMaterialized: fields({
+    card: contactPayload, sourceContactId: string,
+    sharedFields: array(oneOf('name', 'phone', 'organization', 'title', 'email', 'url', 'address')),
+  }),
   sendMessage: fields({ success: boolean, message: optional(chatMessage), state: string, intentId: string }),
   sendIntent: fields({ success: boolean, state: string, intentId: string }),
   success: fields({ success: boolean }),

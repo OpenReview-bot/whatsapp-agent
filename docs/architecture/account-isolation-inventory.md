@@ -34,6 +34,7 @@ whose denial is exercised by a test.
 | postgres-store | store | partial | high | blocked |
 | send-ledger | queue | proven | medium | ready |
 | inbound-jobs | queue | partial | medium | blocked |
+| media-store | store | partial | medium | blocked |
 | broadcast | store | partial | medium | blocked |
 | enterprise-memory | store | proven | medium | ready |
 | identity-directory | store | proven | low | ready |
@@ -111,6 +112,13 @@ whose denial is exercised by a test.
 - Migration risk: medium — Job rows need the receiving account stamped at ingest so workers never process another account's inbound work.
 - Proof: partial — no negative test yet; blocks multiplexing
 
+### media-store
+
+- Owner: `src/media/media-store.ts`
+- Scope key today: Allowlisted roots are the single process data directory outbox (`<dataDir>/media-outbox`) plus owner-configured `WHATSAPP_MEDIA_ROOTS`; media refs are root-relative names with no account component.
+- Migration risk: medium — Multiplexing needs per-account media roots and outbox namespacing so one account cannot reference or overwrite another account's media refs; admission already canonicalizes refs and hash-proves bytes before dispatch.
+- Proof: partial — no negative test yet; blocks multiplexing
+
 ### broadcast
 
 - Owner: `src/domain/broadcast-store.ts`, `src/domain/broadcast-types.ts`
@@ -137,6 +145,13 @@ whose denial is exercised by a test.
 - Owner: `src/crm/crm-store.ts`
 - Scope key today: brand_id on contacts, tags, merges, automations, webhook endpoints; crm_api_keys hold per-brand credentials.
 - Migration risk: medium — Brand-complete rows; API keys and webhook deliveries must additionally bind to the sending account before multiplexing.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### chatwoot-bridge
+
+- Owner: `src/integrations/chatwoot/chatwoot-store.ts`
+- Scope key today: brand_id on settings, bridge state, chat/conversation mappings, message map, outbox, and inbound deliveries; Chatwoot account_id/inbox_id are stored per brand and every query is brand-filtered.
+- Migration risk: medium — Rows are brand-complete, but the bridge runtime serves one configured Chatwoot account/inbox per brand; reply-back sends and staged payloads must bind to the owning WhatsApp account before multiplexing.
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ### sales
@@ -264,13 +279,6 @@ whose denial is exercised by a test.
 - Scope key today: Health and recycle state for the single live transport.
 - Migration risk: low — Rows need the transport/account identity when more than one transport exists; no cross-account data is held.
 - Proof: partial — no negative test yet; blocks multiplexing
-
-### media-store
-
-- Owner: `src/media/media-store.ts`
-- Scope key: Allowlisted media roots are process configuration (data-dir outbox plus WHATSAPP_MEDIA_ROOTS); refs carry no brand or account component.
-- Migration risk: medium — multiplexing needs per-account media roots or an account stamp on admission, so one account cannot send files admitted under another; the hash-proved descriptor already binds bytes to the send intent.
-- Proof: partial — traversal/symlink denial is tested, but no negative test proves cross-account denial; blocks multiplexing.
 
 ### auxiliary-stores
 

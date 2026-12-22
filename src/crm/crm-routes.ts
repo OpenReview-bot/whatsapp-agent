@@ -16,6 +16,9 @@ import { canonicalizePhoneDigits, normalizePhoneToChatId, phoneSearchMatches, ph
 import type { ApiScope, AutomationAction, AutomationTrigger, ScopedApiKeyRecord } from './types';
 import { validateInteractivePayload } from '../domain/interactive-message';
 import { validatePollPayload } from '../domain/poll-message';
+import {
+  renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLocationPayload,
+} from '../domain/location-contact-message';
 import { checkWebhookUrlDeliverable, normalizeWebhookEvents } from './webhook-dispatcher';
 import { catalogSampleData, isCatalogEvent, publicEventCatalog } from '../domain/event-catalog';
 import {
@@ -89,6 +92,16 @@ export function normalizeAutomationActions(actions: AutomationAction[]): Automat
       const validated = validatePollPayload(action.poll);
       return validated.ok ? { type: 'send_poll', poll: validated.value } : action;
     }
+    // #498: stored location/contact actions carry the normalized payload
+    // (phones canonicalized) so execution never re-derives identity.
+    if (action.type === 'send_location') {
+      const validated = validateLocationPayload(action.location);
+      return validated.ok ? { type: 'send_location', location: validated.value } : action;
+    }
+    if (action.type === 'send_contact') {
+      const validated = validateContactCardPayload(action.contact);
+      return validated.ok ? { type: 'send_contact', contact: validated.value } : action;
+    }
     return action;
   });
 }
@@ -104,6 +117,10 @@ export function isValidAction(action: unknown): action is AutomationAction {
       return validateInteractivePayload(action.interactive).ok;
     case 'send_poll':
       return validatePollPayload(action.poll).ok;
+    case 'send_location':
+      return validateLocationPayload(action.location).ok;
+    case 'send_contact':
+      return validateContactCardPayload(action.contact).ok;
     case 'add_tag':
       return typeof action.tagName === 'string' && action.tagName.trim().length > 0;
     case 'set_stage':
@@ -645,8 +662,16 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
     if (!Array.isArray(body?.tags) || !body.tags.every((t: unknown) => typeof t === 'string')) {
       return c.json({ error: 'tags must be an array of strings' }, 400);
     }
+    const before = crmStore.getContactTags(chatId).map((t) => t.name);
     const tags = crmStore.setContactTags(chatId, body.tags);
-    void crmStore.dispatchWebhookEvent('contact.tagged', { chatId, tags: tags.map((t) => t.name) });
+    const after = tags.map((t) => t.name);
+    void crmStore.dispatchWebhookEvent('contact.tagged', { chatId, tags: after });
+    // #504: removals inside a set-replace are untagged events, so label
+    // sync consumers can shrink the remote set.
+    const removed = before.filter((name) => !after.includes(name));
+    if (removed.length > 0) {
+      void crmStore.dispatchWebhookEvent('contact.untagged', { chatId, tag: removed[0], tags: after });
+    }
     return c.json({ tags });
   });
 
@@ -674,8 +699,13 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
 
   app.delete('/api/crm/contacts/:chatId/tags/:tagId', (c) => {
     const chatId = decodeURIComponent(c.req.param('chatId'));
+    const tag = crmStore.getContactTags(chatId).find((t) => t.id === c.req.param('tagId'));
     const removed = crmStore.removeTagFromContact(chatId, c.req.param('tagId'));
     if (!removed) return c.json({ error: 'Contact tag not found' }, 404);
+    // #504: tag removal reaches catalog subscribers (label sync shrinks).
+    void crmStore.dispatchWebhookEvent('contact.untagged', {
+      chatId, tag: tag?.name, tags: crmStore.getContactTags(chatId).map((t) => t.name),
+    });
     return c.json({ removed: true });
   });
 
@@ -1229,7 +1259,57 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
         actionKind: 'interactive',
         policyRevision: 1,
       });
-      void crmStore.dispatchWebhookEvent('message.sent', { chatId: normalized.chatId, text: validated.value.body, status: result.intent.state });
+      // #504: `message.sent` is emitted once by SendIntentService at acceptance.
+      return c.json({ data: result }, 200);
+    }
+    // #498: a location or contact card is an alternative to text, never combined.
+    if (body?.location !== undefined || body?.contact !== undefined) {
+      if (!normalized || text || (body.location !== undefined && body.contact !== undefined)) {
+        return c.json({ error: { code: 'bad_request', message: 'Send either text, location, or contact, with a valid to/chatId' } }, 400);
+      }
+      if (body.location !== undefined) {
+        const validated = validateLocationPayload(body.location);
+        if (!validated.ok) {
+          return c.json({
+            error: {
+              code: 'bad_request', message: 'Invalid location payload',
+              details: validated.errors.map((e) => `${e.field}: ${e.message}`)
+            }
+          }, 400);
+        }
+        const result = await deps.getDelivery().sendLocation({
+          chatId: normalized.chatId,
+          text: renderLocationSummary(validated.value),
+          location: validated.value,
+          sourceKind: 'mcp',
+          sourceId: `api_v1:${idempotencyKey}`,
+          sourceRevision: 1,
+          actionKind: 'location',
+          policyRevision: 1,
+        });
+        void crmStore.dispatchWebhookEvent('message.sent', { chatId: normalized.chatId, text: renderLocationSummary(validated.value), status: result.intent.state });
+        return c.json({ data: result }, 200);
+      }
+      const validated = validateContactCardPayload(body.contact);
+      if (!validated.ok) {
+        return c.json({
+          error: {
+            code: 'bad_request', message: 'Invalid contact card payload',
+            details: validated.errors.map((e) => `${e.field}: ${e.message}`)
+          }
+        }, 400);
+      }
+      const result = await deps.getDelivery().sendContact({
+        chatId: normalized.chatId,
+        text: renderContactSummary(validated.value),
+        contact: validated.value,
+        sourceKind: 'mcp',
+        sourceId: `api_v1:${idempotencyKey}`,
+        sourceRevision: 1,
+        actionKind: 'contact',
+        policyRevision: 1,
+      });
+      void crmStore.dispatchWebhookEvent('message.sent', { chatId: normalized.chatId, text: renderContactSummary(validated.value), status: result.intent.state });
       return c.json({ data: result }, 200);
     }
     if (!normalized || !text) {
@@ -1261,7 +1341,7 @@ export function registerCrmRoutes(app: Hono, deps: CrmRoutesDeps): void {
           actionKind: 'text',
           policyRevision: 1,
         });
-        void crmStore.dispatchWebhookEvent('message.sent', { chatId: normalized.chatId, text, status: result.intent.state });
+        // #504: `message.sent` is emitted once by SendIntentService at acceptance.
         const variantHeld = phoneVariantChatIds(normalized.phone ?? normalized.chatId)
           .slice(1)
           .find((variantChatId) => memoryStore.getDossier(variantChatId) || memoryStore.getChat(variantChatId));

@@ -194,6 +194,30 @@ describe('metaInboundMediaMessage (#259)', () => {
     expect(result.audio).toBeUndefined();
     expect(result.message).toMatchObject({ type: 'image', text: '📷 ده المنتج' });
   });
+
+  test('#504: with capture on, image bytes download with descriptor; failure keeps the caption', async () => {
+    const image: MetaInboundMediaEvent = {
+      ...voice, nativeMessageId: 'wamid.IMG3',
+      media: { kind: 'image', mediaId: '10', caption: 'صورة المنتج', mimeType: 'image/jpeg' },
+    };
+    const captured = await metaInboundMediaMessage(image, {
+      captureMedia: true,
+      download: async (_id, cap) => {
+        expect(cap).toBe(MEDIA_LIMITS.maxAudioBytes);
+        return { bytes: Buffer.from([255, 216, 255]), mimeType: 'image/jpeg' };
+      },
+    });
+    expect(captured.message.mediaBuffer?.byteLength).toBe(3);
+    expect(captured.message.mediaMimeType).toBe('image/jpeg');
+    expect(captured.message.mediaFileName).toBe('image');
+
+    const failed = await metaInboundMediaMessage(image, {
+      captureMedia: true,
+      download: async () => { throw new Error('cdn down'); },
+    });
+    expect(failed.message.mediaBuffer).toBeUndefined();
+    expect(failed.message.text).toBe('📷 صورة المنتج');
+  });
 });
 
 describe('Meta runtime stores inbound voice notes (#259)', () => {

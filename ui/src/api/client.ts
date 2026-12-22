@@ -1,4 +1,8 @@
 import { validateInteractivePayload, type InteractivePayload } from '../../../src/domain/interactive-message';
+import {
+  validateContactCardPayload, validateLiveShareStart, validateLiveShareUpdate, validateLocationPayload,
+  type ContactCardPayload, type LocationPayload,
+} from '../../../src/domain/location-contact-message';
 import { validatePollPayload, type PollPayload } from '../../../src/domain/poll-message';
 import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, MessageContextResult, MessageSearchPage, MessageSearchQuery, VoiceProfile, CallRecord, ChatListResponse, ChatListSort, ChatMessage, ChatSummary, ContactStage, ConversationLifecycleEvent, ConversationStatus, GroupAuditDto, GroupJoinDecisionDto, GroupJoinPolicyDto, GroupJoinPolicyUpdateDto, GroupJoinRequestsDto, GroupMetadataDto, GroupParticipantOutcomeDto, GroupSettingsPatchDto, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, MetaTemplateSummary, MetaTemplateSyncState, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode, FlywheelApplyResult, FlywheelLessonView, FlywheelOverview, FlywheelProposalView, FlywheelTraceView, RuleWindowView, OutboundHealth, StatusPostKind, StatusPostSummary, StatusPostView, VerificationDecisionView, VerificationStats } from './types';
 
@@ -1095,6 +1099,99 @@ export const api = {
       body: JSON.stringify({})
     });
     return handleResponse(res, 'Failed to close poll', responseContracts.closePoll);
+  },
+
+  /** #498: sends a native location pin through the owner route. */
+  async sendLocation(chatId: string, payload: LocationPayload, mutationId: string) {
+    const validated = validateLocationPayload(payload);
+    if (!validated.ok || !mutationId.trim()) throw new ApiError('Invalid location payload', 400);
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/location`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': mutationId },
+      redirect: 'error',
+      body: JSON.stringify({ location: validated.value })
+    });
+    return handleResponse(res, 'Failed to send location', responseContracts.sendLocationContact);
+  },
+
+  /** #498: sends a native contact card through the owner route. */
+  async sendContact(chatId: string, payload: ContactCardPayload, mutationId: string) {
+    const validated = validateContactCardPayload(payload);
+    if (!validated.ok || !mutationId.trim()) throw new ApiError('Invalid contact card payload', 400);
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/contact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': mutationId },
+      redirect: 'error',
+      body: JSON.stringify({ contact: validated.value })
+    });
+    return handleResponse(res, 'Failed to send contact card', responseContracts.sendLocationContact);
+  },
+
+  /** #504: start an owner live-location share (Baileys only). */
+  async startLiveShare(chatId: string, input: { latitude: number; longitude: number; durationSeconds: number; caption?: string; accuracyInMeters?: number; speedInMps?: number }, mutationId: string) {
+    const validated = validateLiveShareStart(input);
+    if (!validated.ok || !mutationId.trim()) throw new ApiError('Invalid live-location start', 400);
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/live-location/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': mutationId },
+      redirect: 'error',
+      body: JSON.stringify(validated.value)
+    });
+    return handleResponse(res, 'Failed to start live location', responseContracts.liveShareStart);
+  },
+
+  /** #504: one GPS tick for the active share; the server bounds the wire rate. */
+  async updateLiveShare(chatId: string, input: { latitude: number; longitude: number; clientSequence: number; accuracyInMeters?: number; speedInMps?: number }) {
+    const validated = validateLiveShareUpdate(input);
+    if (!validated.ok) throw new ApiError('Invalid live-location update', 400);
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/live-location/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      redirect: 'error',
+      body: JSON.stringify(validated.value)
+    });
+    return handleResponse(res, 'Failed to update live location', responseContracts.liveShareUpdate);
+  },
+
+  /** #504: stop the active share; sends the final update server-side. */
+  async stopLiveShare(chatId: string) {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/live-location/stop`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      redirect: 'error',
+      body: JSON.stringify({})
+    });
+    return handleResponse(res, 'Failed to stop live location', responseContracts.liveShareStop);
+  },
+
+  /** #504: the active share for a chat, if any. */
+  async getLiveShare(chatId: string) {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/live-location`, { redirect: 'error' });
+    return handleResponse(res, 'Failed to fetch live location', responseContracts.liveShareStatus);
+  },
+
+  /** #622: send a configured location/card by id; the payload stays server-side. */
+  async sendShareableSource(chatId: string, kind: 'location' | 'contact', sourceId: string, mutationId: string) {
+    const res = await fetch(`${BASE_URL}/shareable-sources/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': mutationId },
+      body: JSON.stringify({ chatId, kind, sourceId })
+    });
+    return handleResponse(res, 'Failed to send shareable source', responseContracts.sendShareable);
+  },
+
+  async getShareAudit() {
+    const res = await fetch(`${BASE_URL}/shareable-sources/audit`);
+    return handleResponse(res, 'Failed to fetch share audit', responseContracts.shareAudit);
+  },
+
+  async materializeShareCard(contactId: string, fields: string[], extras: { organization?: string; title?: string; email?: string; url?: string }) {
+    const res = await fetch(`${BASE_URL}/shareable-sources/cards/from-contact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contactId, fields, extras })
+    });
+    return handleResponse(res, 'Failed to build shareable card', responseContracts.shareCardMaterialized);
   },
 
   /** #418: sends reply buttons/a list; deliveryMode says native choices vs numbered-text fallback. */

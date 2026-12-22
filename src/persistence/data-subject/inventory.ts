@@ -252,6 +252,29 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   crm_webhook_deliveries: { kind: 'contact', columns: cols('chat_id') },
   crm_webhook_alerts: none('operator alerts about webhook endpoints'),
   crm_webhook_endpoints: none('webhook settings'),
+  // #504: Chatwoot bridge. Mappings and the mirror outbox name the chat (the
+  // outbox payload carries message text, so erasure must stop pending mirrors);
+  // inbound webhook archives are found through the mapping's conversation id.
+  chatwoot_mappings: { kind: 'contact', columns: cols('chat_id') },
+  chatwoot_message_map: { kind: 'contact', columns: cols('chat_id') },
+  chatwoot_outbox: { kind: 'contact', columns: cols('chat_id') },
+  chatwoot_inbound: {
+    kind: 'contact',
+    via: [{ parent: 'chatwoot_mappings', parentKey: 'conversation_id', columns: ['conversation_id'], brandColumn: 'brand_id' }],
+  },
+  chatwoot_settings: none('owner bridge configuration; no contact identifiers'),
+  chatwoot_bridge_state: none('bridge pause and sync bookkeeping; no contact identifiers'),
+  // #504 depth: staged bytes are the contact's own media, so erasure
+  // deletes them with the contact; audit rows name the chat (no content).
+  chatwoot_media_stage: { kind: 'contact', columns: cols('chat_id') },
+  chatwoot_sync_audit: { kind: 'contact', columns: cols('chat_id') },
+  // #504 remainder: live mirror sessions carry the contact's own
+  // coordinates, so they export and erase with the contact.
+  chatwoot_live_sessions: { kind: 'contact', columns: cols('chat_id', 'sender_id') },
+  // #504 remainder: owner live-share sessions name the chat they were
+  // shared with (the coordinates are the owner's own trail); they
+  // export and erase with that contact like the messages they anchor.
+  live_share_sessions: { kind: 'contact', columns: cols('chat_id') },
   // Stored API responses can carry the contact's own words (a sent text, a
   // created dossier), so receipts about a contact export and erase with
   // them; receipts with no chat_id (API keys, webhooks, tags) hold no

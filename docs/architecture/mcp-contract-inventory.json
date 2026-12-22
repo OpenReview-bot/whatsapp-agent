@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 200,
-      "toolListJsonBytes": 114508,
+      "count": 210,
+      "toolListJsonBytes": 122436,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -22,6 +22,8 @@
         "whatsapp_call_external_mcp_tool",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
+        "whatsapp_chatwoot_redrive_dead",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_claim_backfill_status",
@@ -135,10 +137,14 @@
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
+        "whatsapp_list_shareable_sources",
         "whatsapp_list_tags",
         "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_stop",
+        "whatsapp_live_location_update",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
         "whatsapp_memory_consolidate",
@@ -172,11 +178,15 @@
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
         "whatsapp_search_messages",
+        "whatsapp_send_contact",
         "whatsapp_send_file",
         "whatsapp_send_interactive",
+        "whatsapp_send_location",
         "whatsapp_send_message",
         "whatsapp_send_poll",
         "whatsapp_send_reaction",
+        "whatsapp_send_shareable_contact",
+        "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
@@ -218,11 +228,12 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 99,
-      "toolListJsonBytes": 49596,
+      "count": 101,
+      "toolListJsonBytes": 50468,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_claim_backfill_status",
@@ -296,6 +307,7 @@
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
+        "whatsapp_list_shareable_sources",
         "whatsapp_list_tags",
         "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
@@ -349,8 +361,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 201,
-      "toolListJsonBytes": 115312,
+      "count": 211,
+      "toolListJsonBytes": 123240,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -364,6 +376,8 @@
         "whatsapp_call_external_mcp_tool",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
+        "whatsapp_chatwoot_redrive_dead",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_claim_backfill_status",
@@ -478,10 +492,14 @@
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
+        "whatsapp_list_shareable_sources",
         "whatsapp_list_tags",
         "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_stop",
+        "whatsapp_live_location_update",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
         "whatsapp_memory_consolidate",
@@ -515,11 +533,15 @@
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
         "whatsapp_search_messages",
+        "whatsapp_send_contact",
         "whatsapp_send_file",
         "whatsapp_send_interactive",
+        "whatsapp_send_location",
         "whatsapp_send_message",
         "whatsapp_send_poll",
         "whatsapp_send_reaction",
+        "whatsapp_send_shareable_contact",
+        "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
@@ -563,8 +585,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 201,
-      "toolListJsonBytes": 115312,
+      "count": 211,
+      "toolListJsonBytes": 123240,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -578,6 +600,8 @@
         "whatsapp_call_external_mcp_tool",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
+        "whatsapp_chatwoot_redrive_dead",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_claim_backfill_status",
@@ -692,10 +716,14 @@
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
+        "whatsapp_list_shareable_sources",
         "whatsapp_list_tags",
         "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_stop",
+        "whatsapp_live_location_update",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
         "whatsapp_memory_consolidate",
@@ -729,11 +757,15 @@
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
         "whatsapp_search_messages",
+        "whatsapp_send_contact",
         "whatsapp_send_file",
         "whatsapp_send_interactive",
+        "whatsapp_send_location",
         "whatsapp_send_message",
         "whatsapp_send_poll",
         "whatsapp_send_reaction",
+        "whatsapp_send_shareable_contact",
+        "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
@@ -775,8 +807,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 200,
-      "toolListJsonBytes": 114508,
+      "count": 210,
+      "toolListJsonBytes": 122436,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -790,6 +822,8 @@
         "whatsapp_call_external_mcp_tool",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
+        "whatsapp_chatwoot_redrive_dead",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_claim_backfill_status",
@@ -903,10 +937,14 @@
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
+        "whatsapp_list_shareable_sources",
         "whatsapp_list_tags",
         "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_stop",
+        "whatsapp_live_location_update",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
         "whatsapp_memory_consolidate",
@@ -940,11 +978,15 @@
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
         "whatsapp_search_messages",
+        "whatsapp_send_contact",
         "whatsapp_send_file",
         "whatsapp_send_interactive",
+        "whatsapp_send_location",
         "whatsapp_send_message",
         "whatsapp_send_poll",
         "whatsapp_send_reaction",
+        "whatsapp_send_shareable_contact",
+        "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
@@ -986,8 +1028,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 200,
-      "toolListJsonBytes": 114508,
+      "count": 210,
+      "toolListJsonBytes": 122436,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1001,6 +1043,8 @@
         "whatsapp_call_external_mcp_tool",
         "whatsapp_catalog_sync_health",
         "whatsapp_chat_initiate",
+        "whatsapp_chatwoot_redrive_dead",
+        "whatsapp_chatwoot_status",
         "whatsapp_check_reply_window",
         "whatsapp_check_temporal_freshness",
         "whatsapp_claim_backfill_status",
@@ -1114,10 +1158,14 @@
         "whatsapp_list_quick_replies",
         "whatsapp_list_sales_catalog",
         "whatsapp_list_sales_orders",
+        "whatsapp_list_shareable_sources",
         "whatsapp_list_tags",
         "whatsapp_list_verification_records",
         "whatsapp_list_webhook_alerts",
         "whatsapp_list_webhooks",
+        "whatsapp_live_location_start",
+        "whatsapp_live_location_stop",
+        "whatsapp_live_location_update",
         "whatsapp_manage_contact_tags",
         "whatsapp_manage_memory",
         "whatsapp_memory_consolidate",
@@ -1151,11 +1199,15 @@
         "whatsapp_search_enterprise_memory",
         "whatsapp_search_learning_harness",
         "whatsapp_search_messages",
+        "whatsapp_send_contact",
         "whatsapp_send_file",
         "whatsapp_send_interactive",
+        "whatsapp_send_location",
         "whatsapp_send_message",
         "whatsapp_send_poll",
         "whatsapp_send_reaction",
+        "whatsapp_send_shareable_contact",
+        "whatsapp_send_shareable_location",
         "whatsapp_send_voice_note",
         "whatsapp_set_chat_mode",
         "whatsapp_set_chat_style",
@@ -1777,6 +1829,67 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_chatwoot_redrive_dead",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_chatwoot_redrive_dead",
+        "description": "Redrive every dead-lettered Chatwoot mirror delivery (#504) under its original idempotency key. Fix the bridge configuration first; redriven rows retry on the normal ladder.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_chatwoot_status",
+      "source": {
+        "path": "src/mcp/tools/crm-extended.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_chatwoot_status",
+        "description": "Read the Chatwoot bridge status (#504): enabled/configured state, settings (inbox routes, group/LID mirroring, snooze sync), mirror health (pending/failed/dead counts, snoozed and overdue snoozes), sync counters (labels, assignments, statuses, media mirrored/failed, unmapped assignments, reactions, templates, expired snoozes), pause reason, and last sync. Secrets are env-only and never returned.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -2743,12 +2856,14 @@
                 "type": "string",
                 "enum": [
                   "message.received",
+                  "message.reaction",
                   "message.sent",
                   "contact.created",
                   "dossier.fact_retracted",
                   "dossier.fact_reextracted",
                   "contact.stage_changed",
                   "contact.tagged",
+                  "contact.untagged",
                   "automation.triggered",
                   "conversation.status_changed",
                   "conversation.assigned",
@@ -2761,6 +2876,10 @@
                   "message.deleted",
                   "template.status_changed",
                   "interactive.prompt_sent",
+                  "location.sent",
+                  "live-location.sent",
+                  "contact.sent",
+                  "share.sent",
                   "interactive.selection_matched",
                   "interactive.selection_rejected",
                   "poll.created",
@@ -6762,6 +6881,38 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_list_shareable_sources",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "moderatorAgent"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_list_shareable_sources",
+        "description": "List the owner-configured business locations and contact cards that may be shared with customers (ids and labels only; coordinates and phone numbers are never returned).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_tags",
       "source": {
         "path": "src/mcp/server.ts",
@@ -6905,6 +7056,181 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_live_location_start",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_live_location_start",
+        "description": "Start an owner live-location share to a chat (Baileys only; Meta has no live surface). Sequenced updates follow via whatsapp_live_location_update; the share settles on stop, window expiry, or client inactivity. One active share per chat — a new start supersedes the old one.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "latitude": {
+              "type": "number",
+              "description": "Latitude between -90 and 90"
+            },
+            "longitude": {
+              "type": "number",
+              "description": "Longitude between -180 and 180"
+            },
+            "durationSeconds": {
+              "type": "number",
+              "description": "Sharing window in seconds (60-28800; WhatsApp offers 900, 3600, 28800)"
+            },
+            "caption": {
+              "type": "string",
+              "description": "Optional caption (max 300 chars)"
+            },
+            "accuracyInMeters": {
+              "type": "number",
+              "description": "Optional GPS accuracy in metres"
+            },
+            "speedInMps": {
+              "type": "number",
+              "description": "Optional speed in m/s"
+            },
+            "clientSequence": {
+              "type": "number",
+              "description": "Optional monotonic client sequence for ordering"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this start"
+            }
+          },
+          "required": [
+            "chatId",
+            "latitude",
+            "longitude",
+            "durationSeconds"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_live_location_stop",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_live_location_stop",
+        "description": "Stop the active owner live-location share in a chat: sends the final update and settles the share. Idempotent when no share is active.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            }
+          },
+          "required": [
+            "chatId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_live_location_update",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_live_location_update",
+        "description": "Send one position tick for the active owner live share in a chat. Ticks inside the wire bound (moved <25 m or <60 s since the last send, 5-minute heartbeat) coalesce without a send; out-of-order clientSequence values drop as stale.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "latitude": {
+              "type": "number",
+              "description": "Latitude between -90 and 90"
+            },
+            "longitude": {
+              "type": "number",
+              "description": "Longitude between -180 and 180"
+            },
+            "clientSequence": {
+              "type": "number",
+              "description": "Monotonic client sequence; must exceed the last accepted one"
+            },
+            "accuracyInMeters": {
+              "type": "number",
+              "description": "Optional GPS accuracy in metres"
+            },
+            "speedInMps": {
+              "type": "number",
+              "description": "Optional speed in m/s"
+            }
+          },
+          "required": [
+            "chatId",
+            "latitude",
+            "longitude",
+            "clientSequence"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -8506,6 +8832,107 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_send_contact",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_contact",
+        "description": "Send a native WhatsApp contact card through the send ledger. Only the fields given are exposed on the card; phone numbers are normalized to canonical international form. Works on Baileys and Meta Cloud (Meta requires the 24-hour service window).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "displayName": {
+              "type": "string",
+              "description": "Formatted name shown on the card (max 100 chars)"
+            },
+            "firstName": {
+              "type": "string"
+            },
+            "lastName": {
+              "type": "string"
+            },
+            "organization": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "phones": {
+              "type": "array",
+              "description": "1-5 phone numbers; each {phone, type?} with type CELL, WORK, HOME, MAIN or OTHER",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "phone": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "CELL",
+                      "WORK",
+                      "HOME",
+                      "MAIN",
+                      "OTHER"
+                    ]
+                  }
+                },
+                "required": [
+                  "phone"
+                ]
+              }
+            },
+            "emails": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Up to 3 email addresses"
+            },
+            "url": {
+              "type": "string",
+              "description": "Optional https URL without credentials"
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId",
+            "displayName",
+            "phones"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_send_file",
       "source": {
         "path": "src/mcp/tools/media-sends.ts",
@@ -8517,7 +8944,7 @@
       },
       "schema": {
         "name": "whatsapp_send_file",
-        "description": "Send a file (document, image, or audio file) from the allowlisted media store to a WhatsApp chat. mediaRef is a relative path inside an owner-configured media root (see the media outbox upload route) — arbitrary host paths, traversal, and symlink escapes are refused. Content is sniffed and size-capped per WhatsApp limits; the send rides the send ledger with pacing and idempotency (mutationId).",
+        "description": "Send a file (document, image, audio file, or video) from the allowlisted media store to a WhatsApp chat. mediaRef is a relative path inside an owner-configured media root (see the media outbox upload route) — arbitrary host paths, traversal, and symlink escapes are refused. Content is sniffed and size-capped per WhatsApp limits (video: MP4/3GPP up to 16 MiB; Meta Cloud accepts MP4/3GPP only); the send rides the send ledger with pacing and idempotency (mutationId).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -8531,7 +8958,7 @@
             },
             "caption": {
               "type": "string",
-              "description": "Optional caption (document/image; audio files ignore captions)"
+              "description": "Optional caption (document/image/video; audio files ignore captions)"
             },
             "replyToMessageId": {
               "type": "string",
@@ -8676,6 +9103,71 @@
           "required": [
             "chatId",
             "interactive"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_send_location",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_location",
+        "description": "Send a native WhatsApp location pin (latitude -90..90, longitude -180..180, optional name/address) through the send ledger. Works on Baileys and Meta Cloud (Meta requires the 24-hour service window).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "latitude": {
+              "type": "number",
+              "description": "Latitude between -90 and 90"
+            },
+            "longitude": {
+              "type": "number",
+              "description": "Longitude between -180 and 180"
+            },
+            "name": {
+              "type": "string",
+              "description": "Optional place name (max 100 chars)"
+            },
+            "address": {
+              "type": "string",
+              "description": "Optional street address (max 300 chars)"
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId",
+            "latitude",
+            "longitude"
           ]
         },
         "annotations": {
@@ -8870,6 +9362,112 @@
         "core-minimal-meta-cloud"
       ],
       "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_send_shareable_contact",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "moderatorAgent",
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_shareable_contact",
+        "description": "Send an owner-configured contact card by source id (from whatsapp_list_shareable_sources) through the send ledger. Card fields come from settings, never from the caller.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "sourceId": {
+              "type": "string",
+              "description": "Configured contact card source id"
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId",
+            "sourceId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_send_shareable_location",
+      "source": {
+        "path": "src/mcp/server.ts",
+        "directContextReferences": [
+          "moderatorAgent",
+          "whatsappClient"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_send_shareable_location",
+        "description": "Send an owner-configured business location by source id (from whatsapp_list_shareable_sources) through the send ledger. Coordinates come from settings, never from the caller.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp Chat JID"
+            },
+            "sourceId": {
+              "type": "string",
+              "description": "Configured location source id"
+            },
+            "replyToMessageId": {
+              "type": "string",
+              "description": "Optional ID of the message to quote/reply to"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this send action"
+            }
+          },
+          "required": [
+            "chatId",
+            "sourceId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
       "resultContract": "undeclared-tool-specific-output"
     },
     {
@@ -9858,12 +10456,14 @@
               "type": "string",
               "enum": [
                 "message.received",
+                "message.reaction",
                 "message.sent",
                 "contact.created",
                 "dossier.fact_retracted",
                 "dossier.fact_reextracted",
                 "contact.stage_changed",
                 "contact.tagged",
+                "contact.untagged",
                 "automation.triggered",
                 "conversation.status_changed",
                 "conversation.assigned",
@@ -9876,6 +10476,10 @@
                 "message.deleted",
                 "template.status_changed",
                 "interactive.prompt_sent",
+                "location.sent",
+                "live-location.sent",
+                "contact.sent",
+                "share.sent",
                 "interactive.selection_matched",
                 "interactive.selection_rejected",
                 "poll.created",
@@ -10522,12 +11126,14 @@
                 "type": "string",
                 "enum": [
                   "message.received",
+                  "message.reaction",
                   "message.sent",
                   "contact.created",
                   "dossier.fact_retracted",
                   "dossier.fact_reextracted",
                   "contact.stage_changed",
                   "contact.tagged",
+                  "contact.untagged",
                   "automation.triggered",
                   "conversation.status_changed",
                   "conversation.assigned",
@@ -10540,6 +11146,10 @@
                   "message.deleted",
                   "template.status_changed",
                   "interactive.prompt_sent",
+                  "location.sent",
+                  "live-location.sent",
+                  "contact.sent",
+                  "share.sent",
                   "interactive.selection_matched",
                   "interactive.selection_rejected",
                   "poll.created",
@@ -10714,6 +11324,8 @@
       "whatsapp_call_external_mcp_tool",
       "whatsapp_catalog_sync_health",
       "whatsapp_chat_initiate",
+      "whatsapp_chatwoot_redrive_dead",
+      "whatsapp_chatwoot_status",
       "whatsapp_check_reply_window",
       "whatsapp_check_temporal_freshness",
       "whatsapp_claim_backfill_status",
@@ -10828,10 +11440,14 @@
       "whatsapp_list_quick_replies",
       "whatsapp_list_sales_catalog",
       "whatsapp_list_sales_orders",
+      "whatsapp_list_shareable_sources",
       "whatsapp_list_tags",
       "whatsapp_list_verification_records",
       "whatsapp_list_webhook_alerts",
       "whatsapp_list_webhooks",
+      "whatsapp_live_location_start",
+      "whatsapp_live_location_stop",
+      "whatsapp_live_location_update",
       "whatsapp_manage_contact_tags",
       "whatsapp_manage_memory",
       "whatsapp_memory_consolidate",
@@ -10865,11 +11481,15 @@
       "whatsapp_search_enterprise_memory",
       "whatsapp_search_learning_harness",
       "whatsapp_search_messages",
+      "whatsapp_send_contact",
       "whatsapp_send_file",
       "whatsapp_send_interactive",
+      "whatsapp_send_location",
       "whatsapp_send_message",
       "whatsapp_send_poll",
       "whatsapp_send_reaction",
+      "whatsapp_send_shareable_contact",
+      "whatsapp_send_shareable_location",
       "whatsapp_send_voice_note",
       "whatsapp_set_chat_mode",
       "whatsapp_set_chat_style",
@@ -10912,6 +11532,7 @@
       "whatsapp_approve_draft",
       "whatsapp_assign_conversation",
       "whatsapp_backfill_claim_traces",
+      "whatsapp_chatwoot_redrive_dead",
       "whatsapp_clean_workspace",
       "whatsapp_close_poll",
       "whatsapp_compact_learning",

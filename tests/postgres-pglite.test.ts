@@ -30,10 +30,10 @@ async function hasTable(db: PGlite, name: string): Promise<boolean> {
 describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
   const table = hasTable;
 
-  test('migrations apply 001 to 028, are idempotent, and refuse a newer schema', async () => {
+  test('migrations apply 001 to 034, are idempotent, and refuse a newer schema', async () => {
     const db = new PGlite();
     const first = await migratePostgres(pgClient(db));
-    expect(first).toEqual({ applied: true, version: 28 });
+    expect(first).toEqual({ applied: true, version: 34 });
     expect(await table(db, 'schema_migrations')).toBe(true);
     expect(await table(db, 'knowledge_chunks')).toBe(true);
     expect(await table(db, 'learning_states')).toBe(true);
@@ -78,6 +78,11 @@ describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
     expect(await table(db, 'status_posts')).toBe(true);
     expect(await table(db, 'status_post_views')).toBe(true);
     expect(await table(db, 'crm_label_links')).toBe(true);
+    expect(await table(db, 'chatwoot_mappings')).toBe(true);
+    expect(await table(db, 'chatwoot_outbox')).toBe(true);
+    expect(await table(db, 'chatwoot_inbound')).toBe(true);
+    expect(await table(db, 'chatwoot_media_stage')).toBe(true);
+    expect(await table(db, 'chatwoot_sync_audit')).toBe(true);
     const lifecycleColumns = await db.query<{ column_name: string }>(
       "SELECT column_name FROM information_schema.columns WHERE table_schema = 'wa_agent' AND table_name = 'chats'",
     );
@@ -87,6 +92,23 @@ describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
       "SELECT indexname FROM pg_indexes WHERE schemaname = 'wa_agent' AND tablename = 'messages'",
     );
     expect(senderIndex.rows.map((row) => row.indexname)).toContain('idx_wa_messages_sender_time');
+    // #504 final (v11): routing/toggle columns on settings, inbox custody
+    // and snooze expiry on mappings.
+    const chatwootColumns = await db.query<{ table_name: string; column_name: string }>(
+      "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'wa_agent' AND table_name IN ('chatwoot_settings', 'chatwoot_mappings')",
+    );
+    const columnNames = chatwootColumns.rows.map((row) => `${row.table_name}.${row.column_name}`);
+    expect(columnNames).toContain('chatwoot_settings.inbox_routes_json');
+    expect(columnNames).toContain('chatwoot_settings.group_mirror');
+    expect(columnNames).toContain('chatwoot_mappings.inbox_id');
+    expect(columnNames).toContain('chatwoot_mappings.snooze_until');
+    const shareColumns = await db.query<{ table_name: string; column_name: string }>(
+      "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'wa_agent' AND table_name IN ('drafts', 'messages')",
+    );
+    const shareNames = shareColumns.rows.map((row) => `${row.table_name}.${row.column_name}`);
+    expect(shareNames).toContain('drafts.share_selection');
+    expect(shareNames).toContain('messages.location_json');
+    expect(shareNames).toContain('messages.contact_json');
     expect((await migratePostgres(pgClient(db))).applied).toBe(false);
     await db.query('INSERT INTO wa_agent.schema_migrations(version, applied_at) VALUES (99, 1)');
     const error: unknown = await migratePostgres(pgClient(db)).catch((cause: unknown) => cause);
@@ -105,7 +127,7 @@ describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
       expect(await table(db, 'webhook_archive')).toBe(true);
       expect(await table(db, 'idempotency_receipts')).toBe(version === 4);
       expect(await table(db, 'transport_health')).toBe(false);
-      expect(await migratePostgres(pgClient(db))).toEqual({ applied: true, version: 28 });
+      expect(await migratePostgres(pgClient(db))).toEqual({ applied: true, version: 34 });
       expect(await table(db, 'webhook_archive')).toBe(true);
       expect(await table(db, 'webhook_archive_contacts')).toBe(true);
       expect(await table(db, 'idempotency_receipts')).toBe(true);
@@ -125,7 +147,7 @@ describe('PostgreSQL schema on a real Postgres engine (PGlite)', () => {
         ALTER TABLE wa_agent.chats DROP COLUMN conversation_status;
         DELETE FROM wa_agent.schema_migrations WHERE version = 6;
         INSERT INTO wa_agent.chats (id, brand_id, name) VALUES ('old', 'test', 'Before migration');`);
-      expect(await migratePostgres(pgClient(db))).toEqual({ applied: true, version: 28 });
+      expect(await migratePostgres(pgClient(db))).toEqual({ applied: true, version: 34 });
       const result = await db.query("SELECT name, conversation_status FROM wa_agent.chats WHERE id = 'old'");
       expect(result.rows).toEqual([{ name: 'Before migration', conversation_status: 'open' }]);
       expect(await table(db, 'transport_health')).toBe(true);

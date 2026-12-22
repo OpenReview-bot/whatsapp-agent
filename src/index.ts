@@ -27,7 +27,7 @@ import { BroadcastComposer } from './agent/broadcast-composer';
 import { BroadcastOrchestrator } from './agent/broadcast-orchestrator';
 import { registerBroadcastTools } from './agent/broadcast-tools';
 import { registerStatusTools } from './agent/status-tools';
-import { registerOperationalHarnessTools } from './agent/harness-tools';
+import { registerOperationalHarnessTools, registerShareableSourceTools } from './agent/harness-tools';
 import { registerContextHarnessTools } from './agent/context-harness-tools';
 import type { FollowUpTrigger } from './agent/follow-ups';
 import { AudioTranscriber } from './ai/audio-transcriber';
@@ -48,7 +48,10 @@ import type { PacingRecord, SendIntentInput } from './domain/send-ledger';
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
-import { prepareMediaForSend, resolveMediaRoots } from './media/media-store';
+import { LiveShareService } from './domain/live-share-service';
+import { ChatwootBridge } from './integrations/chatwoot/chatwoot-bridge';
+import { chatwootEnvConfig } from './integrations/chatwoot/chatwoot-types';
+import { admitMedia, mediaOutboxDir, prepareMediaForSend, resolveMediaRoots, writeOutboxFile } from './media/media-store';
 import { sharedAudioPrep } from './media/audio-prep';
 import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from './domain/outbound-budget';
 import { createWhatsAppVerificationService, type WhatsAppVerificationService } from './domain/whatsapp-verification';
@@ -58,6 +61,8 @@ import type { SendIntent } from './domain/send-ledger';
 import { validateInteractivePayload } from './domain/interactive-message';
 import { validatePollPayload } from './domain/poll-message';
 import { mapPollVoteHashes } from './domain/poll-vote-crypto';
+import { renderContactSummary, renderLocationSummary, type LiveLocationUpdate } from './domain/location-contact-message';
+import { resolveSharePayload, shareSourceMetadata } from './domain/shareable-sources';
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
@@ -74,8 +79,8 @@ import { planVoiceDesign } from './ai/voice-design-planner';
 import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import {
-  mapBaileysPairingState, mapBaileysReceipt, mapHistoryCoverageUpdated, mapInteractiveSelection, mapMessageDeleted, mapMessageEdited, mapMetaStatusEvent, mapMetaTemplateEvent, mapOutboundBudgetEvent,
-  mapPollClosed, mapPollVoted,
+  mapBaileysPairingState, mapBaileysReceipt, mapHistoryCoverageUpdated, mapInteractiveSelection, mapMessageDeleted, mapMessageEdited,
+  mapMetaStatusEvent, mapMetaTemplateEvent, mapOutboundBudgetEvent, mapPollClosed, mapPollVoted, mapMessageReaction, mapMessageSent,
   type CatalogEmission, type CatalogSource,
 } from './domain/event-catalog';
 import { HistoryBackfillService } from './domain/history-backfill';
@@ -126,6 +131,21 @@ import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
 import { McpClientManager } from './mcp/client-manager';
 import { DATA_DIRECTORIES, dataFilePath, DATA_FILES } from './persistence/sqlite/data-files';
+
+/** #504: the bridge-facing update shape of a live message's payload. */
+function liveUpdateOf(msg: ChatMessage): LiveLocationUpdate | undefined {
+  const live = msg.liveLocation;
+  if (!live) return undefined;
+  return {
+    latitude: live.latitude, longitude: live.longitude, sequenceNumber: live.sequenceNumber,
+    ...(live.caption ? { caption: live.caption } : {}),
+    ...(live.accuracyInMeters !== undefined ? { accuracyInMeters: live.accuracyInMeters } : {}),
+    ...(live.speedInMps !== undefined ? { speedInMps: live.speedInMps } : {}),
+    ...(live.timeOffsetSeconds !== undefined ? { timeOffsetSeconds: live.timeOffsetSeconds } : {}),
+    ...(live.durationSeconds !== undefined ? { durationSeconds: live.durationSeconds } : {}),
+    ...(live.endedAt !== undefined ? { final: true } : {}),
+  };
+}
 
 export async function createFableWhatsAppAgent(options: {
   port?: number;
@@ -517,6 +537,8 @@ export async function createFableWhatsAppAgent(options: {
     verification?: WhatsAppVerificationService;
     statusService?: StatusService;
     labelSync?: LabelSyncService;
+    /** #504 final: set after bridge construction; send staging reads it. */
+    chatwootBridge?: ChatwootBridge;
   } = {};
 
   const ceoSettings = new CeoExecutiveSettingsStore(dataDir);
@@ -728,6 +750,42 @@ export async function createFableWhatsAppAgent(options: {
                 sse.broadcast('chat_updated', { chatId: targetChatId });
               });
             },
+            sendLocation: async (targetChatId, payload) => {
+              const sendIntents = deferredServices.sendIntents;
+              if (!sendIntents) return;
+              const replyIdx = ++autoReplyIndex;
+              await rateLimiter.enqueue(targetChatId, async () => {
+                await sendIntents.sendLocation({
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:automation-location:${replyIdx}`,
+                  sourceRevision: 1,
+                  actionKind: 'location',
+                  chatId: targetChatId,
+                  text: renderLocationSummary(payload),
+                  location: payload,
+                  policyRevision: moderatorAgent.getPolicy().version
+                });
+                sse.broadcast('chat_updated', { chatId: targetChatId });
+              });
+            },
+            sendContact: async (targetChatId, payload) => {
+              const sendIntents = deferredServices.sendIntents;
+              if (!sendIntents) return;
+              const replyIdx = ++autoReplyIndex;
+              await rateLimiter.enqueue(targetChatId, async () => {
+                await sendIntents.sendContact({
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:automation-contact:${replyIdx}`,
+                  sourceRevision: 1,
+                  actionKind: 'contact',
+                  chatId: targetChatId,
+                  text: renderContactSummary(payload),
+                  contact: payload,
+                  policyRevision: moderatorAgent.getPolicy().version
+                });
+                sse.broadcast('chat_updated', { chatId: targetChatId });
+              });
+            },
             sendText: async (targetChatId, text) => {
               const sendIntents = deferredServices.sendIntents;
               if (!sendIntents) return { disposition: 'failed' as const, state: 'unavailable' };
@@ -814,7 +872,8 @@ export async function createFableWhatsAppAgent(options: {
           }
 
           // #333: an acknowledgement can be a reaction with no text; it is delivered on its own.
-          if (result.shouldSendImmediately && (result.decision.replyText || result.decision.suggestedReaction)) {
+          // #622: a share selection delivers its configured payload even with no text.
+          if (result.shouldSendImmediately && (result.decision.replyText || result.decision.suggestedReaction || result.decision.shareSelection)) {
             await rateLimiter.enqueue(fusedMsg.chatId, async () => {
               const capHold = coordinator.checkAutopilotReplyCap(fusedMsg);
               if (capHold) {
@@ -860,6 +919,47 @@ export async function createFableWhatsAppAgent(options: {
               // #333: an acknowledgement whose reaction could not be delivered is answered in a few words.
               const replyText = result.decision.replyText
                 ?? (reactionNotSent ? result.decision.acknowledgement?.fallbackText ?? '' : '');
+
+              // #622: the configured payload is read from settings now and
+              // sent through the ledger with every guard the text path gets;
+              // the accompanying text follows as a normal bubble below.
+              if (result.decision.shareSelection) {
+                const selection = result.decision.shareSelection;
+                const payload = resolveSharePayload(moderatorAgent.getPersona(), selection);
+                if (!payload) {
+                  logEvent('warn', 'share_source_unavailable_at_delivery', { kind: selection.kind, sourceId: selection.sourceId });
+                } else if ('location' in payload) {
+                  const shareResult = await sendIntents.sendLocation({
+                    sourceKind: 'autopilot',
+                    sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:share:${selection.sourceId}`,
+                    sourceRevision: 1,
+                    actionKind: 'location',
+                    chatId: fusedMsg.chatId,
+                    text: renderLocationSummary(payload.location),
+                    location: payload.location,
+                    replyToMessageId: fusedMsg.id,
+                    policyRevision: moderatorAgent.getPolicy().version
+                  });
+                  if (!['accepted', 'delivered', 'read'].includes(shareResult.intent.state)) {
+                    logEvent('warn', 'share_delivery_pending', { kind: selection.kind, state: shareResult.intent.state });
+                  }
+                } else {
+                  const shareResult = await sendIntents.sendContact({
+                    sourceKind: 'autopilot',
+                    sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:share:${selection.sourceId}`,
+                    sourceRevision: 1,
+                    actionKind: 'contact',
+                    chatId: fusedMsg.chatId,
+                    text: renderContactSummary(payload.contact),
+                    contact: payload.contact,
+                    replyToMessageId: fusedMsg.id,
+                    policyRevision: moderatorAgent.getPolicy().version
+                  });
+                  if (!['accepted', 'delivered', 'read'].includes(shareResult.intent.state)) {
+                    logEvent('warn', 'share_delivery_pending', { kind: selection.kind, state: shareResult.intent.state });
+                  }
+                }
+              }
               if (!replyText) {
                 sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
                 return;
@@ -1259,6 +1359,29 @@ export async function createFableWhatsAppAgent(options: {
       )) return;
     }
 
+    // #504 live location: updates fold into the sender's anchor pin.
+    // Only a share start is a conversational message (persist, job,
+    // catalog below); an update moves the pin, stages the bounded
+    // mirror update, and never spawns a moderator turn per GPS tick.
+    if (msg.type === 'live-location' && msg.liveLocation) {
+      const folded = memoryStore.applyLiveLocationUpdate(msg);
+      if (folded.outcome !== 'start') {
+        const live = liveUpdateOf(msg);
+        if (live && !msg.isFromMe && delivery?.historical !== true && delivery?.replayed !== true) {
+          chatwootBridge.stageLiveLocationUpdate({
+            chatId: msg.chatId, waMessageId: msg.id, senderId: msg.sender,
+            ...(msg.senderName ? { senderName: msg.senderName } : {}),
+            live, updatedAt: msg.timestamp,
+          });
+        }
+        if (folded.message && delivery?.historical !== true) {
+          sse.broadcast('message_updated', folded.message);
+          sse.broadcast('chat_updated', { chatId: msg.chatId });
+        }
+        return;
+      }
+    }
+
     // WhatsApp's own service account (welcome and security notices) is stored so the owner
     // sees it, but it is not a customer: no reply job, broadcast tracking or follow-up.
     const fromWhatsAppService = isWhatsAppServiceChat(msg.chatId);
@@ -1347,12 +1470,61 @@ export async function createFableWhatsAppAgent(options: {
         // #257: live inbound replies feed the low-reply-rate auto-pause rule.
         deferredServices.outboundGate?.recordInboundReply(msg.chatId, msg.timestamp);
         const catalogSource: CatalogSource = transportMode === 'meta-cloud' ? 'meta-cloud' : 'baileys';
+        // #504: stage captured media bytes for the Chatwoot mirror before
+        // the catalog emission enqueues its instruction (bytes never ride
+        // the catalog itself — only the descriptor does).
+        // #504 inbound pins: stage the validated payload before the
+        // emission, same order as media bytes — coordinates never ride
+        // the catalog, only the hasLocation fact does.
+        if (msg.location) {
+          chatwootBridge.stageInboundLocation({
+            chatId: msg.chatId, waMessageId: msg.id, location: msg.location,
+            ...(msg.senderName ? { senderName: msg.senderName } : {}),
+          });
+        }
+        // #504 inbound cards + live starts: same staging order — the
+        // validated payloads enqueue before the emission, whose
+        // metadata-only facts dedupe against them.
+        if (msg.contact || msg.sharedContacts) {
+          chatwootBridge.stageInboundContactCards({
+            chatId: msg.chatId, waMessageId: msg.id,
+            contacts: msg.sharedContacts ?? (msg.contact ? [msg.contact] : []),
+            ...(msg.droppedContactCards ? { droppedCount: msg.droppedContactCards } : {}),
+            ...(msg.senderName ? { senderName: msg.senderName } : {}),
+          });
+        }
+        const liveStart = liveUpdateOf(msg);
+        if (liveStart) {
+          chatwootBridge.stageLiveLocationUpdate({
+            chatId: msg.chatId, waMessageId: msg.id, senderId: msg.sender,
+            ...(msg.senderName ? { senderName: msg.senderName } : {}),
+            live: liveStart, updatedAt: msg.timestamp,
+          });
+        }
+        const mediaKind = msg.mediaKind ?? (msg.type && msg.type !== 'text' ? msg.type : undefined);
+        if (mediaKind && msg.mediaBuffer && msg.mediaBuffer.byteLength > 0) {
+          chatwootBridge.stageInboundMedia({
+            chatId: msg.chatId, waMessageId: msg.id, kind: mediaKind,
+            mimeType: msg.mediaMimeType ?? 'application/octet-stream',
+            fileName: msg.mediaFileName ?? mediaKind,
+            bytes: msg.mediaBuffer,
+          });
+        }
         emitCatalog({
           event: 'message.received',
           data: {
             chatId: msg.chatId, messageId: msg.id,
             ...(msg.text ? { text: msg.text } : {}),
             messageType: msg.type ?? 'text', timestamp: msg.timestamp,
+            ...(mediaKind ? { mediaKind, mediaMimeType: msg.mediaMimeType, mediaFileName: msg.mediaFileName } : {}),
+            // #504 final: group mirrors attribute messages to their sender.
+            ...(msg.sender && msg.sender !== msg.chatId ? { senderId: msg.sender } : {}),
+            ...(msg.senderName ? { senderName: msg.senderName } : {}),
+            ...(msg.location ? { hasLocation: true } : {}),
+            ...(msg.contact || msg.sharedContacts
+              ? { hasContactCard: true, contactCardCount: (msg.sharedContacts ?? [msg.contact]).length }
+              : {}),
+            ...(msg.liveLocation ? { hasLiveLocation: true } : {}),
           },
         }, catalogSource);
         if (wasNewContact) {
@@ -1686,10 +1858,26 @@ export async function createFableWhatsAppAgent(options: {
       const kind = receipt ?? (status === 'delivered' || status === 'read' ? status : status === 'sent' ? 'sent' : undefined);
       if (kind) emitCatalog(mapBaileysReceipt({ chatId, messageId, receipt: kind }), 'baileys');
     },
-    onReaction: ({ chatId, messageId, emoji }) => {
+    onReaction: ({ chatId, messageId, emoji, fromMe }) => {
       memoryStore.addReaction(chatId, messageId, emoji);
       sse.broadcast('message_reaction', { chatId, messageId, emoji });
       sse.broadcast('chat_updated', { chatId });
+      // #504 final: reactions reach catalog subscribers (the Chatwoot
+      // mirror above all). Customer reactions emit message.reaction;
+      // owner reactions from the phone emit message.sent as a reaction
+      // dispatch. #504 remainder: removals (empty emoji) emit too, as
+      // explicit retractions a mirror can surface honestly.
+      if (fromMe) {
+        emitCatalog(mapMessageSent({
+          chatId, text: emoji, status: 'sent', sourceKind: 'ui', sourceId: `phone-reaction:${messageId}`,
+          actionKind: 'reaction', reactionEmoji: emoji, reactionTargetMessageId: messageId,
+          ...(emoji ? {} : { reactionRemoved: true }),
+        }), 'baileys');
+      } else {
+        emitCatalog(mapMessageReaction({
+          chatId, messageId, reactionEmoji: emoji, ...(emoji ? {} : { reactionRemoved: true }),
+        }), 'baileys');
+      }
     },
     // #495: sender edits correct stored history and replan stale replies.
     onMessageEdit: (event, metadata) => {
@@ -1805,6 +1993,11 @@ export async function createFableWhatsAppAgent(options: {
           error: err instanceof Error ? err.message : String(err),
         });
       }
+    },
+    // #504: capture inbound media bytes only while the Chatwoot mirror wants them.
+    mediaCaptureEnabled: () => {
+      const settings = memoryStore.getChatwootStore().getSettings();
+      return settings.enabled && settings.mediaMirror;
     },
     onMessage: handleInboundMessage,
     onDroppedMessage: ({ reason, raw, historical, messageId }) => {
@@ -1966,6 +2159,20 @@ export async function createFableWhatsAppAgent(options: {
       if (message) sse.broadcast('new_message', message);
       return;
     }
+    if (event.kind === 'inbound_reaction') {
+      // #504 final: Meta reactions join the same reaction surface as
+      // Baileys — stored, broadcast, and catalogued for mirrors. #504
+      // remainder: an empty emoji is a removal and catalogues as an
+      // explicit retraction, never as silence.
+      memoryStore.addReaction(event.chatId, event.targetMessageId, event.emoji);
+      sse.broadcast('message_reaction', { chatId: event.chatId, messageId: event.targetMessageId, emoji: event.emoji });
+      sse.broadcast('chat_updated', { chatId: event.chatId });
+      emitCatalog(mapMessageReaction({
+        chatId: event.chatId, messageId: event.targetMessageId, reactionEmoji: event.emoji,
+        ...(event.emoji ? {} : { reactionRemoved: true }),
+      }), 'meta-cloud');
+      return;
+    }
     if (event.kind === 'unsupported_content') {
       // WA-024: surface unsupported inbound content explicitly; never fake
       // parity by routing it into the text pipeline.
@@ -1987,7 +2194,12 @@ export async function createFableWhatsAppAgent(options: {
         download: (mediaId, capBytes) => client.downloadMedia(mediaId, capBytes),
         transcriber: audioTranscriber,
         limiter: sharedMediaLimiter,
-        alreadyStored: !!memoryStore.getMessage(event.chatId, event.nativeMessageId)
+        alreadyStored: !!memoryStore.getMessage(event.chatId, event.nativeMessageId),
+        // #504: capture non-audio bytes only while the Chatwoot mirror wants them.
+        captureMedia: (() => {
+          const settings = memoryStore.getChatwootStore().getSettings();
+          return settings.enabled && settings.mediaMirror;
+        })()
       });
       if (audio) {
         logEvent(audio === 'transcribed' || audio === 'skipped_duplicate' ? 'info' : 'warn', 'meta_inbound_audio', {
@@ -1997,6 +2209,40 @@ export async function createFableWhatsAppAgent(options: {
       await handleInboundMessage(event.quotedMessageId ? { ...message, replyToId: event.quotedMessageId } : message, {
         historical: false,
         // This callback is reached only after signature, WABA and phone-number checks.
+        replyContext: event.replyContext ?? 'standalone',
+        provenance: brandId ? {
+          provider: 'meta-cloud',
+          providerMessageId: event.nativeMessageId,
+          transportAccountId: metaConfig.phoneNumberId,
+          brandId
+        } : undefined
+      });
+      return;
+    }
+    if (event.kind === 'inbound_shareable') {
+      // #622: pins and cards join the pipeline as typed messages with the
+      // outbound summary text; the payload rides beside it for the cockpit.
+      recordAttribution(event);
+      const firstCard = event.contacts?.[0];
+      await handleInboundMessage({
+        id: event.nativeMessageId,
+        chatId: event.chatId,
+        sender: event.chatId,
+        text: event.location
+          ? renderLocationSummary(event.location)
+          : firstCard
+            ? renderContactSummary(firstCard)
+            : event.contacts ? '👤 [بطاقة تواصل]' : '📍 [موقع]',
+        timestamp: event.timestampMs,
+        isFromMe: false,
+        type: event.contacts ? 'contact' : 'location',
+        ...(event.location ? { location: event.location } : {}),
+        ...(firstCard ? { contact: firstCard } : {}),
+        ...(event.contacts && event.contacts.length > 1 ? { sharedContacts: event.contacts } : {}),
+        ...(event.droppedContactCards ? { droppedContactCards: event.droppedContactCards } : {}),
+        ...(event.quotedMessageId ? { replyToId: event.quotedMessageId } : {})
+      }, {
+        historical: false,
         replyContext: event.replyContext ?? 'standalone',
         provenance: brandId ? {
           provider: 'meta-cloud',
@@ -2271,6 +2517,8 @@ export async function createFableWhatsAppAgent(options: {
     verification,
     cancelOnNewMessage: () => moderatorAgent.getPersona().cancelOnNewMessage,
     customerTyping,
+    // #622: share draft approvals re-read the configured payload from settings.
+    resolveSharePayload: (selection) => resolveSharePayload(moderatorAgent.getPersona(), selection),
     brandId: recipientDirectory ? brandId : undefined,
     recipientDirectory,
     interactiveTransport: metaClient && recipientDirectory && brandId ? {
@@ -2372,9 +2620,40 @@ export async function createFableWhatsAppAgent(options: {
     },
     prepareLinkPreview: (text) => linkPreviewResolver.resolve(text),
     sendReaction: sendChatReaction,
-    sendSticker: transportMode === 'baileys' && whatsappClient
-      ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
-      : undefined,
+    // #498: location/contact ride both transports; Meta enforces its 24-hour
+    // service window inside the transport, Baileys sends natively.
+    locationContactSource: metaClient ? 'meta-cloud' : 'baileys',
+    sendLocation: (chatId, payload, sendOptions) => {
+      if (!metaClient) {
+        if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
+        return whatsappClient.sendLocation(chatId, payload, sendOptions);
+      }
+      return metaClient.sendLocation({ to: chatId, payload, replyToMessageId: sendOptions?.replyToMessageId, lastInboundAtMs: lastInboundAtMs(chatId) });
+    },
+    sendContact: (chatId, payload, sendOptions) => {
+      if (!metaClient) {
+        if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
+        return whatsappClient.sendContact(chatId, payload, sendOptions);
+      }
+      return metaClient.sendContacts({ to: chatId, payload, replyToMessageId: sendOptions?.replyToMessageId, lastInboundAtMs: lastInboundAtMs(chatId) });
+    },
+    // #504: owner live shares are Baileys-only — Meta has no live
+    // surface, so meta mode leaves the adapter unwired and the
+    // capability row says so honestly.
+    ...(metaClient ? {} : {
+      sendLiveLocation: (chatId: string, update: LiveLocationUpdate) => {
+        if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
+        return whatsappClient.sendLiveLocation(chatId, update);
+      },
+    }),
+    sendSticker: metaClient
+      ? (chatId, bytes, sendOptions) => metaClient.sendSticker({
+        to: chatId, bytes, replyToMessageId: sendOptions?.replyToMessageId,
+        lastInboundAtMs: lastInboundAtMs(chatId),
+      })
+      : transportMode === 'baileys' && whatsappClient
+        ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
+        : undefined,
     // Send the exact inspected bytes. Catalog URL images stay Baileys-only;
     // #584 media-ref images upload by media ID on Meta.
     prepareImage: transportMode === 'baileys' && whatsappClient ? (mediaUrl) => fetchGuardedImage(mediaUrl) : undefined,
@@ -2442,6 +2721,23 @@ export async function createFableWhatsAppAgent(options: {
         kind: 'audio', buffer: prepared.bytes, mimetype: prepared.mimetype
       }, { replyToMessageId: sendOptions?.replyToMessageId });
     },
+    // #504 final: video file sends on both transports.
+    sendVideoFile: (chatId, prepared, sendOptions) => {
+      if (metaClient) {
+        return metaClient.sendMediaByUpload({
+          to: chatId, kind: 'video', bytes: prepared.bytes, mimeType: prepared.mimetype,
+          caption: sendOptions?.caption,
+          replyToMessageId: sendOptions?.replyToMessageId, lastInboundAtMs: lastInboundAtMs(chatId)
+        });
+      }
+      if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
+      return whatsappClient.sendRichMedia(chatId, {
+        kind: 'video', buffer: prepared.bytes, caption: sendOptions?.caption, mimetype: prepared.mimetype
+      }, { replyToMessageId: sendOptions?.replyToMessageId });
+    },
+    stageSentMedia: (input) => deferredServices.chatwootBridge?.stageOutboundMedia({ ...input, kind: input.mediaKind }),
+    stageSentLocation: (input) => deferredServices.chatwootBridge?.stageOutboundLocation(input),
+    stageSentLiveLocation: (input) => deferredServices.chatwootBridge?.stageOwnerLiveLocationUpdate(input),
     publish: (event, data) => sse.broadcast(event, data)
   });
   deferredServices.sendIntents = sendIntents;
@@ -2468,6 +2764,56 @@ export async function createFableWhatsAppAgent(options: {
     void statusService.tick().catch((err) => logEvent('warn', 'status_tick_failed', { error: describeError(err) }));
   }, 30_000);
   statusTickTimer.unref();
+  // #504: Chatwoot bridge — mirror rides the catalog's durable sink so a
+  // mirror row commits atomically with the webhook outbox rows; reply-back
+  // sends through the same SendIntentService as every human send. Secrets
+  // are env-only; with none configured the bridge stays inert.
+  const chatwootEnv = chatwootEnvConfig(process.env);
+  const chatwootBridge = new ChatwootBridge({
+    store: memoryStore.getChatwootStore(),
+    apiToken: chatwootEnv.apiToken,
+    webhookSecret: chatwootEnv.webhookSecret,
+    // #504 final: group chats name their Chatwoot contact by subject.
+    contactName: (chatId) => memoryStore.getDossier(chatId)?.name ?? memoryStore.getChat(chatId)?.name,
+    // #504 final: Chatwoot attachment bytes enter the same allowlisted
+    // outbox as owner uploads, then re-admit so voice notes carry the
+    // voice kind the PTT preparation requires.
+    admitReplyMedia: async ({ fileName, bytes, forVoice }) => {
+      const outbox = mediaOutboxDir(dataDir);
+      if (!outbox) throw new Error('Media outbox is unavailable');
+      const written = await writeOutboxFile(outbox, fileName, bytes);
+      return forVoice ? admitMedia(written.ref, resolveMediaRoots(dataDir), { forVoice: true }) : written;
+    },
+    getDelivery: () => sendIntents,
+    setChatMode: (chatId, mode) => memoryStore.setChatMode(chatId, mode),
+    expireHeldDrafts: (chatId) => {
+      const expired = memoryStore.expireHeldDraftsForChat(chatId);
+      for (const draftId of expired) sse.broadcast('draft_updated', { draftId, status: 'expired' });
+      return expired;
+    },
+    onMirrorDead: (delivery) => sse.broadcast('chatwoot_mirror_dead', { deliveryId: delivery.id, event: delivery.event }),
+    // #504 depth: labels sync rides CRM tags (which #502/#615 keep aligned
+    // with WhatsApp labels); assignment/status sync rides the #419
+    // lifecycle as the 'helpdesk' actor.
+    getContactTags: (chatId) => memoryStore.getCrmStore().getContactTags(chatId).map((tag) => tag.name),
+    setContactTags: (chatId, names) => {
+      const crmStore = memoryStore.getCrmStore();
+      crmStore.setContactTags(chatId, names);
+      // The catalog event makes the change visible to every integrator;
+      // the bridge recognizes its own sync state and does not echo it.
+      void crmStore.dispatchWebhookEvent('contact.tagged', { chatId, tags: names });
+    },
+    assignConversation: (chatId, assignee, actor) => {
+      const result = memoryStore.assignConversation(chatId, assignee, actor);
+      return result.ok ? { ok: true, changed: result.changed } : { ok: false };
+    },
+    setConversationStatus: (chatId, status, actor) => {
+      const result = memoryStore.setConversationStatus(chatId, status, actor);
+      return result.ok ? { ok: true, changed: result.changed } : { ok: false, reason: result.reason };
+    },
+  });
+  deferredServices.chatwootBridge = chatwootBridge;
+  memoryStore.getCrmStore().onCatalogEventDurable = (envelope) => chatwootBridge.enqueueCatalogEvent(envelope);
 
   // #500: call handling composes the call log, the send ledger, and the
   // transport's reject. Baileys-only: Meta Cloud exposes no call events
@@ -2640,6 +2986,49 @@ export async function createFableWhatsAppAgent(options: {
     sendSticker: transportMode === 'baileys' && whatsappClient
       ? (chatId, bytes) => whatsappClient.sendSticker(chatId, bytes)
       : undefined,
+    // #498: harness location/contact sends go through the send ledger (FL-064).
+    sendLocation: async (chatId, payload) => {
+      const result = await sendIntents.sendLocation({
+        sourceKind: 'mcp', sourceId: `harness-location:${crypto.randomUUID()}`, sourceRevision: 1,
+        actionKind: 'location', chatId, text: renderLocationSummary(payload), location: payload, policyRevision: 1,
+      });
+      if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
+        throw new Error(`Location send did not complete: ${result.intent.state}`);
+      }
+      return result;
+    },
+    sendContact: async (chatId, payload) => {
+      const result = await sendIntents.sendContact({
+        sourceKind: 'mcp', sourceId: `harness-contact:${crypto.randomUUID()}`, sourceRevision: 1,
+        actionKind: 'contact', chatId, text: renderContactSummary(payload), contact: payload, policyRevision: 1,
+      });
+      if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
+        throw new Error(`Contact send did not complete: ${result.intent.state}`);
+      }
+      return result;
+    },
+  });
+  // #622: moderator share tools select configured sources by id only.
+  registerShareableSourceTools(capabilities.registry, brandId || 'default', {
+    listSources: () => shareSourceMetadata(moderatorAgent.getPersona()),
+    sendShare: async (chatId, selection) => {
+      const payload = resolveSharePayload(moderatorAgent.getPersona(), selection);
+      if (!payload) throw new Error(`Configured share source ${selection.sourceId} is unavailable`);
+      const sourceId = `${chatId}:harness:share:${selection.sourceId}:${crypto.randomUUID()}`;
+      const result = 'location' in payload
+        ? await sendIntents.sendLocation({
+          sourceKind: 'mcp', sourceId, sourceRevision: 1, actionKind: 'location', chatId,
+          text: renderLocationSummary(payload.location), location: payload.location, policyRevision: 1,
+        })
+        : await sendIntents.sendContact({
+          sourceKind: 'mcp', sourceId, sourceRevision: 1, actionKind: 'contact', chatId,
+          text: renderContactSummary(payload.contact), contact: payload.contact, policyRevision: 1,
+        });
+      if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
+        throw new Error(`Share send did not complete: ${result.intent.state}`);
+      }
+      return result;
+    },
   });
   registerContextHarnessTools(capabilities.registry, brandId || 'default', {
     memoryStore,
@@ -2739,6 +3128,13 @@ export async function createFableWhatsAppAgent(options: {
   sweepMediaCache();
   const mediaSweepTimer = setInterval(sweepMediaCache, 6 * 60 * 60_000);
   mediaSweepTimer.unref();
+  // #504: owner live-share sessions over the same store + delivery;
+  // the sweep settles expired/inactive shares beside the mirror drain.
+  const liveShares = new LiveShareService({ store: memoryStore, delivery: sendIntents });
+  const liveShareSweepTimer = setInterval(() => {
+    void liveShares.sweep().catch((error) => logEvent('warn', 'live_share_sweep_failed', { error: describeError(error) }));
+  }, 30_000);
+  liveShareSweepTimer.unref();
 
   // Create API App
   const app = createApiServer({
@@ -2779,6 +3175,8 @@ export async function createFableWhatsAppAgent(options: {
     sendIntents,
     groupAdmin,
     verification,
+    liveShares,
+    chatwootBridge,
     diagnostics,
     mediaRetrieval,
     retention: retentionScheduler,
@@ -2910,6 +3308,27 @@ export async function createFableWhatsAppAgent(options: {
     return webhookDrain;
   };
 
+  // #504: Chatwoot mirror drain on the same cadence as webhook deliveries;
+  // a Chatwoot outage retries on the ladder without touching WhatsApp turns.
+  let chatwootDrain: Promise<void> | undefined;
+  let chatwootDrainStopping = false;
+  const drainChatwoot = () => {
+    if (chatwootDrain || chatwootDrainStopping) return;
+    chatwootDrain = chatwootBridge
+      .drain({ shouldContinue: () => !chatwootDrainStopping })
+      .then(() => undefined)
+      .catch((error) => logEvent('warn', 'chatwoot_mirror_drain_failed', { error: describeError(error) }))
+      .finally(() => { chatwootDrain = undefined; });
+  };
+  drainChatwoot();
+  const chatwootDrainTimer = setInterval(drainChatwoot, 30_000);
+  chatwootDrainTimer.unref();
+  const stopChatwootDrain = () => {
+    chatwootDrainStopping = true;
+    clearInterval(chatwootDrainTimer);
+    return chatwootDrain;
+  };
+
   let deliveryRetryTimer: ReturnType<typeof setInterval> | undefined;
   if (options.autoConnect) {
     // Crash-between-ack recovery: rows accepted before a restart replay now.
@@ -2927,7 +3346,9 @@ export async function createFableWhatsAppAgent(options: {
   const shutdown = async () => {
     muteWatchdog.stop();
     const webhookDrainFinished = stopWebhookDrain();
+    void stopChatwootDrain();
     if (deliveryRetryTimer) clearInterval(deliveryRetryTimer);
+    clearInterval(liveShareSweepTimer);
     clearInterval(inboundRecoveryTimer);
     clearInterval(heldDraftExpiryTimer);
     clearInterval(broadcastFollowUpTimer);

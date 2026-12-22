@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 201 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 211 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
@@ -137,7 +137,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 201 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 211 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -162,6 +162,9 @@ The MCP server exposes 201 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_group_join_policy_get` | `groupId: string` | Read a group's join-request auto-policy (enabled, auto-approve mode, allowlist/denylist, methods, hourly cap, delay, revision). Off by default; admin-only. |
 | `whatsapp_group_join_policy_update` | `groupId: string`, `enabled?: boolean`, `autoApprove?: string`, `autoRejectDenylist?: boolean`, `allowlist?: string[]`, `denylist?: string[]`, `approveMethods?: string[]`, `maxAutoDecisionsPerHour?: number`, `autoApproveDelayMs?: number` | Save the auto-policy (fail-closed validation; denylist rejects first, opt-out always blocks auto-approve). Evaluates the pending queue on save and on every ingestion. |
 | `whatsapp_get_messages` | `chatId: string`, `limit?: number`, `format?: 'structured' \| 'compact'`, `tokenBudget?: number`, `asOf?: number \| string` | Retrieve conversation history with provenance-tagged, sender-resolved message rendering; compact format renders one framed line per message. Edited messages carry `edited`/`editedAt`/`editCount` with the corrected text (compact: `[edited edits=n]`); deleted messages render as tombstones (`deleted`/`deletedAt`, compact: `[deleted]`) with text, transcription, and media affordance withheld. `asOf` (epoch ms or ISO 8601) reads state as of that instant, marked `historical`, without marking the chat read. |
+| `whatsapp_live_location_start` | `chatId: string`, `latitude: number`, `longitude: number`, `durationSeconds: number`, `caption?: string`, `accuracyInMeters?: number`, `speedInMps?: number`, `clientSequence?: number`, `mutationId?: string` | Start an owner live-location share to a chat (Baileys only); sequenced updates follow via `whatsapp_live_location_update`. |
+| `whatsapp_live_location_stop` | `chatId: string` | Stop the active owner live-location share in a chat; idempotent when no share is active. |
+| `whatsapp_live_location_update` | `chatId: string`, `latitude: number`, `longitude: number`, `clientSequence: number`, `accuracyInMeters?: number`, `speedInMps?: number` | Send one position tick for the active owner live share; ticks inside the wire bound coalesce without a send. |
 | `whatsapp_search_chat_memory` | `chatId: string`, `query: string`, `limit?: number`, `format?: 'structured' \| 'compact'`, `tokenBudget?: number` | Search a single WhatsApp chat in raw messages and summarized historical folds, rendered through the same provenance-tagged layer as `whatsapp_get_messages`. |
 | `whatsapp_get_verification_stats` | — | OnWhatsApp verification cache health: verdict counts by status/freshness, live-check vs cache-hit counters, circuit-breaker state, and transport support (honestly unsupported on Meta Cloud). |
 | `whatsapp_get_contact_verification` | `chatId?: string`, `phone?: string` | The cached onWhatsApp verdict for one contact (status, source, captured LID, freshness) without triggering a live check. |
@@ -182,6 +185,8 @@ The MCP server exposes 201 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_get_poll_results` | `chatId: string`, `pollMessageId: string` | Read a poll's live results: per-option tallies with voters, total voters, lifecycle state, and uncounted vote counts. |
 | `whatsapp_close_poll` | `chatId: string`, `pollMessageId: string` | Close a poll now: the tally freezes, poll.closed fires, and later votes are never counted. |
 | `whatsapp_send_reaction` | `chatId: string`, `messageId: string`, `emoji: string`, `mutationId?: string` | React to a WhatsApp message with an emoji (e.g. 👍, ❤️, 🙏, 😂). |
+| `whatsapp_send_location` | `chatId: string`, `latitude: number`, `longitude: number`, `name?: string`, `address?: string`, `replyToMessageId?: string`, `mutationId?: string` | Send a native WhatsApp location pin through the send ledger (Baileys and Meta Cloud). |
+| `whatsapp_send_contact` | `chatId: string`, `displayName: string`, `firstName?: string`, `lastName?: string`, `organization?: string`, `title?: string`, `phones: array`, `emails?: array`, `url?: string`, `replyToMessageId?: string`, `mutationId?: string` | Send a native WhatsApp contact card with owner-selected fields only; phones normalize to canonical international form. |
 | `whatsapp_status_list` | `limit?: number` | List WhatsApp Status posts with delivery/view statistics (Baileys only; the Meta Cloud API has no Status endpoint). |
 | `whatsapp_status_get` | `id: string` | Get one Status post with its statistics and per-viewer receipts. |
 | `whatsapp_status_preview_audience` | `filter?: object` | Preview the segment audience for a Status post; opted-out contacts are always excluded. |
@@ -191,6 +196,8 @@ The MCP server exposes 201 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_status_delete` | `id: string` | Delete a posted Status post from WhatsApp. |
 | `whatsapp_status_repost` | `id: string`, `scheduledAt?: number` | Repost a Status post whose dispatch outcome is uncertain, as a fresh revision. |
 | `whatsapp_send_file` | `chatId: string`, `mediaRef: string`, `caption?: string`, `replyToMessageId?: string`, `mutationId?: string` | Send a document, image, or audio file from the allowlisted media store (never arbitrary host paths) through the send ledger with size/type caps and duplicate protection. |
+| `whatsapp_send_shareable_contact` | `chatId: string`, `sourceId: string`, `replyToMessageId?: string`, `mutationId?: string` | Send an owner-configured contact card by source id through the send ledger; card fields come from settings, never from the caller. |
+| `whatsapp_send_shareable_location` | `chatId: string`, `sourceId: string`, `replyToMessageId?: string`, `mutationId?: string` | Send an owner-configured business location by source id through the send ledger; coordinates come from settings, never from the caller. |
 | `whatsapp_send_voice_note` | `chatId: string`, `mediaRef?: string`, `text?: string`, `replyToMessageId?: string`, `mutationId?: string` | Send a voice note (PTT) with real Ogg/Opus duration and waveform: from allowlisted audio (converted to Opus when needed) or synthesized from text. |
 | `whatsapp_get_status` | *(none)* | Check WhatsApp companion device connection status, authenticated account phone number, and pending moderator drafts. |
 | `whatsapp_get_chat_history_coverage` | `chatId: string` | Read how far back local history reaches for one chat: oldest stored message, message count, coverage state (complete, partial, or unknown), last sync source, and backfill progress. |
@@ -211,6 +218,7 @@ The MCP server exposes 201 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_get_crm_overview` | *(none)* | Get CRM KPIs: contact counts by stage, tags, quick replies, active automations, API keys, and webhook delivery stats. |
 | `whatsapp_list_quick_replies` | *(none)* | List saved quick-reply snippets with shortcuts and usage counts. |
 | `whatsapp_create_quick_reply` | `title: string`, `contentText: string`, `shortcut?: string`, `category?: string` | Create a reusable quick-reply snippet supporting {{name}}, {{phone}}, and {{stage}} template variables. |
+| `whatsapp_list_shareable_sources` | *(none)* | List the owner-configured business locations and contact cards that may be shared (ids and labels only). |
 | `whatsapp_list_tags` | *(none)* | List all CRM contact tags. |
 | `whatsapp_manage_contact_tags` | `chatId: string`, `tags: array`, `mode?: string` | Add or replace CRM tags on a WhatsApp contact. |
 | `whatsapp_list_automations` | *(none)* | List deterministic keyword/event CRM automation rules and their run counts. |
@@ -280,6 +288,8 @@ The MCP server exposes 201 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_delete_webhook` | `id: string` | Delete a CRM outbound webhook endpoint by ID. |
 | `whatsapp_get_webhook_deliveries` | `id: string`, `limit?: number` | Inspect recent delivery logs for a CRM webhook endpoint. |
 | `whatsapp_redrive_webhook_delivery` | `deliveryId: string` | Redrive a dead/failed webhook delivery: fresh retry chain under the same delivery id. |
+| `whatsapp_chatwoot_status` | — | Read the Chatwoot bridge status (#504): enabled/configured state, settings (inbox routes, group/LID/snooze toggles), mirror health (incl. snoozed/overdue), sync counters (labels/assignments/statuses/media/reactions/templates/expired snoozes), pause reason, and last sync. |
+| `whatsapp_chatwoot_redrive_dead` | — | Redrive every dead-lettered Chatwoot mirror delivery under its original idempotency key. |
 | `whatsapp_resume_webhook` | `id: string` | Resume a circuit-breaker-paused webhook endpoint with a half-open probe delivery. |
 | `whatsapp_list_api_keys` | *(none)* | List scoped CRM API keys (metadata and prefixes only; never exposes raw secret hashes). |
 | `whatsapp_create_api_key` | `name: string`, `scopes: array` | Create a scoped CRM API key. |

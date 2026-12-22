@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { ContactStage } from '../domain/types';
 import { validateInteractivePayload } from '../domain/interactive-message';
 import { validatePollPayload } from '../domain/poll-message';
+import { validateContactCardPayload, validateLocationPayload } from '../domain/location-contact-message';
 import { extractApiKeyPrefix, generateScopedApiKey, isApiScope, verifyApiKeyHash } from './api-keys';
 import {
   classifyWebhookFailure,
@@ -164,6 +165,12 @@ function decodeActions(raw: string | null | undefined): AutomationAction[] {
       // #497: a stored poll that no longer validates is dropped, never sent as-is.
       const validated = validatePollPayload(item.poll);
       if (validated.ok) out.push({ type: 'send_poll', poll: validated.value });
+    } else if (item.type === 'send_location') {
+      const validated = validateLocationPayload(item.location);
+      if (validated.ok) out.push({ type: 'send_location', location: validated.value });
+    } else if (item.type === 'send_contact') {
+      const validated = validateContactCardPayload(item.contact);
+      if (validated.ok) out.push({ type: 'send_contact', contact: validated.value });
     } else if (item.type === 'add_tag' && typeof item.tagName === 'string') {
       out.push({ type: 'add_tag', tagName: item.tagName });
     } else if (item.type === 'set_stage') {
@@ -304,6 +311,16 @@ export class CrmStore {
       throw error;
     }
   }
+
+  /**
+   * #504 durable catalog sink: invoked synchronously inside the enqueue
+   * transaction, on the same connection, so a sink that writes its own
+   * outbox rows (the Chatwoot mirror) commits atomically with the webhook
+   * rows — process death between emission and a microtask can no longer
+   * lose the event. Sinks must be total (bounded, non-throwing writes);
+   * a throwing sink is logged and never rolls back delivery bookkeeping.
+   */
+  onCatalogEventDurable: ((envelope: CatalogEnvelope) => void) | undefined;
 
   constructor(
     private readonly db: Database,
@@ -1331,6 +1348,13 @@ export class CrmStore {
     );
     const logs: WebhookDeliveryLog[] = [];
     const tx = this.db.transaction(() => {
+      if (envelope && this.onCatalogEventDurable) {
+        try {
+          this.onCatalogEventDurable(envelope);
+        } catch (error) {
+          logEvent('warn', 'catalog_durable_sink_failed', { event, error: error instanceof Error ? error.message : 'unknown' });
+        }
+      }
       for (const r of rows) {
         const id = String(r.id);
         if (endpointId && id !== endpointId) continue;

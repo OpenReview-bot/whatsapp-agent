@@ -9,6 +9,8 @@ export type SSEEventType =
   | CatalogEventName
   | 'state_change'
   | 'new_message'
+  // #504: a live-location anchor pin moved; the cockpit replaces it by id.
+  | 'message_updated'
   | 'message_status'
   | 'message_delivery_failed'
   | 'meta_phone_health_transition'
@@ -38,6 +40,8 @@ export type SSEEventType =
   | 'crm_webhook_alert'
   | 'crm_webhook_alert_resolved'
   | 'automation_standdown'
+  // #504: a Chatwoot mirror delivery dead-lettered; the cockpit refreshes bridge health.
+  | 'chatwoot_mirror_dead'
   // #500: call status transitions are internal cockpit events; the
   // catalog carries call.received (dotted) for integrators.
   | 'call_updated'

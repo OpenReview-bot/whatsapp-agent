@@ -2,6 +2,11 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { classifyFailure } from '../domain/failure-classification';
 import type { WebhookArchiveStore } from '../domain/webhook-archive';
 import { buildMetaInteractiveMessage, parseMetaInteractiveTap, validateInteractivePayload, type InteractiveTap } from '../domain/interactive-message';
+import {
+  buildMetaContactsMessage, buildMetaLocationMessage, validateContactCardPayload, validateLocationPayload,
+  type ContactCardPayload, type LocationPayload,
+} from '../domain/location-contact-message';
+import { parseMetaShareable } from '../domain/shareable-sources';
 import { isMetaTemplateName } from '../domain/meta-template-name';
 import { canonicalizePhoneDigits } from '../crm/phone';
 import { checkOutboundUrl } from '../security/ssrf-guard';
@@ -85,7 +90,7 @@ export interface MetaCloudVoiceNoteRequest {
 /** #584: a file send by uploaded media ID (document/image/audio bytes, never a link). */
 export interface MetaCloudMediaUploadRequest {
   to: string;
-  kind: 'document' | 'image' | 'audio';
+  kind: 'document' | 'image' | 'audio' | 'video';
   bytes: Buffer | Uint8Array;
   mimeType: string;
   fileName?: string;
@@ -114,6 +119,14 @@ export type MetaCloudWebhookEvent =
     attribution?: CtwaAttribution }
   | { kind: 'interactive_reply'; chatId: string; nativeMessageId: string; timestampMs: number;
     quotedMessageId: string; tap: InteractiveTap }
+  // #504 final: a customer reaction (empty emoji = reaction removed).
+  | { kind: 'inbound_reaction'; chatId: string; nativeMessageId: string; timestampMs: number;
+    targetMessageId: string; emoji: string }
+  // #622: inbound location pins and contact cards, typed by the shared
+  // validators; an invalid payload stays a shareable event without one.
+  | { kind: 'inbound_shareable'; chatId: string; nativeMessageId: string; timestampMs: number;
+    location?: LocationPayload; contacts?: ContactCardPayload[]; droppedContactCards?: number;
+    replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string; attribution?: CtwaAttribution }
   // WA-024: structurally valid content the transport does not support is surfaced
   // explicitly instead of being silently dropped.
   | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string }
@@ -277,12 +290,18 @@ const UPLOAD_AUDIO_TYPES: Record<string, string> = {
   'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/amr': 'amr'
 };
 // #584: per-kind upload ceilings and the mimetypes Meta accepts per kind.
-const UPLOAD_MEDIA_LIMITS: Record<'document' | 'image' | 'audio', { maxBytes: number; types: Record<string, string> }> = {
+const UPLOAD_MEDIA_LIMITS: Record<'document' | 'image' | 'audio' | 'video', { maxBytes: number; types: Record<string, string> }> = {
   image: {
     maxBytes: 5 * 1024 * 1024,
     types: { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' },
   },
   audio: { maxBytes: MAX_AUDIO_UPLOAD_BYTES, types: UPLOAD_AUDIO_TYPES },
+  // #504 final: Meta's video upload contract accepts mp4/3gpp up to
+  // 16 MB; other containers (quicktime/webm) refuse before any send.
+  video: {
+    maxBytes: 16 * 1024 * 1024,
+    types: { 'video/mp4': 'mp4', 'video/3gpp': '3gp' },
+  },
   document: {
     maxBytes: 100 * 1024 * 1024,
     types: {
@@ -433,8 +452,26 @@ function parseMessage(rawMessage: unknown, events: MetaCloudWebhookEvent[], drop
   const attribution = ctwa ? { attribution: ctwa } : {};
   const tap = messageType === 'interactive' && quoted.quotedMessageId
     ? parseMetaInteractiveTap(message) : null;
+  const shareable = parseMetaShareable(messageType, message);
   const messageChatId = `${canonicalizePhoneDigits(messageFrom) ?? messageFrom}@s.whatsapp.net`;
-  if (tap && quoted.quotedMessageId) {
+  const reactionBody = messageType === 'reaction' ? record(message.reaction) : null;
+  if (reactionBody && typeof reactionBody.message_id === 'string' && META_MESSAGE_ID.test(reactionBody.message_id)
+    && typeof reactionBody.emoji === 'string' && reactionBody.emoji.length <= MAX_REACTION_LENGTH) {
+    events.push({
+      kind: 'inbound_reaction', chatId: messageChatId,
+      nativeMessageId: messageId, timestampMs,
+      targetMessageId: reactionBody.message_id, emoji: reactionBody.emoji,
+    });
+  } else if (shareable) {
+    events.push({
+      kind: 'inbound_shareable', chatId: messageChatId,
+      nativeMessageId: messageId, timestampMs,
+      ...(shareable.kind === 'location' && shareable.location ? { location: shareable.location } : {}),
+      ...(shareable.kind === 'contact' ? { contacts: shareable.contacts } : {}),
+      ...(shareable.kind === 'contact' && shareable.droppedCount > 0 ? { droppedContactCards: shareable.droppedCount } : {}),
+      ...(replyContext ? { replyContext } : {}), ...quoted, ...attribution
+    });
+  } else if (tap && quoted.quotedMessageId) {
     events.push({
       kind: 'interactive_reply', chatId: messageChatId,
       nativeMessageId: messageId, timestampMs, quotedMessageId: quoted.quotedMessageId, tap
@@ -717,6 +754,26 @@ export class MetaCloudApi {
     return this.send(buildMetaInteractiveMessage(recipientNumber(request.to), result.value));
   }
 
+  /** #498: native location message; every pre-send failure is provably not sent. */
+  async sendLocation(request: { to: string; payload: LocationPayload; lastInboundAtMs: number; replyToMessageId?: string }): Promise<MetaCloudSendAccepted> {
+    this.assertServiceWindow(request.lastInboundAtMs, 'location messages');
+    const result = validateLocationPayload(request.payload);
+    if (!result.ok) throw new MetaCloudNotSentError('Invalid location payload');
+    const replyTo = typeof request.replyToMessageId === 'string' && META_MESSAGE_ID.test(request.replyToMessageId)
+      ? request.replyToMessageId : undefined;
+    return this.send(buildMetaLocationMessage(recipientNumber(request.to), result.value, replyTo));
+  }
+
+  /** #498: native contacts message with only the owner-selected card fields. */
+  async sendContacts(request: { to: string; payload: ContactCardPayload; lastInboundAtMs: number; replyToMessageId?: string }): Promise<MetaCloudSendAccepted> {
+    this.assertServiceWindow(request.lastInboundAtMs, 'contact cards');
+    const result = validateContactCardPayload(request.payload);
+    if (!result.ok) throw new MetaCloudNotSentError('Invalid contact card payload');
+    const replyTo = typeof request.replyToMessageId === 'string' && META_MESSAGE_ID.test(request.replyToMessageId)
+      ? request.replyToMessageId : undefined;
+    return this.send(buildMetaContactsMessage(recipientNumber(request.to), result.value, replyTo));
+  }
+
   async sendRichMedia(request: MetaCloudRichMediaRequest): Promise<MetaCloudSendAccepted> {
     const to = recipientNumber(request.to);
     const now = this.now();
@@ -822,8 +879,31 @@ export class MetaCloudApi {
     return this.uploadMedia('audio', audio, mimeType, undefined, 'voice');
   }
 
+  /**
+   * #504 final: sticker parity on Meta — upload the WebP through the
+   * image media contract, then send Meta's sticker message type by ID.
+   * The 100 KB sticker cap is enforced upstream (decodeStickerBase64).
+   */
+  async sendSticker(request: {
+    to: string;
+    bytes: Buffer | Uint8Array;
+    replyToMessageId?: string;
+    lastInboundAtMs: number;
+  }): Promise<MetaCloudSendAccepted> {
+    const to = recipientNumber(request.to);
+    this.assertServiceWindow(request.lastInboundAtMs, 'free-form stickers');
+    const replyTo = typeof request.replyToMessageId === 'string' && META_MESSAGE_ID.test(request.replyToMessageId)
+      ? request.replyToMessageId : undefined;
+    const mediaId = await this.uploadMedia('image', request.bytes, 'image/webp', 'sticker.webp');
+    return this.send({
+      messaging_product: 'whatsapp', to, type: 'sticker',
+      sticker: { id: mediaId },
+      ...(replyTo ? { context: { message_id: replyTo } } : {})
+    });
+  }
+
   private async uploadMedia(
-    kind: 'document' | 'image' | 'audio',
+    kind: 'document' | 'image' | 'audio' | 'video',
     bytes: Buffer | Uint8Array,
     mimeType: string,
     fileName?: string,

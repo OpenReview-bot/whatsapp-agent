@@ -35,9 +35,9 @@ async function expectRejection(promise: Promise<unknown>, message: RegExp): Prom
 
 describe('PostgreSQL migration contract', () => {
   test('covers every non-derived SQLite table across all seven source files', () => {
-    expect(SQLITE_TABLES).toHaveLength(50);
+    expect(SQLITE_TABLES).toHaveLength(60);
     expect(new Set(SQLITE_TABLES.map(t => t.databaseFile)).size).toBe(7);
-    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(50);
+    expect(new Set(SQLITE_TABLES.map(t => t.table)).size).toBe(60);
     expect(SQLITE_TABLES.some(t => t.table === 'knowledge_fts')).toBe(false);
     const statements = getAllMigrationStatements();
     for (const table of SQLITE_TABLES) {
@@ -518,6 +518,78 @@ test('a pre-#493 source without a verification cache imports as empty, but a rec
     preVerification.close();
     const manifest = inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' });
     expect(manifest.tables.find(t => t.table === 'whatsapp_verification')?.count).toBe(0);
+  });
+});
+
+test('offline import carries Chatwoot bridge state so mirror mappings survive cutover (#504)', async () => {
+  await asyncFixture(async root => {
+    const data = join(root, 'data');
+    mkdirSync(data);
+    const store = new SqliteStore({ dbPath: join(data, 'fable_whatsapp.db') });
+    store.saveChat({ id: '123@s.whatsapp.net', name: 'Customer', unreadCount: 0, isGroup: false, agentMode: 'autopilot' });
+    const bridge = store.getChatwootStore();
+    bridge.saveSettings({ enabled: true, baseUrl: 'https://chatwoot.example.test', accountId: 1, inboxId: 2 }, 1760000000000);
+    bridge.upsertMapping('123@s.whatsapp.net', { contactId: 41, conversationId: 77, lastStatus: 'open' }, 1760000000000);
+    bridge.recordMessageMapping('wa-1', 9001, '123@s.whatsapp.net', 'mirror', 1760000000000);
+    // #504 depth: staged media + sync audit + sync state ride the cutover.
+    bridge.stageMedia({
+      chatId: '123@s.whatsapp.net', waMessageId: 'wa-2', kind: 'image', mimeType: 'image/png',
+      fileName: 'photo.png', bytes: Buffer.from([137, 80, 78, 71]),
+    }, 1760000000000);
+    bridge.recordAudit({ chatId: '123@s.whatsapp.net', kind: 'labels', origin: 'whatsapp', detail: 'applied:1' }, 1760000000000);
+    bridge.upsertMapping('123@s.whatsapp.net', { labels: ['vip'], labelsOrigin: 'whatsapp', assigneeLocal: 'owner', assigneeOrigin: 'whatsapp' }, 1760000000000);
+    bridge.enqueueOutbox({
+      idempotencyKey: 'chatwoot:incoming:123@s.whatsapp.net:wa-2', event: 'message.received',
+      chatId: '123@s.whatsapp.net', payload: { kind: 'incoming', text: 'pending mirror' },
+    }, 1760000000000);
+    store.close();
+    // Same historical-fixture trimming as the read-only inspection test: the
+    // importer accounts only for its contracted tables.
+    const historical = new Database(join(data, 'fable_whatsapp.db'));
+    historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+    historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+    for (const name of [
+      'send_intent_events', 'send_attempts', 'send_intents',
+      'inbound_jobs', 'inbound_job_events', 'inbound_job_clock',
+      'learning_states', 'learning_reflections',
+      'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
+      'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+      'meta_templates', 'meta_template_sync_state',
+      'memory_graph_versions', 'memory_exclusive_relations',
+      'memory_relationships', 'memory_entities', 'enterprise_memories',
+      'kg_edges', 'kg_entities', 'entity_aspects',
+      'predictive_scores', 'chat_pre_resolved_context',
+      'crm_webhook_deliveries', 'crm_webhook_endpoints', 'crm_webhook_alerts', 'crm_api_keys',
+      'crm_automations', 'crm_contact_tags', 'crm_contact_merges', 'crm_quick_replies', 'crm_tags',
+      'enterprise_memory_events', 'experience_cases', 'experience_trajectories',
+      'memory_embeddings',
+      'fast_decision_observations', 'fast_decision_task_states'
+    ]) {
+      historical.run(`DROP TABLE IF EXISTS ${name}`);
+    }
+    historical.close();
+    const pg = new FakePg();
+    const result = await importSqliteToPostgres({ dataDir: data, legacyBrand: 'shop-1', apply: true, client: pg });
+    expect(result.applied).toBe(true);
+    const mappings = pg.tables.get('chatwoot_mappings') ?? [];
+    expect(mappings).toHaveLength(1);
+    expect(mappings[0]?.conversation_id).toBe(77);
+    const outbox = pg.tables.get('chatwoot_outbox') ?? [];
+    expect(outbox).toHaveLength(1);
+    expect(outbox[0]?.idempotency_key).toBe('chatwoot:incoming:123@s.whatsapp.net:wa-2');
+    const messageMap = pg.tables.get('chatwoot_message_map') ?? [];
+    expect(messageMap).toHaveLength(1);
+    expect(messageMap[0]?.chatwoot_message_id).toBe(9001);
+    expect(mappings[0]?.labels_json).toBe('["vip"]');
+    expect(mappings[0]?.assignee_local).toBe('owner');
+    const staged = pg.tables.get('chatwoot_media_stage') ?? [];
+    expect(staged).toHaveLength(1);
+    expect(staged[0]?.file_name).toBe('photo.png');
+    const stagedBytes = staged[0]?.bytes;
+    expect(stagedBytes instanceof Uint8Array ? Buffer.from(stagedBytes) : null).toEqual(Buffer.from([137, 80, 78, 71]));
+    const audit = pg.tables.get('chatwoot_sync_audit') ?? [];
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.detail).toBe('applied:1');
   });
 });
 

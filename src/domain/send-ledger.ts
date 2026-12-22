@@ -1,4 +1,4 @@
-import { decodeStickerBase64 } from '../agent/media-bounds';
+import { decodeImageBase64, decodeStickerBase64 } from '../agent/media-bounds';
 import { isRecord } from './sqlite-values';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
@@ -9,6 +9,11 @@ import { isTeamSendProvenance, isTeamTextInput, teamApprovalDigest,
   type TeamDeliveryVerifier, type TeamSendProvenance } from '../agent/team-coordinator/delivery';
 import { resolveInteractiveTap, validateInteractivePayload, type InteractivePayload, type InteractiveSelection, type InteractiveTap } from './interactive-message';
 import { validatePollPayload, type PollPayload } from './poll-message';
+import {
+  renderContactSummary, renderLiveLocationSummary, renderLocationSummary, validateContactCardPayload,
+  validateLiveLocationUpdate, validateLocationPayload,
+  type ContactCardPayload, type LiveLocationUpdate, type LocationPayload,
+} from './location-contact-message';
 import { checkOutboundUrl } from '../security/ssrf-guard';
 import { isValidMediaDescriptor, type MediaDescriptor } from '../media/media-store';
 import { DraftOutcomeStore, autoDecisionKey, computeEditRatio } from './draft-outcomes';
@@ -77,8 +82,8 @@ const isPacingRecord = (value: unknown): value is PacingRecord => {
     Array.isArray(value.bubbles) && value.bubbles.length <= 32 &&
     value.bubbles.every((bubble: unknown) => isRecord(bubble) && isPacingInt(bubble.typingMs, 0) && isPacingInt(bubble.gapMs, 0));
 };
-export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive' | 'document' | 'status' | 'poll';
-const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive', 'document', 'status', 'poll'];
+export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction' | 'image' | 'interactive' | 'document' | 'status' | 'poll' | 'location' | 'contact' | 'live-location';
+const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction', 'image', 'interactive', 'document', 'status', 'poll', 'location', 'contact', 'live-location'];
 
 /** #499: the one chat a status intent may address. */
 export const STATUS_BROADCAST_JID = 'status@broadcast';
@@ -141,6 +146,8 @@ export interface SendIntentInput {
   stickerBase64?: string;
   /** #464: public https image URL for 'image' intents; text carries the caption. */
   mediaUrl?: string;
+  /** #504: pre-fetched image bytes (canonical base64) for 'image' intents; mutually exclusive with mediaUrl. */
+  imageBase64?: string;
   /**
    * #584: allowlisted media descriptor for 'document' intents and for
    * media-backed 'voice' intents (kind 'voice'); text carries the caption
@@ -180,6 +187,12 @@ export interface SendIntentInput {
   status?: SendStatusPayload;
   /** #497: native poll carried by a 'poll' intent; text holds the question. */
   poll?: PollPayload;
+  /** #498: validated location carried by a 'location' intent; text holds its summary. */
+  location?: LocationPayload;
+  /** #498: validated contact card carried by a 'contact' intent; text holds its summary. */
+  contact?: ContactCardPayload;
+  /** #504: one sequenced live update carried by a 'live-location' intent; text holds its summary. */
+  live?: LiveLocationUpdate;
   /**
    * #492: marks a text intent that carries a numbered interactive prompt
    * (Baileys fallback), so prompt lifecycle events survive retries/restarts.
@@ -350,6 +363,8 @@ const payloadHash = (input: SendIntentInput): string => {
   }
   if (input.actionKind === 'sticker') parts.push(input.stickerBase64);
   if (input.actionKind === 'image') parts.push(input.mediaUrl ?? null);
+  // #504: bytes-carrying image intents hash their content digest; URL intents keep the historical hash shape.
+  if (input.actionKind === 'image' && input.imageBase64) parts.push(createHash('sha256').update(input.imageBase64).digest('hex'));
   if (input.media) parts.push(input.media);
   if (input.actionKind === 'status') parts.push(input.status ?? null);
   if (input.actionKind === 'interactive') {
@@ -358,6 +373,18 @@ const payloadHash = (input: SendIntentInput): string => {
   }
   if (input.actionKind === 'poll') {
     const validated = validatePollPayload(input.poll);
+    parts.push(validated.ok ? validated.value : null);
+  }
+  if (input.actionKind === 'location') {
+    const validated = validateLocationPayload(input.location);
+    parts.push(validated.ok ? validated.value : null);
+  }
+  if (input.actionKind === 'contact') {
+    const validated = validateContactCardPayload(input.contact);
+    parts.push(validated.ok ? validated.value : null);
+  }
+  if (input.actionKind === 'live-location') {
+    const validated = validateLiveLocationUpdate(input.live);
     parts.push(validated.ok ? validated.value : null);
   }
   if (input.interactiveFallback) parts.push(input.interactiveFallback);
@@ -529,7 +556,7 @@ export class SendLedger {
     if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, mediaUrl, media, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds, pacing, afterIntentId, sendClass, status, poll } = data;
+    const { text, stickerBase64, mediaUrl, media, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team, answeredIngress, interactive, interactiveFallback, transportAccountId, promptHash, promptVersionIds, pacing, afterIntentId, sendClass, status, poll, imageBase64, location, contact, live } = data;
     // #459: the prompt stamp is audit metadata; a malformed one invalidates the payload
     // rather than silently dropping the audit trail.
     const promptStampInvalid =
@@ -559,6 +586,27 @@ export class SendLedger {
         ? !validatedPoll?.ok || validatedPoll.value.question !== text
         : poll !== undefined))
       : poll !== undefined;
+    const validatedLocation = actionKind === 'location' && payloadRedactedAt === undefined
+      ? validateLocationPayload(location) : undefined;
+    const invalidLocation = actionKind === 'location'
+      ? (sourceKind === 'team' || (payloadRedactedAt === undefined
+        ? !validatedLocation?.ok || renderLocationSummary(validatedLocation.value) !== text
+        : location !== undefined))
+      : location !== undefined;
+    const validatedContact = actionKind === 'contact' && payloadRedactedAt === undefined
+      ? validateContactCardPayload(contact) : undefined;
+    const invalidContact = actionKind === 'contact'
+      ? (sourceKind === 'team' || (payloadRedactedAt === undefined
+        ? !validatedContact?.ok || renderContactSummary(validatedContact.value) !== text
+        : contact !== undefined))
+      : contact !== undefined;
+    const validatedLive = actionKind === 'live-location' && payloadRedactedAt === undefined
+      ? validateLiveLocationUpdate(live) : undefined;
+    const invalidLive = actionKind === 'live-location'
+      ? (sourceKind === 'team' || sourceKind === 'autopilot' || sourceKind === 'draft' || (payloadRedactedAt === undefined
+        ? !validatedLive?.ok || renderLiveLocationSummary(validatedLive.value) !== text
+        : live !== undefined))
+      : live !== undefined;
     const stickerInvalid = actionKind === 'sticker'
       ? sourceKind !== 'ui' || (payloadRedactedAt === undefined ? !decodeStickerBase64(stickerBase64) : stickerBase64 !== undefined)
       : stickerBase64 !== undefined;
@@ -578,11 +626,13 @@ export class SendLedger {
     if (typeof text !== 'string' ||
         (stickerBase64 !== undefined && typeof stickerBase64 !== 'string') ||
         mediaPayloadInvalid(actionKind, media, payloadRedactedAt !== undefined) ||
-        stickerInvalid || invalidInteractive ||
+        stickerInvalid || invalidInteractive || invalidPoll || invalidLocation || invalidContact || invalidLive ||
         reactionInvalid || statusInvalid ||
-        stickerInvalid || invalidInteractive || invalidPoll ||
-        reactionInvalid ||
-        (actionKind === 'image' ? (payloadRedactedAt === undefined ? !isValidImageMediaUrl(mediaUrl) : mediaUrl !== undefined) : mediaUrl !== undefined) ||
+        (actionKind === 'image'
+          ? (payloadRedactedAt === undefined
+            ? !((isValidImageMediaUrl(mediaUrl) && imageBase64 === undefined) || (mediaUrl === undefined && decodeImageBase64(imageBase64) !== null))
+            : mediaUrl !== undefined || imageBase64 !== undefined)
+          : mediaUrl !== undefined || imageBase64 !== undefined) ||
         (answeredIngress !== undefined && (sourceKind !== 'autopilot' ||
           (actionKind !== 'text' && actionKind !== 'voice' && actionKind !== 'image' && actionKind !== 'interactive') ||
           typeof answeredIngress !== 'number' || !Number.isSafeInteger(answeredIngress) || answeredIngress < 1)) ||
@@ -611,11 +661,15 @@ export class SendLedger {
       actionKind,
       chatId: readText(row, 'chat_id'),
       text, stickerBase64, mediaUrl: typeof mediaUrl === 'string' ? mediaUrl : undefined,
+      imageBase64: typeof imageBase64 === 'string' ? imageBase64 : undefined,
       ...(isValidMediaDescriptor(media) ? { media } : {}),
       replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility,
       ...(validatedInteractive?.ok && typeof transportAccountId === 'string'
         ? { interactive: validatedInteractive.value, transportAccountId } : {}),
       ...(validatedPoll?.ok ? { poll: validatedPoll.value } : {}),
+      ...(validatedLocation?.ok ? { location: validatedLocation.value } : {}),
+      ...(validatedContact?.ok ? { contact: validatedContact.value } : {}),
+      ...(validatedLive?.ok ? { live: validatedLive.value } : {}),
       ...(isInteractiveFallback(interactiveFallback) ? { interactiveFallback } : {}),
       ...(sendClass === 'reply' || sendClass === 'initiated' ? { sendClass } : {}),
       ...(isValidStatusPayload(status) ? { status } : {}),
@@ -732,6 +786,91 @@ export class SendLedger {
     });
   }
 
+  /**
+   * #622: recent moderator/operator share sends for the settings audit. The
+   * configured source id rides in the intent source id (`…:share:<id>…`);
+   * rows carry metadata only, never coordinates or card fields.
+   */
+  listShareSends(limit = 50): Array<{
+    intentId: string; kind: 'location' | 'contact'; sourceId: string;
+    chatId: string; state: string; createdAt: number;
+  }> {
+    const bounded = Math.max(1, Math.min(200, Math.floor(limit) || 50));
+    const rows = this.db.prepare(`
+      SELECT id, action_kind, source_id, chat_id, state, created_at FROM send_intents
+      WHERE action_kind IN ('location', 'contact') AND source_id LIKE '%:share:%'
+      ORDER BY created_at DESC, id DESC LIMIT ?
+    `).all(bounded).map(readRow);
+    return rows.map((row) => {
+      const sourceId = readText(row, 'source_id');
+      const marker = sourceId.indexOf(':share:');
+      const tail = marker === -1 ? '' : sourceId.slice(marker + ':share:'.length);
+      return {
+        intentId: readText(row, 'id'),
+        kind: row.action_kind === 'contact' ? 'contact' as const : 'location' as const,
+        sourceId: tail.split(':')[0] ?? '',
+        chatId: readText(row, 'chat_id'),
+        state: readText(row, 'state'),
+        createdAt: readNumber(row, 'created_at'),
+      };
+    });
+  }
+
+  /**
+   * #622: atomically claims a pending share draft and creates its location/
+   * contact intent (source id = draft id) plus the accompanying text intent
+   * when the owner kept one. Mirrors approveDraft's claim semantics.
+   */
+  approveShareDraft(
+    draftId: string,
+    share: {
+      actionKind: 'location' | 'contact';
+      location?: LocationPayload;
+      contact?: ContactCardPayload;
+      summaryText: string;
+      accompanyingText?: string;
+    },
+    policyRevision: number, now = Date.now(), recipientBinding?: RecipientBinding,
+  ): { created: boolean; intent?: SendIntent; intents?: SendIntent[] } {
+    return this.atomic(() => {
+      const result = this.db.prepare('SELECT id, chat_id, incoming_message_id, status, expires_at FROM drafts WHERE id=?').get(draftId);
+      if (result === null) return { created: false };
+      const row = readRow(result);
+      const expiresAt = row.expires_at;
+      if (readText(row, 'status') === 'pending' && typeof expiresAt === 'number' && expiresAt <= now) {
+        this.db.prepare(`UPDATE drafts SET status='expired' WHERE id=? AND status='pending'`).run(draftId);
+        return { created: false };
+      }
+      const identity: SendIntentInput = {
+        sourceKind: 'draft', sourceId: draftId, sourceRevision: 1,
+        actionKind: share.actionKind, chatId: readText(row, 'chat_id'),
+        text: share.summaryText, replyToMessageId: readText(row, 'incoming_message_id'), policyRevision,
+        recipientBinding,
+        ...(share.location ? { location: share.location } : {}),
+        ...(share.contact ? { contact: share.contact } : {}),
+      };
+      if (readText(row, 'status') !== 'pending') {
+        return { created: false, intent: this.getBySource(identity) };
+      }
+      const updated = this.db.prepare(`
+        UPDATE drafts SET status='approved' WHERE id=? AND status='pending'
+      `).run(draftId);
+      if (updated.changes !== 1) return { created: false, intent: this.getBySource(identity) };
+      const accompanying = share.accompanyingText?.trim();
+      if (!accompanying) {
+        const intent = this.insertIntent(identity, now);
+        return { created: true, intent, intents: [intent] };
+      }
+      const batchId = randomUUID();
+      const shareIntent = this.insertIntent(identity, now, { batchId, batchOrdinal: 0 });
+      const textIntent = this.insertIntent({
+        sourceKind: 'draft', sourceId: `${draftId}:share-text`, sourceRevision: 1,
+        actionKind: 'text', chatId: identity.chatId, text: accompanying, policyRevision, recipientBinding,
+      }, now, { batchId, batchOrdinal: 1 });
+      return { created: true, intent: shareIntent, intents: [shareIntent, textIntent] };
+    });
+  }
+
   getBySource(input: Pick<SendIntentInput, 'sourceKind' | 'sourceId' | 'sourceRevision' | 'actionKind'>): SendIntent | undefined {
     const row = this.db.prepare(`
       SELECT * FROM send_intents WHERE source_kind=? AND source_id=? AND source_revision=? AND action_kind=? LIMIT 1
@@ -770,7 +909,10 @@ export class SendLedger {
     if (input.actionKind === 'sticker' ? (input.sourceKind !== 'ui' || !decodeStickerBase64(input.stickerBase64)) : input.stickerBase64 !== undefined) {
       throw new Error('Invalid sticker intent payload');
     }
-    if (input.actionKind === 'image' ? !isValidImageMediaUrl(input.mediaUrl) : input.mediaUrl !== undefined) {
+    if (input.actionKind === 'image'
+      ? !((isValidImageMediaUrl(input.mediaUrl) && input.imageBase64 === undefined)
+        || (input.mediaUrl === undefined && decodeImageBase64(input.imageBase64) !== null))
+      : input.mediaUrl !== undefined || input.imageBase64 !== undefined) {
       throw new Error('Invalid image intent payload');
     }
     if (input.recipientBinding && (input.recipientBinding.jid !== input.chatId ||
@@ -800,6 +942,38 @@ export class SendLedger {
       }
     } else if (input.poll !== undefined) {
       throw new Error('Poll data requires a poll intent');
+    }
+    const locationResult = input.actionKind === 'location' ? validateLocationPayload(input.location) : undefined;
+    if (input.actionKind === 'location') {
+      if (input.sourceKind === 'team' || !locationResult?.ok ||
+          renderLocationSummary(locationResult.value) !== input.text) {
+        throw new Error('Location intent requires a validated location payload and its summary text');
+      }
+    } else if (input.location !== undefined) {
+      throw new Error('Location data requires a location intent');
+    }
+    const contactResult = input.actionKind === 'contact' ? validateContactCardPayload(input.contact) : undefined;
+    if (input.actionKind === 'contact') {
+      if (input.sourceKind === 'team' || !contactResult?.ok ||
+          renderContactSummary(contactResult.value) !== input.text) {
+        throw new Error('Contact intent requires a validated contact card and its summary text');
+      }
+    } else if (input.contact !== undefined) {
+      throw new Error('Contact data requires a contact intent');
+    }
+    const liveResult = input.actionKind === 'live-location' ? validateLiveLocationUpdate(input.live) : undefined;
+    if (input.actionKind === 'live-location') {
+      // A live share broadcasts the owner's own position: only an owner
+      // surface (dashboard UI, MCP) may start one — never autopilot,
+      // a draft approval, or a team send.
+      if (input.sourceKind !== 'ui' && input.sourceKind !== 'mcp') {
+        throw new Error('Live-location sends are owner-initiated only');
+      }
+      if (!liveResult?.ok || renderLiveLocationSummary(liveResult.value) !== input.text) {
+        throw new Error('Live-location intent requires a validated live update and its summary text');
+      }
+    } else if (input.live !== undefined) {
+      throw new Error('Live-location data requires a live-location intent');
     }
     if (input.interactiveFallback !== undefined &&
         (input.actionKind !== 'text' || !isInteractiveFallback(input.interactiveFallback))) {
@@ -833,7 +1007,7 @@ export class SendLedger {
       id, input.sourceKind, input.sourceId, input.sourceRevision, input.parentIntentId ?? null, input.actionKind,
       input.chatId, payloadHash(input),
       JSON.stringify({
-        text: input.text, stickerBase64: input.stickerBase64, mediaUrl: input.mediaUrl, media: input.media, replyToMessageId: input.replyToMessageId,
+        text: input.text, stickerBase64: input.stickerBase64, mediaUrl: input.mediaUrl, imageBase64: input.imageBase64, media: input.media, replyToMessageId: input.replyToMessageId,
         simulatedDelayMs: input.simulatedDelayMs,
         answeredIngress: input.answeredIngress,
         ...(input.pacing ? { pacing: input.pacing } : {}),
@@ -842,6 +1016,9 @@ export class SendLedger {
         ...(interactiveResult?.ok ? { interactive: interactiveResult.value, transportAccountId: input.transportAccountId } : {}),
         ...(input.actionKind === 'status' ? { status: input.status } : {}),
         ...(pollResult?.ok ? { poll: pollResult.value } : {}),
+        ...(locationResult?.ok ? { location: locationResult.value } : {}),
+        ...(contactResult?.ok ? { contact: contactResult.value } : {}),
+        ...(liveResult?.ok ? { live: liveResult.value } : {}),
         ...(input.interactiveFallback ? { interactiveFallback: input.interactiveFallback } : {}),
         ...(input.promptHash ? { promptHash: input.promptHash } : {}),
         ...(input.promptVersionIds ? { promptVersionIds: input.promptVersionIds } : {}),

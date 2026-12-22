@@ -153,6 +153,8 @@ export interface LabelSyncResult {
   tagsCreated: number;
   associationsAdded: number;
   conflicts: LabelSyncConflict[];
+  /** #504: chats whose tag set changed (or would change on a dry run). */
+  associatedChatIds: string[];
 }
 
 /**
@@ -164,11 +166,13 @@ export function applyLabelSync(
   plan: LabelSyncPlan,
   options: { dryRun?: boolean } = {}
 ): LabelSyncResult {
+  const associatedChatIds = [...new Set(plan.associate.map((a) => a.chatId))];
   if (options.dryRun) {
     return {
       tagsCreated: plan.createTags.length,
       associationsAdded: plan.associate.length,
       conflicts: plan.conflicts,
+      associatedChatIds,
     };
   }
   let tagsCreated = 0;
@@ -181,7 +185,7 @@ export function applyLabelSync(
     store.addTagToContact(association.chatId, association.tagName);
     associationsAdded += 1;
   }
-  return { tagsCreated, associationsAdded, conflicts: plan.conflicts };
+  return { tagsCreated, associationsAdded, conflicts: plan.conflicts, associatedChatIds };
 }
 
 /** Reads the transport's label payload without trusting its shape. */

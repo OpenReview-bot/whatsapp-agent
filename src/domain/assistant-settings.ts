@@ -2,6 +2,7 @@ import { isRecord } from './sqlite-values';
 import { VERIFICATION_MAX_NEGATIVE_TTL_DAYS, VERIFICATION_MAX_POSITIVE_TTL_DAYS } from './whatsapp-verification';
 import { POLICY_RULE_INTENTS } from './moderator-intents';
 import { isConstitution } from './constitution';
+import { validateBusinessLocations, validateShareableContactCards } from './shareable-sources';
 import type { CustomerKnowledgeSource, DisclosurePolicy, ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
 
 const bounded = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
@@ -106,6 +107,8 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'outboundWarmupStartPercent': case 'outboundLowReplyRatePercent': return numeric(v,0,100) && Number.isInteger(v);
       case 'outboundOptOutSpikeThreshold': case 'outboundDisconnectThreshold': return numeric(v,1,1000) && Number.isInteger(v);
       case 'outboundLowReplyMinSample': return numeric(v,1,10000) && Number.isInteger(v);
+      case 'businessLocations': return validateBusinessLocations(v).ok;
+      case 'shareableContactCards': return validateShareableContactCards(v).ok;
       default: return false;
     }
   });
