@@ -51,6 +51,13 @@ jobs:
           bun test:ui
           bun run build
 
+      # #228: keyboard, focus, 320px and RTL checks in a real browser against the built UI.
+      - name: Install Chromium for the cockpit browser suite
+        run: cd ui && bunx --no-install playwright install --with-deps chromium
+
+      - name: Cockpit browser suite (Playwright)
+        run: cd ui && bun run test:browser
+
       - name: Sourcery Action
         uses: sourcery-ai/action@438ce67e9f15fbeacb72257da23e2fffb1b6d354 # v1
         with:
