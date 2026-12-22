@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const vite = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom' });
 after(() => vite.close());
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
-const { AgendaWeekGrid, MicrosoftTenantPicker, OAuthTokenOncePanel, PersonFilterFields, ReminderChannelsPanel, AgendaMessageSettingsPanel, AgendaDeliveryBadge } =
+const { AgendaWeekGrid, MicrosoftTenantPicker, OAuthTokenOncePanel, PersonFilterFields, ReminderChannelsPanel, AgendaMessageSettingsPanel, AgendaDeliveryBadge, AgendaConsentAliasesPanel } =
   await vite.ssrLoadModule('/src/components/AgendaPage.tsx');
 const { personFilterPersonsFromText, reminderLeadsFromText } = await vite.ssrLoadModule('/src/api/agenda.ts');
 const { PublicBookingSlotsView, PublicBookingConfirmationView, PublicBookingManageView, PublicWaitlistStatusView } =
@@ -314,4 +314,24 @@ await test('#461 offer message settings panel renders the offer template and hel
     React.createElement(LocaleProvider, { initial: 'ar' },
       React.createElement(AgendaDeliveryBadge, { state: 'sent', route: 'template', holdReason: null })));
   assert.match(sent, /أُرسل بقالب معتمد/);
+});
+
+await test('#461 consent aliases panel renders active/revoked identities in ar/en', () => {
+  const aliases = [
+    { jid: '201012345678@s.whatsapp.net', state: 'active', consentedAtMs: SLOT, revokedAtMs: null },
+    { jid: '201099988877@s.whatsapp.net', state: 'revoked', consentedAtMs: SLOT, revokedAtMs: SLOT },
+  ];
+  const renderAliasPanel = (language) => renderToStaticMarkup(
+    React.createElement(LocaleProvider, { initial: language },
+      React.createElement(AgendaConsentAliasesPanel, { aliases, onRevoke: () => undefined })));
+  const en = renderAliasPanel('en');
+  assert.match(en, /Visitor consent identities/);
+  assert.match(en, /201012345678/);
+  assert.match(en, /Active/);
+  assert.match(en, /Revoked/);
+  assert.match(en, /Revoke/);
+  const ar = renderAliasPanel('ar');
+  assert.match(ar, /هويات الزوار بموافقتهم/);
+  assert.match(ar, /مفعّلة/);
+  assert.match(ar, /ملغاة/);
 });

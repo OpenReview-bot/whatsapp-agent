@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 240,
-      "toolListJsonBytes": 150270,
+      "count": 242,
+      "toolListJsonBytes": 151437,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -131,6 +131,7 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
@@ -196,6 +197,7 @@
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_revert_flywheel_lesson",
+        "whatsapp_revoke_agenda_consent_alias",
         "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
@@ -258,8 +260,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 111,
-      "toolListJsonBytes": 57702,
+      "count": 112,
+      "toolListJsonBytes": 58286,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -324,6 +326,7 @@
         "whatsapp_group_join_requests",
         "whatsapp_group_metadata",
         "whatsapp_label_sync_status",
+        "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
@@ -401,8 +404,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 241,
-      "toolListJsonBytes": 151074,
+      "count": 243,
+      "toolListJsonBytes": 152241,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -526,6 +529,7 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
@@ -591,6 +595,7 @@
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_revert_flywheel_lesson",
+        "whatsapp_revoke_agenda_consent_alias",
         "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
@@ -655,8 +660,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 241,
-      "toolListJsonBytes": 151074,
+      "count": 243,
+      "toolListJsonBytes": 152241,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -780,6 +785,7 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
@@ -845,6 +851,7 @@
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_revert_flywheel_lesson",
+        "whatsapp_revoke_agenda_consent_alias",
         "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
@@ -907,8 +914,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 240,
-      "toolListJsonBytes": 150270,
+      "count": 242,
+      "toolListJsonBytes": 151437,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1031,6 +1038,7 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
@@ -1096,6 +1104,7 @@
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_revert_flywheel_lesson",
+        "whatsapp_revoke_agenda_consent_alias",
         "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
@@ -1158,8 +1167,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 240,
-      "toolListJsonBytes": 150270,
+      "count": 242,
+      "toolListJsonBytes": 151437,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1282,6 +1291,7 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_appointments",
@@ -1347,6 +1357,7 @@
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
         "whatsapp_revert_flywheel_lesson",
+        "whatsapp_revoke_agenda_consent_alias",
         "whatsapp_revoke_designed_voice_consent",
         "whatsapp_rollback_rsi_generation",
         "whatsapp_run_agent_plan",
@@ -6907,6 +6918,39 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_list_agenda_consent_aliases",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_list_agenda_consent_aliases",
+        "description": "List consent-based identity aliases (#461): public visitors whose explicit booking/waitlist form consent bound their phone as a WhatsApp delivery identity, so offers and reminders reach people who never messaged the business. Each alias shows its chat id, state (active or revoked), consent moment, and revoke moment. An alias is a delivery binding only, never identity proof; it upgrades in place when the phone messages the business.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_list_agent_tools",
       "source": {
         "path": "src/mcp/tools/brand-brain.ts",
@@ -9698,6 +9742,46 @@
         },
         "annotations": {
           "readOnlyHint": false,
+          "destructiveHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_revoke_agenda_consent_alias",
+      "source": {
+        "path": "src/mcp/tools/agenda.ts",
+        "directContextReferences": [
+          "ownerAgenda"
+        ],
+        "explicitlyRequiredServices": [
+          "ownerAgenda"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_revoke_agenda_consent_alias",
+        "description": "Revoke one consent-based identity alias (#461) by its WhatsApp chat id (digits@s.whatsapp.net). The alias stops binding immediately and every pending agenda offer/reminder to that chat is superseded, so nothing sends on stale consent. A later fresh form consent can rebind; replayed pre-revoke consent cannot.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "jid": {
+              "type": "string",
+              "description": "WhatsApp chat id of the alias, e.g. 201012345678@s.whatsapp.net"
+            }
+          },
+          "required": [
+            "jid"
+          ]
+        },
+        "annotations": {
           "destructiveHint": true
         }
       },
@@ -12997,6 +13081,7 @@
       "whatsapp_inbound_job_requeue",
       "whatsapp_join_waitlist",
       "whatsapp_label_sync_status",
+      "whatsapp_list_agenda_consent_aliases",
       "whatsapp_list_agent_tools",
       "whatsapp_list_api_keys",
       "whatsapp_list_appointments",
@@ -13062,6 +13147,7 @@
       "whatsapp_retrieve_brand_knowledge",
       "whatsapp_retry_send_intent",
       "whatsapp_revert_flywheel_lesson",
+      "whatsapp_revoke_agenda_consent_alias",
       "whatsapp_revoke_designed_voice_consent",
       "whatsapp_rollback_rsi_generation",
       "whatsapp_run_agent_plan",
@@ -14686,6 +14772,48 @@
         ]
       },
       {
+        "tool": "whatsapp_list_agenda_consent_aliases",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_agenda_consent_aliases",
+        "mode": "standalone-none",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_agenda_consent_aliases",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_agenda_consent_aliases",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_agenda_consent_aliases",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_list_agenda_consent_aliases",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
         "tool": "whatsapp_list_agent_tools",
         "mode": "standalone-managed",
         "absentServices": [
@@ -15600,6 +15728,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "flywheelApply"
+        ]
+      },
+      {
+        "tool": "whatsapp_revoke_agenda_consent_alias",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_revoke_agenda_consent_alias",
+        "mode": "full-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_revoke_agenda_consent_alias",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_revoke_agenda_consent_alias",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "ownerAgenda"
+        ]
+      },
+      {
+        "tool": "whatsapp_revoke_agenda_consent_alias",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "ownerAgenda"
         ]
       },
       {

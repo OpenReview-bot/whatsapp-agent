@@ -143,8 +143,11 @@ const CALENDAR_FRESH_MS = 30_000;
 const MAX_SYNC_ATTEMPTS = 5;
 const MAX_EXTERNAL_BUSY = 250;
 /** Template hold reasons (#461 remainder): held rows carrying one re-plan per tick. */
+/** A public booker whose consent alias the owner revoked: re-checked every tick (#461). */
+const IDENTITY_UNBOUND = 'identity_unbound';
 const TEMPLATE_HOLD_REASONS: ReadonlySet<string> = new Set([
   'template_not_configured', 'template_unapproved', 'template_variable_missing', 'dispatch_blocked',
+  IDENTITY_UNBOUND,
 ]);
 /** A held template reminder re-plans at most this often. */
 const TEMPLATE_HOLD_REPLAN_MS = 15 * MIN;
@@ -240,6 +243,17 @@ export interface OwnerAgendaDeps {
   deliveryContext?: (chatId: string) => { transport: AgendaTransport; lastInboundAtMs: number };
   /** Synced Meta template registry for save-time validation (#417/#570). */
   templateRegistry?: AgendaTemplateRegistry;
+  /**
+   * Consent-based identity aliases (#461): the runtime wires the contact
+   * identity directory so a public form's explicit consent binds the
+   * entered phone as a delivery identity. Absent on transports without a
+   * directory (Baileys binds by chat id directly).
+   */
+  consentAliases?: {
+    bind: (input: { phone: string; consent: unknown; consentRef: string; consentAtMs: number }) => void;
+    list: () => Array<{ jid: string; state: 'active' | 'revoked'; consentedAtMs: number; revokedAtMs: number | null }>;
+    revoke: (jid: string) => boolean;
+  };
   salesPipeline?: {
     getDeal: (brandId: string, chatId: string) => SalesDealState | null;
     upsertDeal: (deal: DealWriteInput, opts?: { actor?: string; reason?: string }) => SalesDealState;
@@ -483,6 +497,40 @@ export class OwnerAgenda {
     if (errors.length) return { saved: false, errors };
     this.messages.saveSettings(settings);
     return { saved: true };
+  }
+
+  /**
+   * Bind a public visitor's consented phone as their delivery identity
+   * (#461). Best-effort by design: a binding failure (stale consent after
+   * an opt-out, unparseable phone) never fails the booking — the delivery
+   * simply holds unbound, owner-visible, until a valid consent binds.
+   */
+  bindConsentAlias(phone: string, consentRef: string, consentAtMs: number): void {
+    try {
+      this.deps.consentAliases?.bind({ phone, consent: true, consentRef, consentAtMs });
+    } catch {
+      // Held-unbound is the honest fallback; the directory audit records why.
+    }
+  }
+
+  /** Consent aliases for the owner panel (empty without a directory). */
+  consentAliases(): Array<{ jid: string; state: 'active' | 'revoked'; consentedAtMs: number; revokedAtMs: number | null }> {
+    return this.deps.consentAliases?.list() ?? [];
+  }
+
+  /**
+   * Owner revoke: the alias stops binding and every pending agenda
+   * delivery to that chat supersedes, so nothing sends on stale consent.
+   * Public-booking reminders resolve their chat per attempt and skip a
+   * revoked alias and hold until fresh consent binds it again.
+   */
+  revokeConsentAlias(jid: string): boolean {
+    const revoked = this.deps.consentAliases?.revoke(jid) ?? false;
+    if (revoked) {
+      this.messages.supersedeForChat(jid, this.now());
+      this.publicBooking().supersedeOffersForChat(jid);
+    }
+    return revoked;
   }
 
   /** Outbound delivery rows for one appointment (owner/verifier surfaces). */
@@ -1686,6 +1734,11 @@ export class OwnerAgenda {
           return settle('skipped_cancelled', false, null, 'reservation_changed');
         }
         if (nowMs >= reservation.startMs) return settle('missed', false, null, 'window_passed');
+        // A revoked public-booker identity releases only once fresh consent
+        // binds it again; the check is local, so it runs every tick.
+        if (this.consentAliasRevoked(delivery)) {
+          return delivery.lastError === IDENTITY_UNBOUND ? 'held' : settle('held', false, nowMs, IDENTITY_UNBOUND);
+        }
         const plan = this.planWhatsAppRoute(delivery, reservation, nowMs);
         if (plan.route === 'hold') {
           return plan.reason === delivery.lastError
@@ -1825,6 +1878,14 @@ export class OwnerAgenda {
     return DIRECT_CHAT.test(delivery.contactId) ? delivery.contactId : null;
   }
 
+  /** An owner-revoked consent alias holds a public booker's WhatsApp reminder until consent binds again. */
+  private consentAliasRevoked(delivery: ReminderDelivery): boolean {
+    if (delivery.channel !== 'whatsapp' || !delivery.contactId.startsWith('pub:')) return false;
+    const chatId = this.reminderChatId(delivery);
+    return chatId !== null &&
+      (this.deps.consentAliases?.list().some(alias => alias.jid === chatId && alias.state === 'revoked') ?? false);
+  }
+
   private publicReminderLocale(delivery: ReminderDelivery): ReminderLocale | null {
     if (!delivery.contactId.startsWith('pub:')) return null;
     const locale = this.publicBooking().publicReminderTarget(delivery.reservationId)?.locale;
@@ -1859,6 +1920,11 @@ export class OwnerAgenda {
     }
     const port = this.deps.whatsappReminder;
     if (!port) return settle('unconfigured', 'whatsapp_unconfigured');
+    if (this.consentAliasRevoked(delivery)) {
+      this.reminders.reconcileOutcome(this.brandId, delivery.id,
+        { state: 'held', countAttempt: false, nextAttemptMs: nowMs, lastError: IDENTITY_UNBOUND }, nowMs);
+      return 'held';
+    }
     const chatId = this.reminderChatId(delivery);
     if (!chatId) return settle('no_address', 'no_whatsapp_identity');
     const revision = delivery.attempts + 1;
@@ -2261,6 +2327,8 @@ export class OwnerAgenda {
         waitlistWaiting: queue.filter(e => e.status === 'waiting').length,
         waitlistOffered: queue.filter(e => e.status === 'offered').length,
         syncPending: this.reservations.listSyncPending(this.brandId, MAX_SYNC_ATTEMPTS, 50).length,
+        consentAliasesActive: this.consentAliases().filter(a => a.state === 'active').length,
+        consentAliasesRevoked: this.consentAliases().filter(a => a.state === 'revoked').length,
         ...this.messages.counts(),
       },
     };
@@ -2410,6 +2478,15 @@ export function registerOwnerAgendaRoutes(app: Hono, agenda: OwnerAgenda, isOwne
     return result.saved
       ? c.json({ saved: true, settings: agenda.messageSettings() })
       : c.json({ error: 'Agenda message settings refused', errors: result.errors }, 400);
+  });
+  app.get('/api/agenda/consent-aliases', (c) => c.json({ aliases: agenda.consentAliases() }));
+  app.post('/api/agenda/consent-aliases/revoke', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || !keys(body, ['jid']) || typeof body.jid !== 'string' ||
+        !/^[0-9]{5,20}@s\.whatsapp\.net$/.test(body.jid)) {
+      return c.json({ error: 'A direct phone chat id is required' }, 400);
+    }
+    return c.json({ revoked: agenda.revokeConsentAlias(body.jid) });
   });
   app.get('/api/agenda/calendar/health', async (c) => c.json({ health: await agenda.bindingHealthAll() }));
   // OAuth acquisition (#461 remainder): owner-only via the /api/agenda/*
