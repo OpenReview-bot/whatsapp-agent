@@ -69,6 +69,7 @@ export {
   intakeStoreWebhook,
   orderStatusReply,
   processPendingStoreEvents,
+  createStoreOrderFetcher,
   verifyStoreWebhookSignature,
 } from './store-webhooks';
 export {
@@ -107,3 +108,4 @@ export type { ProposalDecisionResult } from './proposal-decisions';
 export { proposalFillTargets, suggestProposalFill } from './proposal-fill';
 export type { FillRejectionReason, FillResult, FillSuggestion, FillTarget } from './proposal-fill';
 export type { ProposalItem, ProposalItemInput, ProposalPricingStatus, ProposalStatus, SalesProposal } from './proposal-store';
+export { resolveStoreCredentialKey, STORE_CREDENTIAL_KEY_ENV } from './store-credentials';

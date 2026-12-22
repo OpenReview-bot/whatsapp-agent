@@ -26,6 +26,8 @@ import {
   SalesOrdersStore,
   SalesPipelineStore,
   processPendingStoreEvents,
+  createStoreOrderFetcher,
+  resolveStoreCredentialKey,
   registerSalesRoutes,
   ProposalStore,
   registerSalesTools,
@@ -109,6 +111,8 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
   workflowContact:journal.workflowContact.bind(journal)});
  // #464: scheduled feed re-sync + a safety drain for store events whose
  // intake-time processing was interrupted. Swings stay held for the owner.
+ // #464: id-only store deliveries are fetched with the owner's sealed store API credentials.
+ const storeOrderFetcher=createStoreOrderFetcher({orders:salesOrders,key:resolveStoreCredentialKey(process.env)});
  let catalogSyncRunning=false;
  const catalogSyncTimer=setInterval(()=>{
   if(catalogSyncRunning)return;
@@ -116,7 +120,7 @@ export function createCapabilities(dataDir:string,model?:LlmProvider,{resolveFol
   void (async()=>{
    try{
     await runDueCatalogFeedSyncs(salesCatalog);
-    await processPendingStoreEvents({orders:salesOrders,pipeline:salesPipeline});
+    await processPendingStoreEvents({orders:salesOrders,pipeline:salesPipeline,fetchOrder:storeOrderFetcher});
    }catch(error){
     logEvent('warn','catalog_sync_tick_failed',{error:describeError(error)});
    }finally{
@@ -382,6 +386,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
   pipeline:capabilities.salesPipeline,
   salesAgent:capabilities.salesAgent,
   orders:capabilities.salesOrders,
+  storeCredentialKey:resolveStoreCredentialKey(process.env),
   proposals: proposalBrand && validBrand(proposalBrand) ? {
    store: capabilities.proposals,
    brandId: proposalBrand,

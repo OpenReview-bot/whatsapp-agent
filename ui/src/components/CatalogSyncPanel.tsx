@@ -87,6 +87,7 @@ export function CatalogSyncPanel({ scope }: { scope: BrandScope }) {
   const [drafts, setDrafts] = useState<Record<string, SourceDraft>>({});
   const [newSource, setNewSource] = useState<{ name: string; url: string; format: CatalogFeedSourceDto['format']; currency: string }>({ name: '', url: '', format: 'auto', currency: 'EGP' });
   const [newConnection, setNewConnection] = useState({ provider: 'generic', secret: '' });
+  const [credentialDrafts, setCredentialDrafts] = useState<Record<string, { storeId: string; accessToken: string }>>({});
   const [webhookPaths, setWebhookPaths] = useState<Record<string, string>>({});
   const [confirmDelete, setConfirmDelete] = useState('');
   const [brokenCovers, setBrokenCovers] = useState<ReadonlySet<string>>(new Set());
@@ -484,11 +485,26 @@ export function CatalogSyncPanel({ scope }: { scope: BrandScope }) {
           <span>{connection.enabled ? tr('متصل', 'Connected') : tr('متوقف', 'Disabled')} · {tr('منذ', 'since')} <bdi>{formatTime(connection.createdAt)}</bdi></span>
           <small dir="ltr">{tr('مسار الـ webhook', 'Webhook path')}: /api/webhooks/store/{scope.brandId}/{connection.provider}</small>
           <small>{tr('آخر حدث', 'Last event')}: <bdi>{formatTime(lastOwnEvent?.receivedAt)}</bdi>{lastOwnEvent ? <> · <span dir="ltr">{lastOwnEvent.eventType}</span> · {lastOwnEvent.status}</> : null}</small>
-          {needsCredentials && <p className="bb-error" role="alert">
+          {needsCredentials && !connection.apiCredentialsConfigured && <p className="bb-error" role="alert">
             {tr('بيانات اعتماد مطلوبة: تسليمات هذا المتجر الافتراضية تحمل معرف الطلب فقط، وجلب الطلب يحتاج بيانات اعتماد API المتجر التي لا يملكها هذا الاتصال. الطلبات المضمّنة في التسليم تعمل؛ الطلبات ذات المعرف فقط تُسجّل كمتجاهلة حتى تُمنح البيانات.', 'Credentials needed: this store\'s default deliveries carry only the order id, and fetching the order needs store API credentials this connection does not hold. Embedded-order deliveries work; id-only deliveries are logged as ignored until credentials are granted.')}
             {eventSummary && eventSummary.idOnlyIgnored > 0 ? <> {tr(`تسليمات معرف-فقط متجاهلة حتى الآن: ${eventSummary.idOnlyIgnored}.`, `Id-only deliveries ignored so far: ${eventSummary.idOnlyIgnored}.`)}</> : null}
           </p>}
+          {needsCredentials && connection.apiCredentialsConfigured && <small>
+            {tr('بيانات API للمتجر محفوظة. الطلبات التي تصل بمعرف الطلب فقط تُجلب من المتجر تلقائيًا.', 'Store API credentials saved. Orders that arrive with only an id are fetched from the store automatically.')}
+          </small>}
+          {needsCredentials && !connection.apiCredentialsConfigured && <div className="bb-form-row">
+            <label>{tr('معرّف المتجر (Store ID)', 'Store ID')}<input dir="ltr" inputMode="numeric" value={credentialDrafts[connection.provider]?.storeId ?? ''} onChange={(e) => setCredentialDrafts((prev) => ({ ...prev, [connection.provider]: { storeId: e.target.value, accessToken: prev[connection.provider]?.accessToken ?? '' } }))} /></label>
+            <label>{tr('Access token', 'Access token')}<input type="password" dir="ltr" autoComplete="off" value={credentialDrafts[connection.provider]?.accessToken ?? ''} onChange={(e) => setCredentialDrafts((prev) => ({ ...prev, [connection.provider]: { storeId: prev[connection.provider]?.storeId ?? '', accessToken: e.target.value } }))} /></label>
+            <button className="bb-button bb-primary" type="button" disabled={busy || !/^\d+$/.test(credentialDrafts[connection.provider]?.storeId?.trim() ?? '') || (credentialDrafts[connection.provider]?.accessToken?.trim().length ?? 0) < 16} onClick={() => void act(async () => {
+              const draft = credentialDrafts[connection.provider];
+              if (!draft) return;
+              await salesAgentApi.saveStoreApiCredentials(scope, connection.provider, draft.storeId.trim(), draft.accessToken.trim());
+              setCredentialDrafts((prev) => ({ ...prev, [connection.provider]: { storeId: '', accessToken: '' } }));
+              await load();
+            }, tr('تم حفظ بيانات API للمتجر.', 'Store API credentials saved.'))}>{tr('حفظ بيانات API', 'Save API credentials')}</button>
+          </div>}
           <div className="bb-actions">
+            {needsCredentials && connection.apiCredentialsConfigured && <button className="bb-button" type="button" disabled={busy} onClick={() => void act(async () => { await salesAgentApi.clearStoreApiCredentials(scope, connection.provider); await load(); }, tr('تمت إزالة بيانات API للمتجر.', 'Store API credentials removed.'))}>{tr('إزالة بيانات API', 'Remove API credentials')}</button>}
             <button className="bb-button bb-quiet-danger" type="button" disabled={busy} onClick={() => setConfirmDelete(`conn:${connection.provider}`)}><Trash2 size={15} />{tr('قطع الاتصال', 'Disconnect')}</button>
           </div>
           {confirmDelete === `conn:${connection.provider}` && <div className="bb-confirm">

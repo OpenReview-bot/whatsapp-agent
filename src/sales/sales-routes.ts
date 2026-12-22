@@ -6,7 +6,8 @@ import { describeError, logEvent } from '../observability/safe-log';
 import type { SalesCatalogStore } from './catalog-store';
 import { CatalogFeedError, syncCatalogFeed } from './catalog-feed';
 import type { SalesOrdersStore } from './orders-store';
-import { getStoreAdapter, intakeStoreWebhook, MAX_STORE_WEBHOOK_BYTES, processPendingStoreEvents } from './store-webhooks';
+import { createStoreOrderFetcher, getStoreAdapter, intakeStoreWebhook, MAX_STORE_WEBHOOK_BYTES, processPendingStoreEvents } from './store-webhooks';
+import { FETCHABLE_STORE_PROVIDERS, STORE_CREDENTIAL_KEY_ENV, sealStoreToken, validateStoreCredentialInput } from './store-credentials';
 import {
   InvalidDealFieldError,
   InvalidPipelineSettingsError,
@@ -86,6 +87,10 @@ export function registerSalesRoutes(
     orders?: SalesOrdersStore;
     /** #462: commercial proposals; absent in runtimes without the proposal store. */
     proposals?: { store: ProposalStore; brandId: string; owner: (context: Context) => boolean };
+    /** #464: seals store API tokens; absent means credentials cannot be saved. */
+    storeCredentialKey?: Buffer;
+    /** #464 test seam: the HTTP client the store API fetch uses. */
+    storeApiFetch?: typeof fetch;
   }
 ): void {
   app.get('/api/brands/:brandId/sales/config', (c) => {
@@ -724,6 +729,7 @@ export function registerSalesRoutes(
 
   if (deps.orders) {
     const orders = deps.orders;
+    const fetchOrder = createStoreOrderFetcher({ orders, key: deps.storeCredentialKey, fetcher: deps.storeApiFetch });
 
     app.get('/api/brands/:brandId/sales/store/connections', (c) => {
       const brandId = c.req.param('brandId');
@@ -753,6 +759,38 @@ export function registerSalesRoutes(
       return c.json({ deleted: true, provider });
     });
 
+    // #464: write-only store API credentials for id-only webhook feeds. The
+    // token is sealed before storage and never returned; responses carry
+    // only `apiCredentialsConfigured`.
+    app.put('/api/brands/:brandId/sales/store/connections/:provider/api-credentials', async (c) => {
+      const { brandId, provider } = c.req.param();
+      if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
+      const slug = provider.trim().toLowerCase();
+      if (!FETCHABLE_STORE_PROVIDERS.has(slug)) return c.json({ error: 'This store provider does not need API credentials', code: 'unsupported_provider' }, 400);
+      if (!deps.storeCredentialKey) {
+        return c.json({ error: `Set ${STORE_CREDENTIAL_KEY_ENV} on the server before saving store API credentials`, code: 'credential_store_unavailable' }, 503);
+      }
+      let credentials: { storeId: string; accessToken: string };
+      try {
+        credentials = validateStoreCredentialInput(await c.req.json().catch(() => null));
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : 'Invalid credentials', code: 'invalid_credentials' }, 400);
+      }
+      if (!orders.setStoreApiCredentials(brandId, slug, credentials.storeId, sealStoreToken(deps.storeCredentialKey, credentials.accessToken))) {
+        return c.json({ error: 'Store connection not found' }, 404);
+      }
+      const connection = orders.listStoreConnections(brandId).find((item) => item.provider === slug);
+      return c.json({ connection });
+    });
+
+    app.delete('/api/brands/:brandId/sales/store/connections/:provider/api-credentials', (c) => {
+      const { brandId, provider } = c.req.param();
+      if (!validBrand(brandId)) return c.json({ error: 'Invalid brand' }, 400);
+      if (!orders.clearStoreApiCredentials(brandId, provider)) return c.json({ error: 'Store connection not found' }, 404);
+      const connection = orders.listStoreConnections(brandId).find((item) => item.provider === provider.trim().toLowerCase());
+      return c.json({ connection });
+    });
+
     // #464 dashboard: delivery log + retry, metadata only (payloads stay in the store).
     app.get('/api/brands/:brandId/sales/store/events', (c) => {
       const brandId = c.req.param('brandId');
@@ -770,7 +808,7 @@ export function registerSalesRoutes(
       if (!orders.retryStoreEvent(brandId, eventId)) {
         return c.json({ error: 'Only a failed store event can be retried', retried: false }, 409);
       }
-      void processPendingStoreEvents({ orders, pipeline: deps.pipeline }).catch((err) => {
+      void processPendingStoreEvents({ orders, pipeline: deps.pipeline, fetchOrder }).catch((err) => {
         logEvent('warn', 'store_webhook_drain_failed', { error: describeError(err) });
       });
       return c.json({ retried: true, eventId });
@@ -832,7 +870,7 @@ export function registerSalesRoutes(
       const signature = c.req.header(adapter.signatureHeader) ?? c.req.header('x-store-signature') ?? c.req.header('x-webhook-signature');
       const result = intakeStoreWebhook({ orders }, { brandId, provider, rawBody, signature });
       if (result.status !== 200) return c.json({ error: result.error ?? 'Webhook rejected' }, result.status);
-      void processPendingStoreEvents({ orders, pipeline: deps.pipeline }).catch((err) => {
+      void processPendingStoreEvents({ orders, pipeline: deps.pipeline, fetchOrder }).catch((err) => {
         logEvent('warn', 'store_webhook_drain_failed', { error: describeError(err) });
       });
       return c.json({ received: true, duplicate: result.duplicate ?? false, eventId: result.eventId });

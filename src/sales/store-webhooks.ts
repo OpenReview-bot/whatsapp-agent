@@ -5,8 +5,8 @@
  * A generic adapter covers any store that posts a full order payload;
  * Nuvemshop/Tiendanube gets a concrete adapter for its event names and
  * order shape. Nuvemshop's id-only deliveries (no embedded order) are
- * acknowledged without storing them. Fetching the order would require
- * separate store API credentials.
+ * fetched from the store API when the owner saved store API credentials
+ * (#464); otherwise they are logged as ignored with the credentials reason.
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { normalizePhoneToChatId } from '../crm/csv';
@@ -17,6 +17,7 @@ import type { SalesPipelineStore } from './pipeline-store';
 import { parseFeedPriceToCents } from './catalog-feed';
 import { capturedPaymentTime } from './payment-evidence';
 import type { SalesDialect, SalesOrder, SalesOrderStatus } from './types';
+import { FETCHABLE_STORE_PROVIDERS, STORE_CREDENTIAL_KEY_ENV, StoreCredentialError, fetchStoreOrder, openStoreToken } from './store-credentials';
 
 export const MAX_STORE_WEBHOOK_BYTES = 256 * 1024;
 
@@ -198,6 +199,20 @@ export function intakeStoreWebhook(
   const adapter = getStoreAdapter(provider);
   const parsed = adapter.parseEvent(payload);
   if (parsed.kind !== 'order' || !parsed.order) {
+    // #464: with store API credentials saved, an id-only delivery stays
+    // pending and the drain fetches the order body from the store API.
+    if (parsed.externalId && parsed.ignoreReason === ID_ONLY_IGNORE_REASON && FETCHABLE_STORE_PROVIDERS.has(provider) &&
+      deps.orders.getStoreApiCredentials(input.brandId, provider)) {
+      const { duplicate } = deps.orders.recordWebhookEvent({
+        brandId: input.brandId,
+        provider,
+        eventId: parsed.eventId,
+        eventType: parsed.eventType,
+        externalId: parsed.externalId,
+        payloadJson: JSON.stringify({ id: parsed.externalId, fetch: true }),
+      });
+      return { status: 200, duplicate, eventId: parsed.eventId };
+    }
     // An ignored delivery that names an order (id-only feeds) is logged so
     // the dashboard can show the credentials gap instead of a silent 200.
     if (parsed.externalId) {
@@ -216,23 +231,44 @@ export function intakeStoreWebhook(
   }
   const { order } = parsed;
   const paymentAt = capturedPaymentTime(provider, payload, Date.now());
-  const matched = order.phone ? normalizePhoneToChatId(order.phone) : null;
-  // Keep only fields the drain needs, not the provider's raw customer payload.
+  const staged = stagedOrderPayload(order, paymentAt);
   const { duplicate } = deps.orders.recordWebhookEvent({
     brandId: input.brandId,
     provider,
     eventId: parsed.eventId,
     eventType: parsed.eventType,
     externalId: order.externalId,
-    payloadJson: JSON.stringify({
-      id: order.externalId, status: order.status, total_cents: order.totalCents,
-      currency: order.currency, contact_name: order.customerName,
-      contact_phone: matched?.phone ?? order.phone, items: order.items,
-      ...(paymentAt !== undefined ? { capturedPaymentAtMs: paymentAt } : {})
-    }),
-    phone: matched?.phone ?? order.phone,
+    payloadJson: JSON.stringify(staged),
+    phone: staged.contact_phone,
   });
   return { status: 200, duplicate, eventId: parsed.eventId };
+}
+
+/** Keep only fields the drain needs, not the provider's raw customer payload. */
+function stagedOrderPayload(order: StoreOrderInput, paymentAt?: number) {
+  const matched = order.phone ? normalizePhoneToChatId(order.phone) : null;
+  return {
+    id: order.externalId, status: order.status, total_cents: order.totalCents,
+    currency: order.currency, contact_name: order.customerName,
+    contact_phone: matched?.phone ?? order.phone, items: order.items,
+    ...(paymentAt !== undefined ? { capturedPaymentAtMs: paymentAt } : {}),
+  };
+}
+
+/** #464: opens the saved credentials and fetches one order; wired by the host with the sealing key. */
+export type StoreOrderFetcher = (brandId: string, provider: string, orderId: string) => Promise<Record<string, unknown>>;
+
+export function createStoreOrderFetcher(deps: {
+  orders: Pick<SalesOrdersStore, 'getStoreApiCredentials'>;
+  key: Buffer | undefined;
+  fetcher?: typeof fetch;
+}): StoreOrderFetcher {
+  return async (brandId, provider, orderId) => {
+    if (!deps.key) throw new StoreCredentialError('credential_store_unavailable', `${STORE_CREDENTIAL_KEY_ENV} is not configured`);
+    const saved = deps.orders.getStoreApiCredentials(brandId, provider);
+    if (!saved) throw new StoreCredentialError('invalid_credentials', 'Store API credentials are not saved');
+    return fetchStoreOrder({ provider, storeId: saved.storeId, accessToken: openStoreToken(deps.key, saved.sealedToken), orderId, fetcher: deps.fetcher });
+  };
 }
 
 /**
@@ -241,7 +277,7 @@ export function intakeStoreWebhook(
  * part of the conversation instead of a parallel universe.
  */
 export async function processPendingStoreEvents(
-  deps: { orders: SalesOrdersStore; pipeline: SalesPipelineStore },
+  deps: { orders: SalesOrdersStore; pipeline: SalesPipelineStore; fetchOrder?: StoreOrderFetcher },
   limit = 50
 ): Promise<{ processed: number; ignored: number; failed: number }> {
   let processed = 0;
@@ -249,8 +285,27 @@ export async function processPendingStoreEvents(
   let failed = 0;
   for (const event of deps.orders.listPendingEvents(limit)) {
     try {
-      const payload: unknown = JSON.parse(event.payloadJson);
+      let payload: unknown = JSON.parse(event.payloadJson);
       if (!isRecord(payload)) throw new Error('stored payload is not an object');
+      if (payload.fetch === true) {
+        // #464: an id-only delivery waiting for its body from the store API.
+        if (!deps.fetchOrder) {
+          deps.orders.markEventProcessed(event.id, 'ignored', ID_ONLY_IGNORE_REASON);
+          ignored += 1;
+          continue;
+        }
+        const orderId = asText(payload.id);
+        if (!orderId) throw new Error('staged fetch has no order id');
+        const fetched = await deps.fetchOrder(event.brandId, event.provider, orderId);
+        const parsed = getStoreAdapter(event.provider).parseEvent({ event: event.eventType, id: orderId, order: fetched });
+        if (parsed.kind !== 'order' || !parsed.order) {
+          deps.orders.markEventProcessed(event.id, 'ignored', parsed.ignoreReason ?? 'Fetched order could not be read');
+          ignored += 1;
+          continue;
+        }
+        payload = stagedOrderPayload(parsed.order);
+        if (!isRecord(payload)) throw new Error('staged payload is not an object');
+      }
       const toStore = parseGenericOrder(payload, event.provider, event.eventType);
       if (!toStore) {
         deps.orders.markEventProcessed(event.id, 'ignored', 'No order found in staged event');
@@ -273,7 +328,7 @@ export async function processPendingStoreEvents(
         ignored += 1;
         continue;
       }
-      deps.orders.markEventProcessed(event.id, 'failed', describeError(error));
+      deps.orders.markEventProcessed(event.id, 'failed', error instanceof StoreCredentialError ? `${error.code}: ${error.message}` : describeError(error));
       failed += 1;
     }
   }
