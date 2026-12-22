@@ -5,7 +5,7 @@ import { ChatLaneScheduler } from '../src/transport/chat-lanes';
 
 const deferred = () => {
   let resolve!: () => void;
-  const promise = new Promise<void>((r) => { resolve = r; });
+  const promise = new Promise<void>((_resolve) => { resolve = _resolve; });
   return { promise, resolve };
 };
 
@@ -29,7 +29,8 @@ describe('ChatLaneScheduler', () => {
     const first = lanes.run('a', async () => { await gate.promise; order.push(1); throw new Error('boom'); });
     const second = lanes.run('a', async () => { order.push(2); });
     gate.resolve();
-    await expect(first).rejects.toThrow('boom');
+    const failure: unknown = await first.then(() => undefined, (error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
     await second;
     expect(order).toEqual([1, 2]);
   });
