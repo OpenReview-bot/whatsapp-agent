@@ -105,6 +105,11 @@ const STORES: { name: string; fileIn: (dir: string) => string; open: (dir: strin
   },
 ];
 
+// The main store rebuilds and upgrades a full data directory once per earlier version, so its
+// cost grows with every migration. It runs in about 3s alone but took 24s on a loaded CI runner
+// under --parallel (#734), past the global 20s default. The work is the check, so it gets room.
+const MATRIX_TIMEOUT_MS = 90_000;
+
 describe('every store reaches the current schema from every earlier version', () => {
   for (const entry of STORES) {
     test(entry.name, () => {
@@ -130,7 +135,7 @@ describe('every store reaches the current schema from every earlier version', ()
         expect(report.cases.flatMap((entryCase) => entryCase.lostRows.map((table) => `${table}@${entryCase.version}`)))
           .toEqual([]);
       }
-    });
+    }, MATRIX_TIMEOUT_MS);
   }
 });
 
