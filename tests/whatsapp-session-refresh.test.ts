@@ -9,6 +9,8 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { SSEBroadcaster } from '../src/server/sse';
 import { createApiServer } from '../src/server/api';
 import { llmProviderFromGeminiStub } from './helpers/fake-llm-provider';
+import { Database } from 'bun:sqlite';
+import { AccountRegistry } from '../src/accounts/account-registry';
 
 const fixtures: string[] = [];
 const stores: MemoryStore[] = [];
@@ -122,15 +124,25 @@ describe('WhatsAppSocketClient session refresh and recovery', () => {
   });
 });
 
-function createSessionApi(whatsappClient: WhatsAppSocketClient) {
+function createSessionApi(whatsappClient: WhatsAppSocketClient, account?: { accountRegistry: AccountRegistry; accountId: string }) {
   const memoryStore = new MemoryStore({ dataDir: ':memory:' });
   stores.push(memoryStore);
   return createApiServer({
     whatsappClient,
     memoryStore,
+    ...account,
     moderatorAgent: new ModeratorAgent(llmProviderFromGeminiStub(new GeminiClient()), memoryStore),
     sse: new SSEBroadcaster()
   });
+}
+
+// #218: a registered account pairs under its own lease and keeps its credentials on disconnect.
+function boundAccount() {
+  const root = makeTempSessionDir();
+  const accountRegistry = new AccountRegistry(new Database(':memory:'));
+  const created = accountRegistry.create({ label: 'Sales', transport: 'baileys', brandId: 'default', dataDir: join(root, 'sales'), sessionDir: join(root, 'sales', 'session') }, 'owner', 1);
+  if (!created.ok) throw new Error(created.refusal);
+  return { accountRegistry, accountId: created.value.id };
 }
 
 describe('API connect & disconnect endpoints session management', () => {
@@ -166,5 +178,33 @@ describe('API connect & disconnect endpoints session management', () => {
 
     expect(res.status).toBe(200);
     expect(calls).toEqual([[true]]);
+  });
+
+  it('a bound account refuses /api/connect while another process holds its pairing lease (#218)', async () => {
+    const account = boundAccount();
+    const calls: Array<Parameters<WhatsAppSocketClient['start']>> = [];
+    const client = new WhatsAppSocketClient({ sessionDir: makeTempSessionDir() });
+    client.start = async (...args) => { calls.push(args); };
+    const app = createSessionApi(client, account);
+    account.accountRegistry.beginPairing(account.accountId, 'another-process', Date.now(), 60_000);
+    const res = await app.request('/api/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'PAIRING_IN_PROGRESS' });
+    expect(calls).toEqual([]);
+  });
+
+  it('a bound account keeps its credentials on disconnect unless clearSession is true (#218)', async () => {
+    const account = boundAccount();
+    const calls: Array<Parameters<WhatsAppSocketClient['disconnect']>> = [];
+    const client = new WhatsAppSocketClient({ sessionDir: makeTempSessionDir() });
+    client.disconnect = async (...args) => { calls.push(args); };
+    client.start = async () => {};
+    const app = createSessionApi(client, account);
+    expect((await app.request('/api/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(200);
+    await app.request('/api/disconnect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    await app.request('/api/disconnect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clearSession: true }) });
+    expect(calls).toEqual([[false], [true]]);
+    // Disconnect released this process's pairing lease, so another process may pair now.
+    expect(account.accountRegistry.beginPairing(account.accountId, 'another-process', Date.now(), 60_000).ok).toBe(true);
   });
 });

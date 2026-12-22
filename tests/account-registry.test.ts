@@ -89,7 +89,7 @@ describe('account registry (#217)', () => {
     registry.requestDelete(a.id, 'owner', 6_000);
     registry.confirmDeleted(a.id, 'owner', 7_000);
     expect(registry.resume(a.id, 'owner', 8_000)).toEqual({ ok: false, refusal: 'deleted' });
-    expect(registry.auditTrail(a.id).map(entry => entry.action)).toEqual(['created', 'suspended', 'resumed', 'suspended', 'delete_requested', 'deleted']);
+    expect(registry.auditTrail(a.id).map(entry => entry.action)).toEqual(['created', 'default_set', 'suspended', 'resumed', 'suspended', 'delete_requested', 'deleted']);
   });
 
   it('never lets two live accounts share or nest a directory; a deleted account releases its own', () => {

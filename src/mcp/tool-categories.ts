@@ -59,7 +59,7 @@ export const MCP_TOOL_CATEGORIES: Readonly<Record<McpToolCategory, readonly stri
   connection: [
     'whatsapp_connect_whatsapp', 'whatsapp_disconnect_whatsapp', 'whatsapp_get_outbound_health',
     'whatsapp_get_pairing', 'whatsapp_get_runtime_capabilities', 'whatsapp_get_status',
-    'whatsapp_list_accounts', 'whatsapp_pause_outbound', 'whatsapp_resume_outbound',
+    'whatsapp_list_accounts', 'whatsapp_pause_outbound', 'whatsapp_resolve_account', 'whatsapp_resume_outbound',
   ],
   contacts: [
     'whatsapp_get_contact_chats', 'whatsapp_get_contact_dossier', 'whatsapp_get_contact_verification',

@@ -159,6 +159,7 @@ import { registerOpsSecurityRoutes } from './ops-security-routes';
 import { registerControlPlaneRoutes } from './control-plane-routes';
 import { registerIntegrationDraftRoutes } from '../integrations/routes';
 import { registerAccountRoutes } from '../accounts/routes';
+import { releasePairingLease, takePairingLease } from '../accounts/pairing-gate';
 import type { AccountRegistry } from '../accounts/account-registry';
 import { SandboxVerifier } from '../integrations/sandbox-verify';
 import { AutonomousRunBrake } from '../agent/run-brake';
@@ -1457,6 +1458,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!deps.whatsappClient) {
       return c.json({ error: 'Baileys pairing is not enabled in this runtime profile' }, 503);
     }
+    // #218: a registered account pairs under its own lease; a second pair for it is refused.
+    const lease = takePairingLease(deps.accountRegistry, deps.accountId);
+    if (!lease.ok) return c.json({ error: lease.error }, 409);
     void deps.whatsappClient.start(phone, { refresh });
     return c.json({ status: 'initiated', phone, refresh });
   });
@@ -1469,8 +1473,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!deps.whatsappClient) {
       return c.json({ error: 'Baileys disconnect is not enabled in this runtime profile' }, 503);
     }
-    const clearSession = body.clearSession !== false;
+    // #218: a registered account's disconnect keeps its credentials and data unless asked to clear
+    // them; deleting the account is the registry's separate two-phase step. Unbound runtimes keep
+    // today's default.
+    const clearSession = deps.accountId ? body.clearSession === true : body.clearSession !== false;
     await deps.whatsappClient.disconnect(clearSession);
+    releasePairingLease(deps.accountRegistry, deps.accountId);
     return c.json({ status: 'disconnected' });
   });
 

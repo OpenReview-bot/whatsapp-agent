@@ -372,6 +372,10 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   // #217: the account registry file sits outside every data directory and names business accounts only.
   account_instances: none('registered WhatsApp account instances: label, transport, the business number served and its directories; no contact fields'),
   account_audit: none('append-only audit of account lifecycle changes, with no contact fields'),
+  account_alias_history: none('retired account aliases, so an old alias never resolves to another account; no contact fields'),
+  account_registry_settings: none('registry settings such as the default account id; no contact fields'),
+  account_pairing_leases: none('per-account pairing leases with a process holder and expiry; no contact fields'),
+  account_audit_v2: none('transient copy of account_audit while schema v2 rebuilds it; renamed back in the same migration'),
   prompt_versions: none('immutable prompt layer versions, with no contact fields'),
   prompt_pointers: none('the version each scope currently resolves to, with no contact fields'),
   // attribution.sqlite

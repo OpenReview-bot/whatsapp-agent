@@ -1,4 +1,5 @@
 import { decodeAssistantSettings, replyDelayRangeError } from '../../domain/assistant-settings';
+import { releasePairingLease, takePairingLease } from '../../accounts/pairing-gate';
 import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from '../../domain/outbound-budget';
 import { campaignReplyRatesFor } from '../../domain/broadcast-store';
 import { CLONE_CONSENT_MAX_BYTES, CLONE_SOURCE_MAX_BYTES, isDesignedVoiceId } from '../../domain/designed-voices';
@@ -400,6 +401,9 @@ export const settingsTools: McpToolDefinition[] = [
       }
       const phone = optionalString(args.pairingPhoneNumber, 'pairingPhoneNumber')?.trim();
       const refresh = optionalBoolean(args.refresh, 'refresh') ?? false;
+      // #218: a registered account pairs under its own lease; a second pair for it is refused.
+      const lease = takePairingLease(ctx.accountRegistry, ctx.accountId);
+      if (!lease.ok) throw new Error(lease.error);
       void ctx.whatsappClient.start(phone, { refresh });
       return { status: 'initiated', phone, refresh };
     },
@@ -445,6 +449,7 @@ export const settingsTools: McpToolDefinition[] = [
       }
       const clearSession = optionalBoolean(args.clearSession, 'clearSession') ?? false;
       await ctx.whatsappClient.disconnect(clearSession);
+      releasePairingLease(ctx.accountRegistry, ctx.accountId);
       return { status: 'disconnected', clearSession };
     },
   },
