@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto';
 import type { TeamDeliveryVerifier } from '../agent/team-coordinator/delivery';
 import type { MemoryStore } from './memory-store';
 import type { ChatMessage } from './types';
-import type { SendIntent, SendIntentInput, SendTemplateIntentInput, SendTemplatePayload } from './send-ledger';
+import type { SendIntent, SendIntentInput, SendIntentState, SendTemplateIntentInput, SendTemplatePayload } from './send-ledger';
 import { RecipientBindingChangedError } from '../identity/contact-directory';
 import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import type { DiagnosticsCore, DiagnosticStage, DiagnosticOutcome, ReceiptState } from '../observability/diagnostics-core';
@@ -40,6 +40,24 @@ const draftSplitter = new MessageSplitter();
 const SENT_RESULT_STATES = new Set(['accepted', 'delivered', 'read']);
 /** #211: how long a send waits when an opt-out record could not answer. */
 const CONSENT_UNKNOWN_RETRY_MS = 60_000;
+/** #215: how far before the recorded attempt start a matching message still counts, for clock drift. */
+const RECONCILE_CLOCK_SKEW_MS = 5_000;
+
+export type ReconcileVerdict =
+  | { verdict: 'landed'; nativeMessageId: string; state: SendIntentState }
+  | { verdict: 'unproven'; reason: 'no_evidence_source' | 'no_matching_message' }
+  | { verdict: 'ambiguous'; matches: number }
+  | { verdict: 'not_uncertain'; state?: SendIntentState };
+
+/** #215: a retry refused because the evidence check did not leave the send unproven. */
+export class ReconcileRefusal extends Error {
+  constructor(readonly code: 'already_landed' | 'ambiguous_evidence', readonly evidence: ReconcileVerdict) {
+    super(code === 'already_landed'
+      ? 'The chat shows this message was delivered; it was reconciled and not resent'
+      : 'More than one sent message matches; it was not resent');
+    this.name = 'ReconcileRefusal';
+  }
+}
 /** Later bubbles of a split draft carry `<draftId>:part-N-of-M`; the draft itself is the prefix. */
 const draftIdOf = (sourceId: string) => sourceId.replace(/:part-\d+-of-\d+$/, '');
 
@@ -1963,11 +1981,54 @@ export class SendIntentService {
     return { cancelled: true, intent: stopped };
   }
 
+  /**
+   * #215 (AC-20, decision 5A): look for evidence that an uncertain send landed before anyone resends
+   * it. The evidence is the send's own message in the chat: a message from us, after the attempt
+   * started, with the same text, whose native id no other send has claimed. One match reconciles
+   * the send as accepted; several are ambiguous; none leaves it unproven. Every check is recorded on
+   * the send's history.
+   */
+  reconcileUncertain(id: string, now = Date.now()): ReconcileVerdict {
+    const ledger = this.options.memoryStore.getSendLedger();
+    const intent = ledger.getIntent(id);
+    if (!intent || intent.sourceKind === 'team' || intent.state !== 'uncertain') {
+      return { verdict: 'not_uncertain', ...(intent ? { state: intent.state } : {}) };
+    }
+    if (intent.actionKind !== 'text' || !intent.text?.trim()) {
+      ledger.recordReconcileCheck(id, 'unproven', now);
+      return { verdict: 'unproven', reason: 'no_evidence_source' };
+    }
+    const attempts = ledger.getAttempts(id);
+    const startedAt = Math.min(...attempts.map((attempt) => attempt.networkStartedAt ?? attempt.startedAt), intent.updatedAt);
+    const text = intent.text.trim();
+    const candidates = this.options.memoryStore.getMessages(intent.chatId, 100)
+      .filter((message) => message.isFromMe && message.timestamp >= startedAt - RECONCILE_CLOCK_SKEW_MS &&
+        (message.text ?? '').trim() === text && !ledger.nativeIdClaimed(intent.chatId, message.id));
+    if (candidates.length === 1 && candidates[0]) {
+      const reconciled = ledger.reconcileFromEvidence(id, candidates[0].id, now);
+      if (reconciled) {
+        this.notify(reconciled);
+        return { verdict: 'landed', nativeMessageId: candidates[0].id, state: reconciled.state };
+      }
+    }
+    if (candidates.length > 1) {
+      ledger.recordReconcileCheck(id, 'ambiguous', now);
+      return { verdict: 'ambiguous', matches: candidates.length };
+    }
+    ledger.recordReconcileCheck(id, 'unproven', now);
+    return { verdict: 'unproven', reason: 'no_matching_message' };
+  }
+
   async retryUncertain(id: string, mutationId: string): Promise<SendResult> {
     const original = this.options.memoryStore.getSendLedger().getIntent(id);
     if (!original || original.sourceKind === 'team' || original.state !== 'uncertain') {
       throw new Error('Only uncertain intents can be retried explicitly');
     }
+    // #215 (AC-20): evidence first. A send the chat shows as delivered is reconciled, never resent;
+    // an ambiguous match is not resent either. Only an unproven send may be retried.
+    const evidence = this.reconcileUncertain(id);
+    if (evidence.verdict === 'landed') throw new ReconcileRefusal('already_landed', evidence);
+    if (evidence.verdict === 'ambiguous') throw new ReconcileRefusal('ambiguous_evidence', evidence);
     if (original.actionKind === 'template') throw new Error('Ambiguous template intent cannot be manually replayed');
     // #499: an uncertain status post reposts through StatusService as a new
     // post revision, so the post row and its intent never diverge.
