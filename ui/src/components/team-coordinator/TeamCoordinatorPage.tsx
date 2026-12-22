@@ -15,6 +15,9 @@ import { ProjectAuthorityPanel } from './ProjectAuthorityPanel';
 import { DigestView } from './DigestView';
 import { TaskDetail } from './TaskDetail';
 import { TaskTable, type TaskFilter } from './TaskTable';
+import { FollowUpTaskLink } from './FollowUpTaskLink';
+import { TeamProposalsPanel } from './TeamProposalsPanel';
+import { TeamRuntimeControlsPanel } from './TeamRuntimeControlsPanel';
 import tcStyles from './team-coordinator.module.css';
 
 export type CoordinatorSection = 'overview' | 'tasks' | 'team' | 'decisions' | 'reports' | 'settings';
@@ -78,6 +81,7 @@ export function TeamCoordinatorPage({ projectId, workspaceId, onClose }: TeamCoo
       <div className="tc-content">
         <div className="tc-section-heading"><h2>{tr(current.ar,current.en)}</h2><p>{tr(current.descAr,current.descEn)}</p></div>
         <CeoCommandPanel section={section} />
+        {section === 'decisions' && <TeamProposalsPanel />}
         {section === 'team' && <p className="tc-state">{tr('دليل الفريق خاص بمتابعات واتساب. تسجيل أعضاء المشروعات وصلاحياتهم يتطلب خدمة المشروعات المصرح بها.', 'This roster is for WhatsApp follow-ups. Project enrollment and authorization require the verified project service.')}</p>}
         <section className="tc-project-section" hidden={false}>
           <h3>{tr('تنسيق المشروعات', 'Project coordination')}</h3>
@@ -179,7 +183,7 @@ function ProjectContent({section,projectId,workspaceId}:{section:CoordinatorSect
   if(section==='overview')return <><CoordinatorOverview projectId={projectId} expectedWorkspaceId={workspaceId}/><CoordinatorDraftComposer projectId={projectId} workspaceId={workspaceId}/></>;
   if(section==='decisions')return <ProjectAuthorityPanel projectId={projectId} kind='approvals'/>;
   if(section==='team')return <><ProjectAuthorityPanel projectId={projectId} kind='members'/><EnrollmentRequests projectId={projectId}/><ProjectGrantAvailability key={projectId} projectId={projectId}/></>;
-  if(section==='settings')return <><ProjectLibraries projectId={projectId}/><p className="tc-state">{tr('إدارة صلاحيات المشروع متاحة في تبويب الفريق.','Manage project grants in the Team tab.')}</p></>;
+  if(section==='settings')return <><TeamRuntimeControlsPanel projectId={projectId}/><ProjectLibraries projectId={projectId}/><p className="tc-state">{tr('إدارة صلاحيات المشروع متاحة في تبويب الفريق.','Manage project grants in the Team tab.')}</p></>;
   if(error)return <div className="tc-state" role="alert">{tr('تعذر تحميل بيانات المشروع.','Could not load project data.')} <button type="button" onClick={()=>setRevision(n=>n+1)}>{tr('إعادة المحاولة','Retry')}</button></div>;
   const selectTask=(id:string)=>{timelineRequest.current?.abort();setSelected(id);setTimelinePage(1);setTimelineLoading(false);setTimelineFailed(false);setDetailRevision(n=>n+1)};
   const closeTask=()=>{timelineRequest.current?.abort();setSelected(null);setTimelinePage(1);setTimelineLoading(false);setTimelineFailed(false)};
@@ -193,5 +197,5 @@ function ProjectContent({section,projectId,workspaceId}:{section:CoordinatorSect
     {next&&<button className="tc-secondary" type="button" onClick={()=>movePage(next)}>{kind==='tasks'?tr('صفحة المهام التالية','Next task page'):tr('صفحة التقارير التالية','Next report page')}</button>}
   </div>;
   if(section==='reports')return digest?<><DigestView digest={digest}/>{pagination(digest.nextCursor,'reports')}</>:<output className="tc-state block">{tr('جارٍ التحميل…','Loading report…')}</output>;
-  return tasks?<><TaskTable tasks={tasks.tasks} filter={filter} onFilterChange={setFilter} onSelectTask={selectTask}/>{pagination(tasks.nextCursor,'tasks')}{selected&&!detail&&(detailError?<div className="tc-state" role="alert">{tr('تعذر تحميل التفاصيل.','Task details unavailable.')}<button type="button" onClick={()=>setDetailRevision(n=>n+1)}>{tr('إعادة المحاولة','Retry details')}</button><button type="button" onClick={closeTask}>{tr('إغلاق','Close')}</button></div>:<output className="tc-state block">{tr('جارٍ تحميل التفاصيل…','Loading task details…')}<button type="button" onClick={closeTask}>{tr('إغلاق','Close')}</button></output>)}{detail&&<TaskDetail detail={detail.detail} timeline={detail.timeline} onTimelinePage={loadTimeline} timelineLoading={timelineLoading} timelineFailed={timelineFailed} timelinePage={timelinePage} onClose={closeTask}/>}</>:<output className="tc-state block">{tr('جارٍ التحميل…','Loading tasks…')}</output>;
+  return tasks?<><TaskTable tasks={tasks.tasks} filter={filter} onFilterChange={setFilter} onSelectTask={selectTask}/>{pagination(tasks.nextCursor,'tasks')}{selected&&!detail&&(detailError?<div className="tc-state" role="alert">{tr('تعذر تحميل التفاصيل.','Task details unavailable.')}<button type="button" onClick={()=>setDetailRevision(n=>n+1)}>{tr('إعادة المحاولة','Retry details')}</button><button type="button" onClick={closeTask}>{tr('إغلاق','Close')}</button></div>:<output className="tc-state block">{tr('جارٍ تحميل التفاصيل…','Loading task details…')}<button type="button" onClick={closeTask}>{tr('إغلاق','Close')}</button></output>)}{detail&&<TaskDetail detail={detail.detail} timeline={detail.timeline} onTimelinePage={loadTimeline} timelineLoading={timelineLoading} timelineFailed={timelineFailed} timelinePage={timelinePage} onClose={closeTask}/>}{detail&&<FollowUpTaskLink key={detail.detail.taskId} projectId={projectId} objectiveId={detail.detail.objectiveId} taskId={detail.detail.taskId}/>}</>:<output className="tc-state block">{tr('جارٍ التحميل…','Loading tasks…')}</output>;
 }
