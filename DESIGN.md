@@ -122,7 +122,7 @@ The application enforces a disciplined z-index stacking plan with zero blind z-i
 ### Icon System Rules
 - DO NOT use decorative magic wands, starbursts, or arbitrary floating glyphs as lazy signifiers for AI functionality. Use precise domain icons (Bot, Settings, Zap, Sliders, Layers, MessageSquare).
 - DO NOT use casual pictograms as structural UI controls. Always use vector SVGs from lucide-react.
-- DO use official brand provider icons (Gemini.Color, Google.Color, WhatsApp.Color, ModelIcon) for model badges and verified integrations.
+- DO use neutral lucide-react icons for models and providers (Bot for the assistant, Cpu for the model or provider row) and name the provider in text; brand logos are not shipped since #263.
 
 ### Anti-Patterns
 - DO NOT apply blanket overflow: hidden on root containers that clip responsive viewports or break mobile scrolling.

@@ -50,9 +50,9 @@ const sectionFromPath = (): SettingsSection => {
   return 'assistant';
 };
 
-/** First letter of the persona name for the identity badge, or a neutral mark when unnamed. */
+/** First letter found in the persona name for the identity badge, or a neutral mark when unnamed. */
 function personaInitial(name: string | undefined): string {
-  return name?.trim().match(/^\p{L}/u)?.[0]?.toLocaleUpperCase() ?? 'AI';
+  return name?.match(/\p{L}/u)?.[0]?.toLocaleUpperCase() ?? 'AI';
 }
 
 function formatBytes(bytes?: number): string {
